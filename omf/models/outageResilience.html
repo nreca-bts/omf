@@ -1,0 +1,356 @@
+<head>
+	{{ omfHeaders }}
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<!--  Macro for direct file upload usage:
+		file_upload('fileInputID', 'userFileDisplayNameID', 'dataFileNameID')
+		line 1: input for the actual file. There should be no value in inputDict that matches this one.
+		line 2: button for file upload, thats it.
+		line 3: the name of the file the user is using/inputting in. We wanna save this for display. Originally its set as the default.
+		line 4: This is hidden. This is the name of the file we want always = .csv name <- default naming convention
+	-->
+	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
+	<input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
+	<label for="{{fileInputID}}" class="fileButton">Choose File</label>
+	<input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
+	<input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
+	{% endmacro %}
+	<style>
+		/* Table inputs typed as CSV, the critical load list, and the report tables. */
+		div.wideInput textarea { width:960px; font-family:monospace; font-size:12px; white-space:pre; overflow-x:auto; background-color:#e9e9e9; border:none; border-radius:5px; padding:5px; }
+		div.orPicker { width:960px; max-height:150px; overflow-y:auto; background-color:#f4f4f4; border-radius:5px; padding:5px; font-size:12px; margin-top:4px; }
+		div.orPicker label.orPick { display:inline-block; width:225px; white-space:nowrap; }
+		div.orPicker input.orWeight { width:38px; font-size:11px; padding:0 2px; }
+		table.orTable { border-collapse:collapse; width:100%; font-size:12px; }
+		table.orTable th, table.orTable td { border:1px solid #ccc; padding:3px 6px; text-align:right; vertical-align:top; }
+		table.orTable th { position:sticky; top:0; background:white; }
+		table.orTable td.text, table.orTable th.text { text-align:left; }
+		table.orTable tr.baseline { background:#f3f3f3; }
+		table.orTable tr.greedy { background:#fff3c4; }
+		table.orTable tr.suggested { background:#e8f1fb; }
+		div.orScroll { max-height:520px; overflow:auto; }
+		div.orNote { padding:6px 10px; font-size:13px; }
+		ul.orWarnings { color:#a00; font-size:13px; margin:6px 0; }
+		textarea.orCopy { width:980px; font-family:monospace; font-size:12px; white-space:pre; overflow-x:auto; border:1px solid #ccc; }
+	</style>
+	<script>
+		// Helpers for the input form. The fields themselves are generated from the model's input registry.
+		function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+		function orValidate() {
+			// Numbers must sit within the bounds the registry gives them (data-min, data-max); blank is for the pattern to judge.
+			var bad = [];
+			document.querySelectorAll('input[data-min]').forEach(function(input) {
+				var text = input.value.trim();
+				var number = Number(text);
+				var ok = text === '' || (!isNaN(number) && number >= Number(input.dataset.min) && number <= Number(input.dataset.max));
+				input.style.backgroundColor = ok ? 'gainsboro' : 'red';
+				if (!ok) { bad.push(input.previousElementSibling.firstChild.textContent + ': ' + input.dataset.min + ' to ' + input.dataset.max); }
+			});
+			if (bad.length) { alert('Out of range:\n' + bad.join('\n')); }
+			return bad.length === 0;
+		}
+		function orPickerParse(text) {
+			// 'a, b:2' -> {a: '1', b: '2'}
+			var chosen = {};
+			String(text || '').split(',').forEach(function(item) {
+				var parts = item.trim().split(':');
+				if (parts[0]) { chosen[parts[0].toLowerCase()] = parts.length > 1 && parts[1] !== '' ? parts[1] : '1'; }
+			});
+			return chosen;
+		}
+		function orPickerBuild() {
+			// The list of the circuit's loads, as of the last run, with a tick box and a weight each.
+			var box = document.getElementById('criticalPicker');
+			if (!box) { return; }
+			var names = (document.getElementById('loadNames').value || '').split(',').filter(function(n) { return n; });
+			if (!names.length) { box.innerHTML = '<i>The circuit\'s loads are listed here after the first run.</i>'; return; }
+			var chosen = orPickerParse(document.getElementById('criticalLoads').value);
+			box.innerHTML = names.map(function(n) {
+				var on = chosen.hasOwnProperty(n.toLowerCase());
+				return '<label class="orPick"><input type="checkbox" data-load="' + escapeHtml(n) + '"' + (on ? ' checked' : '') + ' onchange="orPickerToText()"> ' + escapeHtml(n) +
+					' <input type="text" class="orWeight" data-weight="' + escapeHtml(n) + '" value="' + escapeHtml(on ? chosen[n.toLowerCase()] : '1') + '" pattern="^\\d*\\.?\\d+$" title="weight" onchange="orPickerToText()"></label>';
+			}).join('');
+		}
+		function orPickerToText() {
+			// Ticks and weights -> the Critical Loads text. Names typed by hand that are not in the list are kept.
+			var listed = {}, parts = [];
+			document.querySelectorAll('#criticalPicker input[type=checkbox]').forEach(function(box) {
+				listed[box.dataset.load.toLowerCase()] = true;
+				if (box.checked) {
+					var weight = document.querySelector('#criticalPicker input[data-weight="' + box.dataset.load + '"]').value.trim();
+					parts.push(box.dataset.load + (weight && Number(weight) !== 1 ? ':' + weight : ''));
+				}
+			});
+			var typed = orPickerParse(document.getElementById('criticalLoads').value);
+			Object.keys(typed).forEach(function(name) { if (!listed[name]) { parts.push(name + (Number(typed[name]) !== 1 ? ':' + typed[name] : '')); } });
+			document.getElementById('criticalLoads').value = parts.join(',');
+		}
+		function orPickerFromText() { orPickerBuild(); }
+		window.addEventListener('load', orPickerBuild);
+	</script>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); if (orValidate()) { return isFormValid(); } return false;" method="post" enctype="multipart/form-data">
+			<div class="shortInput">
+				<label>Model Type <a href="/docs/Models-~-outageResilience" target="_blank">Help?</a></label>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>Model Name</label>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+			</div>
+			<div class="shortInput">
+				<label>Created</label>
+				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>User</label>
+				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
+			</div>
+			{% if modelStatus == 'finished' %}
+			<div class="shortInput">
+				<label>Run Time</label>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
+			</div>
+			{% endif %}
+			<!-- REGISTRY INPUTS -->
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	<div id="output">
+		<div id="warningsBlock" style="display:none">
+			<p class="reportTitle">Warnings</p>
+			<div class="tightContent"><ul id="warningsList" class="orWarnings"></ul></div>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Candidate Portfolios</p>
+		<div class="tightContent">
+			<div id="costChart" style="width:1000px; height:360px;"></div>
+			<div class="orNote" id="rankNote"></div>
+			<div class="orScroll"><table id="summaryTable" class="orTable"></table></div>
+		</div>
+		<p class="reportTitle">Reliability</p>
+		<div class="tightContent">
+			<div id="reliabilityChart" style="width:1000px; height:360px;"></div>
+			<div class="orNote" id="medNote"></div>
+			<div class="orScroll"><table id="indexTable" class="orTable"></table></div>
+		</div>
+		<div id="greedyBlock" style="display:none">
+			<p class="reportTitle">Greedy Search</p>
+			<div class="tightContent">
+				<div class="orNote">Candidates in the order the search added them; each step's ratio is the extra avoided outage cost over the candidate's annualized cost, given the candidates already chosen.</div>
+				<table id="greedyTable" class="orTable"></table>
+			</div>
+		</div>
+		<p class="reportTitle">Candidate Costs</p>
+		<div class="tightContent">
+			<div class="orNote">The bill of materials: every mitigation row with its quantity, unit cost and totals.</div>
+			<table id="mitigationTable" class="orTable"></table>
+		</div>
+		<div id="suggestionBlock" style="display:none">
+			<p class="reportTitle">Suggested Candidates</p>
+			<div class="tightContent">
+				<div class="orNote">From the outages and the eligibility rules. The estimates are a first guess (the outages' baseline cost times the mitigation's effectiveness for each cause); copy rows into Candidates to evaluate them, or set Suggest Candidates to Evaluate.</div>
+				<div class="orScroll"><table id="suggestionTable" class="orTable"></table></div>
+				<textarea id="suggestionText" class="orCopy" rows="6" readonly></textarea>
+			</div>
+		</div>
+		<div id="backupBlock" style="display:none">
+			<p class="reportTitle">Backup Power</p>
+			<div class="tightContent">
+				<div id="survivalChart" style="width:1000px; height:340px;"></div>
+				<div class="orNote">Each backup system against the loads it serves: how long it lasts from different start hours with its generator working, and the share of start hours that survive an outage of each length.</div>
+				<div class="orScroll"><table id="backupTable" class="orTable"></table></div>
+			</div>
+		</div>
+		<div id="criticalBlock" style="display:none">
+			<p class="reportTitle">Critical Loads</p>
+			<div class="tightContent">
+				<div class="orNote">Minutes a year each critical load is expected to be without power, by portfolio.</div>
+				<div class="orScroll"><table id="criticalTable" class="orTable"></table></div>
+			</div>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Outage Statistics</p>
+		<div class="tightContent">
+			<div id="timelineBlock">
+				<div class="orNote"><label for="timelinePortfolio">Compare the baseline with</label> <select id="timelinePortfolio" onchange="renderTimeline()"></select></div>
+				<div id="timelineChart" style="width:1000px; height:320px;"></div>
+			</div>
+			<div class="orNote">The baseline's outages by cause and by component type.</div>
+			<table id="causeTable" class="orTable"></table>
+			<br>
+			<table id="componentTable" class="orTable"></table>
+		</div>
+		<p class="reportTitle">Protection Zones</p>
+		<div class="tightContent">
+			<div class="orNote">One row per protective device: the lines whose faults it clears (it is the first protective device above them), and who loses power when it operates. Service transformer fuses are one row; their loads and customers are the most behind any one of them.</div>
+			<div class="orScroll"><table id="zoneTable" class="orTable"></table></div>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Outage Map</p>
+		<div class="tightContent">
+			<div class="orNote">Colored by each load's expected outage minutes per customer-year in the baseline. The map's color menu switches files and columns: minutes each portfolio avoids per load (outage_minutes_by_load.csv), customer-minutes a year caused by faults on each element (fault_impact_by_element.csv), the candidate sites (candidate_sites.csv), and one file per portfolio (extent_...) with a column per outage that shows who is on, out until the repair, restored early by switching or a tie, momentary, or saved (the portfolio shortens or prevents the interruption), and which element failed.</div>
+			<div id="outageMap"></div>
+		</div>
+		<p class="reportTitle">Outage Events</p>
+		<div class="tightContent">
+			<div class="orNote">
+				<label for="eventPortfolio">Portfolio</label>
+				<select id="eventPortfolio" onchange="renderEvents()"></select>
+				<span id="eventSettings"></span>
+			</div>
+			<div class="orScroll"><table id="eventTable" class="orTable"></table></div>
+		</div>
+		<script>
+			// Formatting.
+			function money(x) { return (x === null || x === undefined) ? 'n/a' : (x < 0 ? '-$' : '$') + Math.abs(Number(x)).toLocaleString('en-US', {maximumFractionDigits: 0}); }
+			function years(x) { return (x === null || x === undefined) ? 'n/a' : (x < 0.1 ? '< 0.1' : num(x, 1)); }
+			function shortName(name) { return name.length > 32 ? name.slice(0, 30) + '…' : name; }
+			function num(x, digits) { return (x === null || x === undefined) ? 'n/a' : Number(x).toLocaleString('en-US', {maximumFractionDigits: digits}); }
+			function flag(x) { return (x === null || x === undefined) ? '' : (x ? 'met' : 'missed'); }
+			function table(id, headers, rows, rowClasses) {
+				// headers: [[label, isText], ...]; rows: arrays of cell strings (already formatted).
+				var html = '<thead><tr>' + headers.map(function(h) { return '<th class="' + (h[1] ? 'text' : '') + '">' + escapeHtml(h[0]) + '</th>'; }).join('') + '</tr></thead><tbody>';
+				rows.forEach(function(row, i) {
+					html += '<tr class="' + ((rowClasses || [])[i] || '') + '">' + row.map(function(c, j) { return '<td class="' + (headers[j][1] ? 'text' : '') + '">' + escapeHtml(c) + '</td>'; }).join('') + '</tr>';
+				});
+				document.getElementById(id).innerHTML = html + '</tbody>';
+			}
+			var out = allOutputData;
+			var settings = out['settings'];
+			function rowClass(r) { return r.origin === 'baseline' ? 'baseline' : (r.origin === 'greedy' ? 'greedy' : (r.origin === 'suggested' ? 'suggested' : '')); }
+			// Warnings.
+			if (out['warnings'].length > 0) {
+				document.getElementById('warningsBlock').style.display = 'block';
+				document.getElementById('warningsList').innerHTML = out['warnings'].map(function(w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
+			}
+			// Portfolio comparison chart and table, in rank order.
+			var rankLabels = {benefit_cost_ratio: 'benefit/cost ratio', net_benefit: 'net benefit', avoided_cost: 'outage cost avoided'};
+			document.getElementById('rankNote').textContent = 'Each candidate against the baseline (no changes), ranked by ' + rankLabels[settings.rankBy] + '. Annualized cost spreads the capital over the mitigation\'s life at the discount rate, plus any yearly O&M; ' +
+				'avoided cost is the drop in expected outage cost a year. A benefit/cost ratio above 1 means the candidate pays for itself. Yellow: the greedy search\'s portfolio. Blue: suggested by the model.';
+			var candidates = out['summary'].slice(1);
+			var candidateLabels = candidates.map(function(r) { return r.rank + '. ' + shortName(r.portfolio); });
+			Plotly.newPlot('costChart', [
+				{type: 'bar', name: 'Annualized cost', x: candidateLabels, y: candidates.map(function(r) { return r.annualized_cost; }), marker: {color: '#d62728'}},
+				{type: 'bar', name: 'Outage cost avoided a year', x: candidateLabels, y: candidates.map(function(r) { return r.avoided_cost; }), marker: {color: '#2ca02c'},
+					text: candidates.map(function(r) { return r.benefit_cost_ratio === null ? '' : 'B/C ' + num(r.benefit_cost_ratio, 2); }), textposition: 'outside', cliponaxis: false}
+			], {barmode: 'group', margin: {t: 40, b: 110, l: 80, r: 20}, title: 'Annualized cost vs. outage cost avoided ($/year)', yaxis: {tickprefix: '$', separatethousands: true},
+				xaxis: {automargin: true}, legend: {orientation: 'h', y: 1.12}}, {displaylogo: false});
+			var targets = settings.targets;
+			var targetHeaders = [], targetCells = [];
+			if (targets.targetCriticalServedPct !== null) { targetHeaders.push(['Critical served ≥ ' + targets.targetCriticalServedPct + '%', true]); targetCells.push(function(r) { return flag(r.meetsCriticalServed) + (r.meetsCriticalServedMisses ? ' (' + r.meetsCriticalServedMisses + ' outages)' : ''); }); }
+			if (targets.targetLoadServedPct !== null) { targetHeaders.push(['Load served ≥ ' + targets.targetLoadServedPct + '%', true]); targetCells.push(function(r) { return flag(r.meetsLoadServed) + (r.meetsLoadServedMisses ? ' (' + r.meetsLoadServedMisses + ' outages)' : ''); }); }
+			if (targets.targetSaidi !== null) { targetHeaders.push(['SAIDI ≤ ' + targets.targetSaidi, true]); targetCells.push(function(r) { return flag(r.meetsSaidi); }); }
+			if (targets.targetSaifi !== null) { targetHeaders.push(['SAIFI ≤ ' + targets.targetSaifi, true]); targetCells.push(function(r) { return flag(r.meetsSaifi); }); }
+			table('summaryTable', [['Rank', false], ['Portfolio', true], ['Capital cost', false], ['Annualized cost', false], ['Expected outage cost / yr', false], ['Avoided / yr', false], ['Net benefit / yr', false],
+				['Benefit / cost', false], ['NPV', false], ['Payback (yr)', false], ['Critical customer-hours / yr', false], ['Critical customer-hours avoided / yr', false]].concat(targetHeaders),
+				out['summary'].map(function(r) {
+					return [r.rank === 0 ? '' : r.rank, r.portfolio, money(r.capex), money(r.annualized_cost), money(r.outage_cost), money(r.avoided_cost), money(r.net_benefit), num(r.benefit_cost_ratio, 2), money(r.npv), years(r.payback_years),
+						num(r.critical_customer_hours, 2), num(r.critical_customer_hours_avoided, 2)].concat(targetCells.map(function(f) { return f(r); }));
+				}), out['summary'].map(rowClass));
+			// Reliability chart and index table.
+			var names = out['summary'].map(function(r) { return (r.rank === 0 ? '' : r.rank + '. ') + shortName(r.portfolio); });
+			Plotly.newPlot('reliabilityChart', [
+				{type: 'bar', name: 'SAIDI (minutes per customer-year)', x: names, y: out['summary'].map(function(r) { return r.saidi; }), marker: {color: '#1f77b4'}, offsetgroup: 1},
+				{type: 'bar', name: 'Critical customer-hours a year', x: names, y: out['summary'].map(function(r) { return r.critical_customer_hours; }), marker: {color: '#ff7f0e'}, yaxis: 'y2', offsetgroup: 2}
+			], {barmode: 'group', margin: {t: 40, b: 110, l: 70, r: 70}, title: 'Expected outage duration, all customers and critical loads', xaxis: {automargin: true},
+				yaxis: {title: 'SAIDI (min)'}, yaxis2: {title: 'Critical customer-hours', overlaying: 'y', side: 'right', rangemode: 'tozero'}, legend: {orientation: 'h', y: 1.12}}, {displaylogo: false});
+			var stats = out['statistics'];
+			document.getElementById('medNote').textContent = 'IEEE 1366 indices a year; an interruption of ' + settings.momentaryMinutes + ' minutes or less is momentary. ' + (stats.majorEventDays.length ?
+				'Major event days (daily SAIDI above ' + num(stats.majorEventThreshold, 1) + ' minutes): ' + stats.majorEventDays.join(', ') + '.' : 'The record has no major event days.');
+			table('indexTable', [['Portfolio', true], ['SAIFI', false], ['SAIDI (min)', false], ['CAIDI (min)', false], ['MAIFI', false], ['ASAI', false], ['Customer-minutes / yr', false],
+				['SAIFI without major event days', false], ['SAIDI without major event days', false], ['Unserved kWh / yr', false]],
+				out['summary'].map(function(r) {
+					return [r.portfolio, num(r.saifi, 3), num(r.saidi, 1), num(r.caidi, 1), num(r.maifi, 3), num(r.asai, 6), num(r.customer_minutes, 0), num(r.saifi_without_major_event_days, 3), num(r.saidi_without_major_event_days, 1), num(r.unserved_kwh, 0)];
+				}), out['summary'].map(rowClass));
+			// Greedy steps.
+			if (out['greedySteps'].length > 0) {
+				document.getElementById('greedyBlock').style.display = 'block';
+				table('greedyTable', [['Step', false], ['Added', true], ['Extra outage cost avoided / yr', false], ['Annualized cost', false], ['Ratio', false], ['Portfolio capital cost', false], ['Portfolio outage cost / yr', false]],
+					out['greedySteps'].map(function(s) {
+						return [s.step, s.added, money(s.marginal_avoided_cost), money(s.marginal_annualized_cost), s.marginal_benefit_cost_ratio === null ? 'free' : num(s.marginal_benefit_cost_ratio, 2), money(s.portfolio_capex), money(s.portfolio_outage_cost)];
+					}));
+			}
+			// Candidate costs.
+			table('mitigationTable', [['Candidate', true], ['Mitigation', true], ['Elements', true], ['Quantity', false], ['Unit', true], ['Unit cost', false], ['Fixed cost', false], ['Capital cost', false], ['Life (yr)', false], ['O&M / yr', false], ['Annualized cost', false], ['Notes', true]],
+				out['mitigations'].map(function(m) {
+					return [m.candidate, m.mitigation, m.elements, num(m.quantity, 1), m.unit, money(m.unit_cost), money(m.fixed_cost), money(m.capex), num(m.life_years, 0), money(m.om_per_year), money(m.annualized_cost), m.notes];
+				}));
+			// Suggestions.
+			if (out['suggestions'].rows.length > 0) {
+				document.getElementById('suggestionBlock').style.display = 'block';
+				table('suggestionTable', [['Mitigation', true], ['Element', true], ['Why', true], ['Quantity', false], ['Capital cost', false], ['Annualized cost', false], ['Estimated avoided / yr', false], ['Estimated net benefit / yr', false]],
+					out['suggestions'].rows.map(function(s) { return [s.mitigation, s.element, s.reason, s.quantity, money(s.capex), money(s.annualized_cost), money(s.estimated_avoided_cost), money(s.estimated_net_benefit)]; }));
+				document.getElementById('suggestionText').value = out['suggestions'].text;
+			}
+			// Backup systems.
+			if (out['backups'].length > 0) {
+				document.getElementById('backupBlock').style.display = 'block';
+				Plotly.newPlot('survivalChart', out['backups'].map(function(b) { return {type: 'scatter', mode: 'lines', name: shortName(b.candidate), x: b.durations, y: b.survival_probability}; }),
+					{margin: {t: 40, b: 50, l: 70, r: 20}, title: 'Share of start hours that survive an outage', xaxis: {title: 'Outage length (hours)'}, yaxis: {title: 'Probability', range: [0, 1.05]}, legend: {orientation: 'h', y: 1.15}}, {displaylogo: false});
+				table('backupTable', [['Candidate', true], ['Island below', true], ['Loads', false], ['Peak kW', false], ['Average kW', false], ['Generator kW', false], ['Fuel (gal)', false], ['Battery kW', false], ['Battery kWh', false], ['Solar and wind kW', false],
+					['Existing equipment', true], ['Fuel hours at average load', false], ['Battery hours at average load', false], ['Hours survived: min', false], ['mean', false], ['max (of ' + out['backups'][0].horizon_hours + ')', false], ['Notes', true]],
+					out['backups'].map(function(b) { return [b.candidate, b.island, b.loads, num(b.peak_kw, 1), num(b.average_kw, 1), num(b.generator_kw, 1), num(b.fuel_gal, 0), num(b.battery_kw, 1), num(b.battery_kwh, 1), num(b.renewable_kw, 1), b.existing,
+						num(b.fuel_hours_at_average_load, 1), num(b.battery_hours_at_average_load, 1), num(b.survival_hours_min, 1), num(b.survival_hours_mean, 1), num(b.survival_hours_max, 1), b.notes]; }));
+			}
+			// Critical loads.
+			if (out['criticalLoadTable'].length > 0) {
+				document.getElementById('criticalBlock').style.display = 'block';
+				table('criticalTable', [['Load', true], ['Class', true], ['Weight', false], ['Customers', false]].concat(out['portfolioNames'].map(function(n) { return [n, false]; })),
+					out['criticalLoadTable'].map(function(c) { return [c.load, c['class'], num(c.weight, 2), num(c.customers, 0)].concat(out['portfolioNames'].map(function(n) { return num(c[n], 1); })); }));
+			}
+			// Statistics: timeline and breakdowns.
+			var timelineSelect = document.getElementById('timelinePortfolio');
+			out['portfolioNames'].slice(1).forEach(function(name) { var o = document.createElement('option'); o.value = name; o.text = name; timelineSelect.appendChild(o); });
+			function renderTimeline() {
+				var t = stats.timeline;
+				if (!t.months.length) { document.getElementById('timelineBlock').style.display = 'none'; return; }
+				var traces = [{type: 'bar', name: out['portfolioNames'][0], x: t.months, y: t.series[out['portfolioNames'][0]], marker: {color: '#7f7f7f'}}];
+				if (timelineSelect.value) { traces.push({type: 'bar', name: shortName(timelineSelect.value), x: t.months, y: t.series[timelineSelect.value], marker: {color: '#1f77b4'}}); }
+				Plotly.newPlot('timelineChart', traces, {barmode: 'group', margin: {t: 40, b: 60, l: 80, r: 20}, title: 'Customer-minutes of the recorded outages, by month', yaxis: {title: 'Customer-minutes'}, legend: {orientation: 'h', y: 1.15}}, {displaylogo: false});
+			}
+			renderTimeline();
+			function breakdown(id, first, rows) {
+				table(id, [[first, true], ['Outages', false], ['Outages / yr', false], ['Customer-minutes / yr', false], ['Outage cost / yr', false], ['Mean component age (months)', false], ['Mean months since trim', false]],
+					rows.map(function(r) { return [r.category || r.component_type, r.events, num(r.events_per_year, 2), num(r.customer_minutes_per_year, 0), money(r.outage_cost_per_year), num(r.mean_component_age_months, 0), num(r.mean_months_since_trim, 0)]; }));
+			}
+			breakdown('causeTable', 'Cause', stats.byCause);
+			breakdown('componentTable', 'Component type', stats.byComponent);
+			// Protection zones.
+			table('zoneTable', [['Device', true], ['At', true], ['Lines it protects', false], ['Feet it protects', false], ['Loads out when it operates', false], ['Customers out when it operates', false]],
+				out['zones'].map(function(z) { return [z.device, z.element, z.lines_protected, num(z.feet_protected, 0), z.loads_interrupted, num(z.customers_interrupted, 0)]; }));
+			// Map: the model's map page in an iframe.
+			var mapIframe = document.createElement('iframe');
+			mapIframe.style = 'width:1000px; height:800px; border:none; border-radius:8px;';
+			document.getElementById('outageMap').appendChild(mapIframe);
+			mapIframe.contentWindow.document.open();
+			mapIframe.contentWindow.document.write(out['mapHtml']);
+			mapIframe.contentWindow.document.close();
+			// Events: one row per event for the selected portfolio.
+			var select = document.getElementById('eventPortfolio');
+			out['portfolioNames'].forEach(function(name) {
+				var option = document.createElement('option');
+				option.value = name; option.text = name;
+				select.appendChild(option);
+			});
+			document.getElementById('eventSettings').innerHTML = '&nbsp; ' + escapeHtml(settings.events + ' events, ' + num(settings.eventsPerYear, 2) + ' a year; ' + num(settings.customers, 0) + ' customers on ' +
+				settings.loads + ' loads; circuit: ' + settings.circuit + '; extent: ' + settings.extentEngine + '; costs: ' + settings.costModel + '.');
+			function renderEvents() {
+				var name = select.value;
+				table('eventTable', [['Event', true], ['Source', true], ['Element (type)', true], ['Cause (category)', true], ['Start', true], ['Minutes', false], ['Events / yr', false], ['Cleared by', true],
+					['Customers out', false], ['Momentary customers', false], ['Customer-minutes', false], ['Critical loads: minutes out', true], ['Critical customer-hours', false], ['Cost per event', false], ['Expected cost / yr', false]],
+					out['events'].map(function(e) {
+						var r = e.results[name];
+						var critical = Object.keys(r.critical_minutes).map(function(load) { return load + ': ' + num(r.critical_minutes[load], 1); }).join('; ');
+						return [e.event, e.source, e.element + ' (' + e.component_type + ')', e.cause + ' (' + e.category + ')', e.start, num(e.minutes, 1), num(r.weight, 3), r.device, num(r.customers, 0),
+							num(r.momentary_customers, 0), num(r.customer_minutes, 0), critical, num(r.critical_customer_hours, 2), money(r.cost), money(r.cost * r.weight)];
+					}));
+			}
+			renderEvents();
+		</script>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>
