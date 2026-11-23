@@ -20,7 +20,7 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Calculate the energy storage capacity for a collection of thermostatically controlled loads."
+tooltip = "Calculate the value of a fleet of thermostatically controlled loads (a virtual battery) stacked across wholesale cost reduction, frequency regulation, and upgrade deferral."
 # hidden = True
 
 def n(num):

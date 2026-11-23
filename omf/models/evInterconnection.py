@@ -32,7 +32,7 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Injects faults in to circuits and measures fault currents, voltages, and protective device response."
+tooltip = "The evInterconnection model simulates EV fleet charging at a site, adds it to the site's load, and shows the effects on feeder voltages, protective devices, and energy costs."
 hidden = False
 
 
