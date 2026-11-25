@@ -1,4 +1,4 @@
-omf.models.restoration is a new model currently under development. Check back in the coming months for updates!
+omf.models.restoration is a new model currently under development. It is hidden, so it does not appear in the New Model menu on the home page. Check back in the coming months for updates!
 
 
 ***
@@ -10,11 +10,15 @@ The Restoration model seeks to answer the following questions:
 * For a given set of microgrid hardware and (optionally) specified load priorities, what is the optimal series of control actions to keep critical loads available?
 * How does the incorporation of outage impact potential affect the availability of loads, the costs to the utility and consumer-members, and the ability to recover in the case of outage?
 
+> Software requirements: the model runs PowerModelsONM in Julia. If ONM is not yet set up, the first run tries to install it automatically (Julia 1.7.0, PowerModelsDistribution 0.14.1 and PowerModelsONM 3.5.0; on Linux and macOS it also downloads Gurobi 9.1.2), which needs internet access and can take a long time. The installer is marked work-in-progress in the code; on Linux it unpacks Julia into `/usr/local`, so it needs write access there. ONM itself is run with its Gurobi option turned off. After ONM finishes, the model waits up to 15 minutes for its `output.json` result file before stopping with an error. The TAOFI vs LCI and TAODI vs LCI plots use plotly trendlines that require the Python package `statsmodels`, which is not installed with OMF by default. When Use LCI is Yes and the Load LCI Data file has entries for loads on the feeder, the run fails at that step without it.
+
+> How ONM is set up: the feeder is converted to OpenDSS (`circuit.dss`) and simplified (`circuit_simplified.dss`) before it is sent to ONM. Simplification converts the file to lowercase, removes fuses and `show` commands, re-saves the circuit through OpenDSS to clean its format, and then drops every line that contains `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss`, `object=growthshape`, `default`, `voltagebases`, `calcv`, `solve` or `show`. ONM is run with at most 1 switch action per time step and voltage limits of 0.9 to 1.1 p.u. The MIP optimality gap is set by Solution Fidelity (5.).
+
 
 ***
 
 ### Walkthrough
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_inputs.png)
+![image](images/restoration_screenshots/resto_inputs.png)
 
 The Restoration model requires the following user inputs:
 
@@ -22,10 +26,10 @@ The Restoration model requires the following user inputs:
 
 _Model Specifications_
 
-2. A distribution feeder (in OMD format)
+2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`). Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a 24-hour Iowa 240-bus test case with coordinates in Florida.
     * Simulation time steps are defined in the OMD file by `npts` and the dimensions of `mult` and `qmult` variables in loadshapes, which must all match. Due to restrictions from PowerModelsONM, `interval` must be set to `1`, indicating that each point represents one hour. These definitions will be utilized by the model according to the OpenDSS usage. For example: in a 24-hour simulation window, each loadshape should have `"npts": "24"`, `"interval": "1"`,  and each `mult` and `qmult` should contain 24 values.
     * PV scaling can be defined as a loadshape used by PV systems in the OMD file. [PVWatts](https://pvwatts.nrel.gov/) and [PySoda](https://github.com/Ignacio-Losada/SoDa) are available tools to use for generating PV profiles. 
-    * Loadshapes must be assigned to other circuit objects through the `daily` property due to the timescale of interest for this model and PowerModelsONM.
+    * Loadshapes must be assigned to other circuit objects through the `daily` property due to the timescale of interest for this model and PowerModelsONM. Every load listed in the Customer Information file must have a `daily` loadshape; the model uses it to estimate the load's average kW and lost kWh.
     * Loadshapes must not use the `useactual` property or they must have it set to `"useactual": "no"`. If you have loadshapes with `"useactual": "yes"`, you can convert them to electrically equivalent definitions in the following way:
         * Replace all `mult` and `qmult` values in loadshapes that have `"useactual": "yes"` with half of their original values like so: `"mult": "(2,4,6)"` &rarr; `"mult": "(1,2,3)"`.
         * For all loads that use those loadshapes, set `"kw": "2"`.
@@ -49,95 +53,102 @@ _Model Specifications_
         ```  
     * A feeder can be converted from DSS format in the feeder editor by clicking "File" &rarr; "OpenDSS conversion" 
     
-    > ℹ️ To reduce simulation runtimes, users can process their feeder file through this [model reduction code](https://github.com/nreca-bts/omf/blob/master/omf/docs/Other-~-modelReduction) before uploading. The larger the feeder, the more drastic the improvement is likely to be since feeder complexity increases simulation runtime non-linearly. 
-3. A Customer Information file, specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load.
+    > To reduce simulation runtimes, users can process their feeder file through this [model reduction code](Other-~-modelReduction.md) before uploading. The larger the feeder, the more drastic the improvement is likely to be since feeder complexity increases simulation runtime non-linearly. 
+3. A **Customer Information (.csv file)** (`customerData`, file name in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `customerInfoExample.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
-    * This file is required and must contain entries for all loads on the feeder.
-4. An events file, which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). 
+    * `Season` is `summer` or `winter`; any value other than lowercase `summer` is costed as winter. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`, in lowercase. Any other value (including a capitalized one) is costed as `public`, but the run then stops with an error when the Customer Outage Histogram is built, even if that load is never shed.
+    * `Load Name` must match the load's name in lowercase, because the simplified circuit is lowercase. A row whose load name does not match gets no outage cost.
+    * Only loads listed in this file get outage cost estimates, and only they are counted in lost kWh (Utility Outage Plot) and Demand Not Served. Loads that are not listed are still simulated.
+    * If the file cannot be read as a CSV, the model instead creates summer customer entries for the loads shed in the first time step, assigning each a business type from its kW.
+4. An **Event Information (.json file)** (`eventData`, file name in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Example entry: \
+    `{"timestep": 1, "event_type": "switch", "affected_asset": "line.cb_101", "event_data": {"type": "breaker", "state": "open", "dispatchable": false, "status": 1}}`
 <!--- COMMENT NOTE: uncomment the below block (and delete repetitive text above) when the quirks of fault duration are better understood.
 Outages can be modeled in one of two ways: 
     * `"event_type": "switch"`, for which switches are opened and set to non-dispatchable, representing actions taken to isolate a fault down the line. 
     * `"event_type": "fault"`, for which faults are defined for pieces of equipment with durations in ms, and switch actions will be taken by the simulation to isolate the faults when it runs. The variable `duration_ms` can only accept values in multiples of `3.6e6`, the amount of ms in an hour, and does not accept `-1` to indicate a permanent fault. 
 --->
-5. Solution Fidelity, which trades off model runtime for precision in the results.
-6. A load priorities file, which permits the user to specify the relative importance of loads on the system.
+5. **Solution Fidelity** (`solFidelity`, default Medium), which trades off model runtime for precision in the results. It sets the MIP solver optimality gap passed to PowerModelsONM: Low = 0.10 (10%), Medium = 0.05 (5%), High = 0.02 (2%).
+6. A **Load Priorities (.json file)** (`loadPriorityData`, file name in `loadPriorityFileName`; default `iowa240_dwp_22.loadPriority.basic.json`), which permits the user to specify the relative importance of loads on the system.
     * Loads should be given the following priority values according to their importance:\
         `1.0` for typical loads\
         `10.0` for essential loads \
         `100.0` for critical loads
     * Any load priorities not explicitly assigned in the file are given a value of `1.0` (typical) by default. Consequently, the user only has to explicitly denote the priority of non-typical loads. 
+    * Priorities must be between 1 and 100 inclusive; a file with any value outside that range stops the run with an error. A file containing only `{}` is allowed, but the field cannot be left empty.
     <!--- COMMENT NOTE: The above is done explicitly in our code, though it's not 100% clear if that is true within PowerModelsONM. If the restoration code changes, adjust this appropriately -->
     * Example load priorities file contents: \
-      `{ load_1002: 1.0, load_1003: 10.0, load_3004: 100.0 }`
-7. A microgrid tagging file, which labels various microgrids for easier analysis of results. 
+      `{"load_1002": 1.0, "load_1003": 10.0, "load_3004": 100.0}`
+7. A **Microgrid Tagging** file (`microgridTaggingData`, file name in `microgridTaggingFileName`; default `iowa240_dwp_22.microgridTagging.basic.json`), which labels various microgrids for easier analysis of results. 
     * Any buses not explicitly assigned a microgrid label are labeled automatically based on the layout of the circuit, agnostic to the microgrid labels assigned to other buses in this file. Loads are assigned microgrid labels based on the microgrid of the bus to which they most closely connect. To have all microgrid labels assigned automatically, the user can upload a .JSON file containing only the contents `{}`.
     * Microgrid labels should only be assigned in such a way that there are switches on the circuit at the boundary of two microgrids, and all buses labeled as belonging to the same microgrid should be reachable from each other without passing through a different microgrid. Labeling infeasible microgrids (such as a microgrid consisting of two buses at opposite ends of the circuit, separated by a different microgrid) may result in erroneous simulation output. 
-    * Note: the microgrid of every bus on the feeder, both those labeled explicitly and automatically, can be found in the file microgridOutputAssignments.csv generated when the model is run.
+    * The on-page label says "(.csv file)", but the file must be JSON in the format shown below.
+    * Note: the microgrid of every bus on the feeder, both those labeled explicitly and automatically, can be found in the file microgridAssignmentOutputs.csv generated when the model is run.
     * Example microgrid tagging file contents: \
-      `{ bus1001: 1, bus1002: 1, bus2001: 2, bus2002: 2 }`
+      `{"bus1001": "1", "bus1002": "1", "bus2001": "2", "bus2002": "2"}`
 
 
 _Include Locational Data in Analysis_
 
-8. A JSON file which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity wiki page](https://github.com/nreca-bts/omf/blob/master/omf/docs/Models-~-resilientCommunity.md).
+8. A **Load LCI Data (.json file)** (`rescomOutputData`, file name in `rescomOutputFileName`; default `rescomOutputForIowa240.json`) which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity documentation page](Models-~-resilientCommunity.md).
     * This file can be generated by running the resilientCommunity model with the same feeder and customer information file as used in restoration.
     * The version of this file generated by a successful run of resilientCommunity will be called loadData4RestorationModel.json and will be located in the "Raw Input and Output Files" output at the bottom of the model. 
-9. Use LCI, a selection for whether the information in the file upload described by 8. should be considerd in the restoration analysis.
-    * If you don't want to include locational data or you don't have a file to upload, selecting "No" will cause whatever file, including the default file in the field described by 12, to be disregarded. 
-10. Impact of LCI, which determines the level of impact LCI should have on the results of the simulation compared to user-selected load priorities as described by 6. 
+    * Keys are `load.<load name>`; each entry must contain `locational crit index`, `locational crit score` and `base crit score`. Loads without an entry are simulated with their plain load priority and left out of LCI-based outputs.
+9. **Use LCI** (`useLci`, default Yes), a selection for whether the information in the file upload described by 8. should be considered in the restoration analysis.
+    * If you don't want to include locational data or you don't have a file to upload, selecting "No" will cause whatever file, including the default file in the field described by 8, to be disregarded. 
+10. **Impact of LCI** (`lciImpact`, default High), which determines the level of impact LCI should have on the results of the simulation compared to user-selected load priorities as described by 6. 
     * Ratio of `LCI:Load Priorities` for each option: \
     `High: 1:1`, `Medium: 1:2.5`, `Low: 1:10`, `None: 0:1`
     * Selecting "None" excludes LCI from the simulation but includes it in the output for the sake of analysis. 
+    * How LCI is merged with priorities: each load's LCI (0 to 1) is first mapped onto the ONM priority scale as expLCI = e^(4.60517 x LCI), so LCI 0, 0.5 and 1 become about 1, 10 and 100. With k = 1.0 (High), 0.4 (Medium), 0.1 (Low) or 0.0 (None), the merged priority is sqrt((k x expLCI^2 + priority^2) / (1 + k)). If the load priorities file is empty (`{}`), the merged priority is max(1, k x expLCI). Loads without LCI keep their priority. The merged values are written to `loadWeightsMerged.json` and passed to ONM.
 
 
 ***
 
 ### Model Results
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_1_gen_volt_demand.png)
+![image](images/restoration_screenshots/resto_outputs_1_gen_volt_demand.png)
 
-11. A graph of generator profiles for the whole system over the course of the simulation. 
+11. A graph of generator profiles for the whole system over the course of the simulation: a stacked area chart of kW from Grid, Solar DG, Energy Storage and Diesel DG (each shown only if ONM reports that device type), plus Demand Not Served, at each hour. Energy Storage is plotted as the negative of the ONM storage setpoint. 
 
 12. A series of graphs of generator profiles for each microgrid. This also includes a graph of generator profiles in areas that are considered to be part of no microgrids. 
 
-13. A graph of voltage per-unit over the course of the simulation. 
+13. A graph of voltage per-unit over the course of the simulation: minimum, maximum and mean bus voltage at each hour. The y-axis is labeled "Power (p.u.)" but the values are voltages in per-unit. 
 
 14. A graph of demand served over the course of the simulation.  
     * <u>% Total Demand Served:</u> The percent of total demand that is successfully served by any resource.
-    * <u>% Demand in Microgrids Served:</u> The percent of demand in microgrids that is successfully served by any resource. 
-    * <u>% Additional Demand Servable via Microgrids:</u> The percent of additional demand that microgrid resources can support outside their predefined microgrid zones.
-    * <u>% Demand Served by Grid:</u> The percent of total demand served by the grid.
+    * <u>% Microgrid Demand Served:</u> The percent of demand in microgrids that is successfully served by any resource. 
+    * <u>% Non-Microgrid Demand Served By Microgrids:</u> The percent of additional demand that microgrid resources can support outside their predefined microgrid zones.
+    * <u>% Non-Microgrid Demand Served By Grid:</u> The percent of demand outside microgrids that is served by the grid.
+    * The screenshot above was taken with an earlier version and shows older legend names.
     <!-- https://github.com/lanl-ansi/PowerModelsONM.jl/blob/bbde2fd915d5c7a114035e60a46d85e9ad90d2dc/schemas/output-load_served.schema.json#L9 -->
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_2_outage_costs.png)
+![image](images/restoration_screenshots/resto_outputs_2_outage_costs.png)
 
 15. A graph of customer outage plots, illustrating estimated outage costs for each load with respect to total outage duration.
 
     * Outage cost curves for each load are estimated by interpolating data from [this analysis](https://eta-publications.lbl.gov/sites/default/files/lbnl-54365.pdf) by Lawton et al. to match the curve associated with the average kW of that load during the simulation. 
-    * That estimated outage cost curve is then scaled based on business type and season using data from that same analysis and subsequently adjusted for inflation from the time that data was collected.
+    * That estimated outage cost curve is then scaled based on business type and season using data from that same analysis and subsequently adjusted for inflation from the time that data was collected (a fixed factor of 1.78).
+    * Outage duration for a load is the number of hours it is shed during the simulation.
     * Outage cost curves are capped at 25 hours due to the limitations of the data even if outage durations extend past that point.
     
-16. A customer outage cost table containing sortable columns of the information graphed in 17.
+16. A customer outage cost table containing sortable columns of the information graphed in 15.: Customer Name, Duration (hours), Season, Time Average kW, Business Type, Load Name, Outage Cost ($).
+    * Only loads from the Customer Information file with an outage duration of at least 0.1 hours and a time average of at least 0.1 kW appear in 15., 16. and 17. Loads that are never shed are left out.
 
-17. A customer outage cost histogram color-coded by business type to illustrate how many loads incurred different degrees of estimated cost. 
+17. A customer outage cost histogram color-coded by business type to illustrate how many loads incurred different degrees of estimated cost. A dashed line marks the mean outage cost. 
 
-18. A graph of utility outage plots, illustrating lost kWh sales resulting from outages both hourly and cumulatively over the course of the simulation.
+18. A graph of utility outage plots, illustrating lost kWh sales resulting from outages both hourly ("kWh Sales Lost at Timestep") and cumulatively ("kWh Sales Lost Cumulative") over the course of the simulation. Values are in kWh; the plot title notes that they can be converted to dollars by multiplying by your $/kWh rate.
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_3_taofi_taodi.png)
+![image](images/restoration_screenshots/resto_outputs_3_taofi_taodi.png)
 
 19. A histogram of Time Average Outage Frequency Index (TAOFI) values. 
-    * Each load has its own TAOFI value, calculated as 
-    
-    ```math
-    \frac{1}{\text{the average period between the onset of outages (hr)}}
-    ```
+    * Each load has its own TAOFI value, calculated as `TAOFI = 1 / (average period between the onset of outages, in hours)`, computed as `(number of load sheds - 1) / (hour of last load shed - hour of first load shed)`.
     * A lower TAOFI value indicates more time between outages on average for a load.
     * TAOFI is undefined for loads that experience fewer than two outages during the simulation window.
 
-20. A scatter plot of TAOFI vs LCI for each load with a TAOFI value.
+20. A scatter plot of TAOFI vs LCI for each load that has an LCI value in the Load LCI Data file. Loads without a TAOFI value have no point.
     * This plot appears conditionally when the Use LCI dropdown in 9. is set to "Yes".
-    * This plot includes a correlation coefficient and a trendline that can be hovered for more details. 
+    * This plot includes a correlation coefficient (R, with a plain-language strength label, in the plot title) and a least-squares trendline that can be hovered for more details. 
     * Note that while this can be helpful in analyzing the relationship between the factors that contribute to LCI and the freqency of outages for each load during the simulation, the relationship between those variables is complex and should be analyzed in context of other information available.
         * If the Annualized Frequency of Lightning was heavily weighted when LCI was generated, we may naturally see a higher correlation during a simulated lightning storm. This is an example where causality may be more confidently inferred.
         * If % Age 65+ was heavily weighted when LCI was generated, it may be harder to infer causality, but observing a high correlation could aid in decision making about where to direct resources during outage events to better support the needs of older customers. 
@@ -146,61 +157,77 @@ _Include Locational Data in Analysis_
 21. A histogram of Time Average Outage Duration Index (TAODI) values. 
     * Each load has its own TAODI value, calculated as the percent of the total simulation time during which that load is experiencing an outage.
 
-22. A scatter plot of TAODI vs LCI for each load. 
+22. A scatter plot of TAODI vs LCI for each load that has an LCI value in the Load LCI Data file. 
     * This plot appears conditionally when the Use LCI dropdown in 9. is set to "Yes".
     * This plot includes a correlation coefficient and a trendline that can be hovered for more details.
     * Note that while this can be helpful in analyzing the the relationship between the factors that contribute to LCI and the total relative duration of outages for each load during the simulation, the relationship between those variables is complex and should be analyzed in context of other information available.
         * See the examples laid out in 20. 
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_4_OI_and_metrics.png)
+![image](images/restoration_screenshots/resto_outputs_4_OI_and_metrics.png)
 
 23. A plot of outage incidence for the whole system over the course of the simulation. Outage incidence is the percent of loads on a feeder experiencing an outage at a given time. The plot contains both unweighted and weighted outage incidence at each timestep as well as a mean line for each.
     * Unweighted outage incidence at each timestep is calculated as 
-    ```math
-    \frac{\text{\# loads experiencing an outage}}{\text{\# loads on the feeder}}
-    ```
-    * Unweighted outage incidence can also be thought of as the average load status at a timestep where
-    ```math
-    \text{status}(Load) = \begin{cases} 
-    1 & \text{if } Load \text{ is experiencing an outage} \\ 
-    0 & \text{otherwise}
-    \end{cases}
-    ```
-    * Weighted outage incidence is calculated by taking the weighted average load status at a timestep. Weights are taken from the load priorities that a user can upload in 6. with 1 as the default weight for loads that do not have an explicitly assigned priority. 
+
+            (number of loads experiencing an outage) / (number of loads on the feeder)
+
+    * Unweighted outage incidence can also be thought of as the average load status at a timestep where status(Load) is 1 if Load is experiencing an outage and 0 otherwise.
+    * Weighted outage incidence is calculated by taking the weighted average load status at a timestep. Weights are the merged priorities from `loadWeightsMerged.json` (the load priorities uploaded in 6., combined with LCI as described in 10.), with 1 as the default weight for loads that do not have an explicitly assigned priority. 
     * Weighted outage incidence can be used to analyze how effectively simulated restoration actions support the user's priorities compared to unweighted outage incidence which considers all loads identically.  
 
 24. A series of plots of outage incidence for each microgrid over the course of the simulation. This also includes a plot of outage incidence in areas that are considered to be part of no microgrids. 
 
 25. A table of simulation-constrained (SC) metrics for the whole system, for each microgrid, and for areas considered to be part of no microgrid. SC metrics are calculated for the course of the simulation, unlike their annual counterparts.
-    * The columns "Est. People Served", "LCI of Average Load", and "Avg. Load Priorities modified by LCI" rely on locational data and only appear conditionally when the Use LCI  dropdown in 13. is set to "Yes".
+    * Columns: Microgrid, SC-SAIDI, SC-SAIFI, SC-CAIDI, SC-CAIFI, Loads Served.
+    * Definitions, for the set of loads in the row: CS (customers served) = number of loads; CI (customer interruptions) = number of load shed actions; CMI (customer minutes interrupted) = total hours that loads are offline x 60; DCI (distinct customers interrupted) = number of loads offline at any point. SC-SAIDI = CMI / CS (minutes), SC-SAIFI = CI / CS, SC-CAIDI = CMI / CI (minutes), SC-CAIFI = CI / DCI. Loads Served is CS.
+    * The columns "Est. People Served", "LCI of Average Load", and "Avg. Load Priorities modified by LCI" rely on locational data and only appear conditionally when the Use LCI dropdown in 9. is set to "Yes".
+    * Est. People Served is the sum of the base crit scores (BCS) from the Load LCI Data file. LCI of Average Load is the percentile rank of the average locational crit score of the row's loads among all loads. Avg. Load Priorities modified by LCI is the mean merged priority of those loads.
     * Metrics that rely on locational data only consider loads in each microgrid that have locational data. 
 
 26. A table of simulation-constrained (SC) metrics organized by LCI quartiles. As in 25., SC metrics are calculated for the course of the simulation, unlike their annual counterparts.
     * This table only appears conditionally when the Use LCI dropdown in 9. is set to "Yes".
+    * Rows are Low LCI, Low-Medium LCI, High-Medium LCI and High LCI, split at the 25th, 50th and 75th percentiles of the loads' LCI values. Columns: LCI Quartile, SC-SAIDI, SC-SAIFI, SC-CAIDI, SC-CAIFI, Loads Served, Est. Household Residents Served, LCI of Average Residential Load, Avg. Load Priorities modified by LCI. The last three are computed the same way as Est. People Served, LCI of Average Load and Avg. Load Priorities modified by LCI in 25.
     * All metrics in this table only consider loads that have locational data. 
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_5_Timeline_Map.png)
+![image](images/restoration_screenshots/resto_outputs_5_Timeline_Map.png)
 
 27. A timeline of device actions taken during the simulation period for loads, switches, batteries, and generators. Actions include load shed, load pickup, switch opening, switch closing, battery control, and generator control.
+    * Columns: Device, Time, Action, Before, After. Before and After are open/closed for switches, online/offline for loads, and the real power setpoint in kW for generators and batteries.
+    * A Generator Control or Battery Control action is recorded when the device's real power setpoint changes by more than 50% from the previous time step.
 
 28. An outage map and time slider that allow users to visualize the device actions taken during the simulation that are detailed in the table in 27. 
     * <u>Map Key:</u> A base feeder map is drawn with black lines and grey nodes. As device actions are taken, those lines and nodes are drawn over in color to indicate the action taken. 
+
         | Appearance | Device Action |
         | :------------: | :------------ |
         | <span title="Black Line" style="color:#000000; font-size:1.4em; font-weight:bold;">━</span> | No Action Taken - Line |
-        | <span title="Orange Line" style="color:#f97e08; font-size:1.4em; font-weight:bold;">━</span> | Switch Opening |
-        | <span title="Purple Line" style="color:#9470d5; font-size:1.4em; font-weight:bold;">━</span> | Switch Closing |
+        | <span title="Orange Line" style="color:#FF8000; font-size:1.4em; font-weight:bold;">━</span> | Switch Opening |
+        | <span title="Purple Line" style="color:#9370DB; font-size:1.4em; font-weight:bold;">━</span> | Switch Closing |
         | <span title="Grey Circle" style="color:#808080; font-size:1.4em;">●</span> | No Action Taken - Other Circuit Object |
         | <span title="Blue Circle" style="color:#0000FF; font-size:1.4em;">●</span> | Load Shed |
         | <span title="Green Circle" style="color:#00C957; font-size:1.4em;">●</span> | Load Pickup |
         | <span title="Yellow Circle" style="color:#FFFF00; font-size:1.4em;">●</span> | Battery Control |
         | <span title="White Circle" style="color:#E0FFFF; font-size:1.4em;">●</span> | Generator Control |
-    * <u>Tooltips:</u> Users can click on a circuit object to bring up a tooltip detailing the device's coordinates, name, and microgrid ID if it has one. If a device action has been taken within the range of timesteps set with the two-way time slider, the tooltip for that device will also contain the latest action for the device in that range, at what timestep it occurred, and the device's state before and after that action. 
-    * <u>Time Slider:</u> A two-way time slider is located at the top of the map which sets the earliest and latest timestep for which device actions should be displayed. A feeder map with black lines and grey nodes is always drawn, then different colored lines and circles are drawn on top of that map to represent different device actions with ones that occur later in the timeline being drawn over earlier ones. This allows the feeder to be used in 3 different ways:
+    * <u>Tooltips:</u> Users can click on a circuit object to bring up a tooltip detailing the device's coordinates, name, microgrid ID if it has one, and kW if the object has a `kw` property. If a device action has been taken within the range of timesteps set with the two-way time slider, the tooltip for that device will also contain the latest action for the device in that range, at what timestep it occurred, and the device's state before and after that action. 
+    * <u>Time Slider:</u> A two-way time slider, with number boxes at each end, is located at the top of the map which sets the earliest and latest timestep for which device actions should be displayed. A feeder map with black lines and grey nodes is always drawn, then different colored lines and circles are drawn on top of that map to represent different device actions with ones that occur later in the timeline being drawn over earlier ones. This allows the feeder to be used in 3 different ways:
         * To visualize the state of all circuit objects on the map at a particular timestep, keep the left slider at 0 and move the right slider to the desired timestep. Since later device actions are drawn over earlier ones, the most recent actions for each device will be visible. For example, any loads that are grey or green are powered because since the start of the simulation, they were never shed (grey) or were shed at one point but their most recent action was load pickup. Likewise, any loads that are blue are not powered because their most recent action since the start of the simulation was load shed. 
         * To visualize device actions that occurred between two timesteps, adjust the the left slider to the lower timestep and the right slider to the higher timestep. Any actions that occurred before or after that range will not be visible on the map.
         * To visualize device actions that occurred at a specific timestep, move both the left and right sliders to that same timestep. 
 
-![image](https://github.com/nreca-bts/omf/blob/master/omf/docs/images/restoration_screenshots/resto_outputs_6_Files.png)
+![image](images/restoration_screenshots/resto_outputs_6_Files.png)
 
 29. A Raw Input and Output Files block present in every OMF model. Input files used in and output files generated by an instance of this model can be downloaded from here.
+
+***
+
+### Assumptions and Limitations
+
+* The model is hidden and under development.
+* Each time step is assumed to be one hour starting at hour 1: CMI multiplies offline time steps by 60 minutes, and TAOFI does not scale by step size.
+* Customer outage costs are capped at 25 hours of outage; when any duration exceeds 25 hours, the Customer Outage Plots title says so.
+* Lost kWh and Demand Not Served only include loads listed in the Customer Information file.
+* Every load in the Customer Information file must have a `daily` loadshape in the feeder.
+* PowerModelsONM must be installed (attempted automatically on first run), and `statsmodels` must be installed for the run to finish when LCI data is used.
+* Load names should be lowercase. The simplified circuit and ONM results use lowercase names, so Customer Information rows for names with uppercase letters get no outage cost, and Load LCI Data for such loads can stop the run when the LCI plots are built.
+* The Load Priorities file is required; upload a file containing `{}` to use default priorities.
+* The feeder simplification step drops any line of the converted OpenDSS file that contains the text `default`, `solve`, `show`, `calcv`, `voltagebases`, `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss` or `object=growthshape`, which can also remove objects whose names or properties contain those words.
+* LCI values are relative to the feeder analyzed in resilientCommunity.
