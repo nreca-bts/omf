@@ -200,7 +200,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 - Consumer compensation is overstated. The model computes compensation as an annual total, then places that annual total in every month of the Monthly Cost Comparison table and multiplies it by 12 for each year of the projection. This affects Total Consumer Compensation, Total Utility Costs, Net Utility Savings, the cash flow, PPA Compensation, NPV and SPP.
 - The JSON rate-structure route fails with an indexing error whenever the JSON contains a `demandratestructure`, which the bundled example file does. Use the CSV route.
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
-- The gas production upload writes its file name into the Demand Curve file-name box instead of its own box, so the displayed file names can be wrong after uploading a gas curve. Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
+- Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
 - If year-1 savings are less than or equal to year-1 recurring costs, the SPP is negative or the calculation fails with a division by zero.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.

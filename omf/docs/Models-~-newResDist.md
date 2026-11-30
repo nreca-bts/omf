@@ -102,7 +102,7 @@ The intended workflow in `work()` is:
   - `mitigation_circuit.dss` is never created.
   - The cost function is called with fewer arguments than it requires.
   - The map file for the output panel is never created.
-- The input form is not submitted as a file upload, so choosing a new Outage Data Input File changes only the name shown on the page. The CSV copied in when the model was created is the one the code reads.
+- A chosen Outage Data Input File is saved in the model folder when you run the model; with no new file, the CSV copied in when the model was created is used.
 - Only the first row of the outage CSV is considered.
 - In the rule table, a mitigation with any excluded causes (undergrounding, recloser) can never match, because the code tests whether the exclusion list is empty rather than whether the cause is in it.
 - The example outage CSV and default Critical Loads do not match the default feeder (see Input file formats).

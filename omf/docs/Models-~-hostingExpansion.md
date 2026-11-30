@@ -173,7 +173,7 @@ The steps are:
 - **Circuit not used for upgrades.** The upgrade planner always uses the frozen Iowa 240-bus data set. The circuit loaded in the model has no effect on the upgrade results. The model writes `circuit.dss`, but nothing reads it.
 - **Invalid Site ID or target stops the whole run.** A Site ID that is not in the frozen data set, or a target of 0, raises an error. The whole run then fails, and the load vs. solar chart is not produced either.
 - **Partial plans are hidden.** When the target is not achieved, only the warning is shown. The partial plan and the fallback hosting capacity are saved only in `output_optiUpgrResults.json`.
-- **File uploads do not reach the server.** The input form is not sent as `multipart/form-data`, so the browser sends only the file name. A file chosen with **Choose File** is not uploaded, and the run keeps using the default `input_mackelroy.csv` even though the displayed file name changes.
+- **Stored input files are reused.** A file chosen with **Choose File** is saved in the model folder when you run the model. With no new file, the run reuses the stored copy, which for a new model is the default `input_mackelroy.csv`.
 - **Placeholder files.** The SCADA, DER pipeline and new interconnection files are not used.
 - **AMI format.** The AMI tooltip describes a long format (busname, datetime, v, kW, kVAR), but the code needs the wide hourly format described above.
 - **Load and solar are matched by row, not by timestamp.** NSRDB timestamps are UTC. The AMI time column is ignored.
