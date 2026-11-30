@@ -9,7 +9,7 @@ from copy import deepcopy
 
 # OMF imports.
 import omf
-import omf.feeder
+from omf.solvers.gridlabd import feeder
 
 _GRIDLABD_AUTO_INSTALL_ENV = "OMF_GRIDLABD_AUTO_INSTALL"
 _gridlabd_install_checked = False
@@ -225,7 +225,7 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 		for attach in attachments:
 			with open (pJoin(workDir,attach),'w') as attachFile:
 				attachFile.write(str(attachments[attach]))
-		glmString = omf.feeder.sortedWrite(localTree)
+		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"
 		with open(pJoin(workDir, glmName),'w') as glmFile:
@@ -355,7 +355,7 @@ def _tests():
 	# Add climate in.
 	feederJson["attachments"]["climate.tmy2"] = tmyStr
 	dump_name = 'voltDump.csv'
-	omf.feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
+	feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
 	with tempfile.TemporaryDirectory(prefix='omf-gridlabd-') as work_dir:
 		testStudy = runInFilesystem(feederJson['tree'], feederJson['attachments'], workDir=work_dir)
 		voltage_dump = pJoin(work_dir, dump_name)
