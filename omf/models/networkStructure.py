@@ -22,6 +22,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = 'networkStructure determines whether connectivity information is correct, given voltage and/or distance information.'
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 hidden = True
 	
 def nodeToCoords(outageMap, nodeName):

@@ -24,6 +24,8 @@ from omf.solvers import decaf_cl
 
 # Model metadata
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
 hidden = False
 
 def checkCircuitSolar(modelDir, inputDict: dict):

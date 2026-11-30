@@ -72,6 +72,8 @@
         const gShowAddNewObjectsButton = {% if showAddNewObjectsButton %}{{ showAddNewObjectsButton | safe }}{% else %}null{% endif %};
         const gShowAttachmentsButton = {% if showAttachmentsButton %}{{ showAttachmentsButton | safe }}{% else %}null{% endif %};
         const gShowAddGeojsonButton = {% if showAddGeojsonButton %}{{ showAddGeojsonButton | safe }}{% else %}null{% endif %};
+        const gModelEngine = {% if modelEngine %}{{ modelEngine | safe }}{% else %}null{% endif %};
+        const gFeederFormat = {% if feederFormat %}{{ feederFormat | safe }}{% else %}null{% endif %};
     </script>
     <script type="module" src="/static/geoJsonMap/v3/main.js"></script>
   </body>

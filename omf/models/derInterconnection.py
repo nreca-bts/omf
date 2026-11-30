@@ -19,6 +19,8 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 tooltip = ('The derInterconnection model runs the key modelling and analysis steps involved '
 	'in a DER Impact Study including Load Flow computations, Short Circuit analysis, '
 	'and Effective Grounding screenings.')

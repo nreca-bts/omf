@@ -31,6 +31,8 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 tooltip = "Injects faults in to circuits and measures fault currents, voltages, and protective device response."
 hidden = False
 

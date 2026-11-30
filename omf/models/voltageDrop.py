@@ -18,6 +18,8 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 tooltip = "The voltageDrop model runs loadflow to show system voltages at all nodes."
 hidden = False
 

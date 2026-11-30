@@ -22,6 +22,8 @@ from omf.weather import get_ndfd_data
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 tooltip = "Model extreme weather and determine optimal investment for distribution resiliency."
 hidden = False
 

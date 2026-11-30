@@ -18,6 +18,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = 'The cvrDynamic model calculates the expected costs and benefits for implementing conservation voltage reduction on a given feeder circuit.'
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 
 def work(modelDir,inputDict):
 	'''This reads a glm file, changes the method of powerflow and reruns'''

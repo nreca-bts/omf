@@ -18,6 +18,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = 'The flisr model simulates fault location, isolation, and service restoration: it isolates a faulted line and closes tie switches to restore power to the isolated sections.'
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 hidden = True
 
 def safeInt(x):

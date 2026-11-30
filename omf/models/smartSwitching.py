@@ -31,6 +31,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = 'smartSwitching gives the expected reliability improvement from adding reclosers to a circuit.'
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 hidden = False
 
 def get_footer(file_):

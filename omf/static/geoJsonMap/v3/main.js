@@ -58,6 +58,26 @@ function main() {
  * @param {Nav} nav - a Nav instance
  * @returns {undefined}
  */
+/**
+ * - Describe the simulation engine for the top bar: the engine the model runs, or the engine the feeder was built for, and a warning
+ *   when the two differ. gModelEngine and gFeederFormat are set by the /displayMap route; other pages that load this script lack them.
+ * @returns {string}
+ */
+function getEngineLabel() {
+    const modelEngine = typeof gModelEngine === 'undefined' ? null : gModelEngine;
+    const feederFormat = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
+    if (modelEngine && feederFormat && modelEngine !== feederFormat) {
+        return ` (model runs ${modelEngine}, but this feeder is in ${feederFormat} format)`;
+    }
+    if (modelEngine) {
+        return ` (${modelEngine})`;
+    }
+    if (feederFormat) {
+        return ` (${feederFormat} feeder)`;
+    }
+    return '';
+}
+
 function setupNav(controller, nav) {
     if (!(controller instanceof FeatureController)) {
         throw TypeError('The "controller" argument must be instanceof FeatureController.');
@@ -67,7 +87,7 @@ function setupNav(controller, nav) {
     }
     const header = document.getElementsByTagName('header')[0];
     if (gIsOnline) {
-        nav.topNav.setHomepageName(`"${gThisFeederName}" from ${gThisModelName}`);
+        nav.topNav.setHomepageName(`"${gThisFeederName}" from ${gThisModelName}${getEngineLabel()}`);
     } else {
         nav.topNav.setHomepageName('');
     }

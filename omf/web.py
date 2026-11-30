@@ -2912,6 +2912,9 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		omd = json.load(f)
+	# Show which simulation engine the model runs, and the engine this feeder was built for.
+	model_engine = getattr(getattr(models, feeder_dict.get('modelType', ''), None), 'feederEngine', None)
+	feeder_format = models.__neoMetaModel__.feederFormat(omd)
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
 	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
@@ -2942,7 +2945,9 @@ def displayOmdMap(owner, modelName, feederNum):
 		isOnline=json.dumps(True),
 		showAddNewObjectsButton=json.dumps(True),
 		showAttachmentsButton=json.dumps(True),
-		showAddGeojsonButton=json.dumps(True))
+		showAddGeojsonButton=json.dumps(True),
+		modelEngine=json.dumps(model_engine),
+		feederFormat=json.dumps(feeder_format))
 
 
 # - (2026-04-13): This function currently isn't called from anywhere
