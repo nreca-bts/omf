@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		th {
@@ -24,19 +25,6 @@
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
 		}
 	</script>
-	<!--  Macro for direct file upload usage:
-		file_upload('fileInputID', 'userFileDisplayNameID', 'userFileDisplayNameID')
-		line 1: input for the actual file. There should be no value in inputDict that matches this one.
-		line 2: button for file upload, thats it.
-		line 3: the name of the file the user is using/inputting in. We wanna save this for display. Originally its set as the default.
-		line 4: This is hidden. This is the name of the file we want always = .csv name <- default naming convention 
-	-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -92,7 +80,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Meter Data Input File <span class="classic">Upload a .csv file of meter data. Format for input columns: busname, datetime, v_reading, kw_reading, kvar_reading.</span></label>
-				<div>{{ file_upload('AmiDataFile', 'AmiUIDisplay', 'AmiDataFileName') }}</div>
+				{{ file_chooser('AmiDataFile', 'AmiUIDisplay', data_file_name_id='AmiDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Load Power Factor (pu)
@@ -129,7 +117,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">XF Lookup Table <span class="classic">Upload a .csv file of lookup table of known service transformer kVA readings & impedances. Expected Columns are: 'kVA', 'R_ohms_LV', 'X_ohms_LV'</span></label>
-				<div>{{ file_upload('xfLookupDataFile', 'xfLookupUIDisplay', 'xfLookupDataFileName') }}</div>
+				{{ file_chooser('xfLookupDataFile', 'xfLookupUIDisplay', data_file_name_id='xfLookupDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<label class="tooltip" style="font-size: 14pt;">Customer to Transformer Pairing Data - Thermal Constrained Only<span class="classic"> Customer Transformer Pairing data is required for thermal hosting capacity for the sandia1 algorithm. Can either input customer data to compute or completed mapping</span></label>
@@ -161,12 +149,12 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Bus Coords<span class="classic"> Expected Columns are: 'busname', 'X', 'Y'</span></label>
-				<div>{{ file_upload('busCoordsDataFile', 'busCoordsUIDisplay', 'busCoordsDataFileName') }}</div>
+				{{ file_chooser('busCoordsDataFile', 'busCoordsUIDisplay', data_file_name_id='busCoordsDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<div class="shortInput">
 				<label class="tooltip">Completed Transformer Labeling Info<span class="classic"> If Transformer Customer mapping is already completed, can input the completed inputs here. Expected Columns are: 'busname', 'Transformer Index', 'X', 'Y'</span></label>
-				<div>{{ file_upload('completed_xfmrCustDataFile', 'completed_xfmrCustUIDisplay', 'completed_xfmrCustDataFileName') }}</div>
+				{{ file_chooser('completed_xfmrCustDataFile', 'completed_xfmrCustUIDisplay', data_file_name_id='completed_xfmrCustDataFileName', accept='.csv') }}
 			</div>
 			<script>
 				function toggleInputs() {

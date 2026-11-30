@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Library Imports -->
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
@@ -57,21 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="outageFile" type="file" style="display:none" onchange="handle_files(this.files,'outageData','outageFileName')">
-				<input id="outageData" name="outageData" value="{{allInputDataDict.outageData}}" type="hidden">
-				<div>
-					<label for="outageFile" class="fileButton">Choose File</label>
-					<input id="outageFileName" name="outageFileName" value="{{allInputDataDict.outageFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tie Line Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="tieFile" type="file" style="display:none" onchange="handle_files(this.files,'tieData','tieFileName')">
-				<input id="tieData" name="tieData" value="{{allInputDataDict.tieData}}" type="hidden">
-				<div>
-					<label for="tieFile" class="fileButton">Choose File</label>
-					<input id="tieFileName" name="tieFileName" value="{{allInputDataDict.tieFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('tieFile', 'tieFileName', contents_id='tieData') }}
 			</div>
 
 			<div class="shortInput">

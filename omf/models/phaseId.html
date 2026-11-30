@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		table {width: 80%;margin-left:auto; margin-right:auto;}
@@ -41,12 +42,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">AMI Meter Data (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="amiMeterFile" type="file" style="display:none" onchange="handle_files(this.files,'amiMeterData','amiMeterDataName')">
-				<input id="amiMeterData" name="amiMeterData" value="{{allInputDataDict.amiMeterData}}" type="hidden">
-				<div>
-					<label for="amiMeterFile" class="fileButton">Choose File</label>
-					<input id="amiMeterDataName" name="amiMeterDataName" value="{{allInputDataDict.amiMeterDataName}}" readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('amiMeterFile', 'amiMeterDataName', contents_id='amiMeterData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Clusters<span class="classic">Meters are assigned to clusters based on similar voltage. 7 is a good default, or set to to 3 * number of regulators + 2 on the system. Between 3 and 25 clusters is recommended.</span></label>

@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		#Metric {
@@ -53,12 +54,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Data (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="inputFile" type="file" style="display:none" onchange="handle_files(this.files,'file','fileName')">
-				<input id="file" name="file" value="{{allInputDataDict.file}}" type="hidden">
-				<div>
-					<label for="inputFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('inputFile', 'fileName', contents_id='file') }}
 			</div>
 			<div class="shortInput">
 				<label>Is the format of this file forecastLoad compliant?</label>

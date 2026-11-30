@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script type="text/javascript">
 		function showHideUpload(callingElementID) {
@@ -33,14 +34,6 @@
 		}
 	</script>
 </head>
-{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-	<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-	<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-	<div>
-		<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-		<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-	</div>
-{%- endmacro %}
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
@@ -95,13 +88,13 @@
 				<label class="tooltip">Training Data (.csv file) 
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
-				{{ insert_file_upload_block('trainFileName', 'trainingData') }}
+				{{ file_chooser('trainingDataHandler', 'trainFileName', contents_id='trainingData') }}
 			</div>
 			<div class="shortInput" id="testFile" style="display: none;">
 				<label class="tooltip">Testing Data (.csv file) 
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
-				{{ insert_file_upload_block('testFileName', 'testingData') }}
+				{{ file_chooser('testingDataHandler', 'testFileName', contents_id='testingData') }}
 			</div>			
 			<div class="shortInput" id="trainBuild">
 				<label class="tooltip">Training Building<span class="classic">Select the building to use for training</span></label>

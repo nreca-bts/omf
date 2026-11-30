@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Include Highcharts -->
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
@@ -90,21 +91,11 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'demandCurve','demandFileName')">
-				<input id="demandCurve" name="demandCurve" value="{{allInputDataDict.demandCurve}}" type="hidden">
-				<div>
-					<label for="demandCurveFile" class="fileButton">Choose File</label>
-					<input id="demandFileName" name="demandFileName" value="{{allInputDataDict.demandFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandCurveFile', 'demandFileName', contents_id='demandCurve') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				<input id="temperatureCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'temperatureCurve','temperatureFileName')">
-				<input id="temperatureCurve" name="temperatureCurve" value="{{allInputDataDict.temperatureCurve}}" type="hidden">
-				<div>
-					<label for="temperatureCurveFile" class="fileButton">Choose File</label>
-					<input id="temperatureFileName" name="temperatureFileName" value="{{allInputDataDict.temperatureFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', contents_id='temperatureCurve') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
@@ -143,12 +134,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Random Numbers for Water Heater (.csv file)<span class="classic"> A .csv file containing the random numbers to determine the water heater's water draw in gallons per minute. If the 'Use the user-provided random numbers?' input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save the water heater random numbers to a .csv file in the output files. Please see the documentation at the help link for the required format and example file.</span></label>
-				<input id="randomNumbersFile" type="file" style="display:none" onchange="handle_files(this.files,'randomNumbers','randomNumbersFileName')">
-				<input id="randomNumbers" name="randomNumbers" value="{{allInputDataDict.randomNumbers}}" type="hidden">
-				<div>
-					<label for="randomNumbersFile" class="fileButton">Choose File</label>
-					<input id="randomNumbersFileName" name="randomNumbersFileName" value="{{allInputDataDict.randomNumbersFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', contents_id='randomNumbers') }}
 			</div>
 			
 			<!-- Financial Inputs -->
@@ -166,12 +152,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Residential Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example residential rate structure.</span></label>
-				<input id="residentialRateStructureFile" type="file" style="display:none" onchange="handle_files(this.files,'residentialRateStructure','residentialRateStructureFileName')">
-				<input id="residentialRateStructure" name="residentialRateStructure" value="{{allInputDataDict.residentialRateStructure}}" type="hidden">
-				<div>
-					<label for="residentialRateStructureFile" class="fileButton">Choose File</label>
-					<input id="residentialRateStructureFileName" name="residentialRateStructureFileName" value="{{allInputDataDict.residentialRateStructureFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('residentialRateStructureFile', 'residentialRateStructureFileName', contents_id='residentialRateStructure') }}
 			</div>
 			<!--
 			<div class="shortInput">

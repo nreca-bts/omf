@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		.tab {
@@ -101,14 +102,6 @@
 		}
 	</script>
 </head>
-{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-	<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-	<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-	<div>
-		<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-		<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-	</div>
-{%- endmacro %}
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
@@ -199,13 +192,13 @@
 				<label class="tooltip">Peak Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
-				{{ insert_file_upload_block('peakLoadFileName','peakLoadData') }}
+				{{ file_chooser('peakLoadDataHandler', 'peakLoadFileName', contents_id='peakLoadData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Min Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including expected file format</span>
 				</label>
-				{{ insert_file_upload_block('minLoadFileName','minLoadData') }}
+				{{ file_chooser('minLoadDataHandler', 'minLoadFileName', contents_id='minLoadData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Display Format<span class="classic">Geospatial shows the circuit the same way it was defined in the feeder editor. Force Directed uses an algorithm to show the circuit elements evenly spaced (useful for circuits without location data).</span></label>

@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
 	<!-- Plotly  Import -->
@@ -29,14 +30,6 @@
         }
     </style>
 </head>
-{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-	<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-	<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-	<div>
-		<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-		<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-	</div>
-{%- endmacro %}
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
@@ -70,19 +63,19 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Aggregate Net Loads (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('meterFileName', 'meterData') }}
+				{{ file_chooser('meterDataHandler', 'meterFileName', contents_id='meterData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar Load (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('solarFileName', 'solarData') }}
+				{{ file_chooser('solarDataHandler', 'solarFileName', contents_id='solarData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">LatLon Coordinates Dynamic (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('latLonFileName', 'latLonData') }}
+				{{ file_chooser('latLonDataHandler', 'latLonFileName', contents_id='latLonData') }}
 			</div>
 			<div style="display:none" class="shortInput">
 				<label class="tooltip">Weather Coordinates (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('weatherFileName', 'weatherData') }}
+				{{ file_chooser('weatherDataHandler', 'weatherFileName', contents_id='weatherData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Start Date<span class="classic">Enter start date of the period you are uploading.</span></label>

@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		#Metric {
@@ -116,12 +117,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'demandCurve','fileName')">
-				<input id="demandCurve" name="demandCurve" value="{{allInputDataDict.demandCurve}}" type="hidden">
-				<div>
-					<label for="demandCurveFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Time Of Use Price Information</p>
@@ -129,12 +125,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Price Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				<input id="priceCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'priceCurve','priceFileName')">
-				<input id="priceCurve" name="priceCurve" value="{{allInputDataDict.priceCurve}}" type="hidden">
-				<div>
-					<label for="priceCurveFile" class="fileButton">Choose File</label>
-					<input id="priceFileName" name="priceFileName" value="{{allInputDataDict.priceFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('priceCurveFile', 'priceFileName', contents_id='priceCurve') }}
 			</div>
 			<div class="shortInput">
 				<label></label>

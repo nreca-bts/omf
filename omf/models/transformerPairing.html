@@ -1,20 +1,9 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Library Imports -->
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
 
-	<!-- 
-			file_upload('fileInputID', 'userInputVoltage', 'voltageDataFileName')
-			<input> line 1: input for the actual file.
-			the name of the file the user is using/inputting in. We wanna save this for display. Originally it's set as the default.
-			This is hidden. This is the name of the file we want always = .csv name <- default naming convention 
-		-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
 
 </head>
 <body>
@@ -48,15 +37,15 @@
 			<br>
 			<div class="shortInput">
 				<label class="tooltip">Voltage AMI - Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('voltageDataFile', 'userInputVoltageDisplayName', 'voltageDataFileName' )}}</div>
+				{{ file_chooser('voltageDataFile', 'userInputVoltageDisplayName', data_file_name_id='voltageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Real Power - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('realPowerDataFile', 'userInputRealDisplayName', 'realPowerDataFileName') }}</div>
+				{{ file_chooser('realPowerDataFile', 'userInputRealDisplayName', data_file_name_id='realPowerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput"> 
 				<label class="tooltip">Customer ID Data - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('customerIDDataFile', 'userInputCustIDDisplayName', 'customerIDDataFileName') }}</div>
+				{{ file_chooser('customerIDDataFile', 'userInputCustIDDisplayName', data_file_name_id='customerIDDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<div class="shortInput">
@@ -69,11 +58,11 @@
 			<br>
 			<div class="shortInput" id="customerLatLong"> 
 				<label class="tooltip">Customer Latitude & Longitutde - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('customerLatLongDataFile', 'userInputCustLatLongDisplayName', 'customerLatLongDataFileName') }}</div>
+				{{ file_chooser('customerLatLongDataFile', 'userInputCustLatLongDisplayName', data_file_name_id='customerLatLongDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput" id="reactivePower"> 
 				<label class="tooltip">Reactive Power - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('reactivePowerDataFile', 'userInputReactiveDisplayName', 'reactivePowerDataFileName') }}</div>
+				{{ file_chooser('reactivePowerDataFile', 'userInputReactiveDisplayName', data_file_name_id='reactivePowerDataFileName', accept='.csv') }}
 			</div>	
 			<hr>
 			{{ omfModelButtons }}

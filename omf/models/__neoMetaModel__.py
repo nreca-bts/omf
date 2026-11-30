@@ -7,13 +7,15 @@ import json, os, tempfile, webbrowser, math, shutil, datetime, multiprocessing, 
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import wraps
-from jinja2 import Template
+from jinja2 import Template, Environment, FileSystemLoader
 import pandas as pd
 import omf.models
 from omf import web
 
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
+# Model pages can import shared macros, such as the file chooser, from omf/templates.
+_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')))
 _omfDir = os.path.dirname(_myDir)
 
 def metadata(fileUnderObject):
@@ -22,7 +24,7 @@ def metadata(fileUnderObject):
 	fileName = os.path.basename(fileUnderObject)
 	modelName = fileName[0:fileName.rfind('.')]
 	with open(pJoin(_myDir, modelName+".html")) as f:
-		template = Template(f.read()) #HTML Template for showing output.
+		template = _modelTemplateEnvironment.from_string(f.read()) #HTML Template for showing output.
 	return modelName, template
 
 def heavyProcessing(modelDir, test_mode=False):

@@ -1365,12 +1365,21 @@ def runModel():
 	# Remove internal keys that the form should never set
 	pData.pop("_csrf_token", None)
 	pData.pop("viewers", None)
+	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
+	for clearedFile in request.form.getlist("_omfDeleteFile"):
+		safeFileName = secure_filename(clearedFile)
+		if not safeFileName or safeFileName.casefold() in _RESERVED_FILENAMES_FOLDED:
+			continue
+		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
+		if os.path.isfile(clearedPath):
+			os.remove(clearedPath)
 	# File upload handling
 	for file_field, file in request.files.items():
 		if secure_filename(file.filename):
 			safeFileField = secure_filename(file_field)
-			if safeFileField in _RESERVED_FILENAMES:
+			if safeFileField.casefold() in _RESERVED_FILENAMES_FOLDED:
 				continue
 			file.save(path_manager.join('data', 'Model', user, modelName, safeFileField))
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
@@ -2350,6 +2359,8 @@ _RESERVED_FILENAMES = frozenset([
 	'allInputData.json', 'gridError.txt', 'error.txt', 'weatherError.txt',
 	'matError.txt', 'cimError.txt',
 ])
+# Some filesystems ignore case, so compare reserved names without it.
+_RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
 
 
 def _cancel_pid_processes(model_dir):

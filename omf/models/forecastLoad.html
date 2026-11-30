@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		table {width: 80%;margin-left:auto; margin-right:auto;}
@@ -40,21 +41,11 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Demand and Temp Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandTempFile" type="file" style="display:none" onchange="handle_files(this.files,'demandTemp','fileName')">
-				<input id="demandTemp" name="demandTemp" value="{{allInputDataDict.demandTemp}}" type="hidden">
-				<div>
-					<label for="demandTempFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandTempFile', 'fileName', contents_id='demandTemp') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Neural Net Long-Term Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="nnFile" type="file" style="display:none" onchange="handle_files(this.files,'nn','fileName')">
-				<input id="nn" name="nn" value="{{allInputDataDict.nn}}" type="hidden">
-				<div>
-					<label for="nnFile" class="fileButton">Choose File</label>
-					<input id="nnFileName" name="nnFileName" value="{{allInputDataDict.nnFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('nnFile', 'nnFileName', contents_id='nn') }}
 			</div>
 			<div class="shortInput">
 				<label>Number of partitions for Prophet training<span class="classic">If 0 then don't run prophet. Otherwise this is the number of hours ahead the forecast will be for (up to 24).</span></label>
@@ -66,12 +57,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">ML Specifications (.json file, optional)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="katSpecFile" type="file" style="display:none" onchange="handle_files(this.files,'katSpec','katSpecFileName')">
-				<input id="katSpec" name="katSpec" value="{{allInputDataDict.katSpec}}" type="hidden">
-				<div>
-					<label for="katSpecFile" class="fileButton">Choose File</label>
-					<input id="katSpecFileName" name="katSpecFileName" value="{{allInputDataDict.katSpecFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('katSpecFile', 'katSpecFileName', contents_id='katSpec') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Exponential Forecast Specs</p>

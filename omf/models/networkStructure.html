@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 	/*Styles here*/
@@ -57,21 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Voltage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="voltageFile" type="file" style="display:none" onchange="handle_files(this.files,'voltageData','voltageFileName')">
-				<input id="voltageData" name="voltageData" value="{{allInputDataDict.voltageData}}" type="hidden">
-				<div>
-					<label for="voltageFile" class="fileButton">Choose File</label>
-					<input id="voltageFileName" name="voltageFileName" value="{{allInputDataDict.voltageFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('voltageFile', 'voltageFileName', contents_id='voltageData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Training Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="trainingFile" type="file" style="display:none" onchange="handle_files(this.files,'trainingData','trainingFileName')">
-				<input id="trainingData" name="trainingData" value="{{allInputDataDict.trainingData}}" type="hidden">
-				<div>
-					<label for="trainingFile" class="fileButton">Choose File</label>
-					<input id="trainingFileName" name="trainingFileName" value="{{allInputDataDict.trainingFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('trainingFile', 'trainingFileName', contents_id='trainingData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use Distance?<span class="classic">If yes, use distance data to help determine the accuracy of the feeder's connectivity.</span></label>

@@ -424,3 +424,326 @@ function editFeeder(modelName, feederNum) {
 	studyUser = allInputData.user
 	window.open('/displayMap/' + studyUser + '/' + modelName + '/' + feederNum, '_blank');
 }
+
+// Shared file chooser for model input pages (macro in omf/templates/fileChooser.html).
+// Text mode keeps the file's text in a hidden form field. Upload mode posts the file itself,
+// which the server saves in the model folder. In both modes the user can view, edit or clear
+// the file before Run.
+var omfFileChooser = (function() {
+	// Larger files can be viewed (the first part only) but not edited in the browser.
+	var MAX_VIEW_CHARS = 1000000
+	var MAX_EDIT_CHARS = 5000000
+	var BINARY_EXTENSIONS = ['h5', 'hdf5', 'keras', 'xlsx', 'xls', 'zip', 'gz', 'tar', 'pkl', 'pickle', 'npy', 'npz', 'mat', 'png', 'jpg', 'jpeg', 'gif', 'pdf', 'docx', 'parquet', 'sqlite', 'db']
+	var modal = null
+
+	function findIn(root, attributeName) {
+		// Look up the chooser's own elements inside it, so duplicate ids elsewhere on the page do not matter.
+		var id = root.getAttribute(attributeName)
+		if (!id) {
+			return null
+		}
+		return root.querySelector('[id="' + id.replace(/(["\\])/g, '\\$1') + '"]')
+	}
+
+	function parts(element) {
+		var root = element.closest('.omfFileChooser')
+		return {
+			root: root,
+			mode: root.getAttribute('data-mode'),
+			fileInput: findIn(root, 'data-file-input-id'),
+			nameInput: findIn(root, 'data-name-id'),
+			contentsInput: findIn(root, 'data-contents-id'),
+			dataFileNameInput: findIn(root, 'data-data-file-name-id')
+		}
+	}
+
+	function displayName(p) {
+		if (p.fileInput.files.length) {
+			return p.fileInput.files[0].name
+		}
+		return p.nameInput.value || (p.dataFileNameInput ? p.dataFileNameInput.value : '')
+	}
+
+	function isBinaryName(name) {
+		var match = /\.([A-Za-z0-9]+)$/.exec(name || '')
+		return !!match && BINARY_EXTENSIONS.indexOf(match[1].toLowerCase()) !== -1
+	}
+
+	function setEdited(p, edited) {
+		var badge = p.root.querySelector('.omfFileChooserEdited')
+		if (badge) {
+			badge.hidden = !edited
+		}
+	}
+
+	function deleteMarker(p) {
+		return p.root.querySelector('input[name="_omfDeleteFile"]')
+	}
+
+	function unmarkDelete(p) {
+		var marker = deleteMarker(p)
+		if (marker) {
+			marker.parentNode.removeChild(marker)
+		}
+	}
+
+	function pageValue(id) {
+		var element = document.getElementById(id)
+		if (element && element.value) {
+			return element.value
+		}
+		return (typeof allInputData !== 'undefined' && allInputData) ? allInputData[id] : ''
+	}
+
+	function storedFileUrl(fileName) {
+		return '/downloadModelData/' + encodeURIComponent(pageValue('user')) + '/' + encodeURIComponent(pageValue('modelName')) + '/' + encodeURIComponent(fileName)
+	}
+
+	function describe(text) {
+		var lines = text ? text.split('\n').length - (text.charAt(text.length - 1) === '\n' ? 1 : 0) : 0
+		return lines.toLocaleString() + (lines === 1 ? ' line, ' : ' lines, ') + text.length.toLocaleString() + ' characters.'
+	}
+
+	function loadText(p, done) {
+		// Get the file's text: the hidden field in text mode; in upload mode, the newly chosen file,
+		// or else the copy stored with the model on the server.
+		var name = displayName(p)
+		if (isBinaryName(name)) {
+			return done('"' + name + '" is a binary file, so it cannot be shown as text.')
+		}
+		if (p.mode === 'text') {
+			if (!p.contentsInput.value && !p.nameInput.value) {
+				return done('No file has been chosen.')
+			}
+			return done(null, p.contentsInput.value)
+		}
+		if (p.fileInput.files.length) {
+			var reader = new FileReader()
+			reader.onload = function() { done(null, reader.result) }
+			reader.onerror = function() { done('The file could not be read.') }
+			reader.readAsText(p.fileInput.files[0])
+			return
+		}
+		if (deleteMarker(p)) {
+			return done('This file will be deleted when you run the model.')
+		}
+		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
+		if (!stored) {
+			return done('No file has been uploaded.')
+		}
+		fetch(storedFileUrl(stored), {credentials: 'same-origin'}).then(function(response) {
+			// A redirect means a login or permission check answered with a page instead of the file.
+			if (!response.ok || response.redirected) {
+				throw new Error('HTTP ' + response.status)
+			}
+			return response.text()
+		}).then(function(text) {
+			done(null, text)
+		}, function() {
+			done('The stored copy of this file could not be loaded. If your session has expired, reload the page and try again.')
+		})
+	}
+
+	function closeModal() {
+		if (modal) {
+			modal.style.display = 'none'
+			modal.querySelector('.omfFileChooserText').value = ''
+		}
+	}
+
+	function requestClose() {
+		// Closing without Save keeps the file as it was, so ask first if the text was changed.
+		var textArea = modal.querySelector('.omfFileChooserText')
+		if (modal.originalText !== null && textArea.value !== modal.originalText && !confirm('Discard your changes to this file?')) {
+			return
+		}
+		closeModal()
+	}
+
+	function openModal(title, info, text, onSave) {
+		if (!modal) {
+			modal = document.createElement('div')
+			modal.className = 'omfFileChooserModal'
+			modal.innerHTML = '<div class="omfFileChooserDialog" role="dialog" aria-modal="true">' +
+				'<p class="omfFileChooserTitle"></p>' +
+				'<p class="omfFileChooserInfo"></p>' +
+				'<textarea class="omfFileChooserText" spellcheck="false" wrap="off"></textarea>' +
+				'<div class="omfFileChooserDialogButtons">' +
+				'<button type="button" class="omfFileChooserSave">Save</button>' +
+				'<button type="button" class="omfFileChooserCancel">Close</button>' +
+				'</div></div>'
+			document.body.appendChild(modal)
+			modal.querySelector('.omfFileChooserCancel').addEventListener('click', requestClose)
+			// Close on a click on the backdrop, but not when a text selection merely ends there.
+			var pressedOnBackdrop = false
+			modal.addEventListener('mousedown', function(event) {
+				pressedOnBackdrop = event.target === modal
+			})
+			modal.addEventListener('click', function(event) {
+				if (event.target === modal && pressedOnBackdrop) {
+					requestClose()
+				}
+			})
+			document.addEventListener('keydown', function(event) {
+				if (event.key === 'Escape' && modal.style.display !== 'none') {
+					requestClose()
+				}
+			})
+		}
+		var textArea = modal.querySelector('.omfFileChooserText')
+		var saveButton = modal.querySelector('.omfFileChooserSave')
+		modal.querySelector('.omfFileChooserTitle').textContent = title
+		modal.querySelector('.omfFileChooserInfo').textContent = info
+		textArea.value = text
+		textArea.readOnly = !onSave
+		// Compare later edits with the text as the box holds it (browsers turn CRLF line breaks into LF).
+		modal.originalText = onSave ? textArea.value : null
+		saveButton.style.display = onSave ? '' : 'none'
+		saveButton.onclick = function() {
+			onSave(textArea.value)
+			closeModal()
+		}
+		modal.querySelector('.omfFileChooserCancel').textContent = onSave ? 'Cancel' : 'Close'
+		modal.style.display = ''
+		textArea.scrollTop = 0
+		textArea.focus()
+	}
+
+	function choose(fileInput) {
+		var p = parts(fileInput)
+		var file = fileInput.files[0]
+		if (!file) {
+			return
+		}
+		if (p.mode === 'text') {
+			var reader = new FileReader()
+			reader.onload = function() {
+				p.contentsInput.value = reader.result
+				p.nameInput.value = file.name
+				setEdited(p, false)
+				// The text now lives in the hidden field; reset the picker so choosing the same file again reloads it.
+				fileInput.value = ''
+			}
+			reader.onerror = function() {
+				alert('"' + file.name + '" could not be read.')
+				fileInput.value = ''
+			}
+			reader.readAsText(file)
+			return
+		}
+		p.nameInput.value = file.name
+		setEdited(p, false)
+		unmarkDelete(p)
+	}
+
+	function view(button) {
+		var p = parts(button)
+		loadText(p, function(error, text) {
+			if (error) {
+				return alert(error)
+			}
+			var info = describe(text)
+			if (text.length > MAX_VIEW_CHARS) {
+				info += ' Showing the first ' + MAX_VIEW_CHARS.toLocaleString() + ' characters.'
+				text = text.slice(0, MAX_VIEW_CHARS)
+			}
+			openModal(displayName(p), info, text, null)
+		})
+	}
+
+	function save(p, text) {
+		if (p.mode === 'text') {
+			p.contentsInput.value = text
+		} else {
+			// Replace the chosen or stored file with the edited text; it is uploaded on Run.
+			var name = displayName(p) || 'edited.csv'
+			var transfer = new DataTransfer()
+			transfer.items.add(new File([text], name, {type: 'text/plain'}))
+			p.fileInput.files = transfer.files
+			if (!p.nameInput.value) {
+				p.nameInput.value = name
+			}
+			unmarkDelete(p)
+		}
+		setEdited(p, true)
+	}
+
+	function edit(button) {
+		var p = parts(button)
+		if (p.fileInput.disabled) {
+			return alert('This file input is turned off by another setting on this page.')
+		}
+		loadText(p, function(error, text) {
+			if (error) {
+				return alert(error)
+			}
+			if (text.length > MAX_EDIT_CHARS) {
+				return alert('This file is too large to edit in the browser. Edit it on your computer and choose it again.')
+			}
+			openModal('Editing ' + displayName(p), describe(text) + ' Save keeps your changes for the next Run.', text, function(newText) {
+				save(p, newText)
+			})
+		})
+	}
+
+	function clear(button) {
+		var p = parts(button)
+		if (p.fileInput.disabled) {
+			return alert('This file input is turned off by another setting on this page.')
+		}
+		if (p.mode === 'text') {
+			if (!p.contentsInput.value && !p.nameInput.value) {
+				return
+			}
+			if (!confirm('Clear ' + (p.nameInput.value || 'this file') + '? The model will run without it unless you choose another file.')) {
+				return
+			}
+			p.fileInput.value = ''
+			p.contentsInput.value = ''
+			p.nameInput.value = ''
+			setEdited(p, false)
+			return
+		}
+		if (p.fileInput.files.length) {
+			// Discard the file chosen or edited in this browser; the copy stored with the model stays.
+			p.fileInput.value = ''
+			p.nameInput.value = p.nameInput.defaultValue
+			setEdited(p, false)
+			return
+		}
+		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
+		if (!stored || deleteMarker(p)) {
+			return
+		}
+		if (!confirm('Delete the stored copy of ' + (p.nameInput.value || stored) + ' from this model when you next run it? If the model needs this file, choose another one before you run it.')) {
+			return
+		}
+		p.nameInput.value = ''
+		// Ask the server to delete the stored copy when the model is run.
+		var marker = document.createElement('input')
+		marker.type = 'hidden'
+		marker.name = '_omfDeleteFile'
+		marker.value = stored
+		p.root.appendChild(marker)
+	}
+
+	function prepareForms() {
+		// Upload mode posts files, which only multipart forms can carry.
+		var choosers = document.querySelectorAll('.omfFileChooser[data-mode="upload"]')
+		for (var i = 0; i < choosers.length; i++) {
+			var form = choosers[i].closest('form')
+			if (form) {
+				form.enctype = 'multipart/form-data'
+				form.encoding = 'multipart/form-data'
+			}
+		}
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', prepareForms)
+	} else {
+		prepareForms()
+	}
+
+	return {choose: choose, view: view, edit: edit, clear: clear}
+})()
