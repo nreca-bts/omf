@@ -112,7 +112,7 @@ def work(modelDir, inputDict):
 	#endDate = endYear + '-' + endMonth + '-' + endDay
 	
 	#end date is manually set for time being before addressing year issue
-	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, closed='left', freq='15T', tz='UTC')
+	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, inclusive='left', freq='15min', tz='UTC')
 	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature']).fillna(np.nan)
 	fifteenMinuteTimestamps.index.rename('date', inplace=True)
 	#fifteenMinuteTimestamps.to_csv("true.csv")

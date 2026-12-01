@@ -186,7 +186,7 @@ def nextDayPeakKatrinaForecast(
 	from sklearn.svm import SVR
 
 	# loading rawData into pandas
-	datetime_index = pd.date_range(start=startDate, periods=len(rawData), freq="H")
+	datetime_index = pd.date_range(start=startDate, periods=len(rawData), freq="h")
 	input_df = pd.DataFrame(rawData, index=datetime_index)
 	input_df.columns = ["demand", "tdy_temp"]
 	input_df.to_csv(pJoin(modelDir, "indata.csv"))
@@ -203,13 +203,13 @@ def nextDayPeakKatrinaForecast(
 	df["tmr_temp"] = tmp.shift(-1)
 
 	# finessing the demand
-	de = input_df.demand.resample("H").mean()
+	de = input_df.demand.resample("h").mean()
 	peak_demand = de.resample("D").max()
 	peak_time = de.resample("D").aggregate(
 		lambda S: S.idxmax().hour + S.idxmax().minute / 60
 	)
 	# calculating two peaks per day: 0-12, 12-24
-	peak_time_12 = de.resample("12H").aggregate(
+	peak_time_12 = de.resample("12h").aggregate(
 		lambda S: S.idxmax().hour + S.idxmax().minute / 60
 	)
 	peak_time_m = peak_time_12[peak_time_12.index.hour == 0]
@@ -285,7 +285,7 @@ def prophetForecast(rawData, startDate, modelDir, partitions):
 	prophet = Prophet()
 
 	# put dates in df
-	dates = pd.date_range(start=startDate, periods=len(rawData), freq="H")
+	dates = pd.date_range(start=startDate, periods=len(rawData), freq="h")
 	input_df = pd.DataFrame(rawData, columns=["y", "temp"])
 	input_df["ds"] = dates.to_pydatetime()
 	input_df.to_csv(pJoin(modelDir, "prophetin.csv"))
