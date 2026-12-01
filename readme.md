@@ -63,9 +63,9 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | Model | Question it answers | Inputs | Outputs |
 | --- | --- | --- | --- |
 | [microgridDesign](./omf/docs/Models-~-microgridDesign.md) | Which mix of generation and storage is economical for a site? | A year of load, site details, tariffs, technology costs, and outage assumptions | REopt equipment sizing, financial results, dispatch, and outage resilience |
-| [pvWatts](./omf/docs/Models-~-pvWatts.md) | How much electricity would a PV system generate? | Site, array size and orientation, inverter efficiency, and simulation period | Estimated AC generation over time |
+| [pvWatts](./omf/docs/Models-~-pvWatts.md) | How much electricity would a PV system generate? | Site, array size and orientation, losses, and simulation period | Estimated AC generation over time |
 | [solarCashflow](./omf/docs/Models-~-solarCashflow.md) | How might member-owned solar change utility finances and customer bills? | Utility costs and rates, member counts, and solar adoption and size | Monthly generation, revenue, and bills for solar and non-solar members |
-| [solarConsumer](./omf/docs/Models-~-solarConsumer.md) | How do rooftop purchase, community solar, and a solar PPA compare for a household? | Site, monthly use, retail and solar prices, and metering rules | Estimated generation and costs under each option |
+| [solarConsumer](./omf/docs/Models-~-solarConsumer.md) | How do rooftop purchase, community solar, and a solar PPA compare for a household? | Site and PV specifications plus prices and financing assumptions | Estimated generation and costs under each option |
 | [solarFinancial](./omf/docs/Models-~-solarFinancial.md) | What is the financial return of a PV project? | Site, PV specs, installation and operating costs, and energy value | Generation estimates, annual and cumulative cash flow, and project returns |
 | [solarSunda](./omf/docs/Models-~-solarSunda.md) | How does financing affect a co-op solar project's cost? | Project site and size, construction costs, and financing assumptions | Cost breakdown and levelized cost by financing structure |
 | [storageArbitrage](./omf/docs/Models-~-storageArbitrage.md) | What could a battery earn by charging at low prices and discharging at high prices? | Hourly prices, load, and battery specifications and costs | Charge and discharge schedule and estimated arbitrage value |
@@ -77,9 +77,9 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | Model | Question it answers | Inputs | Outputs |
 | --- | --- | --- | --- |
 | [anomalyDetector](./omf/docs/Models-~-anomalyDetector.md) | Which load readings look unusually high or low? | Time-stamped demand history and, for some methods, weather | Demand plots with flagged observations |
-| [demandResponse](./omf/docs/Models-~-demandResponse.md) | How might customers respond to a peak-time rebate, critical-peak, or time-of-use rate? | A year of hourly demand and program or rate assumptions | Changed load profile, peak reduction, and costs and benefits |
+| [demandResponse](./omf/docs/Models-~-demandResponse.md) | How might customers respond to a new rate or direct load control program? | A year of hourly demand and program or rate assumptions | Changed load profile, peak reduction, and costs and benefits |
 | [disaggregation](./omf/docs/Models-~-disaggregation.md) | Which appliances account for a site's measured demand? | Whole-site power data and appliance-level training data | Estimated appliance demand curves and energy shares |
-| [forecastLoad](./omf/docs/Models-~-forecastLoad.md) | How accurately would several day-ahead methods have forecast my hourly load? | Historical demand and temperature data | Backtested hourly forecasts, actuals, and error metrics by method |
+| [forecastLoad](./omf/docs/Models-~-forecastLoad.md) | What will hourly demand look like tomorrow? | Historical demand and forecast temperature data | Hourly forecasts, actuals, and error metrics by method |
 | [forecastTool](./omf/docs/Models-~-forecastTool.md) | How likely is tomorrow to set the month's demand peak? | Historical load, temperature, and optional saved forecast models | Day-ahead demand and likelihood of setting the monthly peak |
 | [phaseId](./omf/docs/Models-~-phaseId.md) | Which phase is each meter likely connected to? | AMI voltage time series, meter IDs, and recorded phases | Inferred phases, confidence, and flagged discrepancies |
 | [transformerPairing](./omf/docs/Models-~-transformerPairing.md) | Which meters may be mapped to the wrong transformer? | Customer IDs and AMI voltage, real power, and reactive power | Suspected mapping corrections and correlation results |

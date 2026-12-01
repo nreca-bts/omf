@@ -355,7 +355,7 @@ def _tests():
 	# Add climate in.
 	feederJson["attachments"]["climate.tmy2"] = tmyStr
 	dump_name = 'voltDump.csv'
-	feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
+	omf.feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
 	with tempfile.TemporaryDirectory(prefix='omf-gridlabd-') as work_dir:
 		testStudy = runInFilesystem(feederJson['tree'], feederJson['attachments'], workDir=work_dir)
 		voltage_dump = pJoin(work_dir, dump_name)
