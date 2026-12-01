@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		table {
@@ -36,7 +37,7 @@
 	<div id="input" class="content">
 		<form name= "inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<div class="shortInput">
-				<label>Model Type <a href="/docs/" target="_blank">Help?</a></label>
+				<label>Model Type <a href="/docs/Models-~-flisr" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
@@ -66,12 +67,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tie Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="tieFile" type="file" style="display:none" onchange="handle_files(this.files,'tieData','tieFileName')">
-				<input id="tieData" name="tieData" value="{{allInputDataDict.tieData}}" type="hidden">
-				<div>
-					<label for="tieFile" class="fileButton">Choose File</label>
-					<input id="tieFileName" name="tieFileName" value="{{allInputDataDict.tieFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('tieFile', 'tieFileName', contents_id='tieData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Radial?<span class="classic">If yes, a simplification to the algorithm will be used.</span></label>

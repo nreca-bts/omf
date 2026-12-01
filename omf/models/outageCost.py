@@ -25,6 +25,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = 'outageCost calculates reliability metrics and creates a leaflet graph based on data from an input csv file.'
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 hidden = False
 
 def datetime_to_float(d):

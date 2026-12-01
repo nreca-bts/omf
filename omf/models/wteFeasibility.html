@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Include Highcharts -->
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
@@ -61,35 +62,20 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'demandCurve','fileName')">
-				<input id="demandCurve" name="demandCurve" value="{{allInputDataDict.demandCurve}}" type="hidden">
-				<div>
-					<label for="demandCurveFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
 			</div>
 
 			<!--Very basic implementation of consumer demand info
 			<div class="shortInput">
 				<label class="tooltip">Consumer Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="consumerDemandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'consumerDemandCurve','consumerDemandFileName')">
-				<input id="consumerDemandCurve" name="consumerDemandCurve" value="{{allInputDataDict.consumerDemandCurve}}" type="hidden">
-				<div>
-					<label for="consumerDemandCurveFile" class="fileButton">Choose File</label>
-					<input id="consumerDemandFileName" name="demandFileName" value="{{allInputDataDict.consumerDemandFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('consumerDemandCurveFile', 'consumerDemandFileName', contents_id='consumerDemandCurve') }}
 			</div>
 			-->
 
 			<!-- Keeping in case we want to reintroduce temperature later
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				<input id="temperatureCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'temperatureCurve','temperatureFileName')">
-				<input id="temperatureCurve" name="temperatureCurve" value="{{allInputDataDict.temperatureCurve}}" type="hidden">
-				<div>
-					<label for="temperatureCurveFile" class="fileButton">Choose File</label>
-					<input id="temperatureFileName" name="temperatureFileName" value="{{allInputDataDict.temperatureFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', contents_id='temperatureCurve') }}
 			</div>
 			-->
 			<div class="shortInput">
@@ -127,30 +113,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
-				<input id="wholesaleRateStructureFile" type="file" style="display:none" onchange="handle_files(this.files,'wholesaleRateStructure','wholesaleRateStructureFileName')">
-				<input id="wholesaleRateStructure" name="wholesaleRateStructure" value="{{allInputDataDict.wholesaleRateStructure}}" type="hidden">
-				<div>
-					<label for="wholesaleRateStructureFile" class="fileButton">Choose File</label>
-					<input id="wholesaleRateStructureFileName" name="wholesaleRateStructureFileName" value="{{allInputDataDict.wholesaleRateStructureFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', contents_id='wholesaleRateStructure') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Wholesale Energy Rate Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate curve.</span></label>
-				<input id="wholesaleRateCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'wholesaleRateCurve','wholesaleRateCurveFileName')">
-				<input id="wholesaleRateCurve" name="wholesaleRateCurve" value="{{allInputDataDict.wholesaleRateCurve}}" type="hidden">
-				<div>
-					<label for="wholesaleRateCurveFile" class="fileButton">Choose File</label>
-					<input id="wholesaleRateCurveFileName" name="wholesaleRateCurveFileName" value="{{allInputDataDict.wholesaleRateCurveFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', contents_id='wholesaleRateCurve') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
-				<input id="monthlyDemandChargesFile" type="file" style="display:none" onchange="handle_files(this.files,'monthlyDemandCharges','monthlyDemandChargesFileName')">
-				<input id="monthlyDemandCharges" name="monthlyDemandCharges" value="{{allInputDataDict.monthlyDemandCharges}}" type="hidden">
-				<div>
-					<label for="monthlyDemandChargesFile" class="fileButton">Choose File</label>
-					<input id="monthlyDemandChargesFileName" name="monthlyDemandChargesFileName" value="{{allInputDataDict.monthlyDemandChargesFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', contents_id='monthlyDemandCharges') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
@@ -316,12 +287,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="gasProductionCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'gasProductionCurve','fileName')">
-				<input id="gasProductionCurve" name="gasProductionCurve" value="{{allInputDataDict.gasProductionCurve}}" type="hidden">
-				<div>
-					<label for="gasProductionCurveFile" class="fileButton">Choose File</label>
-					<input id="gasProductionFileName" name="gasProductionFileName" value="{{allInputDataDict.gasProductionFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('gasProductionCurveFile', 'gasProductionFileName', contents_id='gasProductionCurve') }}
 			</div>
 
 			<!-- Conversion Inputs -->

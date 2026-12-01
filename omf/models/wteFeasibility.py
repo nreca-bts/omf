@@ -21,7 +21,7 @@ from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
 ## Model metadata:
-tooltip = ('Performs a cost-benefit analysis for a utility or cooperative member interested in controlling behind-the-meter distributed energy resources (DERs).')
+tooltip = ('Screens the economics of a utility waste-to-energy generator (biogas or syngas) dispatched against wholesale energy and demand charges.')
 modelName, template = __neoMetaModel__.metadata(__file__)
 hidden = True ## Keep the model hidden=True during active development
 

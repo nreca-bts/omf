@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 	/*Styles here*/
@@ -196,12 +197,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape</span></label>
-				<input id="loadShapeFile" type="file" style="display:none" onchange="handle_files(this.files,'loadShape','fileName')">
-				<input id="loadShape" name="loadShape" value="{{allInputDataDict.loadShape}}" type="hidden">
-				<div>
-					<label for="loadShapeFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">	
-				</div>
+				{{ file_chooser('loadShapeFile', 'fileName', contents_id='loadShape') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Year<span class="classic">Specify the year to which the load shape values corresond.</span></label>

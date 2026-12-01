@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
 	<script type="text/javascript">
@@ -570,12 +571,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape.</span></label>
-				<input id="loadShapeFile" type="file" style="display:none" onchange="handle_files(this.files,'loadShape','fileName')">
-				<input id="loadShape" name="loadShape" value="{{allInputDataDict.loadShape}}" type="hidden">
-				<div>
-					<label for="loadShapeFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" readonly class="uploadFileName">	
-				</div>
+				{{ file_chooser('loadShapeFile', 'fileName', contents_id='loadShape') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
@@ -804,12 +800,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
-				<input id="criticalLoadShapeFile" type="file" style="display:none" onchange="handle_files(this.files,'criticalLoadShape','criticalFileName')">
-				<input id="criticalLoadShape" name="criticalLoadShape" value="{{allInputDataDict.criticalLoadShape}}" type="hidden">
-				<div>
-					<label for="criticalLoadShapeFile" class="fileButton">Choose File</label>
-					<input id="criticalFileName" name="criticalFileName" value="{{allInputDataDict.criticalFileName}}" readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', contents_id='criticalLoadShape') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Critical Load Factor<span class="classic">Please enter a number 0-1 for the fraction of total typical load that must be met during a grid outage. Format 0.XX</span></label>

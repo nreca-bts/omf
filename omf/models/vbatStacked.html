@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		table {width: 80%;margin-left:auto; margin-right:auto;}
@@ -163,21 +164,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Input CSV (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="inputCsvFile" type="file" style="display:none" onchange="handle_files(this.files,'inputCsv','inputCsvFileName')">
-				<input id="inputCsv" name="inputCsv" value="{{allInputDataDict.inputCsv}}" type="hidden">
-				<div>
-					<label for="inputCsvFile" class="fileButton">Choose File</label>
-					<input id="inputCsvFileName" name="inputCsvFileName" value="{{allInputDataDict.inputCsvFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('inputCsvFile', 'inputCsvFileName', contents_id='inputCsv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degC (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				<input id="tempCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'tempCurve','tempCurveFileName')">
-				<input id="tempCurve" name="tempCurve" value="{{allInputDataDict.tempCurve}}" type="hidden">
-				<div>
-					<label for="tempCurveFile" class="fileButton">Choose File</label>
-					<input id="tempCurveFileName" name="tempCurveFileName" value="{{allInputDataDict.tempCurveFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('tempCurveFile', 'tempCurveFileName', contents_id='tempCurve') }}
 			</div>
 			<div class="shortInput">
 				<label>Power Cost</label>
@@ -192,12 +183,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">G&T Curve (.csv file) (G&T Peak Charge)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="gt_demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'gt_demandCurve','gt_demandCurveFileName')">
-				<input id="gt_demandCurve" name="gt_demandCurve" value="{{allInputDataDict.gt_demandCurve}}" type="hidden">
-				<div>
-					<label for="gt_demandCurveFile" class="fileButton">Choose File</label>
-					<input id="gt_demandCurveFileName" name="gt_demandCurveFileName" value="{{allInputDataDict.gt_demandCurveFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('gt_demandCurveFile', 'gt_demandCurveFileName', contents_id='gt_demandCurve') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Peak Multiplier<span class="classic">Cost multiplies when above yearly percentile</span></label>

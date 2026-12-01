@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style type="text/css">
 	/*Styles here*/
@@ -140,30 +141,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Weather Impacts (.asc file)<span class="classic">Please see the documentation at the help link for the required format. If this field is blank the OMF will re-use the file from the previous run.</span></label>
-				<input id="weatherImpactsFile" type="file" style="display:none" onchange="handle_files(this.files,'weatherImpacts','weatherImpactsFileName')">
-				<input id="weatherImpacts" name="weatherImpacts" value="{{allInputDataDict.weatherImpacts}}" type="hidden">
-				<div>
-					<label for="weatherImpactsFile" class="fileButton">Choose File</label>
-					<input id="weatherImpactsFileName" name="weatherImpactsFileName" value="{{allInputDataDict.weatherImpactsFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('weatherImpactsFile', 'weatherImpactsFileName', contents_id='weatherImpacts') }}
 			</div>
 			<!-- <div class="shortInput">
 				<label class="tooltip">XR Matrices (.json file)<span class="classic">Please see the documentation at the help link for the required format. If this field is blank the OMF will re-use the file from the previous run.</span></label>
-				<input id="xrMatricesDataFile" type="file" style="display:none" onchange="handle_files(this.files,'xrMatrices','xrMatricesFileName')">
-				<input id="xrMatrices" name="xrMatrices" value="{{allInputDataDict.xrMatrices}}" type="hidden">
-				<div>
-					<label for="xrMatricesDataFile" class="fileButton">Choose File</label>
-					<input id="xrMatricesFileName" name="xrMatricesFileName" value="{{allInputDataDict.xrMatricesFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('xrMatricesDataFile', 'xrMatricesFileName', contents_id='xrMatrices') }}
 			</div> -->
 			<div class="shortInput">
 				<label class="tooltip">Damage Scenarios (.json file)<span class="classic">Please see the documentation at the help link for the required format. If this field is blank the OMF will re-use the file from the previous run.</span></label>
-				<input id="scenariosDataFile" type="file" style="display:none" onchange="handle_files(this.files,'scenarios','scenariosFileName')">
-				<input id="scenarios" name="scenarios" value="{{allInputDataDict.scenarios}}" type="hidden">
-				<div>
-					<label for="scenariosDataFile" class="fileButton">Choose File</label>
-					<input id="scenariosFileName" name="scenariosFileName" value="{{allInputDataDict.scenariosFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('scenariosDataFile', 'scenariosFileName', contents_id='scenarios') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Scenario Count<span class="classic">Number of damage scenarios that will be generated.</span></label>

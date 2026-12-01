@@ -14,6 +14,8 @@ from omf.solvers import opendss
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
 tooltip = "Outage and Mitigation Modeling"
 hidden = False
 

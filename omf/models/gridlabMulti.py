@@ -21,6 +21,8 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 fileName = os.path.basename(__file__)
 modelName = fileName[0:fileName.rfind('.')]
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
 tooltip = "The gridlabMulti model allows you to run multiple instances of GridLAB-D and compare their output visually."
 
 # Locational variables so we don't have to rely on OMF being in the system path.

@@ -11,10 +11,10 @@ from time import perf_counter
 PY_BIN_NAME = 'python3'
 
 # GitHub-hosted runners do not have the system solvers, GUI support, or stable external API access needed by these older integration-style tests.
-IGNORE_FILES = ['omf.models.forecastTool', 'omf.models.solarDisagg', 'omf.cymeToGridlab', 'omf.milToGridlab', 'omf.models.transmission', 'omf.loadModelingAmi']
+IGNORE_FILES = ['omf.models.forecastTool', 'omf.models.solarDisagg', 'omf.solvers.gridlabd.cymeToGridlab', 'omf.solvers.gridlabd.milToGridlab', 'omf.models.transmission', 'omf.solvers.gridlabd.loadModelingAmi']
 
 if platform.system()=='Windows':
-	NO_WINDOWS_SUPPORT = ['omf.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.models.forecastTool', 'omf.distNetViz', 'omf.models.derInterconnection', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
+	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.models.forecastTool', 'omf.distNetViz', 'omf.models.derInterconnection', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
 	PY_BIN_NAME = 'python' # also annoying binary naming on Windows
 	IGNORE_FILES.extend(NO_WINDOWS_SUPPORT)
 
@@ -31,6 +31,8 @@ def get_all_testable_modules():
 	for mod_name in good_mod_names:
 		try:
 			this_mod = importlib.import_module(mod_name)
+			if this_mod.__name__ != mod_name:
+				continue # An alias for a module that moved; it is tested under its new name.
 			sub_names = dir(this_mod)
 			if '_tests' in sub_names:
 				test_funcs.append(mod_name)

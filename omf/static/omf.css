@@ -525,3 +525,75 @@ span.classic-triangle {
 	line-height: 16pt;
 	padding: 5px 5px;
 }
+/* Shared file chooser for model input pages (omf/templates/fileChooser.html). */
+div.omfFileChooserActions {
+	margin-top: 3px;
+}
+
+button.omfFileChooserButton {
+	font-size: x-small;
+	padding: 2px 6px;
+}
+
+span.omfFileChooserEdited {
+	font-size: small;
+	font-style: italic;
+	color: seagreen;
+	margin-left: 4px;
+}
+
+span.omfFileChooserEdited[hidden] {
+	display: none;
+}
+
+div.omfFileChooserModal {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	background: rgba(0, 0, 0, 0.4);
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+div.omfFileChooserDialog {
+	background: white;
+	width: 80vw;
+	max-width: 1000px;
+	max-height: 85vh;
+	display: flex;
+	flex-direction: column;
+	padding: 12px;
+	border-radius: 5px;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+p.omfFileChooserTitle {
+	font-weight: bold;
+	margin: 0 0 4px 0;
+}
+
+p.omfFileChooserInfo {
+	font-size: small;
+	color: #555;
+	margin: 0 0 8px 0;
+}
+
+textarea.omfFileChooserText {
+	flex: 1;
+	min-height: 50vh;
+	width: 100%;
+	box-sizing: border-box;
+	font-family: monospace;
+	font-size: 12px;
+	white-space: pre;
+	overflow: auto;
+}
+
+div.omfFileChooserDialogButtons {
+	margin-top: 8px;
+	text-align: right;
+}

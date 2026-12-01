@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		table {
@@ -63,12 +64,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="outageFile" type="file" style="display:none" onchange="handle_files(this.files,'outageData','outageFileName')">
-				<input id="outageData" name="outageData" value="{{allInputDataDict.outageData}}" type="hidden">
-				<div>
-					<label for="outageFile" class="fileButton">Choose File</label>
-					<input id="outageFileName" name="outageFileName" value="{{allInputDataDict.outageFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Generate Random Faults?<span class="classic">If yes, generate a random set of faults using a distribution; if no, use the input .csv file to generate faults manually.</span></label>

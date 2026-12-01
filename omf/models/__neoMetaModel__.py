@@ -7,13 +7,15 @@ import json, os, tempfile, webbrowser, math, shutil, datetime, multiprocessing, 
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import wraps
-from jinja2 import Template
+from jinja2 import Template, Environment, FileSystemLoader
 import pandas as pd
 import omf.models
 from omf import web
 
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
+# Model pages can import shared macros, such as the file chooser, from omf/templates.
+_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')))
 _omfDir = os.path.dirname(_myDir)
 
 def metadata(fileUnderObject):
@@ -22,8 +24,46 @@ def metadata(fileUnderObject):
 	fileName = os.path.basename(fileUnderObject)
 	modelName = fileName[0:fileName.rfind('.')]
 	with open(pJoin(_myDir, modelName+".html")) as f:
-		template = Template(f.read()) #HTML Template for showing output.
+		template = _modelTemplateEnvironment.from_string(f.read()) #HTML Template for showing output.
 	return modelName, template
+
+# Object types that appear in only one engine's feeders. Feeders imported from OpenDSS also carry syntax 'DSS'.
+_GRIDLABD_ONLY_OBJECTS = frozenset(['node', 'overhead_line', 'underground_line', 'triplex_meter', 'triplex_node', 'triplex_line', 'triplex_load', 'meter', 'house', 'climate', 'overhead_line_conductor', 'line_configuration', 'transformer_configuration', 'regulator_configuration'])
+_OPENDSS_ONLY_OBJECTS = frozenset(['vsource', 'linecode', 'loadshape', 'bus', 'energymeter', 'monitor', 'linegeometry', 'wiredata', 'xfmrcode', 'pvsystem', 'storage', 'generator', 'capcontrol', 'regcontrol'])
+
+def feederFormat(omd):
+	''' Return the engine a feeder (a loaded .omd dict) was built for: 'OpenDSS', 'GridLAB-D', or None when unclear. '''
+	if omd.get('syntax') == 'DSS':
+		return 'OpenDSS'
+	gridlabd, opendss = False, False
+	for obj in omd.get('tree', {}).values():
+		if not isinstance(obj, dict):
+			continue
+		if obj.get('object') in _GRIDLABD_ONLY_OBJECTS or 'clock' in obj or 'module' in obj:
+			gridlabd = True
+		if obj.get('object') in _OPENDSS_ONLY_OBJECTS or '!CMD' in obj or 'bus1' in obj:
+			opendss = True
+	if gridlabd != opendss:
+		return 'GridLAB-D' if gridlabd else 'OpenDSS'
+	return None
+
+def checkFeederEngine(modelDir, modelType):
+	''' Raise a clear error when a feeder in modelDir was built for a different engine than the model runs.
+	Models declare their engine with a module-level feederEngine; feeders of unclear format are allowed. '''
+	engine = getattr(getattr(omf.models, modelType, None), 'feederEngine', None)
+	if engine is None:
+		return
+	for fileName in sorted(os.listdir(modelDir)):
+		if not fileName.endswith('.omd'):
+			continue
+		try:
+			with open(pJoin(modelDir, fileName)) as f:
+				omd = json.load(f)
+		except (OSError, ValueError):
+			continue
+		found = feederFormat(omd)
+		if found is not None and found != engine:
+			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model runs {engine}. Choose a {engine} feeder, or import this circuit in {engine} format.')
 
 def heavyProcessing(modelDir, test_mode=False):
 	''' Wrapper to handle model running safely and uniformly. '''
@@ -48,6 +88,8 @@ def heavyProcessing(modelDir, test_mode=False):
 			os.remove(pJoin(modelDir,"allOutputData.json"))
 		except Exception as e:
 			pass
+		# Stop early with a clear message if a feeder here was built for the other simulation engine.
+		checkFeederEngine(modelDir, inputDict['modelType'])
 		# Get the function and run it.
 		work = getattr(omf.models, inputDict['modelType']).work
 		#This grabs the new outData model

@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		#SPP {
@@ -106,12 +107,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'demandCurve','fileName')">
-				<input id="demandCurve" name="demandCurve" value="{{allInputDataDict.demandCurve}}" type="hidden">
-				<div>
-					<label for="demandCurveFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Dispatch Strategy</p>
@@ -136,21 +132,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Custom Dispatch Strategy (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				<input id="customDispatchStrategyFile" type="file" style="display:none" onchange="handle_files(this.files,'customDispatchStrategy','fileNameOther')">
-				<input id="customDispatchStrategy" name="customDispatchStrategy" value="{{allInputDataDict.customDispatchStrategy}}" type="hidden">
-				<div>
-					<label for="customDispatchStrategyFile" class="fileButton">Choose File</label>
-					<input id="fileNameOther" name="fileNameOther" value="{{allInputDataDict.fileNameOther}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('customDispatchStrategyFile', 'fileNameOther', contents_id='customDispatchStrategy') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Prediction - Historical Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="histCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'histCurve','histFileName')">
-				<input id="histCurve" name="histCurve" value="{{allInputDataDict.histCurve}}" type="hidden">
-				<div>
-					<label for="histCurveFile" class="fileButton">Choose File</label>
-					<input id="histFileName" name="histFileName" value="{{allInputDataDict.histFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('histCurveFile', 'histFileName', contents_id='histCurve') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
@@ -166,12 +152,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Model upload<span class="classic">.h5 file of neural network</span></label>
-				<input id="modelFile" type="file" style="display:none" onchange="handle_files(this.files,'model','modelFileName')">
-				<input id="model" name="model" value="{{allInputDataDict.model}}" type="hidden">
-				<div>
-					<label for="modelFile" class="fileButton">Choose File</label>
-					<input id="modelFileName" name="modelFileName" value="{{allInputDataDict.modelFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('modelFile', 'modelFileName', contents_id='model') }}
 			</div>
 			<!-- required buttons -->
 			{{ omfModelButtons }}

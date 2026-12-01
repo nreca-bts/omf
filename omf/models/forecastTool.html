@@ -1,4 +1,5 @@
 <head>
+    {% from 'fileChooser.html' import file_chooser with context %}
     {{ omfHeaders }}
     <style>
         #Metric {
@@ -40,21 +41,11 @@
             <hr>
             <div class="shortInput">
                 <label class="tooltip">Historical Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-                <input id="histCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'histCurve','histFileName')">
-                <input id="histCurve" name="histCurve" value="{{allInputDataDict.histCurve}}" type="hidden">
-                <div>
-                    <label for="histCurveFile" class="fileButton">Choose File</label>
-                    <input id="histFileName" name="histFileName" value="{{allInputDataDict.histFileName}}" value='' readonly class="uploadFileName">
-                </div>
+                {{ file_chooser('histCurveFile', 'histFileName', contents_id='histCurve') }}
             </div>
             <div class="shortInput">
                 <label class="tooltip">Weather forecast(.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-                <input id="tempCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'tempCurve','tempFileName')">
-                <input id="tempCurve" name="tempCurve" value="{{allInputDataDict.tempCurve}}" type="hidden">
-                <div>
-                    <label for="tempCurveFile" class="fileButton">Choose File</label>
-                    <input id="tempFileName" name="tempFileName" value="{{allInputDataDict.tempFileName}}" value='' readonly class="uploadFileName">
-                </div>
+                {{ file_chooser('tempCurveFile', 'tempFileName', contents_id='tempCurve') }}
             </div>
             <div class="shortInput">
                 <label class="tooltip">Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
@@ -72,30 +63,15 @@
             <br>
             <div class="shortInput">
                 <label class="tooltip">One-day model upload<span class="classic">.h5 file of neural network</span></label>
-                <input id="one_modelFile" type="file" style="display:none" onchange="handle_files(this.files,'one_day_model','one_day_model_filename')">
-                <input id="one_day_model" name="one_day_model" value="{{allInputDataDict.one_day_model}}" type="hidden">
-                <div>
-                    <label for="one_modelFile" class="fileButton">Choose File</label>
-                    <input id="one_day_model_filename" name="one_day_model_filename" value="{{allInputDataDict.one_day_model_filename}}" value='' readonly class="uploadFileName">
-                </div>
+                {{ file_chooser('one_modelFile', 'one_day_model_filename', contents_id='one_day_model') }}
             </div>
             <div class="shortInput">
                 <label class="tooltip">Two-day model upload<span class="classic">.h5 file of neural network</span></label>
-                <input id="two_modelFile" type="file" style="display:none" onchange="handle_files(this.files,'two_day_model','two_day_model_filename')">
-                <input id="two_day_model" name="two_day_model" value="{{allInputDataDict.two_day_model}}" type="hidden">
-                <div>
-                    <label for="two_modelFile" class="fileButton">Choose File</label>
-                    <input id="two_day_model_filename" name="two_day_model_filename" value="{{allInputDataDict.two_day_model_filename}}" value='' readonly class="uploadFileName">
-                </div>
+                {{ file_chooser('two_modelFile', 'two_day_model_filename', contents_id='two_day_model') }}
             </div>
             <div class="shortInput">
                 <label class="tooltip">Three-day model upload<span class="classic">.h5 file of neural network</span></label>
-                <input id="three_modelFile" type="file" style="display:none" onchange="handle_files(this.files,'three_day_model','three_day_model_filename')">
-                <input id="three_day_model" name="three_day_model" value="{{allInputDataDict.three_day_model}}" type="hidden">
-                <div>
-                    <label for="three_modelFile" class="fileButton">Choose File</label>
-                    <input id="three_day_model_filename" name="three_day_model_filename" value="{{allInputDataDict.three_day_model_filename}}" value='' readonly class="uploadFileName">
-                </div>
+                {{ file_chooser('three_modelFile', 'three_day_model_filename', contents_id='three_day_model') }}
             </div>
             {{ omfModelButtons }}
         </form>

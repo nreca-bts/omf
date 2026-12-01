@@ -544,10 +544,7 @@ def _handle_pathtraversalerror(e):
 path_manager = PathManager(_omfDir)
 docs_path_manager = PathManager(os.path.join(_omfDir, "docs"))
 DOC_PATH_ALIASES = {
-	"Models-~-flisr": "README",
-	"Models-~-microgridPlan": "Models-~-microgridDesign",
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
-	"Models-~-solarDisagg": "Models-~-disaggregation"
 }
 
 
@@ -1368,12 +1365,21 @@ def runModel():
 	# Remove internal keys that the form should never set
 	pData.pop("_csrf_token", None)
 	pData.pop("viewers", None)
+	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
+	for clearedFile in request.form.getlist("_omfDeleteFile"):
+		safeFileName = secure_filename(clearedFile)
+		if not safeFileName or safeFileName.casefold() in _RESERVED_FILENAMES_FOLDED:
+			continue
+		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
+		if os.path.isfile(clearedPath):
+			os.remove(clearedPath)
 	# File upload handling
 	for file_field, file in request.files.items():
 		if secure_filename(file.filename):
 			safeFileField = secure_filename(file_field)
-			if safeFileField in _RESERVED_FILENAMES:
+			if safeFileField.casefold() in _RESERVED_FILENAMES_FOLDED:
 				continue
 			file.save(path_manager.join('data', 'Model', user, modelName, safeFileField))
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
@@ -2353,6 +2359,8 @@ _RESERVED_FILENAMES = frozenset([
 	'allInputData.json', 'gridError.txt', 'error.txt', 'weatherError.txt',
 	'matError.txt', 'cimError.txt',
 ])
+# Some filesystems ignore case, so compare reserved names without it.
+_RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
 
 
 def _cancel_pid_processes(model_dir):
@@ -2904,6 +2912,9 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		omd = json.load(f)
+	# Show which simulation engine the model runs, and the engine this feeder was built for.
+	model_engine = getattr(getattr(models, feeder_dict.get('modelType', ''), None), 'feederEngine', None)
+	feeder_format = models.__neoMetaModel__.feederFormat(omd)
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
 	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
@@ -2934,7 +2945,9 @@ def displayOmdMap(owner, modelName, feederNum):
 		isOnline=json.dumps(True),
 		showAddNewObjectsButton=json.dumps(True),
 		showAttachmentsButton=json.dumps(True),
-		showAddGeojsonButton=json.dumps(True))
+		showAddGeojsonButton=json.dumps(True),
+		modelEngine=json.dumps(model_engine),
+		feederFormat=json.dumps(feeder_format))
 
 
 # - (2026-04-13): This function currently isn't called from anywhere

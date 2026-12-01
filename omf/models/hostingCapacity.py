@@ -20,6 +20,8 @@ from omf.solvers import mohca_cl
 # Model metadata:
 tooltip = "Calculate hosting capacity using AMI-based or model-based methods."
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
 hidden = False
 
 
