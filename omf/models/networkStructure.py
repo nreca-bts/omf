@@ -483,13 +483,8 @@ def work(modelDir, inputDict):
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
 
-	with open(pJoin(modelDir, inputDict['voltageFileName']), 'w') as f:
-		pathToData = f.name
-		f.write(inputDict['voltageData'])
-
-	with open(pJoin(modelDir, inputDict['trainingFileName']), 'w') as f:
-		pathToData1 = f.name
-		f.write(inputDict['trainingData'])
+	pathToData = pJoin(modelDir, inputDict['voltageDataFileName'])
+	pathToData1 = pJoin(modelDir, inputDict['trainingDataFileName'])
 
 	plotOuts, X_test, y_test = testingSimple(
 		modelDir + '/' + feederName + '.omd', #OMD Path
@@ -562,27 +557,25 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','smartswitch_volt1.csv')) as f:
-		voltage_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','smartswitch_training.csv')) as f:
-		training_data = f.read()
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'ieee37nodeFaultTester',
 		'useDist': 'True',
 		'useVolt': 'True',
 		'useSVM': 'True',
-		'voltageFileName': 'volt1.csv',
-		'voltageData': voltage_data,
-		'trainingFileName': 'training.csv',
-		'trainingData': training_data,
+		'voltageFileName': 'smartswitch_volt1.csv',
+		'voltageDataFileName': 'input_voltage.csv',
+		'trainingFileName': 'smartswitch_training.csv',
+		'trainingDataFileName': 'input_training.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'voltageDataFileName': 'smartswitch_volt1.csv',
+		'trainingDataFileName': 'smartswitch_training.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
 @neoMetaModel_test_setup
 def _tests():

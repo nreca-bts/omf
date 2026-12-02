@@ -13,8 +13,8 @@ The model reads the feeder file directly and does not run a power flow. It uses 
 1. Create the model. Because it is hidden, it is not offered in the New Model menu; a logged-in user can create it directly with a POST request to `/newModel/networkStructure/<name>`. The server rejects POST requests without the session's CSRF token; the simplest way to send one is to run `post_to_url('/newModel/networkStructure/<name>')` in the browser console on the OMF home page, which adds the token.
 2. The new model is filled with an example:
    - Feeder: the IEEE 37-node test feeder, copied from `omf/static/publicFeeders/ieee37nodeFaultTester.omd`.
-   - Voltage Data: `omf/static/testFiles/smartswitch_volt1.csv`, one voltage snapshot for the feeder's nodes, saved in the model as `volt1.csv`.
-   - Training Data: `omf/static/testFiles/smartswitch_training.csv`, saved as `training.csv`. Its single training case is the same feeder and voltage file.
+   - Voltage Data: `omf/static/testFiles/smartswitch_volt1.csv`, one voltage snapshot for the feeder's nodes, stored in the model as `input_voltage.csv`.
+   - Training Data: `omf/static/testFiles/smartswitch_training.csv`, stored as `input_training.csv`. Its single training case is the same feeder and voltage file.
    - Use Distance?, Use Voltage? and Use Support Vector Machine? all set to Yes.
 3. Click **Run Model**. The stored automated-test run of this example (in `omf/data/Model/admin/Automated Testing of networkStructure/`) reports Distance Test Passed, Voltage Test Passed, Distance Percent Similar 83 and Voltage Percent Similar 63, and SVM accuracy 0.971, precision 0.441 and recall 0.417.
 
@@ -25,8 +25,8 @@ All inputs are under **Model Specifications**.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | The feeder to check. Nodes are objects of type node, load, capacitor, meter, triplex_node and triplex_meter. Connections are underground, overhead and triplex lines, switches, reclosers, transformers and fuses. |
-| Voltage Data (.csv file) (`voltageData`, file name in `voltageFileName`) | smartswitch_volt1.csv (saved as volt1.csv) | volts | One complex voltage per phase for each node of the feeder. Format below. |
-| Training Data (.csv file) (`trainingData`, file name in `trainingFileName`) | smartswitch_training.csv (saved as training.csv) | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
+| Voltage Data (.csv file) (stored as `input_voltage.csv`, named in `voltageDataFileName`; name shown in `voltageFileName`) | smartswitch_volt1.csv | volts | One complex voltage per phase for each node of the feeder. Format below. |
+| Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainingFileName`) | smartswitch_training.csv | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
 | Use Distance? (`useDist`) | Yes (`True`) | - | Build the distance spanning tree. If No, the Distance Test shows Failed and Distance Percent Similar shows 0. |
 | Use Voltage? (`useVolt`) | Yes (`True`) | - | Build the voltage spanning tree. If No, the Voltage Test shows Failed and Voltage Percent Similar shows 0. At least one of Use Distance? and Use Voltage? must be Yes. |
 | Use Support Vector Machine? (`useSVM`) | Yes (`True`) | - | Train an SVM on the training cases and test it on this feeder. See Limitations: No does not currently work. |

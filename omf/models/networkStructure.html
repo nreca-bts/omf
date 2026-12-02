@@ -58,11 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Voltage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('voltageFile', 'voltageFileName', contents_id='voltageData') }}
+				{{ file_chooser('voltageFile', 'voltageFileName', data_file_name_id='voltageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Training Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('trainingFile', 'trainingFileName', contents_id='trainingData') }}
+				{{ file_chooser('trainingFile', 'trainingFileName', data_file_name_id='trainingDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use Distance?<span class="classic">If yes, use distance data to help determine the accuracy of the feeder's connectivity.</span></label>
