@@ -64,7 +64,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
+				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Generate Random Faults?<span class="classic">If yes, generate a random set of faults using a distribution; if no, use the input .csv file to generate faults manually.</span></label>
