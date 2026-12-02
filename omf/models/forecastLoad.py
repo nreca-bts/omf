@@ -23,14 +23,8 @@ def work(modelDir, inputDict):
 	rawData = []
 	actual = []
 
-	# write input file to modelDir sans carriage returns
-	with open(pJoin(modelDir, "demandTemp.csv"), "w") as demandTempFile:
-		demandTempFile.write(inputDict["demandTemp"].replace("\r", ""))
-
 	try:
-		with open(pJoin(modelDir, 'hist.csv'), 'w') as f:
-			f.write(inputDict['nn'].replace('\r', ''))
-		df = pd.read_csv(pJoin(modelDir, 'hist.csv'))
+		df = pd.read_csv(pJoin(modelDir, inputDict['nnDataFileName']))
 		assert df.shape[0] >= 26280 # must be longer than 3 years
 		if 'dates' not in df.columns:
 			df['dates'] = df.apply(
@@ -51,13 +45,12 @@ def work(modelDir, inputDict):
 
 	# read it in as a list of lists
 	try:
-		with open(pJoin(modelDir, "demandTemp.csv")) as inFile:
-			df = pd.read_csv(inFile, header=None)
-			df.columns = ["load", "tempc"]
-			df["dates"] = pd.date_range(
-				start=inputDict["simStartDate"], freq="h", periods=df.shape[0]
-			)
-			print(df.shape[0])
+		df = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
+		df.columns = ["load", "tempc"]
+		df["dates"] = pd.date_range(
+			start=inputDict["simStartDate"], freq="h", periods=df.shape[0]
+		)
+		print(df.shape[0])
 	except ZeroDivisionError:
 		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href = 'https://github.com/dpinney/omf/wiki/Models-~-storagePeakShave#demand-file-csv-format'>\nOMF Wiki storagePeakShave - Demand File CSV Format</a>"
 		raise Exception(errorMessage)
@@ -87,7 +80,7 @@ def work(modelDir, inputDict):
 
 	# parse json params for nextDayPeakKatrina
 	try:
-		params = json.loads(inputDict.get("katSpec", "{}"))
+		params = json.loads(inputText(modelDir, inputDict, "katSpecDataFileName") or "{}")
 	except ValueError:
 		params = {}
 
@@ -122,16 +115,13 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	""" Create a new instance of this model. Returns true on success, false on failure. """
-	with open(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", "d_Texas_17yr_TempAndLoad.csv")) as f:
-		nn = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", "ERCOT_south_shortened.csv")) as f:
-		demand_temp = f.read()
 	defaultInputs = {
 		"user": "admin",
-		"demandTemp": demand_temp,
+		"demandTempDataFileName": "input_demandTemp.csv",
 		"fileName": "ERCOT_south_shortened.csv",
-		"nn": nn,
+		"nnDataFileName": "input_nn.csv",
 		"nnFileName": "d_Texas_17yr_TempAndLoad.csv",
+		"katSpecDataFileName": "input_katSpec.json",
 		"lowBound": 0.95,
 		"upBound": 1.05,
 		"rollingWindow": 4,
@@ -141,8 +131,9 @@ def new(modelDir):
 		"modelType": modelName,
 		"prophet": 0
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	return creationCode
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		"demandTempDataFileName": "ERCOT_south_shortened.csv",
+		"nnDataFileName": "d_Texas_17yr_TempAndLoad.csv"})
 
 
 def _debugging():

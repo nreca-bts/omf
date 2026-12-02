@@ -29,11 +29,11 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Demand and Temp Curve (.csv file) (`demandTemp`, name shown in `fileName`) | `ERCOT_south_shortened.csv` | kW, °C | Hourly load and temperature history for the Holt, rolling regression, daily peak and Prophet methods. See [Input file formats](#input-file-formats). |
-| Neural Net Long-Term Curve (.csv file) (`nn`, name shown in `nnFileName`) | `d_Texas_17yr_TempAndLoad.csv` | kW, temperature | Separate multi-year history used only by the neural network. It needs at least 26,280 rows. |
+| Demand and Temp Curve (.csv file) (stored as `input_demandTemp.csv`, named in `demandTempDataFileName`; name shown in `fileName`) | `ERCOT_south_shortened.csv` | kW, °C | Hourly load and temperature history for the Holt, rolling regression, daily peak and Prophet methods. See [Input file formats](#input-file-formats). |
+| Neural Net Long-Term Curve (.csv file) (stored as `input_nn.csv`, named in `nnDataFileName`; name shown in `nnFileName`) | `d_Texas_17yr_TempAndLoad.csv` | kW, temperature | Separate multi-year history used only by the neural network. It needs at least 26,280 rows. |
 | Number of partitions for Prophet training (`prophet`) | 0 | integer, 0 to 24 | A value of 0 or 1 skips Prophet. A value N greater than 1 splits the demand file into N equal blocks and forecasts blocks 2 through N with Prophet cross-validation. The help text on the page says this is "the number of hours ahead". That text does not match what the code does. |
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2002-01-01 | date | The date and time of the first row of the Demand and Temp Curve, starting at midnight. Each later row is one hour later. All chart x-axes start at this date. |
-| ML Specifications (.json file, optional) (`katSpec`, name shown in `katSpecFileName`) | none | JSON | Optional hyper-parameters for the daily peak SVM models. See [Input file formats](#input-file-formats). |
+| ML Specifications (.json file, optional) (stored as `input_katSpec.json`, named in `katSpecDataFileName`; name shown in `katSpecFileName`) | none | JSON | Optional hyper-parameters for the daily peak SVM models. See [Input file formats](#input-file-formats). |
 
 **Exponential Forecast Specs**
 
@@ -128,7 +128,7 @@ All charts are zoomable line charts (click and drag across the chart to zoom in 
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 840 hours (5 weeks) have no forecast.
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. This chart shows no MAPE. See [Assumptions and Limitations](#assumptions-and-limitations) for how the dots are placed.
 5. **Prophet Forecasted Plot.** Shown only when partitions is greater than 1. The Prophet forecast (`yhat`) and the actual load. The first block has no forecast. This chart shows no MAPE.
-6. **Raw input and output files.** These include `demandTemp.csv`, `hist.csv` (the neural-net file), `indata.csv` and `train_data.csv` (daily peak model data), `prophetin.csv` and `prophetout.csv` (when Prophet runs), `allInputData.json` and `allOutputData.json`.
+6. **Raw input and output files.** These include `input_demandTemp.csv`, `input_nn.csv` (the neural-net file), `input_katSpec.json` (when given), `indata.csv` and `train_data.csv` (daily peak model data), `prophetin.csv` and `prophetout.csv` (when Prophet runs), `allInputData.json` and `allOutputData.json`.
 
 ## Methodology
 

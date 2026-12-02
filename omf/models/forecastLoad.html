@@ -41,11 +41,11 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Demand and Temp Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandTempFile', 'fileName', contents_id='demandTemp') }}
+				{{ file_chooser('demandTempFile', 'fileName', data_file_name_id='demandTempDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Neural Net Long-Term Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('nnFile', 'nnFileName', contents_id='nn') }}
+				{{ file_chooser('nnFile', 'nnFileName', data_file_name_id='nnDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label>Number of partitions for Prophet training<span class="classic">If 0 then don't run prophet. Otherwise this is the number of hours ahead the forecast will be for (up to 24).</span></label>
@@ -57,7 +57,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">ML Specifications (.json file, optional)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('katSpecFile', 'katSpecFileName', contents_id='katSpec') }}
+				{{ file_chooser('katSpecFile', 'katSpecFileName', data_file_name_id='katSpecDataFileName', accept='.json') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Exponential Forecast Specs</p>
