@@ -45,15 +45,13 @@ def work(modelDir, inputDict):
 
 	# convert train data csv into nilmtk format or load nilmtk data
 	if (inputDict['trainSet'] == 'CSV'): 
-		trainPath = convertTrainData(modelDir,inputDict['trainingData'], \
-			pJoin(modelDir,'trainData.h5') )
+		trainPath = convertTrainData(modelDir, inputText(modelDir, inputDict, 'trainingDataFileName'), pJoin(modelDir,'trainData.h5'))
 	else:
 		trainPath = getPath(inputDict['trainSet'])
 
 	# convert test data csv into nilmtk format or load nilmtk data
 	if (inputDict['testSet'] == 'CSV'): 
-		testPath = convertTestData(modelDir, inputDict['testingData'], \
-			pJoin(modelDir,'testData.h5') )
+		testPath = convertTestData(modelDir, inputText(modelDir, inputDict, 'testingDataFileName'), pJoin(modelDir,'testData.h5'))
 	else:
 		testPath = getPath(inputDict['testSet'])
 
@@ -188,7 +186,7 @@ def convertTestData(modelDir, data, outputFilename):
 	samplePeriod = ''
 
 	# parse provided csv files
-	data = data.split('\r\n')
+	data = data.splitlines()
 	firstRow = True
 	for row in data:
 		if str(row) != '':
@@ -259,7 +257,7 @@ def convertTrainData(modelDir, data, outputFilename):
 	samplePeriod = ''
 
 	# parse provided csv files
-	data = data.split('\r\n')
+	data = data.splitlines()
 	firstRow = True
 	for row in data:
 		if str(row) != '':
@@ -381,8 +379,8 @@ def new(modelDir):
 		'disaggAlgo': 'combOpt', 
 		'testFileName': '', 
 		'trainFileName': '', 
-		'trainingData': '', 
-		'testingData': '', 
+		'trainingDataFileName': 'input_training.csv',
+		'testingDataFileName': 'input_testing.csv',
 		'testSet': 'REDD', 
 		'trainSet': 'REDD', 
 		'testBuilding': '1', 
