@@ -19,26 +19,28 @@ if platform.system()=='Windows':
 	IGNORE_FILES.extend(NO_WINDOWS_SUPPORT)
 
 def get_all_testable_modules():
-	''' Find all modules in the OMF with ._tests() functions defined, minus the ignored modules. '''
+	''' Find all modules in the OMF with ._tests() functions defined, minus the ignored modules, in name order.
+	Also return the models that have no _tests() and the modules that failed to import, so the report can list them. '''
 	# get all module names recursively
 	mod_names = []
 	for _, modname, _ in pkgutil.walk_packages(path=omf.__path__, prefix=omf.__name__+'.'):
 		mod_names.append(modname)
 	# filter out broken tests.
-	good_mod_names = set(mod_names) - set(IGNORE_FILES)
+	good_mod_names = sorted(set(mod_names) - set(IGNORE_FILES))
 	# get all test funcs
-	test_funcs = []
+	test_funcs, untested_models, import_failures = [], [], []
 	for mod_name in good_mod_names:
 		try:
 			this_mod = importlib.import_module(mod_name)
 			if this_mod.__name__ != mod_name:
 				continue # An alias for a module that moved; it is tested under its new name.
-			sub_names = dir(this_mod)
-			if '_tests' in sub_names:
+			if '_tests' in dir(this_mod):
 				test_funcs.append(mod_name)
-		except ImportError:
-			pass
-	return test_funcs
+			elif mod_name.startswith('omf.models.') and hasattr(this_mod, 'work'):
+				untested_models.append(mod_name)
+		except ImportError as e:
+			import_failures.append(f'{mod_name} ({e})')
+	return test_funcs, untested_models, import_failures
 
 def run_tests_on_module(mod_name):
 	''' e.g. run_tests_on_module('omf.models.pvWatts')'''
@@ -95,7 +97,7 @@ def _run_test_subprocess(module):
 
 def run_all_tests(parallel_modules=()):
 	'''Run every discovered test, optionally isolating selected modules in subprocesses.'''
-	all_testable_mods = get_all_testable_modules()
+	all_testable_mods, untested_models, import_failures = get_all_testable_modules()
 	selected = list(dict.fromkeys(parallel_modules))
 	unknown = set(selected).difference(all_testable_mods)
 	if unknown:
@@ -138,8 +140,10 @@ def run_all_tests(parallel_modules=()):
 	print(f'Number of tests failed: {len(misfires)}', flush=True)
 	print(misfires, flush=True)
 	_print_header('untested modules report')
-	print(f'Number of untested modules: {len(IGNORE_FILES)}', flush=True)
-	print(IGNORE_FILES, flush=True)
+	print(f'Number of untested modules: {len(IGNORE_FILES) + len(untested_models) + len(import_failures)}', flush=True)
+	print('Skipped on purpose:', IGNORE_FILES, flush=True)
+	print('Models with no _tests():', untested_models, flush=True)
+	print('Modules that failed to import:', import_failures, flush=True)
 	if len(misfires) > 0:
 		sys.exit(1) # trigger build failure.
 
