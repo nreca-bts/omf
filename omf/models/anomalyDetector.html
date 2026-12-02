@@ -54,7 +54,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Data (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('inputFile', 'fileName', contents_id='file') }}
+				{{ file_chooser('inputFile', 'fileName', data_file_name_id='fileDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label>Is the format of this file forecastLoad compliant?</label>

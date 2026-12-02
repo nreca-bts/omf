@@ -20,7 +20,7 @@ Every method runs on each model run, except that Prophet is skipped when its pac
 
 ##### Data Format
  
-The input file is chosen with **Data (.csv file)** (`file`). The default is `ERCOT_south_shortened.csv` from `omf/static/testFiles`: 26,280 hourly rows (3 years) with two columns, load (kW) and temperature (degrees C), and no header row.
+The input file is chosen with **Data (.csv file)** (stored as `input_file.csv`, named in `fileDataFileName`; name shown in `fileName`). The default is `ERCOT_south_shortened.csv` from `omf/static/testFiles`: 26,280 hourly rows (3 years) with two columns, load (kW) and temperature (degrees C), and no header row.
 
 The file must contain only numeric columns, one row per hour with no gaps, and no timestamp column. The first row is taken to be at the Prophet Start Date, and each following row is one hour later.
 
