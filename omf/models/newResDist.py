@@ -17,7 +17,7 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'OpenDSS'
 tooltip = "Outage and Mitigation Modeling"
-hidden = False
+hidden = True  # A run cannot finish yet; see the model doc.
 
 # Causes that may be included but not currently listed
 # temporary_fault, permanent_break, overload, scheduled_maintenance, unknown

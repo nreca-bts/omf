@@ -22,15 +22,13 @@ try:
 	from omf.solvers.nilmtk.nilmtk.nilmtk.measurement import LEVEL_NAMES
 	from omf.solvers.nilmtk.nilmtk.nilmtk.utils import get_datastore
 	from omf.solvers.nilmtk.nilm_metadata.nilm_metadata import save_yaml_to_datastore
-except Exception as e:
-	pass
-	# raise Exception('need to install nilmtk')
-	# installNilm()
+except Exception:
+	DataSet = None  # NILMTK is not bundled; work() says how to install it.
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The Disaggregation model performs analysis to appliance level power consumption given a site meter."
-hidden = False
+hidden = True  # Needs NILMTK, which is not bundled; see the model doc.
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
@@ -57,9 +55,8 @@ def work(modelDir, inputDict):
 	else:
 		testPath = getPath(inputDict['testSet'])
 
-	# if nilmtk is not installed, install it
-	if not(os.path.isdir('./solvers/nilmtk/nilmtk')):
-		installNilm()
+	if DataSet is None:
+		raise Exception('The disaggregation model needs NILMTK, which is not installed. See omf/solvers/nilmtk/nilmtkUbuntuInstall.txt.')
 
 	# load data
 	train = DataSet(trainPath)
@@ -375,37 +372,6 @@ def convertTrainData(modelDir, data, outputFilename):
 	
 	return outputFilename
 
-def installNilm():
-	"""
-	Perform install nilm processing for the disaggregation model.
-	"""
-	print('------------------------------------------------------------------')
-	print('------------------------------------------------------------------')
-	print('------------------------------------------------------------------')
-	print('------------------------------------------------------------------')
-
-
-	# install nilmtk
-	os.chdir("./solvers/nilmtk/")
-	os.system("yes | sudo apt-get install python3-tk git libhdf5-serial-dev python-dev postgresql postgresql-contrib postgresql-server-dev-all python3-pip")
-	os.system("sudo pip3 install numpy scipy==0.19.1 six scikit-learn==0.19.2 pandas numexpr tables matplotlib networkx future psycopg2 nose coveralls coverage git+https://github.com/hmmlearn/hmmlearn.git@ae1a41e4d03ea61b7a25cba68698e8e2e52880ad#egg=hmmlearn")
-	os.system("git clone https://github.com/nilmtk/nilm_metadata/")
-	os.chdir("nilm_metadata")
-	os.system("yes | rm -r .git*")
-	os.system("sudo python3 setup.py develop")
-	os.chdir("..")
-	os.system("git clone https://github.com/nilmtk/nilmtk.git")
-	os.chdir("nilmtk")
-	os.system("yes | rm -r .git*")
-	os.system("sudo python3 setup.py develop")
-	print('------------------------------------------------------------------')
-	print(os.getcwd())
-	print('------------------------------------------------------------------')
-	os.rename('../convTrainPython3.py','./convTrainPython3.py')
-	os.rename('../convTestPython3.py','./convTestPython3.py')
-	os.rename('../dissagScript.py','./dissagScript.py')
-	os.chdir('../../../')
-
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultInputs = {
@@ -423,12 +389,7 @@ def new(modelDir):
 		'trainBuilding': '1'
 	}
 	
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-	except:
-		return False
-	return creationCode
+	return __neoMetaModel__.new(modelDir, defaultInputs)
 
 def _debugging():
 	"""

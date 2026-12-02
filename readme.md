@@ -52,7 +52,6 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | Model | Question it answers | Inputs | Outputs |
 | --- | --- | --- | --- |
 | [commsBandwidth](./omf/docs/Models-~-commsBandwidth.md) | Can the communications network carry simultaneous meter traffic? | Feeder, meter packet size, and radio and fiber capacities | Network layout, overloaded collectors or links, and equipment costs |
-| [newResDist](./omf/docs/Models-~-newResDist.md) | Which mitigations could address a specific outage? | Feeder, outage records, and critical loads | Prototype outage simulation and candidate mitigation screening |
 | [outageCost](./omf/docs/Models-~-outageCost.md) | What do outage records show about feeder reliability? | Feeder, outage CSV, and customer counts | Outage maps and timelines, SAIDI, SAIFI, and MAIFI |
 | [resilientDist](./omf/docs/Models-~-resilientDist.md) | Which investments could keep more loads served during severe weather? | Feeder, hazard scenarios, critical loads, and investment costs | Recommended hardening and generator investments and feeder diagrams |
 | [rfCoverage](./omf/docs/Models-~-rfCoverage.md) | Where might a radio tower provide coverage? | Tower coordinates, height, power, frequency, and terrain | Map of estimated signal coverage |
@@ -78,7 +77,6 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | --- | --- | --- | --- |
 | [anomalyDetector](./omf/docs/Models-~-anomalyDetector.md) | Which load readings look unusually high or low? | Time-stamped demand history and, for some methods, weather | Demand plots with flagged observations |
 | [demandResponse](./omf/docs/Models-~-demandResponse.md) | How might customers respond to a peak-time rebate, critical-peak, or time-of-use rate? | A year of hourly demand and program or rate assumptions | Changed load profile, peak reduction, and costs and benefits |
-| [disaggregation](./omf/docs/Models-~-disaggregation.md) | Which appliances account for a site's measured demand? | Whole-site power data and appliance-level training data | Estimated appliance demand curves and energy shares |
 | [forecastLoad](./omf/docs/Models-~-forecastLoad.md) | How accurately would several day-ahead methods have forecast my hourly load? | Historical demand and temperature data | Backtested hourly forecasts, actuals, and error metrics by method |
 | [forecastTool](./omf/docs/Models-~-forecastTool.md) | How likely is tomorrow to set the month's demand peak? | Historical load, temperature, and optional saved forecast models | Day-ahead demand and likelihood of setting the monthly peak |
 | [phaseId](./omf/docs/Models-~-phaseId.md) | Which phase is each meter likely connected to? | AMI voltage time series, meter IDs, and recorded phases | Inferred phases, confidence, and flagged discrepancies |

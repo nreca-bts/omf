@@ -2,13 +2,13 @@
 
 `newResDist` (Outage and Mitigation Modeling) is an early-stage, OpenDSS-based restructure of the [resilientDist](Models-~-resilientDist.md) model. It is meant to answer: when a recorded outage takes out a line on a feeder, which loads lose power, which mitigations (undergrounding, vegetation clearance, a recloser or backup generation) fit the outage's cause and component, and what would they cost?
 
-The model is a prototype. It appears in the New Model menu, but in its current state a run does not complete (see Assumptions and Limitations). This page describes the inputs and the intended workflow as they exist in the code today. It uses OpenDSS through the OMF's `omf.solvers.opendss` package; the mitigation matching is a rule table written in Python.
+The model is a prototype. It is hidden, so it does not appear in the New Model menu, because in its current state a run does not complete (see Assumptions and Limitations). This page describes the inputs and the intended workflow as they exist in the code today. It uses OpenDSS through the OMF's `omf.solvers.opendss` package; the mitigation matching is a rule table written in Python.
 
 ## Walkthrough
 
 ### Running the example
 
-1. From the OMF home page, choose **New Model > newResDist** and name the model.
+1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/newResDist.py` with a new model folder.
 2. The new model is filled with:
    - Feeder: the Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
    - Outage data: `omf/static/testFiles/newResDist/input_previousOutageData.csv`, copied into the model folder.

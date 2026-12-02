@@ -2,13 +2,13 @@
 
 The Disaggregation model does non-intrusive load monitoring (NILM). Given the power readings of one whole-building (site) meter, it estimates how much of that power each appliance is using. It learns what each appliance looks like from a training dataset that has both site-meter readings and per-appliance submeter readings. It then applies what it learned to a test dataset that has site-meter readings only.
 
-The model is for analysts who want an appliance-level breakdown of a building's load. It uses the legacy disaggregation algorithms of the open-source NILMTK toolkit: Combinatorial Optimisation and an exact Factorial Hidden Markov Model. It uses matplotlib for the charts. NILMTK is not bundled with the OMF. On a standard OMF install the model cannot run; see [Assumptions and Limitations](#assumptions-and-limitations).
+The model is for analysts who want an appliance-level breakdown of a building's load. It uses the legacy disaggregation algorithms of the open-source NILMTK toolkit: Combinatorial Optimisation and an exact Factorial Hidden Markov Model. It uses matplotlib for the charts. NILMTK is not bundled with the OMF. On a standard OMF install the model cannot run, so it is hidden and does not appear in the New Model menu; see [Assumptions and Limitations](#assumptions-and-limitations).
 
 ## Walkthrough
 
 ### Running the example
 
-1. On the OMF home page, choose `disaggregation` from the New Model menu and give the model a name.
+1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/disaggregation.py` with a new model folder.
 2. The default inputs train on building 1 of the REDD low-frequency dataset and test on building 1 of the same dataset, using Combinatorial Optimization.
 3. Click Run Model.
 
@@ -100,9 +100,8 @@ Every output is a static PNG image produced by matplotlib. The example images be
 ## Assumptions and Limitations
 
 - **The model cannot run on a standard OMF install.**
-  - The NILMTK and nilm_metadata packages are not bundled: `omf/solvers/nilmtk` contains only the install notes `nilmtkUbuntuInstall.txt`. The model imports them from `omf.solvers.nilmtk`. If the imports fail at startup the error is hidden, and a run then fails with a Python `NameError`.
+  - The NILMTK and nilm_metadata packages are not bundled: `omf/solvers/nilmtk` contains only the install notes `nilmtkUbuntuInstall.txt`. The model imports them from `omf.solvers.nilmtk`. Without them, a run stops with a message that points to the install notes.
   - These legacy packages need old versions of their dependencies, including scipy 0.19.1, scikit-learn 0.19.2 and a pinned hmmlearn commit. Those versions conflict with the OMF's current dependencies.
-- **A run can try to install software.** If the folder `./solvers/nilmtk/nilmtk` does not exist under the server's working directory, the run first tries to install NILMTK from inside the model run. It uses `sudo apt-get`, `sudo pip3` and `git clone` from GitHub, so it needs internet access and administrator rights. This happens only when both datasets are REDD. If either dataset is an uploaded CSV, the run fails earlier, while converting the file.
 - **The REDD data is not included.** You must download REDD separately, convert it to `redd.h5` and place it at `./solvers/nilmtk/nilmtk/data/redd.h5`, relative to the server's working directory.
 - **The model can only find appliances that are in the training data.** It labels them with the training names.
 - **Fixed settings:**
