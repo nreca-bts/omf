@@ -1,5 +1,6 @@
 """
-The voltageDrop model runs loadflow to show system voltages at all nodes.
+The voltageDrop model runs loadflow to show system voltages at all nodes. It can also put a fault on
+one line and show how the fuses, reclosers, switches and sectionalizers respond.
 """
 import json, os, tempfile, shutil, csv, math, base64
 from os.path import join as pJoin
@@ -20,62 +21,48 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
-tooltip = "The voltageDrop model runs loadflow to show system voltages at all nodes."
+tooltip = "The voltageDrop model runs loadflow to show system voltages at all nodes, optionally with a fault and the protective device response."
 hidden = False
+# Protective device classes and their map labels. Fuses have phase_X_status (GOOD or BLOWN) where the others have phase_X_state (CLOSED or OPEN).
+PROT_DEVICES = {'fuse': 'F', 'recloser': 'R', 'switch': 'S', 'sectionalizer': 'X'}
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
-	# feederName = inputDict["feederName1"]
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict["feederName1"] = feederName
-	# Create voltage drop plot.
-	print("*DEBUG: feederName:", feederName)
-	with open(pJoin(modelDir,feederName + '.omd')) as f:
-		omd = json.load(f)
-	if inputDict.get("layoutAlgorithm", "geospatial") == "geospatial":
-		neato = False
-	else:
-		neato = True
-	# None cheack for edgeCol
-	if inputDict.get("edgeCol", "None") == "None":
-		edgeColValue = None
-	else:
-		edgeColValue = inputDict["edgeCol"]
-	# None check for nodeCol
-	if inputDict.get("nodeCol", "None") == "None":
-		nodeColValue = None
-	else:
-		nodeColValue = inputDict["nodeCol"]
-	# None check for edgeLabs
-	if inputDict.get("edgeLabs", "None") == "None":
-		edgeLabsValue = None
-	else:
-		edgeLabsValue = inputDict["edgeLabs"]
-	# None check for nodeLabs
-	if inputDict.get("nodeLabs", "None") == "None":
-		nodeLabsValue = None
-	else:
-		nodeLabsValue = inputDict["nodeLabs"]
-	# Type correction for colormap input
-	if inputDict.get("customColormap", "True") == "True":
-		customColormapValue = True
-	else:
-		customColormapValue = False
-	# chart = voltPlot(omd, workDir=modelDir, neatoLayout=neato)
+	feederPath = pJoin(modelDir, feederName + ".omd")
+	# Clear an earlier run's fault outputs, so the page lists only those this run makes.
+	for name in ["statusTable.html", "Fault_check_out.txt", "Metrics_Output.csv"]:
+		try:
+			os.remove(pJoin(modelDir, name))
+		except OSError:
+			pass
+	# The word None in an input means no value.
+	opt = lambda key: None if inputDict.get(key, "None") == "None" else inputDict[key]
 	chart = drawPlot(
-		pJoin(modelDir,feederName + ".omd"),
+		feederPath,
 		workDir = modelDir,
-		neatoLayout = neato,
-		edgeCol = edgeColValue,
-		nodeCol = nodeColValue,
-		nodeLabs = nodeLabsValue,
-		edgeLabs = edgeLabsValue,
-		customColormap = customColormapValue,
-		rezSqIn = int(inputDict["rezSqIn"]))
+		neatoLayout = inputDict.get("layoutAlgorithm", "geospatial") != "geospatial",
+		edgeCol = opt("edgeCol"),
+		nodeCol = opt("nodeCol"),
+		nodeLabs = opt("nodeLabs"),
+		edgeLabs = opt("edgeLabs"),
+		customColormap = inputDict.get("customColormap", "True") == "True",
+		scaleMin = opt("scaleMin"),
+		scaleMax = opt("scaleMax"),
+		faultLoc = inputDict.get("faultLoc"),
+		faultType = opt("faultType"),
+		rezSqIn = int(inputDict["rezSqIn"]),
+		simTime = inputDict.get("simTime") or '2000-01-01 0:00:00')
 	chart.savefig(pJoin(modelDir,"output.png"))
 	with open(pJoin(modelDir,"output.png"),"rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
+	# A fault adds the protective device status table. Saved faultAnalysis models, an alias of this model, always showed it.
+	if opt("faultType") or inputDict.get("modelType") == "faultAnalysis":
+		outData["tableHtml"] = drawTable(feederPath, workDir=modelDir)
+		with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
+			tabFile.write(outData["tableHtml"])
 	return outData
 
 def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, faultType=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, simTime='2000-01-01 0:00:00', loadLoc=None):
@@ -90,19 +77,7 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 	customColormap=True means use a one that is nicely scaled to perunit values highlighting extremes.
 	faultType and faultLoc are the type of fault and the name of the line that it occurs on.
 	Returns a matplotlib object.'''
-	# Be quiet matplotlib:
-	# warnings.filterwarnings("ignore")
-	if path.endswith('.glm'):
-		tree = feeder.parse(path)
-		attachments = []
-	elif path.endswith('.omd'):
-		with open(path) as f:
-			omd = json.load(f)
-		tree = omd.get('tree', {})
-		attachments = omd.get('attachments',[])
-	else:
-		raise Exception('Invalid input file type. We require a .glm or .omd.')
-	#print path
+	tree, attachments = _readFeeder(path)
 	# add fault object to tree
 	def safeInt(x):
 		try: return int(x)
@@ -176,54 +151,18 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 				'property':'continuous_rating',
 				'file':key+'_cont_rating.csv'
 			}
-	#Record initial status readout of each fuse/recloser/switch/sectionalizer before running
-	# Reminder: fuse objects have 'phase_X_status' instead of 'phase_X_state'
-	protDevices = dict.fromkeys(['fuse', 'recloser', 'switch', 'sectionalizer'], False)
-	#dictionary of protective device initial states for each phase
-	protDevInitStatus = {}
-	#dictionary of protective devices final states for each phase after running Gridlab-D
-	protDevFinalStatus = {}
-	#dictionary of protective device types to help the testing and debugging process
-	protDevTypes = {}
-	protDevOpModes = {}
-	for key in tree:
-		obj = tree[key]
-		obType = obj.get('object')
-		if obType in protDevices.keys():
-			obName = obj.get('name', '')
-			protDevTypes[obName] = obType
-			if obType != 'fuse':
-				protDevOpModes[obName] = obj.get('operating_mode', 'INDIVIDUAL')
-			protDevices[obType] = True
-			protDevInitStatus[obName] = {}
-			protDevFinalStatus[obName] = {}
+	# Record the phase states of each fuse, recloser, switch and sectionalizer.
+	protDevTypes = _protDevStates(tree)[0]
+	protDevFinalStatus = {name: {} for name in protDevTypes}
+	for key in PROT_DEVICES:
+		if key in protDevTypes.values():
 			for phase in ['A', 'B', 'C']:
-				if obType != 'fuse':
-					phaseState = obj.get('phase_' + phase + '_state','CLOSED')
-				else:
-					phaseState = obj.get('phase_' + phase + '_status','GOOD')
-				if phase in obj.get('phases', ''):
-					protDevInitStatus[obName][phase] = phaseState
-	#print protDevInitStatus
-
-	#Create a recorder for protective device states
-	for key in protDevices.keys():
-		if protDevices[key]:
-			for phase in ['A', 'B', 'C']:
-				if key != 'fuse':
-					tree[feeder.getMaxKey(tree) + 1] = {
-						'object':'group_recorder', 
-						'group':'"class='+key+'"',
-						'property':'phase_' + phase + '_state',
-						'file':key + '_phase_' + phase + '_state.csv'
-					}
-				else:
-					tree[feeder.getMaxKey(tree) + 1] = {
-						'object':'group_recorder', 
-						'group':'"class='+key+'"',
-						'property':'phase_' + phase + '_status',
-						'file':key + '_phase_' + phase + '_state.csv'
-					}
+				tree[feeder.getMaxKey(tree) + 1] = {
+					'object':'group_recorder', 
+					'group':'"class='+key+'"',
+					'property':'phase_' + phase + ('_status' if key == 'fuse' else '_state'),
+					'file':key + '_phase_' + phase + '_state.csv'
+				}
 
 	# Run Gridlab.
 	if not workDir:
@@ -235,34 +174,11 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 	# 	if 'error when setting parent' not in gridlabOut.get('stderr','OOPS'):
 	# 		break
 	gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
-
-	#Record final status readout of each fuse/recloser/switch/sectionalizer after running
+	# A failed run leaves no state files; the voltDump check below reports its errors.
 	try:
-		for key in protDevices.keys():
-			if protDevices[key]:
-				for phase in ['A', 'B', 'C']:
-					with open(pJoin(workDir, key + '_phase_' + phase + '_state.csv'), newline='') as statusFile:
-						reader = csv.reader(statusFile)
-						# loop past the header, 
-						keys = []
-						vals = []
-						for row in reader:
-							if '# timestamp' in row:
-								keys = row
-								i = keys.index('# timestamp')
-								keys.pop(i)
-								vals = next(reader)
-								vals.pop(i)
-						for pos,key2 in enumerate(keys):
-							protDevFinalStatus[key2][phase] = vals[pos]
+		_readFinalStates(protDevFinalStatus, protDevTypes, workDir)
 	except:
 		pass
-	#print protDevFinalStatus
-	#compare initial and final states of protective devices
-	#quick compare to see if they are equal
-	#print cmp(protDevInitStatus, protDevFinalStatus)
-	#find which values changed
-	changedStates = {}
 	#read voltDump values into a dictionary.
 	try:
 		with open(pJoin(workDir, 'voltDump.csv'), newline='') as dumpFile:
@@ -292,21 +208,9 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 	lineRatings = {}
 	rating_in_VA = []
 	for key1 in edge_bools.keys():
-		if edge_bools[key1]:		
-			with open(pJoin(workDir, key1 + '_cont_rating.csv'), newline='') as ratingFile:
-				reader = csv.reader(ratingFile)
-				# loop past the header, 
-				keys = []
-				vals = []
-				for row in reader:
-					if '# timestamp' in row:
-						keys = row
-						i = keys.index('# timestamp')
-						keys.pop(i)
-						vals = next(reader)
-						vals.pop(i)
-				for pos,key2 in enumerate(keys):
-					lineRatings[key2] = abs(float(vals[pos]))
+		if edge_bools[key1]:
+			for name, rating in _readRecorder(pJoin(workDir, key1 + '_cont_rating.csv')).items():
+				lineRatings[name] = abs(float(rating))
 	#edgeTupleRatings = lineRatings copy with to-from tuple as keys for labeling
 	edgeTupleRatings = {}
 	for edge in lineRatings:
@@ -433,25 +337,9 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 				if (numPhases < 1) or (numPhases > 3):
 					numPhases = 1
 				linePhases[edge] = numPhases
-				protDevLabel = ""
-				protDevBlownStr = ""
-				if objType in protDevices.keys():
-					for phase in protDevFinalStatus[obname].keys():
-						if objType == 'fuse':
-							if protDevFinalStatus[obname][phase] == "BLOWN":
-								protDevBlownStr = "!"
-						else:
-							if protDevFinalStatus[obname][phase] == "OPEN":
-								protDevBlownStr = "!"
-				if objType == 'fuse':
-					protDevLabel = 'F'
-				elif objType == 'switch':
-					protDevLabel = 'S'
-				elif objType == 'recloser':
-					protDevLabel = 'R'
-				elif objType == 'sectionalizer':
-					protDevLabel = 'X'
-				edgeTupleProtDevs[coord] = protDevLabel + protDevBlownStr
+				# Protective devices get their letter, and ! when a phase opened or blew.
+				opened = objType in PROT_DEVICES and ('BLOWN' if objType == 'fuse' else 'OPEN') in protDevFinalStatus[obname].values()
+				edgeTupleProtDevs[coord] = PROT_DEVICES.get(objType, '') + ('!' if opened else '')
 	#define which dict will be used for edge line color
 	edgeColors = edgeValsPU
 	#define which dict will be used for edge label
@@ -620,6 +508,69 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 		plt.colorbar()
 	return voltChart
 
+def _readFeeder(path):
+	''' Return the tree and attachments of the GridLAB-D .glm file or OMF .omd file at path. '''
+	if path.endswith('.glm'):
+		return feeder.parse(path), []
+	if path.endswith('.omd'):
+		with open(path) as f:
+			omd = json.load(f)
+		return omd.get('tree', {}), omd.get('attachments',[])
+	raise Exception('Invalid input file type. We require a .glm or .omd.')
+
+def _protDevStates(tree):
+	''' Return the class and the initial state of each phase of each protective device in tree, by device name. '''
+	types, initial = {}, {}
+	for obj in tree.values():
+		obType = obj.get('object')
+		if obType in PROT_DEVICES:
+			name = obj.get('name', '')
+			types[name] = obType
+			prop, default = ('_status', 'GOOD') if obType == 'fuse' else ('_state', 'CLOSED')
+			initial[name] = {phase: obj.get('phase_' + phase + prop, default) for phase in 'ABC' if phase in obj.get('phases', '')}
+	return types, initial
+
+def _readRecorder(path):
+	''' Return the first values that a GridLAB-D group_recorder wrote to the csv file at path, by object name: the row after the '# timestamp' header. '''
+	with open(path, newline='') as f:
+		reader = csv.reader(f)
+		for row in reader:
+			if '# timestamp' in row:
+				return {name: value for name, value in zip(row, next(reader)) if name != '# timestamp'}
+	return {}
+
+def _readFinalStates(final, types, workDir):
+	''' Set final[name][phase] to the first state that drawPlot's recorders wrote in workDir for each protective device. '''
+	for key in PROT_DEVICES:
+		if key in types.values():
+			for phase in ['A', 'B', 'C']:
+				for name, state in _readRecorder(pJoin(workDir, key + '_phase_' + phase + '_state.csv')).items():
+					final[name][phase] = state
+
+def drawTable(path, workDir=None):
+	''' Return an HTML table of the initial and final phase states of each protective device in the .glm or .omd feeder at path, after drawPlot ran it in workDir. '''
+	types, initial = _protDevStates(_readFeeder(path)[0])
+	final = {name: {} for name in types}
+	_readFinalStates(final, types, workDir)
+	phaseStates = lambda states: ''.join("Phase " + phase + " = " + state + "</br>" for phase, state in states.items())
+	html_str = """
+		<table cellpadding="0" cellspacing="0">
+			<thead>
+				<tr>
+					<th>Protective Device Name</th>
+					<th>Device Type</th>
+					<th>Initial States</th>
+					<th>Final States</th>
+					<th>Changes</th>
+				</tr>
+			</thead>
+			<tbody>"""
+	for device, init in initial.items():
+		changes = ''.join("Phase " + phase + " : " + init[phase] + " -> " + state + "</br>" for phase, state in final[device].items() if phase in init and init[phase] != state)
+		html_str += "<tr><td>" + device + "</td><td>" + types[device].capitalize() + " (" + PROT_DEVICES[types[device]] + ")</td><td>" + phaseStates(init) + "</td><td>" + phaseStates(final[device]) + "</td>"
+		html_str += ("<td style=\"color: red;\">" + changes if changes else "<td>No Change") + "</td></tr>"
+	return html_str + """</tbody></table>"""
+
 def glmToModel(glmPath, modelDir):
 	''' One shot model creation from glm. '''
 	tree = feeder.parse(glmPath)
@@ -637,8 +588,8 @@ def glmToModel(glmPath, modelDir):
 		omd['tree'] = tree
 		json.dump(omd, omdFile, indent=4)
 
-def new(modelDir):
-	''' Create a new instance of this model. Returns true on success, false on failure. '''
+def new(modelDir, **inputs):
+	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
 	defaultInputs = {
 		"feederName1": "Olin Barre Geo",
 		"modelType": modelName,
@@ -649,7 +600,13 @@ def new(modelDir):
 		"nodeLabs" : "None",
 		"edgeLabs" : "None",
 		"customColormap" : "False",
-		"rezSqIn" : "225"
+		"scaleMin" : "None",
+		"scaleMax" : "None",
+		"rezSqIn" : "225",
+		"faultType" : "None",
+		"faultLoc" : "17720",
+		"simTime" : "2000-01-01 0:00:00",
+		**inputs
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:
@@ -678,25 +635,19 @@ def _testingPlot():
 
 @neoMetaModel_test_setup
 def _tests():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass 
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
+	''' Run the default model, then the fault the retired faultAnalysis model ran by default: phase A to ground on line 17720 of Olin Barre Fault. '''
+	faultInputs = {"feederName1": "Olin Barre Fault", "nodeCol": "Voltage", "edgeCol": "Current", "rezSqIn": "400", "faultType": "SLG-A"}
+	for suffix, inputs in [("", {}), (" Fault", faultInputs)]:
+		modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName + suffix)
+		# Blow away old test results if necessary.
+		shutil.rmtree(modelLoc, ignore_errors=True)
+		new(modelLoc, **inputs)
+		__neoMetaModel__.runForeground(modelLoc)
+		__neoMetaModel__.renderAndShow(modelLoc)
+		with open(pJoin(modelLoc, "allOutputData.json")) as f:
+			outData = json.load(f)
+		assert ("tableHtml" in outData) == bool(inputs), "Only the fault run has a protective device table."
+		assert not inputs or "BLOWN" in outData["tableHtml"], "The fault blows fuses."
 
 if __name__ == '__main__':
 	_tests()

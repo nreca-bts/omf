@@ -1,5 +1,11 @@
 <head>
 	{{ omfHeaders }}
+	<style>
+		#protDevStatus table {border-collapse:collapse; width:100%}
+		#protDevStatus table, #protDevStatus th, #protDevStatus td {border:1px solid black; text-align:center; padding-top:10px; padding-bottom:10px}
+		#protDevStatus th {background-color:#8c8c8c}
+		#protDevStatus tr:nth-child(even) {background-color:#e6e6e6}
+	</style>
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -69,10 +75,12 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Line Labels<span class="classic">Text labels on linesn</span></label>
+				<label class="tooltip">Line Labels<span class="classic">Text labels on lines</span></label>
 				<select id="edgeLabs" name="edgeLabs">
 					<option value="Name" {% if allInputDataDict.edgeLabs == "Name" %}selected{% endif %}>Component Name</option>
 					<option value="Value" {% if allInputDataDict.edgeLabs == "Value" %}selected{% endif %}>Simulation Value</option>
+					<option value="Fault" {% if allInputDataDict.edgeLabs == "Fault" %}selected{% endif %}>Fault Location</option>
+					<option value="ProtDevs" {% if allInputDataDict.edgeLabs == "ProtDevs" %}selected{% endif %}>Protective Devices</option>
 					<option value="None" {% if allInputDataDict.edgeLabs == "None" %}selected{% endif %}>No Label</option>
 				</select>
 			</div>
@@ -84,8 +92,37 @@
 				</select>
 			</div>
 			<div class="shortInput">
+				<label class="tooltip">Color Scale Min (Optional)<span class="classic">Please specify a minimum value for a custom color scale or enter "None" for default.</span></label>
+				<input type="text" id="scaleMin" name="scaleMin" value="{{allInputDataDict.scaleMin|default('None')}}" pattern="^(\d*\.?\d*)|None$"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Color Scale Max (Optional)<span class="classic">Please specify a maximum value for a custom color scale or enter "None" for default.</span></label>
+				<input type="text" id="scaleMax" name="scaleMax" value="{{allInputDataDict.scaleMax|default('None')}}" pattern="^(\d*\.?\d*)|None$"/>
+			</div>
+			<div class="shortInput">
 				<label class="tooltip">Image Resolution (sq. in.)<span class="classic">Please select a value lower than 10,000</span></label>
 				<input type="text" id="rezSqIn" name="rezSqIn" value="{{allInputDataDict.rezSqIn}}" pattern="^\d{1,4}$"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. With a fault, the results also show the protective device status.</span></label>
+				<select id="faultType" name="faultType">
+					{% for value, label in [('None', 'No Fault'), ('SLG-A', 'Single-Line-Ground A'), ('SLG-B', 'Single-Line-Ground B'), ('SLG-C', 'Single-Line-Ground C'), ('SLG-X', 'Single-Line-Ground Random'),
+						('DLG-AB', 'Double-Line-Ground AB'), ('DLG-BC', 'Double-Line-Ground BC'), ('DLG-CA', 'Double-Line-Ground CA'), ('DLG-X', 'Double-Line-Ground Random'),
+						('LL-AB', 'Line-Line AB'), ('LL-BC', 'Line-Line BC'), ('LL-CA', 'Line-Line CA'), ('LL-X', 'Line-Line Random'), ('TLG', 'Triple-Line-Ground'),
+						('OC-A', 'Single Open Conductor A'), ('OC1-A', 'Single Open Conductor A'), ('OC-B', 'Single Open Conductor B'), ('OC1-B', 'Single Open Conductor B'),
+						('OC-C', 'Single Open Conductor C'), ('OC1-C', 'Single Open Conductor C'), ('OC-X', 'Single Open Conductor Random'), ('OC1-X', 'Single Open Conductor Random'),
+						('OC2-AB', 'Double Open Conductor AB'), ('OC2-BC', 'Double Open Conductor BC'), ('OC2-CA', 'Double Open Conductor CA'), ('OC2-X', 'Double Open Conductor Random'), ('OC3', 'Triple Open Conductor')] %}
+					<option value="{{value}}" {% if allInputDataDict.faultType == value %}selected{% endif %}>{{label}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Fault Location (Name of Line)<span class="classic">Please indicate the line in which the fault should occur</span></label>
+				<input type="text" id="faultLoc" name="faultLoc" value="{{allInputDataDict.faultLoc}}"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Simulation Time<span class="classic">Please indicate the time at which the simulation will occur in format YYYY-MM-DD hh-mm-ss</span></label>
+				<input type="text" id="simTime" name="simTime" value="{{allInputDataDict.simTime}}"/>
 			</div>
 			{{ omfModelButtons }}
 		</form>
@@ -97,6 +134,12 @@
 		<div id="voltageDropDiagram" class="tightContent">
 			<img id="voltageDropChart" style="width:1000px;" src="data:image/png;base64,{{allOutputDataDict.voltageDrop}}" style="border-radius:8px" />
 		</div>
+		{% if allOutputDataDict.tableHtml %}
+		<p class="reportTitle" style="page-break-before:always">Protective Device Status</p>
+		<div id="protDevStatus" class="tightContent">
+			{{ allOutputDataDict.tableHtml }}
+		</div>
+		{% endif %}
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

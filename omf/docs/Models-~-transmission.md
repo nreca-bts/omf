@@ -78,6 +78,5 @@ Values are shown unrounded.
 
 ## Related Models
 
-- [voltageDrop](Models-~-voltageDrop.md): power flow and voltage map for a distribution feeder rather than a transmission network.
-- [faultAnalysis](Models-~-faultAnalysis.md): fault currents and protective device response on distribution circuits.
+- [voltageDrop](Models-~-voltageDrop.md): power flow and voltage map for a distribution feeder rather than a transmission network; its fault option shows fault currents and protective device response on distribution circuits.
 - [hostingCapacity](Models-~-hostingCapacity.md): distribution-level study of how much DER a feeder can accept before voltage or thermal limits are reached.

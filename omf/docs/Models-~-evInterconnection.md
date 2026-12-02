@@ -2,7 +2,7 @@
 
 The evInterconnection (Electric Vehicle Interconnection Analysis) model answers the question: if a fleet of electric vehicles charges at one site, what does the charging load look like, what does it do to the site's annual load and electricity bill, and how does the feeder respond when the combined peak is placed at that site? It is aimed at utility engineers and fleet planners doing a first screening of a fleet charging installation.
 
-The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the same code used by the [voltageDrop](Models-~-voltageDrop.md) and [faultAnalysis](Models-~-faultAnalysis.md) models), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
+The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the same code used by the [voltageDrop](Models-~-voltageDrop.md) model and its fault option), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
 
 ## Walkthrough
 
@@ -129,7 +129,7 @@ The energy needed is (1 - state of charge) x `batterySize` kWh. The vehicle char
 
 Fleet totals multiply each by `numVehicles`.
 
-**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `faultAnalysis.drawTable` for the protective devices: once unchanged, once with the Load Name object set to max(combined load) kW, and once with it set to the maximum of REopt's grid-to-load series. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` one third is written to each phase. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
+**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `voltageDrop.drawTable` for the protective devices: once unchanged, once with the Load Name object set to max(combined load) kW, and once with it set to the maximum of REopt's grid-to-load series. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` one third is written to each phase. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
 
 **REopt.** The combined 8760-hour load, the year, the site latitude and longitude, and the blended energy and demand rates are written to `Scenario_test_POST.json` and solved with REopt.jl through `omf.solvers.reopt_jl`. No PV, storage or generator technologies are included. The model reads `ElectricTariff.year_one_bill_before_tax_bau`, `ElectricTariff.year_one_bill_before_tax` and `ElectricUtility.electric_to_load_series_kw`. If REopt does not return an optimal status, the run stops with "Error: REopt results generated are invalid".
 
@@ -154,8 +154,7 @@ Fleet totals multiply each by `numVehicles`.
 
 ## Related Models
 
-- [voltageDrop](Models-~-voltageDrop.md): the feeder voltage map used for the three Voltage Drop Diagram tabs.
-- [faultAnalysis](Models-~-faultAnalysis.md): the protective-device status table used for the three Protective Device Status tabs.
+- [voltageDrop](Models-~-voltageDrop.md): the feeder voltage map used for the three Voltage Drop Diagram tabs, and the protective-device status table of its fault option used for the three Protective Device Status tabs.
 - [derInterconnection](Models-~-derInterconnection.md): a feeder impact study for a new generator connection rather than a new load.
 - [hostingCapacity](Models-~-hostingCapacity.md): bus-by-bus capacity for new load or generation, a broader way to ask how much load a location can take.
 - [microgridDesign](Models-~-microgridDesign.md): REopt with PV, storage and generators, for sites where on-site technologies would change the bill.

@@ -548,6 +548,7 @@ path_manager = PathManager(_omfDir)
 docs_path_manager = PathManager(os.path.join(_omfDir, "docs"))
 DOC_PATH_ALIASES = {
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
+	"Models-~-faultAnalysis": "Models-~-voltageDrop",
 }
 
 

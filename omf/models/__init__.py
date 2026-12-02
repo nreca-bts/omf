@@ -44,7 +44,6 @@ from omf.models import pvWatts
 from omf.models import storageDeferral
 from omf.models import circuitRealTime
 from omf.models import outageCost
-from omf.models import faultAnalysis
 from omf.models import vbatStacked
 from omf.models import disaggregation
 from omf.models import restoration
@@ -61,3 +60,4 @@ from omf.models import workPlan
 
 # Model types merged into a host keep their old names as aliases, so saved models of those types still open and run.
 # Add one line per merge, for example: oldType = hostType
+faultAnalysis = voltageDrop

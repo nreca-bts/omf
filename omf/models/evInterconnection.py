@@ -25,7 +25,7 @@ from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf.models import voltageDrop, faultAnalysis
+from omf.models import voltageDrop
 from omf.solvers import reopt_jl
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -208,7 +208,7 @@ def work(modelDir, inputDict):
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
-	protDevTable = faultAnalysis.drawTable(
+	protDevTable = voltageDrop.drawTable(
 		pJoin(modelDir, feederName + ".omd"),
 		workDir=modelDir)
 	with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
@@ -278,7 +278,7 @@ def work(modelDir, inputDict):
 					# outData['loadProtDevTableHtml'] = loadProtDevTable
 					# with open(pJoin(modelDir, "loadVoltPlot.png"),"rb") as inFile:
 					# 	outData["loadVoltageDrop"] = inFile.read().encode("base64")
-					tempProtDevTable = faultAnalysis.drawTable(
+					tempProtDevTable = voltageDrop.drawTable(
 						pJoin(modelDir, feederName2),
 						workDir=modelDir)
 					return tempVoltPlotChart, tempProtDevTable
