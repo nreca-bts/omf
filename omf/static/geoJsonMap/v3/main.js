@@ -112,11 +112,14 @@ function setupMap(controller, nav) {
     var esri_satellite_layer = L.esri.basemapLayer('Imagery', {
         maxZoom: maxZoom
     });
+    // - Esri street and topographic tiles stop at zoom 19; past that, Leaflet enlarges them instead of showing blank tiles
     const esri_streets_layer = L.esri.basemapLayer('Streets', {
-        maxZoom: maxZoom
+        maxZoom: maxZoom,
+        maxNativeZoom: 19
     });
     const esri_topography_layer = L.esri.basemapLayer('Topographic', {
-        maxZoom: maxZoom
+        maxZoom: maxZoom,
+        maxNativeZoom: 19
     });
     const blank_layer = L.tileLayer('', {
         maxZoom: maxZoom
