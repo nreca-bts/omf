@@ -4,13 +4,13 @@ This model is experimental and is hidden from the OMF's New Model menu.
 
 The wteFeasibility (waste-to-energy feasibility) model screens the economics of a utility or cooperative waste-to-energy program. A generator fueled by gas from a waste conversion process (biogas from anaerobic digestion or syngas from plasma gasification) is dispatched against the utility's wholesale energy and demand charges. The model reports the change in the utility's hourly demand, monthly energy and demand-charge savings, program costs and participant compensation, a multi-year cash flow, net present value (NPV) and simple payback period (SPP).
 
-Generator dispatch comes from NREL's REopt optimization, run locally through REopt.jl in Julia (`omf/solvers/reopt_jl`) with the HiGHS solver. The cost, savings and cash-flow calculations are done in Python after REopt returns. The model is an early alpha: several inputs on the form do not yet affect the results, and creating a new instance currently fails (see [Assumptions and Limitations](#assumptions-and-limitations)).
+Generator dispatch comes from NREL's REopt optimization, run locally through REopt.jl in Julia (`omf/solvers/reopt_jl`) with the HiGHS solver. The cost, savings and cash-flow calculations are done in Python after REopt returns. The model is an early alpha: several inputs on the form do not yet affect the results (see [Assumptions and Limitations](#assumptions-and-limitations)).
 
 ## Walkthrough
 
 ### Running the example
 
-Because the model is hidden it does not appear in the New Model menu. In addition, `new()` currently reads a file that is not in the repository (`omf/static/testFiles/wteFeasibility/example_water_heater_random_numbers.csv`), so creating the model with its defaults raises an error until that is fixed.
+Because the model is hidden it does not appear in the New Model menu. A logged-in user can create it with a POST request to `/newModel/wteFeasibility/<name>`; the simplest way to send one with the session's CSRF token is to run `post_to_url('/newModel/wteFeasibility/<name>')` in the browser console on the OMF home page.
 
 The default inputs are built from the files in `omf/static/testFiles/wteFeasibility/`:
 
@@ -32,7 +32,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Demand Curve (.csv file) (`demandCurve`, file name in `fileName`) | `example_load_utility_kW_2018.csv` | kW | Hourly utility demand for one year. Must have exactly 8760 values. See [Input file formats](#input-file-formats). |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `example_load_utility_kW_2018.csv` | kW | Hourly utility demand for one year. Must have exactly 8760 values. See [Input file formats](#input-file-formats). |
 | Year (`year`) | 2018 | year | Calendar year of the demand curve. Used to build hourly timestamps (weekday/weekend and month boundaries) and passed to REopt. |
 | Random Seed - GEN (`random_seed_HiGHS_REopt`) | 2147483647 | integer, 0 to 2147483647 | Random seed for the HiGHS solver. Used only when the next input is Yes. |
 | Latitude (`latitude`) | 39.969753 | degrees | Site latitude passed to REopt. |
@@ -44,9 +44,9 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. The JSON route currently fails with the example file; see Limitations. |
-| Wholesale Energy & Demand Rate Structure (.json file) (`wholesaleRateStructure`, file name in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
-| (Optional) Wholesale Energy Rate Curve (.csv file) (`wholesaleRateCurve`, file name in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
-| (Optional) Monthly Demand Charges (.csv file) (`monthlyDemandCharges`, file name in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
+| Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
+| (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
+| (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
 | Financial Projection Length (years) (`projectionLength`) | 25 | years | Number of years in the cash-flow projection. Also passed to REopt as the analysis period. The tooltip states a range of 1 to 75. |
 | Discount Rate (%) (`discountRate`) | 1 | percent | Discount rate for the NPV. The form only accepts whole numbers from 1 to 999. |
 
@@ -65,7 +65,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Gas Production Curve (cubic ft/hr) (.csv file) (`gasProductionCurve`, file name in `gasProductionFileName`) | `example_gas_production.csv` | ft³/h | Hourly gas production, 8760 values. Read and saved by the model but not used in the calculation (see Limitations). |
+| Gas Production Curve (cubic ft/hr) (.csv file) (stored as `input_gasProductionCurve.csv`, named in `gasProductionCurveDataFileName`; name shown in `gasProductionFileName`) | `example_gas_production.csv` | ft³/h | Hourly gas production, 8760 values. Read and saved by the model but not used in the calculation (see Limitations). |
 
 #### Conversion Inputs
 
@@ -78,7 +78,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 All CSV inputs are a single column of numbers, one value per line, with no header row and no timestamps. The model reads every non-blank line as a number.
 
-**Demand Curve** (`demandCurve`): 8760 hourly values in kW, starting at 00:00 on January 1 of the Year input. For a leap year, remove December 31 so that there are 8760 values (the model keeps February 29 and drops December 31). Example file `omf/static/testFiles/wteFeasibility/example_load_utility_kW_2018.csv`:
+**Demand Curve** (`input_demandCurve.csv`): 8760 hourly values in kW, starting at 00:00 on January 1 of the Year input. For a leap year, remove December 31 so that there are 8760 values (the model keeps February 29 and drops December 31). Example file `omf/static/testFiles/wteFeasibility/example_load_utility_kW_2018.csv`:
 
 ```
 283416
@@ -87,7 +87,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 263793
 ```
 
-**Wholesale Energy Rate Curve** (`wholesaleRateCurve`): 8760 hourly energy prices in $/kWh, on the same hourly grid as the demand curve. Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv`:
+**Wholesale Energy Rate Curve** (`input_wholesaleRateCurve.csv`): 8760 hourly energy prices in $/kWh, on the same hourly grid as the demand curve. Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv`:
 
 ```
 0.0600
@@ -96,7 +96,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 0.0600
 ```
 
-**Monthly Demand Charges** (`monthlyDemandCharges`): exactly 12 values in $/kW, January through December. The model warns if all values are zero, since demand savings will then be zero. Example file `omf/static/testFiles/wteFeasibility/example_utility_monthly_demand_charges.csv`:
+**Monthly Demand Charges** (`input_monthlyDemandCharges.csv`): exactly 12 values in $/kW, January through December. The model warns if all values are zero, since demand savings will then be zero. Example file `omf/static/testFiles/wteFeasibility/example_utility_monthly_demand_charges.csv`:
 
 ```
 50
@@ -105,7 +105,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 50
 ```
 
-**Gas Production Curve** (`gasProductionCurve`): 8760 hourly values in cubic feet per hour. The model saves this file but does not use its values, and its length is not checked (the length check in the code tests the demand curve instead). Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
+**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model saves this file but does not use its values, and its length is not checked (the length check in the code tests the demand curve instead). Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
 
 ```
 4.17
@@ -114,7 +114,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 4.17
 ```
 
-**Wholesale Energy & Demand Rate Structure** (`wholesaleRateStructure`): a JSON object in the format produced by the REopt custom electric rate tool (the URDB rate format). The model reads these keys:
+**Wholesale Energy & Demand Rate Structure** (`input_wholesaleRateStructure.json`): a JSON object in the format produced by the REopt custom electric rate tool (the URDB rate format). The model reads these keys:
 
 - `energyratestructure`: a list of rate periods; each period is a list of tiers with `rate` ($/kWh) and optional `max` (kWh per month). Required.
 - `energyweekdayschedule`, `energyweekendschedule`: 12 lists (one per month) of 24 period numbers (one per hour).
@@ -195,7 +195,6 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
 ## Assumptions and Limitations
 
-- Creating the model currently fails: `new()` opens `omf/static/testFiles/wteFeasibility/example_water_heater_random_numbers.csv`, which is not in the repository.
 - Compensation - Per Dispatch/Event and Energy Compensation Rate have no defaults and their on-page tooltips are placeholder text ("foobar").
 - Consumer compensation is overstated. The model computes compensation as an annual total, then places that annual total in every month of the Monthly Cost Comparison table and multiplies it by 12 for each year of the projection. This affects Total Consumer Compensation, Total Utility Costs, Net Utility Savings, the cash flow, PPA Compensation, NPV and SPP.
 - The JSON rate-structure route fails with an indexing error whenever the JSON contains a `demandratestructure`, which the bundled example file does. Use the CSV route.

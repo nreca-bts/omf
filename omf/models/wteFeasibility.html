@@ -62,22 +62,8 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
+				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
-
-			<!--Very basic implementation of consumer demand info
-			<div class="shortInput">
-				<label class="tooltip">Consumer Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('consumerDemandCurveFile', 'consumerDemandFileName', contents_id='consumerDemandCurve') }}
-			</div>
-			-->
-
-			<!-- Keeping in case we want to reintroduce temperature later
-			<div class="shortInput">
-				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', contents_id='temperatureCurve') }}
-			</div>
-			-->
 			<div class="shortInput">
 				<label class="tooltip">Year<span class="classic">Specify the year that corresponds with the Demand Curve.</span></label>
 				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^\d{4}$" required="required"/>
@@ -113,15 +99,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
-				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', contents_id='wholesaleRateStructure') }}
+				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', data_file_name_id='wholesaleRateStructureDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Wholesale Energy Rate Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate curve.</span></label>
-				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', contents_id='wholesaleRateCurve') }}
+				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', data_file_name_id='wholesaleRateCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
-				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', contents_id='monthlyDemandCharges') }}
+				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
@@ -268,15 +254,6 @@
 				</div>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Changes in Feedstock Component Ratios Over Time (.csv file)<span class="classic">foobar</span></label>
-				<input id="foobar" type="file" style="display:none" onchange="handle_files(this.files,'foobar','foobar')">
-				<input id="foobar" name="foobar" value="foobar" type="hidden">
-				<div>
-					<label for="foobar" class="fileButton">Choose File</label>
-					<input id="foobar" name="foobar" value="foobar" value='' readonly class="uploadFileName">
-				</div>
-			</div>
-			<div class="shortInput">
 				<label class="tooltip">Pre-Processing Features<span class="classic">foobar</span></label>
 				<select id="foobar" name="foobar" value="" multiple>
 					<option value='Autoclaving'>Autoclaving</option>
@@ -287,7 +264,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('gasProductionCurveFile', 'gasProductionFileName', contents_id='gasProductionCurve') }}
+				{{ file_chooser('gasProductionCurveFile', 'gasProductionFileName', data_file_name_id='gasProductionCurveDataFileName', accept='.csv') }}
 			</div>
 
 			<!-- Conversion Inputs -->
