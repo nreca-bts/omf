@@ -3155,7 +3155,9 @@ def root():
 		hideFlag = thisModel.__dict__.get('hidden', False)
 		#HACK: support for old underscore hiding.
 		hideChar = modelName.startswith('_')
-		if not(hideFlag or hideChar):
+		# A merged model type stays importable under its old name so saved models open; list only the host.
+		isAlias = getattr(thisModel, 'modelName', modelName) != modelName
+		if not(hideFlag or hideChar or isAlias):
 			modelNames.append(modelName)
 	modelNames.sort()
 	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips)

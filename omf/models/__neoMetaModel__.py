@@ -109,8 +109,8 @@ def heavyProcessing(modelDir, test_mode=False):
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
-		# Write output.
-		modelType = inputDict["modelType"]
+		# Write output. A merged model type is an alias of its host, so use the host's file names.
+		modelType = getattr(omf.models, inputDict["modelType"]).modelName
 		#Get current file hashes and dd to the output
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
@@ -163,7 +163,8 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		deepPath, modelOwner = pSplit(modelPath)
 		inJson["modelName"] = modelName
 		inJson["user"] = modelOwner
-		modelType = inJson["modelType"]
+		# A merged model type is an alias of its host, so render with the host's template and files.
+		modelType = getattr(omf.models, inJson["modelType"]).modelName
 		template = getattr(omf.models, modelType).template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
