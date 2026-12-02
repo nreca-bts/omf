@@ -38,7 +38,7 @@ Site and tariff (used by REopt and the cost tables):
 | Longitude (`longitude`) | -89.6501 | degrees | Site longitude passed to REopt. |
 | Cost of Energy (`energyCost`) | 0.12 | $/kWh | Flat energy rate. Used for the EV fuel cost, the business-as-usual bill and the REopt blended energy rate. |
 | Cost of Demand (`demandCost`) | 0.1 | $/kW | Flat demand rate. REopt treats it as $/kW per month; the business-as-usual line applies it once to the annual peak (see Methodology). |
-| Hourly Load Shape (`loadShape`, file name in `fileName`) | input - 200 Employee Office, Springfield Illinois, 2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
+| Hourly Load Shape (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | input - 200 Employee Office, Springfield Illinois, 2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
 | Year (`year`) | 2001 | - | Calendar year of the load shape, passed to REopt. Four digits. |
 
 Fleet and charging:

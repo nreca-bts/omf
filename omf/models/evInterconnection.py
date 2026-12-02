@@ -145,16 +145,10 @@ def work(modelDir, inputDict):
 	else:
 		yearValue = int(inputDict["year"])
 
-	# Setting up the loadShape file.
-	with open(pJoin(modelDir,"loadShape.csv"),"w") as loadShapeFile:
-		loadShapeFile.write(inputDict['loadShape'])
+	# Read the loadShape file.
 	try:
-		loadShapeList = []
-		with open(pJoin(modelDir,"loadShape.csv"), newline='') as inFile:
-			reader = csv.reader(inFile)
-			for row in reader:
-				loadShapeList.append(row) 
-			if len(loadShapeList)!=8760: raise Exception
+		loadShapeList = list(csv.reader(inputText(modelDir, inputDict, 'loadShapeDataFileName').splitlines()))
+		if len(loadShapeList)!=8760: raise Exception
 	except:
 		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
 		raise Exception(errorMessage)
@@ -398,8 +392,6 @@ def work(modelDir, inputDict):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", fName)) as f:
-		load_shape = f.read()
 	defaultInputs = {
 		"feederName1": "Olin Barre Fault",
 		"modelType": modelName,
@@ -418,7 +410,7 @@ def new(modelDir):
 		"maxCharge": "50",
 		"gasCost": "2.70",
 		"workload": "40",
-		"loadShape": load_shape,
+		"loadShapeDataFileName": "input_loadShape.csv",
 		"fileName": fName,
 		"loadName": "62474211556",
 		"rezSqIn": "400",
@@ -428,7 +420,7 @@ def new(modelDir):
 		"year": '2001',
 		"demandCost": '0.1'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
