@@ -11,7 +11,6 @@ _myDir = _os.path.dirname(_os.path.abspath(__file__))
 from omf.models import storageArbitrage
 from omf.models import rfCoverage
 from omf.models import phaseBalance
-from omf.models import solarSunda
 from omf.models import networkStructure
 from omf.models import weatherPull
 from omf.models import phaseId
@@ -61,3 +60,4 @@ from omf.models import workPlan
 # Add one line per merge, for example: oldType = hostType
 faultAnalysis = voltageDrop
 cvrStatic = cvrDynamic
+solarSunda = solarFinancial

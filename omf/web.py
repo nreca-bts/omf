@@ -550,6 +550,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
 	"Models-~-faultAnalysis": "Models-~-voltageDrop",
 	"Models-~-cvrStatic": "Models-~-cvrDynamic",
+	"Models-~-solarSunda": "Models-~-solarFinancial",
 }
 
 

@@ -167,4 +167,4 @@ The still below is from an earlier version without line coloring.
 - [hostingExpansion](Models-~-hostingExpansion.md): OpenDSS and PySAM PV time series for hosting capacity and upgrade scenarios.
 - [voltageDrop](Models-~-voltageDrop.md): a static voltage map of a feeder at one moment.
 - [cvrDynamic](Models-~-cvrDynamic.md): a GridLAB-D time series focused on regulator and capacitor control for conservation voltage reduction.
-- [solarSunda](Models-~-solarSunda.md): the cost and financing side of a utility-scale solar project.
+- [solarFinancial](Models-~-solarFinancial.md): the cost and financing side of a solar project; its Utility-Scale Financing mode covers a utility-scale plant.
