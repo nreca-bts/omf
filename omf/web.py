@@ -564,8 +564,10 @@ def _normalize_doc_path(doc_path):
 	doc_path = doc_path.replace("Tools-~-", "Other-~-")
 	if doc_path == "Home":
 		return "README"
-	if doc_path in DOC_PATH_ALIASES:
-		return DOC_PATH_ALIASES[doc_path]
+	# Doc links end in .md, so look old names up without their extension and keep it on the new name.
+	root, ext = os.path.splitext(doc_path)
+	if root in DOC_PATH_ALIASES:
+		return DOC_PATH_ALIASES[root] + ext
 	return doc_path
 
 

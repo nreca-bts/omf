@@ -4,6 +4,7 @@ tooling.
 """
 
 import os as _os
+import sys as _sys
 
 # Make sure this module is on the path regardless of where its imported from.
 _myDir = _os.path.dirname(_os.path.abspath(__file__))
@@ -56,8 +57,11 @@ from omf.models import newResDist
 from omf.models import wteFeasibility
 from omf.models import workPlan
 
-# Model types merged into a host keep their old names as aliases, so saved models of those types still open and run.
+# Model types merged into a host keep their old names as aliases, so saved models of those types still open and run and old imports still work.
 # Add one line per merge, for example: oldType = hostType
 faultAnalysis = voltageDrop
 cvrStatic = cvrDynamic
 solarSunda = solarFinancial
+for _name, _module in list(globals().items()):
+	if getattr(_module, 'modelName', _name) != _name:
+		_sys.modules[f'omf.models.{_name}'] = _module
