@@ -11,6 +11,23 @@ import os as _os
 # Our OMF location
 omfDir = _os.path.dirname(__file__)
 
+# Modules that moved into omf.solvers.gridlabd. Their old names still work, with a DeprecationWarning, until they are removed.
+# Keep this above the imports below: they load every registered model, and a model may still use an old name.
+_MOVED_TO_GRIDLABD = ('feeder', 'milToGridlab', 'cymeToGridlab', 'loadModeling', 'loadModelingAmi', 'loadModelingScada', 'cosim', 'cyberAttack')
+
+def _moved(name):
+	''' Warn that omf.<name> moved and return the module from its new home. '''
+	import importlib, warnings
+	# stacklevel 3 reaches the caller's import or attribute access; Python skips its own import frames.
+	warnings.warn(f'omf.{name} moved to omf.solvers.gridlabd.{name}; import it from there.', DeprecationWarning, stacklevel=3)
+	return importlib.import_module(f'omf.solvers.gridlabd.{name}')
+
+def __getattr__(name):
+	# Covers "from omf import feeder" and omf.feeder; the alias files cover "import omf.feeder".
+	if name in _MOVED_TO_GRIDLABD:
+		return _moved(name)
+	raise AttributeError(f"module 'omf' has no attribute '{name}'")
+
 # OMF module imports
 from omf import anomalyDetection
 from omf import distNetViz
@@ -26,22 +43,6 @@ from omf import anonymization
 # OMF package imports
 from omf import solvers
 from omf import models
-
-# Modules that moved into omf.solvers.gridlabd. Their old names still work, with a DeprecationWarning, until they are removed.
-_MOVED_TO_GRIDLABD = ('feeder', 'milToGridlab', 'cymeToGridlab', 'loadModeling', 'loadModelingAmi', 'loadModelingScada', 'cosim', 'cyberAttack')
-
-def _moved(name):
-	''' Warn that omf.<name> moved and return the module from its new home. '''
-	import importlib, warnings
-	# stacklevel 3 reaches the caller's import or attribute access; Python skips its own import frames.
-	warnings.warn(f'omf.{name} moved to omf.solvers.gridlabd.{name}; import it from there.', DeprecationWarning, stacklevel=3)
-	return importlib.import_module(f'omf.solvers.gridlabd.{name}')
-
-def __getattr__(name):
-	# Covers "from omf import feeder" and omf.feeder; the alias files cover "import omf.feeder".
-	if name in _MOVED_TO_GRIDLABD:
-		return _moved(name)
-	raise AttributeError(f"module 'omf' has no attribute '{name}'")
 
 # for debugging import times
 # print('{:f}'.format(time.process_time() - start), mod)
