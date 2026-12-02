@@ -57,3 +57,4 @@ from omf.models import evRange
 from omf.models import hostingExpansion
 from omf.models import newResDist
 from omf.models import wteFeasibility
+from omf.models import workPlan

@@ -46,6 +46,7 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | [solarEngineering](./omf/docs/Models-~-solarEngineering.md) | What changes on a feeder when solar is added? | Feeder with solar, location or weather, and simulation period | Generation, meter voltages, regulator taps, and capacitor operations |
 | [transmission](./omf/docs/Models-~-transmission.md) | What voltages result from a transmission power-flow study? | MATPOWER case with buses, branches, and generators | Bus voltage table and circuit visualization |
 | [voltageDrop](./omf/docs/Models-~-voltageDrop.md) | Where are voltages high or low on a feeder? | Feeder and display options | Color-coded voltage map across the feeder |
+| [workPlan](./omf/docs/Models-~-workPlan.md) | Which equipment will break our design criteria during the work plan years, and what would fix it? | OpenDSS circuit, load growth, known new loads, RUS design criteria, and unit costs | Failed checks by year, first-pass projects with RUS codes and costs, loading tables, and a map |
 
 ## Reliability, resilience, and communications features
 

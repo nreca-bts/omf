@@ -60,6 +60,7 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [voltageDrop](./Models-~-voltageDrop.md)
 * [weatherPull](./Models-~-weatherPull.md)
 * [wildfireAnticipation](./Models-~-wildfireAnticipation.md)
+* [workPlan](./Models-~-workPlan.md)
 * [wteFeasibility](./Models-~-wteFeasibility.md)
 
 ### Other Tools in the OMF
