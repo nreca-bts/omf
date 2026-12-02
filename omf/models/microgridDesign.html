@@ -8,7 +8,8 @@
 			var list = document.getElementsByTagName("td");
 			for (var i = 0; i < list.length; i++) {
 				let id = list[i].id;
-				let data = allOutputData[id];
+				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
+				let data = id in allOutputData ? allOutputData[id] : '';
 				int_data = parseFloat(data); //parseInt(data);
 				if (!isNaN(int_data)) {
 					list[i].innerHTML = int_data.toLocaleString();
@@ -467,9 +468,10 @@
 				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
 				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
 				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
-				Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
-				Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
+				// Battery charge and resilience results exist only when the run has storage and an outage.
+				if (allOutputData['batteryChargeData' + indexString]) Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
+				if (allOutputData['resilienceData' + indexString]) Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
+				if (allOutputData['resilienceProbData' + indexString]) Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
 
 			}
 
