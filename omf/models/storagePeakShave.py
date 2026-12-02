@@ -9,7 +9,7 @@ simulates daily dispatch between user selected peak hours. The custom dispatch s
 allows the user to select precisely when they would like the batteries to dispatch.
 """
 
-import sys, shutil, csv, base64
+import sys, shutil, csv
 from datetime import datetime as dt, timedelta
 import pulp
 from os.path import isdir, join as pJoin
@@ -100,7 +100,7 @@ def work(modelDir, inputDict):
 	battEff = float(inputDict.get('batteryEfficiency')) / 100.0 * (inverterEfficiency ** 2)
 
 	demand = csvValidateAndLoad(
-		inputDict['demandCurve'], 
+		inputText(modelDir, inputDict, 'demandCurveDataFileName'), 
 		modelDir, header=None, 
 		ignore_nans=False,
 		save_file='demand.csv'
@@ -111,7 +111,7 @@ def work(modelDir, inputDict):
 
 	if dispatchStrategy == 'customDispatch':
 		customDispatch = csvValidateAndLoad(
-			inputDict['customDispatchStrategy'], 
+			inputText(modelDir, inputDict, 'customDispatchStrategyDataFileName'), 
 			modelDir, header=None, 
 			ignore_nans=False,
 			save_file='dispatchStrategy.csv'
@@ -236,7 +236,7 @@ def forecastWork(modelDir, ind):
 	o = {}
 
 	df = csvValidateAndLoad(
-		ind['histCurve'], modelDir, 
+		inputText(modelDir, ind, 'histCurveDataFileName'), modelDir, 
 		header=None, nrows=None, ncols=None, 
 		return_type='df', save_file='hist.csv'
 	)
@@ -255,11 +255,7 @@ def forecastWork(modelDir, ind):
 	if ind['newModel'] == 'True':
 		model = None 
 	else:
-		with open(pJoin(modelDir, 'neural_net.h5'), 'wb') as f:
-			#f.write(ind['model'].decode('base64'))
-			f.write(base64.standard_b64decode(bytes(ind['model'], 'ascii')))
-		model = tf.keras.models.load_model(pJoin(modelDir, 'neural_net.h5'))
-		# model = tf.keras.models.load_model(ind['model'])
+		model = tf.keras.models.load_model(pJoin(modelDir, ind['modelDataFileName']))
 	predictions, accuracy = fc.neural_net_predictions(all_X, all_y, epochs=int(ind['epochs']), model=model, 
 		save_file=pJoin(modelDir, 'neural_net_model.h5'))
 
@@ -336,14 +332,6 @@ def forecastWork(modelDir, ind):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','Texas_1yr_Load.csv')) as f:
-		demand_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','dispatchStrategy.csv')) as f:
-		custom_dispatch_strategy = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','NCENT.h5'), 'rb') as f:
-		model = base64.standard_b64encode(f.read()).decode('ascii')
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","Texas_17yr_TempAndLoad.csv")) as f:
-		hist_curve = f.read()
 	defaultInputs = {
 		'batteryEfficiency': '100',
 		'inverterEfficiency': '100',
@@ -353,8 +341,8 @@ def new(modelDir):
 		'dischargeRate': '5',
 		'modelType': modelName,
 		'chargeRate': '5',
-		'demandCurve': demand_curve,
-		'fileName': 'FrankScadaValidCSV_Copy.csv',
+		'demandCurveDataFileName': 'input_demandCurve.csv',
+		'fileName': 'Texas_1yr_Load.csv',
 		# 'dispatchStrategy': 'prediction', 
 		'dispatchStrategy': 'optimal', 
 		'cellCost': '7140',
@@ -368,16 +356,21 @@ def new(modelDir):
 		'endPeakHour': '22',
 		'batteryCycleLife': '5000',
 		# required if dispatch strategy is custom
-		'customDispatchStrategy': custom_dispatch_strategy,
+		'customDispatchStrategyDataFileName': 'input_customDispatchStrategy.csv',
+		'fileNameOther': 'dispatchStrategy.csv',
 		# forecast
 		'epochs': '1',
 		'newModel': "False",
-		'model': model,
+		'modelDataFileName': 'input_model.h5',
 		'modelFileName': 'NCENT.h5',
-		'histFileName': 'd_Texas_17yr_TempAndLoad.csv',
-		"histCurve": hist_curve
+		'histFileName': 'Texas_17yr_TempAndLoad.csv',
+		'histCurveDataFileName': 'input_histCurve.csv',
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'demandCurveDataFileName': 'Texas_1yr_Load.csv',
+		'customDispatchStrategyDataFileName': 'dispatchStrategy.csv',
+		'modelDataFileName': 'NCENT.h5',
+		'histCurveDataFileName': 'Texas_17yr_TempAndLoad.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

@@ -515,6 +515,9 @@ var omfFileChooser = (function() {
 		// Get the file's text: the hidden field in text mode; in upload mode, the newly chosen file,
 		// or else the copy stored with the model on the server.
 		var name = displayName(p)
+		if (deleteMarker(p)) {
+			return done('This file will be deleted when you run the model.')
+		}
 		if (isBinaryName(name)) {
 			return done('"' + name + '" is a binary file, so it cannot be shown as text.')
 		}
@@ -530,9 +533,6 @@ var omfFileChooser = (function() {
 			reader.onerror = function() { done('The file could not be read.') }
 			reader.readAsText(p.fileInput.files[0])
 			return
-		}
-		if (deleteMarker(p)) {
-			return done('This file will be deleted when you run the model.')
 		}
 		var saved = savedText(p)
 		if (saved) {

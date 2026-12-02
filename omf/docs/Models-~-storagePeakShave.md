@@ -12,10 +12,10 @@ Create a new storagePeakShave model from the OMF home page and give it a name. T
 
 - 100 battery units of 7 kWh and 5 kW each (700 kWh and 500 kW in total) at $7,140 per unit installed.
 - A demand charge of $20/kW per month.
-- The hourly load in `omf/static/testFiles/Texas_1yr_Load.csv`: 8760 values from about 7,846 kW to 26,499 kW. The file name box shows "FrankScadaValidCSV_Copy.csv", but the data loaded is from Texas_1yr_Load.csv.
+- The hourly load in `omf/static/testFiles/Texas_1yr_Load.csv`: 8760 values from about 7,846 kW to 26,499 kW. The file name box shows Texas_1yr_Load.csv.
 - The Optimal dispatch strategy.
 
-The default inputs also hold example files for the other strategies: `omf/static/testFiles/dispatchStrategy.csv` (Custom Dispatch), `omf/static/testFiles/Texas_17yr_TempAndLoad.csv` (Prediction history, shown as "d_Texas_17yr_TempAndLoad.csv") and the pre-trained network `omf/static/testFiles/NCENT.h5` (Prediction model). The Custom Dispatch file-name box is empty by default even though the example schedule is loaded. Click **Run Model** to see the results.
+The default inputs also hold example files for the other strategies: `omf/static/testFiles/dispatchStrategy.csv` (Custom Dispatch), `omf/static/testFiles/Texas_17yr_TempAndLoad.csv` (Prediction history) and the pre-trained network `omf/static/testFiles/NCENT.h5` (Prediction model). Each file name box shows the name of its example file. Click **Run Model** to see the results.
 
 ### Inputs
 
@@ -36,7 +36,7 @@ Under the "Economic Variables" header (battery specifications, costs, rates and 
 | Electricity Cost ($/kWh) (`retailCost`) | 0.06 | $/kWh | Cost of recharge energy. Used only in the LCOE; it does not enter the cash flow. |
 | Financial Projection Length (years) (`projYears`) | 15 | years (whole number) | Length of the cash flow. |
 | Discount Rate (%) (`discountRate`) | 2.5 | % per year | Rate used for NPV. |
-| Demand Curve (.csv file) (`demandCurve`, file name shown in `fileName`) | contents of Texas_1yr_Load.csv | kW | Hourly load for one year. Used by Optimal, Daily and Custom Dispatch; Prediction uses the historical curve instead. |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | Texas_1yr_Load.csv | kW | Hourly load for one year. Used by Optimal, Daily and Custom Dispatch; Prediction uses the historical curve instead. |
 
 Under the "Dispatch Strategy" header. All of these inputs are always shown; each one is used only by the strategy named in its label.
 
@@ -45,11 +45,11 @@ Under the "Dispatch Strategy" header. All of these inputs are always shown; each
 | Dispatch Strategy (`dispatchStrategy`) | Optimal | - | Prediction, Optimal, Daily or Custom Dispatch. See Methodology. Prediction does not currently complete (see Limitations). |
 | Daily Dispatch - Starting Peak Hour (`startPeakHour`) | 18 | hour of day, 0-23 | Daily only. First hour of the daily discharge window. |
 | Daily Dispatch - Ending Peak Hour (`endPeakHour`) | 22 | hour of day, 0-23 | Daily only. Last hour of the discharge window (inclusive). |
-| Custom Dispatch Strategy (.csv file) (`customDispatchStrategy`, file name shown in `fileNameOther`) | contents of dispatchStrategy.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
-| Prediction - Historical Curve (.csv file) (`histCurve`, file name shown in `histFileName`) | contents of Texas_17yr_TempAndLoad.csv | kW and degrees C | Prediction only. Multi-year hourly load and temperature history (format below). |
+| Custom Dispatch Strategy (.csv file) (stored as `input_customDispatchStrategy.csv`; name shown in `fileNameOther`) | dispatchStrategy.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
+| Prediction - Historical Curve (.csv file) (stored as `input_histCurve.csv`; name shown in `histFileName`) | Texas_17yr_TempAndLoad.csv | kW and degrees C | Prediction only. Multi-year hourly load and temperature history (format below). |
 | Prediction - Epochs (`epochs`) | 1 | training passes | Prediction only, when New Model is True. Number of training passes for the neural network; the form tip estimates about 1 minute per 10 epochs. |
 | Prediction - New Model (`newModel`) | False | True / False | Prediction only. True trains a new network on the history; False uses the network in Model upload. |
-| Model upload (`model`, file name shown in `modelFileName`) | NCENT.h5 | Keras .h5 file | Prediction only, when New Model is False. Pre-trained neural network. Only the default network can be loaded (see Limitations). |
+| Model upload (stored as `input_model.h5`; name shown in `modelFileName`) | NCENT.h5 | Keras .h5 file | Prediction only, when New Model is False. Pre-trained neural network. |
 
 ### Input file formats
 
@@ -157,12 +157,10 @@ Fleet size: usable energy = Unit Quantity x Unit Capacity x DoD (kWh); fleet cha
   - Battery Life and LCOE add a fixed 10 to their denominators.
   - Its daily LP ignores Maximum Depth of Discharge and assumes a full battery every morning. The battery output in the first hour of each day does not reduce the stored energy.
   - The Epochs tip says training stops early if there is no improvement within 10 epochs; the training code has no early stopping.
-- Uploading a new .h5 file through Model upload fails, because the browser reads it as text while the server expects base64. Only the default NCENT.h5 network can be loaded when New Model is False.
-- The default inputs include the 7.2 MB historical curve and the encoded network even when Prediction is not used, which makes the model page large and slow to load and submit.
+- Every new model stores the 7.2 MB historical curve and the network file in its folder, whatever the strategy.
 - The Monthly Cost Comparison table uses the grid.js library, which the page loads from unpkg.com. Without internet access the table does not appear.
 - Daily Dispatch hours must be whole numbers; a decimal value stops the run with an error.
 - If the battery never discharges (for example, a Custom Dispatch file of all 0s), the run fails with a division-by-zero error (cycle equivalents are 0). The same happens if the total monthly peak reduction is exactly zero (SPP). If Daily or Custom Dispatch raises the peaks overall, the annual benefit, NPV and SPP are negative.
-- The default file name boxes show "FrankScadaValidCSV_Copy.csv" (the data are from Texas_1yr_Load.csv) and "d_Texas_17yr_TempAndLoad.csv" (the data are from Texas_17yr_TempAndLoad.csv).
 
 ## Related Models
 

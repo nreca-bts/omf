@@ -107,7 +107,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
+				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Dispatch Strategy</p>
@@ -132,11 +132,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Custom Dispatch Strategy (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('customDispatchStrategyFile', 'fileNameOther', contents_id='customDispatchStrategy') }}
+				{{ file_chooser('customDispatchStrategyFile', 'fileNameOther', data_file_name_id='customDispatchStrategyDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Prediction - Historical Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('histCurveFile', 'histFileName', contents_id='histCurve') }}
+				{{ file_chooser('histCurveFile', 'histFileName', data_file_name_id='histCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
@@ -152,7 +152,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Model upload<span class="classic">.h5 file of neural network</span></label>
-				{{ file_chooser('modelFile', 'modelFileName', contents_id='model') }}
+				{{ file_chooser('modelFile', 'modelFileName', data_file_name_id='modelDataFileName', accept='.h5') }}
 			</div>
 			<!-- required buttons -->
 			{{ omfModelButtons }}
