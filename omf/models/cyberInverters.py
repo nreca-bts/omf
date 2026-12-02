@@ -23,6 +23,10 @@ hidden = True
 
 def work(model_dir, input_dict):
     ''' Run the model in its directory.'''
+    # - These names come from the form and become file paths below, so keep only each base name.
+    for key in ('miscInputsFilename', 'breakpointsFilename', 'deviceInputsFilename', 'loadSolarFilename', 'attackNodeDataFilename',
+                'attackSwitchDataFilename', 'attackDeviceDataFilename', 'circuitFilename', 'feederName1'):
+        input_dict[key] = Path(input_dict[key]).name
     # - Create inputs directory to pycigar and insert data
     (Path(model_dir) / 'pycigar_inputs').mkdir(parents=True, exist_ok=True)
     (Path(model_dir) / 'pycigar_outputs').mkdir(parents=True, exist_ok=True)
