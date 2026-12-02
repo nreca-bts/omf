@@ -17,7 +17,7 @@ from matplotlib import pyplot as plt
 
 import omf
 from omf.solvers import opendss
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -757,7 +757,7 @@ def viz(path_to_file, output_path=None, open_browser=True):
 def convert_omd_to_featurecollection(omd):
 	'''
 	Convert an OMD dict into a FeatureCollection dict
-		This is an alternative to using omf.feeder.treeToNxGraph(). This function does not handle missing/duplicate nodes or missing coordinates.
+		This is an alternative to using omf.solvers.gridlabd.feeder.treeToNxGraph(). This function does not handle missing/duplicate nodes or missing coordinates.
 		Missing/duplicate nodes are handled by calling insert_missing_nodes() and missing/corrupt coordinates are handled by calling
 		insert_coordinates()
 

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 class Test_treeToNxGraph:
 

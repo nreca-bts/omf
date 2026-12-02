@@ -8,9 +8,9 @@ from os.path import join as pJoin
 import pandas as pd
 import networkx as nx
 # OMF imports
-from omf import feeder, geo
+from omf import geo
+from omf.solvers.gridlabd import feeder
 import omf
-import omf.feeder
 import omf.geo
 import omf.distNetViz
 
@@ -357,7 +357,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 		"""Insert additional latitude and longitude data into the dictionary."""
 		print("Force laying out the graph...")
 		# Use graphviz to lay out the graph.
-		inGraph = omf.feeder.treeToNxGraph(tree)
+		inGraph = feeder.treeToNxGraph(tree)
 		# HACK: work on a new graph without attributes because graphViz tries to read attrs.
 		cleanG = nx.Graph(inGraph.edges())
 		# HACK2: might miss nodes without edges without the following.

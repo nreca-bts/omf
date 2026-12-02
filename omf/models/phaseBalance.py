@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 # OMF imports 
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models import voltageDrop
 from omf.solvers import SteinmetzController
 from omf.models import __neoMetaModel__

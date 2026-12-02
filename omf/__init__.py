@@ -11,29 +11,37 @@ import os as _os
 # Our OMF location
 omfDir = _os.path.dirname(__file__)
 
-# OMF module mports
-from omf import milToGridlab
-from omf import cosim
+# OMF module imports
 from omf import anomalyDetection
-from omf import loadModeling
-from omf import cymeToGridlab
 from omf import distNetViz
 from omf import runAllTests
 from omf import weather
-from omf import loadModelingScada
-from omf import feeder
 from omf import comms
 from omf import omfStats
 from omf import geo
-from omf import loadModelingAmi
 from omf import transmission
-from omf import cyberAttack
 from omf import forecast
 from omf import anonymization
 
 # OMF package imports
 from omf import solvers
 from omf import models
+
+# Modules that moved into omf.solvers.gridlabd. Their old names still work, with a DeprecationWarning, until they are removed.
+_MOVED_TO_GRIDLABD = ('feeder', 'milToGridlab', 'cymeToGridlab', 'loadModeling', 'loadModelingAmi', 'loadModelingScada', 'cosim', 'cyberAttack')
+
+def _moved(name):
+	''' Warn that omf.<name> moved and return the module from its new home. '''
+	import importlib, warnings
+	# stacklevel 3 reaches the caller's import or attribute access; Python skips its own import frames.
+	warnings.warn(f'omf.{name} moved to omf.solvers.gridlabd.{name}; import it from there.', DeprecationWarning, stacklevel=3)
+	return importlib.import_module(f'omf.solvers.gridlabd.{name}')
+
+def __getattr__(name):
+	# Covers "from omf import feeder" and omf.feeder; the alias files cover "import omf.feeder".
+	if name in _MOVED_TO_GRIDLABD:
+		return _moved(name)
+	raise AttributeError(f"module 'omf' has no attribute '{name}'")
 
 # for debugging import times
 # print('{:f}'.format(time.process_time() - start), mod)

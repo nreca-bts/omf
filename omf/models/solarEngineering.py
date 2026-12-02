@@ -14,7 +14,8 @@ import matplotlib
 from matplotlib import pyplot as plt
 from matplotlib import animation
 from matplotlib.animation import FuncAnimation
-from omf import feeder, weather
+from omf import weather
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

@@ -12,7 +12,7 @@ import matplotlib
 from matplotlib import pyplot as plt
 from dateutil import parser
 from dateutil.relativedelta import *
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

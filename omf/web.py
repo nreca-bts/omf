@@ -31,8 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
-from omf import (models, feeder, transmission, milToGridlab, cymeToGridlab, weather, anonymization, distNetViz, loadModelingScada, omfStats, loadModeling,
-	loadModelingAmi, geo, comms)
+from omf import models, transmission, weather, anonymization, distNetViz, omfStats, geo, comms
+from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling, loadModelingAmi
 from omf.solvers.opendss import dssConvert
 
 _omfDir = os.path.dirname(os.path.abspath(__file__))

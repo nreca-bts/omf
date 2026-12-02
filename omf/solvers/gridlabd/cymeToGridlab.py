@@ -10,7 +10,7 @@ from os.path import join as pJoin
 import numpy as np
 from numpy.linalg import inv
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 
 m2ft = 1.0 / 0.3048  # Conversion factor for meters to feet

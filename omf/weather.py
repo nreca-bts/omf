@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode, quote
 import requests
 from dateutil.parser import parse as parse_dt
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 import platform
 import pandas as pd
 from tempfile import mkdtemp

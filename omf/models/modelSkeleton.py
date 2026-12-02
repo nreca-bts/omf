@@ -10,7 +10,7 @@ import shutil, datetime
 from pathlib import Path
 
 # OMF imports
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models.voltageDrop import drawPlot
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

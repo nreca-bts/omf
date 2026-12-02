@@ -24,7 +24,7 @@ from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models import voltageDrop
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

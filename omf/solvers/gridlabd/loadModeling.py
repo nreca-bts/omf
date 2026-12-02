@@ -6,7 +6,7 @@ import json, xml.etree.ElementTree as ET, random, os
 from functools import lru_cache
 import requests
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 
 def get_zillow_configured_new_house(lat=None, lon=None, address=None):

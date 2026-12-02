@@ -10,7 +10,7 @@ from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
 # OMF feeder
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

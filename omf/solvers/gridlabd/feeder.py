@@ -47,7 +47,7 @@ def dump(inTree, outPath):
 
 
 def parse(inputStr, filePath=True):
-	''' Parse a GLM into an omf.feeder tree. This is so we can walk the tree, change things in bulk, etc.
+	''' Parse a GLM into a feeder tree. This is so we can walk the tree, change things in bulk, etc.
 	Input can be a filepath or GLM string.
 	'''
 	tokens = _tokenizeGlm(inputStr, filePath)
@@ -55,7 +55,7 @@ def parse(inputStr, filePath=True):
 
 
 def write(inTree):
-	''' Turn an omf.feeder tree object into a GLM-formatted string. '''
+	''' Turn a feeder tree object into a GLM-formatted string. '''
 	output = ''
 	for key in inTree:
 		output += _dictToString(inTree[key]) + '\n'

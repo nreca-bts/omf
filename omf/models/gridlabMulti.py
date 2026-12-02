@@ -14,7 +14,8 @@ from flask import session
 
 # OMF imports
 import omf
-from omf import feeder, weather, web
+from omf import weather, web
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models.__neoMetaModel__ import *
 

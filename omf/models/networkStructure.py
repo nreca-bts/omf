@@ -15,7 +15,8 @@ from numpy import array
 from matplotlib import pyplot as plt
 from dateutil.relativedelta import *
 import omf
-from omf import feeder, geo
+from omf import geo
+from omf.solvers.gridlabd import feeder
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

@@ -7,7 +7,7 @@ import csv, json, os, shutil, datetime
 from os.path import join as pJoin
 from os.path import basename
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 
 def amiImport(filepath):
