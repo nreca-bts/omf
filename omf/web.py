@@ -901,6 +901,8 @@ def csrf_token():
 
 
 app.jinja_env.globals['csrf_token'] = csrf_token
+# Keep key order in tojson output. The map editor saves feeders back in the order it receives them, and OpenDSS property order can matter.
+app.jinja_env.policies['json.dumps_kwargs'] = {'sort_keys': False}
 
 
 @app.before_request
@@ -2917,37 +2919,27 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_format = models.__neoMetaModel__.feederFormat(omd)
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
-	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
-	featureCollection = json.dumps(feature_collection)
-	components_collection = omf.geo.get_component_featurecollection()
-	componentsCollection = json.dumps(components_collection)
 	# - The csrf token is automatically passed to all template
 	all_data = _get_data_names()
-	user_feeders = all_data['feeders']
-	# - Must get rid of the 'u' for unicode strings before passing the strings to JavaScript
-	for dictionary in user_feeders:
-		dictionary['model'] = str(dictionary['model'])
-		dictionary['name'] = str(dictionary['name'])
-	public_feeders = all_data['publicFeeders']
-	show_file_menu = User.cu() == owner or User.cu() == 'admin'
+	# - The template writes each value into its script with tojson, which escapes quotes and HTML.
 	return render_template(
 		'geoJson.html',
-		featureCollection=featureCollection,
-		componentsCollection=componentsCollection,
+		featureCollection=omf.geo.convert_omd_to_featurecollection(omd),
+		componentsCollection=omf.geo.get_component_featurecollection(),
 		thisOwner=owner,
 		thisModelName=modelName,
 		thisFeederName=feeder_name,
 		thisFeederNum=feederNum,
-		publicFeeders=public_feeders,
-		userFeeders=user_feeders,
+		publicFeeders=all_data['publicFeeders'],
+		userFeeders=all_data['feeders'],
 		currentUser=User.cu(),
-		showFileMenu=json.dumps(show_file_menu),
-		isOnline=json.dumps(True),
-		showAddNewObjectsButton=json.dumps(True),
-		showAttachmentsButton=json.dumps(True),
-		showAddGeojsonButton=json.dumps(True),
-		modelEngine=json.dumps(model_engine),
-		feederFormat=json.dumps(feeder_format))
+		showFileMenu=User.cu() == owner or User.cu() == 'admin',
+		isOnline=True,
+		showAddNewObjectsButton=True,
+		showAttachmentsButton=True,
+		showAddGeojsonButton=True,
+		modelEngine=model_engine,
+		feederFormat=feeder_format)
 
 
 # - (2026-04-13): This function currently isn't called from anywhere

@@ -112,13 +112,10 @@ function setupMap(controller, nav) {
     var esri_satellite_layer = L.esri.basemapLayer('Imagery', {
         maxZoom: maxZoom
     });
-    const mapbox_layer = L.mapboxGL({
-        attribution: "",
-        // - Odd behavior: maxboxGL will let the user keep zooming in past maxZoom, but the tiles won't change. No other layers do this
-        maxZoom: maxZoom,
-        style: 'https://api.maptiler.com/maps/basic/style.json?key=WOwRKyy0L6AwPBuM4Ggj'
+    const esri_streets_layer = L.esri.basemapLayer('Streets', {
+        maxZoom: maxZoom
     });
-    const esri_topography_layer = L.esri.basemapLayer('Streets', {
+    const esri_topography_layer = L.esri.basemapLayer('Topographic', {
         maxZoom: maxZoom
     });
     const blank_layer = L.tileLayer('', {
@@ -156,7 +153,7 @@ function setupMap(controller, nav) {
     });
     const baseMaps = {
         'Satellite': esri_satellite_layer,
-        'Streets': mapbox_layer,
+        'Streets': esri_streets_layer,
         'Topo': esri_topography_layer,
         'Blank': blank_layer
     };

@@ -11,7 +11,7 @@ import networkx as nx
 import numpy as np
 from scipy.spatial import ConvexHull
 from sklearn.cluster import KMeans
-from jinja2 import Template
+from jinja2 import Environment
 from flask import Flask, send_file, render_template
 from matplotlib import pyplot as plt
 
@@ -675,9 +675,7 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd)
 	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
-	featureCollection = json.dumps(feature_collection)
 	components_collection = omf.geo.get_component_featurecollection()
-	componentsCollection = json.dumps(components_collection)
 	# - Load JavaScript
 	main_js_filepath = (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap' / 'v3' / 'main.js').resolve(True)
 	all_js_filepaths = list((pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.js'))
@@ -703,9 +701,11 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	# - Write template
 	with (pathlib.Path(omf.omfDir).resolve(True) / 'templates' / 'geoJson_offline.html').open() as f:
 		template = f.read()
-	rendered = Template(template).render(
-		featureCollection=featureCollection,
-		componentsCollection=componentsCollection,
+	environment = Environment()
+	environment.policies['json.dumps_kwargs'] = {'sort_keys': False}  # Keep feeder key order, as web.py does.
+	rendered = environment.from_string(template).render(
+		featureCollection=feature_collection,
+		componentsCollection=components_collection,
 		thisOwner=None,
 		thisModelName=None,
 		thisFeederName=None,
@@ -713,11 +713,11 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 		publicFeeders=None,
 		userFeeders=None,
 		currentUser=None,
-		showFileMenu=json.dumps(False),
-		isOnline=json.dumps(False),
-		showAddNewObjectsButton=json.dumps(showAddNewObjectsButton),
-		showAttachmentsButton=json.dumps(showAttachmentsButton),
-		showAddGeojsonButton=json.dumps(showAddGeojsonButton),
+		showFileMenu=False,
+		isOnline=False,
+		showAddNewObjectsButton=showAddNewObjectsButton,
+		showAttachmentsButton=showAttachmentsButton,
+		showAddGeojsonButton=showAddGeojsonButton,
 		css=css,
 		js=js)
 	output_dir = pathlib.Path(output_dir)
