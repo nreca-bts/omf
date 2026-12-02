@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections, codecs
 from contextlib import contextmanager
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -1400,7 +1400,11 @@ def runModel():
 	for file_field, file in request.files.items():
 		safeFileField = _modelFileName(file_field)
 		if file.filename and safeFileField:
-			file.save(path_manager.join('data', 'Model', user, modelName, safeFileField))
+			path = path_manager.join('data', 'Model', user, modelName, safeFileField)
+			if safeFileField.lower().endswith(('.csv', '.json', '.txt')):
+				_saveTextUpload(file, path)
+			else:
+				file.save(path)
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
 	filepath = os.path.join(modelDir, "allInputData.json")
 	with locked_open(filepath, 'r+') as f:
@@ -2380,6 +2384,21 @@ _RESERVED_FILENAMES = frozenset([
 ])
 # Some filesystems ignore case, so compare reserved names without it.
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
+
+
+def _saveTextUpload(file, path):
+	''' Store an uploaded .csv, .json or .txt file as UTF-8 without a byte order mark (a UTF-16 file, known by its byte
+	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. Stream it, and replace the
+	old file only once the new one is complete. '''
+	head = file.read(3)
+	utf16 = head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+	decoder = codecs.getincrementaldecoder('utf-16' if utf16 else 'utf-8')('replace')
+	with open(path + '.uploading', 'w', encoding='utf-8', newline='') as f:
+		f.write(decoder.decode(b'' if head == codecs.BOM_UTF8 else head))
+		for chunk in iter(lambda: file.read(1 << 20), b''):
+			f.write(decoder.decode(chunk))
+		f.write(decoder.decode(b'', final=True))
+	os.replace(path + '.uploading', path)
 
 
 def _modelFileName(name):
