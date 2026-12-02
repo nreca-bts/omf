@@ -6,9 +6,8 @@ correlation. While power line carrier meter reading systems can typically identi
 phase automatically, radio frequency meter reading systems, which are now being widely
 deployed, cannot.
 """
-import datetime, csv, os, shutil, itertools, base64, platform
+import shutil, itertools, base64
 from os.path import join as pJoin
-from zipfile import ZipFile
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -23,90 +22,6 @@ from omf.solvers import sdsmc
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "Identifies true meter phases by clustering AMI data."
 hidden = False
-
-def _unzip(zipdir, target):
-	"""
-	Internal helper for phase id unzip processing.
-	"""
-	with ZipFile(zipdir, 'r') as zip:
-		# zip.printdir()
-		shutil.rmtree(target, ignore_errors=True)
-		os.mkdir(target)
-		zip.extractall(path=target)
-	# remove empty '_MACOSX' folder generated after extraction under MAC OS
-	MAC_OSX_path = os.path.join(target, '__MACOSX')
-	if os.path.exists(MAC_OSX_path):
-		os.rmdir(MAC_OSX_path)
-
-def _split(csvPath, newDir):
-	''' Split the combined AMI meter data file in to individual ones. '''
-	# Make directory
-	shutil.rmtree(newDir, ignore_errors=True)
-	os.mkdir(newDir)
-	# Read data.
-	data = pd.read_csv(csvPath)
-	# Get filenames.
-	fcols = set(data.columns.values) - set(['Timestamp'])
-	fnames = list(set([x.split('.')[0] for x in fcols]))
-	# Write out subsets with filenames.
-	for name in fnames:
-		subset = data.filter(items=['Timestamp', name + '.csv-V_A', name + '.csv-V_B', name + '.csv-V_C'])
-		clean = subset.rename(index=str, columns={name + '.csv-V_A':'V_A', name + '.csv-V_B':'V_B', name + '.csv-V_C':'V_C'})
-		clean.to_csv(newDir + '/' + name + '.csv', index=False)
-
-def _file_transform_gld(METER_DIR, SUB_METER_FILE, modelDir):
-	''' This function transform the original Meter and substation voltage files from GridLAB-D to
-	... more neat form. More specifically, change all polar or rectangular
-	... form of voltage to magnitude'''
-	def get_hour(startyear, endTime):
-		''' Helper to calculate hour count. '''
-		hour = (endTime - datetime.datetime(startyear, 1,1)).days*24
-		return hour
-	#TODO: handle arbitrary start/end dates.
-	import pdb
-	startTime = datetime.datetime(2014, 1, 1)
-	endTime = datetime.datetime(2015, 1, 1)
-	startHour = get_hour(startTime.year, startTime)
-	endHour = get_hour(startTime.year, endTime)
-	times = np.genfromtxt(SUB_METER_FILE, delimiter=",", usecols=0, skip_header=9, dtype=str)
-	# 8784-24 = 8760 since original data ends at 2015-01-01 23:00:00 EST
-	times2 = list(times[0:8760])
-	filelist = ['./{}/'.format(METER_DIR) + f for f in os.listdir(METER_DIR) if f.endswith('.csv')] + [SUB_METER_FILE]
-	for file in filelist:
-		vals_ij = np.genfromtxt(file, delimiter=",",usecols=[2,3,4], skip_header = 9, dtype=str)
-		vals_ij = np.transpose(vals_ij)
-		mags = []
-		for column in vals_ij:
-			if 'kV' in column[0] and 'kVA' not in column[0]:
-				try:
-					mag = []
-					for volt in column[startHour:endHour]:
-						if 'i' in volt or 'j' in volt:
-							mag.append(abs(complex(volt.replace(' kV', '').replace('i', 'j'))))
-						elif 'd' in volt:
-							mag.append(float(volt.replace('-','+').split('+')[1]))
-					mags.append(mag)
-				except ValueError:
-					pdb.set_trace()
-		mags = [[np.round(float(i), 4) for i in nested] for nested in mags]
-		v_dic = {'Timestamp': times2, 'V_A': mags[0], 'V_B': mags[1],'V_C': mags[2]}
-		df_v = pd.DataFrame(v_dic)
-		filetype = file.split('.')[-2].split('_')[-2] #split the string to get either 'meter' or 'node'
-		if filetype == 'meter':
-			meter_index = file.split('.')[-2].split('_')[-1]
-			meterV = 'Meter_%d.csv'%int(meter_index)
-			newdir = os.path.join(modelDir, 'Revised Meter Voltage Files')
-			if not os.path.exists(newdir):
-				os.makedirs(newdir)
-			file_path = os.path.join(newdir, meterV)
-		elif filetype == 'node':
-			newdir = os.path.join(modelDir, 'Revised Substation Voltage Files')
-			if not os.path.exists(newdir):
-				os.makedirs(newdir)
-			file_path = os.path.join(newdir, file)
-		else:
-			pass
-		df_v.to_csv(file_path, header=True, index=False, sep=',', mode='w')
 
 def plot_confusion_matrix(
 		cm,
