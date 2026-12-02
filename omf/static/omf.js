@@ -369,6 +369,19 @@ function duplicateModel() {
 	}
 }
 
+function showInputs(selector, show) {
+	// Show or hide the elements selector matches; while hidden, their inputs still post their values but park required and pattern in data- attributes, so they cannot block a run.
+	$(selector).toggle(show).find('input, select, textarea').each(function(i, input) {
+		['required', 'pattern'].forEach(function(name) {
+			var from = show ? 'data-' + name : name
+			if (input.hasAttribute(from)) {
+				input.setAttribute(show ? name : 'data-' + name, input.getAttribute(from))
+				input.removeAttribute(from)
+			}
+		})
+	})
+}
+
 function isFormValid() {
 	// Form Validation for Safari browsers
 	var inputForm = document.getElementsByTagName('form')[0]

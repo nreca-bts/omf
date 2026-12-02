@@ -12,7 +12,6 @@ from omf.models import storageArbitrage
 from omf.models import rfCoverage
 from omf.models import phaseBalance
 from omf.models import solarSunda
-from omf.models import cvrStatic
 from omf.models import networkStructure
 from omf.models import weatherPull
 from omf.models import phaseId
@@ -61,3 +60,4 @@ from omf.models import workPlan
 # Model types merged into a host keep their old names as aliases, so saved models of those types still open and run.
 # Add one line per merge, for example: oldType = hostType
 faultAnalysis = voltageDrop
+cvrStatic = cvrDynamic

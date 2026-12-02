@@ -17,7 +17,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [circuitRealTime](./Models-~-circuitRealTime.md)
 * [commsBandwidth](./Models-~-commsBandwidth.md)
 * [cvrDynamic](./Models-~-cvrDynamic.md)
-* [cvrStatic](./Models-~-cvrStatic.md)
 * [cyberInverters](./Models-~-cyberInverters.md)
 * [demandResponse](./Models-~-demandResponse.md)
 * [derConsumer](./Models-~-derConsumer.md)
