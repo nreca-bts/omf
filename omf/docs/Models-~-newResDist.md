@@ -1,6 +1,6 @@
 ## Introduction
 
-`newResDist` (Outage and Mitigation Modeling) is an early-stage, OpenDSS-based restructure of the [resilientDist](Models-~-resilientDist.md) model. It is meant to answer: when a recorded outage takes out a line on a feeder, which loads lose power, which mitigations (undergrounding, vegetation clearance, a recloser or backup generation) fit the outage's cause and component, and what would they cost?
+`newResDist` (Outage and Mitigation Modeling) is an early-stage, OpenDSS-based restructure of the retired resilientDist model. It is meant to answer: when a recorded outage takes out a line on a feeder, which loads lose power, which mitigations (undergrounding, vegetation clearance, a recloser or backup generation) fit the outage's cause and component, and what would they cost?
 
 The model is a prototype. It is hidden, so it does not appear in the New Model menu, because in its current state a run does not complete (see Assumptions and Limitations). This page describes the inputs and the intended workflow as they exist in the code today. It uses OpenDSS through the OMF's `omf.solvers.opendss` package; the mitigation matching is a rule table written in Python.
 
@@ -111,7 +111,6 @@ The intended workflow in `work()` is:
 
 ## Related Models
 
-- [resilientDist](Models-~-resilientDist.md): the working predecessor. It optimizes line hardening, switches, new lines and DG against weather damage scenarios using GFM, GridLAB-D and RDT.
 - [outageCost](Models-~-outageCost.md): computes SAIDI/SAIFI/MAIFI and an outage timeline and map from an outage-history CSV on a feeder.
 - [smartSwitching](Models-~-smartSwitching.md): estimates the reliability benefit of adding a recloser, one of the mitigations listed here.
 - [faultAnalysis](Models-~-faultAnalysis.md): injects faults into a circuit and reports fault currents, voltages and protective device response.

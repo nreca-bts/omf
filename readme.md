@@ -53,7 +53,6 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | --- | --- | --- | --- |
 | [commsBandwidth](./omf/docs/Models-~-commsBandwidth.md) | Can the communications network carry simultaneous meter traffic? | Feeder, meter packet size, and radio and fiber capacities | Network layout, overloaded collectors or links, and equipment costs |
 | [outageCost](./omf/docs/Models-~-outageCost.md) | What do outage records show about feeder reliability? | Feeder, outage CSV, and customer counts | Outage maps and timelines, SAIDI, SAIFI, and MAIFI |
-| [resilientDist](./omf/docs/Models-~-resilientDist.md) | Which investments could keep more loads served during severe weather? | Feeder, hazard scenarios, critical loads, and investment costs | Recommended hardening and generator investments and feeder diagrams |
 | [rfCoverage](./omf/docs/Models-~-rfCoverage.md) | Where might a radio tower provide coverage? | Tower coordinates, height, power, frequency, and terrain | Map of estimated signal coverage |
 | [smartSwitching](./omf/docs/Models-~-smartSwitching.md) | How much reliability benefit could an added recloser provide? | Feeder, proposed recloser location, and historical or simulated faults | Before/after reliability metrics, outage costs, and feeder graphic |
 

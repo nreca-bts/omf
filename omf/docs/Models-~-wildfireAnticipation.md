@@ -92,4 +92,3 @@ Then download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.
 - [weatherPull](Models-~-weatherPull.md): pulls weather series, including the same NDFD fire-weather elements, for a location.
 - [resilientCommunity](Models-~-resilientCommunity.md): ranks vulnerable areas and equipment using FEMA National Risk Index data, which includes annual wildfire frequency.
 - [evRange](Models-~-evRange.md): another hidden Leaflet map model with the same Esri base maps, showing public EV charging stations.
-- [resilientDist](Models-~-resilientDist.md): models weather hazard damage to a feeder and plans hardening investments.

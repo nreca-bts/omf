@@ -113,4 +113,3 @@ The model calls the voltageDrop power-flow and drawing function with the fault s
 - [evInterconnection](Models-~-evInterconnection.md): reuses this model's Protective Device Status table for feeders with added EV charging load.
 - [derInterconnection](Models-~-derInterconnection.md): applies GridLAB-D faults (SLG-A, SLG-B, SLG-C, TLG) to screen fault currents and voltages for a new DER.
 - [smartSwitching](Models-~-smartSwitching.md): compares outage costs and SAIDI/SAIFI/MAIFI with and without an added recloser.
-- [flisr](Models-~-flisr.md): fault location, isolation and service restoration study (hidden, experimental model).

@@ -1,6 +1,7 @@
 """
-Analyze fault location, isolation, and service restoration switching options on a
-distribution feeder.
+Fault location, isolation, and service restoration (FLISR) on a GridLAB-D feeder: isolate a
+faulted line, then close tie switches to restore power to the isolated sections. The
+outageCost model uses flisr() for its after-FLISR reliability metrics.
 """
 import re, json, os, tempfile, shutil
 from os.path import join as pJoin
@@ -12,15 +13,6 @@ import omf
 import omf.feeder
 import omf.geo
 import omf.distNetViz
-from omf.models import __neoMetaModel__
-from omf.models.__neoMetaModel__ import *
-
-# Model metadata:
-tooltip = 'The flisr model simulates fault location, isolation, and service restoration: it isolates a faulted line and closes tie switches to restore power to the isolated sections.'
-modelName, template = __neoMetaModel__.metadata(__file__)
-# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
-feederEngine = 'GridLAB-D'
-hidden = True
 
 def safeInt(x):
 	"""
@@ -506,86 +498,15 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 
 	return {'bestReclosers':bestReclosers, 'bestTies':bestTies, 'switchStatsHtml': switchStatsHtml, 'powered': powered}
 
-#flisr('C:/Users/granb/omf/omf/static/publicFeeders/Olin Barre Fault Test 2.omd', 'C:/Users/granb/omf/omf/static/testFiles/flisr_test.csv', "19186", None, True)
-
-def work(modelDir, inputDict):
-	# Copy specific climate data into model directory
-	"""
-	Run the flisr model analysis and return the output data used by the OMF interface.
-	"""
-	outData = {}
-	# Write the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
-	#test the main functions of the program
-	with open(pJoin(modelDir, inputDict['tieFileName']), 'w') as f:
-		pathToData = f.name
-		f.write(inputDict['tieData'])
-	plotOuts = flisr(
-		modelDir + '/' + feederName + '.omd', #OMD Path
-		pathToData, #Tie Line Data Path
-		inputDict['faultedLine'], #'19186'
-		modelDir, #Work directory.
-		inputDict['radial'], #'True'
-		inputDict['drawMap']) #'True') 
-	
-	# Textual outputs of cost statistic
-	with open(pJoin(modelDir,'switchStats.html')) as inFile:
-		outData['switchStatsHtml'] = inFile.read()
-
-	#The geojson dictionary to load into the outageCost.py template
-	if inputDict['drawMap'] == 'True':
-		with open(pJoin(modelDir,'geoDict.js'),'rb') as inFile:
-			outData['geoDict'] = inFile.read().decode()
-
-	# Stdout/stderr.
-	outData['stdout'] = 'Success'
-	outData['stderr'] = ''
-	return outData
-
-def new(modelDir):
-	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','testOlinBarreFault.csv')) as f:
-		tie_data = f.read()
-	defaultInputs = {
-		'modelType': modelName,
-		'feederName1': 'Olin Barre Fault Test 2',
-		'faultedLine': '19186',
-		'radial': 'True',
-		'runPowerflow': 'True',
-		'drawMap': 'True',
-		'tieFileName': 'testOlinBarreFault.csv',
-		'tieData': tie_data
-	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
-	except:
-		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
-
-@neoMetaModel_test_setup
 def _tests():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName)
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
+	''' Isolate a fault on the Olin Barre test feeder and check that tie switches restore power. '''
+	with tempfile.TemporaryDirectory(prefix='omf-flisr-') as workDir:
+		result = flisr(
+			pJoin(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault Test 2.omd'),
+			pJoin(omf.omfDir, 'static', 'testFiles', 'testOlinBarreFault.csv'),
+			'19186', workDir, 'True', 'True')
+		assert result['powered'], 'FLISR restored power to no loads.'
+		assert os.path.isfile(pJoin(workDir, 'switchStats.html'))
 
 if __name__ == '__main__':
 	_tests()
-

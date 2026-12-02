@@ -100,7 +100,6 @@ function gebi(id) {
 
 function time(func) {
 	// How long does func take to execute?
-	// Todo: move into microgridPlan.html
 	var start = +new Date()
 	func()
 	var end =  +new Date()

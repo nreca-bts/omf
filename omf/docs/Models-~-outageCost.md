@@ -2,7 +2,7 @@
 
 The outageCost model analyzes a CSV file of historical outages on a feeder. It answers: what were this feeder's reliability indices (SAIDI, SAIFI, MAIFI, CAIDI, ASAI) for the recorded outages, and how would they change if fault location, isolation and service restoration (FLISR) switching had been used with a given set of tie lines? It also plots an outage timeline and shows the outages on a filterable map.
 
-Despite its name, the model does not compute any dollar cost. It is meant for utility reliability engineers who have outage records with times, locations and affected meters. The indices are computed in Python with pandas. The FLISR adjustment uses the [flisr](Models-~-flisr.md) model's switching algorithm, which also runs a GridLAB-D power flow for each outage. The map uses Leaflet with OpenStreetMap tiles.
+Despite its name, the model does not compute any dollar cost. It is meant for utility reliability engineers who have outage records with times, locations and affected meters. The indices are computed in Python with pandas. The FLISR adjustment uses the OMF's FLISR switching algorithm (`omf/flisr.py`), which also runs a GridLAB-D power flow for each outage. The map uses Leaflet with OpenStreetMap tiles.
 
 The model also has options to generate synthetic faults from the historical data. These options do not currently produce results. See Assumptions and Limitations.
 
@@ -120,7 +120,7 @@ All values are rounded to 5 decimals.
 1. Open the switching device nearest the fault on the path from each source, repeating until no source can reach the fault (FLISR's non-radial mode).
 2. Close the first tie lines that connect a powered node to an unpowered node.
 
-The [flisr](Models-~-flisr.md) page describes the algorithm. FLISR reports as powered every node that is still connected to a source after switching. If the fault was not isolated, that includes the faulted section. Meters listed in Meters Affected whose names are in this powered set are dropped. The remaining meters are counted as follows:
+FLISR reports as powered every node that is still connected to a source after switching. If the fault was not isolated, that includes the faulted section. Meters listed in Meters Affected whose names are in this powered set are dropped. The remaining meters are counted as follows:
 
 - SAIDI = sum over sustained outages of (d/3600 x m) / N
 - SAIFI = sum over sustained outages of m / N
@@ -162,7 +162,6 @@ The [flisr](Models-~-flisr.md) page describes the algorithm. FLISR reports as po
 
 ## Related Models
 
-- [flisr](Models-~-flisr.md): the fault isolation and tie-switch restoration algorithm this model applies to each outage.
 - [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [faultAnalysis](Models-~-faultAnalysis.md): injects a single fault and reports fault currents, voltages and protective device response.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

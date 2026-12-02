@@ -18,7 +18,7 @@ import plotly.graph_objs as go
 # OMF imports
 import omf
 from omf import geo
-from omf.models import flisr
+from omf import flisr
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

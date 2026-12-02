@@ -169,5 +169,4 @@ The output sections appear in this order.
 
 - [restoration](Models-~-restoration.md): also hidden; runs PowerModelsONM with similar feeder, events, load priority, microgrid tagging and customer inputs and adds outage incidence and reliability metrics by microgrid, without the cached-output and utility cost options.
 - [outageCost](Models-~-outageCost.md): reliability indices (SAIDI, SAIFI and others), an outage timeline and an outage map from recorded outage data. Despite its name, it computes no dollar costs.
-- [resilientDist](Models-~-resilientDist.md): resilience planning for distribution systems under damage scenarios.
 - [microgridDesign](Models-~-microgridDesign.md): sizes PV, wind, storage and fossil generation for a microgrid site with REopt.
