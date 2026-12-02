@@ -58,11 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
+				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tie Line Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('tieFile', 'tieFileName', contents_id='tieData') }}
+				{{ file_chooser('tieFile', 'tieFileName', data_file_name_id='tieDataFileName', accept='.csv') }}
 			</div>
 
 			<div class="shortInput">

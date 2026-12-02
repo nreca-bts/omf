@@ -1132,12 +1132,8 @@ def work(modelDir, inputDict):
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
 	# Run the main functions of the program
-	with open(pJoin(modelDir, inputDict['outageFileName']), 'w') as f:
-		pathToData = f.name
-		f.write(inputDict['outageData'])
-	with open(pJoin(modelDir, inputDict['tieFileName']), 'w') as f:
-		pathToData1 = f.name
-		f.write(inputDict['tieData'])
+	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
+	pathToData1 = pJoin(modelDir, inputDict['tieDataFileName'])
 	plotOuts = outageCostAnalysis(
 		modelDir + '/' + feederName + '.omd', #OMD Path
 		pathToData,
@@ -1185,10 +1181,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','smartswitch_outagesNew3.csv')) as f:
-		outage_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','testOlinBarreFault.csv')) as f:
-		tie_data = f.read()
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'Olin Barre Fault Test 2',
@@ -1205,21 +1197,21 @@ def new(modelDir):
 		'meterMaxFilter': '100',
 		'durationMinFilter': '120',
 		'durationMaxFilter': '1000000',
-		'outageFileName': 'outagesNew3.csv',
+		'outageFileName': 'smartswitch_outagesNew3.csv',
 		'gridLinesStr': '100',
 		'faultsGeneratedStr': '1000',
 		'test': 'dependent',
 		'depDist': '0',
-		'outageData': outage_data,
+		'outageDataFileName': 'input_outage.csv',
 		'tieFileName': 'testOlinBarreFault.csv',
-		'tieData': tie_data
+		'tieDataFileName': 'input_tie.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew3.csv', 'tieDataFileName': 'testOlinBarreFault.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
 @neoMetaModel_test_setup
 def _tests():
