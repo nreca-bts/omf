@@ -573,7 +573,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape.</span></label>
-				{{ file_chooser('loadShapeFile', 'fileName', contents_id='loadShape') }}
+				{{ file_chooser('loadShapeFile', 'fileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
@@ -802,7 +802,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
-				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', contents_id='criticalLoadShape') }}
+				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', data_file_name_id='criticalLoadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Critical Load Factor<span class="classic">Please enter a number 0-1 for the fraction of total typical load that must be met during a grid outage. Format 0.XX</span></label>

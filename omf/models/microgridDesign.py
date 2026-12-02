@@ -6,7 +6,6 @@ optimization is performed using the NREL reOpt API
 """
 import warnings, csv, json
 from io import StringIO
-from pathlib import Path
 import numpy as np
 import pandas as pd
 from openpyxl import Workbook
@@ -14,7 +13,6 @@ from openpyxl.styles import Border, Font, PatternFill, Side
 import time
 import plotly
 import plotly.graph_objs as go
-import omf
 import omf.solvers.reopt_jl as reopt_jl
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -46,18 +44,14 @@ def work(modelDir, inputDict):
 	outData['battery'] = inputDict['battery']
 	outData['year'] = inputDict['year']
 	outData['urdbLabelSwitch'] = inputDict['urdbLabelSwitch']
-    # - Write loadShape.csv
-	load_df = pd.read_csv(StringIO(inputDict['loadShape']), header=None)
+	# MicrogridUP still passes its load shapes as text in loadShape and criticalLoadShape. Until it names its files in
+	# loadShapeDataFileName and criticalLoadShapeDataFileName, that text wins over the stored files.
+	load_df = pd.read_csv(StringIO(inputDict.get('loadShape') or inputText(modelDir, inputDict, 'loadShapeDataFileName')), header=None)
 	if load_df.shape[0] != 8760:
 		raise Exception("Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
-	with (Path(modelDir).resolve(True) / 'loadShape.csv').open('w') as f:
-		f.write(inputDict['loadShape'])
-    # - Write criticalLoadShape.csv
-	critical_load_df = pd.read_csv(StringIO(inputDict['criticalLoadShape']), header=None)
+	critical_load_df = pd.read_csv(StringIO(inputDict.get('criticalLoadShape') or inputText(modelDir, inputDict, 'criticalLoadShapeDataFileName')), header=None)
 	if critical_load_df.shape[0] != 8760:
 		raise Exception("Critical Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
-	with (Path(modelDir).resolve(True) / 'criticalLoadShape.csv').open('w') as f:
-		f.write(inputDict['criticalLoadShape'])
 	latitude = float(inputDict['latitude'])
 	longitude = float(inputDict['longitude'])
 	energyCost = float(inputDict['energyCost'])
@@ -1114,16 +1108,12 @@ def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	# fName = "input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv"
 	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", fName)) as f:
-		load_shape = f.read()
 	cfName = "critical_load_test.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", cfName)) as f:
-		crit_load_shape = f.read()
 	defaultInputs = {
 		"modelType": modelName,
 		"runTime": "",
-		"loadShape" : load_shape,
-		"criticalLoadShape" : crit_load_shape,
+		"loadShapeDataFileName" : "input_loadShape.csv",
+		"criticalLoadShapeDataFileName" : "input_criticalLoadShape.csv",
 		"solar" : True,
 		"wind" : False,
 		"battery" : True,
@@ -1192,12 +1182,7 @@ def new(modelDir):
 		"dieselOnlyRunsDuringOutage": True,
 		"criticalLoadFactor": "0.5"
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-	except:
-		return False
-	return creationCode
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName, "criticalLoadShapeDataFileName": cfName})
 
 @neoMetaModel_test_setup
 def _tests():
