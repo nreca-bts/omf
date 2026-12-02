@@ -42,7 +42,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">AMI Meter Data (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('amiMeterFile', 'amiMeterDataName', contents_id='amiMeterData') }}
+				{{ file_chooser('amiMeterFile', 'amiMeterDataName', data_file_name_id='amiMeterDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Clusters<span class="classic">Meters are assigned to clusters based on similar voltage. 7 is a good default, or set to to 3 * number of regulators + 2 on the system. Between 3 and 25 clusters is recommended.</span></label>
