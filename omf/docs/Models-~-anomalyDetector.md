@@ -101,7 +101,7 @@ SAX-Sequitur Method – This bar chart of the first column is color-coded by the
 
 ### Output Files
 
-The model folder holds `forecasted_<confidence>.csv` (the Prophet forecast), `input_data_<confidence>.csv` (a fingerprint of the input file used to reuse a saved Prophet forecast), and, when the T-test runs, `indata.csv` and `train_data.csv` (the hourly input and the daily training table).
+The model folder holds `input_data_<confidence>.csv` (a fingerprint of the input file used to reuse a saved Prophet forecast); when Prophet runs, `forecasted_<confidence>.csv` (the Prophet forecast); and, when the T-test runs, `indata.csv` and `train_data.csv` (the hourly input and the daily training table).
 
 ### Limitations
 

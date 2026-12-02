@@ -4,8 +4,6 @@ The evInterconnection (Electric Vehicle Interconnection Analysis) model answers 
 
 The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the same code used by the [voltageDrop](Models-~-voltageDrop.md) and [faultAnalysis](Models-~-faultAnalysis.md) models), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
 
-With the matplotlib version in the OMF's Python 3.11 environment (3.11.2), a run currently stops with an error before any results are produced; see Assumptions and Limitations.
-
 ## Walkthrough
 
 ### Running the example
@@ -139,7 +137,6 @@ Fleet totals multiply each by `numVehicles`.
 
 ## Assumptions and Limitations
 
-- With current matplotlib releases (the OMF Python 3.11 environment has 3.11.2; the OMF does not pin a matplotlib version), the run stops with an `OSError` when the carpet plot is drawn, because the code requests the plot style named `seaborn`, which these matplotlib versions no longer provide (they name it `seaborn-v0_8`). No outputs are produced. The screenshots on this page come from an earlier working run.
 - The simulation is random and not seeded, so the charging chart and all values derived from it change from run to run.
 - The same weekday charging pattern is applied to every day of the year, including weekends and holidays. There is one charging site.
 - Charging that runs past midnight (minutes 1440-1799 of the 30-hour window) is shown in the EV Charging Demand chart but is not included in the 24-hour profile, so that energy is missing from the combined load and the bills.
@@ -148,7 +145,7 @@ Fleet totals multiply each by `numVehicles`.
 - The business-as-usual line charges demand once on the annual peak, while REopt applies the demand rate to each month's peak. The "no EVs" and "with EVs" lines are therefore not computed on the same basis, and the difference between them is not only the cost of the EV load.
 - The REopt scenario contains no technologies, so the "with EVs and microgrid" bill equals the "with EVs" bill, and the "With Load and REopt" power flow and table repeat the "With Load" case.
 - The entire site peak (building plus EVs) is placed on a single feeder object. The default object is a 120 V triplex node, which is not sized for a load of this size. Each power flow is a single snapshot, not a time series.
-- At run time the model uses the first `.omd` file found in the model folder, not the `feederName1` value. Because each run also writes `Olin Barre Fault - evInterconnection.omd` (with the raised load) into the same folder, a later run can pick up that modified copy as its feeder.
+- At run time the model uses the first `.omd` file found in the model folder, not the `feederName1` value. It skips `Olin Barre Fault - evInterconnection.omd`, the copy with the raised load that each run writes into the same folder.
 - The arrival window must have the end hour at or after the start hour; otherwise the run stops with an error.
 - If the load shape does not have 8760 rows, the error message links to an old GitHub wiki page.
 - If the Load Name object has an unsupported type, the error message lists the accepted types as load, pqload, triplex_node and triplex_meter. The code actually accepts `triplex_load`, not `triplex_meter`.

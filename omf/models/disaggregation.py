@@ -32,6 +32,8 @@ hidden = True  # Needs NILMTK, which is not bundled; see the model doc.
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
+	if DataSet is None:
+		raise Exception('The disaggregation model needs NILMTK, which is not installed. See omf/solvers/nilmtk/nilmtkUbuntuInstall.txt.')
 
 	#print(inputDict)
 	
@@ -55,8 +57,6 @@ def work(modelDir, inputDict):
 	else:
 		testPath = getPath(inputDict['testSet'])
 
-	if DataSet is None:
-		raise Exception('The disaggregation model needs NILMTK, which is not installed. See omf/solvers/nilmtk/nilmtkUbuntuInstall.txt.')
 
 	# load data
 	train = DataSet(trainPath)
