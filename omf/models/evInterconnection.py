@@ -36,13 +36,15 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'GridLAB-D'
 tooltip = "The evInterconnection model simulates EV fleet charging at a site, adds it to the site's load, and shows the effects on feeder voltages, protective devices, and energy costs."
 hidden = False
+# work() saves the feeder with the EV load added under this name, beside the input feeder.
+EV_LOAD_FEEDER = 'Olin Barre Fault - evInterconnection.omd'
 
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
-	# feederName = inputDict["feederName1"]
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
+	# Skip the copy with the EV load added that earlier runs saved in this folder.
+	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER][0][:-4]
 	inputDict["feederName1"] = feederName
 	# Create voltage drop plot.
 	# print "*DEBUG: feederName:", feederName
@@ -256,7 +258,7 @@ def work(modelDir, inputDict):
 						raise Exception('Specified load name does not correspond to a load object. Make sure the object is of the following types: load, pqload, triplex_node, triplex_meter.')
 					# run gridlab-d simulation with specified load set to max value
 					omd['tree'] = tree
-					feederName2 = "Olin Barre Fault - evInterconnection.omd"
+					feederName2 = EV_LOAD_FEEDER
 					with open(modelDir + '/' + feederName2, "w+") as write_file:
 						json.dump(omd, write_file)
 
@@ -486,7 +488,7 @@ def plotMaxLoadShape(loadShape=None, combined_load=None, hourly_con=None, REopt_
 
 	def maxLoadShape(load_vec, daily_vec, REopt_vec):
 		maxLoadShapeImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		plt.ylim(0.0, 1.15*max_val)
 		if len(load_vec) != 0:
 			plt.stackplot(list(range(len(load_vec))), load_vec, daily_vec)
@@ -508,7 +510,7 @@ def plotMaxLoadShape(loadShape=None, combined_load=None, hourly_con=None, REopt_
 	def carpet_plot(load_vec, daily_vec):
 		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
 		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		for i in range(1,371):
 			# x = np.random.rand(24)
 			x = list(load_vec[i*24:i*24 + 24])
@@ -601,7 +603,7 @@ def plotEVShape(modelDir, numVehicles=None, chargeRate=None, batterySize=None, s
 	def carpet_plot(load_vec, daily_vec):
 		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
 		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		for i in range(1,371):
 			# x = np.random.rand(24)
 			x = list(load_vec[i*24:i*24 + 24])
