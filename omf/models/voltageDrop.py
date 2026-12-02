@@ -442,10 +442,15 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 			edgeLabs = None
 			print("WARNING: edgeLabs property must be either 'Name', 'Value', or None")
 	if edgeLabs != None:
-		edgeLabelsIm = nx.draw_networkx_edge_labels(fGraph,
-			pos = positions,
-			edge_labels = edgeLabels,
-			font_size = 8)
+		if edgeLabels is None:
+			edgeLabels = {(u, v): data for u, v, data in fGraph.edges(data=True)} # The labels networkx draws when given none.
+		# networkx takes a line whose two ends share a position for a self-loop and raises an error on its label, so those
+		# labels are drawn here, at that point, in networkx's style.
+		atPoint = {edge: label for edge, label in edgeLabels.items() if positions[edge[0]] == positions[edge[1]]}
+		nx.draw_networkx_edge_labels(fGraph, pos=positions, font_size=8,
+			edge_labels={edge: label for edge, label in edgeLabels.items() if edge not in atPoint})
+		for edge, label in atPoint.items():
+			plt.text(*positions[edge[0]], str(label), size=8, ha='center', va='center', bbox=dict(boxstyle='round', ec='white', fc='white'))
 	# draw nodes with or without color
 	if nodeCol != None:
 		if nodeCol == "Voltage":
