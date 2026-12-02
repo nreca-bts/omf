@@ -28,13 +28,11 @@ All inputs are in the **Model Parameters** section.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Aggregate Net Loads (.csv file) (`meterData`, file name in `meterFileName`) | `load_data_three_month.csv` | as in the file (charts label W) | Net load of each home at 15-minute intervals. See the file formats below. |
-| Solar Load (.csv file) (`solarData`, file name in `solarFileName`) | `solar_proxy_three_month.csv` | as in the file | Solar proxy signal: a time series whose shape follows local solar production, for example a nearby metered PV system. It is used as the regressor for every home's solar. |
-| LatLon Coordinates Dynamic (.csv file) (`latLonData`, file name in `latLonFileName`) | `lat_lon_data_plus.csv` | decimal degrees | Points to show on the Meter Locations map. Not used in the calculation. |
+| Aggregate Net Loads (.csv file) (stored as `input_meter.csv`, named in `meterDataFileName`; name shown in `meterFileName`) | `load_data_three_month.csv` | as in the file (charts label W) | Net load of each home at 15-minute intervals. See the file formats below. |
+| Solar Load (.csv file) (stored as `input_solar.csv`, named in `solarDataFileName`; name shown in `solarFileName`) | `solar_proxy_three_month.csv` | as in the file | Solar proxy signal: a time series whose shape follows local solar production, for example a nearby metered PV system. It is used as the regressor for every home's solar. |
+| LatLon Coordinates Dynamic (.csv file) (stored as `input_latLon.csv`, named in `latLonDataFileName`; name shown in `latLonFileName`) | `lat_lon_data_plus.csv` | decimal degrees | Points to show on the Meter Locations map. Not used in the calculation. |
 | Start Date (`year`) | 2017-01-01 | YYYY-MM-DD | First day of the uploaded data. The model always analyzes the 90 days starting at this date. |
 | ASOS Weather Station (`asosStation`) | CHO | station ID | Station whose air temperature is downloaded. The drop-down lists stations from `omf/static/asosStationTable.csv` as State-County-Station Name-Station Id, for example VA-Albemarle-CHARLOTTESVILLE-CHO. Choose the station closest to the homes. |
-
-The form also contains a hidden weather upload (`weatherData`, `weatherFileName`, default `omf/static/testFiles/asos_three_month.csv`). It is not used: every run replaces it with a live ASOS download.
 
 ### Input file formats
 
@@ -84,7 +82,7 @@ ASOS Station,34,-111.33
 
 **Meter Locations.** An OpenStreetMap map with clustered circle markers for each row of the LatLon file. Hover over a marker to see its name.
 
-**Raw Input and Output Files.** Links to the uploaded CSVs, the downloaded weather file (saved under the hidden weather file name, `asos_three_month.csv` by default), `allInputData.json` and `allOutputData.json`.
+**Raw Input and Output Files.** Links to the uploaded CSVs (`input_meter.csv`, `input_solar.csv` and `input_latLon.csv`), the downloaded weather file (`weather.csv`), `allInputData.json` and `allOutputData.json`.
 
 ## Methodology
 
@@ -104,7 +102,7 @@ ASOS Station,34,-111.33
   - The CSSS solver needs `cvxpy`, which is not installed with the OMF.
   - The model is listed in `IGNORE_FILES` in `omf/runAllTests.py`, so its test is never run.
 - The analysis window is fixed at 90 days from the Start Date, at 15-minute resolution (8,640 rows). Uploaded net-load or solar files of any other length cause an error.
-- Weather is always downloaded live from the Iowa Environmental Mesonet. An internet connection is required, the hidden weather upload is ignored, and the ASOS archive may have gaps for some stations and dates.
+- Weather is always downloaded live from the Iowa Environmental Mesonet. An internet connection is required, and the ASOS archive may have gaps for some stations and dates.
 - The map uses Leaflet and marker-cluster libraries from unpkg.com and cdnjs.cloudflare.com and OpenStreetMap tiles, so it also needs internet access.
 - All homes share one solar proxy shape. Each home's solar is that shape scaled by a single coefficient, so differences in orientation or shading between homes are not captured.
 - Only the aggregate load of all homes is modeled from temperature, not each home's load. Time of day is not used as a regressor.
