@@ -3,7 +3,7 @@ The various anomaly detectors in anomalyDetector take in some combination of for
 temperature, date, and historical demand data to flag demand data-points as anomalously
 high or low.
 """
-import sys, shutil, csv, hashlib, plotly, json
+import sys, shutil, csv, hashlib, plotly, json, importlib.util
 from os.path import isdir, join as pJoin
 from io import StringIO
 import numpy as np
@@ -93,26 +93,25 @@ def workProphet(modelDir, inputDict):
 	df = df.rename(columns={inputDict.get("yLabel",""): "y"})
 	if "y" not in df.columns:
 		df = df.rename(columns={df.columns[0]: "y"})
+	out["y"] = df["y"].astype(float).tolist()
 
 		# add our boy for prophet
 	df["ds"] = pd.date_range(
 		start=inputDict["startDate"], freq="h", periods=df.shape[0]
 	)
 
-	prophet_df = anomalyDetection.prophet(
-		df[["ds", "y"]], modelDir, confidence=confidence, cached=cached
-	)
+	# Prophet is one of OMF's optional 'ml' dependencies. Without it, skip this method and run the others.
+	if importlib.util.find_spec("prophet"):
+		prophet_df = anomalyDetection.prophet(
+			df[["ds", "y"]], modelDir, confidence=confidence, cached=cached
+		)
+		out["yhat"] = prophet_df.yhat.values.tolist()
+		out["yhat_upper"] = prophet_df.yhat_upper.values.tolist()
+		out["yhat_lower"] = prophet_df.yhat_lower.values.tolist()
+		out["prophet_outlier"] = prophet_df.outlier.values.tolist()
 
 	elliptic_df = anomalyDetection.elliptic_envelope(df, modelDir, float(inputDict["norm_confidence"]))
-
-	out["y"] = prophet_df.y.values.tolist()
-	out["yhat"] = prophet_df.yhat.values.tolist()
-	out["yhat_upper"] = prophet_df.yhat_upper.values.tolist()
-	out["yhat_lower"] = prophet_df.yhat_lower.values.tolist()
-	out["prophet_outlier"] = prophet_df.outlier.values.tolist()
-
 	if elliptic_df is not None:
-		# This might be wrong, IDK
 		out["elliptic_outlier"] = elliptic_df.outlier.values.tolist()
 
 	if inputDict.get("demandTempBool"):

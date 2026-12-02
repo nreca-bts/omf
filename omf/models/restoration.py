@@ -1047,21 +1047,18 @@ def makeLciTaofiTaodiScatter(loadLciDict, TAOFI, TAODI):
 		# Levels taken from https://www.andrews.edu/~calkins/math/edrm611/edrm05.htm#:~:text=Correlation%20coefficients%20whose%20magnitude%20are%20between%200.7%20and%200.9%20indicate,can%20be%20considered%20moderately%20correlated.
 		return f'R = {corr} ({level}{sign}correlation)'
 	
-	lciTaodiScatter = px.scatter(
-		pd.DataFrame(orderedVals),
-		x='LCI',
-		y='TAODI',
-		trendline='ols',
-		title = makeCorrReport('LCI','TAODI'),
-		color_discrete_sequence=["red"]
-	)
-	lciTaofiScatter = px.scatter(
-		pd.DataFrame(orderedVals),
-		x='LCI',
-		y='TAOFI',
-		trendline='ols',
-		title = makeCorrReport('LCI','TAOFI'),
-	)
+	def scatterWithTrend(yName, **kwargs):
+		''' Scatter of yName against LCI with a least-squares line, fitted with numpy so statsmodels is not needed. '''
+		fig = px.scatter(dfOrderedVals, x='LCI', y=yName, title=makeCorrReport('LCI', yName), **kwargs)
+		points = dfOrderedVals[['LCI', yName]].dropna()
+		if points['LCI'].nunique() > 1:
+			slope, intercept = np.polyfit(points['LCI'], points[yName], 1)
+			lineX = np.array([points['LCI'].min(), points['LCI'].max()])
+			fig.add_scatter(x=lineX, y=slope * lineX + intercept, mode='lines', showlegend=False, line_color=fig.data[0].marker.color,
+				hovertemplate=f'OLS trendline<br>{yName} = {slope:.4g} * LCI + {intercept:.4g}<extra></extra>')
+		return fig
+	lciTaodiScatter = scatterWithTrend('TAODI', color_discrete_sequence=['red'])
+	lciTaofiScatter = scatterWithTrend('TAOFI')
 	return lciTaofiScatter, lciTaodiScatter
 
 def getMicrogridInfo(modelDir, pathToOmd, settingsFile, makeCSV = True):

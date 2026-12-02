@@ -111,6 +111,7 @@
 	{% if modelStatus == 'finished' %}
 	<p class="reportTitle" style="page-break-before:always">Prophet (Monovariate)</p>
 	<div id="prophetPlot" class="tightContent">
+		{% if allOutputDataDict.yhat is not defined %}Prophet is not installed on this server, so this method was skipped. It is one of OMF's optional machine-learning (ml) dependencies.{% else %}
 		<div id="prophetChart"></div>
 		<script>
 			var prophetOutliers = [];
@@ -180,10 +181,11 @@
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 		</script>
+		{% endif %}
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Elliptic Envelope</p>
 	<div id="ellipticPlot" class="tightContent">
-		{% if elliptic_outlier is not defined %}Warning: input data is not Gaussian, so elliptic envelope method is invalid.{% endif %}
+		{% if allOutputDataDict.elliptic_outlier is not defined %}Warning: input data is not Gaussian, so elliptic envelope method is invalid.{% else %}
 		<div id="ellipticChart"></div>
 		<script>
 			var ellipticOutliers = [];
@@ -241,11 +243,12 @@
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 		</script>
+		{% endif %}
 	</div>
 
 	<p class="reportTitle" style="page-break-before:always">Peak Forecast T-Test Method</p>
 	<div id="katPlot" class="tightContent">
-		{% if pk_bool is not defined %}Peak forecast t-test method was not run, as the checkbox indicating that the input data conforms to the forecastLoad data formatting requirements was not checked. {% endif %}
+		{% if allOutputDataDict.katrina_outlier is not defined %}Peak forecast t-test method was not run, as the checkbox indicating that the input data conforms to the forecastLoad data formatting requirements was not checked.{% else %}
 		<div id="katChart"></div>
 		<script>
 			for (var i = 0; i < allOutputData.katrina_outlier.length; i++) { //casting these to Highcharts-friendly formats
@@ -289,6 +292,7 @@
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 		</script>
+		{% endif %}
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Local Outlier Factor</p>
 	<div id="plotLof" class="tightContent"></div>
