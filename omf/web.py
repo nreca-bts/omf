@@ -1372,20 +1372,34 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
+	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
+	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
+	with locked_open(os.path.join(modelDir, 'allInputData.json')) as f:
+		savedInputs = json.load(f)
+	for key in [k for k in pData if k.endswith('DataFileName')]:
+		pData[key] = name = _modelFileName(pData[key])
+		legacy = savedInputs.get(key[:-12], savedInputs.get(key[:-8]))
+		if legacy and name and not os.path.exists(os.path.join(modelDir, name)):
+			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
+			try:
+				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
+			except ValueError:
+				continue  # A binary file that the browser read as text cannot be recovered.
+			with open(os.path.join(modelDir, name), 'wb') as f:
+				f.write(data)
 	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
 	for clearedFile in request.form.getlist("_omfDeleteFile"):
-		safeFileName = secure_filename(clearedFile)
-		if not safeFileName or safeFileName.casefold() in _RESERVED_FILENAMES_FOLDED:
+		safeFileName = _modelFileName(clearedFile)
+		if not safeFileName:
 			continue
 		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
 		if os.path.isfile(clearedPath):
 			os.remove(clearedPath)
-	# File upload handling
+	# File upload handling. The field's name, not the user's file name, says where the file goes.
 	for file_field, file in request.files.items():
-		if secure_filename(file.filename):
-			safeFileField = secure_filename(file_field)
-			if safeFileField.casefold() in _RESERVED_FILENAMES_FOLDED:
-				continue
+		safeFileField = _modelFileName(file_field)
+		if file.filename and safeFileField:
 			file.save(path_manager.join('data', 'Model', user, modelName, safeFileField))
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
 	filepath = os.path.join(modelDir, "allInputData.json")
@@ -2360,12 +2374,20 @@ def _cleanup_error_files(model_dir):
 
 
 _RESERVED_FILENAMES = frozenset([
-	'ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt',
-	'allInputData.json', 'gridError.txt', 'error.txt', 'weatherError.txt',
+	'ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
+	'allInputData.json', 'allOutputData.json', 'stderr.txt', 'gridError.txt', 'error.txt', 'weatherError.txt',
 	'matError.txt', 'cimError.txt',
 ])
 # Some filesystems ignore case, so compare reserved names without it.
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
+
+
+def _modelFileName(name):
+	''' Return name as a plain file name that a model's form may write or delete in its folder, or '' when it may not.
+	Feeders (.omd) are managed by the editor routes, never by model forms. '''
+	name = secure_filename(name)
+	folded = name.casefold()
+	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith('.omd') else name
 
 
 def _cancel_pid_processes(model_dir):

@@ -157,8 +157,8 @@ def work(modelDir, inputDict):
 	dssPath = str(Path(modelDir, 'circuit.dss'))
 	opendss.dssConvert.treeToDss(tree, dssPath)
 	# Known new loads, uploaded with the file chooser. Clearing the file deletes it, which means no new loads.
-	newLoadsPath = Path(modelDir, inputDict.get('newLoadsDataFileName') or 'none')
-	newLoads = pd.read_csv(newLoadsPath) if newLoadsPath.is_file() else pd.DataFrame(columns=['year', 'bus', 'kw', 'pf'])
+	newLoadsPath = inputPath(modelDir, inputDict, 'newLoadsDataFileName')
+	newLoads = pd.read_csv(newLoadsPath) if newLoadsPath else pd.DataFrame(columns=['year', 'bus', 'kw', 'pf'])
 	if not {'year', 'bus', 'kw', 'pf'} <= set(newLoads.columns):
 		raise Exception('The new loads file needs the columns year, bus, kw and pf.')
 	first, worst, yearRows, equipmentLoading, notes = {}, {}, [], [], []

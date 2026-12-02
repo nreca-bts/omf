@@ -503,6 +503,14 @@ var omfFileChooser = (function() {
 		return lines.toLocaleString() + (lines === 1 ? ' line, ' : ' lines, ') + text.length.toLocaleString() + ' characters.'
 	}
 
+	function savedText(p) {
+		// A model saved before this input was an upload keeps the file's text in its inputs (under x or xData for
+		// xDataFileName) until its next Run writes the stored copy.
+		var inputs = typeof allInputData !== 'undefined' && allInputData, id = p.dataFileNameInput.id, x = id.replace(/DataFileName$/, '')
+		var saved = inputs && !inputs[id] ? inputs[x] || inputs[x + 'Data'] : null
+		return saved && typeof saved === 'object' ? JSON.stringify(saved) : saved
+	}
+
 	function loadText(p, done) {
 		// Get the file's text: the hidden field in text mode; in upload mode, the newly chosen file,
 		// or else the copy stored with the model on the server.
@@ -526,11 +534,14 @@ var omfFileChooser = (function() {
 		if (deleteMarker(p)) {
 			return done('This file will be deleted when you run the model.')
 		}
-		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
-		if (!stored) {
-			return done('No file has been uploaded.')
+		var saved = savedText(p)
+		if (saved) {
+			return done(null, saved)
 		}
-		fetch(storedFileUrl(stored), {credentials: 'same-origin'}).then(function(response) {
+		if (!p.nameInput.value) {
+			return done('No file has been chosen.')
+		}
+		fetch(storedFileUrl(p.dataFileNameInput.value), {credentials: 'same-origin'}).then(function(response) {
 			// A redirect means a login or permission check answered with a page instead of the file.
 			if (!response.ok || response.redirected) {
 				throw new Error('HTTP ' + response.status)
@@ -710,11 +721,11 @@ var omfFileChooser = (function() {
 			setEdited(p, false)
 			return
 		}
-		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
-		if (!stored || deleteMarker(p)) {
+		var stored = p.dataFileNameInput.value
+		if (!p.nameInput.value || deleteMarker(p)) {
 			return
 		}
-		if (!confirm('Delete the stored copy of ' + (p.nameInput.value || stored) + ' from this model when you next run it? If the model needs this file, choose another one before you run it.')) {
+		if (!confirm('Delete the stored copy of ' + p.nameInput.value + ' from this model when you next run it? If the model needs this file, choose another one before you run it.')) {
 			return
 		}
 		p.nameInput.value = ''

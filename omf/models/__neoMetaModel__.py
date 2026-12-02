@@ -344,23 +344,36 @@ def getStatus(modelDir):
 	else:
 		return 'stopped'
 
-def new(modelDir, defaultInputs):
-	''' Create a new instance of a model. Returns true on success, false on failure. '''
+def new(modelDir, defaultInputs, files=None):
+	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
+	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
+	the name defaultInputs gives that key. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
 		if not alreadyThere:
 			os.makedirs(modelDir)
-		else:
-			defaultInputs["created"] = str(datetime.datetime.now())
-			with web.locked_open(pJoin(modelDir, "allInputData.json"),"w") as inputFile:
-				json.dump(defaultInputs, inputFile, indent = 4)
-			return False
 		defaultInputs["created"] = str(datetime.datetime.now())
 		with web.locked_open(pJoin(modelDir, "allInputData.json"),"w") as inputFile:
 			json.dump(defaultInputs, inputFile, indent = 4)
-		return True
+		for key, source in (files or {}).items():
+			shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+		return not alreadyThere
 	except:
 		return False
+
+def inputPath(modelDir, inputDict, key):
+	''' Return the path of the input file that inputDict[key] names in modelDir, or None when there is none. '''
+	path = pJoin(modelDir, inputDict.get(key) or '')
+	return path if os.path.isfile(path) else None
+
+def inputText(modelDir, inputDict, key):
+	''' Return the text of the input file that inputDict[key] names in modelDir, or '' when there is none, without a
+	byte order mark, with bytes that are not UTF-8 replaced and lines ending in '\n'. '''
+	path = inputPath(modelDir, inputDict, key)
+	if not path:
+		return ''
+	with open(path, encoding='utf-8-sig', errors='replace') as f:
+		return f.read()
 
 def cancel(modelDir):
 	''' Try to cancel a currently running model. '''

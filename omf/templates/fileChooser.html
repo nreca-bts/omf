@@ -17,6 +17,9 @@ fields, so no model's work() code changes. It works in one of two modes:
   folder under the name held in data_file_name_id. work() opens that file. omf.js makes the
   form multipart when the page loads, which this mode needs.
 	{{ file_chooser('demandCurveDataFile', 'demandCurveUserDisplayName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
+  Name an input <x>DataFileName and store its file as input_<x> plus its accept extension
+  (input_demandCurve.csv); new() writes that name. A model saved before x became an upload has
+  no such key, so the page uses that name and runModel writes the saved text there on the next Run.
 
 Both modes add View, Edit and Clear buttons so the user can check, change or remove a file
 before Run. The behavior lives in omfFileChooser in omf.js; styles are in omf.css.
@@ -27,8 +30,9 @@ before Run. The behavior lives in omfFileChooser in omf.js; styles are in omf.cs
 	<input id="{{ file_input_id }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %} style="display:none" onchange="omfFileChooser.choose(this)">
 	<input id="{{ contents_id }}" name="{{ contents_id }}" value="{{ allInputDataDict[contents_id] | default('', true) | e }}" type="hidden">
 {%- else -%}
+{%- set stored = (allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept)) | e -%}
 <div class="omfFileChooser" data-mode="upload" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
-	<input id="{{ file_input_id }}" name="{{ allInputDataDict[data_file_name_id] | default('', true) | e }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %} style="display:none" onchange="omfFileChooser.choose(this)">
+	<input id="{{ file_input_id }}" name="{{ stored }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %} style="display:none" onchange="omfFileChooser.choose(this)">
 {%- endif %}
 	<div class="omfFileChooserRow">
 		<label for="{{ file_input_id }}" class="fileButton">Choose File</label>
@@ -36,7 +40,7 @@ before Run. The behavior lives in omfFileChooser in omf.js; styles are in omf.cs
 		<span class="omfFileChooserEdited" hidden>edited</span>
 	</div>
 {%- if data_file_name_id and not contents_id %}
-	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ allInputDataDict[data_file_name_id] | default('', true) | e }}" type="hidden">
+	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ stored }}" type="hidden">
 {%- endif %}
 	<div class="omfFileChooserActions">
 		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.view(this)">View</button>
