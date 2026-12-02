@@ -48,8 +48,8 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Solar (`solar`) | Yes | Yes/No | No sets the maximum new PV size to 0. |
-| Wind (`wind`) | No | Yes/No | Currently has no effect; see Limitations. |
-| Battery (`battery`) | Yes | Yes/No | Currently has no effect; see Limitations. |
+| Wind (`wind`) | No | Yes/No | Whether REopt may add new wind. No allows only existing wind (`windExisting`, set by MicrogridUP). |
+| Battery (`battery`) | Yes | Yes/No | Whether REopt may add new storage. No allows only existing storage (`batteryKwExisting`, `batteryKwhExisting`, set by MicrogridUP). |
 | Solar Cost ($/kW) (`solarCost`) | 1600 | $/kW | Installed cost of new PV. |
 | Solar Minimum Power (kW) (`solarMin`) | 0 | kW | Smallest PV size REopt may choose. |
 | Solar Maximum Power (kW) (`solarMax`) | 10000000 | kW | Largest PV size REopt may choose. |
@@ -153,7 +153,7 @@ The rest of the page is repeated in each tab.
 
 **Solar Generation.** Stacked hourly PV output (kW): Solar used to meet Load, Solar exported to Grid, Solar power curtailed, and Solar used to charge Battery.
 
-**Wind Generation.** Stacked hourly wind output (kW) to load and to the battery. Because the Wind select is ignored, wind is offered to REopt whenever Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero. With Wind Maximum Power = 0 the chart is empty.
+**Wind Generation.** Stacked hourly wind output (kW) to load and to the battery. Wind is offered to REopt when Wind is Yes and Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero.
 
 **Fossil Generation.** Stacked hourly generator output (kW) to load and to the battery. Empty when no generator is sized.
 
@@ -202,7 +202,6 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 
 - Requires internet access: REopt fetches PVWatts solar data, Wind Toolkit wind data and URDB tariffs from NREL web services.
 - The first run on a server installs Julia 1.9.4 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
-- The **Wind** and **Battery** Yes/No inputs are ignored. Wind and storage are always offered to the optimizer, limited only by their minimum and maximum sizes. To exclude a technology, set its maximum size (Wind Maximum Power, or Battery Maximum Power and Capacity) to 0.
 - **Critical Load Factor** and **User-supplied Critical Load Shape (.csv)?** are ignored. The critical load always comes from the critical load CSV, which is required even though its label says "Optional". If it has fewer columns than the load file, the run fails.
 - The curtail and export settings for solar also apply to wind.
 - The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.

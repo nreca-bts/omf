@@ -253,8 +253,9 @@ def work(modelDir, inputDict):
 				#["wholesale_rate_us_dollars_per_kwh"] = 0
 		# REopt.jl's Wind struct does not support existing_kw (unlike PV which does).
 		# To give REopt the correct ceiling, manually add windExisting to windMax here, mirroring the effect of PV's existing_kw which REopt adds to max_kw internally
+		# Wind and Battery 'No' allow no new capacity beyond what exists, as Solar 'No' does.
 		windExistingVal = float(inputDict.get('windExisting', 0))
-		scenario['Wind']['max_kw'] = windMax + windExistingVal
+		scenario['Wind']['max_kw'] = (windMax if wind else 0) + windExistingVal
 		wind_mps = inputDict.get('windMetersPerSec')
 		if wind_mps:
 			scenario['Wind']['wind_meters_per_sec'] = wind_mps
@@ -267,8 +268,8 @@ def work(modelDir, inputDict):
 				scenario['Wind']['temperature_celsius'] = wind_temp
 			if wind_press:
 				scenario['Wind']['pressure_atmospheres'] = wind_press
-		scenario['ElectricStorage']['max_kw'] = batteryPowerMax
-		scenario['ElectricStorage']['max_kwh'] = batteryCapacityMax
+		scenario['ElectricStorage']['max_kw'] = batteryPowerMax if battery else float(inputDict.get('batteryKwExisting', 0))
+		scenario['ElectricStorage']['max_kwh'] = batteryCapacityMax if battery else float(inputDict.get('batteryKwhExisting', 0))
 		scenario['ElectricStorage']['soc_min_fraction'] = batterySocMinFraction
 		# if outage_start_hour is > 0, a resiliency optimization that includes diesel is triggered
 		run_outages = True if outage_start_hour != 0 else False
