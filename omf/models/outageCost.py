@@ -1221,7 +1221,8 @@ def new(modelDir):
 		return False
 	return __neoMetaModel__.new(modelDir, defaultInputs)
 
-def _debugging():
+@neoMetaModel_test_setup
+def _tests():
 	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/public/testFiles/smartswitch_Outages.csv', None, '60', '1')
 	# Location
 	"""
@@ -1244,4 +1245,4 @@ def _debugging():
 	__neoMetaModel__.renderAndShow(modelLoc)
 
 if __name__ == '__main__':
-	_debugging()
+	_tests()

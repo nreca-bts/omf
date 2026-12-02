@@ -525,7 +525,7 @@ def new(modelDir):
 	return creationCode
 
 @neoMetaModel_test_setup
-def _disabled_tests():
+def _tests():
 	# Location
 	"""
 	Internal helper for hosting capacity disabled tests processing.
@@ -546,4 +546,4 @@ def _disabled_tests():
 	__neoMetaModel__.renderAndShow(modelLoc)
 
 if __name__ == '__main__':
-	_disabled_tests()
+	_tests()
