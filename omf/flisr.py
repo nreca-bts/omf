@@ -505,6 +505,8 @@ def _tests():
 			pJoin(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault Test 2.omd'),
 			pJoin(omf.omfDir, 'static', 'testFiles', 'testOlinBarreFault.csv'),
 			'19186', workDir, 'True', 'True')
+		assert result['bestReclosers'], 'FLISR opened no switching device to isolate the fault.'
+		assert result['bestTies'], 'FLISR closed no tie switch.'
 		assert result['powered'], 'FLISR restored power to no loads.'
 		assert os.path.isfile(pJoin(workDir, 'switchStats.html'))
 

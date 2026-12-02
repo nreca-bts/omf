@@ -14,8 +14,6 @@ The major functionality available via the API is:
 * /milsoftToGridlab - convert a Milsoft Windmil ASCII export (.std & .seq) in to a GridLAB-D .glm.
 * /cymeToGridlab - convert an Eaton Cymdist .mdb export in to a GridLAB-D .glm.
 * /gridlabRun - run a .glm through GridLAB-D and return the results as JSON.
-* /gridlabdToGfm - convert a GridLAB-D to a LANL ANSI General Fragility Model file.
-* /runGfm - calculate distribution damage using a LANL ANSI General Fragility Model file.
 * /samRun - run NREL SAM with JSON inputs/outputs.
 * /transmissionMatToOmt - convert a .mat or .m input in to a JSON .omt transmission circuit format.
 * /transmissionPowerflow - run ACOPF for a .omt transmission circuit.

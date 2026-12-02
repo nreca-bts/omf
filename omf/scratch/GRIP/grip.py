@@ -9,7 +9,7 @@ from flask import Flask, request, send_from_directory, make_response, json, abor
 import omf
 from omf import distNetViz, feeder, milToGridlab, network
 from omf import cymeToGridlab as cymeToGridlab_
-from omf.models import transmission, resilientDist
+from omf.models import transmission
 from omf.solvers import gridlabd, nrelsam2013
 from omf.scratch.GRIP import grip_config
 
@@ -25,8 +25,6 @@ filenames = {
 	'msgl': 'milsofttogridlab.glm',
 	'cygl': 'cymetogridlab.glm',
 	'glrun': 'gridlabrun.json',
-	'glgfm': 'gridlabtogfm.gfm',
-	'rungfm': 'rungfm.txt',
 	'samrun': 'samrun.json',
 	'tmomt': 'transmissionmattoomt.json',
 	'tmpf': 'transmissionpowerflow.zip',
@@ -477,169 +475,6 @@ def gridlabRun_status(temp_dir):
 @get_download
 def gridlabRun_download(temp_dir):
 	return send_from_directory(temp_dir, filenames["glrun"], mimetype="application/json")
-
-
-@app.route('/gridlabdToGfm', methods=['POST'])
-@start_process(
-	inputs_metadata=(
-		{'name': 'glm', 				'required': True,  'type': 'file'},
-		{'name': 'phase_variation', 	'required': False, 'type': float, 'range': {'min': 0, 'max': 1}},
-		{'name': 'chance_constraint', 	'required': False, 'type': float, 'range': {'min': 0, 'max': 1}}, 
-		{'name': 'critical_load_met', 	'required': False, 'type': float, 'range': {'min': 0, 'max': 1}},
-		{'name': 'total_load_met', 		'required': False, 'type': float, 'range': {'min': 0, 'max': 1}},
-		{'name': 'maxDGPerGenerator', 	'required': False, 'type': float},
-		{'name': 'dgUnitCost', 			'required': False, 'type': float},
-		{'name': 'generatorCandidates', 'required': False, 'type': str},
-		{'name': 'criticalLoads', 		'required': False, 'type': str},
-	)
-)
-def gridlabdToGfm_start(temp_dir):
-	p = Process(target=gridlabdToGfm, args=(temp_dir,))
-	p.start()
-	return url_for("gridlabdToGfm_status", temp_dir=_get_rel_path(temp_dir))
-
-
-@try_except
-def gridlabdToGfm(temp_dir):
-	'''
-	Convert a GridLAB-D model (i.e. .glm file) into a LANL ANSI General Fragility Model and return the GFM model as JSON. Note that this is not the
-	main fragility model for GRIP.
-
-	Form parameters:
-	:param glm: a GLM file.
-	:param phase_variation: maximum phase unbalance allowed in the optimization model.
-	:param chance_constraint: indicates the percent of damage scenarios where load constraints above must be met.
-	:param critical_load_met: indicates the percent of critical load that must be met in each damage scenario. 
-	:param total_load_met: indicates the percent of non-critical load that must be met in each damage scenario. 
-	:param maxDGPerGenerator: the maximum DG capacity that a generator supports in MW. 
-	:param dgUnitCost: the cost of adding distributed generation to a load in $/MW.
-	:param generatorCandidates: the IDs of nodes on the system where the user wants to consider adding distributed generation. At least one node is
-		required.
-	:type generatorCandidates: one long string delimited with commas.
-	:param criticalLoads: the IDs of loads on the system that the user declares to be critical (must-run).
-	:type criticalLoads: one long string delimited with commas.
-
-	Details:
-	:OMF function: omf.models.resilientDist.convertToGFM().
-	:run-time: a few seconds.
-	'''
-	fName = 'in.glm'
-	f = request.files['glm']
-	glmPath = os.path.join(temp_dir, fName)
-	f.save(glmPath)
-	gfmInputTemplate = {
-		'phase_variation': float(request.form.get('phase_variation', 0.15)),
-		'chance_constraint': float(request.form.get('chance_constraint', 1)),
-		'critical_load_met': float(request.form.get('critical_load_met', .98)),
-		'total_load_met': float(request.form.get('total_load_met', .9)),
-		'maxDGPerGenerator': float(request.form.get('max_dg_per_generator', 1)),
-		'dgUnitCost': float(request.form.get('dg_unit_cost', 1000000)),
-		'generatorCandidates': request.form.get('generator_candidates', ''),
-		'criticalLoads': request.form.get('critical_loads', '')
-	}
-	feederModel = {
-		'nodes': [], # Don't need these.
-		'tree': feeder.parse(glmPath)
-	}
-	gfmDict = resilientDist.convertToGFM(gfmInputTemplate, feederModel)
-	with open(os.path.join(temp_dir, filenames["glgfm"]), 'w') as f:
-		json.dump(gfmDict, f)
-
-
-@app.route("/gridlabdToGfm/<path:temp_dir>", methods=['GET', 'DELETE'])
-@get_status
-def gridlabdToGfm_status(temp_dir):
-	glgfm_path = os.path.join(temp_dir, filenames['glgfm'])
-	temp_dir = _get_rel_path(temp_dir)
-	status_url = url_for('gridlabdToGfm_status', temp_dir=temp_dir)
-	download_url = url_for('gridlabdToGfm_download', temp_dir=temp_dir)
-	if os.path.isfile(glgfm_path):
-		return (os.path.getmtime(glgfm_path), status_url, download_url)
-	return (None, status_url, download_url)
-
-
-@app.route("/gridlabdToGfm/<path:temp_dir>/download")
-@get_download
-def gridlabdToGfm_download(temp_dir):
-	return send_from_directory(temp_dir, filenames["glgfm"], mimetype="application/json")
-
-
-@app.route('/runGfm', methods=['POST'])
-@start_process(
-	inputs_metadata=(
-		{'name': 'gfm', 'required': True, 'type': 'file'},
-		{'name': 'asc', 'required': True, 'type': 'file'}
-	)
-)
-def runGfm_start(temp_dir):
-	p = Process(target=runGfm, args=(temp_dir,))
-	p.start()
-	return url_for('runGfm_status', temp_dir=_get_rel_path(temp_dir))
-
-
-@try_except
-def runGfm(temp_dir):
-	'''
-	Calculate distribution damage using a LANL ANSI General Fragility Model file (i.e. a .gfm) along with a hazard field file (i.e. a .asc file) and
-	return the results as JSON. Note that this is not the main fragility model for GRIP. 
-
-	Form parameters:
-	:param gfm: a GFM file.
-	:param asc: an ASC file.
-
-	Details:
-	:OMF function: omf.solvers.gfm.run().
-	:run-time: should be around 1 to 30 seconds.
-	'''
-	gfm_name = "gfm.json"
-	gfm_path = os.path.join(temp_dir, gfm_name)
-	request.files["gfm"].save(gfm_path)
-	hazard_name = "hazard.asc"
-	hazard_path = os.path.join(temp_dir, hazard_name)
-	request.files["asc"].save(hazard_path)
-	# Run GFM
-	gfmBinaryPath = os.path.join(omf.omfDir, "solvers/gfm/Fragility.jar")
-	if platform.system() == 'Darwin':
-		#HACK: force use of Java8 on MacOS.
-		#javaCmd = '/Library/Java/JavaVirtualMachines/jdk1.8.0_181.jdk/Contents/Home/bin/java'
-		#HACK HACK: use my version of Java 8 for now
-		javaCmd = "/Library/Java/JavaVirtualMachines/jdk1.8.0_202.jdk/Contents/Home/bin/java"
-	else:
-		javaCmd = 'java'
-	outName = 'gfm_out.json'
-	proc = subprocess.Popen(
-		[javaCmd,'-jar', gfmBinaryPath, '-r', gfm_name, '-wf', hazard_name, '-num', '3', '-ro', outName],
-		stdout = subprocess.PIPE,
-		stderr = subprocess.PIPE,
-		cwd = temp_dir
-	)
-	(stdout,stderr) = proc.communicate()
-	gfmOutPath = os.path.join(temp_dir, outName)
-	try:
-		with open(gfmOutPath) as f:
-			out = json.load(f).decode()
-	except:
-		out = stdout.decode()
-	with open(os.path.join(temp_dir, filenames["rungfm"]), 'w') as f:
-		f.write(out)
-
-
-@app.route("/runGfm/<path:temp_dir>", methods=['GET', 'DELETE'])
-@get_status
-def runGfm_status(temp_dir):
-	rungfm_path = os.path.join(temp_dir, filenames['rungfm'])
-	temp_dir = _get_rel_path(temp_dir)
-	status_url = url_for('runGfm_status', temp_dir=temp_dir)
-	download_url = url_for('runGfm_download', temp_dir=temp_dir)
-	if os.path.isfile(rungfm_path):
-		return (os.path.getmtime(rungfm_path), status_url, download_url)
-	return (None, status_url, download_url)
-
-
-@app.route("/runGfm/<path:temp_dir>/download")
-@get_download
-def runGfm_download(temp_dir):
-	return send_from_directory(temp_dir, filenames["rungfm"])
 
 
 @app.route('/samRun', methods=['POST'])
