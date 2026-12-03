@@ -1001,14 +1001,12 @@ def minmaxNorm(nums, doInvert):
 	return mmnList
 
 def arithMean(nums, weights):
-	''' Returns the weighted arithmetic mean of numbers in the input list'''
-	weightedNums = [nums[i]*weights[i] for i in range(len(nums))]
-	return sum(weightedNums)/sum(weights)
+	''' Returns the weighted arithmetic mean of numbers in the input list or row, in order. '''
+	return sum(num*weight for num, weight in zip(nums, weights))/sum(weights)
 
 def rms(nums, weights):
-	''' Returns the weighted rms of numbers in the input list'''
-	weightedSquaredNums = [(nums[i]**2)*weights[i] for i in range(len(nums))]
-	return (sum(weightedSquaredNums)/sum(weights))**0.5
+	''' Returns the weighted rms of numbers in the input list or row, in order. '''
+	return (sum((num**2)*weight for num, weight in zip(nums, weights))/sum(weights))**0.5
 
 def buildOIPRating(row):
 	''' Computes OIP rating for the OIP Index column row entries'''
@@ -1615,7 +1613,6 @@ def new(modelDir):
 		"oip_no_vehicle":1,
 		"oip_nongrad":1,
 		"oip_below19":1,
-		"oip_single_par":1,
 		"oip_income":1,
 		"oip_af_avln":1,
 		"oip_af_cwav":1,

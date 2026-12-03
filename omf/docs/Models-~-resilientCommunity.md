@@ -232,4 +232,4 @@ Blockgroup outlines come from the Census TIGERweb service (`tigerWMS_ACS2021`). 
 * No power flow is run. Scores depend only on load size, household size, blockgroup statistics and feeder topology.
 * At least one variable that is not removed for missing data must have a weight above 0. If all remaining weights are 0, the OIP calculation divides by zero and the run fails.
 * If the Census data has no household size (`avg_Tot_Prns_in_HHD_ACS_16_20`) or land area (`LAND_AREA`) for a blockgroup, the run stops with an error instead of dropping a variable.
-* With pandas 3.x installed, the OIP calculation raises `KeyError: 0` and the run fails. The Sections table also uses `DataFrame.map`, which needs pandas 2.1 or later, so the model currently needs a pandas 2.x release from 2.1 on.
+* The Sections table uses `DataFrame.map`, so the model needs pandas 2.1 or later.
