@@ -10,13 +10,15 @@
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved vbatStacked models, an alias of this model, have no mode and ran the stacked services. #}
+	{% set stacked = allInputDataDict.get('mode', 'stacked' if allInputDataDict.modelType == 'vbatStacked' else 'dispatch') == 'stacked' %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<!-- Required Inputs -->
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-vbatDispatch" target="_blank" style="font-weight:bold">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
@@ -33,6 +35,13 @@
 			<div class="shortInput">
 				<label>Run Time</label>
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Mode<span class="classic">Monthly Peak Shaving schedules the fleet to lower each month's peak demand and values it with monthly demand charges and hourly energy prices. Stacked Services schedules it across wholesale power cost reduction, frequency regulation and upgrade deferral, and values the three together.</span></label>
+				<select id="mode" name="mode" onchange="showMode()">
+					<option value="dispatch">Monthly Peak Shaving</option>
+					<option value="stacked" {% if stacked %}selected{% endif %}>Stacked Services</option>
+				</select>
 			</div>
 			<!-- Model Specific Inputs -->
 			<div class="wideInput">
@@ -82,6 +91,28 @@
 					<option value="4" {{ 'selected' if allInputDataDict.load_type == '4' }}>Water Heater</option>
 				</select>
 			</div>
+			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="shortInput stacked">
+				<label>Deferral</label>
+				<select id="use_deferral" name="use_deferral">
+					<option value="on" {{ 'selected' if allInputDataDict.use_deferral == 'on' }}>On</option>
+					<option value="off" {{ 'selected' if allInputDataDict.use_deferral == 'off' }}>Off</option>
+				</select>
+			</div>
+			<div class="shortInput stacked">
+				<label>Arbitrage</label>
+				<select id="use_arbitrage" name="use_arbitrage">
+					<option value="on" {{ 'selected' if allInputDataDict.use_arbitrage == 'on' }}>On</option>
+					<option value="off" {{ 'selected' if allInputDataDict.use_arbitrage == 'off' }}>Off</option>
+				</select>
+			</div>
+			<div class="shortInput stacked">
+				<label>Regulation</label>
+				<select id="use_regulation" name="use_regulation">
+					<option value="on" {{ 'selected' if allInputDataDict.use_regulation == 'on' }}>On</option>
+					<option value="off" {{ 'selected' if allInputDataDict.use_regulation == 'off' }}>Off</option>
+				</select>
+			</div>
 			<div class="shortInput">
 				<label class="tooltip">Number of Devices<span class="classic">Total number of devices to simulate. Must be greater than 99</span></label>
 				<input type="text" id="number_devices" name="number_devices" value="{{allInputDataDict.number_devices}}" pattern="[1-9][0-9]{2,8}" required="required">
@@ -118,7 +149,7 @@
 				<label class="tooltip">Upkeep Cost ($/unit/year)<span class="classic">Maintenance cost each year per device for replacing or repairing defective load control equipment.</span></label>
 				<input type="text" id="unitUpkeepCost" name="unitUpkeepCost" value="{{allInputDataDict.unitUpkeepCost}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
-			<div class="shortInput">
+			<div class="shortInput dispatch">
 				<label class="tooltip">Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
 				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
 			</div>
@@ -130,49 +161,138 @@
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
 				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
 			</div>
-			<div class="shortInput">
+			<div class="shortInput dispatch">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
 				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput dispatch">
 				<label class="tooltip">Temperature Curve in &degC (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
 				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', data_file_name_id='temperatureCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput dispatch">
 				<label class="tooltip">Energy Rate Curve (.csv file)<span class="classic">An hourly array of the cost of energy bought by the utility. I.e. wholesale (not retail) cost. Please see the documentation at the help link for the required format and an example energy rate file.</span></label>
 				{{ file_chooser('energyRateCurveFile', 'energyRateFileName', data_file_name_id='energyRateCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput dispatch">
 				<label class="tooltip">PuLP Random Seed<span class="classic">A deterministic random seed number for the PuLP optimizer. Must be a positive integer between 0 and 2147483647. Please see the documentation at the help link for more information.</span></label>
-				<input type="number" id="random_seed_PuLP" name="random_seed_PuLP" value="{{allInputDataDict.random_seed_PuLP}}" pattern="^\d+\.?\d*?$" min="0" max="2147483647" required="required">
+				<input type="text" id="random_seed_PuLP" name="random_seed_PuLP" value="{{allInputDataDict.random_seed_PuLP|default('2147483647')}}" pattern="^(\d{1,9}|1\d{9}|20\d{8}|21[0-3]\d{7}|214[0-6]\d{6}|2147[0-3]\d{5}|21474[0-7]\d{4}|214748[0-2]\d{3}|2147483[0-5]\d{2}|21474836[0-3]\d|214748364[0-7])$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use the user-provided random numbers?<span class="classic">If 'Yes' model will use all user-provided random numbers including the Random Numbers for Water Heater (.csv) file. If 'No' the model will generate all numbers needed and save them in the model outputs. Please see the documentation at the help link for more information.</span></label>
-				<select id="set_random_numbers" name="set_random_numbers" value="{{allInputDataDict.set_random_numbers}}">
+				<select id="set_random_numbers" name="set_random_numbers">
 					<option value='Yes' {{ 'selected' if allInputDataDict.set_random_numbers == 'Yes' }}>Yes</option>
-					<option value='No' {{ 'selected' if allInputDataDict.set_random_numbers == 'No' }}>No</option>
+					<option value='No' {{ 'selected' if allInputDataDict.set_random_numbers|default('No') == 'No' }}>No</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Random Numbers for Water Heater (.csv file)<span class="classic"> A file with random numbers that will help determine the water heater's water draw in gallons per minute. If the 'Use the user-provided random numbers?' input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save a water_heater_random_numbers.csv file in the ouput files, which the user can re-upload here. Please see the documentation at the help link for the required format and example file.</span></label>
 				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', data_file_name_id='randomNumbersDataFileName', accept='.csv') }}
 			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Dispatch Limit<span class="classic">Maximum number of hours per year that Direct Load Control can be implemented.</span></label>
+				<input type="text" id="userHourLimit" name="userHourLimit" value="{{allInputDataDict.userHourLimit|default('2400')}}" required="required">
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Input CSV (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+				{{ file_chooser('inputCsvFile', 'inputCsvFileName', data_file_name_id='inputCsvDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Temperature Curve in &degC (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
+				{{ file_chooser('tempCurveFile', 'tempCurveFileName', data_file_name_id='tempCurveDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput stacked">
+				<label>Power Cost</label>
+				<select id="payment_structure" onchange="loadDefaultParameters()" name="payment_structure">
+					<option value="gt" {{ 'selected' if allInputDataDict.payment_structure == 'gt' }}>G&T Peak Charge</option>
+					<option value="ppm" {{ 'selected' if allInputDataDict.payment_structure|default('ppm') == 'ppm' }}>Peak Percentile Multiplier</option>
+				</select>
+			</div>
+			<div class="wideInput stacked">
+				<p class="inputSectionHeader">G&T Peak Charge</p>
+			</div>
+			<hr class="stacked">
+			<div class="shortInput stacked">
+				<label class="tooltip">G&T Curve (.csv file) (G&T Peak Charge)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+				{{ file_chooser('gt_demandCurveFile', 'gt_demandCurveFileName', data_file_name_id='gt_demandCurveDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Peak Multiplier<span class="classic">Cost multiplies when above yearly percentile</span></label>
+				<input type="text" id="peakMultiplier" name="peakMultiplier" value="{{allInputDataDict.peakMultiplier|default('5')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Peak Percentile<span class="classic">Threshold for peak multiplier (Between 0 and 1)</span></label>
+				<input type="text" id="peakPercentile" name="peakPercentile" value="{{allInputDataDict.peakPercentile|default('0.99')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Energy Cost ($/kWh)<span class="classic">Cost of energy bought by the utility. I.e. wholesale (not retail) cost.</span></label>
+				<input type="text" id="electricityCost" name="electricityCost" value="{{allInputDataDict.electricityCost|default('0.041')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="wideInput stacked">
+				<p class="inputSectionHeader">Peak Percentile Multiplier</p>
+			</div>
+			<hr class="stacked">
+			<div class="shortInput stacked">
+				<label class="tooltip">Annual Peak Charge ($/kW)<span class="classic">Demand charge applied to annual peak ($/kW)</span></label>
+				<input type="text" id="annual_peak_charge" name="annual_peak_charge" value="{{allInputDataDict.annual_peak_charge|default('100')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput stacked">
+				<label class="tooltip">Avg Demand Charge ($/kW)<span class="classic">Annual charge applied to the year's average demand ($/kW)</span></label>
+				<input type="text" id="avg_demand_charge" name="avg_demand_charge" value="{{allInputDataDict.avg_demand_charge|default('120')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput stacked">
+				<label>Fuel Charge ($/kWh)</label>
+				<input type="text" id="fuel_charge" name="fuel_charge" value="{{allInputDataDict.fuel_charge|default('0.002')}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="wideInput stacked">
+				<p class="inputSectionHeader">Transformer Deferral</p>
+			</div>
+			<hr class="stacked">
+			<div class="shortInput stacked">
+				<label>Capacity Threshold</label>
+				<input type="text" id="transformerThreshold" name="transformerThreshold" value="{{allInputDataDict.transformerThreshold|default('3500')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput stacked">
+				<label>Hardware Replacement Cost ($)</label>
+				<input type="text" id="avoidedCost" name="avoidedCost" value="{{allInputDataDict.avoidedCost|default('2000000')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput stacked">
+				<label>Time to Replacement (yrs)</label>
+				<input type="text" id="yearsToReplace" name="yearsToReplace" value="{{allInputDataDict.yearsToReplace|default('2')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput stacked">
+				<label>Carrying Cost Per Year (%)</label>
+				<input type="text" id="carryingCost" name="carryingCost" value="{{allInputDataDict.carryingCost|default('7')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<script type="text/javascript">
+				// Show the chosen mode's inputs. The other mode's inputs keep their values.
+				function showMode() {
+					var stacked = gebi('mode').value == 'stacked'
+					showInputs('.dispatch', !stacked)
+					showInputs('.stacked', stacked)
+				}
+				showMode()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
-		<!-- Removed to avoid confusion -->
-		<!-- <p class="reportTitle" style="page-break-before:always">Participation Heuristic</p>
-		<div id="tempReport" class="tightContent">
-			<div id="participationChart"></div>
+		{% if stacked %}
+		<p class="reportTitle" style="page-break-before:always">Demand before and after VBAT</p>
+		<div id="powerReport" class="tightContent">
+			<div id="powerChart"></div>
 			<script>
+				for (var i = 0; i < allOutputData.dispatchDates.length; i++) { //casting these to Highcharts-friendly formats
+					v = new Date(allOutputData.dispatchDates[i][0]);
+					allOutputData.dispatchDates[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1, v.getMinutes()) 
+					allOutputData.dispatchDates[i][1] = 0.0;
+				}
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{
 						"series":{
 							"animation":false,
-							// "pointStart":Date.parse(allOutputData.startDate),
+							"pointStart":Date.parse(allOutputData.startDate),
 							"shadow":false,
 							"pointInterval":3600000},
 						"line":{"marker":{"enabled":false}}},
@@ -186,21 +306,115 @@
 						"lineColor":"gray"
 					},
 					"yAxis":{
-						"title":{"text":"Power (kW)","style":{"color":"gray"}},
+						"title":{"text":"kW","style":{"color":"gray"}},
+						"min": 0,
+						"plotLines":[{color: 'green', width: 2, value: allOutputData.transformerThreshold, dashStyle: 'longdashdot'},]
 					},
 					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
 					"series":[
-						{"name":"Minimum Power (kW)","marker":{"enabled":false},"color":"black","data":allOutputData.minPowerSeries},
-						{"name":"Maximum Power (kW)","marker":{"enabled":false},"color":"gray","data":allOutputData.maxPowerSeries},
-						{"name":"Minimum Energy (kWh)","marker":{"enabled":false},"color":"purple","data":allOutputData.minEnergySeries},
-						{"name":"Maximum Energy (kWh)","marker":{"enabled":false},"color":"blue","data":allOutputData.maxEnergySeries},
+						{"name":"Demand","marker":{"enabled":false},"color":"gray","data":allOutputData.demand},
+						{"name":"Demand after VBAT","marker":{"enabled":false},"color":"blue","data":allOutputData.demandAdjusted},
+						{"name":"Days dispatched","color":"black", "data":allOutputData.dispatchDates, "type": "scatter", "marker": {"radius": 1}}
 					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"participationChart","type":"line","marginRight":20, "height":500,"width":1000},
+					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"powerChart","type":"line","marginRight":20, "height":500,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 			</script>
-		</div> -->
-		<!--  -->
+		</div>
+		<p class="reportTitle" style="page-break-before:always">VBAT Energy and Power Limits and Breakdown</p>
+		<div id="vbatLimitsReport" class="tightContent">
+			<div id="vbatLimits"></div>
+			<script>
+				// Results saved by the vbatStacked model name the fleet limits vbpu, vbpl, vbeu and vbel.
+				new Highcharts.Chart({"credits":{"enabled":false},
+					"plotOptions":{
+						"series":{
+							"animation":false,
+							"shadow":false,
+							"pointInterval":3600000},
+						"line":{"marker":{"enabled":false}}},
+					"xAxis":{
+						"maxZoom":108000000,
+						"tickColor":"gray",
+						"dateTimeLabelFormats":{
+							"month": '%b %e'
+						},
+						"type":"datetime",
+						"lineColor":"gray"
+					},
+					"yAxis":{
+						"title":{"text":"(kW)","style":{"color":"gray"}},
+					},
+					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
+					"series":[
+						{"name":"VBAT energy","marker":{"enabled":false},"color":"purple","data":allOutputData.VBenergy,"pointPlacement": -0.2},
+						{"name":"VB Power upper","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.maxPowerSeries || allOutputData.vbpu,"pointPlacement": -0.2},
+						{"name":"VB Power lower","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.minPowerSeries || allOutputData.vbpl,"pointPlacement": -0.2},
+						{"name":"VB Energy upper","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.maxEnergySeries || allOutputData.vbeu,"pointPlacement": -0.2},
+						{"name":"VB Energy lower","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.minEnergySeries || allOutputData.vbel,"pointPlacement": -0.2},
+						{"name":"Regulation","marker":{"enabled":false},"color":"grey","data":allOutputData.regulation,"pointPlacement": -0.2},
+						{"name":"Arbitrage","marker":{"enabled":false},"color":"red","data":allOutputData.VBpower,"pointPlacement": +0.1}
+					],
+					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"vbatLimits","type":"line","marginRight":20, "height":500,"width":1000},
+					"tooltip":{"valueDecimals":1},
+					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+			</script>
+		</div>
+		<div class="conditional_show" style="display: {{ allOutputDataDict['show_gt'] }};">
+			<p class="reportTitle" style="page-break-before:always;">G&T demand</p>
+			<div id="demandReport" class="tightContent">
+				<div id="demandChart"></div>
+				<script>
+					new Highcharts.Chart({"credits":{"enabled":false},
+						"plotOptions":{
+							"series":{
+								"animation":false,
+								"shadow":false,
+								"pointInterval":3600000},
+							"line":{"marker":{"enabled":false}}},
+						"xAxis":{
+							"maxZoom":108000000,
+							"tickColor":"gray",
+							"dateTimeLabelFormats":{
+								"month": '%b %e'
+							},
+							"type":"datetime",
+							"lineColor":"gray"
+						},
+						"yAxis":{
+							"title":{"text":"kW","style":{"color":"gray"}},
+							"min": 0
+						},
+						"title":{"text":null},
+						"series":[
+							{"name":"G&T Demand","marker":{"enabled":false},"color":"red","data":allOutputData.gt_demand},
+						],
+						"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandChart","type":"line","marginRight":20, "height":750,"width":1000},
+						"tooltip":false,
+						"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":0,"y":0,"layout":"horizontal"}})
+				</script>
+			</div>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Annual Savings Breakdown</p>
+		<div class="tightContent tableContainer" style="max-height:250px; overflow-y: scroll;">
+			<table id="costTable" style="padding: 10px;">
+				<thead>
+					<tr>
+						<th>&nbsp;</th>
+						<th>Before</th>
+						<th>After</th>
+						<th>Savings</th>
+					</tr>
+				</thead>	
+				<tbody>
+					{{allOutputDataDict['cost_table']}}
+				</tbody>
+			</table>
+		</div>
+		<div id="dispatches" class="content detailsContainer" style="margin-top:0px">
+			<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">There were {{allOutputDataDict['totalDispatches']}} daily dispatches.</p>
+		</div>
+		{% else %}
 		<p class="reportTitle" style="page-break-before:always">VBAT Energy Available & Demand Impact</p>
 		<p class="reportTitle" style="font-size: 15"> Note: Hold down the shift key to pan around the plot.</p>
 		<div id="powerReport" class="tightContent">
@@ -242,40 +456,6 @@
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 			</script>
 		</div>
-		
-		<!--<p class="reportTitle" style="page-break-before:always">VBAT Demand Impact</p>
-		<div id="demandReport" class="tightContent">
-			<div id="demandChart"></div>
-			<script>
-				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"shadow":false,
-							"pointInterval":3600000},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"text":"Demand (kWh)","style":{"color":"gray"}},
-					},
-					"title":{"text":null},
-					"series":[
-						{"name":"Demand","marker":{"enabled":false},"color":"red","data":allOutputData.demand},
-						{"name":"Demand after VBAT","marker":{"enabled":false},"color":"purple","data":allOutputData.demandAdjusted},
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandChart","type":"line","marginRight":20, "height":750,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":0,"y":0,"layout":"horizontal"}})
-			</script>
-		</div>-->
 		<p class="reportTitle">Monthly Cost Comparison</p>
 		<div id="levelizedCostReport" class="tightContent">
 			<div id="levelizedCostTableDiv" style="display:inline-block; width:1000px">
@@ -324,24 +504,9 @@
 					insertMetric("monthlySummaryTable","Total Cost using VBAT ($)", allOutputData.totalCostAdjusted)
 					insertMetric("monthlySummaryTable","Savings ($)", allOutputData.savings)
 				</script>
-				<!--<script>
-					//table = gebi("monthlySummaryTable")
-					//newRow = table.insertRow()
-					//newRow.insertCell().innerHTML = ""
-					newRow = table.insertRow()
-					//newRow.insertCell().innerHTML = "<div id=\"SPP\">Financial Calculations:</div>"
-					newRow.insertCell().innerHTML = "<div id=\"NPV\">NPV:</div>"
-					cell = newRow.insertCell()
-					cell.innerHTML = "$" + delimitNumbers(allOutputData.NPV.toFixed(0))
-					newRow = table.insertRow()
-					newRow.insertCell().innerHTML = "<div id=\"SPP\">SPP:</div>"
-					cell = newRow.insertCell()
-					cell.innerHTML = delimitNumbers(allOutputData.SPP.toFixed(3))
-					//cell = newRow.insertCell()
-					//cell.innerHTML + ""
-				</script>-->
 			</div>
 		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Cash Flow Projection</p>
 		<div id="cashFlowReport" class="tightContent">
 			<div id="cashFlowChartDiv"></div>
@@ -349,8 +514,7 @@
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"NPV:$" + allOutputData.NPV.toFixed(0) + " ;	SPP:" + allOutputData.SPP.toFixed(3), "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
-					//"title":{"text":""},
+					"title":{"text":"NPV:$" + delimitNumbers(allOutputData.NPV.toFixed(0)) + "; SPP:" + allOutputData.SPP.toFixed(3), "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[{"name":"Net Benefits", "data":allOutputData.netCashflow},
 						{"name":"Cumulative Return", "type":"spline", "data":allOutputData.cumulativeCashflow}
 					],
@@ -361,24 +525,6 @@
 			</script>
 		</div>
 		{{ rawOutputFiles }}
-		<!-- <p class="reportTitle" style="page-break-before:always">Forecast Dispatch Accuracy and Effectiveness</p>
-		<div id="effectiveness" class="content detailsContainer" style="margin-top:0px">
-<pre>Load prediction training accuracy (MAPE):
-{{allOutputDataDict['trainAccuracy'] or 'N/A'}}%
-
-Load prediction test accuracy (MAPE):
-{{allOutputDataDict['testAccuracy'] or 'N/A'}}%
-</pre>
-		</div> -->
 	</div>
 	{% endif %}
 </body>
-<!-- 
-Peak ID precision [True Positive / (True Positive + False Positive)]:
-{{allOutputDataDict['precision'] or 'N/A'}}%
-
-Peak ID recall [True Positive / (True Positive + False Negative)]:
-{{allOutputDataDict['recall'] or 'N/A'}}%
-
-Number of dispatches:
-{{allOutputDataDict['number_of_dispatches'] or 'N/A'}} -->

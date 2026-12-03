@@ -39,7 +39,6 @@ from omf.models import demandResponse
 from omf.models import pvWatts
 from omf.models import circuitRealTime
 from omf.models import outageCost
-from omf.models import vbatStacked
 from omf.models import disaggregation
 from omf.models import restoration
 from omf.models import resilientCommunity
@@ -62,6 +61,7 @@ storageDeferral = storagePeakShave
 forecastTool = forecastLoad
 microgridControl = restoration
 derConsumer = derUtilityCost
+vbatStacked = vbatDispatch
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module

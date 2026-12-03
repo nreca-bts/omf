@@ -48,7 +48,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [transformerPairing](./Models-~-transformerPairing.md)
 * [transmission](./Models-~-transmission.md)
 * [vbatDispatch](./Models-~-vbatDispatch.md)
-* [vbatStacked](./Models-~-vbatStacked.md)
 * [voltageDrop](./Models-~-voltageDrop.md)
 * [weatherPull](./Models-~-weatherPull.md)
 * [wildfireAnticipation](./Models-~-wildfireAnticipation.md)

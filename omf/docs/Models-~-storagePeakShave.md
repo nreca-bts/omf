@@ -326,6 +326,5 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 - [microgridDesign](Models-~-microgridDesign.md): optimizes storage (and other DER) sizing and dispatch against a full utility tariff with REopt, instead of fixed dispatch rules or price thresholds, though not against an equipment loading limit.
 - [derUtilityCost](Models-~-derUtilityCost.md): in its Member perspective, REopt-based battery and DER dispatch from the consumer's view, including demand-charge savings (experimental and hidden from the New Model menu).
-- [vbatDispatch](Models-~-vbatDispatch.md): monthly peak shaving with a virtual battery built from thermostatically controlled loads.
-- [vbatStacked](Models-~-vbatStacked.md): values stacked services for virtual batteries built from flexible loads, including arbitrage and upgrade deferral with the same deferral economics (carrying cost x replacement cost x years).
+- [vbatDispatch](Models-~-vbatDispatch.md): monthly peak shaving with a virtual battery built from thermostatically controlled loads or, in its Stacked Services mode, stacked services including arbitrage and upgrade deferral with the same deferral economics (carrying cost x replacement cost x years).
 - [Forecast-Based Dispatch](Other-~-Forecast-Based-Dispatch.md): background on the neural-network load forecast used by the Prediction strategy.

@@ -556,6 +556,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-forecastTool": "Models-~-forecastLoad",
 	"Models-~-microgridControl": "Models-~-restoration",
 	"Models-~-derConsumer": "Models-~-derUtilityCost",
+	"Models-~-vbatStacked": "Models-~-vbatDispatch",
 }
 
 
