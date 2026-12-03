@@ -128,4 +128,4 @@ Typical CPP program designs collected from U.S. utility tariffs around 2013 to 2
 - [vbatStacked](Models-~-vbatStacked.md): direct load control valued across wholesale cost, frequency regulation and upgrade deferral.
 - [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side costs and benefits of customer DER programs.
 - [derConsumer](Models-~-derConsumer.md) (experimental, hidden from the New Model menu): customer bill impacts of DER programs.
-- [forecastTool](Models-~-forecastTool.md): forecasts peak days, which can help choose event days in practice instead of the perfect foresight assumed here.
+- [forecastLoad](Models-~-forecastLoad.md): its Peak Likelihood mode forecasts peak days, which can help choose event days in practice instead of the perfect foresight assumed here.

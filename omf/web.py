@@ -553,6 +553,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-solarSunda": "Models-~-solarFinancial",
 	"Models-~-storageArbitrage": "Models-~-storagePeakShave",
 	"Models-~-storageDeferral": "Models-~-storagePeakShave",
+	"Models-~-forecastTool": "Models-~-forecastLoad",
 }
 
 

@@ -26,7 +26,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [evInterconnection](./Models-~-evInterconnection.md)
 * [evRange](./Models-~-evRange.md)
 * [forecastLoad](./Models-~-forecastLoad.md)
-* [forecastTool](./Models-~-forecastTool.md)
 * [gridlabMulti](./Models-~-gridlabMulti.md)
 * [hostingCapacity](./Models-~-hostingCapacity.md)
 * [hostingExpansion](./Models-~-hostingExpansion.md)

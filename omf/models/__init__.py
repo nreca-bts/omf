@@ -31,7 +31,6 @@ from omf.models import anomalyDetector
 from omf.models import solarFinancial
 from omf.models import derInterconnection
 from omf.models import storagePeakShave
-from omf.models import forecastTool
 from omf.models import commsBandwidth
 from omf.models import microgridDesign
 from omf.models import voltageDrop
@@ -62,6 +61,7 @@ cvrStatic = cvrDynamic
 solarSunda = solarFinancial
 storageArbitrage = storagePeakShave
 storageDeferral = storagePeakShave
+forecastTool = forecastLoad
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module
