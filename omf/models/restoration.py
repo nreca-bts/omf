@@ -1968,58 +1968,6 @@ def __buildCustomEvents(eventsCSV='', feeder='', customEvents='customEvents.json
 	with open(customEvents,'w') as eventsFile:
 		json.dump(customEventList, eventsFile)
 
-def copyInputFilesToModelDir(modelDir, inputDict):
-	''' Creates local copies of input files in the model directory modelDir.
-		Returns a dictionary of paths to the local copies with the following keys:
-
-		'mgTagging', 'loadPriority', 'customerInfo', 'event', 'rescomOutput'
-	'''
-	# TODO: See if there's any reason it's done this way as opposed to just copying files to the modelDir with shutil.copy(src,dest)
-	pathToLocalFile = {}
-	if inputDict['microgridTaggingFileName'] != '':
-		try:
-			with open(pJoin(modelDir, inputDict['microgridTaggingFileName']), 'w') as mgtFile:
-				pathToLocalFile['mgTagging'] = mgtFile.name
-				mgtFile.write(inputDict['microgridTaggingData'])
-		except:
-			pathToLocalFile['mgTagging'] = None
-			raise Exception("ERROR - Unable to write microgrid tagging file: " + str(inputDict['microgridTaggingFileName']))
-	else:
-		pathToLocalFile['mgTagging'] = None
-
-	if inputDict['loadPriorityFileName'] != '':
-		try:
-			with open(pJoin(modelDir, inputDict['loadPriorityFileName']), 'w') as lpFile:
-				pathToLocalFile['loadPriority'] = lpFile.name
-				lpFile.write(inputDict['loadPriorityData'])
-		except:
-			pathToLocalFile['loadPriority'] = None
-			raise Exception("ERROR - Unable to write load priority file: " + str(inputDict['loadPriorityFileName']))
-	else:
-		pathToLocalFile['loadPriority'] = None
-
-	if inputDict['customerFileName']:
-		with open(pJoin(modelDir, inputDict['customerFileName']), 'w') as ciFile:
-			pathToLocalFile['customerInfo'] = ciFile.name
-			ciFile.write(inputDict['customerData'])
-	else: 
-		with open(pJoin(modelDir, 'customerInfo.csv'), 'w') as ciFile:
-			pathToLocalFile['customerInfo'] = ciFile.name
-			ciFile.write(inputDict['customerData'])
-
-	with open(pJoin(modelDir, inputDict['eventFileName']), 'w') as eFile:
-		pathToLocalFile['event'] = eFile.name
-		eFile.write(inputDict['eventData'])
-
-	if inputDict['rescomOutputFileName'] != '':
-		with open(pJoin(modelDir, inputDict['rescomOutputFileName']), 'w') as eFile:
-			pathToLocalFile['rescomOutput'] = eFile.name
-			eFile.write(inputDict['rescomOutputData'])
-	else:
-		pathToLocalFile['rescomOutput'] = None
-
-	return pathToLocalFile
-
 def simplifyFeeder(inDss, outDss, maxBessCharge=True):
 	''' Simplifies a feeder to put less strain on simulations in which it is used. 
 	
@@ -2161,27 +2109,32 @@ def work(modelDir, inputDict):
 
 	omdFilePath = f'{modelDir}/{feederName}.omd'
 	
-	pathToLocalFile = copyInputFilesToModelDir(modelDir, inputDict)
+	def inputPath(key):
+		''' Return the path of the input file that inputDict[key] names in modelDir, or None when there is none. '''
+		path = pJoin(modelDir, inputDict[key])
+		return path if os.path.isfile(path) else None
+	if not inputPath('eventDataFileName'):
+		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 	
 	loadList, loadLciDict, loadLcsDict, loadBcsDict = getResComInfo(
 		modelDir 				= modelDir, 
 		pathToOmd				= omdFilePath,
 		useLci					= inputDict['useLci'],
-		rescomOutputFilePath	= pathToLocalFile['rescomOutput']
+		rescomOutputFilePath	= inputPath('rescomOutputDataFileName')
 	)
 	pathToMergedPriorities = combineLoadPriorityWithLCI(
 		modelDir				= modelDir,
 		loadList				= loadList,
-		loadPriorityFilePath	= pathToLocalFile['loadPriority'],
+		loadPriorityFilePath	= inputPath('loadPriorityDataFileName'),
 		loadLciDict				= loadLciDict,
 		lciImpact				= inputDict['lciImpact']
 	)
 	runMicrogridControlSim(
 		modelDir				= modelDir, 
 		solFidelity				= inputDict['solFidelity'],
-		eventsFilename			= inputDict['eventFileName'],
+		eventsFilename			= inputDict['eventDataFileName'],
 		loadPriorityFile		= pathToMergedPriorities,
-		microgridTaggingFile	= pathToLocalFile['mgTagging']
+		microgridTaggingFile	= inputPath('microgridTaggingDataFileName')
 	)
 	microgridInfo = getMicrogridInfo(
 		modelDir				= modelDir, 
@@ -2191,8 +2144,8 @@ def work(modelDir, inputDict):
 	plotOuts = graphMicrogrid(
 		modelDir				= modelDir, 
 		pathToOmd				= omdFilePath, 
-		pathToJson				= pathToLocalFile['event'],
-		pathToCsv				= pathToLocalFile['customerInfo'],
+		pathToJson				= inputPath('eventDataFileName'),
+		pathToCsv				= inputPath('customerDataFileName'),
 		loadPriorityFile		= pathToMergedPriorities,
 		loadMgDict				= microgridInfo['loadMgDict'],
 		obMgDict 				= microgridInfo['obMgDict'],
@@ -2302,109 +2255,39 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	# ====== For All Test Cases
-	cust_file_path = ''
-	# ====== Optional inputs for custom load priority and microgrid tagging - set the file path to '' and data to None initially and change their value below if desired
-	loadPriority_file_path = ['']
-	loadPriority_file_data = None
-	microgridTagging_file_path = ['']
-	microgridTagging_file_data = None
-	'''
-	# ====== Iowa240 Variant 3MG DER + Coop Resources @ Top of Feeder
-	dest_folder_path 			= [__neoMetaModel__._omfDir,'static','testFiles','restoration','Testing Demo Files']
-	feeder_file_path 			= dest_folder_path+['iowa240_topOfFeeder+DERs.omd']
-	event_file_path 			= dest_folder_path+['iowa240_topOfFeeder+DERs_events.json']
-	loadPriority_file_path 		= dest_folder_path+['iowa240_loadPriority_EMPTY.json']
-	loadPriority_file_data 		= open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path	= dest_folder_path+['iowa240_topOfFeeder+DERs_mgTagging_3MG.json']
-	microgridTagging_file_data	= open(pJoin(*microgridTagging_file_path)).read()
-	'''
-	
 	# ====== Iowa240 Test Case
 	# feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22_no_show_voltage.dss.omd']
 	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','iowa240_in_Florida_copy2_no_show_voltage.dss.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.events.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.loadPriority.basic.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.microgridTagging.basic.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	rescomOutput_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','rescomOutputForIowa240.json']
-	rescomOutput_file_data = open(pJoin(*rescomOutput_file_path)).read()
-	'''
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','restoration','ieee37busdata', 'ieee37_LBL_simplified.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration', 'empty event.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','ieee37busdata','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	
-
-	# ====== 1010 bus feeder Test Case
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles', '1010 bus feeder', '1010 bus feeder 100% charged l pv 24hr ADDED INVCONTROL_simplified.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration', 'empty event.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','1010 bus feeder','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	
-	
-	# ====== 3300 bus feeder with PV & Storage test case
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','3300 bus feeder with pv and storage','MasterNewNames5hr_clean.omd']
-	# create bespoke events file
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.events.json']
-	# create bespoke priority file
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','Microgrid Tagging','iowa240_dwp_22.microgridTagging.EMPTY.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# create bespoke mg tagging file
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','Microgrid Tagging','iowa240_dwp_22.microgridTagging.EMPTY.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','3300 bus feeder with pv and storage','ExampleCustomerInfoFile.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	'''
-	# ====== Nreca1824 Test Case
-	# feeder_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.omd']
-	# event_csv_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824events.csv']
-	# event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.events.json']
-	# loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.loadPriority.basic.json']
-	# loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.microgridTagging.basic.json']
-	# microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	
-	# ====== Comment this out if no load priority file is specified
-	# loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# ====== Comment this out if no load microgrid tagging file is specified
-	# microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': feeder_file_path[-1][0:-4],
 		'outageDuration': '5',
-		'customerFileName': customerInfo_file_path[-1],
-		'customerData': customerInfo_file_data,
-		'eventFileName': event_file_path[-1],
-		'eventData': open(pJoin(*event_file_path)).read(),
+		'customerFileName': 'customerInfoExample.csv',
+		'customerDataFileName': 'input_customer.csv',
+		'eventFileName': 'iowa240_dwp_22.events.json',
+		'eventDataFileName': 'input_event.json',
 		'solFidelity': '0.05',
-		'loadPriorityFileName': loadPriority_file_path[-1],
-		'loadPriorityData': loadPriority_file_data,
-		'microgridTaggingFileName': microgridTagging_file_path[-1],
-		'microgridTaggingData': microgridTagging_file_data,
-		'rescomOutputFileName': rescomOutput_file_path[-1],
-		'rescomOutputData': rescomOutput_file_data,
+		'loadPriorityFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'loadPriorityDataFileName': 'input_loadPriority.json',
+		'microgridTaggingFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'microgridTaggingDataFileName': 'input_microgridTagging.json',
+		'rescomOutputFileName': 'rescomOutputForIowa240.json',
+		'rescomOutputDataFileName': 'input_rescomOutput.json',
 		'useLci': 'Yes',
 		'lciImpact': '1.0'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'customerDataFileName': 'restoration/customerInfoExample.csv',
+		'eventDataFileName': 'iowa240_dwp_22.events.json',
+		'loadPriorityDataFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'microgridTaggingDataFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'rescomOutputDataFileName': 'restoration/rescomOutputForIowa240.json'})
 	try:
 		shutil.copyfile(pJoin(*feeder_file_path), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except Exception as e:
 		print(e)
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
 def _debugging():
 	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/static/testFiles/smartswitch_Outages.csv', None, '60', '1')

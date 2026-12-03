@@ -82,11 +82,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Customer Information (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('customerFile', 'customerFileName', contents_id='customerData') }}
+				{{ file_chooser('customerFile', 'customerFileName', data_file_name_id='customerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Event Information (.json file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('eventFile', 'eventFileName', contents_id='eventData') }}
+				{{ file_chooser('eventFile', 'eventFileName', data_file_name_id='eventDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solution Fidelity<span class="classic">Select an option for the level of fidelity of the results.</span></label>
@@ -98,11 +98,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Load Priorities (.json file)<span class="classic">Please see the documentation at the help link for the required format of custom load priority file input.</span></label>
-				{{ file_chooser('loadPriorityFile', 'loadPriorityFileName', contents_id='loadPriorityData') }}
+				{{ file_chooser('loadPriorityFile', 'loadPriorityFileName', data_file_name_id='loadPriorityDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Microgrid Tagging (.csv file)<span class="classic">Please see the documentation at the help link for the required format custom microgrid tagging file input.</span></label>
-				{{ file_chooser('microgridTaggingFile', 'microgridTaggingFileName', contents_id='microgridTaggingData') }}
+				<label class="tooltip">Microgrid Tagging (.json file)<span class="classic">Please see the documentation at the help link for the required format custom microgrid tagging file input.</span></label>
+				{{ file_chooser('microgridTaggingFile', 'microgridTaggingFileName', data_file_name_id='microgridTaggingDataFileName', accept='.json') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Include Locational Data in Analysis</p>
@@ -110,7 +110,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Load LCI Data (.json file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('rescomOutputFile', 'rescomOutputFileName', contents_id='rescomOutputData') }}
+				{{ file_chooser('rescomOutputFile', 'rescomOutputFileName', data_file_name_id='rescomOutputDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use LCI<span class="classic">Select an option for whether to use LCI in the analysis.</span></label>

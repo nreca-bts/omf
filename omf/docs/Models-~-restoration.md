@@ -54,14 +54,14 @@ _Model Specifications_
     * A feeder can be converted from DSS format in the feeder editor by clicking "File" &rarr; "OpenDSS conversion" 
     
     > To reduce simulation runtimes, users can process their feeder file through this [model reduction code](Other-~-modelReduction.md) before uploading. The larger the feeder, the more drastic the improvement is likely to be since feeder complexity increases simulation runtime non-linearly. 
-3. A **Customer Information (.csv file)** (`customerData`, file name in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `customerInfoExample.csv`.
+3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `customerInfoExample.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * `Season` is `summer` or `winter`; any value other than lowercase `summer` is costed as winter. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`, in lowercase. Any other value (including a capitalized one) is costed as `public`, but the run then stops with an error when the Customer Outage Histogram is built, even if that load is never shed.
     * `Load Name` must match the load's name in lowercase, because the simplified circuit is lowercase. A row whose load name does not match gets no outage cost.
     * Only loads listed in this file get outage cost estimates, and only they are counted in lost kWh (Utility Outage Plot) and Demand Not Served. Loads that are not listed are still simulated.
     * If the file cannot be read as a CSV, the model instead creates summer customer entries for the loads shed in the first time step, assigning each a business type from its kW.
-4. An **Event Information (.json file)** (`eventData`, file name in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Example entry: \
+4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Example entry: \
     `{"timestep": 1, "event_type": "switch", "affected_asset": "line.cb_101", "event_data": {"type": "breaker", "state": "open", "dispatchable": false, "status": 1}}`
 <!--- COMMENT NOTE: uncomment the below block (and delete repetitive text above) when the quirks of fault duration are better understood.
 Outages can be modeled in one of two ways: 
@@ -69,7 +69,7 @@ Outages can be modeled in one of two ways:
     * `"event_type": "fault"`, for which faults are defined for pieces of equipment with durations in ms, and switch actions will be taken by the simulation to isolate the faults when it runs. The variable `duration_ms` can only accept values in multiples of `3.6e6`, the amount of ms in an hour, and does not accept `-1` to indicate a permanent fault. 
 --->
 5. **Solution Fidelity** (`solFidelity`, default Medium), which trades off model runtime for precision in the results. It sets the MIP solver optimality gap passed to PowerModelsONM: Low = 0.10 (10%), Medium = 0.05 (5%), High = 0.02 (2%).
-6. A **Load Priorities (.json file)** (`loadPriorityData`, file name in `loadPriorityFileName`; default `iowa240_dwp_22.loadPriority.basic.json`), which permits the user to specify the relative importance of loads on the system.
+6. A **Load Priorities (.json file)** (stored as `input_loadPriority.json`, named in `loadPriorityDataFileName`; name shown in `loadPriorityFileName`; default `iowa240_dwp_22.loadPriority.basic.json`), which permits the user to specify the relative importance of loads on the system.
     * Loads should be given the following priority values according to their importance:\
         `1.0` for typical loads\
         `10.0` for essential loads \
@@ -79,10 +79,9 @@ Outages can be modeled in one of two ways:
     <!--- COMMENT NOTE: The above is done explicitly in our code, though it's not 100% clear if that is true within PowerModelsONM. If the restoration code changes, adjust this appropriately -->
     * Example load priorities file contents: \
       `{"load_1002": 1.0, "load_1003": 10.0, "load_3004": 100.0}`
-7. A **Microgrid Tagging** file (`microgridTaggingData`, file name in `microgridTaggingFileName`; default `iowa240_dwp_22.microgridTagging.basic.json`), which labels various microgrids for easier analysis of results. 
+7. A **Microgrid Tagging** file (stored as `input_microgridTagging.json`, named in `microgridTaggingDataFileName`; name shown in `microgridTaggingFileName`; default `iowa240_dwp_22.microgridTagging.basic.json`), which labels various microgrids for easier analysis of results. 
     * Any buses not explicitly assigned a microgrid label are labeled automatically based on the layout of the circuit, agnostic to the microgrid labels assigned to other buses in this file. Loads are assigned microgrid labels based on the microgrid of the bus to which they most closely connect. To have all microgrid labels assigned automatically, the user can upload a .JSON file containing only the contents `{}`.
     * Microgrid labels should only be assigned in such a way that there are switches on the circuit at the boundary of two microgrids, and all buses labeled as belonging to the same microgrid should be reachable from each other without passing through a different microgrid. Labeling infeasible microgrids (such as a microgrid consisting of two buses at opposite ends of the circuit, separated by a different microgrid) may result in erroneous simulation output. 
-    * The on-page label says "(.csv file)", but the file must be JSON in the format shown below.
     * Note: the microgrid of every bus on the feeder, both those labeled explicitly and automatically, can be found in the file microgridAssignmentOutputs.csv generated when the model is run.
     * Example microgrid tagging file contents: \
       `{"bus1001": "1", "bus1002": "1", "bus2001": "2", "bus2002": "2"}`
@@ -90,7 +89,7 @@ Outages can be modeled in one of two ways:
 
 _Include Locational Data in Analysis_
 
-8. A **Load LCI Data (.json file)** (`rescomOutputData`, file name in `rescomOutputFileName`; default `rescomOutputForIowa240.json`) which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity documentation page](Models-~-resilientCommunity.md).
+8. A **Load LCI Data (.json file)** (stored as `input_rescomOutput.json`, named in `rescomOutputDataFileName`; name shown in `rescomOutputFileName`; default `rescomOutputForIowa240.json`) which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity documentation page](Models-~-resilientCommunity.md).
     * This file can be generated by running the resilientCommunity model with the same feeder and customer information file as used in restoration.
     * The version of this file generated by a successful run of resilientCommunity will be called loadData4RestorationModel.json and will be located in the "Raw Input and Output Files" output at the bottom of the model. 
     * Keys are `load.<load name>`; each entry must contain `locational crit index`, `locational crit score` and `base crit score`. Loads without an entry are simulated with their plain load priority and left out of LCI-based outputs.
