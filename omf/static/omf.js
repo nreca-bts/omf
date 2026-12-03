@@ -81,18 +81,6 @@ if (document.readyState === 'loading') {
 	initializeCsrfProtection()
 }
 
-function handle_files(files, contentsId, nameId) {
-	// Helper function to pull file contents in to an allInputData data structure.
-	// Read the file
-	reader = new FileReader()
-	reader.readAsText(files[0])
-	// After loading, put the name and content in the right hidden inputs:
-	reader.onload = function loaded(evt) {
-		document.getElementById(nameId).value = files[0].name
-		document.getElementById(contentsId).value = reader.result
-	}
-}
-
 function gebi(id) {
 	// Shorten a much-used method name:
 	return document.getElementById(id)
@@ -438,9 +426,8 @@ function editFeeder(modelName, feederNum) {
 }
 
 // Shared file chooser for model input pages (macro in omf/templates/fileChooser.html).
-// Text mode keeps the file's text in a hidden form field. Upload mode posts the file itself,
-// which the server saves in the model folder. In both modes the user can view, edit or clear
-// the file before Run.
+// The form posts the chosen file itself, which the server saves in the model folder. The user
+// can view, edit or clear the file before Run.
 var omfFileChooser = (function() {
 	// Larger files can be viewed (the first part only) but not edited in the browser.
 	var MAX_VIEW_CHARS = 1000000
@@ -451,9 +438,6 @@ var omfFileChooser = (function() {
 	function findIn(root, attributeName) {
 		// Look up the chooser's own elements inside it, so duplicate ids elsewhere on the page do not matter.
 		var id = root.getAttribute(attributeName)
-		if (!id) {
-			return null
-		}
 		return root.querySelector('[id="' + id.replace(/(["\\])/g, '\\$1') + '"]')
 	}
 
@@ -461,10 +445,8 @@ var omfFileChooser = (function() {
 		var root = element.closest('.omfFileChooser')
 		return {
 			root: root,
-			mode: root.getAttribute('data-mode'),
 			fileInput: findIn(root, 'data-file-input-id'),
 			nameInput: findIn(root, 'data-name-id'),
-			contentsInput: findIn(root, 'data-contents-id'),
 			dataFileNameInput: findIn(root, 'data-data-file-name-id')
 		}
 	}
@@ -473,7 +455,7 @@ var omfFileChooser = (function() {
 		if (p.fileInput.files.length) {
 			return p.fileInput.files[0].name
 		}
-		return p.nameInput.value || (p.dataFileNameInput ? p.dataFileNameInput.value : '')
+		return p.nameInput.value || p.dataFileNameInput.value
 	}
 
 	function isBinaryName(name) {
@@ -525,20 +507,16 @@ var omfFileChooser = (function() {
 	}
 
 	function loadText(p, done) {
-		// Get the file's text: the hidden field in text mode; in upload mode, the newly chosen file,
-		// or else the copy stored with the model on the server.
-		var name = displayName(p)
+		// Get the file's text: the newly chosen file, a saved model's text, or else the copy stored with the model.
+		var name = displayName(p), saved = savedText(p)
 		if (deleteMarker(p)) {
 			return done('This file will be deleted when you run the model.')
 		}
+		if (!p.nameInput.value && !saved) {
+			return done('No file has been chosen.')
+		}
 		if (isBinaryName(name)) {
 			return done('"' + name + '" is a binary file, so it cannot be shown as text.')
-		}
-		if (p.mode === 'text') {
-			if (!p.contentsInput.value && !p.nameInput.value) {
-				return done('No file has been chosen.')
-			}
-			return done(null, p.contentsInput.value)
 		}
 		if (p.fileInput.files.length) {
 			var reader = new FileReader()
@@ -547,12 +525,8 @@ var omfFileChooser = (function() {
 			reader.readAsText(p.fileInput.files[0])
 			return
 		}
-		var saved = savedText(p)
 		if (saved) {
 			return done(null, saved)
-		}
-		if (!p.nameInput.value) {
-			return done('No file has been chosen.')
 		}
 		fetch(storedFileUrl(p.dataFileNameInput.value), {credentials: 'same-origin'}).then(function(response) {
 			// A redirect means a login or permission check answered with a page instead of the file.
@@ -638,22 +612,6 @@ var omfFileChooser = (function() {
 		if (!file) {
 			return
 		}
-		if (p.mode === 'text') {
-			var reader = new FileReader()
-			reader.onload = function() {
-				p.contentsInput.value = reader.result
-				p.nameInput.value = file.name
-				setEdited(p, false)
-				// The text now lives in the hidden field; reset the picker so choosing the same file again reloads it.
-				fileInput.value = ''
-			}
-			reader.onerror = function() {
-				alert('"' + file.name + '" could not be read.')
-				fileInput.value = ''
-			}
-			reader.readAsText(file)
-			return
-		}
 		p.nameInput.value = file.name
 		setEdited(p, false)
 		unmarkDelete(p)
@@ -675,19 +633,15 @@ var omfFileChooser = (function() {
 	}
 
 	function save(p, text) {
-		if (p.mode === 'text') {
-			p.contentsInput.value = text
-		} else {
-			// Replace the chosen or stored file with the edited text; it is uploaded on Run.
-			var name = displayName(p) || 'edited.csv'
-			var transfer = new DataTransfer()
-			transfer.items.add(new File([text], name, {type: 'text/plain'}))
-			p.fileInput.files = transfer.files
-			if (!p.nameInput.value) {
-				p.nameInput.value = name
-			}
-			unmarkDelete(p)
+		// Replace the chosen or stored file with the edited text; it is uploaded on Run.
+		var name = displayName(p)
+		var transfer = new DataTransfer()
+		transfer.items.add(new File([text], name, {type: 'text/plain'}))
+		p.fileInput.files = transfer.files
+		if (!p.nameInput.value) {
+			p.nameInput.value = name
 		}
+		unmarkDelete(p)
 		setEdited(p, true)
 	}
 
@@ -714,19 +668,6 @@ var omfFileChooser = (function() {
 		if (p.fileInput.disabled) {
 			return alert('This file input is turned off by another setting on this page.')
 		}
-		if (p.mode === 'text') {
-			if (!p.contentsInput.value && !p.nameInput.value) {
-				return
-			}
-			if (!confirm('Clear ' + (p.nameInput.value || 'this file') + '? The model will run without it unless you choose another file.')) {
-				return
-			}
-			p.fileInput.value = ''
-			p.contentsInput.value = ''
-			p.nameInput.value = ''
-			setEdited(p, false)
-			return
-		}
 		if (p.fileInput.files.length) {
 			// Discard the file chosen or edited in this browser; the copy stored with the model stays.
 			p.fileInput.value = ''
@@ -734,7 +675,6 @@ var omfFileChooser = (function() {
 			setEdited(p, false)
 			return
 		}
-		var stored = p.dataFileNameInput.value
 		if (!p.nameInput.value || deleteMarker(p)) {
 			return
 		}
@@ -746,13 +686,13 @@ var omfFileChooser = (function() {
 		var marker = document.createElement('input')
 		marker.type = 'hidden'
 		marker.name = '_omfDeleteFile'
-		marker.value = stored
+		marker.value = p.dataFileNameInput.value
 		p.root.appendChild(marker)
 	}
 
 	function prepareForms() {
-		// Upload mode posts files, which only multipart forms can carry.
-		var choosers = document.querySelectorAll('.omfFileChooser[data-mode="upload"]')
+		// Choosers post files, which only multipart forms can carry.
+		var choosers = document.querySelectorAll('.omfFileChooser')
 		for (var i = 0; i < choosers.length; i++) {
 			var form = choosers[i].closest('form')
 			if (form) {
