@@ -97,9 +97,8 @@ ASOS Station,34,-111.33
 
 ## Assumptions and Limitations
 
-- **Does not run on the current OMF environment.**
-  - The model calls pandas functions that were removed in pandas 2.0: `date_range(closed=...)` and `DataFrame.append`. The OMF environment uses pandas 3.
-  - The CSSS solver needs `cvxpy`, which is not installed with the OMF.
+- **Does not run on a standard OMF install.**
+  - The CSSS solver needs `cvxpy`, which is not installed with the OMF. With `pip install cvxpy` the model runs.
   - The model is listed in `IGNORE_FILES` in `omf/runAllTests.py`, so its test is never run.
 - The analysis window is fixed at 90 days from the Start Date, at 15-minute resolution (8,640 rows). Uploaded net-load or solar files of any other length cause an error.
 - Weather is always downloaded live from the Iowa Environmental Mesonet. An internet connection is required, and the ASOS archive may have gaps for some stations and dates.

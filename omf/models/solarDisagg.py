@@ -104,13 +104,13 @@ def work(modelDir, inputDict):
 	#endDate = endYear + '-' + endMonth + '-' + endDay
 	
 	#end date is manually set for time being before addressing year issue
-	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, closed='left', freq='15T', tz='UTC')
-	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature']).fillna(np.nan)
+	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, inclusive='left', freq='15min', tz='UTC')
+	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature'], dtype=float)
 	fifteenMinuteTimestamps.index.rename('date', inplace=True)
 	#fifteenMinuteTimestamps.to_csv("true.csv")
 
 	#combine asos with 15 minute intervals and interpolate
-	pdTemps = realTemps.append(fifteenMinuteTimestamps)
+	pdTemps = pd.concat([realTemps, fifteenMinuteTimestamps])
 	pdTemps = pdTemps.sort_index()
 	pdTemps = pdTemps[~pdTemps.index.duplicated(keep='first')]
 	pdTemps.interpolate(inplace=True, limit_direction='both')
