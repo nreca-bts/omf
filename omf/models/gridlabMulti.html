@@ -38,8 +38,8 @@
 		});
 		// Clean up the non-ISO date strings we get.
 		function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-		pointStart = dateOb(allOutputData.timeStamps[0])
-		pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+		pointStart = allOutputData && dateOb(allOutputData.timeStamps[0])
+		pointInterval = allOutputData && dateOb(allOutputData.timeStamps[1]) - pointStart
 		highChartsTemplate = {
 			"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 			"title":{"text":null},
@@ -253,6 +253,99 @@
 			gebi('errorText').innerHTML = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
 		</script>
 	</div>
+	<script type="text/javascript">
+		/* Highlight failed feeders */
+		$(window).bind("load", function(){
+			if (allOutputData != null) {
+				$("select[id*='feederName']").each(function() {
+					study = $(this).val().split("___")[1]
+					name = "feeder_" + study
+					if (allOutputData[name] == undefined) {
+						// highlight feeders in input form
+						$(this).parent("div").css("background-color", "#FFF000");
+						// render stderr to runtimeStatsReport
+						$("<pre/>").appendTo("#runtimeStatsReport")
+							.attr("id", "stderr_" + study)
+							.attr("class", "stdoutBlock")
+						gebi("stderr_" + study).innerHTML = study + "\n\n" + allOutputData["failures"][name]["stderr"]
+					}
+				})
+			}
+		})
+
+	/**
+	 * Take in two arrays as [A,B], return [[a1,b1],[a2,b2,],...]
+	 */
+	function zip(arrays) {
+		return arrays[0].map(function(_,i){
+			return arrays.map(function(array){return array[i]})
+		})
+	}
+
+	/**
+	 * Group inL as compared by eqRel. Make sure the eqRel is an equivalence relation, or your brain will hurt.
+	 */
+	function partition(inL, eqRel) {
+		if (inL.length == 0) {return inL}
+		if (inL.length == 1) {return [inL]}
+		accum = []
+		work = [inL[0]]
+		for (i=1;i<inL.length;i++) {
+			if (eqRel(inL[i], work[0])) {
+				work.push(inL[i])
+			}
+			else {
+				accum.push(work)
+				work = [inL[i]]
+			}
+		}
+		accum.push(work)
+		return accum
+	}
+
+	/**
+	 * Take [A1,A2,...An] and return an in-order list of the items in each Ai.
+	 */
+	function flatten1(matrix) {
+		accum = []
+		for (i=0;i<matrix.length;i++) {
+			if (typeof matrix[i] == 'object') {
+				for (j=0;j<matrix[i].length;j++) {
+					accum.push(matrix[i][j])
+				}
+			} else {
+				accum.push(matrix[i])
+			}
+		}
+		return accum
+	}
+
+	/**
+	 * Get max of an array 
+	 */
+	function arrMax(arr) {
+		return Math.max.apply(null,arr)
+	}
+
+	/**
+	 * Sum an array.
+	 */
+	function arrSum(arr) {
+		return arr.reduce(function(x,y){return x+y})
+	}
+
+	/**
+	 * Given an array of objects, return the first one where fun(arr[i]) is true.
+	 */
+	function indexFind(arr, fun) {
+		for (i=0;i<arr.length;i++) {
+			if (fun(arr[i])) {return i}
+		}
+		return -1
+	}
+
+	</script>
+	{% if modelStatus == "finished" %}
 	<div id="output" class="postRun">
 		<p class="reportTitle postRun" style="page-break-before:always">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="powerConsumptionReport" class="tightContent postRun">
@@ -782,96 +875,5 @@
 			</script>
 		</div>
 	</div>
-	<script type="text/javascript">
-		/* Highlight failed feeders */
-		$(window).bind("load", function(){
-			if (allOutputData != null) {
-				$("select[id*='feederName']").each(function() {
-					study = $(this).val().split("___")[1]
-					name = "feeder_" + study
-					if (allOutputData[name] == undefined) {
-						// highlight feeders in input form
-						$(this).parent("div").css("background-color", "#FFF000");
-						// render stderr to runtimeStatsReport
-						$("<pre/>").appendTo("#runtimeStatsReport")
-							.attr("id", "stderr_" + study)
-							.attr("class", "stdoutBlock")
-						gebi("stderr_" + study).innerHTML = study + "\n\n" + allOutputData["failures"][name]["stderr"]
-					}
-				})
-			}
-		})
-
-	/**
-	 * Take in two arrays as [A,B], return [[a1,b1],[a2,b2,],...]
-	 */
-	function zip(arrays) {
-		return arrays[0].map(function(_,i){
-			return arrays.map(function(array){return array[i]})
-		})
-	}
-
-	/**
-	 * Group inL as compared by eqRel. Make sure the eqRel is an equivalence relation, or your brain will hurt.
-	 */
-	function partition(inL, eqRel) {
-		if (inL.length == 0) {return inL}
-		if (inL.length == 1) {return [inL]}
-		accum = []
-		work = [inL[0]]
-		for (i=1;i<inL.length;i++) {
-			if (eqRel(inL[i], work[0])) {
-				work.push(inL[i])
-			}
-			else {
-				accum.push(work)
-				work = [inL[i]]
-			}
-		}
-		accum.push(work)
-		return accum
-	}
-
-	/**
-	 * Take [A1,A2,...An] and return an in-order list of the items in each Ai.
-	 */
-	function flatten1(matrix) {
-		accum = []
-		for (i=0;i<matrix.length;i++) {
-			if (typeof matrix[i] == 'object') {
-				for (j=0;j<matrix[i].length;j++) {
-					accum.push(matrix[i][j])
-				}
-			} else {
-				accum.push(matrix[i])
-			}
-		}
-		return accum
-	}
-
-	/**
-	 * Get max of an array 
-	 */
-	function arrMax(arr) {
-		return Math.max.apply(null,arr)
-	}
-
-	/**
-	 * Sum an array.
-	 */
-	function arrSum(arr) {
-		return arr.reduce(function(x,y){return x+y})
-	}
-
-	/**
-	 * Given an array of objects, return the first one where fun(arr[i]) is true.
-	 */
-	function indexFind(arr, fun) {
-		for (i=0;i<arr.length;i++) {
-			if (fun(arr[i])) {return i}
-		}
-		return -1
-	}
-
-	</script>
+	{% endif %}
 </body>

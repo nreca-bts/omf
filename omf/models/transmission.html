@@ -7,10 +7,7 @@
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
 	<script type="text/javascript">
-		var outputIDs = [];
-		for (outputID in allOutputData.tableData){
-			outputIDs.push(String(outputID));
-		}
+		var outputIDs = allOutputData ? Object.keys(allOutputData.tableData) : [];
 	</script>
 	<!-- Global Functions -->
 	<script type="text/javascript">

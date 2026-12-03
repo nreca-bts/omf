@@ -14,7 +14,8 @@
 	<script src="{{pathPrefix}}/static/highcharts-more.src.js"></script>
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	
-	<!-- Helper Functions -->
+	<!-- Plots, which exist only once the model has run -->
+	{% if allOutputDataDict %}
 	<script type="text/javascript">
 		$(window).on('pageshow',function(){
 			Plotly.newPlot( 'plotSax', JSON.parse(allOutputData['plotSax']) );
@@ -22,6 +23,7 @@
 			Plotly.newPlot( 'plotIso', JSON.parse(allOutputData['plotIso']) );
 		});
 	</script>
+	{% endif %}
 </head>
 <body>
 	{{ omfModelTitle }}

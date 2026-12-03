@@ -478,7 +478,7 @@
 		}
 
 		$(window).on('pageshow',function(){
-			loadContent();
+			if (allOutputData) loadContent();
 		});
 
 	</script>

@@ -8,8 +8,8 @@
 		Highcharts.setOptions({global: {useUTC: false}})
 		// Clean up the non-ISO date strings we get.
 		function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-		pointStart = dateOb(allOutputData.timeStamps[0])
-		pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+		pointStart = allOutputData && dateOb(allOutputData.timeStamps[0])
+		pointInterval = allOutputData && dateOb(allOutputData.timeStamps[1]) - pointStart
 		highChartsTemplate = {
 			"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 			"title":{"text":null},
