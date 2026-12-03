@@ -113,4 +113,4 @@ The intended workflow in `work()` is:
 
 - [outageCost](Models-~-outageCost.md): computes SAIDI/SAIFI/MAIFI and an outage timeline and map from an outage-history CSV on a feeder.
 - [smartSwitching](Models-~-smartSwitching.md): estimates the reliability benefit of adding a recloser, one of the mitigations listed here.
-- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a fault into a circuit and reports fault currents, voltages and protective device response.
+- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a fault into a circuit and reports the protective device response and the voltages and currents it leaves.

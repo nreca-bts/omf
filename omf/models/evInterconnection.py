@@ -200,17 +200,12 @@ def work(modelDir, inputDict):
 		customColormap=False,
 		scaleMin=.9,
 		scaleMax=1.1,
-		faultLoc=None,
-		faultType=None,
 		rezSqIn=225,
-		simTime="2000-01-01 0:00:00",
 		workDir=modelDir)
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
-	protDevTable = voltageDrop.drawTable(
-		pJoin(modelDir, feederName + ".omd"),
-		workDir=modelDir)
+	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"))
 	with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 		tabFile.write(protDevTable)
 	outData['protDevTableHtml'] = protDevTable
@@ -266,10 +261,7 @@ def work(modelDir, inputDict):
 						customColormap=False,
 						scaleMin=.9,
 						scaleMax=1.1,
-						faultLoc=None,
-						faultType=None,
 						rezSqIn=225,
-						simTime="2000-01-01 0:00:00",
 						workDir=modelDir,
 						loadLoc=loadName)
 					# loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
@@ -278,9 +270,7 @@ def work(modelDir, inputDict):
 					# outData['loadProtDevTableHtml'] = loadProtDevTable
 					# with open(pJoin(modelDir, "loadVoltPlot.png"),"rb") as inFile:
 					# 	outData["loadVoltageDrop"] = inFile.read().encode("base64")
-					tempProtDevTable = voltageDrop.drawTable(
-						pJoin(modelDir, feederName2),
-						workDir=modelDir)
+					tempProtDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName2))
 					return tempVoltPlotChart, tempProtDevTable
 				else:
 					print("Didn't find the gridlab object named " + loadName)

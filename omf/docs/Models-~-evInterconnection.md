@@ -2,7 +2,7 @@
 
 The evInterconnection (Electric Vehicle Interconnection Analysis) model answers the question: if a fleet of electric vehicles charges at one site, what does the charging load look like, what does it do to the site's annual load and electricity bill, and how does the feeder respond when the combined peak is placed at that site? It is aimed at utility engineers and fleet planners doing a first screening of a fleet charging installation.
 
-The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D code, which its fault option uses), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
+The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D power-flow and mapping code and its protective device table), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
 
 ## Walkthrough
 

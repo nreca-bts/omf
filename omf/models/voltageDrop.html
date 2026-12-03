@@ -104,7 +104,7 @@
 				<input type="text" id="rezSqIn" name="rezSqIn" value="{{allInputDataDict.rezSqIn}}" pattern="^\d{1,4}$"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. With a fault, the results also show the protective device status. Faults run in GridLAB-D, so they need a GridLAB-D feeder; without a fault, the power flow runs in OpenDSS.</span></label>
+				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. The fuses, reclosers, switches and sectionalizers respond to it as they did in GridLAB-D 4.0, OpenDSS solves the circuit they leave, and the results also show the protective device status. Faults need a GridLAB-D feeder. A random fault takes the phases GridLAB-D 4.0 picked.</span></label>
 				<select id="faultType" name="faultType">
 					{% for value, label in [('None', 'No Fault'), ('SLG-A', 'Single-Line-Ground A'), ('SLG-B', 'Single-Line-Ground B'), ('SLG-C', 'Single-Line-Ground C'), ('SLG-X', 'Single-Line-Ground Random'),
 						('DLG-AB', 'Double-Line-Ground AB'), ('DLG-BC', 'Double-Line-Ground BC'), ('DLG-CA', 'Double-Line-Ground CA'), ('DLG-X', 'Double-Line-Ground Random'),
@@ -117,12 +117,8 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Fault Location (Name of Line)<span class="classic">Please indicate the line in which the fault should occur</span></label>
+				<label class="tooltip">Fault Location (Name of Line)<span class="classic">The name of the overhead line, underground line, fuse or switch the fault occurs on.</span></label>
 				<input type="text" id="faultLoc" name="faultLoc" value="{{allInputDataDict.faultLoc}}"/>
-			</div>
-			<div class="shortInput">
-				<label class="tooltip">Simulation Time<span class="classic">With a fault, the time at which the simulation will occur in format YYYY-MM-DD hh:mm:ss. The power flow without a fault does not use it.</span></label>
-				<input type="text" id="simTime" name="simTime" value="{{allInputDataDict.simTime}}"/>
 			</div>
 			{{ omfModelButtons }}
 		</form>

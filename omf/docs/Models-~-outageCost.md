@@ -162,5 +162,5 @@ FLISR reports as powered every node that is still connected to a source after sw
 ## Related Models
 
 - [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
-- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports fault currents, voltages and protective device response.
+- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

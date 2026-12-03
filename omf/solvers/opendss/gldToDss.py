@@ -88,7 +88,7 @@ def gldTreeToDss(tree, outputPath, values=None):
 				f'basekv={abs(volts[phases[0]]) * len(phases) ** 0.5 / 1000:.9g} pu=1 '
 				f'angle={math.degrees(cmath.phase(volts[phases[0]])):.9g} r1=0 x1=0.0001 r0=0 x0=0.0001')
 	lineCap = any(str(ob.get('line_capacitance', '')).lower() in ('true', '1') for ob in tree.values() if isinstance(ob, dict))
-	codes, deltaBuses = {}, set()
+	codes, deltaBuses, linked = {}, set(), {busOf[name] for name in swings}
 	for ob in links:
 		kind, name, phases, config = ob['object'], _dssName(ob['name'], names), _phases(ob), obs.get(ob.get('configuration'), {})
 		fromBus, toBus = busOf[ob['from']], busOf[ob['to']]
@@ -128,6 +128,8 @@ def gldTreeToDss(tree, outputPath, values=None):
 			out += _regulator(config, ob, name, fromBus, toBus, phases, base[roots[ob['from']]])
 			if _REGULATOR_TYPES.get(config['connect_type'], config['connect_type']) != 'WYE_WYE':
 				deltaBuses.add(toBus)
+		if kind not in _SWITCHES or closed: # OpenDSS leaves out a bus that no enabled element names, and setbusxy would fail on it.
+			linked |= {fromBus, toBus}
 	# GridLAB-D holds a delta secondary's zero-sequence voltage at zero; this reactor gives OpenDSS the same reference.
 	out += [f'new object=reactor.{_dssName(bus + "_ground", names)} phases=3 bus1={bus} z1=[1000000,0] z0=[0,0.001]'
 		for bus in sorted(deltaBuses)]
@@ -143,15 +145,17 @@ def gldTreeToDss(tree, outputPath, values=None):
 		out.append(f"new object=generator.{_dssName(name, names)} phases={1 if wired == '12' else len(wired)} "
 			f'bus1={busOf[ob["parent"]]}{_dssNodes(wired)} kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} '
 			f'model=1 vminpu=0.5 vmaxpu=2')
+		linked.add(busOf[ob['parent']])
 	swingAngle = math.degrees(cmath.phase(next(iter(_swingVolts(nodes[swings[0]]).values())))) - _ANGLES[_phases(nodes[swings[0]])[0]]
 	for name, ob in nodes.items():
 		root = nodes[roots[name]]
-		if ob['object'] == 'capacitor':
-			out += _capacitors(ob, root, busOf[name], names)
+		parts = _capacitors(ob, root, busOf[name], names) if ob['object'] == 'capacitor' else []
 		for label, terminal, model, power, kv in _loads(ob, root, base[roots[name]], swingAngle):
-			out.append(f'new object=load.{_dssName(name + "_" + label, names)} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
+			parts.append(f'new object=load.{_dssName(name + "_" + label, names)} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
 				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2')
-	linked = {busOf[ob[end]] for ob in links for end in ('from', 'to')} | {busOf[name] for name in swings}
+		out += parts
+		if parts:
+			linked.add(busOf[name])
 	located = [(bus, nodes[root]) for root, bus in buses.items() if bus in linked and {'longitude', 'latitude'} <= set(nodes[root])]
 	out.append('set voltagebases=[' + ','.join(sorted({f'{v * 3 ** 0.5 / 1000:.4g}' for v in base.values()}, key=float)) + ']')
 	out.append('calcvoltagebases') # Also builds the bus list that setbusxy needs.
@@ -424,8 +428,8 @@ def _loads(ob, root, volts, swingAngle):
 def _tests():
 	''' Check line matrices against Kersting's published IEEE 13 configurations 601 and 606, then convert two public
 	feeders and a small inline one and compare OpenDSS voltages with GridLAB-D 4.0's at the same moment. Last, check
-	that a banked switch with one of its three phases open stays closed. '''
-	import os, tempfile, omf
+	the switch states and bus coordinates of a feeder with an open and a banked switch. '''
+	import os, tempfile, io, contextlib, omf
 	import opendssdirect as dss
 	from omf.solvers import opendss
 	from omf.solvers.opendss import dssConvert
@@ -499,15 +503,25 @@ def _tests():
 			raise AssertionError('A configuration naming an undefined conductor converted.')
 		except ValueError as error:
 			assert 'nowhere' in str(error), error
-	# A BANKED switch with one of its three phases open closes all three, as in GridLAB-D 4.0.
-	banked = {'1': {'object': 'node', 'name': 'n1', 'phases': 'ABCN', 'bustype': 'SWING', 'nominal_voltage': '7200'},
-		'2': {'object': 'switch', 'name': 's2', 'from': 'n1', 'to': 'n3', 'phases': 'ABCN', 'phase_A_state': 'OPEN'},
-		'3': {'object': 'node', 'name': 'n3', 'phases': 'ABCN', 'nominal_voltage': '7200'}}
-	with tempfile.TemporaryDirectory() as tempDir:
-		busMap = gldTreeToDss(banked, os.path.join(tempDir, 'banked.dss'))
-		opendss.runDSS(os.path.join(tempDir, 'banked.dss'))
-		os.chdir(here)
-	assert dict(zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusVMag())).get(busMap['n3'].lower() + '.1', 0) > 7000, 'The banked switch left phase A open.'
+	# Behind an open switch, a bus that a load names keeps its coordinates, and one that nothing names gets no setbusxy, which
+	# OpenDSS would reject. A BANKED switch with one of its three phases open closes all three, as in GridLAB-D 4.0.
+	located = {'1': {'object': 'node', 'name': 'n1', 'phases': 'ABCN', 'bustype': 'SWING', 'nominal_voltage': '7200', 'latitude': '1', 'longitude': '1'},
+		'2': {'object': 'switch', 'name': 's1', 'from': 'n1', 'to': 'n2', 'phases': 'ABCN', 'status': 'OPEN'},
+		'3': {'object': 'node', 'name': 'n2', 'phases': 'ABCN', 'nominal_voltage': '7200', 'latitude': '2', 'longitude': '2'},
+		'4': {'object': 'switch', 'name': 's2', 'from': 'n1', 'to': 'n3', 'phases': 'ABCN', 'phase_A_state': 'OPEN'},
+		'5': {'object': 'node', 'name': 'n3', 'phases': 'ABCN', 'nominal_voltage': '7200', 'latitude': '3', 'longitude': '3'}}
+	for loaded in (False, True):
+		tree = dict(located, **{'6': {'object': 'load', 'name': 'ld', 'parent': 'n2', 'phases': 'ABCN', 'constant_power_A': '1000'}} if loaded else {})
+		with tempfile.TemporaryDirectory() as tempDir, contextlib.redirect_stdout(io.StringIO()) as log:
+			busMap = gldTreeToDss(tree, os.path.join(tempDir, 'located.dss'))
+			opendss.runDSS(os.path.join(tempDir, 'located.dss')) # Prints each error OpenDSS reports.
+			os.chdir(here)
+		assert 'Error' not in log.getvalue(), log.getvalue()
+		assert (busMap['n2'].lower() in dss.Circuit.AllBusNames()) == loaded, dss.Circuit.AllBusNames()
+		for bus in dss.Circuit.AllBusNames():
+			dss.Circuit.SetActiveBus(bus)
+			assert dss.Bus.Coorddefined(), bus
+		assert dict(zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusVMag())).get(busMap['n3'].lower() + '.1', 0) > 7000, 'The banked switch left phase A open.'
 	print('gldTreeToDss tests passed.')
 
 if __name__ == '__main__':
