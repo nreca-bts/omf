@@ -219,4 +219,4 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - [derUtilityCost](Models-~-derUtilityCost.md): cost-benefit analysis for a utility enrolling and controlling a fleet of member-owned behind-the-meter DERs; uses REopt.jl for the battery and generator. Hidden from the New Model menu.
 - [solarFinancial](Models-~-solarFinancial.md): detailed financial analysis of a single PV system, without optimization.
 - [storagePeakShave](Models-~-storagePeakShave.md): demand-charge savings, NPV and payback of a given battery fleet used for peak shaving, without REopt.
-- [microgridControl](Models-~-microgridControl.md): operational switching and dispatch of networked microgrids on a feeder during an outage. Hidden, and currently fails on every run.
+- [restoration](Models-~-restoration.md): operational switching and dispatch of networked microgrids on a feeder during an outage, with PowerModelsONM. Hidden.

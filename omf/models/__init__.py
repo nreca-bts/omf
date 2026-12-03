@@ -23,7 +23,6 @@ from omf.models import evInterconnection
 from omf.models import solarEngineering
 from omf.models import solarConsumer
 from omf.models import forecastLoad
-from omf.models import microgridControl
 from omf.models import cyberInverters
 from omf.models import transmission
 from omf.models import smartSwitching
@@ -62,6 +61,7 @@ solarSunda = solarFinancial
 storageArbitrage = storagePeakShave
 storageDeferral = storagePeakShave
 forecastTool = forecastLoad
+microgridControl = restoration
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module

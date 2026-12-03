@@ -29,7 +29,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [gridlabMulti](./Models-~-gridlabMulti.md)
 * [hostingCapacity](./Models-~-hostingCapacity.md)
 * [hostingExpansion](./Models-~-hostingExpansion.md)
-* [microgridControl](./Models-~-microgridControl.md)
 * [microgridDesign](./Models-~-microgridDesign.md)
 * [networkStructure](./Models-~-networkStructure.md)
 * [newResDist](./Models-~-newResDist.md)
