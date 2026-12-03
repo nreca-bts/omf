@@ -42,11 +42,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Customer Information (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('customerFile', 'customerFileName', contents_id='customerData') }}
+				{{ file_chooser('customerFile', 'customerFileName', data_file_name_id='customerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Equipment Lifetime (.csv file)<span class="classic">Please see the documentation at the help link for the required format. To exclude all equipment lifetime info, upload a csv file with just headers and no column data to this field.</span></label>
-				{{ file_chooser('equipLifeFile', 'equipLifeFileName', contents_id='equipLifeData') }}
+				{{ file_chooser('equipLifeFile', 'equipLifeFileName', data_file_name_id='equipLifeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Feeder Map Coloring By<span class="classic">Determines coloring of loads and equipment on the circuit.<br><br>To change coloring after running the model, go to the top right of the output map and click &quot;Edit&quot; -> &quot;Color circuit&quot;.</span></label>
