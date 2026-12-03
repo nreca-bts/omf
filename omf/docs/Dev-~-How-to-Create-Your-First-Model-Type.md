@@ -110,6 +110,38 @@ We'll also add input validation so that only integers can be submitted, via the 
 
 ![4](./images/createFirstModel_newMod4.png)
 
+### Add a File Input
+
+A model that reads a data file, such as a load shape, takes it through the shared file chooser. The browser uploads the file when the user clicks Run Model, the OMF saves it in the model's folder, and work() reads it there. Each file input needs three pieces; this example adds an hourly load shape.
+
+1. In the template, import the chooser once, then place it where the input goes. The third argument names the hidden input that holds the stored file's name, and must end in `DataFileName`.
+
+```
+{% from 'fileChooser.html' import file_chooser with context %}
+
+<label class="tooltip">Load Shape (.csv file)<span class="classic">8760 hourly loads in kW, one per line.</span></label>
+{{ file_chooser('loadShapeFile', 'loadShapeFileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
+```
+
+2. In new(), store the file as `input_` plus the key's stem and extension, keep the original name for display, and pass the default file, which you add to omf/static/testFiles:
+
+```
+defaultInputs = {
+	"loadShapeFileName": "loadShape.csv",
+	"loadShapeDataFileName": "input_loadShape.csv",
+}
+return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": "loadShape.csv"})
+```
+
+3. In work(), read the file's text with `inputText`, which gives '' when there is no file, or get its path with `inputPath`, which gives None:
+
+```
+loadShape = [float(x) for x in inputText(modelDir, inputDict, "loadShapeDataFileName").splitlines()]
+path = inputPath(modelDir, inputDict, "loadShapeDataFileName")
+```
+
+Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs) describes the chooser's View, Edit and Clear buttons.
+
 ### Add a Test Case
 
 The test case runs the model from the command line with pre-set values, without needing to run the entire OMF web application and manually enter the inputs. By default, the skeleton model includes a test case for the two inputs: input1 and input2 (at lines 75 and 76) but these input names are outdated for our new model. These must be modified to the work with the integerSum model by changing their names and default values. 
