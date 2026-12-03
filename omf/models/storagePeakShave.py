@@ -304,7 +304,7 @@ def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	out['netCashflow'] = cashFlowCurve
 	out['cumulativeCashflow'] = [sum(cashFlowCurve[:i+1]) for i, d in enumerate(cashFlowCurve)]
 	out['NPV'] = npv(discountRate, cashFlowCurve)
-	out['SPP'] = capitalCost/yearlyBenefit
+	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit else None # With no benefit there is no payback.
 
 def forecastWork(modelDir, ind):
 	"""

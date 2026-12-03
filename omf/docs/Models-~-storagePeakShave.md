@@ -293,7 +293,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
   - Its daily LP ignores Maximum Depth of Discharge and assumes a full battery every morning. The battery output in the first hour of each day does not reduce the stored energy.
   - The Epochs tip says training stops early if there is no improvement within 10 epochs; the training code has no early stopping.
 - Daily Dispatch hours must be whole numbers; a decimal value stops the run with an error.
-- If the total monthly peak reduction is exactly zero, the run fails with a division-by-zero error (SPP). If Daily or Custom Dispatch raises the peaks overall, the annual benefit, NPV and SPP are negative.
+- If the total monthly peak reduction is exactly zero, as it is with the example inputs for Daily and Custom Dispatch, there is no payback period, and the Cash Flow caption shows "SPP:none". If Daily or Custom Dispatch raises the peaks overall, the annual benefit, NPV and SPP are negative.
 
 ### Arbitrage
 
