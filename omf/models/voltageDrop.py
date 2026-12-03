@@ -1,8 +1,8 @@
 """
-The voltageDrop model runs loadflow to show system voltages at all nodes. It can also put a fault on
-one line and show how the fuses, reclosers, switches and sectionalizers respond.
+The voltageDrop model runs loadflow in OpenDSS to show system voltages at all nodes. It can also put a fault on
+one line and show how the fuses, reclosers, switches and sectionalizers respond; faults still run in GridLAB-D.
 """
-import json, os, tempfile, shutil, csv, math, base64
+import json, os, tempfile, shutil, csv, math, base64, glob, warnings, io, contextlib
 from os.path import join as pJoin
 import networkx as nx
 import matplotlib
@@ -13,14 +13,17 @@ from dateutil.relativedelta import *
 # OMF imports 
 import omf
 from omf.solvers.gridlabd import feeder
-from omf.solvers import gridlabd
+from omf.solvers import gridlabd, opendss
+from omf.solvers.opendss import dssConvert, gldToDss
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
-feederEngine = 'GridLAB-D'
+# Simulation engine this model runs and the feeder formats it takes, converting GridLAB-D feeders; checked before each run and shown in the feeder map.
+# Faults still run in GridLAB-D, so they need a GridLAB-D feeder.
+feederEngine = 'OpenDSS'
+feederFormats = ['OpenDSS', 'GridLAB-D']
 tooltip = "The voltageDrop model runs loadflow to show system voltages at all nodes, optionally with a fault and the protective device response."
 hidden = False
 # Protective device classes and their map labels. Fuses have phase_X_status (GOOD or BLOWN) where the others have phase_X_state (CLOSED or OPEN).
@@ -32,17 +35,17 @@ def work(modelDir, inputDict):
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict["feederName1"] = feederName
 	feederPath = pJoin(modelDir, feederName + ".omd")
-	# Clear an earlier run's fault outputs, so the page lists only those this run makes.
-	for name in ["statusTable.html", "Fault_check_out.txt", "Metrics_Output.csv"]:
-		try:
-			os.remove(pJoin(modelDir, name))
-		except OSError:
-			pass
+	with open(feederPath) as f:
+		omd = json.load(f)
+	# Clear an earlier run's outputs, from either engine (a GridLAB-D run also writes the .glm it ran and the feeder's attachments),
+	# so the page lists only those this run makes. A .glm the feeder was imported from stays.
+	attachments = [glob.escape(os.path.basename(name)) for name in omd.get("attachments", {})]
+	for pattern in ["output.png", "circuit.dss", "main.*.glm", "stdout.txt", "stderr.txt", "PID.txt", "*Dump.csv", "*_rating.csv", "*_state.csv", "Fault_check_out.txt", "Metrics_Output.csv", "statusTable.html"] + attachments:
+		for path in glob.glob(pJoin(glob.escape(modelDir), pattern)):
+			os.remove(path)
 	# The word None in an input means no value.
 	opt = lambda key: None if inputDict.get(key, "None") == "None" else inputDict[key]
-	chart = drawPlot(
-		feederPath,
-		workDir = modelDir,
+	display = dict(
 		neatoLayout = inputDict.get("layoutAlgorithm", "geospatial") != "geospatial",
 		edgeCol = opt("edgeCol"),
 		nodeCol = opt("nodeCol"),
@@ -52,32 +55,110 @@ def work(modelDir, inputDict):
 		scaleMin = opt("scaleMin"),
 		scaleMax = opt("scaleMax"),
 		faultLoc = inputDict.get("faultLoc"),
-		faultType = opt("faultType"),
-		rezSqIn = int(inputDict["rezSqIn"]),
-		simTime = inputDict.get("simTime") or '2000-01-01 0:00:00')
+		rezSqIn = int(inputDict["rezSqIn"]))
+	if opt("faultType"):
+		# Faults run in GridLAB-D's reliability module until OpenDSS has a fault mode here.
+		if __neoMetaModel__.feederFormat(omd) == 'OpenDSS':
+			raise Exception('Faults still run in GridLAB-D, so they need a GridLAB-D feeder. Choose No Fault to solve this OpenDSS feeder.')
+		chart = drawPlot(feederPath, workDir=modelDir, faultType=opt("faultType"), simTime=inputDict.get("simTime") or '2000-01-01 0:00:00', **display)
+		states = None # drawTable reads them from GridLAB-D's recorders.
+	else:
+		(volts, bases, currents, ratings, states), outData["notes"] = solveOpenDss(omd, modelDir)
+		chart = drawMap(_mapTree(omd), volts, bases, currents, ratings, states, **display)
 	chart.savefig(pJoin(modelDir,"output.png"))
 	with open(pJoin(modelDir,"output.png"),"rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
 	# A fault adds the protective device status table. Saved faultAnalysis models, an alias of this model, always showed it.
 	if opt("faultType") or inputDict.get("modelType") == "faultAnalysis":
-		outData["tableHtml"] = drawTable(feederPath, workDir=modelDir)
+		outData["tableHtml"] = drawTable(feederPath, workDir=modelDir, final=states)
 		with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 			tabFile.write(outData["tableHtml"])
 	return outData
 
+def solveOpenDss(omd, workDir):
+	''' Solve the feeder in omd, a loaded .omd file, with OpenDSS, writing the circuit to circuit.dss in workDir. A GridLAB-D feeder is
+	converted first and keeps GridLAB-D's per-unit bases and continuous ratings. Return (volts, bases, currents, ratings, states) for
+	drawMap, and notes on the conversion and on the errors OpenDSS reported. With no fault, each protective device ends in the state the feeder gives it. '''
+	tree, dssPath, notes = omd["tree"], pJoin(workDir, "circuit.dss"), []
+	gridlab = __neoMetaModel__.feederFormat(omd) != 'OpenDSS'
+	if gridlab:
+		with warnings.catch_warnings(record=True) as caught:
+			warnings.simplefilter('always')
+			busOf = gldToDss.gldTreeToDss(tree, dssPath)
+		notes = ['Converting the feeder to OpenDSS: ' + str(w.message) for w in caught if issubclass(w.category, UserWarning)]
+	else:
+		dssConvert.treeToDss([ob for ob in dssConvert.evilGldTreeToDssTree(tree) if str(ob.get('!CMD')).lower() not in ('export', 'show', 'plot')], dssPath)
+		# Every bus, and each object on one, such as a load, which takes its bus's voltages.
+		busOf = {}
+		for ob in tree.values():
+			busOf.update({ob[end]: ob[end] for end in ('from', 'to') if end in ob})
+			if ob.get('object') == 'bus' or 'parent' in ob:
+				busOf[ob['name']] = ob.get('parent', ob['name'])
+	cwd, log = os.getcwd(), io.StringIO()
+	try:
+		with contextlib.redirect_stdout(log): # runDSS prints each error OpenDSS reports.
+			opendss.runDSS(dssPath)
+	finally:
+		os.chdir(cwd) # OpenDSS works in the circuit's folder.
+	dss = opendss.dss
+	dss.Error.Number() # Reading the last error clears it, so the calls below don't raise it.
+	errors = ['OpenDSS: ' + ' '.join(text.split()) for text in log.getvalue().split('WARNING: OpenDSS Error:')[1:]]
+	# A circuit cut off from its source can converge to infinite voltages.
+	if not dss.Solution.Converged() or not all(math.isfinite(volt) for volt in dss.Circuit.AllBusVMag()):
+		raise Exception(' '.join(['The feeder did not solve in OpenDSS.'] + errors))
+	notes += errors
+	busVolts = {}
+	for node, volt in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusVMag()):
+		bus, phase = node.rsplit('.', 1)
+		if phase in ('1', '2', '3'):
+			busVolts.setdefault(bus, [0.0, 0.0, 0.0])[int(phase) - 1] = volt
+	volts = {name: busVolts.get(bus.lower(), [0.0, 0.0, 0.0]) for name, bus in busOf.items()}
+	if gridlab:
+		bases = _nominalVolts(tree, volts)
+	else:
+		busBases = {}
+		for bus in dss.Circuit.AllBusNames():
+			dss.Circuit.SetActiveBus(bus)
+			busBases[bus] = dss.Bus.kVBase() * 1000
+		bases = {name: busBases.get(bus.lower()) for name, bus in busOf.items()}
+	# Named links, which the map draws, by the buses they join. A regulator, which the converter writes as one transformer per phase,
+	# gets their summed currents, and so do parallel links, which the map draws as one line.
+	linkByBuses = {}
+	for ob in tree.values():
+		if 'from' in ob and 'to' in ob and 'name' in ob:
+			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = ob['name'].replace('"', '')
+	currents, amps = {}, {}
+	for element in dss.Circuit.AllElementNames():
+		if element.split('.')[0].lower() not in ('line', 'transformer'):
+			continue
+		dss.Circuit.SetActiveElement(element)
+		name = linkByBuses.get(frozenset(bus.split('.')[0].lower() for bus in dss.CktElement.BusNames()[:2]))
+		if name is None:
+			continue
+		phases = currents.setdefault(name, [0j, 0j, 0j])
+		amps[name] = max(amps.get(name, 0), dss.CktElement.NormalAmps())
+		if dss.CktElement.Enabled():
+			conductors = dss.CktElement.NumConductors()
+			values = dss.CktElement.Currents()[:2 * conductors] # The from end's currents, real and imaginary parts.
+			for node, real, imag in zip(dss.CktElement.NodeOrder(), values[::2], values[1::2]):
+				if 1 <= node <= 3:
+					phases[node - 1] += complex(real, imag)
+	currents = {name: [abs(current) for current in phases] for name, phases in currents.items()}
+	return (volts, bases, currents, _ratings(tree) if gridlab else amps, _protDevStates(tree)[1]), notes
+
 def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, faultType=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, simTime='2000-01-01 0:00:00', loadLoc=None):
-	''' Draw a color-coded map of the voltage drop on a feeder.
+	''' Run GridLAB-D on a feeder and draw a color-coded map of the voltage drop on it with drawMap.
 	path is the full path to the GridLAB-D .glm file or OMF .omd file.
 	workDir is where GridLAB-D will run, if it's None then a temp dir is used.
-	neatoLayout=True means the circuit is displayed using a force-layout approach.
-	edgeCol property must be either 'Current', 'Power', 'Rating', 'PercentOfRating', or None
-	nodeCol property must be either 'Voltage', 'VoltageImbalance', 'perUnitVoltage', 'perUnit120Voltage', or None
-	edgeLabs and nodeLabs properties must be either 'Name', 'Value', or None
-	edgeCol and nodeCol can be set to false to avoid coloring edges or nodes
-	customColormap=True means use a one that is nicely scaled to perunit values highlighting extremes.
 	faultType and faultLoc are the type of fault and the name of the line that it occurs on.
-	Returns a matplotlib object.'''
+	The other arguments are drawMap's. Returns a matplotlib object.'''
 	tree, attachments = _readFeeder(path)
+	return drawMap(tree, *_solveGridlabd(tree, attachments, workDir, faultLoc, faultType, simTime), neatoLayout=neatoLayout, edgeLabs=edgeLabs, nodeLabs=nodeLabs,
+		edgeCol=edgeCol, nodeCol=nodeCol, faultLoc=faultLoc, customColormap=customColormap, scaleMin=scaleMin, scaleMax=scaleMax, rezSqIn=rezSqIn, loadLoc=loadLoc)
+
+def _solveGridlabd(tree, attachments, workDir, faultLoc, faultType, simTime):
+	''' Run GridLAB-D on the feeder tree for 20 seconds from simTime, with the fault faultType on the line faultLoc when faultType is set,
+	in workDir, or in a temp dir when it's None. Adds the objects the run needs to tree. Return (volts, bases, currents, ratings, states) for drawMap. '''
 	# add fault object to tree
 	def safeInt(x):
 		try: return int(x)
@@ -113,47 +194,18 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 			tree[key]['starttime'] = "'" + CLOCK_START + "'"
 			tree[key]['stoptime'] = "'" + CLOCK_END + "'"
 	
-	# dictionary to hold info on lines present in glm
-	edge_bools = dict.fromkeys(['underground_line','overhead_line','triplex_line','transformer','regulator', 'fuse', 'switch'], False)
-	# Map to speed up name lookups.
-	nameToIndex = {tree[key].get('name',''):key for key in tree.keys()}
-	# Get rid of schedules and climate and check for all edge types:
+	# Get rid of schedules and climate:
 	for key in list(tree.keys()):
-		obtype = tree[key].get("object","")
-		if obtype == 'underground_line':
-			edge_bools['underground_line'] = True
-		elif obtype == 'overhead_line':
-			edge_bools['overhead_line'] = True
-		elif obtype == 'triplex_line':
-			edge_bools['triplex_line'] = True
-		elif obtype == 'transformer':
-			edge_bools['transformer'] = True
-		elif obtype == 'regulator':
-			edge_bools['regulator'] = True
-		elif obtype == 'fuse':
-			edge_bools['fuse'] = True
-		elif obtype == 'switch':
-			edge_bools['switch'] = True
-		if tree[key].get("argument","") == "\"schedules.glm\"" or tree[key].get("tmyfile","") != "":
+		if _isWeather(tree[key]):
 			del tree[key]
 	# Make sure we have a voltage dump and current dump:
 	tree[str(biggestKey*10 + 5)] = {"object":"voltdump","filename":"voltDump.csv"}
 	tree[str(biggestKey*10 + 6)] = {"object":"currdump","filename":"currDump.csv"}
-	# Line rating dumps
+	# Record the phase states of each fuse, recloser, switch and sectionalizer.
 	tree[feeder.getMaxKey(tree) + 1] = {
 		'module': 'tape'
 	}
-	for key in edge_bools.keys():
-		if edge_bools[key]:
-			tree[feeder.getMaxKey(tree) + 1] = {
-				'object':'group_recorder', 
-				'group':'"class='+key+'"',
-				'property':'continuous_rating',
-				'file':key+'_cont_rating.csv'
-			}
-	# Record the phase states of each fuse, recloser, switch and sectionalizer.
 	protDevTypes = _protDevStates(tree)[0]
-	protDevFinalStatus = {name: {} for name in protDevTypes}
 	for key in PROT_DEVICES:
 		if key in protDevTypes.values():
 			for phase in ['A', 'B', 'C']:
@@ -174,53 +226,34 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 	# 	if 'error when setting parent' not in gridlabOut.get('stderr','OOPS'):
 	# 		break
 	gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
-	# A failed run leaves no state files; the voltDump check below reports its errors.
 	try:
-		_readFinalStates(protDevFinalStatus, protDevTypes, workDir)
-	except:
-		pass
-	#read voltDump values into a dictionary.
-	try:
-		with open(pJoin(workDir, 'voltDump.csv'), newline='') as dumpFile:
-			reader = csv.reader(dumpFile)
-			next(reader) # Burn the header.
-			keys = next(reader)
-			voltTable = []
-			for row in reader:
-				rowDict = {}
-				for pos,key in enumerate(keys):
-					rowDict[key] = row[pos]
-				voltTable.append(rowDict)
+		volts = _readDump(pJoin(workDir, 'voltDump.csv'))
 	except:
 		raise Exception('GridLAB-D failed to run with the following errors:\n' + gridlabOut['stderr'])
-	# read currDump values into a dictionary
-	with open(pJoin(workDir, 'currDump.csv'), newline='') as currDumpFile:
-		reader = csv.reader(currDumpFile)
-		next(reader) # Burn the header.
-		keys = next(reader)
-		currTable = []
-		for row in reader:
-			rowDict = {}
-			for pos,key in enumerate(keys):
-				rowDict[key] = row[pos]
-			currTable.append(rowDict)
-	# read line rating values into a single dictionary
-	lineRatings = {}
-	rating_in_VA = []
-	for key1 in edge_bools.keys():
-		if edge_bools[key1]:
-			for name, rating in _readRecorder(pJoin(workDir, key1 + '_cont_rating.csv')).items():
-				lineRatings[name] = abs(float(rating))
-	#edgeTupleRatings = lineRatings copy with to-from tuple as keys for labeling
+	return volts, _nominalVolts(tree, volts), _readDump(pJoin(workDir, 'currDump.csv')), _ratings(tree), _readFinalStates(protDevTypes, workDir)
+
+def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None):
+	''' Draw a color-coded map of the voltage drop on the feeder tree from its solved power flow, by object name:
+	volts and currents are the phase A, B and C magnitudes at each node and on each link, bases the volts that are one per unit at each node,
+	ratings each link's continuous rating and states each protective device's final phase states.
+	neatoLayout=True means the circuit is displayed using a force-layout approach.
+	edgeCol property must be either 'Current', 'Power', 'Rating', 'PercentOfRating', or None
+	nodeCol property must be either 'Voltage', 'VoltageImbalance', 'perUnitVoltage', 'perUnit120Voltage', or None
+	edgeLabs and nodeLabs properties must be either 'Name', 'Value', or None
+	edgeCol and nodeCol can be set to false to avoid coloring edges or nodes
+	customColormap=True means use a one that is nicely scaled to perunit values highlighting extremes.
+	faultLoc is the name of the line that edgeLabs='Fault' labels.
+	Returns a matplotlib object.'''
+	#edgeTupleRatings = ratings copy with to-from tuple as keys for labeling
 	edgeTupleRatings = {}
-	for edge in lineRatings:
+	for edge in ratings:
 		for obj in tree.values():
 			if obj.get('name','').replace('"','') == edge:
 				nodeFrom = obj.get('from')
 				nodeTo = obj.get('to')
 				coord = (nodeFrom, nodeTo)
-				ratingVal = lineRatings.get(edge)
-				edgeTupleRatings[coord] = ratingVal
+				ratingVal = ratings.get(edge)
+				edgeTupleRatings[coord] = round(ratingVal, 2)
 	# Calculate average node voltage deviation. First, helper functions.
 	def digits(x):
 		''' Returns number of digits before the decimal in the float x. '''
@@ -229,35 +262,15 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 		''' Average of a list of ints or floats. '''
 		# HACK: add a small value to the denominator to avoid divide by zero for out of service locations (i.e. zero voltage).
 		return sum(l)/(len(l) + 0.00000000000000001)
-	# Detect the feeder nominal voltage:
-	for key in tree:
-		ob = tree[key]
-		if type(ob)==dict and ob.get('bustype','')=='SWING':
-			feedVoltage = float(ob.get('nominal_voltage',1))
 	# Tot it all up.
 	nodeVolts = {}
 	nodeVoltsPU = {}
 	nodeVoltsPU120 = {}
 	voltImbalances = {}
-	for row in voltTable:
-		allVolts = []
-		allVoltsPU = []
+	for nodeName, phaseVolts in volts.items():
+		allVolts = [phaseVolt for phaseVolt in phaseVolts if phaseVolt != 0.0]
+		allVoltsPU = [phaseVolt/bases[nodeName] for phaseVolt in allVolts]
 		allDiffs = []
-		nodeName = row.get('node_name','')
-		for phase in ['A','B','C']:
-			realVolt = abs(float(row['volt'+phase+'_real']))
-			imagVolt = abs(float(row['volt'+phase+'_imag']))
-			phaseVolt = math.sqrt((realVolt ** 2) + (imagVolt ** 2))
-			if phaseVolt != 0.0:
-				treeKey = nameToIndex.get(nodeName, 0)
-				nodeObj = tree.get(treeKey, {})
-				try:
-					nominal_voltage = float(nodeObj['nominal_voltage'])
-				except:
-					nominal_voltage = feedVoltage
-				allVolts.append(phaseVolt)
-				normVolt = (phaseVolt/nominal_voltage)
-				allVoltsPU.append(normVolt)
 		avgVolts = avg(allVolts)
 		avgVoltsPU = avg(allVoltsPU)
 		avgVoltsPU120 = 120 * avgVoltsPU
@@ -281,18 +294,9 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 		nodeNames[key] = key
 		if key == loadLoc:
 			nodeLoadNames[key] = "LOAD: " + key
-	# find edge currents by parsing currdump
-	edgeCurrentSum = {}
-	edgeCurrentMax = {}
-	for row in currTable:
-		allCurr = []
-		for phase in ['A','B','C']:
-			realCurr = abs(float(row['curr'+phase+'_real']))
-			imagCurr = abs(float(row['curr'+phase+'_imag']))
-			phaseCurr = math.sqrt((realCurr ** 2) + (imagCurr ** 2))
-			allCurr.append(phaseCurr)
-		edgeCurrentSum[row.get('link_name','')] = sum(allCurr)
-		edgeCurrentMax[row.get('link_name','')] = max(allCurr)
+	# Total and largest phase current on each link.
+	edgeCurrentSum = {name: sum(phaseCurrents) for name, phaseCurrents in currents.items()}
+	edgeCurrentMax = {name: max(phaseCurrents) for name, phaseCurrents in currents.items()}
 	# When just showing current as labels, use sum of the three lines' current values, when showing the per unit values (current/rating), use the max of the three
 	#edgeTupleCurrents = edgeCurrents copy with to-from tuple as keys for labeling
 	edgeTupleCurrents = {}
@@ -322,7 +326,7 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 				currVal = edgeCurrentSum.get(edge)
 				voltVal = avg([nodeVolts.get(nodeFrom), nodeVolts.get(nodeTo)])
 				power = (currVal * voltVal)/1000
-				lineRating = lineRatings.get(edge, 10.0**9)
+				lineRating = ratings.get(edge) or 10.0**9 # Unrated, or rated 0.
 				edgePerUnitVal = (edgeCurrentMax.get(edge))/lineRating
 				edgeTupleCurrents[coord] = "{0:.2f}".format(currVal)
 				edgeTuplePower[coord] = "{0:.2f}".format(power)
@@ -333,12 +337,12 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 				if faultLoc == edge:
 					edgeTupleFaultNames[coord] = "FAULT: " + edge
 				phaseStr = obj.get('phases','').replace('"','').replace('N','').replace('S','')
-				numPhases = len(phaseStr)
+				numPhases = int(phaseStr) if phaseStr.isdigit() else len(phaseStr) # OpenDSS feeders give a count, GridLAB-D feeders the letters.
 				if (numPhases < 1) or (numPhases > 3):
 					numPhases = 1
 				linePhases[edge] = numPhases
 				# Protective devices get their letter, and ! when a phase opened or blew.
-				opened = objType in PROT_DEVICES and ('BLOWN' if objType == 'fuse' else 'OPEN') in protDevFinalStatus[obname].values()
+				opened = objType in PROT_DEVICES and ('BLOWN' if objType == 'fuse' else 'OPEN') in states.get(obname, {}).values()
 				edgeTupleProtDevs[coord] = PROT_DEVICES.get(objType, '') + ('!' if opened else '')
 	#define which dict will be used for edge line color
 	edgeColors = edgeValsPU
@@ -401,7 +405,7 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 			edgeList = [edgePower.get(n,1) for n in edgeNames]
 			drawColorbar = True
 		elif edgeCol == "Rating":
-			edgeList = [lineRatings.get(n, 10.0**9) for n in edgeNames]
+			edgeList = [ratings.get(n, 10.0**9) for n in edgeNames]
 			drawColorbar = True
 		elif edgeCol == "PercentOfRating":
 			edgeList = [edgeValsPU.get(n,.5) for n in edgeNames]
@@ -523,6 +527,17 @@ def _readFeeder(path):
 		return omd.get('tree', {}), omd.get('attachments',[])
 	raise Exception('Invalid input file type. We require a .glm or .omd.')
 
+def _isWeather(ob):
+	''' Whether ob is the schedules include or a weather object of a GridLAB-D feeder, which one power flow does not use. '''
+	return ob.get("argument","") == "\"schedules.glm\"" or ob.get("tmyfile","") != ""
+
+def _mapTree(omd):
+	''' Return the objects of the loaded .omd file omd that the map draws: a GridLAB-D feeder's but its schedules and weather, as a GridLAB-D
+	run leaves them out, or an OpenDSS feeder's buses, links and the objects on its buses, without the settings, curves and commands it holds. '''
+	if __neoMetaModel__.feederFormat(omd) == 'OpenDSS':
+		return {key: ob for key, ob in omd["tree"].items() if ob.get('object') == 'bus' or 'from' in ob or 'parent' in ob}
+	return {key: ob for key, ob in omd["tree"].items() if not _isWeather(ob)}
+
 def _protDevStates(tree):
 	''' Return the class and the initial state of each phase of each protective device in tree, by device name. '''
 	types, initial = {}, {}
@@ -544,19 +559,69 @@ def _readRecorder(path):
 				return {name: value for name, value in zip(row, next(reader)) if name != '# timestamp'}
 	return {}
 
-def _readFinalStates(final, types, workDir):
-	''' Set final[name][phase] to the first state that drawPlot's recorders wrote in workDir for each protective device. '''
+def _readFinalStates(types, workDir):
+	''' Return the first state that drawPlot's recorders wrote in workDir for each phase of each protective device, by device name. '''
+	final = {name: {} for name in types}
 	for key in PROT_DEVICES:
 		if key in types.values():
 			for phase in ['A', 'B', 'C']:
 				for name, state in _readRecorder(pJoin(workDir, key + '_phase_' + phase + '_state.csv')).items():
-					final[name][phase] = state
+					final.setdefault(name, {})[phase] = state
+	return final
 
-def drawTable(path, workDir=None):
-	''' Return an HTML table of the initial and final phase states of each protective device in the .glm or .omd feeder at path, after drawPlot ran it in workDir. '''
+def _readDump(path):
+	''' Return the phase A, B and C magnitudes in the GridLAB-D voltdump or currdump file at path, by object name. '''
+	with open(path, newline='') as dumpFile:
+		reader = csv.reader(dumpFile)
+		next(reader) # Burn the header.
+		next(reader) # The column names: name, then the real and imaginary parts of phases A, B and C.
+		return {row[0]: [math.sqrt(float(row[i]) ** 2 + float(row[i + 1]) ** 2) for i in (1, 3, 5)] for row in reader}
+
+def _nominalVolts(tree, names):
+	''' Return the volts that are one per unit at each GridLAB-D node in names: its nominal_voltage, or else the swing bus's. '''
+	feedVoltage, nameToObject = None, {}
+	for ob in tree.values():
+		if type(ob)==dict and ob.get('bustype','')=='SWING':
+			feedVoltage = float(ob.get('nominal_voltage',1))
+		nameToObject[ob.get('name','')] = ob
+	nominals = {}
+	for name in names:
+		try:
+			nominals[name] = float(nameToObject[name]['nominal_voltage'])
+		except:
+			nominals[name] = feedVoltage
+	return nominals
+
+def _ratings(tree):
+	''' Return the continuous rating that GridLAB-D 4.0 gives each line (amps), transformer (kVA), regulator, fuse and switch in the GridLAB-D tree,
+	by name: the smaller of a line configuration's summer and winter ratings, up to 10000; a transformer configuration's power rating; or the
+	object's own continuous_rating. Ratings left unset are 1000. Reclosers and sectionalizers get none, as they had none when GridLAB-D recorded them,
+	and nor do unnamed links, which the map does not draw. '''
+	nameToObject = {ob.get('name','').strip('\'"'): ob for ob in tree.values()}
+	ratings = {}
+	for ob in tree.values():
+		if 'name' not in ob:
+			continue
+		# The configuration written inside the object, as the GridLAB-D parser keeps it, or else the one it names.
+		config = next((value for value in ob.values() if isinstance(value, dict) and value.get('omfEmbeddedConfigObject', '').startswith('configuration ')),
+			nameToObject.get(str(ob.get('configuration','')).strip('\'"'), {}))
+		if ob.get('object') in ('overhead_line', 'underground_line', 'triplex_line'):
+			rating = min(10000, gldToDss._num(config, 'rating.summer.continuous', 'A', 1000), gldToDss._num(config, 'rating.winter.continuous', 'A', 1000))
+		elif ob.get('object') == 'transformer':
+			rating = gldToDss._num(config, 'power_rating', 'kVA') or sum(gldToDss._num(config, 'power' + phase + '_rating', 'kVA') for phase in 'ABC')
+		elif ob.get('object') in ('regulator', 'fuse', 'switch'):
+			rating = gldToDss._num(ob, 'continuous_rating', 'A', 1000)
+		else:
+			continue
+		ratings[ob['name'].replace('"','')] = rating
+	return ratings
+
+def drawTable(path, workDir=None, final=None):
+	''' Return an HTML table of the initial and final phase states of each protective device in the .glm or .omd feeder at path.
+	final holds the final states by device name; without it, they are read from the recorders drawPlot left in workDir. '''
 	types, initial = _protDevStates(_readFeeder(path)[0])
-	final = {name: {} for name in types}
-	_readFinalStates(final, types, workDir)
+	if final is None:
+		final = _readFinalStates(types, workDir)
 	phaseStates = lambda states: ''.join("Phase " + phase + " = " + state + "</br>" for phase, state in states.items())
 	html_str = """
 		<table cellpadding="0" cellspacing="0">
@@ -640,9 +705,10 @@ def _testingPlot():
 
 @neoMetaModel_test_setup
 def _tests():
-	''' Run the default model, then the fault the retired faultAnalysis model ran by default: phase A to ground on line 17720 of Olin Barre Fault. '''
+	''' Run the default model, then the fault the retired faultAnalysis model ran by default: phase A to ground on line 17720 of Olin Barre Fault.
+	Then run tax_a, a GridLAB-D feeder with an unnamed line, and the OpenDSS feeder ieee37.dss. '''
 	faultInputs = {"feederName1": "Olin Barre Fault", "nodeCol": "Voltage", "edgeCol": "Current", "rezSqIn": "400", "faultType": "SLG-A"}
-	for suffix, inputs in [("", {}), (" Fault", faultInputs)]:
+	for suffix, inputs in [("", {}), (" Fault", faultInputs), (" tax_a", {"feederName1": "tax_a"}), (" OpenDSS", {"feederName1": "ieee37.dss"})]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)
@@ -651,8 +717,8 @@ def _tests():
 		__neoMetaModel__.renderAndShow(modelLoc)
 		with open(pJoin(modelLoc, "allOutputData.json")) as f:
 			outData = json.load(f)
-		assert ("tableHtml" in outData) == bool(inputs), "Only the fault run has a protective device table."
-		assert not inputs or "BLOWN" in outData["tableHtml"], "The fault blows fuses."
+		assert ("tableHtml" in outData) == ("faultType" in inputs), "Only the fault run has a protective device table."
+		assert "faultType" not in inputs or "BLOWN" in outData["tableHtml"], "The fault blows fuses."
 
 if __name__ == '__main__':
 	_tests()

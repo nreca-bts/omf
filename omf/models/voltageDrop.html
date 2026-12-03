@@ -104,7 +104,7 @@
 				<input type="text" id="rezSqIn" name="rezSqIn" value="{{allInputDataDict.rezSqIn}}" pattern="^\d{1,4}$"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. With a fault, the results also show the protective device status.</span></label>
+				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. With a fault, the results also show the protective device status. Faults run in GridLAB-D, so they need a GridLAB-D feeder; without a fault, the power flow runs in OpenDSS.</span></label>
 				<select id="faultType" name="faultType">
 					{% for value, label in [('None', 'No Fault'), ('SLG-A', 'Single-Line-Ground A'), ('SLG-B', 'Single-Line-Ground B'), ('SLG-C', 'Single-Line-Ground C'), ('SLG-X', 'Single-Line-Ground Random'),
 						('DLG-AB', 'Double-Line-Ground AB'), ('DLG-BC', 'Double-Line-Ground BC'), ('DLG-CA', 'Double-Line-Ground CA'), ('DLG-X', 'Double-Line-Ground Random'),
@@ -121,7 +121,7 @@
 				<input type="text" id="faultLoc" name="faultLoc" value="{{allInputDataDict.faultLoc}}"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Simulation Time<span class="classic">Please indicate the time at which the simulation will occur in format YYYY-MM-DD hh-mm-ss</span></label>
+				<label class="tooltip">Simulation Time<span class="classic">With a fault, the time at which the simulation will occur in format YYYY-MM-DD hh:mm:ss. The power flow without a fault does not use it.</span></label>
 				<input type="text" id="simTime" name="simTime" value="{{allInputDataDict.simTime}}"/>
 			</div>
 			{{ omfModelButtons }}
@@ -130,6 +130,9 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
+		{% for note in allOutputDataDict.notes %}
+		<div class="tightContent"><p style="padding:8px;"><span style="color:cadetblue; font-weight:bold;">NOTE: </span>{{ note }}</p></div>
+		{% endfor %}
 		<p class="reportTitle" style="page-break-before:always">Voltage Drop Diagram</p>
 		<div id="voltageDropDiagram" class="tightContent">
 			<img id="voltageDropChart" style="width:1000px;" src="data:image/png;base64,{{allOutputDataDict.voltageDrop}}" style="border-radius:8px" />

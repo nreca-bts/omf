@@ -2,7 +2,7 @@
 
 The phaseBalance model asks how much a feeder's phase unbalance changes when rooftop solar is added, and how much of that unbalance can be removed by having the solar inverters supply or absorb reactive power. It is intended for distribution engineers and co-op planners who want to compare three cases on one feeder: no solar (Base), solar with no reactive-power control (Solar), and solar under control (Controlled). For each case it reports feeder power totals, substation power factor, voltage unbalance and estimated motor derating at three-phase buses, and a simple set of cost figures.
 
-The model uses GridLAB-D. Each of the three cases is a short snapshot power flow run through the same code as the [voltageDrop](Models-~-voltageDrop.md) model, which also draws the feeder maps. The Controlled case comes from an iterative controller (`omf/solvers/SteinmetzController.py`) that applies the Steinmetz method: it computes the per-phase reactive power that would cancel the unbalance at one chosen "critical node" and divides it among the inverters downstream of that node.
+The model uses GridLAB-D. Each of the three cases is a short snapshot power flow run through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D code (the code its fault option uses), which also draws the feeder maps. The Controlled case comes from an iterative controller (`omf/solvers/SteinmetzController.py`) that applies the Steinmetz method: it computes the per-phase reactive power that would cancel the unbalance at one chosen "critical node" and divides it among the inverters downstream of that node.
 
 ## Walkthrough
 

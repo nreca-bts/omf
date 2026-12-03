@@ -49,10 +49,13 @@ def feederFormat(omd):
 
 def checkFeederEngine(modelDir, modelType):
 	''' Raise a clear error when a feeder in modelDir was built for a different engine than the model runs.
-	Models declare their engine with a module-level feederEngine; feeders of unclear format are allowed. '''
-	engine = getattr(getattr(omf.models, modelType, None), 'feederEngine', None)
+	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
+	it takes in feederFormats; feeders of unclear format are allowed. '''
+	model = getattr(omf.models, modelType, None)
+	engine = getattr(model, 'feederEngine', None)
 	if engine is None:
 		return
+	formats = getattr(model, 'feederFormats', [engine])
 	for fileName in sorted(os.listdir(modelDir)):
 		if not fileName.endswith('.omd'):
 			continue
@@ -62,7 +65,7 @@ def checkFeederEngine(modelDir, modelType):
 		except (OSError, ValueError):
 			continue
 		found = feederFormat(omd)
-		if found is not None and found != engine:
+		if found is not None and found not in formats:
 			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model runs {engine}. Choose a {engine} feeder, or import this circuit in {engine} format.')
 
 def heavyProcessing(modelDir, test_mode=False):

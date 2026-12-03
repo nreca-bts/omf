@@ -159,7 +159,7 @@ def gldTreeToDss(tree, outputPath, values=None):
 	skipped = Counter(ob['object'] for name, ob in obs.items() if ob['object'] not in _NODES | _LINKS | _QUIET
 		and name not in generators and ob.get('parent') not in generators)
 	if skipped:
-		warnings.warn(f'gldTreeToDss skipped objects with no static OpenDSS equivalent: {dict(skipped)}')
+		warnings.warn(f'Left out objects with no static OpenDSS equivalent: {dict(skipped)}')
 	with open(outputPath, 'w') as dssFile:
 		dssFile.write('\n'.join(out) + '\n')
 	return busOf
@@ -187,7 +187,7 @@ def _prepare(tree, values):
 					unresolved.add(match.group(1)) # Taken at 1.0, the scale alone, as a nominal value.
 				ob[prop] = values.get(match.group(1), 1.0) * float(match.group(2)) + float(match.group(3) or 0)
 	if unresolved:
-		warnings.warn(f'gldTreeToDss took {sorted(unresolved)} as 1.0; pass their values at the snapshot in values.')
+		warnings.warn(f'Took these player and schedule values as 1.0: {sorted(unresolved)}')
 	return obs
 
 def _cplx(ob, prop, unit='', default=0j):
@@ -199,7 +199,7 @@ def _cplx(ob, prop, unit='', default=0j):
 	if not text.strip():
 		return complex(default)
 	if not match:
-		raise ValueError(f"{ob.get('name')}.{prop} is '{text}'. Pass its value at the snapshot in values.")
+		raise ValueError(f"{ob.get('name')}.{prop} is '{text}', which the converter cannot read as a number.")
 	real, sign, imag, form, suffix = match.groups()
 	if form == 'd':
 		value = cmath.rect(float(real), math.radians(float(sign + imag)))

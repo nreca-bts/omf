@@ -2973,8 +2973,10 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		omd = json.load(f)
-	# Show which simulation engine the model runs, and the engine this feeder was built for.
-	model_engine = getattr(getattr(models, feeder_dict.get('modelType', ''), None), 'feederEngine', None)
+	# Show which simulation engine the model runs, the feeder formats it takes, and the engine this feeder was built for.
+	model = getattr(models, feeder_dict.get('modelType', ''), None)
+	model_engine = getattr(model, 'feederEngine', None)
+	model_formats = getattr(model, 'feederFormats', None)
 	feeder_format = models.__neoMetaModel__.feederFormat(omd)
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
@@ -2998,6 +3000,7 @@ def displayOmdMap(owner, modelName, feederNum):
 		showAttachmentsButton=True,
 		showAddGeojsonButton=True,
 		modelEngine=model_engine,
+		modelFormats=model_formats,
 		feederFormat=feeder_format)
 
 

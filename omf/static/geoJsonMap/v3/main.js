@@ -60,13 +60,18 @@ function main() {
  */
 /**
  * - Describe the simulation engine for the top bar: the engine the model runs, or the engine the feeder was built for, and a warning
- *   when the two differ. gModelEngine and gFeederFormat are set by the /displayMap route; other pages that load this script lack them.
+ *   when the two differ, unless the model converts feeders of that format. gModelEngine, gModelFormats and gFeederFormat are set by the
+ *   /displayMap route; other pages that load this script lack them.
  * @returns {string}
  */
 function getEngineLabel() {
     const modelEngine = typeof gModelEngine === 'undefined' ? null : gModelEngine;
+    const modelFormats = typeof gModelFormats === 'undefined' || gModelFormats === null ? [] : gModelFormats;
     const feederFormat = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
     if (modelEngine && feederFormat && modelEngine !== feederFormat) {
+        if (modelFormats.includes(feederFormat)) {
+            return ` (model runs ${modelEngine} and converts this ${feederFormat} feeder)`;
+        }
         return ` (model runs ${modelEngine}, but this feeder is in ${feederFormat} format)`;
     }
     if (modelEngine) {

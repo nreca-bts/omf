@@ -97,4 +97,4 @@ The load connects to every phase present at the bus, at the bus's voltage.
 
 - [hostingCapacity](Models-~-hostingCapacity.md): how much solar each bus can host, on the same kind of OpenDSS circuit.
 - [hostingExpansion](Models-~-hostingExpansion.md): lowest-cost upgrades to raise hosting capacity at one site.
-- [voltageDrop](Models-~-voltageDrop.md): a single power flow and voltage map, on GridLAB-D feeders.
+- [voltageDrop](Models-~-voltageDrop.md): a single OpenDSS power flow and voltage map, on OpenDSS feeders or converted GridLAB-D feeders.
