@@ -22,7 +22,7 @@ The default inputs are built from the files in `omf/static/testFiles/wteFeasibil
 - Site location: latitude 39.969753, longitude -104.812599 (Brighton, Colorado).
 - One existing 20 kW generator, $0.50 per cubic foot gas cost, $200,000 program startup cost, $20,000 one-time and $1,000/month ongoing operational costs, a 25-year projection and a 1% discount rate.
 
-The two compensation inputs have no default values, so they must be filled in before the form will submit. Then click **Run Model**. The first REopt run on a server installs Julia and builds the REopt system image, which can take a long time; later runs are faster.
+The example pays the participant nothing per event and $0.02 per kWh. Click **Run Model**. The first REopt run on a server installs Julia and builds the REopt system image, which can take a long time; later runs are faster.
 
 Note that the default example pairs a 20 kW generator with a utility load whose peak is roughly 477 MW, so the generator's effect on demand and cost is very small relative to the totals in the output table.
 
@@ -57,8 +57,8 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Program Startup Costs ($) (`startupCosts`) | 200000 | $ | Charged once, in the first month of year 1. |
 | Operational Costs - One-Time ($) (`operationalCosts_onetime`) | 20000 | $ | Charged once, in the first month of year 1. |
 | Operational Costs - Ongoing ($/month) (`operationalCosts_ongoing`) | 1000 | $/month | Charged every month of every year. |
-| Compensation - Per Dispatch/Event ($) (`compensation_perEvent`) | none (required) | $ per hour of generator output | Amount paid to the participant for each hour in which the generator produces power. |
-| Energy Compensation Rate ($/kWh) (`compensation_rateEnergy`) | none (required) | $/kWh | Amount paid to the participant for each kWh the generator delivers to load. |
+| Compensation - Per Dispatch/Event ($) (`compensation_perEvent`) | 0 | $ per hour of generator output | Amount paid to the participant for each hour in which the generator produces power. |
+| Energy Compensation Rate ($/kWh) (`compensation_rateEnergy`) | 0.02 | $/kWh | Amount paid to the participant for each kWh the generator delivers to load. |
 | Cost to Produce Gas ($/cubic ft) (`gasProductionCost`) | 0.50 | $/ft³ | Passed to REopt as the generator fuel cost (REopt treats it as $ per gallon). |
 
 #### Waste Characterization Inputs

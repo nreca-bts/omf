@@ -861,7 +861,8 @@ def new(modelDir):
 
 		## Financial Inputs
 		'projectionLength': '25',
-		#'rateCompensation': '0.02', ## unit: $/kWh
+		'compensation_perEvent': '0',
+		'compensation_rateEnergy': '0.02', ## unit: $/kWh
 		'discountRate': '1',
 		'startupCosts': '200000',
 		'GEN_subsidy_onetime': '0.0',
