@@ -1,13 +1,3 @@
-function updateFileNameDisplay(fileInputID, userFileDisplayNameID, dataFileNameID) {
-	// Used with the direct file upload handler.
-	var fileInput = document.getElementById(fileInputID);
-	var displayInput = document.getElementById(userFileDisplayNameID);
-
-	if ( fileInput.files.length > 0 ) {
-			displayInput.value = fileInput.files[0].name;
-	}
-}
-
 function getCsrfToken() {
 	// Read the CSRF token from a same-origin cookie set by the server.
 	if (typeof window !== 'undefined' && window.CSRF_TOKEN) {
