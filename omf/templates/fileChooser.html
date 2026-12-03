@@ -4,8 +4,7 @@ Shared file chooser for model input pages.
 Import it with the page's context so the macro can read allInputDataDict:
 	{% from 'fileChooser.html' import file_chooser with context %}
 
-Model pages use this one macro for their file inputs (only cyberInverters, which cannot be
-created today, keeps the old markup). It keeps each model's existing form
+Model pages use this one macro for their file inputs. It keeps each model's existing form
 fields, so no model's work() code changes. It works in one of two modes:
 
 - Text mode (pass contents_id): the browser reads the chosen file as text and posts it in

@@ -24,24 +24,11 @@ hidden = True
 def work(model_dir, input_dict):
     ''' Run the model in its directory.'''
     # - These names come from the form and become file paths below, so keep only each base name.
-    for key in ('miscInputsFilename', 'breakpointsFilename', 'deviceInputsFilename', 'loadSolarFilename', 'attackNodeDataFilename',
-                'attackSwitchDataFilename', 'attackDeviceDataFilename', 'circuitFilename', 'feederName1'):
+    for key in ('circuitFilename', 'feederName1'):
         input_dict[key] = Path(input_dict[key]).name
-    # - Create inputs directory to pycigar and insert data
+    # - Create inputs directory to pycigar
     (Path(model_dir) / 'pycigar_inputs').mkdir(parents=True, exist_ok=True)
     (Path(model_dir) / 'pycigar_outputs').mkdir(parents=True, exist_ok=True)
-    filenames = (
-        # - TODO: if we allow the user to upload their own feeder, then insert new tuples here
-        (input_dict['miscInputsFilename'], input_dict['miscInputsFile']),
-        (input_dict['breakpointsFilename'], input_dict['breakpointsFile']),
-        (input_dict['deviceInputsFilename'], input_dict['deviceInputsFile']),
-        (input_dict['loadSolarFilename'], input_dict['loadSolarFile']),
-        (input_dict['attackNodeDataFilename'], input_dict['attackNodeDataFile']),
-        (input_dict['attackSwitchDataFilename'], input_dict['attackSwitchDataFile']),
-        (input_dict['attackDeviceDataFilename'], input_dict['attackDeviceDataFile']))
-    for t in filenames:
-        with (Path(model_dir) / 'pycigar_inputs' / t[0]).open('w') as f:
-            f.write(t[1])
     # - Could use dssConvert.treeToDss(0) to convert the omd into a dss file (see commit #dce8c7f)
     # - TODO: if we allow the user to upload their own feeder, remove these two lines
     copy2(Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / 'ieee37busdata' / 'ieee37_LBL.dss', Path(model_dir) / 'pycigar_inputs' / f'{input_dict["feederName1"]}.dss')
@@ -57,9 +44,8 @@ def work(model_dir, input_dict):
     duration = int(input_dict['duration'])
     if duration < 0:
         raise ValueError()
-    # - We read the user's uploaded load_solar_data.csv (which currently is just a single CSV that we copy) to determine its length
-    with (Path(model_dir) / 'pycigar_inputs' / input_dict['loadSolarFilename']).open() as f:
-        df = pd.read_csv(f)
+    # - We read the user's uploaded load_solar_data.csv to determine its length
+    df = pd.read_csv(Path(model_dir) / input_dict['loadSolarDataFileName'])
     if start + duration > len(df):
         duration = len(df) - start
     run_pycigar(model_dir, input_dict, start, duration, df)
@@ -145,13 +131,14 @@ def run_pycigar(model_dir, input_dict, start, duration, df):
             dirs_exist_ok=True)
     else:
         raise ValueError()
+    # - The attack files are optional: pass None for each one that is not stored
     # TODO: test training functionality
     # TODO: make it possible to re-train a defense when 'TRAIN' is selected and so is one of the pre-trained defenses
     pycigar.main(
-        misc_inputs_path=f'{model_dir}/pycigar_inputs/{input_dict["miscInputsFilename"]}',
+        misc_inputs_path=f'{model_dir}/{input_dict["miscInputsDataFileName"]}',
         dss_path=f'{model_dir}/pycigar_inputs/{input_dict["circuitFilename"]}',
-        load_solar_path=f'{model_dir}/pycigar_inputs/{input_dict["loadSolarFilename"]}',
-        breakpoints_path=f'{model_dir}/pycigar_inputs/{input_dict["breakpointsFilename"]}',
+        load_solar_path=f'{model_dir}/{input_dict["loadSolarDataFileName"]}',
+        breakpoints_path=f'{model_dir}/{input_dict["breakpointsDataFileName"]}',
         test=test,
         output=f'{model_dir}/pycigar_outputs',
         #type_attack=type_attack,
@@ -161,12 +148,12 @@ def run_pycigar(model_dir, input_dict, start, duration, df):
         #hack_start=hack_start,
         #hack_end=hack_end,
         #percentage_hack=percentage_hack,
-        device_path=f'{model_dir}/pycigar_inputs/{input_dict["deviceInputsFilename"]}',
+        device_path=f'{model_dir}/{input_dict["deviceInputsDataFileName"]}',
         battery_status=battery_status,
         battery_vvc=battery_vvc,
-        attack_node_data_path=f'{model_dir}/pycigar_inputs/{input_dict["attackNodeDataFilename"]}',
-        attack_switch_data_path=f'{model_dir}/pycigar_inputs/{input_dict["attackSwitchDataFilename"]}',
-        attack_device_data_path=f'{model_dir}/pycigar_inputs/{input_dict["attackDeviceDataFilename"]}')
+        attack_node_data_path=inputPath(model_dir, input_dict, 'attackNodeDataFileName'),
+        attack_switch_data_path=inputPath(model_dir, input_dict, 'attackSwitchDataFileName'),
+        attack_device_data_path=inputPath(model_dir, input_dict, 'attackDeviceDataFileName'))
 
         # - Austin (2025-01-29) - this is a leftover comment
         # Report out the agent paths
@@ -318,31 +305,7 @@ def new(model_dir):
     # - By convention, we use a try-except block to fail model creation instead of raising an internal exception on the server
     try:
         # - omf files
-        circuit_dir = 'ieee37busdata'
         omd_prefix = 'ieee37_LBL'
-        # - redteam_addon_parser_V3.py files
-        breakpoints_filename = 'breakpoints.csv'
-        device_inputs_filename = 'device_inputs.txt'
-        load_solar_filename = 'load_solar_data.csv'
-        misc_inputs_filename = 'misc_inputs.csv'
-        attack_node_data_filename = 'redteam_attack_node_data.csv'
-        attack_switch_data_filename = 'redteam_attack_switch_data.csv'
-        attack_device_data_filename = 'redteam_attack_regulator_data.csv'
-        # - Get file contents
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / breakpoints_filename).open() as f:
-            breakpoints_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / device_inputs_filename).open() as f:
-            device_inputs_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / load_solar_filename).open() as f:
-            load_solar_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / misc_inputs_filename).open() as f:
-            misc_inputs_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / attack_node_data_filename).open() as f:
-            attack_node_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / attack_switch_data_filename).open() as f:
-            attack_switch_data = f.read()
-        with (Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / circuit_dir / attack_device_data_filename).open() as f:
-            attack_device_data = f.read()
         defaultInputs = {
             'simStartDate': '2019-07-01T00:00:00Z',
             'duration': '2000',                                             # - Max value for the default CSV is 14400
@@ -350,14 +313,14 @@ def new(model_dir):
             'start': '50',
             'feederName1': omd_prefix,
             'circuitFilename': f'{omd_prefix}.dss',
-            'loadSolarFilename': load_solar_filename,
-            'loadSolarFile': load_solar_data,
-            'breakpointsFilename':breakpoints_filename,
-            'breakpointsFile': breakpoints_data,
-            'miscInputsFilename': misc_inputs_filename,
-            'miscInputsFile': misc_inputs_data,
-            'deviceInputsFilename': device_inputs_filename,
-            'deviceInputsFile': device_inputs_data,
+            'loadSolarFilename': 'load_solar_data.csv',
+            'loadSolarDataFileName': 'input_loadSolar.csv',
+            'breakpointsFilename': 'breakpoints.csv',
+            'breakpointsDataFileName': 'input_breakpoints.csv',
+            'miscInputsFilename': 'misc_inputs.csv',
+            'miscInputsDataFileName': 'input_miscInputs.csv',
+            'deviceInputsFilename': 'device_inputs.txt',
+            'deviceInputsDataFileName': 'input_deviceInputs.txt',
             'batteryStatus': 'True',
             'batteryVVC': 'True',
             'modelType': modelName,
@@ -369,15 +332,17 @@ def new(model_dir):
             #'hackEnd': '700',
             #'percentageHack': '40',
             'defenseAgentNames': 'policy_ieee37_imbalance_sample_feb2023',  # - A list of possible defense agents
-            'attackNodeDataFilename': attack_node_data_filename,
-            'attackNodeDataFile': attack_node_data,
-            'attackSwitchDataFilename': attack_switch_data_filename,
-            'attackSwitchDataFile': attack_switch_data,
-            'attackDeviceDataFilename': attack_device_data_filename,
-            'attackDeviceDataFile': attack_device_data,
+            'attackNodeDataFileName': 'input_attackNode.csv',              # - The attack files are optional, with no default
+            'attackSwitchDataFileName': 'input_attackSwitch.csv',
+            'attackDeviceDataFileName': 'input_attackDevice.csv',
             'learningAlgorithm': 'None'
         }
-        neometamodel_was_created = __neoMetaModel__.new(model_dir, defaultInputs)
+        # - redteam_addon_parser_V3.py files
+        neometamodel_was_created = __neoMetaModel__.new(model_dir, defaultInputs, files={
+            'loadSolarDataFileName': 'pyCIGAR/ieee37busdata/load_solar_data.csv',
+            'breakpointsDataFileName': 'pyCIGAR/ieee37busdata/breakpoints.csv',
+            'miscInputsDataFileName': 'pyCIGAR/ieee37busdata/misc_inputs.csv',
+            'deviceInputsDataFileName': 'pyCIGAR/ieee37busdata/device_inputs.txt'})
         # - Could grab <feederName1>.omd from publicFeeders/ instead
         # - Must copy the omd here to use the "Open Editor" button
         copy2(Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / 'ieee37busdata' / 'ieee37_LBL.omd', Path(model_dir) / f'{omd_prefix}.omd')

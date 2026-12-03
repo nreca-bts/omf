@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
 	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
@@ -14,14 +15,6 @@
 			})
 		})
 	</script>
-	{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-		<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-		<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-		<div>
-			<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-			<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-		</div>
-	{%- endmacro %}
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -99,19 +92,19 @@
 			</div>-->
 			<div class="shortInput">
 				<label class="tooltip">Time-Series Data File Input<span class="classic">Import a .csv file that describes the power output of all loads and PV as well as the control schedules for batteries and switches.</span></label>
-				<div>{{ insert_file_upload_block('loadSolarFilename', 'loadSolarFile') }}</div>
+				{{ file_chooser('loadSolarFileHandler', 'loadSolarFilename', data_file_name_id='loadSolarDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Breakpoints File Input<span class="classic">Import a .csv file containing the breakpoints that describe the volt-var curve of each inverter.</span></label>
-				<div>{{ insert_file_upload_block('breakpointsFilename', 'breakpointsFile') }}</div>
+				{{ file_chooser('breakpointsFileHandler', 'breakpointsFilename', data_file_name_id='breakpointsDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Miscellaneous File Input<span class="classic">Import a .csv file that contains hyperparameters for the model. </span></label>
-				<div>{{ insert_file_upload_block('miscInputsFilename', 'miscInputsFile') }}</div>
+				{{ file_chooser('miscInputsFileHandler', 'miscInputsFilename', data_file_name_id='miscInputsDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Device File Input<span class="classic">Import a .txt file that describes the characteristics of any switches and battery energy storage systems to be controlled during the simulation.</span></label>
-				<div>{{ insert_file_upload_block('deviceInputsFilename', 'deviceInputsFile') }}</div>
+				{{ file_chooser('deviceInputsFileHandler', 'deviceInputsFilename', data_file_name_id='deviceInputsDataFileName', accept='.txt') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Cyber Attack Specifications</p>
@@ -119,15 +112,15 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Node Data File<span class="classic">Import a .csv file that contains hack parameters for nodes in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackNodeDataFilename', 'attackNodeDataFile') }}</div>
+				{{ file_chooser('attackNodeFileHandler', 'attackNodeFilename', data_file_name_id='attackNodeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Switch Data File<span class="classic">Import a .csv file that contains hack parameters for switches in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackSwitchDataFilename', 'attackSwitchDataFile') }}</div>
+				{{ file_chooser('attackSwitchFileHandler', 'attackSwitchFilename', data_file_name_id='attackSwitchDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Regulator Data File<span class="classic">Import a .csv file that contains hack parameters for capacitors and regulators in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackDeviceDataFilename', 'attackDeviceDataFile') }}</div>
+				{{ file_chooser('attackDeviceFileHandler', 'attackDeviceFilename', data_file_name_id='attackDeviceDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Defense Agent Variable<span class="classic">Select trained defense agent from the list, or select 'None' and run a training simulation to create one.</span></label>
