@@ -129,12 +129,12 @@ function dropPill(thisButton, name) {
 	document.body.addEventListener('click', clickCloseEvent, true)
 }
 function clickCloseEvent(labelName, buttonName) {
-	// close handler for dropdown menus on home, transEdit, etc.
+	// close handler for dropdown menus on home, transEdit, etc. Pages also call it at load, when there is no event.
 	var thisButton = document.getElementById(buttonName);
 	thisButton.nextSibling.nextSibling.style.display = 'none'
 	thisButton.innerHTML = labelName + ' ▾'
 	this.removeEventListener('click', arguments.callee, true)
-	if (window.event.toElement==thisButton) {event.stopPropagation()}
+	if (window.event && window.event.toElement==thisButton) {event.stopPropagation()}
 }
 
 function delimitNumbers(nStr) {
