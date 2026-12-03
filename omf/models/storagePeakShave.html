@@ -18,8 +18,8 @@
 </head>
 <body>
 	{{ omfModelTitle }}
-	{# Saved storageArbitrage models, an alias of this model, have no mode and ran the arbitrage analysis. #}
-	{% set mode = allInputDataDict.get('mode', 'arbitrage' if allInputDataDict.modelType == 'storageArbitrage' else 'peakShave') %}
+	{# Saved storageArbitrage and storageDeferral models, aliases of this model, have no mode and ran their own analysis. #}
+	{% set mode = allInputDataDict.get('mode', {'storageArbitrage': 'arbitrage', 'storageDeferral': 'deferral'}.get(allInputDataDict.modelType, 'peakShave')) %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
@@ -44,10 +44,11 @@
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Mode<span class="classic">Peak Shaving values the battery by the demand charges it saves. Arbitrage values it by charging when the hourly energy price is low and discharging when it is high.</span></label>
+				<label class="tooltip">Mode<span class="classic">Peak Shaving values the battery by the demand charges it saves. Arbitrage values it by charging when the hourly energy price is low and discharging when it is high. Upgrade Deferral finds the battery that keeps the load under a transformer or line limit and compares its cost with the cost of upgrading the equipment sooner.</span></label>
 				<select id="mode" name="mode" onchange="showMode()">
 					<option value="peakShave">Peak Shaving</option>
 					<option value="arbitrage" {% if mode == 'arbitrage' %}selected{% endif %}>Arbitrage</option>
+					<option value="deferral" {% if mode == 'deferral' %}selected{% endif %}>Upgrade Deferral</option>
 				</select>
 			</div>
 			<div class="wideInput">
@@ -66,9 +67,10 @@
 				<label>Discharge Rating (kW)</label>
 				<input type="text" id="dischargeRate" name="dischargeRate" value="{{allInputDataDict.dischargeRate}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
+			{# Inputs that a saved model of another mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="shortInput peakShave arbitrage">
 				<label>Unit Quantity</label>
-				<input type="text" id="cellQuantity" name="cellQuantity" value="{{allInputDataDict.cellQuantity}}" required="required" pattern="^\d+$"/>
+				<input type="text" id="cellQuantity" name="cellQuantity" value="{{allInputDataDict.cellQuantity|default('100')}}" required="required" pattern="^\d+$"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Maximum Depth of Discharge (%)<span class="classic">The maximum safe discharge capacity of the battery system, typically between 80% - 90%.</span></label>
@@ -90,22 +92,21 @@
 				<label>Battery Cycles in Lifetime</label>
 				<input type="text" id="batteryCycleLife" name="batteryCycleLife" value="{{allInputDataDict.batteryCycleLife}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
 			<div class="shortInput peakShave">
 				<label>Demand Charge Cost ($/kW)</label>
 				<input type="text" id="demandCharge" name="demandCharge" value="{{allInputDataDict.demandCharge|default('20')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput peakShave">
+			<div class="shortInput peakShave deferral">
 				<label class="tooltip">Electricity Cost ($/kWh)<span class="classic">The cost of the electricity used to recharge the battery system.</span></label>
 				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost|default('0.06')}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave arbitrage">
 				<label>Financial Projection Length (years)</label>
-				<input type="text" id="projYears" name="projYears" value="{{allInputDataDict.projYears}}" required="required" pattern="^\d+$"/>
+				<input type="text" id="projYears" name="projYears" value="{{allInputDataDict.projYears|default('15')}}" required="required" pattern="^\d+$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave arbitrage">
 				<label>Discount Rate (%)</label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate|default('2.5')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
@@ -172,10 +173,37 @@
 				<label class="tooltip">Price Threshold for Charge ($)<span class="classic">The model charges the battery when the current price is less than this value.</span></label>
 				<input type="text" id="chargePriceThreshold" name="chargePriceThreshold" value="{{allInputDataDict.chargePriceThreshold|default('0.07')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
+			<div class="wideInput deferral">
+				<p class="inputSectionHeader">Transformer Deferral</p>
+			</div>
+			<hr class="deferral">
+			<div class="shortInput deferral">
+				<label class="tooltip">Deferral Type<span class="classic">Please see the documentation at the help link for an explanation.</span></label>
+				<select id="deferralType" name="deferralType">
+					<option value="subTransformer" {% if allInputDataDict.deferralType == 'subTransformer' %}selected{% endif %}>Substation Transformer</option>
+					<option value="line" {% if allInputDataDict.deferralType|default('line') == 'line' %}selected{% endif %}>Transmission Line</option>
+				</select>
+			</div>
+			<div class="shortInput deferral">
+				<label>Capacity Threshold (MVA)</label>
+				<input type="text" id="transformerThreshold" name="transformerThreshold" value="{{allInputDataDict.transformerThreshold|default('26')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput deferral">
+				<label>Hardware Replacement Cost ($)</label>
+				<input type="text" id="avoidedCost" name="avoidedCost" value="{{allInputDataDict.avoidedCost|default('2000000')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput deferral">
+				<label>Time to Replacement (yrs)</label>
+				<input type="text" id="yearsToReplace" name="yearsToReplace" value="{{allInputDataDict.yearsToReplace|default('2')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput deferral">
+				<label>Carrying Cost Per Year (%)</label>
+				<input type="text" id="carryingCost" name="carryingCost" value="{{allInputDataDict.carryingCost|default('7')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
 			<script type="text/javascript">
-				// Show the chosen mode's inputs. The other mode's inputs keep their values.
+				// Show the chosen mode's inputs. The other modes' inputs keep their values.
 				function showMode() {
-					showInputs('.peakShave, .arbitrage', false)
+					showInputs('.peakShave, .arbitrage, .deferral', false)
 					showInputs('.' + gebi('mode').value, true)
 				}
 				showMode()
@@ -187,6 +215,7 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
+		{% if mode != 'deferral' %}
 		<p class="reportTitle">Monthly Cost Comparison</p>
 		<div id="levelizedCostReport" class="tightContent">
 			<table id="monthlySummaryTable" style="margin:5px;width:990px">
@@ -213,6 +242,7 @@
 				}
 			</script>
 		</div>
+		{% endif %}
 		<script type="text/javascript">
 			// Global Highcharts settings.
 			Highcharts.setOptions({global:{useUTC:true}})
@@ -239,12 +269,14 @@
 					"yAxis":{
 						"title":{"text":"Power (W)","style":{"color":"gray"}},
 						"minorTickColor":"gray", "minorTickInterval":"auto",
-						"plotLines":[{"color": "lightgray",
+						"plotLines":[{% if mode == 'deferral' %}{"color": "blue", "width": 2, "value": allOutputData.transformerThreshold, "dashStyle": "longdashdot"},
+						{"color": "green", "width": 2, "value": -1 * allOutputData.transformerThreshold, "dashStyle": "longdashdot"},
+						{% endif %}{"color": "lightgray",
 						"dashStyle": "ShortDash",
 						"width": 2,
 						"min": 0,
 						"label":{"text":"Max Power:" + delimitNumbers(allOutputData.batteryDischargekWMax.toFixed(3)/1000) + "kW", "align":"right","y":-5,"x":-790, "style":{"color":"gray", "fontsize":"12px"}},
-						"value": allOutputData.batteryDischargekWMax,"zIndex": 10}],"min":-1},
+						"value": allOutputData.batteryDischargekWMax,"zIndex": 10}]{% if mode != 'deferral' %},"min":-1{% endif %}},
 					"title":{"text":null},
 					"series":[
 						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
@@ -327,10 +359,18 @@
 			</script>
 		</div>
 		{% endif %}
-		<p class="reportTitle" style="page-break-before:always">Cash Flow</p>
+		<p class="reportTitle" style="page-break-before:always">{{ 'Avoided Cost' if mode == 'deferral' else 'Cash Flow' }}</p>
 		<div id="cashFlowReport" class="tightContent">
 			<div id="cashFlowChartDiv"></div>
 			<script>
+				{% if mode == 'deferral' %}
+				new Highcharts.Chart({"credits":{"enabled":false},
+					"chart":{"type":"bar","renderTo":"cashFlowChartDiv","height":250,"width":1000},
+					"title":{"text":"LCOE: " + allOutputData.LCOE.toFixed(2) + "$/kWh","verticalAlign":"bottom","align":"right","style":{"color":"#333333","fontSize":"12px"}},
+					"xAxis":{"categories":["Carrying Cost over " + allInputData.yearsToReplace + " years", "Cost of " + allOutputData.numOfBatteries + " batteries", "Net Avoided Cost"]},
+					"yAxis":{"title":{"text":"USD($)"}},
+					"series":[{"showInLegend":false,"name":"Avoided Cost","data":[allOutputData.avoidedCost, allOutputData.batteryCost, allOutputData.netAvoidedCost]}]})
+				{% else %}
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
@@ -342,6 +382,7 @@
 					"chart":{"marginBottom":55,"zoomType":"x","renderTo":"cashFlowChartDiv","type":"column","marginRight":20, "height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+				{% endif %}
 			</script>
 		</div>
 		{% if mode == 'peakShave' %}

@@ -9,11 +9,13 @@ daily dispatch scheme simulates daily dispatch between user selected peak hours.
 custom dispatch scheme allows the user to select precisely when they would like the
 batteries to dispatch. Its Arbitrage mode, which replaces the storageArbitrage model,
 calculates the costs and benefits of using energy storage to buy energy in times of low
-prices and sell that energy at times of high prices.
+prices and sell that energy at times of high prices. Its Upgrade Deferral mode, which
+replaces the storageDeferral model, calculates the amount of energy storage capacity
+needed to keep the load on a substation transformer or line under a user-defined limit.
 """
 
 import json, shutil, csv, io
-from math import inf
+from math import inf, ceil
 from datetime import datetime as dt, timedelta
 import pulp
 from os.path import join as pJoin
@@ -28,7 +30,8 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = ("The storagePeakShave model calculates the value of a distribution utility "
 	"deploying energy storage based on three possible battery dispatch strategies, or on "
-	"buying energy at low prices and selling it at high prices.")
+	"buying energy at low prices and selling it at high prices, or the storage needed to "
+	"keep a transformer or line under its limit.")
 
 def heat(l, alpha=.10):
 	"""
@@ -85,36 +88,29 @@ def pulp24hrBattery(day_load, RATING, CAPACITY, battEff):
 
 def work(modelDir, inputDict):
 	''' Model processing done here. '''
-	# Saved storageArbitrage models, an alias of this model, have no mode and ran the arbitrage analysis.
-	mode = inputDict.get('mode', 'arbitrage' if inputDict['modelType'] == 'storageArbitrage' else 'peakShave')
-	dispatchStrategy = str(inputDict.get('dispatchStrategy'))
-	if mode == 'peakShave' and dispatchStrategy == 'prediction':
+	# Saved storageArbitrage and storageDeferral models, aliases of this model, have no mode and ran their own analysis.
+	mode = inputDict.get('mode', {'storageArbitrage': 'arbitrage', 'storageDeferral': 'deferral'}.get(inputDict['modelType'], 'peakShave'))
+	# Peak Shaving dispatches the battery by its strategy, the other modes by their own rule.
+	dispatch = str(inputDict.get('dispatchStrategy')) if mode == 'peakShave' else mode
+	if dispatch == 'prediction':
 		return forecastWork(modelDir, inputDict)
 
 	out = {}  # See bottom of file for out's structure
-	cellCapacity, dischargeRate, chargeRate, cellQuantity, cellCost = \
-		[float(inputDict[x]) for x in ('cellCapacity', 'dischargeRate', 'chargeRate', 'cellQuantity', 'cellCost')]
-
-	projYears, batteryCycleLife = [int(inputDict[x]) for x in ('projYears', 'batteryCycleLife')]
-
-	discountRate = float(inputDict.get('discountRate')) / 100.0
+	cellCapacity, dischargeRate, chargeRate, cellCost = \
+		[float(inputDict[x]) for x in ('cellCapacity', 'dischargeRate', 'chargeRate', 'cellCost')]
+	batteryCycleLife = int(inputDict['batteryCycleLife'])
 	dodFactor = float(inputDict.get('dodFactor')) / 100.0
 
-	# Peak Shaving does not use the efficiencies.
-	inverterEfficiency = float(inputDict.get('inverterEfficiency')) / 100.0
+	# Peak Shaving does not use the efficiencies. Saved storageDeferral models that lack them used 92%.
+	inverterEfficiency = float(inputDict.get('inverterEfficiency', 92)) / 100.0
 	# Note: inverterEfficiency is squared to get round trip efficiency.
-	battEff = float(inputDict.get('batteryEfficiency')) / 100.0 * (inverterEfficiency ** 2)
+	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
 
 	if mode == 'arbitrage':
 		demand = _hourlyValues(inputText(modelDir, inputDict, 'demandCurveDataFileName'), 'Demand CSV file is incorrect format.')
 		prices = _hourlyValues(inputText(modelDir, inputDict, 'priceCurveDataFileName'), 'Price Curve File is in an incorrect format.')
 	else:
-		demand = csvValidateAndLoad(
-			inputText(modelDir, inputDict, 'demandCurveDataFileName'),
-			modelDir, header=None,
-			ignore_nans=False,
-			save_file='demand.csv'
-		)[0]
+		demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
 
 	dates = [(dt(2011, 1, 1) + timedelta(hours=1)*x) for x in range(8760)]
 	dc = [{'power': load, 'month': date.month -1, 'hour': date.hour} for load, date in zip(demand, dates)]
@@ -122,11 +118,19 @@ def work(modelDir, inputDict):
 	# list of 12 lists of monthly demands
 	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(12)]
 	monthlyPeakDemand = [max(lDemands) for lDemands in demandByMonth]
+	if mode == 'deferral':
+		# Known bugs: the Capacity Threshold (MVA) is used as MW, and the replacement cost and years must be whole numbers.
+		threshold = float(inputDict['transformerThreshold']) * 1000
+		avoidedCost, yearsToReplace = int(inputDict['avoidedCost']), int(inputDict['yearsToReplace'])
+		# This also dispatches the battery.
+		cellQuantity = _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate)
+	else:
+		cellQuantity = float(inputDict['cellQuantity'])
 	battCapacity = cellQuantity * cellCapacity * dodFactor
 	battDischarge = cellQuantity * dischargeRate
 	battCharge = cellQuantity * chargeRate
 
-	if mode == 'arbitrage':
+	if dispatch == 'arbitrage':
 		chargePriceThreshold = float(inputDict.get('chargePriceThreshold'))
 		dischargePriceThreshold = float(inputDict.get('dischargePriceThreshold'))
 		# Discharge if the price is at or above the discharge threshold, otherwise charge if it is at or below the charge threshold.
@@ -135,7 +139,7 @@ def work(modelDir, inputDict):
 		# Arbitrage shows the stored energy at the start of each hour.
 		for r, before in zip(dc, [battCapacity] + [r['battSoC'] for r in dc]):
 			r['battSoC'] = before
-	elif dispatchStrategy == 'optimal':
+	elif dispatch == 'optimal':
 		ps = [battDischarge] * 12
 		# keep shrinking peak shave (ps) until every month doesn't fully expend the battery
 		while True:
@@ -155,24 +159,36 @@ def work(modelDir, inputDict):
 			ps = [s-1 if incorrect else s for s, incorrect in zip(ps, incorrect_shave)]
 			if not any(incorrect_shave):
 				break
-	elif dispatchStrategy == 'daily':
+	elif dispatch == 'daily':
 		start = int(inputDict.get('startPeakHour'))
 		end = int(inputDict.get('endPeakHour'))
 		# Discharge if hour is within peak hours otherwise charge
 		_dispatch(dc, [-inf if start <= r['hour'] <= end else inf for r in dc], battCapacity, battCharge, battDischarge)
-	elif dispatchStrategy == 'customDispatch':
-		customDispatch = csvValidateAndLoad(
-			inputText(modelDir, inputDict, 'customDispatchStrategyDataFileName'),
-			modelDir, header=None,
-			ignore_nans=False,
-			save_file='dispatchStrategy.csv'
-		)[0]
+	elif dispatch == 'customDispatch':
+		customDispatch = csvValidateAndLoad(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), header=None, ignore_nans=False)[0]
 		# Discharge if there is a 1 in the dispatch strategy csv, otherwise charge the battery.
 		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge)
 
 	# ------------------------- CALCULATIONS ------------------------- #
 	_batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife)
 	cycleEquivalents = out['cycleEquivalents']
+	if mode == 'deferral':
+		# Show the hours of reverse flow as negative.
+		for i, r in enumerate(dc):
+			if r['negative']:
+				out['demand'][i] *= -1
+				out['demandAfterBattery'][i] *= -1
+		out['transformerThreshold'] = threshold * 1000.0 # kW -> W
+		# Avoided Cost Graph. Known bug: the recharge energy is summed from the battery output in W, not kW.
+		retailCost = float(inputDict['retailCost'])
+		out['numOfBatteries'] = cellQuantity
+		out['batteryCost'] = cellQuantity * cellCost + sum([t for t in out['batteryDischargekW'] if t > 0])/battEff*retailCost
+		out['avoidedCost'] = float(inputDict['carryingCost']) / 100.0 * avoidedCost * yearsToReplace
+		out['netAvoidedCost'] = out['avoidedCost'] - (cellQuantity * cellCost)
+		# Known bug: the LCOE counts the cost of one unit, not of all of them.
+		lcoeTotCost = cycleEquivalents*battCapacity*retailCost + cellCost/batteryCycleLife*cycleEquivalents
+		out['LCOE'] = lcoeTotCost / (cycleEquivalents * battCapacity)
+		return out
 	battCostPerCycle = cellQuantity * cellCost / batteryCycleLife
 	if mode == 'arbitrage':
 		# Each month's energy discharged (kWh) and its value at the hourly price, and the energy charged and its cost, divided by the round trip efficiency.
@@ -200,7 +216,7 @@ def work(modelDir, inputDict):
 		yearlyBenefit = sum(ps)*demandCharge
 		lcoeTotCost = cycleEquivalents*retailCost + battCostPerCycle*cycleEquivalents
 		out['LCOE'] = lcoeTotCost / (cycleEquivalents*battCapacity)
-	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, projYears, discountRate)
+	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
 
 def _hourlyValues(text, error):
@@ -222,6 +238,39 @@ def _dispatch(dc, wants, battCapacity, battCharge, battDischarge):
 		r['netpower'] = r['power'] + charge
 		SoC += charge
 		r['battSoC'] = SoC
+
+def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate):
+	''' Find the number of units that keeps the size of the load at or under the threshold (kW), dispatch them, and return
+	the number. Each hour's load becomes its size, and the row notes whether it was negative (reverse flow). An overload
+	event starts at an hour over the threshold and grows while its summed excess over the threshold stays positive. The
+	largest event's energy over the threshold, divided by the unit charge rating, is the first number tried; units are
+	removed while the battery keeps the load under the threshold, and one is added back when it first fails. Known bugs:
+	an event still going at the end of the year is not counted, and when the first number fails, one more unit is used
+	without trying it. '''
+	for r in dc:
+		r['negative'], r['power'] = r['power'] < 0, abs(float(r['power']))
+	excess = [r['power'] - threshold for r in dc]
+	events, event = [], None
+	for e in excess:
+		if event is None:
+			if e > 0:
+				event = [e]
+		elif sum(event) > 0:
+			event.append(e)
+		else:
+			events.append(sum([x for x in event if x > 0]))
+			event = None
+	assert events, 'Demand Curve does not exceed Threshold Capacity. Lower Threshold Capacity and run again.'
+	units, found = ceil(max(events)/chargeRate), False
+	while True:
+		# Discharge the excess over the threshold, and recharge only up to it.
+		_dispatch(dc, [-e for e in excess], units*cellCapacity*dodFactor, units*chargeRate, units*dischargeRate)
+		if found:
+			return units
+		if all(r['netpower'] <= threshold for r in dc):
+			units -= 1
+		else:
+			units, found = units + 1, True
 
 def _batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife):
 	''' Add the results that every mode shows from the hours of dc: the demand before and after storage and the battery
@@ -277,16 +326,13 @@ def forecastWork(modelDir, ind):
 
 	o = {}
 
-	df = csvValidateAndLoad(
-		inputText(modelDir, ind, 'histCurveDataFileName'), modelDir, 
-		header=None, nrows=None, ncols=None, 
-		return_type='df', save_file='hist.csv'
-	)
+	histPath = pJoin(modelDir, ind['histCurveDataFileName'])
+	df = csvValidateAndLoad(histPath, header=None, nrows=None, ncols=None, return_type='df')
 	assert df.shape[0] >= 26280 # must be longer than 3 years
 	if df.shape[1] == 6:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
 	else:
-		df = pd.read_csv(pJoin(modelDir, 'hist.csv'), parse_dates=['dates'])
+		df = pd.read_csv(histPath, parse_dates=['dates'])
 		df['month'] = df.dates.dt.month
 	df['dayOfYear'] = df['dates'].dt.dayofyear
 
@@ -408,6 +454,12 @@ def new(modelDir, **inputs):
 		'priceFileName': 'priceCurve_Copy.csv',
 		'chargePriceThreshold': '0.07',
 		'dischargePriceThreshold': '0.15',
+		# deferral
+		'deferralType': 'line',
+		'transformerThreshold': '26',
+		'avoidedCost': '2000000',
+		'carryingCost': '7',
+		'yearsToReplace': '2',
 		**inputs}
 	# The demand curve is the test file that fileName names, so a test can choose another.
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
@@ -419,9 +471,11 @@ def new(modelDir, **inputs):
 
 @neoMetaModel_test_setup
 def _tests():
-	''' Run the default peak shaving, then the arbitrage example that the retired storageArbitrage model ran by default. '''
-	arbitrage = {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'FrankScadaValidCSV_Copy.csv'}
-	for suffix, inputs in [('', {}), (' Arbitrage', arbitrage)]:
+	''' Run the default peak shaving, then the examples that the retired storageArbitrage and storageDeferral models ran by default. '''
+	examples = [('', {}, 'benefitMonthly'),
+		(' Arbitrage', {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'FrankScadaValidCSV_Copy.csv'}, 'benefitNet'),
+		(' Deferral', {'mode': 'deferral', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'negativeDemand.csv', 'transformerThreshold': '6.3'}, 'numOfBatteries')]
+	for suffix, inputs, result in examples:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)
@@ -432,7 +486,7 @@ def _tests():
 		__neoMetaModel__.renderAndShow(modelLoc)
 		with open(pJoin(modelLoc, 'allOutputData.json')) as f:
 			outData = json.load(f)
-		assert ('benefitNet' if inputs else 'benefitMonthly') in outData, 'Each mode has its own results.'
+		assert result in outData, 'Each mode has its own results.'
 
 if __name__ == '__main__':
 	_tests()

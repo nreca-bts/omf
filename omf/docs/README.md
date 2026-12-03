@@ -47,7 +47,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [solarDisagg](./Models-~-solarDisagg.md)
 * [solarEngineering](./Models-~-solarEngineering.md)
 * [solarFinancial](./Models-~-solarFinancial.md)
-* [storageDeferral](./Models-~-storageDeferral.md)
 * [storagePeakShave](./Models-~-storagePeakShave.md)
 * [transformerPairing](./Models-~-transformerPairing.md)
 * [transmission](./Models-~-transmission.md)

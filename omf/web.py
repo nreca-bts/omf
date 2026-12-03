@@ -552,6 +552,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-cvrStatic": "Models-~-cvrDynamic",
 	"Models-~-solarSunda": "Models-~-solarFinancial",
 	"Models-~-storageArbitrage": "Models-~-storagePeakShave",
+	"Models-~-storageDeferral": "Models-~-storagePeakShave",
 }
 
 

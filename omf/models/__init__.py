@@ -39,7 +39,6 @@ from omf.models import modelSkeleton
 from omf.models import solarCashflow
 from omf.models import demandResponse
 from omf.models import pvWatts
-from omf.models import storageDeferral
 from omf.models import circuitRealTime
 from omf.models import outageCost
 from omf.models import vbatStacked
@@ -62,6 +61,7 @@ faultAnalysis = voltageDrop
 cvrStatic = cvrDynamic
 solarSunda = solarFinancial
 storageArbitrage = storagePeakShave
+storageDeferral = storagePeakShave
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module

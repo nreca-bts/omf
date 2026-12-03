@@ -421,13 +421,12 @@ def safe_assert(bool_statement, error_str, keep_running):
 		assert bool_statement, error_str
 
 
-def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtypes=[], return_type='list_by_col', ignore_nans=False, save_file=None, ignore_errors=False):
+def csvValidateAndLoad(path, header=0, nrows=8760, ncols=1, dtypes=[], return_type='list_by_col', ignore_nans=False, ignore_errors=False):
 	"""
-		Safely validates, loads, and saves user's file input for model's use.
+		Safely validates and loads a CSV input file for model's use.
 
 		Parameters:
-		file_input: stream from input_dict to be read
-		modelDir: a temporary or permanent file saved to given location
+		path: the file, read as UTF-8 without a byte order mark and with bytes that are not UTF-8 replaced
 		header: row of header, enter "None" if no header provided.
 		nrows: skip confirmation if None
 		ncols: skip confirmation if None
@@ -436,18 +435,12 @@ def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtyp
 					 	This can be used as any mapping function.
 		return_type: options: 'dict', 'df', 'list_by_col', 'list_by_row'
 		ignore_nans: Ignore NaN values
-		save_file: if not None, save file with given *relative* pathname. It will be appended to modelDir
 		ignore_errors (bool): if True, allow program to keep running when errors found and print
 
 		Returns:
 		Datatype as dictated by input parameters
 	"""
-
-	# save temporary file
-	temp_path = os.path.join(modelDir, 'csv_temp.csv') if save_file == None else os.path.join(modelDir, save_file)
-	with open(temp_path, 'w') as f:
-		f.write(file_input)
-	df = pd.read_csv(temp_path, header=header)
+	df = pd.read_csv(path, header=header, encoding='utf-8-sig', encoding_errors='replace')
 	
 	if nrows != None:
 		safe_assert( df.shape[0] == nrows, (
@@ -478,10 +471,6 @@ def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtyp
 	for t, x in zip(dtypes, df.columns):
 		if t != False:
 			df[x] = df[x].map(lambda x: t(x))
-	
-	# delete file if requested
-	if save_file == None:
-		os.remove(temp_path)
 
 	# return proper type
 	OPTIONS = ['dict', 'df', 'list_by_col', 'list_by_row']

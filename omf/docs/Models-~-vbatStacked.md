@@ -185,6 +185,5 @@ Below the table, a line reports the number of days with any dispatch or regulati
 ## Related Models
 
 - [vbatDispatch](Models-~-vbatDispatch.md): same device model, used to minimize monthly peaks with monthly demand charges and hourly energy prices, with reproducibility controls.
-- [storageDeferral](Models-~-storageDeferral.md): upgrade deferral with a physical battery, using the same deferral inputs (carrying cost, years to replacement, replacement cost).
-- [storagePeakShave](Models-~-storagePeakShave.md): energy-price arbitrage with a physical battery, in its Arbitrage mode.
+- [storagePeakShave](Models-~-storagePeakShave.md): a physical battery, with energy-price arbitrage in its Arbitrage mode and upgrade deferral in its Upgrade Deferral mode, which uses the same deferral inputs (carrying cost, years to replacement, replacement cost).
 - [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side value of a mix of DERs, including thermal loads, without regulation revenue.
