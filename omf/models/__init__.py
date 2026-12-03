@@ -9,7 +9,6 @@ import sys as _sys
 # Make sure this module is on the path regardless of where its imported from.
 _myDir = _os.path.dirname(_os.path.abspath(__file__))
 
-from omf.models import storageArbitrage
 from omf.models import rfCoverage
 from omf.models import phaseBalance
 from omf.models import networkStructure
@@ -62,6 +61,7 @@ from omf.models import workPlan
 faultAnalysis = voltageDrop
 cvrStatic = cvrDynamic
 solarSunda = solarFinancial
+storageArbitrage = storagePeakShave
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module

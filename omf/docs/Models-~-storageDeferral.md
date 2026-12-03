@@ -116,7 +116,6 @@ The page ends with links to the raw input and output files of the run, including
 
 ## Related Models
 
-- [storagePeakShave](Models-~-storagePeakShave.md): the same battery inputs and charts, used to value monthly demand-charge reduction.
-- [storageArbitrage](Models-~-storageArbitrage.md): the same battery inputs, used to value buying low-price energy and discharging at high prices.
+- [storagePeakShave](Models-~-storagePeakShave.md): the same battery inputs and charts, used to value monthly demand-charge reduction or, in its Arbitrage mode, buying low-price energy and discharging at high prices.
 - [vbatStacked](Models-~-vbatStacked.md): applies the same deferral economics (carrying cost x replacement cost x years) to virtual batteries built from flexible loads, alongside other value streams.
 - [microgridDesign](Models-~-microgridDesign.md): sizes storage and other DERs with REopt optimization, though not against an equipment loading limit.

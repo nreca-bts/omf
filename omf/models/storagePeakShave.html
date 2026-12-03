@@ -5,33 +5,27 @@
 		#SPP {
 			font-weight:bold;
 		}
-		.metric {
-			font-weight: bold;
+		#monthlySummaryTable td, #monthlySummaryTable th {
+			padding:7px 0 5px 20px;
+			text-align:left;
+			font-size:0.7em;
 		}
-		#levelizedCostTableDiv .gridjs-wrapper {
-			box-shadow: none !important;
-		}
-		#levelizedCostTableDiv th.gridjs-th {
-			background-color: transparent !important;
-			color: inherit !important;
-			border: none !important;
-		}
-		#levelizedCostTableDiv td.gridjs-td {
-			border: none !important;
+		#monthlySummaryTable td:first-child {
+			font-weight:bold;
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<link href="https://unpkg.com/gridjs/dist/theme/mermaid.min.css" rel="stylesheet" />
-	<script src="https://unpkg.com/gridjs/dist/gridjs.umd.js"></script>
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved storageArbitrage models, an alias of this model, have no mode and ran the arbitrage analysis. #}
+	{% set mode = allInputDataDict.get('mode', 'arbitrage' if allInputDataDict.modelType == 'storageArbitrage' else 'peakShave') %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-storagePeakShave" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
@@ -48,6 +42,13 @@
 			<div class="shortInput">
 				<label>Run Time</label>
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Mode<span class="classic">Peak Shaving values the battery by the demand charges it saves. Arbitrage values it by charging when the hourly energy price is low and discharging when it is high.</span></label>
+				<select id="mode" name="mode" onchange="showMode()">
+					<option value="peakShave">Peak Shaving</option>
+					<option value="arbitrage" {% if mode == 'arbitrage' %}selected{% endif %}>Arbitrage</option>
+				</select>
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Economic Variables</p>
@@ -89,13 +90,14 @@
 				<label>Battery Cycles in Lifetime</label>
 				<input type="text" id="batteryCycleLife" name="batteryCycleLife" value="{{allInputDataDict.batteryCycleLife}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
+			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="shortInput peakShave">
 				<label>Demand Charge Cost ($/kW)</label>
-				<input type="text" id="demandCharge" name="demandCharge" value="{{allInputDataDict.demandCharge}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="demandCharge" name="demandCharge" value="{{allInputDataDict.demandCharge|default('20')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Electricity Cost ($/kWh)<span class="classic">The cost of the electricity used to recharge the battery system.</span></label>
-				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost|default('0.06')}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>Financial Projection Length (years)</label>
@@ -109,51 +111,75 @@
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
 				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="wideInput">
+			<div class="wideInput peakShave">
 				<p class="inputSectionHeader">Dispatch Strategy</p>
 			</div>
-			<hr>
-			<div class="shortInput">
+			<hr class="peakShave">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Dispatch Strategy<span class="classic">Please see the documentation at the help link for an explanation of dispatch strategy.</span></label>
 				<select id="dispatchStrategy" name="dispatchStrategy" value="{{allInputDataDict.dispatchStrategy}}" />
 					<option value="prediction" {% if allInputDataDict.dispatchStrategy == 'prediction' %}selected{% endif %}>Prediction</option>
-					<option value="optimal" {% if allInputDataDict.dispatchStrategy == 'optimal' %}selected{% endif %}>Optimal</option>
+					<option value="optimal" {% if allInputDataDict.dispatchStrategy|default('optimal') == 'optimal' %}selected{% endif %}>Optimal</option>
 					<option value="daily" {% if allInputDataDict.dispatchStrategy == 'daily' %}selected{% endif %}>Daily</option>
 					<option value="customDispatch" {% if allInputDataDict.dispatchStrategy == 'customDispatch' %}selected{% endif %}>Custom Dispatch</option>
 				</select>
 			</div>
-			<div class="shortInput" >
+			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Starting Peak Hour</label>
-				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour|default('18')}}" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput" >
+			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Ending Peak Hour</label>
-				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour|default('22')}}" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Custom Dispatch Strategy (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
 				{{ file_chooser('customDispatchStrategyFile', 'fileNameOther', data_file_name_id='customDispatchStrategyDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Prediction - Historical Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
 				{{ file_chooser('histCurveFile', 'histFileName', data_file_name_id='histCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
-				<input type="text" id="epochs" name="epochs" value="{{allInputDataDict.epochs}}">
+				<input type="text" id="epochs" name="epochs" value="{{allInputDataDict.epochs|default('1')}}">
 			</div>
-			
-			<div class="shortInput">
+
+			<div class="shortInput peakShave">
 				<label class="tooltip">Prediction - New Model<span class="classic">Would you like to run a new neural net (True) or use the model loaded?</span></label>
 				<select id="newModel" name="newModel" value="{{allInputDataDict.newModel}}" />
 					<option value="True" {% if allInputDataDict.newModel == 'True' %}selected{% endif %}>True</option>
-					<option value="False" {% if allInputDataDict.newModel == 'False' %}selected{% endif %}>False</option>
+					<option value="False" {% if allInputDataDict.newModel|default('False') == 'False' %}selected{% endif %}>False</option>
 				</select>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput peakShave">
 				<label class="tooltip">Model upload<span class="classic">.h5 file of neural network</span></label>
 				{{ file_chooser('modelFile', 'modelFileName', data_file_name_id='modelDataFileName', accept='.h5') }}
 			</div>
+			<div class="wideInput arbitrage">
+				<p class="inputSectionHeader">Time Of Use Price Information</p>
+			</div>
+			<hr class="arbitrage">
+			<div class="shortInput arbitrage">
+				<label class="tooltip">Price Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
+				{{ file_chooser('priceCurveFile', 'priceFileName', data_file_name_id='priceCurveDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput arbitrage">
+				<label class="tooltip">Price Threshold for Discharge ($)<span class="classic">The model discharges the battery when the current price is greater than this value.</span></label>
+				<input type="text" id="dischargePriceThreshold" name="dischargePriceThreshold" value="{{allInputDataDict.dischargePriceThreshold|default('0.15')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<div class="shortInput arbitrage">
+				<label class="tooltip">Price Threshold for Charge ($)<span class="classic">The model charges the battery when the current price is less than this value.</span></label>
+				<input type="text" id="chargePriceThreshold" name="chargePriceThreshold" value="{{allInputDataDict.chargePriceThreshold|default('0.07')}}" required="required" pattern="^\d+\.?\d*?$"/>
+			</div>
+			<script type="text/javascript">
+				// Show the chosen mode's inputs. The other mode's inputs keep their values.
+				function showMode() {
+					showInputs('.peakShave, .arbitrage', false)
+					showInputs('.' + gebi('mode').value, true)
+				}
+				showMode()
+			</script>
 			<!-- required buttons -->
 			{{ omfModelButtons }}
 		</form>
@@ -163,36 +189,28 @@
 	<div id="output">
 		<p class="reportTitle">Monthly Cost Comparison</p>
 		<div id="levelizedCostReport" class="tightContent">
-			<div id="levelizedCostTableDiv" style="display:inline-block; width:100%;"></div>
+			<table id="monthlySummaryTable" style="margin:5px;width:990px">
+				<tr><th></th><th>Jan</th><th>Feb</th><th>Mar</th><th>Apr</th><th>May</th><th>Jun</th><th>Jul</th><th>Aug</th><th>Sep</th><th>Oct</th><th>Nov</th><th>Dec</th></tr>
+			</table>
 			<script>
-				const data = [
-					["Existing Demand (kW)", ...allOutputData.monthlyDemand.map(v => delimitNumbers(v.toFixed(0)))],
-					["Demand with Battery (kW)", ...allOutputData.monthlyDemandRed.map(v => delimitNumbers(v.toFixed(0)))],
-					["Reduction Amount (kW)", ...allOutputData.ps.map(v => delimitNumbers(v.toFixed(0)))],
-					["Value of Reduction ($)", ...allOutputData.benefitMonthly.map(v => "$" + delimitNumbers(v.toFixed(0)))]
-				];
-				new gridjs.Grid({
-					columns: [{ name: "", width: "200px", attributes: {class: "metric"}}, "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-					data: data,
-					style: {
-						table: {
-							"margin": "5px",
-							"margin": "5px",
-							"width": "990px",
-							"font-size": "14pt"
-						},
-						th: {
-							"padding": "7 0 5 20",
-							"text-align": "left",
-							"font-size": "0.7em"
-						},
-						td: {
-							"padding": "7 0 5 20",
-							"text-align": "left",
-							"font-size": "0.7em"
-						}
-					},
-				}).render(document.getElementById("levelizedCostTableDiv"));
+				// Each row is a label and 12 monthly values, rounded, with a $ where the label has one.
+				const whole = v => delimitNumbers(v.toFixed(0)), dollars = v => "$" + whole(v)
+				const data = {% if mode == 'arbitrage' %}[
+					["Energy Offset(kW)", ...allOutputData.energyOffset.map(whole)],
+					["Energy to Recharge (kWh)", ...allOutputData.kWhtoRecharge.map(whole)],
+					["Energy Offset Savings ($)", ...allOutputData.dischargeSavings.map(dollars)],
+					["Cost to Recharge Battery ($)", ...allOutputData.costToRecharge.map(dollars)],
+					["Net Benefit ($)", ...allOutputData.benefitNet.map(dollars)]
+				]{% else %}[
+					["Existing Demand (kW)", ...allOutputData.monthlyDemand.map(whole)],
+					["Demand with Battery (kW)", ...allOutputData.monthlyDemandRed.map(whole)],
+					["Reduction Amount (kW)", ...allOutputData.ps.map(whole)],
+					["Value of Reduction ($)", ...allOutputData.benefitMonthly.map(dollars)]
+				]{% endif %};
+				for (const row of data) {
+					const tr = gebi("monthlySummaryTable").insertRow()
+					row.forEach(v => tr.insertCell().innerHTML = v)
+				}
 			</script>
 		</div>
 		<script type="text/javascript">
@@ -231,8 +249,8 @@
 					"series":[
 						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
 						{"name":"After Storage","marker":{"enabled":false},"color":"purple","data":allOutputData.demandAfterBattery,"enableMouseTracking":false},
-						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW},
-						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":allOutputData.predictedLoad}],
+						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if mode == 'peakShave' %},
+						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":allOutputData.predictedLoad}{% endif %}],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandBattChart","type":"line","marginRight":20, "height":750,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -276,6 +294,39 @@
 			</script>
 		</div>
 		<!-- TODO: Make into preview graph: http://jsfiddle.net/gh/get/jquery/1.7.2/highslide-software/highcharts.com/tree/master/samples/stock/xaxis/minorticks/	 -->
+		{% if mode == 'arbitrage' %}
+		<p class="reportTitle">Price Input</p>
+		<div id="priceReport" class="tightContent">
+			<div id="priceChart"></div>
+			<script>
+				new Highcharts.Chart({"credits":{"enabled":false},
+					"plotOptions":{
+						"series":{
+							"animation":false,
+							"pointStart":Date.parse(allOutputData.startDate),
+							"shadow":false,
+							"pointInterval":3600000},
+						"line":{"marker":{"enabled":false}}},
+					"xAxis":{"maxZoom":108000000,
+						"tickColor":"#D3D3D3",
+						"tickLength":-205,
+						"type":"datetime",
+						"lineColor":"gray",
+						"dateTimeLabelFormats":{ month: '%b', year: ''}
+					},
+					"yAxis":
+						{"title":{"text":"Price Point ($/kWh)","style":{"color":"gray"}}, "min":0,
+						"minorTickColor":"gray", "minorTickInterval":5},
+					"title":{"text":null},
+					"series":[
+						{"name":"Price Curve","marker":{"enabled":false},"color":"gray","data":allOutputData.price}
+						],
+					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"priceChart","type":"line","marginRight":20, "height":250,"width":1000},
+					"tooltip":{"valueDecimals":2},
+					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+			</script>
+		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Cash Flow</p>
 		<div id="cashFlowReport" class="tightContent">
 			<div id="cashFlowChartDiv"></div>
@@ -293,6 +344,7 @@
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 			</script>
 		</div>
+		{% if mode == 'peakShave' %}
 		<p class="reportTitle" style="page-break-before:always">Forecast Dispatch Accuracy and Effectiveness</p>
 		<div id="effectiveness" class="content detailsContainer" style="margin-top:0px">
 <pre>Load prediction training accuracy (MAPE):
@@ -302,6 +354,7 @@ Load prediction test accuracy (MAPE):
 {{allOutputDataDict['testAccuracy'] or 'N/A'}}%
 </pre>
 		</div>
+		{% endif %}
 		{{ rawOutputFiles }}
 		<!-- 
 Peak ID precision [True Positive / (True Positive + False Positive)]:

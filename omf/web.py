@@ -551,6 +551,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-faultAnalysis": "Models-~-voltageDrop",
 	"Models-~-cvrStatic": "Models-~-cvrDynamic",
 	"Models-~-solarSunda": "Models-~-solarFinancial",
+	"Models-~-storageArbitrage": "Models-~-storagePeakShave",
 }
 
 
