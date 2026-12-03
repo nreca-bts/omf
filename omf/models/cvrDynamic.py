@@ -515,9 +515,9 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		else:
 			return (tenLoadLevels[loc-1],tenLoadLevels[loc+1])
 	def reduction(load, prop):
-		''' The reduction in prop at load, interpolated linearly. Known bug, kept from cvrStatic: each level's reduction is paired with the other level. '''
+		''' The reduction in prop at load, interpolated linearly. '''
 		x = getInterpPoints(load)
-		y = [flows[False, level][prop] - flows[True, level][prop] for level in (x[1], x[0])]
+		y = [flows[False, level][prop] - flows[True, level][prop] for level in x]
 		return y[0] + (y[1] - y[0]) * (load - x[0]) / (x[1] - x[0])
 	for row in monthData:
 		row['peakReduction'] = reduction(row['histPeak'], 'realPower')

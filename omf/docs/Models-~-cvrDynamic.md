@@ -150,7 +150,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 
 *Example from an older quick estimate with different inputs.*
 
-In a quick estimate on `ABEC Columbia` with the default inputs, annual savings were about $424, below the $1,000 O&M cost, so cumulative savings fell each year and no Simple Payback line was drawn.
+In a quick estimate on `ABEC Columbia` with the default inputs, annual savings were about $761, below the $1,000 O&M cost, so cumulative savings fell each year and no Simple Payback line was drawn.
 
 ## Methodology
 
@@ -205,7 +205,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 
 - The feeder must have a regulator whose `from` end is the SWING bus; a feeder without one fails.
 - If the yearly savings equal the O&M cost, the payback calculation divides by zero and the run fails.
-- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode, with the same results.
+- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Its savings then change, because cvrStatic paired each load level with the other level's reduction: the public demo's yearly savings go from $1,698 to $3,047, and its payback from year 21 to year 11.
 - The model needs no internet access. It requires GridLAB-D, which is installed with the OMF.
 
 ### Hourly Simulation
@@ -228,7 +228,6 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 - The 114 V minimum-voltage target and the regulator settings (10 taps each way, 10% regulation, all phases moved together) are fixed. The CVR tap is not limited to the -10 to +10 range.
 - Only `triplex_node` loads are converted and scaled. Three-phase `load` objects stay at their original values at every load level.
 - Known calculation defects that affect the monthly and payback results:
-    - The interpolation pairs the lower load level with the reduction at the higher level and vice versa, so each monthly reduction is mirrored within its bracket.
     - For a value between two load levels, the bracketing levels are the level below and the second level above, skipping the nearest level above. Values below the lowest level use the first two levels, and values above the ninth level use the last two levels.
     - Energy and loss dollars multiply a kW reduction by a $/kWh rate without multiplying by the hours in the month, so they amount to roughly one hour of savings per month. This is why energy and loss bars are very small compared with peak savings, and why annual savings and payback are dominated by peak reduction.
     - Losses are summed as apparent-power magnitudes (VA) and valued at an energy rate. The energy reduction is measured at the substation and already includes the loss reduction, so loss savings are counted in both terms.
