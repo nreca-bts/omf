@@ -783,10 +783,13 @@ This is useful for evaluating the individual thermal DER. If no thermal device i
 
 ## Raw Input and Output Files
 ![Raw Input and Output Files list](./images/derConsumer_outputs_rawinputoutputs.png)
-At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device, `demand.csv` and `temperature.csv` when any thermal device is enabled, and `water_heater_random_numbers.csv` when the water heater is enabled. The list can include:
+At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device, `temperature.csv` when any thermal device is enabled, and `water_heater_random_numbers.csv` when the water heater is enabled. The list can include:
 - random_seeds.csv 
 - water_heater_random_numbers.csv
-- demand.csv
+- vbat_monthly_demand_charges.csv
+- vbat_temperature_degC.csv
+- vbat_energy_rate.csv
+- vbat_random_numbers.csv
 - Scenario_test_POST.json
 - temperature_input_derConsumer.csv
 - demand_input_derConsumer.csv

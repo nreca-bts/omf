@@ -120,7 +120,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
-				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', contents_id='monthlyDemandCharges') }}
+				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings.</span></label>
@@ -132,15 +132,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
+				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degC (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', contents_id='temperatureCurve') }}
+				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', data_file_name_id='temperatureCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Energy Rate Curve (.csv file)<span class="classic">An hourly array of the cost of energy bought by the utility. I.e. wholesale (not retail) cost. Please see the documentation at the help link for the required format and an example energy rate file.</span></label>
-				{{ file_chooser('energyRateCurveFile', 'energyRateFileName', contents_id='energyRateCurve') }}
+				{{ file_chooser('energyRateCurveFile', 'energyRateFileName', data_file_name_id='energyRateCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">PuLP Random Seed<span class="classic">A deterministic random seed number for the PuLP optimizer. Must be a positive integer between 0 and 2147483647. Please see the documentation at the help link for more information.</span></label>
@@ -155,7 +155,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Random Numbers for Water Heater (.csv file)<span class="classic"> A file with random numbers that will help determine the water heater's water draw in gallons per minute. If the 'Use the user-provided random numbers?' input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save a water_heater_random_numbers.csv file in the ouput files, which the user can re-upload here. Please see the documentation at the help link for the required format and example file.</span></label>
-				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', contents_id='randomNumbers') }}
+				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', data_file_name_id='randomNumbersDataFileName', accept='.csv') }}
 			</div>
 			{{ omfModelButtons }}
 		</form>

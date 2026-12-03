@@ -61,7 +61,7 @@ def pyVbat(modelDir, i):
 		## Input the water heater random number settings
 		if i['set_random_numbers'] == 'Yes': 
 			## Use the user-provided .csv file to set the water heater random numbers in the VB solver
-			rows = i['randomNumbers'].strip().split('\n') ## Separate the string input data into rows first (there are 3 random numbers per row)
+			rows = inputText(modelDir, i, 'randomNumbersDataFileName').strip().split('\n') ## Separate the string input data into rows first (there are 3 random numbers per row)
 			random_numbers = [[float(num) for num in row.split(',')] for row in rows] ## Convert each string row to a list of floats
 		else: 
 			## If none provided by the user, allow the VB solver to generate and return the water heater random numbers
@@ -125,8 +125,8 @@ def work(modelDir, inputDict):
 
 	out = {}
 	
-	## Remove old input files if necessary
-	inputFileNames = ['water_heater_random_numbers.csv']
+	## Remove old input files if necessary, and the demand copy (demand.csv) that older versions saved
+	inputFileNames = ['water_heater_random_numbers.csv', 'demand.csv']
 	for FileName in inputFileNames:
 		try:
 			os.remove(pJoin(modelDir, FileName))
@@ -134,25 +134,22 @@ def work(modelDir, inputDict):
 			pass
 
 	## Process the demand and temperature curve data
-	with open(pJoin(modelDir, 'demand.csv'), 'w') as f:
-		f.write(inputDict['demandCurve'].replace('\r', ''))
-	with open(pJoin(modelDir, 'demand.csv'), newline='') as f:
-		demand = [float(r[0]) for r in csv.reader(f)]
-		assert len(demand) == 8760
+	demand = [float(r[0]) for r in csv.reader(inputText(modelDir, inputDict, 'demandCurveDataFileName').splitlines())]
+	assert len(demand) == 8760
 
 	with open(pJoin(modelDir, 'temperature.csv'), 'w') as f:
-		lines = inputDict['temperatureCurve'].split('\n')
+		lines = inputText(modelDir, inputDict, 'temperatureCurveDataFileName').split('\n')
 		out["temperatureData"] = [float(x) if x != '999.0' else float(inputDict['setpoint']) for x in lines if x != '']
 		correctData = [x+'\n' if x != '999.0' else inputDict['setpoint']+'\n' for x in lines if x != '']
 		f.write(''.join(correctData))
 	assert len(correctData) == 8760
 
 	## Get the energy rate curve from the inputs
-	energy_rate_array = np.asarray([float(value) for value in inputDict['energyRateCurve'].split('\n') if value.strip()])
+	energy_rate_array = np.asarray([float(value) for value in inputText(modelDir, inputDict, 'energyRateCurveDataFileName').split('\n') if value.strip()])
 	out['energyRateCurve'] = energy_rate_array.tolist()
 
 	## Get the monthly demand charge array from the inputs
-	monthly_demand_charges = [float(value) for value in inputDict['monthlyDemandCharges'].split('\n') if value.strip()]
+	monthly_demand_charges = [float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()]
 	out['monthlyDemandCharges'] = monthly_demand_charges
 
 	# # created using calendar = {'1': 31, '2': 28, ..., '12': 31}
@@ -239,17 +236,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","Texas_1yr_Load.csv")) as f:
-		demand_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","Texas_1yr_Temp.csv")) as f:
-		temperature_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","TOU_rate_schedule.csv")) as f:
-		energy_rate_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","utility_monthly_demand_charges.csv")) as f:
-		monthly_demand_charges = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","water_heater_random_numbers.csv")) as f:
-		random_numbers = f.read()
-
 	defaultInputs = {
 		"user": "admin",
 		"load_type": "4",
@@ -265,21 +251,26 @@ def new(modelDir):
 		"discountRate":"2",
 		"unitDeviceCost":"150",
 		"unitUpkeepCost":"5",
-		"demandCurve": demand_curve,
-		"temperatureCurve": temperature_curve,
+		"demandCurveDataFileName": "input_demandCurve.csv",
+		"temperatureCurveDataFileName": "input_temperatureCurve.csv",
 		"fileName": "Texas_1yr_Load.csv",
 		"temperatureFileName": "Texas_1yr_Temp.csv",
 		"modelType": modelName,
 		'energyRateFileName': 'TOU_rate_schedule.csv',
-		'energyRateCurve': energy_rate_curve,
+		'energyRateCurveDataFileName': 'input_energyRateCurve.csv',
 		'monthlyDemandChargesFileName': 'utility_monthly_demand_charges.csv',
-		'monthlyDemandCharges': monthly_demand_charges,
+		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 		'set_random_numbers': 'No',
 		'random_seed_PuLP': '2147483647',
 		'randomNumbersFileName': 'water_heater_random_numbers.csv',
-		'randomNumbers': random_numbers,
+		'randomNumbersDataFileName': 'input_randomNumbers.csv',
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'demandCurveDataFileName': 'vbatDispatch/Texas_1yr_Load.csv',
+		'temperatureCurveDataFileName': 'vbatDispatch/Texas_1yr_Temp.csv',
+		'energyRateCurveDataFileName': 'vbatDispatch/TOU_rate_schedule.csv',
+		'monthlyDemandChargesDataFileName': 'vbatDispatch/utility_monthly_demand_charges.csv',
+		'randomNumbersDataFileName': 'vbatDispatch/water_heater_random_numbers.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

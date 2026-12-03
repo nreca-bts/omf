@@ -36,15 +36,15 @@ All inputs are in the "Simulation Specs" section of the form.
 | Temperature Deadband (°C) (`deadband`) | 3 | °C | Width of the band around the setpoint within which the device may float. A wider band gives more flexibility. |
 | Unit Cost ($/unit) (`unitDeviceCost`) | 150 | $ per device | One-time cost to equip each device for load control (for example, a load control switch). |
 | Upkeep Cost ($/unit/year) (`unitUpkeepCost`) | 5 | $ per device per year | Annual maintenance cost per device. |
-| Monthly Demand Charges (.csv file) (`monthlyDemandCharges`, file name in `monthlyDemandChargesFileName`) | `utility_monthly_demand_charges.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
+| Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `utility_monthly_demand_charges.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
 | Financial Projection Length (years) (`projectionLength`) | 15 | years | Number of years of savings in the cash-flow projection. Enter a whole number; a decimal value causes an error. |
 | Discount Rate (%) (`discountRate`) | 2 | % | Discount rate for the NPV. |
-| Demand Curve (.csv file) (`demandCurve`, file name in `fileName`) | `Texas_1yr_Load.csv` | kW | Hourly load to be reduced. |
-| Temperature Curve in °C (.csv file) (`temperatureCurve`, file name in `temperatureFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
-| Energy Rate Curve (.csv file) (`energyRateCurve`, file name in `energyRateFileName`) | `TOU_rate_schedule.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `Texas_1yr_Load.csv` | kW | Hourly load to be reduced. |
+| Temperature Curve in °C (.csv file) (stored as `input_temperatureCurve.csv`, named in `temperatureCurveDataFileName`; name shown in `temperatureFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
+| Energy Rate Curve (.csv file) (stored as `input_energyRateCurve.csv`, named in `energyRateCurveDataFileName`; name shown in `energyRateFileName`) | `TOU_rate_schedule.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
 | PuLP Random Seed (`random_seed_PuLP`) | 2147483647 | integer, 0 to 2147483647 | Random seed passed to the CBC solver. Used only when the next input is Yes. |
 | Use the user-provided random numbers? (`set_random_numbers`) | No | Yes / No | Yes: use the PuLP Random Seed above and, for water heaters, the uploaded random-numbers file, so a run can be repeated exactly. No: the model draws a new solver seed and new water-heater random numbers on each run. |
-| Random Numbers for Water Heater (.csv file) (`randomNumbers`, file name in `randomNumbersFileName`) | `water_heater_random_numbers.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
+| Random Numbers for Water Heater (.csv file) (stored as `input_randomNumbers.csv`, named in `randomNumbersDataFileName`; name shown in `randomNumbersFileName`) | `water_heater_random_numbers.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
 
 Device presets filled in when Load Type changes:
 
@@ -157,7 +157,7 @@ Below the charts, the raw output files can be downloaded, including `allOutputDa
 - Water-heater runs are slow (several minutes). Without the "Yes" setting, results vary slightly from run to run because the solver seed and water-heater random numbers are drawn fresh. The PuLP Random Seed is ignored when "Use the user-provided random numbers?" is No.
 - The water-heater inlet-water temperature is derived from monthly temperature averages, but the code reads those averages from the wrong slices of the 1-minute temperature series, so the seasonal variation of inlet temperature does not follow the input temperature curve.
 - Input lengths are checked only for the demand and temperature files (8760 rows). An Energy Rate Curve that is not 8760 rows, a Monthly Demand Charges file that is not 12 rows, or a random-numbers file that is not 50 rows of 3 values causes an error rather than a clear message.
-- The missing-temperature marker must be exactly `999.0`; `999` or a value followed by a Windows line ending is not recognized.
+- The missing-temperature marker must be exactly `999.0`; `999` is not recognized.
 - If annual savings equal annual upkeep the run fails (division by zero in the payback period); if savings are less than upkeep, SPP is negative.
 - The form tooltips give ranges (for example, resistance 1.5 to 140, deadband 0.125 to 2) that the water-heater defaults exceed; the model does not enforce them.
 - The Discount Rate field accepts only whole numbers from 1 to 999, so 0% or fractional rates cannot be entered.

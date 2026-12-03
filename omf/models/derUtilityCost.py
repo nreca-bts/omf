@@ -201,9 +201,8 @@ def work(modelDir, inputDict):
 	outData = {}
 
 	########################################################################################################################
-	## Handle and save user input files
+	## Remove the previous run's files, and the input copies (*_input_derUtilityCost) that older versions saved
 	########################################################################################################################
-	## Remove old input files if necessary
 	inputFileNames = ['demand_input_derUtilityCost.csv', 'temperature_input_derUtilityCost.csv', 
 				   'wholesale_rate_structure_input_derUtilityCost.json', 
 				   'wholesale_rate_curve_input_derUtilityCost.csv',
@@ -218,28 +217,14 @@ def work(modelDir, inputDict):
 		except OSError:
 			pass
 
-	## Save all input files
-	with open(pJoin(modelDir, 'demand_input_derUtilityCost.csv'), 'w') as f:
-		f.write(inputDict['demandCurve'].replace('\r', ''))
-	with open(pJoin(modelDir, 'temperature_input_derUtilityCost.csv'), 'w') as f:
-		f.write(inputDict['temperatureCurve'].replace('\r', ''))
-	if inputDict.get('useWholesaleJSONBool'): 
-		with open(pJoin(modelDir, 'wholesale_rate_structure_input_derUtilityCost.json'), 'w') as jsonFile:
-			json.dump(inputDict['wholesaleRateStructure'], jsonFile)
-	else:
-		with open(pJoin(modelDir, 'wholesale_rate_curve_input_derUtilityCost.csv'), 'w') as f:
-			f.write(inputDict['wholesaleRateCurve'].replace('\r', ''))
-		with open(pJoin(modelDir, 'monthly_demand_charges_input_derUtilityCost.csv'), 'w') as f:
-			f.write(inputDict['monthlyDemandCharges'].replace('\r', ''))
-
 	########################################################################################################################
 	## Process input demand, temperature, and other input variables
 	########################################################################################################################
 	## Convert user provided demand and temperature data from str to float
 	## NOTE: assumes the input temperature curve is in degrees Fahrenheit. The degrees Celsius conversion is used later for vbatDispatch, which expects deg C. 
-	temperatures_degF = [float(value) for value in inputDict['temperatureCurve'].split('\n') if value.strip()]
-	temperatures_degC = [(float(value)-32.0)*(5/9) for value in inputDict['temperatureCurve'].split('\n') if value.strip()]
-	demand = [float(value) for value in inputDict['demandCurve'].split('\n') if value.strip()]
+	temperatures_degF = [float(value) for value in inputText(modelDir, inputDict, 'temperatureCurveDataFileName').split('\n') if value.strip()]
+	temperatures_degC = [(value-32.0)*(5/9) for value in temperatures_degF]
+	demand = [float(value) for value in inputText(modelDir, inputDict, 'demandCurveDataFileName').split('\n') if value.strip()]
 	
 	## Check if the demand and temperature curves are the correct length and account for leap years by removing Dec 31 data.
 	if len(demand) != 8760:
@@ -283,20 +268,17 @@ def work(modelDir, inputDict):
 	########################################################################################################################################################
 	if inputDict.get('useWholesaleJSONBool'): ## Checkbox to use the .json file is True by default
 		## Load the Wholesale Energy Rate Structure JSON file
+		wholesaleRateStructure = inputText(modelDir, inputDict, 'wholesaleRateStructureDataFileName')
 		try:
 			## Try to normally parse the JSON file and use it as a Python dictionary
-			response_file = json.loads(inputDict['wholesaleRateStructure'])
+			response_file = json.loads(wholesaleRateStructure)
 		except json.JSONDecodeError:
 			## Convert single quotes to double quotes for proper JSON formatting, then parse the JSON and use it as a Python dictionary
 			try: 
-				fixed = inputDict['wholesaleRateStructure'].replace("'", '"')
+				fixed = wholesaleRateStructure.replace("'", '"')
 				response_file = json.loads(fixed)
 			except json.JSONDecodeError:
 				raise Exception('Try re-uploading the JSON file and running the model again.')
-		except TypeError:
-			## If the wholesale_rate_curve is already a Python dictionary, use it directly
-			if isinstance(inputDict['wholesaleRateStructure'], dict):
-				response_file = inputDict['wholesaleRateStructure']
 		
 		## --- Energy Rate Construction ---
 		## Construct the energy rate array from the REopt JSON response file
@@ -352,12 +334,12 @@ def work(modelDir, inputDict):
 			raise Exception('No energy rate structure information was found in the Wholesale Energy & Demand Rate Structure (.json) file. Please include this information when creating the JSON or select a different method for input.')
 
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
-		energy_rate_array = np.array([float(value) for value in inputDict['wholesaleRateCurve'].split('\n') if value.strip()])
+		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
 		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
 		if len(energy_rate_array) != 8760:
 			raise ValueError(f'Energy Rate Curve must have exactly 8760 values, but got {len(energy_rate_array)}.')
 		
-		peakDemandCharge = np.array([float(value) for value in inputDict['monthlyDemandCharges'].split('\n') if value.strip()])
+		peakDemandCharge = np.array([float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()])
 		if np.sum(peakDemandCharge) == 0.0:
 			warnings.warn('The Monthly Demand Charges CSV file contains all zeros. This will cause the DER demand charge savings to be zero as well.')
 		if len(peakDemandCharge) != 12:
@@ -487,6 +469,10 @@ def work(modelDir, inputDict):
 	## Run omf.models.vbatDispatch to model the thermal DERs (e.g. AC, HP, WH)
 	########################################################################################################################
 	
+	## vbatDispatch reads its input files from modelDir. Write the temperatures (deg C) and energy rates in the format it expects.
+	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
+	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array, fmt='%.2f')
+
 	## Set up base input dictionary for vbatDispatch runs
 	## TODO: Add handling for giving vbatDispatch monthlyDemandCharges based on the different user input methods (CSV, JSON flatdemand, None)
 	inputDict_vbatDispatch = {
@@ -500,18 +486,18 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '0.0', ## set to zero: assuming utility does not pay for this
 		'unitUpkeepCost': '0.0', ## set to zero: assuming utility does not pay for this
-		'monthlyDemandCharges': inputDict['monthlyDemandCharges'], ## NOTE: This is for the CSV input file only, not the JSON response file. vbatDispatch only calculates the peakDeamndCharge and adjustedPeakDemandCharge with this info (it is not used in the optimization and should not affect the thermal technology dispatch behavior)
+		'monthlyDemandChargesDataFileName': inputDict['monthlyDemandChargesDataFileName'], ## NOTE: This is for the CSV input file only, not the JSON response file. vbatDispatch only calculates the peakDeamndCharge and adjustedPeakDemandCharge with this info (it is not used in the optimization and should not affect the thermal technology dispatch behavior)
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict['fileName'],
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'demandCurve': inputDict['demandCurve'],
-		'temperatureCurve': '\n'.join(f'{temperature:.2f}' for temperature in temperatures_degC), ## Convert temperatures_degC into the expected format for vbatDispatch
-		'energyRateCurve': '\n'.join(f'{rate:.2f}' for rate in energy_rate_array), ## Convert energy_rate_array into the expected format for vbatDispatch
+		'demandCurveDataFileName': inputDict['demandCurveDataFileName'],
+		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
+		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
 		'set_random_numbers': inputDict['set_random_numbers'],
 		#'random_seed_PuLP': inputDict['random_seed_PuLP'],
 		'randomNumbersFileName': inputDict['randomNumbersFileName'],
-		'randomNumbers': inputDict['randomNumbers'],
+		'randomNumbersDataFileName': inputDict['randomNumbersDataFileName'],
 	}
 
 	## Define thermal variables that change depending on the thermal technology(ies) enabled by the user
@@ -1438,22 +1424,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_load_utility_kW_2018.csv')) as f:
-		demand_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_temperatures_open-meteo-denverCO-noheaders.csv')) as f:
-		temperature_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_TODrate66a13566e90ecdb7d40581d2.csv')) as f:
-		wholesale_rate_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_TODrate66a13566e90ecdb7d40581d2.json')) as jsonFile:
-		wholesale_rate_structure = json.load(jsonFile)
-	#responseFilename = 'TODrate66a13566e90ecdb7d40581d2.json' ## TOD rate JSON file (created using instructions from https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates
-	#responseFilename = 'TOUrate5b311c595457a3496d8367be.json' ## TOU rate JSON file (created using instructions from https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_utility_monthly_demand_charges.csv')) as f:
-		monthly_demand_charges = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','derUtilityCost','example_water_heater_random_numbers.csv')) as f:
-		random_numbers = f.read()
-
 	defaultInputs = {
 		## TODO: maybe incorporate float, int, bool types on the html side instead of only strings
 		
@@ -1465,7 +1435,7 @@ def new(modelDir):
 		## General Model Inputs:
 		'set_random_numbers': 'No',
 		'randomNumbersFileName': 'example_water_heater_random_numbers.csv',
-		'randomNumbers': random_numbers,
+		'randomNumbersDataFileName': 'input_randomNumbers.csv',
 		'random_seed_PuLP_ac': '2147483647', #max=2147483647
 		'random_seed_PuLP_hp': '2147483647', #max=2147483647
 		'random_seed_PuLP_wh': '2147483647', #max=2147483647
@@ -1476,16 +1446,16 @@ def new(modelDir):
 		'longitude': '-104.812599', ## Brighton, CO
 		'year': '2018',
 		'fileName': 'example_load_utility_kW_2018.csv',
-		'demandCurve': demand_curve,
+		'demandCurveDataFileName': 'input_demandCurve.csv',
 		'temperatureFileName': 'example_temperatures_open-meteo-denverCO-noheaders.csv',
-		'temperatureCurve': temperature_curve,
+		'temperatureCurveDataFileName': 'input_temperatureCurve.csv',
 		'useWholesaleJSONBool': False,
 		'wholesaleRateCurveFileName': 'example_TODrate66a13566e90ecdb7d40581d2.csv',
-		'wholesaleRateCurve': wholesale_rate_curve,
+		'wholesaleRateCurveDataFileName': 'input_wholesaleRateCurve.csv',
 		'wholesaleRateStructureFileName': 'example_TODrate66a13566e90ecdb7d40581d2.json',
-		'wholesaleRateStructure': wholesale_rate_structure,
+		'wholesaleRateStructureDataFileName': 'input_wholesaleRateStructure.json',
 		'monthlyDemandChargesFileName': 'example_utility_monthly_demand_charges.csv',
-		'monthlyDemandCharges': monthly_demand_charges,
+		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 
 		## Fossil Fuel Generator Inputs (for REopt)
 		## Modeled after Generac 20 kW diesel model with max tank of 95 gallons
@@ -1553,7 +1523,13 @@ def new(modelDir):
 		'deadband_wh': '5.4',
 	}
 
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'randomNumbersDataFileName': 'derUtilityCost/example_water_heater_random_numbers.csv',
+		'demandCurveDataFileName': 'derUtilityCost/example_load_utility_kW_2018.csv',
+		'temperatureCurveDataFileName': 'derUtilityCost/example_temperatures_open-meteo-denverCO-noheaders.csv',
+		'wholesaleRateCurveDataFileName': 'derUtilityCost/example_TODrate66a13566e90ecdb7d40581d2.csv',
+		'wholesaleRateStructureDataFileName': 'derUtilityCost/example_TODrate66a13566e90ecdb7d40581d2.json',
+		'monthlyDemandChargesDataFileName': 'derUtilityCost/example_utility_monthly_demand_charges.csv'})
 
 @neoMetaModel_test_setup
 def _debugging():

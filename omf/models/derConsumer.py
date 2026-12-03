@@ -342,6 +342,13 @@ def work(modelDir, inputDict):
 	## NOTE (cont.) The vbatDispatch model only calculates the peakDeamndCharge and adjustedPeakDemandCharge with this info 
 	## NOTE (cont.) The demand charges are not used in the optimization and should not affect the thermal tech dispatch behavior.
 	
+	## vbatDispatch reads its input files from modelDir. Write the ones it needs in the format it expects.
+	np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), demandCharges_temporary, fmt='%.2f')
+	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
+	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array, fmt='%.2f')
+	with open(pJoin(modelDir, 'vbat_random_numbers.csv'), 'w', encoding='utf-8', newline='') as f:
+		f.write(inputDict['randomNumbers'])
+
 	## Set up base input dictionary for vbatDispatch runs
 	inputDict_vbatDispatch = {
 		'load_type': '', ## 1=AirConditioner, 2=HeatPump, 3=Refrigerator, 4=WaterHeater (These conventions are from OMF model vbatDispatch.html)
@@ -354,17 +361,17 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '', 
 		'unitUpkeepCost':  '', 
-		'monthlyDemandCharges': '\n'.join(f'{dollar:.2f}' for dollar in demandCharges_temporary), ## see note above
+		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv', ## see note above
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict['demandFileName'],
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'demandCurve': inputDict['demandCurve'],
-		'temperatureCurve': '\n'.join(f'{temp:.2f}' for temp in temperatures_degC), ## Convert temperatures_degC into the expected format for vbatDispatch
-		'energyRateCurve': '\n'.join(f'{rate:.2f}' for rate in energy_rate_array), ## Convert energy_rate_array into the expected format for vbatDispatch
+		'demandCurveDataFileName': 'demand_input_derConsumer.csv',
+		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
+		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
 		'set_random_numbers': inputDict['set_random_numbers'],
 		'randomNumbersFileName': inputDict['randomNumbersFileName'],
-		'randomNumbers': inputDict['randomNumbers'],
+		'randomNumbersDataFileName': 'vbat_random_numbers.csv',
 	}
 	
 	## Define thermal variables that change depending on the thermal technology(ies) enabled by the user

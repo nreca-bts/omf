@@ -43,7 +43,7 @@ Model inputs are organized into sections: General Model Inputs, Financial Inputs
 ### Demand Curve
 The demand curve is the utility's hourly demand (kW) for one year. Any generation from existing utility-owned photovoltaic installations and/or existing chemical battery storage systems should be removed, so that only the remaining (net) demand is given. This must be formatted as a .csv file with a length of 8760 values representing the hourly demand (kW) for one entire year beginning on January 1.
 
-Field name: `demandCurve`. Default: `example_load_utility_kW_2018.csv` (.csv file)
+Field name: `demandCurveDataFileName` (stored as `input_demandCurve.csv`; name shown in `fileName`). Default: `example_load_utility_kW_2018.csv` (.csv file)
 
 >NOTE: All provided input data are assumed to begin on Jan 1. If the data correspond to a leap year, it is recommended to remove December 31 from the dataset. This preserves the extra day in February and allows the REopt model to run correctly (with 8760 total values).
 
@@ -71,7 +71,7 @@ An example of a valid .csv (shortened for brevity):
 ### Temperature Curve
 The temperature curve is the outdoor air temperature in degrees Fahrenheit corresponding to the utility’s service area and time corresponding to the Demand Curve. The format is a .csv file with a length of 8760 values representing the hourly temperature data in degrees Fahrenheit for the entire year. 
 
-Field name: `temperatureCurve`. Default: `example_temperatures_open-meteo-denverCO-noheaders.csv` (.csv file)
+Field name: `temperatureCurveDataFileName` (stored as `input_temperatureCurve.csv`; name shown in `temperatureFileName`). Default: `example_temperatures_open-meteo-denverCO-noheaders.csv` (.csv file)
 
 An example of a valid .csv (shortened for brevity):
 ```csv
@@ -169,7 +169,7 @@ Field name: `random_seed_PuLP_hp`. Default: `2147483647` (int)
 ### Random Numbers for Water Heater
 A file with random numbers that will help determine the water heater's water draw in gallons per minute. If the [Use the user-provided random numbers?](#use-the-user-provided-random-numbers) input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save a water_heater_random_numbers.csv file in the ouput files, which the user can re-upload here.
 
-Field name: `randomNumbers`. Default: `example_water_heater_random_numbers.csv` (.csv file)
+Field name: `randomNumbersDataFileName` (stored as `input_randomNumbers.csv`; name shown in `randomNumbersFileName`). Default: `example_water_heater_random_numbers.csv` (.csv file)
 
 Example file:
 ```csv
@@ -246,7 +246,7 @@ The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
 - Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Only the first tier of each demand period is used. Without `demandratestructure`, the demand rows of the Monthly Cost Comparison are 0 and the per-device thermal savings are not produced.
 
-Field name: `wholesaleRateStructure`. Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
+Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
 
 An example of a valid .json file (this is the default file):
 
@@ -260,7 +260,7 @@ Although the REopt Web Tool provides options to include more information (e.g. F
 ### (Optional) Wholesale Energy Rate Curve
 A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
 
-Field name: `wholesaleRateCurve`. Default: `example_TODrate66a13566e90ecdb7d40581d2.csv` (.csv file)
+Field name: `wholesaleRateCurveDataFileName` (stored as `input_wholesaleRateCurve.csv`; name shown in `wholesaleRateCurveFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.csv` (.csv file)
 
 Example of a valid .csv (shortened for brevity):
 
@@ -292,7 +292,7 @@ Example of a valid .csv (shortened for brevity):
 ### (Optional) Monthly Demand Charges 
 The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). This file is also always passed to vbatDispatch, even when the JSON option is used; vbatDispatch uses it only for its own reporting, not for dispatch, but a file that does not hold 12 values can still make the run fail when a thermal device is enabled. For example:
 
-Field name: `monthlyDemandCharges`. Default: `example_utility_monthly_demand_charges.csv` (.csv)
+Field name: `monthlyDemandChargesDataFileName` (stored as `input_monthlyDemandCharges.csv`; name shown in `monthlyDemandChargesFileName`). Default: `example_utility_monthly_demand_charges.csv` (.csv)
 
 ```csv
 50
@@ -775,15 +775,16 @@ This is useful for evaluating the individual thermal DER. If no thermal device i
 
 ## Raw Input and Output Files
 ![Raw Input and Output Files list](./images/derUtilityCost_outputs_rawinputoutput.png)
-At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device type, `demand.csv` and `temperature.csv` when any thermal device is enabled, and `water_heater_random_numbers.csv` when water heaters are enabled. The list can include:
+At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device type, `temperature.csv` when any thermal device is enabled, and `water_heater_random_numbers.csv` when water heaters are enabled. The list can include:
 - random_seeds.csv
 - water_heater_random_numbers.csv 
-- demand.csv 
+- vbat_temperature_degC.csv
+- vbat_energy_rate.csv
 - Scenario_test_POST.json 
-- monthly_demand_charges_input_derUtilityCost.csv (CSV option)
+- input_monthlyDemandCharges.csv
 - REoptInputs.json
 - vbatDispatch_inputs_hp.json
-- temperature_input_derUtilityCost.csv
+- input_temperatureCurve.csv
 - reopt_input_scenario.json
 - vbatDispatch_inputs_wh.json
 - results.json
@@ -793,11 +794,12 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 - Plot_NewDemand.html
 - vbatDispatch_inputs_ac.json
 - PPID.txt
-- wholesale_rate_curve_input_derUtilityCost.csv (CSV option)
-- wholesale_rate_structure_input_derUtilityCost.json (JSON option, instead of the two CSV input files)
+- input_wholesaleRateCurve.csv
+- input_wholesaleRateStructure.json
 - vbatDispatch_results_ac.json
 - temperature.csv
-- demand_input_derUtilityCost.csv
+- input_demandCurve.csv
+- input_randomNumbers.csv
 - Plot_ThermalDERServingLoadOverview.html
 - allInputData.json
 - allOutputData.json
@@ -812,7 +814,6 @@ This model is limited in scope. Below are some considerations for users:
 - For JSON tariffs, demand charges are calculated per rate period window, which can overstate them for tariffs with daily demand windows (see [Demand Charge](#demand-charge)).
 - With a JSON tariff that has no `demandratestructure`, all demand rows are 0 and the per-device thermal savings are not produced.
 - SPP is not meaningful when year 1 net savings (savings minus ongoing costs) are zero or negative; the model does not check for this.
-- An uploaded Wholesale Energy & Demand Rate Structure JSON file is stored in a hidden field of the page. A standard JSON file (with double quotes) is cut off at its first double quote when the model page is reloaded, so a later re-run with the JSON option fails with "Try re-uploading the JSON file and running the model again" unless the file is uploaded again. Upload the file again before each re-run.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.
 - In the DER Serving Load Overview, the Grid Serving Load series does not account for the thermal devices.
 - Be mindful of bias among the thermal DER dispatch/charging. The dispatch and charging of thermal DER are prioritized in order of highest to lowest priority as follows: 1. Water heaters 2. Air Conditioners 3. Heat Pump. This prioritization is in place to prevent a new, more expensive peak demand from forming that is the result of the underlying thermal model (vbatDispatch) not currently able to account for a simultaneous mix of technologies in its optimization. 

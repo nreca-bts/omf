@@ -94,11 +94,11 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve') }}
+				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', contents_id='temperatureCurve') }}
+				{{ file_chooser('temperatureCurveFile', 'temperatureFileName', data_file_name_id='temperatureCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
@@ -137,7 +137,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Random Numbers for Water Heater (.csv file)<span class="classic"> A .csv file containing the random numbers to determine the water heater's water draw in gallons per minute. If the 'Use the user-provided random numbers?' input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save the water heater random numbers to a .csv file in the output files. Please see the documentation at the help link for the required format and example file.</span></label>
-				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', contents_id='randomNumbers') }}
+				{{ file_chooser('randomNumbersFile', 'randomNumbersFileName', data_file_name_id='randomNumbersDataFileName', accept='.csv') }}
 			</div>
 
 			<!-- Financial Inputs -->
@@ -151,15 +151,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
-				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', contents_id='wholesaleRateStructure') }}
+				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', data_file_name_id='wholesaleRateStructureDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Wholesale Energy Rate Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate curve.</span></label>
-				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', contents_id='wholesaleRateCurve') }}
+				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', data_file_name_id='wholesaleRateCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
-				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', contents_id='monthlyDemandCharges') }}
+				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
