@@ -2,11 +2,8 @@
 Coordinate GridLAB-D co-simulation runs by stepping simulators, exchanging values, and
 letting agents inspect or perturb the running grid model.
 """
-import subprocess, time, warnings
-try:
-	from urllib.request import urlopen
-except ImportError:
-    from urllib2 import urlopen
+import json, subprocess, time, warnings
+from urllib import request
 from datetime import datetime, timedelta
 from http.client import BadStatusLine
 import omf
@@ -213,17 +210,18 @@ class GridLabWorld(object):
 
 	def doRequests(self, reqList):
 		'Do multiple requests.'
-		# E.g. reqList = [{'cmd':'readClock|findByType|read|write', 'obName':'', 'propName':'', 'value':''}]
+		# E.g. reqList = [{'cmd':'readClock|findByType|read|write', 'obType':'', 'obName':'', 'propName':'', 'value':''}]
 		results = []
 		for req in reqList:
 			reqType = req.get('cmd','')
+			obType = req.get('obType', '')
 			obName = req.get('obName', '')
 			propName = req.get('propName', '')
 			value = req.get('value', '')
 			if reqType == 'readClock':
 				results.append(self.readClock())
 			elif reqType == 'findByType':
-				reuslts.append({'obType':obType, 'obNameList':self.findByType(obType)})
+				results.append({'obType':obType, 'obNameList':self.findByType(obType)})
 			elif reqType == 'read':
 				results.append({'obName':obName, 'propName':propName, 'value':self.read(obName, propName)})
 			elif reqType == 'write':
