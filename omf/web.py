@@ -555,6 +555,7 @@ DOC_PATH_ALIASES = {
 	"Models-~-storageDeferral": "Models-~-storagePeakShave",
 	"Models-~-forecastTool": "Models-~-forecastLoad",
 	"Models-~-microgridControl": "Models-~-restoration",
+	"Models-~-derConsumer": "Models-~-derUtilityCost",
 }
 
 

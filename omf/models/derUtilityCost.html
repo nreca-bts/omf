@@ -61,6 +61,8 @@
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved derConsumer models, an alias of this model, have no perspective and ran the member's analysis. #}
+	{% set member = allInputDataDict.get('perspective', 'member' if allInputDataDict.modelType == 'derConsumer' else 'utility') == 'member' %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
@@ -86,6 +88,13 @@
 				<label>Run Time</label>
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}"readonly/>
 			</div>
+			<div class="shortInput">
+				<label class="tooltip">Perspective<span class="classic">Utility values the program for the utility: its demand and energy savings against its startup and operational costs and the subsidies it pays all enrolled devices. Member values one member's enrollment of one of each device: the subsidies and the savings on its residential rate against its fuel, retrofit and replacement costs.</span></label>
+				<select id="perspective" name="perspective" onchange="showPerspective()">
+					<option value="utility">Utility</option>
+					<option value="member" {% if member %}selected{% endif %}>Member</option>
+				</select>
+			</div>
 
 			<!-- General Model Inputs -->
 			<div class="wideInput">
@@ -94,7 +103,8 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
+				{# Saved derConsumer models name their demand file demandFileName. #}
+				{{ file_chooser('demandCurveFile', 'demandFileName' if 'demandFileName' in allInputDataDict else 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
@@ -145,21 +155,34 @@
 				<p class="inputSectionHeader">Financial Inputs</p>
 			</div>
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
-			<div class="shortInput">
+			{# Inputs that a saved model of the other perspective lacks get a new model's defaults, so it can switch perspectives. #}
+			<div class="shortInput utility">
 				<label class="tooltip">Use Wholesale Energy & Demand Rate Structure (.json) file?<span class="classic">If checked, the model will use only the (.json) Wholesale Energy Rate Structure file in lieu of the two optional (.csv) inputs: Wholesale Energy Rate Curve and Monthly Demand Charges.</span></label>
 				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool %} checked {% endif %}/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
 				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', data_file_name_id='wholesaleRateStructureDataFileName', accept='.json') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">(Optional) Wholesale Energy Rate Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate curve.</span></label>
 				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', data_file_name_id='wholesaleRateCurveDataFileName', accept='.csv') }}
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">(Optional) Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
 				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Use URDB Label?<span class="classic">If checked, the model will use the URDB label instead of the Residential Rate Structure (.json) file to obtain the energy rate structure information.</span></label>
+				<input type="checkbox" id="urdbLabelBool" name="urdbLabelBool" {% if allInputDataDict.urdbLabelBool %} checked {% endif %}/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">URDB Label<span class="classic">Input the string found at the end of the URDB Rate URL, For example https://openei.org/apps/<br>IURDB/rate/view/<br> 5b75cfe95457a3454faf0aea <br> would yield "5b75cfe95457a3454faf0aea". Your utility can help you identify your rate.</span></label>
+				<input type="text" id="urdbLabel" name="urdbLabel" value="{{allInputDataDict.urdbLabel|default('66a13566e90ecdb7d40581d2')}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">(Optional) Residential Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example residential rate structure.</span></label>
+				{{ file_chooser('residentialRateStructureFile', 'residentialRateStructureFileName', data_file_name_id='residentialRateStructureDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
@@ -175,17 +198,17 @@
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
 				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Program Startup Costs ($)<span class="classic">The total startup costs of the utility program ($).</span></label>
-				<input type="text" id="startupCosts" name="startupCosts" value="{{allInputDataDict.startupCosts}}" pattern="^\d+\.?\d*?$" required="required"/>
+				<input type="text" id="startupCosts" name="startupCosts" value="{{allInputDataDict.startupCosts|default('200000')}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Ongoing Operational Costs ($/month)<span class="classic">Specify the monthly ongoing operational costs of controlling all home devices (e.g. the API usage cost per month).</span></label>
-				<input type="text" id="operationalCosts_ongoing" name="operationalCosts_ongoing" value="{{allInputDataDict.operationalCosts_ongoing}}" pattern="^\d+\.?\d*?$" required="required"/>
+				<input type="text" id="operationalCosts_ongoing" name="operationalCosts_ongoing" value="{{allInputDataDict.operationalCosts_ongoing|default('1000')}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">One-time Operational Costs ($)<span class="classic">Specify the total one-time operational costs of controlling all home devices (e.g. the contracting agreement with the device manufacturer).</span></label>
-				<input type="text" id="operationalCosts_onetime" name="operationalCosts_onetime" value="{{allInputDataDict.operationalCosts_onetime}}" pattern="^\d+\.?\d*?$" required="required"/>
+				<input type="text" id="operationalCosts_onetime" name="operationalCosts_onetime" value="{{allInputDataDict.operationalCosts_onetime|default('20000')}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Home BESS - Upfront Subsidy Amount ($)<span class="classic">The total upfront subsidy amount ($) paid to a member-consumer for each home battery energy storage system (not including any recurring subsidies).</span></label>
@@ -248,15 +271,19 @@
 						var x = gebi('fuel_type').value;
 						if (x == 1){ // Natural Gas
 							gebi('fuel_cost').value = '0.00386'; // units: $/cubic ft
+							gebi('thermal_efficiency').value = '30';
 							gebi('fuel_avail').value = '1000'; // units: cubic ft
 						} else if (x == 2){ // Propane
 							gebi('fuel_cost').value = '2.70'; // units: $/gal
+							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else if (x == 3) { // Diesel
 							gebi('fuel_cost').value = '3.80'; // units: $/gal
+							gebi('thermal_efficiency').value = '35';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else { // Gasoline
 							gebi('fuel_cost').value = '3.17'; // units: $/gal
+							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						}
 					}
@@ -267,13 +294,21 @@
 					<option value="4" {{ 'selected' if allInputDataDict.fuel_type == '4' }}>Gasoline</option>
 				</select>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Number of Devices<span class="classic">Total number of home fossil fuel generators to model.</span></label>
-				<input type="text" id="number_devices_GEN" name="number_devices_GEN" value="{{allInputDataDict.number_devices_GEN}}" required="required">
+				<input type="text" id="number_devices_GEN" name="number_devices_GEN" value="{{allInputDataDict.number_devices_GEN|default('5')}}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Rated Power Capacity (kW)<span class="classic">Specify the operating power of the fossil fuel generator.</span></label>
 				<input type="text" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Efficiency (%)<span class="classic">Specify the efficiency of the generator.</span></label>
+				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default('35')}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Retrofit Cost ($)<span class="classic">Specify the cost to enable the generator for utility control.</span></label>
+				<input type="text" id="gen_retrofit_cost" name="gen_retrofit_cost" value="{{allInputDataDict.gen_retrofit_cost|default('0.0')}}" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Available Fuel<span class="classic">Specify the annual amount of generator fuel available. For natural gas, this input expects units of cubic feet. For all other liquid fuels, the expected units are gallons.</span></label>
@@ -282,6 +317,14 @@
 			<div class="shortInput">
 				<label class="tooltip">Fuel Cost<span class="classic">Specify the cost of fuel used for the generator. For natural gas, this input expects units of $/cubic foot. For all other liquid fuels, the expected units are $/gallon.</span></label>
 				<input type="text" id="fuel_cost" name="fuel_cost" value="{{allInputDataDict.fuel_cost}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Generator Replacement Cost ($/kW)<span class="classic">Specify the cost of replacing the generator in the specified year in $/kW.</span></label>
+				<input type="text" id="replace_cost_generator_per_kw" name="replace_cost_generator_per_kw" value="{{allInputDataDict.replace_cost_generator_per_kw|default('0.0')}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Generator Lifetime (years)<span class="classic">Specify after how many years in which the generator will be replaced at the cost specified in the Generator Replacement Cost input. Input is an integer less than or equal to the analysis period in years.</span></label>
+				<input type="text" id="generator_replacement_year" name="generator_replacement_year" value="{{allInputDataDict.generator_replacement_year|default('15')}}" required="required"/>
 			</div>
 
 			<!-- Chemical BESS Inputs -->
@@ -296,12 +339,12 @@
 					<option value='No' {{ 'selected' if allInputDataDict.enableBESS == 'No' }}>No</option>
 				</select>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Number of Home Chemical Batteries<span class="classic">Total number of home chemical batteries to model.</span></label>
-				<input type="text" id="number_devices_BESS" name="number_devices_BESS" value="{{allInputDataDict.number_devices_BESS}}" required="required">
+				<input type="text" id="number_devices_BESS" name="number_devices_BESS" value="{{allInputDataDict.number_devices_BESS|default('20000')}}" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Portion of Charge Used by Utility (%)<span class="classic"> The maximum percentage of full charge that the utility will use at any time.</span></label>
+				<label class="tooltip">Portion of Charge Used by Utility (%)<span class="classic"> The maximum percentage of full charge that the utility will use at any time. The member's analysis models the rest.</span></label>
 				<input type="text" id="utility_BESS_portion" name="utility_BESS_portion" value="{{allInputDataDict.utility_BESS_portion}}" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -311,6 +354,30 @@
 			<div class="shortInput">
 				<label class="tooltip">Home Battery Energy Capacity (kWh)<span class="classic">Specify the home chemical battery energy capacity in kWh for each individual battery enrolled by a member-consumer.</span></label>
 				<input type="text" id="BESS_kwh" name="BESS_kwh" value="{{allInputDataDict.BESS_kwh}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Retrofit Cost ($)<span class="classic">Specify the cost to enable the battery for utility control. Typically, the BESS will already be enabled and this cost will be 0.</span></label>
+				<input type="text" id="BESS_retrofit_cost" name="BESS_retrofit_cost" value="{{allInputDataDict.BESS_retrofit_cost|default('0.0')}}" pattern="^\d+\.?\d*?$" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Battery Replacement Power Cost ($/kW)<span class="classic">Specify the cost of replacing the battery inverter at the specified year in $/kW.</span></label>
+				<input type="text" id="replace_cost_per_kw" name="replace_cost_per_kw" value="{{allInputDataDict.replace_cost_per_kw|default('0.0')}}" pattern="^\d+\.?\d*?$" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Battery Replacement Energy Cost ($/kWh)<span class="classic">Specify the cost of replacing the battery capacity at the specified year in $/kWh.</span></label>
+				<input type="text" id="replace_cost_per_kwh" name="replace_cost_per_kwh" value="{{allInputDataDict.replace_cost_per_kwh|default('0.0')}}" pattern="^\d+\.?\d*?$" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Battery Lifetime (years)<span class="classic">Specify after how many years in which the battery cells will be replaced at the cost specified in Battery Replacement Capacity Cost. Input is an integer less than or equal to the analysis period in years.</span></label>
+				<input type="text" id="battery_replacement_year" name="battery_replacement_year" value="{{allInputDataDict.battery_replacement_year|default('10')}}" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Inverter Replacement Cost ($)<span class="classic">Specify the cost of replacing the inverter.</span></label>
+				<input type="text" id="replace_cost_inverter" name="replace_cost_inverter" value="{{allInputDataDict.replace_cost_inverter|default('0.0')}}" pattern="^\d+\.?\d*?$" required="required"/>
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Inverter Lifetime (years)<span class="classic">Specify after how many years in which the battery inverter will be replaced at the cost specified in Inverter Replacement Cost. Input is an integer less than or equal to the analysis period in years.</span></label>
+				<input type="text" id="inverter_replacement_year" name="inverter_replacement_year" value="{{allInputDataDict.inverter_replacement_year|default('10')}}" required="required"/>
 			</div>
 			<!-- Air Conditioner (vbatDispatch) Inputs -->
 			<div class="wideInput"> 
@@ -324,13 +391,17 @@
 					<option value="0" {{ 'selected' if allInputDataDict.load_type_ac == '0' }}>No</option>
 				</select>
 			</div>			
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Number of Devices<span class="classic">Total number of home thermal devices to simulate.</span></label>
-				<input type="text" id="number_devices_ac" name="number_devices_ac" value="{{allInputDataDict.number_devices_ac}}" required="required">
+				<input type="text" id="number_devices_ac" name="number_devices_ac" value="{{allInputDataDict.number_devices_ac|default('33000')}}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Rated Power (kW)<span class="classic">Max power per home thermal device. Must be a positive rational number between 0.1 and 7.2.</span></label>
 				<input type="text" id="power_ac" name="power_ac" value="{{allInputDataDict.power_ac}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Retrofit Cost ($)<span class="classic">Cost to equip AC unit to respond to utility load control signals. E.g. for a virtual power plant program, this would be the cost of a Wi-Fi enabled smart outlet, typically about $8.</span></label>
+				<input type="text" id="unitDeviceCost_ac" name="unitDeviceCost_ac" value="{{allInputDataDict.unitDeviceCost_ac|default('13')}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Thermal Capacitance (kWh/&degC)<span class="classic">Capacitance of each home thermal device. Must be between 0.2 and 2.5 with exactly one decimal digit.</span></label>
@@ -365,13 +436,17 @@
 					<option value="0" {{ 'selected' if allInputDataDict.load_type_hp == '0' }}>No</option>
 				</select>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Number of Devices<span class="classic">Total number of home thermal devices to simulate.</span></label>
-				<input type="text" id="number_devices_hp" name="number_devices_hp" value="{{allInputDataDict.number_devices_hp}}" required="required">
+				<input type="text" id="number_devices_hp" name="number_devices_hp" value="{{allInputDataDict.number_devices_hp|default('16500')}}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Rated Power (kW)<span class="classic">Max power per home thermal device. Must be a positive rational number between 0.1 and 7.2.</span></label>
 				<input type="text" id="power_hp" name="power_hp" value="{{allInputDataDict.power_hp}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Retrofit Cost ($)<span class="classic">Cost to equip heat pump to respond to utility load control signals. E.g. for a virtual power plant program, this could be the cost of a smart thermostat, typically about $250.</span></label>
+				<input type="text" id="unitDeviceCost_hp" name="unitDeviceCost_hp" value="{{allInputDataDict.unitDeviceCost_hp|default('150')}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<!-- <label class="tooltip">Thermal Capacitance (kWh/&degC)<span class="classic">Capacitance of each home thermal device. Must be between 0.2 and 2.5 with exactly one decimal digit.</span></label>-->
@@ -409,13 +484,17 @@
 					<option value="0" {{ 'selected' if allInputDataDict.load_type_wh == '0' }}>No</option>
 				</select>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput utility">
 				<label class="tooltip">Number of Devices<span class="classic">Total number of home thermal devices to simulate.</span></label>
-				<input type="text" id="number_devices_wh" name="number_devices_wh" value="{{allInputDataDict.number_devices_wh}}" required="required">
+				<input type="text" id="number_devices_wh" name="number_devices_wh" value="{{allInputDataDict.number_devices_wh|default('33000')}}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Rated Power (kW)<span class="classic">Max power per home thermal device. Must be a positive rational number between 0.1 and 7.2.</span></label>
 				<input type="text" id="power_wh" name="power_wh" value="{{allInputDataDict.power_wh}}" pattern="^\d+\.?\d*?$" required="required">
+			</div>
+			<div class="shortInput member">
+				<label class="tooltip">Retrofit Cost ($)<span class="classic">Cost to equip water heater to respond to utility load control signals. E.g. for a virtual power plant program, this would be the cost of installing a Wi-Fi enabled water heater control unit, typically about 175$.</span></label>
+				<input type="text" id="unitDeviceCost_wh" name="unitDeviceCost_wh" value="{{allInputDataDict.unitDeviceCost_wh|default('175')}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Thermal Capacitance (kWh/&degC)<span class="classic">Capacitance of each home thermal device. Must be between 0.2 and 2.5 with exactly one decimal digit.</span></label>
@@ -438,6 +517,19 @@
 				<input type="text" id="deadband_wh" name="deadband_wh" value="{{allInputDataDict.deadband_wh}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
 
+			{# The member's yearly upkeep cost per device has no input box yet. #}
+			<input type="hidden" id="unitUpkeepCost_ac" name="unitUpkeepCost_ac" value="{{allInputDataDict.unitUpkeepCost_ac|default('0.0')}}">
+			<input type="hidden" id="unitUpkeepCost_hp" name="unitUpkeepCost_hp" value="{{allInputDataDict.unitUpkeepCost_hp|default('0.0')}}">
+			<input type="hidden" id="unitUpkeepCost_wh" name="unitUpkeepCost_wh" value="{{allInputDataDict.unitUpkeepCost_wh|default('0.0')}}">
+			<script type="text/javascript">
+				// Show the chosen perspective's inputs. The other perspective's inputs keep their values.
+				function showPerspective() {
+					var member = gebi('perspective').value == 'member'
+					showInputs('.utility', !member)
+					showInputs('.member', member)
+				}
+				showPerspective()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -481,7 +573,7 @@
 		{% endif %}
 
 		<!-- Include the ChargeLevelBattery plot only when BESS exists in the model -->
-		<p class="reportTitle" style="page-break-before:always">Home Chemical BESS State of Charge (Utility Portion)</p>
+		<p class="reportTitle" style="page-break-before:always">Home Chemical BESS State of Charge ({{ 'Consumer' if member else 'Utility' }} Portion)</p>
 		{% if allOutputDataDict.chargeLevelBattery|sum == 0 %}
 			<div id="batteryChargePlotly" class="tightContent"></div>
 			<script type="text/javascript">    
@@ -541,13 +633,19 @@
 					insertMetric("monthlySummaryTable","Energy Cost Savings ($)", allOutputData.monthlyEnergyConsumptionSavings)
 					insertMetric("monthlySummaryTable","Total Cost of Service ($)", allOutputData.monthlyTotalCostService)
 					insertMetric("monthlySummaryTable","Adjusted Total Cost of Service ($)", allOutputData.monthlyTotalCostAdjustedService)
+					{% if member %}
+					insertMetric("monthlySummaryTable","Utility Subsidies Paid ($)", allOutputData.allDevices_subsidy_year1)
+					insertMetric("monthlySummaryTable","Generator Fuel Cost ($)", allOutputData.monthly_gen_fuel_cost)
+					insertMetric("monthlySummaryTable","Total Consumer Savings ($)", allOutputData.savings_year1_monthly_array)
+					insertMetric("monthlySummaryTable","Total Consumer Costs ($)", allOutputData.costs_year1_array)
+					insertMetric("monthlySummaryTable","Net Consumer Savings ($)", allOutputData.net_savings_year1_array)
+					{% else %}
 					insertMetric("monthlySummaryTable","Total Consumer Compensation ($)", allOutputData.totalCost_paidToConsumer)
 					insertMetric("monthlySummaryTable","Program Startup and Operational Costs ($)", allOutputData.startupAndOperationalCosts_year1)
 					insertMetric("monthlySummaryTable","Total Utility Savings ($)", allOutputData.totalSavings_year1)
 					insertMetric("monthlySummaryTable","Total Utility Costs ($)", allOutputData.totalCosts_year1)
 					insertMetric("monthlySummaryTable","Net Utility Savings ($)", allOutputData.totalNetSavings_year1)
-					//insertMetric("monthlySummaryTable","1 kW Consumer Savings ($)", allOutputData.totalSavingsSmallConsumer)
-					//insertMetric("monthlySummaryTable","10 kW Consumer Savings ($)", allOutputData.totalSavingsLargeConsumer)
+					{% endif %}
 				</script>
 			</div>
 		</div>
@@ -561,8 +659,13 @@
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
 					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + allOutputData.SPP.toFixed(3), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
+						{% if member %}
+						{"name":"Member Savings", "data": allOutputData.savings_allyears_array, "color": "rgb(41,94,17)"},
+						{"name":"Member Costs", "data": allOutputData.costs_allyears_array, "color": "rgb(88,9,79)"},
+						{% else %}
 						{"name":"Utility Savings", "data": allOutputData.savingsAllYears, "color": "rgb(41,94,17)"},
 						{"name":"Utility Costs", "data": allOutputData.costsAllYears, "color": "rgb(88,9,79)"},
+						{% endif %}
 						{"name":"Cumulative Return", "type":"spline", "data": allOutputData.cumulativeCashflow_total, "color": "purple"},
 					],
 					"yAxis":{"title":{"text":"Income ($)","style":{"color":"gray"}}},
@@ -593,9 +696,15 @@
 						{"name":"TESS Consumption Savings", "data": allOutputData.savings_consumption_TESS_allyears, "color": "rgba(92,174,99,0.5)"},
 						{"name":"Generator Demand Savings", "data": allOutputData.savings_peakDemand_GEN_allyears, "color": "rgba(139,195,27,1)"},
 						{"name":"Generator Consumption Savings", "data": allOutputData.savings_consumption_GEN_allyears, "color": "rgba(139,195,27,0.5)"},
+						{% if member %}
+						{"name":"BESS Costs", "data": allOutputData.costs_allyears_BESS, "color": "rgb(116,40,129)"},
+						{"name":"TESS Costs", "data": allOutputData.costs_allyears_TESS, "color": "rgb(152,110,172)"},
+						{"name":"Generator Costs", "data": allOutputData.costs_allyears_GEN, "color": "rgb(195,164,207)"},
+						{% else %}
 						{"name":"BESS Incentives", "data": allOutputData.totalCosts_BESS_allyears, "color": "rgb(116,40,129)"},
 						{"name":"TESS Incentives", "data": allOutputData.totalCosts_TESS_allyears, "color": "rgb(152,110,172)"},
 						{"name":"Generator Incentives", "data": allOutputData.totalCosts_GEN_allyears, "color": "rgb(195,164,207)"},
+						{% endif %}
 						//{"name":"Peak Shift Savings", "data": allOutputData.timeshift_savings_allTech_allyears, "color": "rgb(152,251,152)"},
 						//{"name":"Total Demand Charge Savings", "data": allOutputData.totalPeakDemandSavings_allDER_allyears, "color": "rgb(152,251,152)"},
 						//{"name":"Startup Costs", "data": allOutputData.startupCosts_allyears, "color": "rgb(240,128,128)"},
@@ -630,9 +739,15 @@
 					{"name":"Heat Pump Consumption Savings","data":allOutputData.vbatResults_hp_consumption_savings_allyears, "color": "rgb(58,147,195)"},
 					{"name":"Air Conditioner Peak Demand Savings","data":allOutputData.vbatResults_ac_peakDemand_savings_allyears,"color":"rgba(142,196,222,0.5)"},
 					{"name":"Air Conditioner Consumption Savings","data":allOutputData.vbatResults_ac_consumption_savings_allyears,"color":"rgb(142,196,222)"},
+					{% if member %}
+					{"name":"Water Heater Costs","data":allOutputData.costs_allyears_wh,"color": "rgb(179,21,41)"},
+					{"name":"Heat Pump Costs","data":allOutputData.costs_allyears_hp,"color": "rgb(215,95,76)"},
+					{"name":"Air Conditioner Costs","data":allOutputData.costs_allyears_ac,"color": "rgb(246,164,130)"}
+					{% else %}
 					{"name":"Water Heater Incentives","data":allOutputData.vbatResults_wh_costs_allyears,"color": "rgb(179,21,41)"},
 					{"name":"Heat Pump Incentives","data":allOutputData.vbatResults_hp_costs_allyears,"color": "rgb(215,95,76)"},
 					{"name":"Air Conditioner Incentives","data":allOutputData.vbatResults_ac_costs_allyears,"color": "rgb(246,164,130)"}
+					{% endif %}
 				],
 				"yAxis":{"title":{"text":"Income ($)","style":{"color":"gray"}}},
 				"chart":{"marginBottom":55,"zoomType":"x","renderTo":"cashFlowChartDiv3","type":"column","marginRight":20,"height":250,"width":1000},

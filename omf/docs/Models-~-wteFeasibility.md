@@ -208,7 +208,6 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
 ## Related Models
 
-- [derUtilityCost](Models-~-derUtilityCost.md): the utility DER program cost model this model was derived from; it shares the monthly cost table, Fval demand-savings method and cash-flow charts, and models batteries, thermal storage and generators.
-- [derConsumer](Models-~-derConsumer.md): consumer-side DER savings using the same REopt.jl generator workflow.
+- [derUtilityCost](Models-~-derUtilityCost.md): the utility DER program cost model this model was derived from; it shares the monthly cost table, Fval demand-savings method and cash-flow charts, and models batteries, thermal storage and generators; its Member perspective gives the consumer-side DER savings with the same REopt.jl generator workflow.
 - [microgridDesign](Models-~-microgridDesign.md): REopt-based sizing and dispatch of solar, wind, storage and fossil generation for a site, with full generator fuel and cost inputs.
 - [storagePeakShave](Models-~-storagePeakShave.md): monthly demand-charge savings from dispatching storage against peaks.

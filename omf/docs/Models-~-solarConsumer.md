@@ -122,4 +122,4 @@ There is no discounting, financing, tax credit or incentive in any case, and the
 - [solarCashflow](Models-~-solarCashflow.md): the utility-side view of member-owned rooftop solar, showing its effect on co-op revenue, power purchases and the bills of solar and non-solar members.
 - [solarFinancial](Models-~-solarFinancial.md): detailed cash flow, NPV and payback for an owned solar system, with more PV design and financial inputs.
 - [pvWatts](Models-~-pvWatts.md): runs the same PVWatts and NSRDB weather step with adjustable array settings, useful for checking the generation assumed here.
-- [derConsumer](Models-~-derConsumer.md): member-side economics of batteries, generators and thermal loads using real tariffs (hidden model).
+- [derUtilityCost](Models-~-derUtilityCost.md): in its Member perspective, member-side economics of batteries, generators and thermal loads using real tariffs (hidden model).

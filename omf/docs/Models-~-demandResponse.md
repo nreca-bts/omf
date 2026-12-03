@@ -126,6 +126,5 @@ Typical CPP program designs collected from U.S. utility tariffs around 2013 to 2
 
 - [vbatDispatch](Models-~-vbatDispatch.md): direct load control of thermostatic loads (a virtual battery) to reduce monthly peaks.
 - [vbatStacked](Models-~-vbatStacked.md): direct load control valued across wholesale cost, frequency regulation and upgrade deferral.
-- [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side costs and benefits of customer DER programs.
-- [derConsumer](Models-~-derConsumer.md) (experimental, hidden from the New Model menu): customer bill impacts of DER programs.
+- [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side costs and benefits of customer DER programs or, in its Member perspective, their customer bill impacts.
 - [forecastLoad](Models-~-forecastLoad.md): its Peak Likelihood mode forecasts peak days, which can help choose event days in practice instead of the perfect foresight assumed here.

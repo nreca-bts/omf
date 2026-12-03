@@ -44,7 +44,6 @@ from omf.models import disaggregation
 from omf.models import restoration
 from omf.models import resilientCommunity
 from omf.models import transformerPairing
-from omf.models import derConsumer
 from omf.models import derUtilityCost
 from omf.models import wildfireAnticipation
 from omf.models import evRange
@@ -62,6 +61,7 @@ storageArbitrage = storagePeakShave
 storageDeferral = storagePeakShave
 forecastTool = forecastLoad
 microgridControl = restoration
+derConsumer = derUtilityCost
 for _name, _module in list(globals().items()):
 	if getattr(_module, 'modelName', _name) != _name:
 		_sys.modules[f'omf.models.{_name}'] = _module
