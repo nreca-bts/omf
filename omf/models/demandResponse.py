@@ -64,7 +64,7 @@ def work(modelDir, inputDict):
 				demandList.append(row) #######demandList.append({'datetime': parse(row['timestamp']), 'power': float(row['power'])})
 			if len(demandList)!=8760: raise Exception
 	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
+		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough"
 		raise Exception(errorMessage)
 
 	demandCurve = [float(x[0]) for x in demandList]

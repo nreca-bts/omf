@@ -48,10 +48,10 @@ def work(modelDir, inputDict):
 	# loadShapeDataFileName and criticalLoadShapeDataFileName, that text wins over the stored files.
 	load_df = pd.read_csv(StringIO(inputDict.get('loadShape') or inputText(modelDir, inputDict, 'loadShapeDataFileName')), header=None)
 	if load_df.shape[0] != 8760:
-		raise Exception("Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
+		raise Exception("Loadshape CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough")
 	critical_load_df = pd.read_csv(StringIO(inputDict.get('criticalLoadShape') or inputText(modelDir, inputDict, 'criticalLoadShapeDataFileName')), header=None)
 	if critical_load_df.shape[0] != 8760:
-		raise Exception("Critical Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
+		raise Exception("Critical Loadshape CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough")
 	latitude = float(inputDict['latitude'])
 	longitude = float(inputDict['longitude'])
 	energyCost = float(inputDict['energyCost'])

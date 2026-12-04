@@ -5,23 +5,20 @@ installing a new technology) and then see how that change impacts feeder power f
 model also performs a simple cost/benefit analysis.
 """
 
-import json, os, sys, tempfile, webbrowser, time, shutil, datetime, subprocess, math, multiprocessing, traceback
+import json, os, sys, time, shutil, datetime, subprocess, math, multiprocessing, traceback
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import reduce
-from jinja2 import Template
 from flask import session
 
 # OMF imports
-import omf
 from omf import weather, web
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-fileName = os.path.basename(__file__)
-modelName = fileName[0:fileName.rfind('.')]
+modelName, template = metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
 tooltip = "The gridlabMulti model allows you to run multiple instances of GridLAB-D and compare their output visually."
@@ -29,48 +26,6 @@ tooltip = "The gridlabMulti model allows you to run multiple instances of GridLA
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
 _omfDir = os.path.dirname(_myDir)
-
-# Our HTML template for the interface:
-with open(pJoin(_myDir,modelName+".html"),"r") as tempFile:
-	template = Template(tempFile.read())
-
-def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
-	''' Render the model template to an HTML string.
-	By default render a blank one for new input.
-	If modelDir is valid, render results post-model-run.
-	If absolutePaths, the HTML can be opened without a server. '''
-	try:
-		with open(pJoin(modelDir,"allInputData.json")) as f:
-			inJson = json.load(f)
-		modelPath, modelName = pSplit(modelDir)
-		deepPath, user = pSplit(modelPath)
-		inJson["modelName"] = modelName
-		inJson["user"] = user
-		modelType = inJson["modelType"]
-		template = getattr(omf.models, modelType).template
-		allInputData = json.dumps(inJson)
-	except IOError:
-		allInputData = None
-	try:
-		with open(pJoin(modelDir,"allOutputData.json")) as f:
-			allOutputData = f.read()
-	except IOError:
-		allOutputData = None
-	if absolutePaths:
-		# Parent of current folder.
-		pathPrefix = _omfDir
-	else:
-		pathPrefix = ""
-	return template.render(allInputData=allInputData,
-		allOutputData=allOutputData, modelStatus=getStatus(modelDir), pathPrefix=pathPrefix,
-		datastoreNames=datastoreNames, modelName=modelType)
-
-def renderAndShow(modelDir, datastoreNames={}):
-	''' Render and open a template (blank or with output) in a local browser. '''
-	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False) as temp:
-		temp.write(renderTemplate(modelDir, absolutePaths=True))
-		temp.flush()
-		webbrowser.open("file://" + temp.name)
 
 def getStatus(modelDir):
 	''' Is the model stopped, running or finished? '''

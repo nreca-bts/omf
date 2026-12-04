@@ -86,6 +86,8 @@ We'll also add input validation so that only whole numbers can be submitted, via
 <input type="text" id="integer2" name="integer2" value="{{allInputDataDict.integer2}}" pattern="^\d+$" required="required"/>
 ```
 
+The page HTML-escapes every value it inserts, so inputs and outputs show exactly as typed. To insert HTML that work() builds, such as a table, add `| safe`, as in `{{ allOutputDataDict['tableHtml'] | safe }}`, and have work() escape any user text in that HTML, such as feeder object names, with `html.escape`. In a script, write a value with `| tojson`, as in `var size = {{ allInputDataDict.systemSize | tojson }};`, or read it from the page's `allInputData` and `allOutputData` objects.
+
 7. Restart the web server again and open the model. Test the model functionality by entering 123 and 456, re-running the integerSum model and confirming the result is now their sum, 579. We have now successfully created our first model to add up two numbers!
 
 ![4](./images/createFirstModel_newMod4.png)

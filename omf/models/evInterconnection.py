@@ -150,7 +150,7 @@ def work(modelDir, inputDict):
 		loadShapeList = list(csv.reader(inputText(modelDir, inputDict, 'loadShapeDataFileName').splitlines()))
 		if len(loadShapeList)!=8760: raise Exception
 	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
+		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough"
 		raise Exception(errorMessage)
 
 	loadShapeValue = [float(x[0]) for x in loadShapeList]

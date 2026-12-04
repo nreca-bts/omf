@@ -365,10 +365,10 @@
 						<th colspan="3" style="text-align: center;">Uncontrolled Solar</th>
 						<th colspan="3" style="text-align: center;">Controlled Solar</th>
 					</tr>
-					{{allOutputDataDict['inverter_header']}}
+					{{allOutputDataDict['inverter_header'] | safe}}
 				</thead>	
 				<tbody>
-					{{allOutputDataDict['inverter_table']}}
+					{{allOutputDataDict['inverter_table'] | safe}}
 				</tbody>
 			</table>
 		</div>
@@ -389,7 +389,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_base']}}
+				{{allOutputDataDict['motor_table_base'] | safe}}
 			</table>
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Solar</p>
@@ -408,7 +408,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_solar']}}
+				{{allOutputDataDict['motor_table_solar'] | safe}}
 			</table>
 		</div>
 	</div>
@@ -428,7 +428,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_controlled']}}
+				{{allOutputDataDict['motor_table_controlled'] | safe}}
 			</table>
 		</div>
 		{{ rawOutputFiles}}

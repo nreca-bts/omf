@@ -235,7 +235,7 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Customer Outage Cost</p>
 		<div id="customerOutageCostCalc" class="tightContent" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['customerOutageHtml'] }}
+			{{ allOutputDataDict['customerOutageHtml'] | safe }}
 		</div>
 		<p class="reportTitle">Customer Outage Histogram</p>
 		<div id="fig5" class="tightContent">
@@ -247,7 +247,7 @@
 		{% if allOutputDataDict['utilityOutageHtml'] %}
 		<p class="reportTitle" style="page-break-before:always">Utility Outage Cost</p>
 		<div id="utilityOutageCostCalc" class="tightContent">
-			{{ allOutputDataDict['utilityOutageHtml'] }}
+			{{ allOutputDataDict['utilityOutageHtml'] | safe }}
 		</div>
 		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Utility Outage Plot</p>
@@ -309,17 +309,17 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always"><label class="tooltip">Simulation-Constrained Metrics by Microgrid<span class="classic">LCI related metrics only consider loads in each microgrid that have LCI values.</span></label></p>
 		<div id="tradMetricsCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['tradMetricsHtml'] }}
+			{{ allOutputDataDict['tradMetricsHtml'] | safe }}
 		</div>
 		{% if allOutputDataDict['lciQuartTradMetricsHtml'] != "<!-- No LCI Quartile Table -->" %}
 		<p class="reportTitle" style="page-break-before:always"><label class="tooltip">Simulation-Constrained Metrics by LCI Quartiles<span class="classic">All metrics in this table are calculated only considering loads that have LCI values.</span></label></p>
 		<div id="lciQuartTradMetricsCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['lciQuartTradMetricsHtml'] }}
+			{{ allOutputDataDict['lciQuartTradMetricsHtml'] | safe }}
 		</div>
 		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Timeline</p>
 		<div id="outageCostCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['timelineStatsHtml'] }}
+			{{ allOutputDataDict['timelineStatsHtml'] | safe }}
 		</div>
 		<!-- Leaflet map directly inline with model-->
 		<p class="reportTitle">Outage Map and Time Slider</p>

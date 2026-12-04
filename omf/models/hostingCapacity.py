@@ -273,7 +273,7 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	except FileNotFoundError:
 		raise
 	except:
-		errorMessage = "AMI-Data CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-hostingCapacity#meter-data-input-csv-file-format'>OMF Wiki hostingCapacity</a>"
+		errorMessage = "AMI-Data CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-hostingCapacity#meter-data-input-csv-file-format"
 		raise Exception(errorMessage)
 	outputPathVoltageHC = Path(modelDir, 'outputMohcaVoltageHC.csv')
 	outputPathThermalHC = Path(modelDir, 'outputMohcaThermalHC.csv')

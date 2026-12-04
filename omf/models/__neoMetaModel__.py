@@ -7,15 +7,17 @@ import json, os, tempfile, webbrowser, math, shutil, datetime, multiprocessing, 
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import wraps
-from jinja2 import Template, Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup
 import pandas as pd
 import omf.models
 from omf import web
 
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
-# Model pages can import shared macros, such as the file chooser, from omf/templates.
-_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')))
+# Model pages can import shared macros, such as the file chooser, from omf/templates. Every value a page inserts is
+# HTML-escaped, so a page marks HTML that its model builds on purpose with |safe.
+_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')), autoescape=True)
 _omfDir = os.path.dirname(_myDir)
 
 def metadata(fileUnderObject):
@@ -154,6 +156,11 @@ def runForeground(modelDir):
 	print("FOREGROUND RUNNING", modelDir)
 	heavyProcessing(modelDir)
 
+def _renderBlock(source, **context):
+	''' Render a block of HTML that renderTemplate passes to every model page, escaping its values, and mark the result safe
+	so the page inserts it as HTML. '''
+	return Markup(_modelTemplateEnvironment.from_string(source).render(**context))
+
 def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	''' Render the model template to an HTML string.
 	By default render a blank one for new input.
@@ -217,7 +224,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 			{% endfor %}
 		</div>
 	'''
-	rawOutputFiles = Template(rawFilesTemplate).render(allOutputDataDict=outJson, allInputDataDict=inJson)
+	rawOutputFiles = _renderBlock(rawFilesTemplate, allOutputDataDict=outJson, allInputDataDict=inJson)
 	# Generate standard model buttons.
 	omfModelButtonsTemplate = '''
 		<div class="wideInput" style="text-align:right">
@@ -249,9 +256,9 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
 		<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
-		<script>currentUser="{{loggedInUser}}"</script>
+		<script>currentUser={{loggedInUser | tojson}}</script>
 		<script>modelStatus="{{modelStatus}}"</script>'''
-	omfHeaders = Template(omfHeadersTemplate).render(modelStatus=modelStatus, loggedInUser=loggedInUser, allInputDataDict=inJson, allOutputDataDict=outJson, pathPrefix=pathPrefix)
+	omfHeaders = _renderBlock(omfHeadersTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, allInputDataDict=inJson, allOutputDataDict=outJson, pathPrefix=pathPrefix)
 	# Generate standard OMF model title.
 	omfModelTitleTemplate = '''
 		<div id="header">
@@ -269,10 +276,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		</div>
 		{% endif %}
 		'''
-	omfModelTitle = Template(omfModelTitleTemplate).render(
+	omfModelTitle = _renderBlock(omfModelTitleTemplate,
 		allInputDataDict=inJson, showVersionWarning=bool(outJson and outJson.get("oldVersion")))
 	# Generate standard status content.
-	omfModelButtons = Template(omfModelButtonsTemplate).render(modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)
+	omfModelButtons = _renderBlock(omfModelButtonsTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)
 	now = datetime.datetime.now()
 	try:
 		mod_start = datetime.datetime.fromisoformat(inJson.get('runStartTime'))
@@ -294,7 +301,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		</div>
 		{% endif %}
 		'''
-	omfRunDebugBlock = Template(runDebugTemplate).render(modelStatus=modelStatus, stderr=inJson.get('stderr', ''), elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
+	omfRunDebugBlock = _renderBlock(runDebugTemplate, modelStatus=modelStatus, stderr=inJson.get('stderr', ''), elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
 	# Raw input output include.
 	return template.render(allInputData=allInputData, allOutputData=allOutputData, modelStatus=modelStatus, pathPrefix=pathPrefix,
 		datastoreNames=datastoreNames, modelName=modelType, allInputDataDict=inJson, allOutputDataDict=outJson, rawOutputFiles=rawOutputFiles, omfModelButtons=omfModelButtons, omfRunDebugBlock=omfRunDebugBlock, omfHeaders=omfHeaders, omfModelTitle=omfModelTitle)

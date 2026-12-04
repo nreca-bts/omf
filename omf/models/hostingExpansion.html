@@ -201,7 +201,7 @@
 		</table>
 	</div>
 	<script type="text/javascript">
-		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] }};
+		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] | tojson }};
 		var optUpgSortAscending = {{ 'true' if allOutputDataDict["optUpg_defaultSortDirection"] == 'asc' else 'false' }};
 
 		function sortOptUpgTable(columnIndex, keepDirection) {

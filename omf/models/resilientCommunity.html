@@ -127,7 +127,7 @@
 			] %}
 			{% for row in custVarList %}
 			<div class="shortInput">
-				<label class="tooltip">{{ row[0] }}<span class="classic">{{ row[1] }}</span></label>
+				<label class="tooltip">{{ row[0] }}<span class="classic">{{ row[1] | safe }}</span></label>
 			</div>
 			<div class="medInput", style="display:inline-flex; align-items:center; gap:8px;">
 				<label class="tooltip">Weight<span class="classic">Weight of each property relative to each other. To exclude a property, set this to 0.</span></label>

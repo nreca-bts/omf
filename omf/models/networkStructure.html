@@ -108,11 +108,11 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Connectivity Tests and Accuracy</p>
 		<div id="outageCostCalc" class="tightContent">
-			{{ allOutputDataDict['statsCalc'] }}
+			{{ allOutputDataDict['statsCalc'] | safe }}
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Support Vector Machine Results</p>
 		<div id="outageCostCalc" class="tightContent">
-			{{ allOutputDataDict['svmCalc'] }}
+			{{ allOutputDataDict['svmCalc'] | safe }}
 		</div>
 		<!-- TODO: Remove? -->
 		<!-- <script type="text/javascript">

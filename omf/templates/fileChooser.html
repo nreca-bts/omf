@@ -16,14 +16,14 @@ text there on the next Run. View, Edit and Clear let the user check, change or r
 (omfFileChooser in omf.js; styles in omf.css).
 #}
 {% macro file_chooser(file_input_id, name_id, data_file_name_id, accept='.csv') -%}
-{%- set stored = (allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept)) | e -%}
+{%- set stored = allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept) -%}
 {%- set x = data_file_name_id[:-12] -%}
 {%- set name = allInputDataDict[name_id] or (not allInputDataDict[data_file_name_id] and (allInputDataDict[x] or allInputDataDict[x ~ 'Data']) and stored) or '' -%}
 <div class="omfFileChooser" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
 	<input id="{{ file_input_id }}" name="{{ stored }}" type="file" accept="{{ accept }}" style="display:none" onchange="omfFileChooser.choose(this)">
 	<div class="omfFileChooserRow">
 		<label for="{{ file_input_id }}" class="fileButton">Choose File</label>
-		<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name | e }}" readonly class="uploadFileName">
+		<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name }}" readonly class="uploadFileName">
 		<span class="omfFileChooserEdited" hidden>edited</span>
 	</div>
 	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ stored }}" type="hidden">

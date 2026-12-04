@@ -195,11 +195,11 @@
 	<div id="output">
 		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data</p>
 		<div id="statsCalc" class="tightContent">
-			{{ allOutputDataDict['statsHtml'] }}
+			{{ allOutputDataDict['statsHtml'] | safe }}
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data (with FLISR Implemented)</p>
 		<div id="flisrStatsCalc" class="tightContent">
-			{{ allOutputDataDict['flisrStatsHtml'] }}
+			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
 		<p class="reportTitle">Outage Timeline for Input Data</p>
 		<div id="timeline" class="tightContent">

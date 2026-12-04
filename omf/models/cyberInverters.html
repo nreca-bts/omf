@@ -5,7 +5,7 @@
 	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
 	<script type="text/javascript">
 		function editDSS(modelName, fileName) {
-			studyUser = "{{allInputDataDict.user}}"
+			studyUser = {{allInputDataDict.user|tojson}}
 			window.open("/rawTextEdit/" + studyUser + "/" + modelName + "/" + fileName,  "_blank")
 		}
 		// Code to make the toggles work:
@@ -77,7 +77,7 @@
 <!--TODO: make circuitFileNameDSS also update when a file is uploaded through distNetViz-->
 			<div class="shortInput">
 				<label class="tooltip">Circuit Editor<span class="classic">Use a visual interface to upload, view, and manipulate a .dss circuit file.</span></label>
-				<button id="feederButton" type="button" onclick="editFeeder('{{allInputDataDict.modelName}}',1)" style="display:block;width:125px;">Open Editor</button>
+				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 			</div>
 			<div class="shortInput" style="display:none"><!--HACK:pass feeder name back and forth to backend.-->
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}">
@@ -164,8 +164,8 @@
 			Highcharts.setOptions({global: {useUTC: true}})
 			// Clean up the non-ISO date strings we get.
 			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb("{{allOutputDataDict.timeStamps[0]}}")
-			pointInterval = dateOb("{{allOutputDataDict.timeStamps[1]}}") - pointStart
+			pointStart = dateOb({{allOutputDataDict.timeStamps[0]|tojson}})
+			pointInterval = dateOb({{allOutputDataDict.timeStamps[1]|tojson}}) - pointStart
 			highChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x", "width":1000, "height":150},
 				"title":{"text":null},
@@ -184,14 +184,14 @@
 					myVal = eval(arr.join("+"))
 					if (typeof myVal == "undefined") {return 0} else {return myVal}
 				}
-				tPower = eval({{allOutputDataDict.Consumption.realPower}}.join("+"))
-				tLosses = eval({{allOutputDataDict.Consumption.losses}}.join("+"))
-				tDG = eval({{allOutputDataDict.Consumption.realDG}}.join("+"))
+				tPower = eval({{allOutputDataDict.Consumption.realPower|tojson}}.join("+"))
+				tLosses = eval({{allOutputDataDict.Consumption.losses|tojson}}.join("+"))
+				tDG = eval({{allOutputDataDict.Consumption.realDG|tojson}}.join("+"))
 				tLoads = tPower + tDG - tLosses 
 				dgExported = []
 				fromGrid = []
-				for (i = 0; i < {{allOutputDataDict.Consumption.realPower}}.length; i++) {
-					curVal = {{allOutputDataDict.Consumption.realPower}}[i]
+				for (i = 0; i < {{allOutputDataDict.Consumption.realPower|tojson}}.length; i++) {
+					curVal = {{allOutputDataDict.Consumption.realPower|tojson}}[i]
 					if (curVal < 0) {dgExported.push(curVal)} else {fromGrid.push(curVal)}
 				}
 				tDGExported = arrSum(dgExported)
@@ -266,11 +266,11 @@
 			<div id="powerTimeSeries"></div>
 			<script type="text/javascript">
 				// power series data
-				apparentPower = {{allOutputDataDict.Consumption.apparentPower}}
-				realPower = {{allOutputDataDict.Consumption.realPower}}
-				reactivePower = {{allOutputDataDict.Consumption.reactivePower}}
-				losses = {{allOutputDataDict.Consumption.losses}}
-				realDG = {{allOutputDataDict.Consumption.realDG}}
+				apparentPower = {{allOutputDataDict.Consumption.apparentPower|tojson}}
+				realPower = {{allOutputDataDict.Consumption.realPower|tojson}}
+				reactivePower = {{allOutputDataDict.Consumption.reactivePower|tojson}}
+				losses = {{allOutputDataDict.Consumption.losses|tojson}}
+				realDG = {{allOutputDataDict.Consumption.realDG|tojson}}
 				//reactiveDG = {{allOutputDataDict.Consumption.reactiveDG}}
 				apparentPowerSeries = {
 					"marker":{"enabled":false},
@@ -319,8 +319,8 @@
 		<div id="swingVoltageReport" class="tightContent">
 			<div id="voltageTimeSeries"></div>
 			<script type="text/javascript">
-				swingVoltage = {{allOutputDataDict.swingVoltage}}
-				downlineNodeVolts = {{allOutputDataDict.downlineNodeVolts}}
+				swingVoltage = {{allOutputDataDict.swingVoltage|tojson}}
+				downlineNodeVolts = {{allOutputDataDict.downlineNodeVolts|tojson}}
 				var swingVoltageSeries = {
 					"marker":{"enabled":false},
 					"color":"blue",
@@ -361,7 +361,7 @@
 		<div id="substationPowerFactorReport" class="tightContent">
 			<div id="powerFactorTimeSeries"></div>
 			<script type="text/javascript">
-				swingPf = {{allOutputDataDict.powerFactor}}
+				swingPf = {{allOutputDataDict.powerFactor|tojson}}
 				var swingPfSeries = {
 					"marker":{"enabled":false},
 					"color":"blue",
@@ -525,7 +525,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -549,7 +549,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -567,19 +567,19 @@
 				triplexMin = {
 					"marker": {"enabled":false}, 
 					"color":"skyblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Min}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Min|tojson}},
 					"name":"Min"
 				}
 				triplexMean = {
 					"marker":{"enabled":false}, 
 					"color":"royalblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Mean}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Mean|tojson}},
 					"name":"Mean"
 				}
 				triplexMax = {
 					"marker":{"enabled":false}, 
 					"color":"steelblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Max}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Max|tojson}},
 					"name":"Max"
 				}
 				var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))

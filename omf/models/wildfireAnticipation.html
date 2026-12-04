@@ -69,7 +69,7 @@
             {% if modelStatus == 'finished' %}
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value={{allInputDataDict.runTime}} readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			{% endif %}
             <div class="wideInput">
@@ -90,7 +90,7 @@
             <div class="wideInput">
                 <label>Draw areas of interest on the map</label>
                 <div id="inputMap" style="width: 100%; height: 800px; border-radius: 8px;"></div>
-                <input type="hidden" id="geojsonInput" name="geojsonInput" value='{{ allInputDataDict.geojsonInput | safe }}'>
+                <input type="hidden" id="geojsonInput" name="geojsonInput" value='{{ allInputDataDict.geojsonInput }}'>
                 <script>
                     // Initialize the map in the "inputMap" container.
                     const map = L.map('inputMap', { renderer: L.canvas() });

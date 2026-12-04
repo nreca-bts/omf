@@ -136,7 +136,7 @@
 		{% if allOutputDataDict.tableHtml %}
 		<p class="reportTitle" style="page-break-before:always">Protective Device Status</p>
 		<div id="protDevStatus" class="tightContent">
-			{{ allOutputDataDict.tableHtml }}
+			{{ allOutputDataDict.tableHtml | safe }}
 		</div>
 		{% endif %}
 		{{ rawOutputFiles }}

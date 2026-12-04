@@ -48,7 +48,7 @@ def work(modelDir, inputDict):
 		)
 		print(df.shape[0])
 	except ZeroDivisionError:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href = 'https://github.com/dpinney/omf/wiki/Models-~-storagePeakShave#demand-file-csv-format'>\nOMF Wiki storagePeakShave - Demand File CSV Format</a>"
+		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-storagePeakShave#demand-file-csv-format"
 		raise Exception(errorMessage)
 
 

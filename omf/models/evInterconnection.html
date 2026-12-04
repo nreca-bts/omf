@@ -216,11 +216,11 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Fuel Cost Comparison</p>
 		<div id="fuelCostCalc" class="tightContent">
-			{{ allOutputDataDict['fuelCostCalcHtml'] }}
+			{{ allOutputDataDict['fuelCostCalcHtml'] | safe }}
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Energy Cost Comparison</p>
 		<div id="energyCostCalc" class="tightContent">
-			{{ allOutputDataDict['energyCostCalcHtml'] }}
+			{{ allOutputDataDict['energyCostCalcHtml'] | safe }}
 		</div>
 		<!-- Voltage Drop Diagram Images -->
 		<p class="reportTitle" style="page-break-before:always">Voltage Drop Diagram</p>
@@ -259,18 +259,18 @@
 		<div id="protDevStatusDiagrams" class="tabPlots">
 			<div class="tightContent tabContent2 baseProtDevTable firstTab">
 				<div id="protDevStatus" class="tightContent tableContainer" style="max-height:300px; overflow-y: scroll;">
-					{{ allOutputDataDict['protDevTableHtml'] }}
+					{{ allOutputDataDict['protDevTableHtml'] | safe }}
 				</div>
 			</div>
 
 			<div class="tightContent tabContent2 loadProtDevTable">
 				<div id="loadProtDevStatus" class="tightContent tableContainer" style="max-height:300px; overflow-y: scroll;">
-					{{ allOutputDataDict['loadProtDevTableHtml'] }}
+					{{ allOutputDataDict['loadProtDevTableHtml'] | safe }}
 				</div>
 			</div>
 			<div class="tightContent tabContent2 REoptProtDevTable">
 				<div id="REoptProtDevStatus" class="tightContent tableContainer" style="max-height:300px; overflow-y: scroll;">
-					{{ allOutputDataDict['REoptProtDevTableHtml'] }}
+					{{ allOutputDataDict['REoptProtDevTableHtml'] | safe }}
 				</div>
 			</div>
 		</div>
