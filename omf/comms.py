@@ -532,7 +532,7 @@ def graphValidator(pathToOmdFile, inGraph):
 	try:
 		node_positions = {nodewithPosition: inGraph.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')}
 		for edge in nx.edges(inGraph):
-			validator = (node_positions[edge[0]] or nxG.nodes[edge[1]])
+			validator = (node_positions[edge[0]], node_positions[edge[1]])
 	except KeyError:
 		raise Exception('Network coordinates are not in the .omd tree. Use the anonymize menu in the circuit editor to generate a circuit with valid coordinates.')
 		'''
