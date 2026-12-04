@@ -1667,7 +1667,6 @@ def distribution_get(owner, modelName, feeder_num):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		data = json.load(f)
-	feeder = json.dumps(data)
 	jasmine = spec = None
 	if request.path.endswith('/test') and User.cu() == 'admin':
 		from omf.static.testFiles.test_distNetVizInterface import helper
@@ -1684,12 +1683,12 @@ def distribution_get(owner, modelName, feeder_num):
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
 	dssSchema = True if data.get('syntax','') == 'DSS' else False
 	if dssSchema:
-		component_json = get_components(schema='dss')
+		components = get_components(schema='dss')
 	else:
-		component_json = get_components()
+		components = get_components()
 	return render_template(
-		'distNetViz.html', thisFeederData=feeder, thisFeederName=feeder_name, thisFeederNum=feeder_num,
-		thisModelName=modelName, thisOwner=owner, components=component_json, jasmine=jasmine, spec=spec,
+		'distNetViz.html', thisFeederData=data, thisFeederName=feeder_name, thisFeederNum=feeder_num,
+		thisModelName=modelName, thisOwner=owner, components=components, jasmine=jasmine, spec=spec,
 		publicFeeders=public_feeders, userFeeders=user_feeders, showFileMenu=show_file_menu, currentUser=User.cu(), dssSchema=dssSchema)
 
 
@@ -1745,7 +1744,7 @@ def get_components(schema='gld'):
 				path = os.path.join(dirpath, name)
 				with locked_open(path) as f:
 					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
-	return json.dumps(components) # Turn the dictionary of objects into a string
+	return components
 
 
 @app.route("/checkConversion/<modelName>/<owner>", methods=["GET"])

@@ -578,7 +578,7 @@
             <div id="milsoftModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the milsoft upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'milsoftInput'}); return false;"
+                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'milsoftInput'}); return false;"
                     action="/milsoftImport/{{thisOwner}}" id="milsoftForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -612,7 +612,7 @@
             <div id="opendssModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'feederNameOpendss'}); return false;"
+                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'feederNameOpendss'}); return false;"
                     action="/opendssImport/{{thisOwner}}" id="opendssForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -642,7 +642,7 @@
             <div id="gridlabdModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'gridlabdInput'}); return false;"
+                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'gridlabdInput'}); return false;"
                     action="/gridlabdImport/{{thisOwner}}" id="gridlabdForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -672,7 +672,7 @@
             <div id="cymeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the cyme upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'cymeInput'}); return false;"
+                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'cymeInput'}); return false;"
                     action="/cymeImport/{{thisOwner}}" id="cymeForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -702,7 +702,7 @@
             <div id="scadaModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the scada loadshape. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;"
+                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;"
                     action="/scadaLoadshape/{{thisOwner}}/{{thisFeederName}}" id="scadaForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -729,7 +729,7 @@
             <div id="amiModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the ami modeling. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;"
+                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;"
                     action="/loadModelingAmi/{{thisOwner}}/{{thisFeederName}}" id="amiForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -760,7 +760,7 @@
             <div id="climateModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the climate data. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}) } return false;"
+                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}) } return false;"
                     action="/climateChange/{{thisOwner}}/{{thisFeederName}}" id="climateForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
@@ -803,7 +803,7 @@
             <div id="anonymizeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to anonymize THIS feeder. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;" action="/anonymize/{{thisOwner}}/{{thisFeederName}}" id="anonymizeForm">
+                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;" action="/anonymize/{{thisOwner}}/{{thisFeederName}}" id="anonymizeForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -1021,7 +1021,7 @@
         </div>
 	</body>
 </html>
-<script id="feederInsert">let gReadFeeder = {% if thisFeederData %}{{ thisFeederData | safe }}{% else %}null{% endif %}; 
+<script id="feederInsert">let gReadFeeder = {{ thisFeederData | default(none) | tojson }};
 </script>
 <style id="jqueryCssInsert">
 </style>
@@ -1058,13 +1058,13 @@
 //**************************************************
 
 "use strict";
-let gThisFeederName = "{% if thisFeederName %}{{ thisFeederName | safe }}{% else %}null{% endif %}";
-const gThisFeederNum = {% if thisFeederNum %}{{ thisFeederNum | safe }}{% else %}null{% endif %}; 
-let gThisModelName = "{% if thisModelName %}{{ thisModelName | safe }}{% else %}null{% endif %}"; 
-const gThisOwner = "{% if thisOwner %}{{ thisOwner | safe }}{% else %}null{% endif %}"; 
-const gCurrentUser = "{% if currentUser %}{{ currentUser | safe }}{% else %}null{% endif %}"
-const gPublicFeeders = {% if publicFeeders %}{{ publicFeeders | safe }}{% else %}null{% endif %};
-const gUserFeeders = {% if userFeeders %}{{ userFeeders | safe }}{% else %}null{% endif %}; 
+let gThisFeederName = {{ thisFeederName | default(none) | tojson }};
+const gThisFeederNum = {{ thisFeederNum | default(none) | tojson }};
+let gThisModelName = {{ thisModelName | default(none) | tojson }};
+const gThisOwner = {{ thisOwner | default(none) | tojson }};
+const gCurrentUser = {{ currentUser | default(none) | tojson }};
+const gPublicFeeders = {{ publicFeeders | default(none) | tojson }};
+const gUserFeeders = {{ userFeeders | default(none) | tojson }};
 const gWriteFeeder = deepCopy(gReadFeeder);
 let gTree; // A wrapper around the gWriteFeeder.tree data structure. Has methods for accessing and modifying the data.
 let gComponentManager; // A wrapper around all component.json objects.
@@ -1604,7 +1604,7 @@ function createComponentManager() {
 
 // Insert the components into the gComponentManager
 (() => {
-    const components = {% if components %}{{ components | safe }}{% else %}null{% endif %};
+    const components = {{ components | default(none) | tojson }};
     gComponentManager = createComponentManager();
     Object.values(components).forEach(c => {
         gComponentManager.insert(c);

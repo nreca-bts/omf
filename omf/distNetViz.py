@@ -5,7 +5,7 @@ insertion, component extraction, and local visualization launch helpers.
 
 import tempfile, shutil, os, fileinput, json, webbrowser, sys
 import networkx as nx
-from jinja2 import Template
+from jinja2 import Environment
 import omf
 from omf.solvers.gridlabd import feeder
 from omf.solvers import opendss
@@ -69,7 +69,7 @@ def get_components():
 				path = os.path.join(dirpath, name)
 				with open(path) as f:
 					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
-	return json.dumps(components) # Turn the dictionary of objects into a string
+	return components
 
 def viz_mem(feederTreeObj, forceLayout=False, outputPath=None, outputName='viewer.html', open_file=True):
 	''' Visualize a distribution system that's already in memory. '''
@@ -126,12 +126,14 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 	# TEMPLATE HACKING
 	with open(omf.omfDir + '/templates/distNetViz.html') as f:
 		templateString = f.read()
-	template = Template(templateString)
+	environment = Environment(autoescape=True)
+	environment.policies['json.dumps_kwargs'] = {'sort_keys': False} # Keep feeder key order, as web.py does.
+	template = environment.from_string(templateString)
 	def id():
 		return ""
-	component_json = get_components()
-	rend = template.render(thisFeederData=json.dumps(thisFeed), thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
-		thisModelName="Local Filesystem", thisOwner="NONE", components=component_json, jasmine=None, spec=None,
+	components = get_components()
+	rend = template.render(thisFeederData=thisFeed, thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
+		thisModelName="Local Filesystem", thisOwner="NONE", components=components, jasmine=None, spec=None,
 		publicFeeders=[], userFeeders=[], csrf_token=id, showFileMenu=False, currentUser=None, dssSchema=dss_schema
 	)
 	with open(tempDir + '/' + outputName, 'w') as outFile:
