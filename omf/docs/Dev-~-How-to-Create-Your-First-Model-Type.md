@@ -92,6 +92,26 @@ The page HTML-escapes every value it inserts, so inputs and outputs show exactly
 
 ![4](./images/createFirstModel_newMod4.png)
 
+### Add a Test Case
+
+The test case runs the model from the command line with pre-set values, without needing to run the entire OMF web application and manually enter the inputs. The skeleton's _tests() creates a model with the default inputs in new(), runs it, and shows the result; a model created in the web application starts with the same defaults. The skeleton's defaults are for its two inputs, input1 and input2, but these input names are outdated for our new model. These must be modified to work with the integerSum model by changing their names and default values.
+
+8. In new()'s defaultInputs, change the names input1 and input2 to integer1 and integer2, updating their default values as well.
+
+```
+"input1": "abc1 Easy as...",
+"input2": "123 Or Simple as...",
+```
+
+Becomes:
+
+```
+"integer1": "123",
+"integer2": "456",
+```
+
+9. You can run the test by executing `python -m omf.runAllTests omf.models.integerSum` at the command line, from the folder that holds your copy of the OMF code (the one with pyproject.toml). It should display output similar to when running the model from the web interface by opening two new browser tabs, one with the inputs before the run and one with the output derived from the test inputs.
+
 ### Add a File Input
 
 A model that reads a data file, such as a load shape, takes it through the shared file chooser. The browser uploads the file when the user clicks Run Model, the OMF saves it in the model's folder, and work() reads it there. Each file input needs three pieces; this example adds an hourly load shape.
@@ -123,23 +143,3 @@ path = inputPath(modelDir, inputDict, "loadShapeDataFileName")
 ```
 
 Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the chooser's View, Edit and Clear buttons.
-
-### Add a Test Case
-
-The test case runs the model from the command line with pre-set values, without needing to run the entire OMF web application and manually enter the inputs. The skeleton's _tests() creates a model with the default inputs in new(), runs it, and shows the result; a model created in the web application starts with the same defaults. The skeleton's defaults are for its two inputs, input1 and input2, but these input names are outdated for our new model. These must be modified to work with the integerSum model by changing their names and default values.
-
-8. In new()'s defaultInputs, change the names input1 and input2 to integer1 and integer2, updating their default values as well.
-
-```
-"input1": "abc1 Easy as...",
-"input2": "123 Or Simple as...",
-```
-
-Becomes:
-
-```
-"integer1": "123",
-"integer2": "456",
-```
-
-9. You can run the test by executing `python -m omf.runAllTests omf.models.integerSum` at the command line, from the folder that holds your copy of the OMF code (the one with pyproject.toml). It should display output similar to when running the model from the web interface by opening two new browser tabs, one with the inputs before the run and one with the output derived from the test inputs.
