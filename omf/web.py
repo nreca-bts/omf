@@ -2163,10 +2163,7 @@ def loadModelingAmi(owner, feederName):
 	"""
 	loadName = 'ami'
 	modelName = request.form.get('modelName', '')
-	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('amiError.txt', 'amiLoad.csv')]
-	for fp in filepaths:
-		if os.path.isfile(fp):
-			os.remove(fp)
+	_cleanup_error_files(path_manager.join('data', 'Model', owner, modelName))
 	ami_filepath = path_manager.join('data', 'Model', owner, modelName, loadName + '.csv')
 	request.files['amiFile'].save(ami_filepath)
 	importProc = Process(target=_background_load_modeling_ami, args=[owner, modelName, feederName, loadName])
@@ -2185,10 +2182,10 @@ def _background_load_modeling_ami(owner, modelName, feederName, loadName):
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
 		writeNewGlmAndPlayers(omdPath, ami_filepath, outDir)
-		os.remove(pid_filepath)
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('amiError')
+	os.remove(pid_filepath)
 
 
 # TODO: Check if rename mdb files worked
