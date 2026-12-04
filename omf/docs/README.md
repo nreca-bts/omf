@@ -71,7 +71,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [HTTP API Container](./Dev-~-HTTP-API-Container.md)
 * [Installation Instructions](./Dev-~-Installation-Instructions.md)
 * [Mac OS X GLD Install Instructions](./Dev-~-Mac-OS-X-GLD-Install-Instructions.md)
-* [Notes on calibrateFeeder.py](./Dev-~-Notes-on-calibrateFeeder.py.md)
 * [Packaging the OMF for Distribution](./Dev-~-Packaging-the-OMF-for-Distribution.md)
 
 ### Example Screenshots
