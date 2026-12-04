@@ -2464,15 +2464,14 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @write_permission_function
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
-	# Strip before checking: PathManager strips whitespace, so "ZPID.txt " would
-	# bypass an exact-match blocklist but resolve to the reserved name.
-	if fileName.strip() in _RESERVED_FILENAMES:
+	# Validate the file path BEFORE writing metadata to prevent second-order injection. Check the name PathManager
+	# writes, not the posted one: it drops characters such as '<' and NUL, so "PID.txt<" would be stored as PID.txt.
+	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
+	if not _modelFileName(os.path.basename(file_file)):
 		return 'Reserved filename', 400
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	# Validate the file path BEFORE writing metadata to prevent second-order injection
-	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
 	_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
 	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
