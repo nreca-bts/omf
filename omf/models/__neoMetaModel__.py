@@ -350,7 +350,7 @@ def getStatus(modelDir):
 def new(modelDir, defaultInputs, files=None):
 	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
 	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
-	the name defaultInputs gives that key. '''
+	the name defaultInputs gives that key; a missing file or key raises. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
 		if not alreadyThere:
@@ -358,11 +358,11 @@ def new(modelDir, defaultInputs, files=None):
 		defaultInputs["created"] = str(datetime.datetime.now())
 		with web.locked_open(pJoin(modelDir, "allInputData.json"),"w") as inputFile:
 			json.dump(defaultInputs, inputFile, indent = 4)
-		for key, source in (files or {}).items():
-			shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
-		return not alreadyThere
 	except:
 		return False
+	for key, source in (files or {}).items():
+		shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+	return not alreadyThere
 
 def inputPath(modelDir, inputDict, key):
 	''' Return the path of the input file that inputDict[key] names in modelDir, or None when there is none. '''
