@@ -361,7 +361,7 @@
 		<div id="substationPowerFactorReport" class="tightContent">
 			<div id="powerFactorTimeSeries"></div>
 			<script type="text/javascript">
-				swingPf = {{allOutputDataDict.powerFactor|tojson}}
+				swingPf = {{allOutputDataDict.powerFactor|default([])|tojson}}
 				var swingPfSeries = {
 					"marker":{"enabled":false},
 					"color":"blue",
@@ -393,7 +393,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [regname, regitems] of Object.entries({{allOutputDataDict.Regulator_Outputs|tojson}})) {
+			for (let [regname, regitems] of Object.entries({{allOutputDataDict.Regulator_Outputs|default({})|tojson}})) {
 				$("<div/>").appendTo("#newRegulatorReport")
 					.attr("class", "regContainer")
 					.attr("id", regname)
@@ -442,7 +442,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [capname, capitems] of Object.entries({{allOutputDataDict.Capacitor_Outputs|tojson}})) {
+			for (let [capname, capitems] of Object.entries({{allOutputDataDict.Capacitor_Outputs|default({})|tojson}})) {
 				$("<div/>").appendTo("#newCapbankReport")
 					.attr("class", "capContainer")
 					.attr("id", capname)
@@ -481,7 +481,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-				for (let [Name, state] of Object.entries({{allOutputDataDict.switchStates|tojson}})) {
+				for (let [Name, state] of Object.entries({{allOutputDataDict.switchStates|default({})|tojson}})) {
 					$("<div/>").appendTo("#newSwitchReport")
 						.attr("class", "switchContainer")
 						.attr("id", Name)
@@ -525,7 +525,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances|tojson}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances|default({})|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -549,7 +549,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage|tojson}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage|default({})|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -613,7 +613,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [busName,phsVolts] of Object.entries({{allOutputDataDict.Bus_Voltages|tojson}})) {
+			for (let [busName,phsVolts] of Object.entries({{allOutputDataDict.Bus_Voltages|default({})|tojson}})) {
 				$("<div/>").appendTo("#voltageImbalancesByBusReport")
 					.attr("class", "busContainer")
 					.attr("id", busName)
@@ -658,7 +658,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [invname, invitems] of Object.entries({{allOutputDataDict.Inverter_Outputs|tojson}})) {
+			for (let [invname, invitems] of Object.entries({{allOutputDataDict.Inverter_Outputs|default({})|tojson}})) {
 				invVoltage = invitems["Voltage"]
 				invPowerReal = invitems["Power_Real"]
 				invPowerImag = invitems["Power_Imag"]
@@ -741,7 +741,7 @@
 			<script type="text/javascript">	
 			//var dodFactor = parseFloat(allInputData.dodFactor) //We need an output for this from pyCigar, as it will be contained in the battery control spec
 			//dodFactor = 90 // hardcode allowable discharge
-			for (let [battName, battDat] of Object.entries({{allOutputDataDict.Battery_Outputs|tojson}})) {
+			for (let [battName, battDat] of Object.entries({{allOutputDataDict.Battery_Outputs|default({})|tojson}})) {
 				battSOC = battDat["SOC"]
 				battStatus = battDat["Charge_Status"]
 				battCycles = battDat["Cycles"]
