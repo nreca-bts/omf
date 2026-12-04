@@ -256,10 +256,9 @@ def new(modelDir):
 		'transformerCost': '50',
 		'regulatorCost': '70000',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'newLoadsDataFileName': 'workPlan/input_newLoads.csv'})
 	try:
 		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240.clean.dss.omd'), Path(modelDir, 'iowa240.clean.dss.omd'))
-		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'testFiles', modelName, 'input_newLoads.csv'), Path(modelDir, 'input_newLoads.csv'))
 	except:
 		return False
 	return creationCode
