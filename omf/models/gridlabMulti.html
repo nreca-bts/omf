@@ -181,11 +181,11 @@
 				// Put the feeders in:
 				firstFeeder = true
 				for (key in allInputData) {
-					if (key.substring(0,6) == "feeder") {
+					if (/^feederName\d+$/.test(key)) {
 						var feederNum = key.substring(10,key.length)
 						// alert(feederNum)
 						var container = gebi("feederContainer")
-						var feederBlockText = '<div class="feederList shortInput"><label for="FEEDERNUM"><span class="feeder-number">FEEDERNAME</span></label>PLUSMINUS<br><input type="hidden" id="feederNameFEEDERNUM" name="feederNameFEEDERNUM" value="FEEDERNAME"><button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,FEEDERNUM);" style="display:inline-block" class="stoppedInline postRunInline">Open Editor</button></div>'
+						var feederBlockText = '<div class="feederList shortInput"><label for="FEEDERNUM"><span class="feeder-number"></span></label>PLUSMINUS<br><input type="hidden" id="feederNameFEEDERNUM" name="feederNameFEEDERNUM"><button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,FEEDERNUM);" style="display:inline-block" class="stoppedInline postRunInline">Open Editor</button></div>'
 						// First feeder has add button, the rest have minus:
 						var addButton = '<a class="add-feeder postRunInline stoppedInline" onclick="addFeeder()" title="Add feeder">&#x2295;</a>'
 						var remButton = '<a class="remove-feeder postRunInline stoppedInline" onclick="remFeeder()" title="Remove feeder">&#8854;</a>'
@@ -197,11 +197,13 @@
 						// 	var feederBlockText = feederBlockText.replace(/PLUSMINUS/g,remButton)
 						// }
 						var feederBlockText = feederBlockText.replace(/PLUSMINUS/g,"")//TODO: remove me when buttons work.
-						var feederBlockText = feederBlockText.replace(/FEEDERNAME/g, allInputData[key])
 						var feederBlockText = feederBlockText.replace(/FEEDERNUM/g, feederNum)
 						// alert(feederBlockText)
 						// alert(allInputData[key])
 						container.innerHTML += feederBlockText
+						// The feeder name is text, so set it after the markup.
+						var feederBlock = container.lastChild
+						feederBlock.querySelector("span").textContent = feederBlock.querySelector("input").value = allInputData[key]
 					}
 				}
 			</script>
@@ -250,7 +252,7 @@
 		<script type="text/javascript">
 		if (typeof(allInputData.stderr) !== 'undefined') {
 			gebi('stopIndicator').style.visibility = 'visible'
-			gebi('errorText').innerHTML = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
+			gebi('errorText').textContent = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
 		</script>
 	</div>
 	<script type="text/javascript">
@@ -267,7 +269,7 @@
 						$("<pre/>").appendTo("#runtimeStatsReport")
 							.attr("id", "stderr_" + study)
 							.attr("class", "stdoutBlock")
-						gebi("stderr_" + study).innerHTML = study + "\n\n" + allOutputData["failures"][name]["stderr"]
+						gebi("stderr_" + study).textContent = study + "\n\n" + allOutputData["failures"][name]["stderr"]
 					}
 				})
 			}
@@ -869,7 +871,7 @@
 						.attr("id", "stdout_" + study)
 						.attr("class", "stdoutBlock")
 						.attr("style", "margin:5 0 5 0")
-					gebi("stdout_"+study).innerHTML = study + "\n"+allOutputData[study].stdout
+					gebi("stdout_"+study).textContent = study + "\n"+allOutputData[study].stdout
 				}
 				// TODO: add stderr if some failed feeders exist.
 			</script>
