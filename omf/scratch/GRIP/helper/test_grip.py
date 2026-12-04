@@ -745,20 +745,6 @@ class TestTransmissionViz(object):
 #mdbTestPath = omf.omfDir + '/static/testFiles/IEEE13.mdb'
 #response4 = requests.post('http://localhost:5100/cymeToGridlab', files={'mdb':open(mdbTestPath).read()})
 # print response4.content # it's a glm.
-#response5 = requests.post(
-#	files = {'glm': open(testGlmPath).read()},
-#	data = {
-#		'phase_variation': '0.15',
-#		'chance_constraint': '1.0',
-#		'critical_load_met': '0.98',
-#		'total_load_met': '0.5',
-#		'maxDGPerGenerator': '0.5',
-#		'dgUnitCost': '1000000.0',
-#		'generatorCandidates': '',
-#		'criticalLoads': ''
-#	}
-#)
-# print response5.content # it's a gfm model json.
 #response6 = requests.post('http://localhost:5100/gridlabRun', files={'glm':open(testGlmPath).read()})
 # print response6.content # it's a big json.
 
@@ -780,13 +766,6 @@ class TestTransmissionViz(object):
 #)
 # print response7.content
 
-#response8 = requests.post(
-#	files = {
-#		'gfm': response5.content,
-#		'asc': open(omf.omfDir + '/static/testFiles/wf_clip.asc').read()
-#	}
-#)
-# print response8.content # it's a json.
 # I SUFFER. KILL ME.
 #p.terminate()
 # Or just join and serve forever. I don't care.

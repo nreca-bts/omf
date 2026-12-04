@@ -1,12 +1,11 @@
 ''' As of January 2026 - nrelsam2013 is removed from the OMF. Please use PySAM'''
 
 ''' Web server exposing HTTP API for GRIP. '''
-import os, traceback, tempfile, platform, zipfile, subprocess, time, shutil, sys, datetime, numbers
+import os, traceback, tempfile, zipfile, subprocess, time, shutil, sys, datetime, numbers
 from functools import wraps
 from multiprocessing import Process
 import matplotlib.pyplot as plt
 from flask import Flask, request, send_from_directory, make_response, json, abort, redirect, url_for, jsonify
-import omf
 from omf import distNetViz, feeder, milToGridlab, network
 from omf import cymeToGridlab as cymeToGridlab_
 from omf.models import transmission

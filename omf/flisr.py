@@ -16,7 +16,7 @@ import omf.distNetViz
 
 def safeInt(x):
 	"""
-	Perform safe int processing for the flisr model.
+	Return int(x), or 0 if x cannot be converted.
 	"""
 	try: return int(x)
 	except: return 0
