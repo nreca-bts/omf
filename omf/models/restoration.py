@@ -3,7 +3,7 @@ omf.models.restoration is a new model currently under development. Check back in
 coming months for updates! It replaces the microgridControl model, whose settings file,
 cached PowerModelsONM output and utility outage cost options it keeps.
 """
-import re, json, os, shutil, csv, math, io
+import re, json, os, shutil, csv, math, io, html
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
@@ -201,7 +201,7 @@ def microgridTimeline(outputTimeline, modelDir):
 				loadBeforeStr = '{0:.3f}'.format(float(loadBeforeStr))+' kW'
 			if str(loadAfterStr) not in loadStringDict:
 				loadAfterStr = '{0:.3f}'.format(float(loadAfterStr))+' kW'
-			new_html_str += '<tr><td>' + str(outputTimeline.loc[row, 'device']) + '</td><td>' + str(outputTimeline.loc[row, 'time']) + '</td><td>' + str(outputTimeline.loc[row, 'action']) + '</td><td>' + loadBeforeStr + '</td><td>' + loadAfterStr + '</td></tr>'
+			new_html_str += '<tr><td>' + html.escape(str(outputTimeline.loc[row, 'device'])) + '</td><td>' + str(outputTimeline.loc[row, 'time']) + '</td><td>' + str(outputTimeline.loc[row, 'action']) + '</td><td>' + loadBeforeStr + '</td><td>' + loadAfterStr + '</td></tr>'
 		new_html_str +="""</tbody></table>"""
 		return new_html_str
 	# print all intermediate and final costs
@@ -230,7 +230,7 @@ def customerOutageTable(customerOutageData, outageCost, modelDir):
 				<tbody>"""
 		row = 0
 		while row < len(customerOutageData):
-			new_html_str += '<tr><td>' + str(customerOutageData.loc[row, 'Customer Name']) + '</td><td>' + str(customerOutageData.loc[row, 'Duration']) + '</td><td>' + str(customerOutageData.loc[row, 'Season']) + '</td><td>' + '{0:.2f}'.format(customerOutageData.loc[row, 'Time Average kW']) + '</td><td>' + str(customerOutageData.loc[row, 'Business Type']) + '</td><td>' + str(customerOutageData.loc[row, 'Load Name']) + '</td><td>' + "${:,.2f}".format(outageCost[row])+ '</td></tr>'
+			new_html_str += '<tr><td>' + html.escape(str(customerOutageData.loc[row, 'Customer Name'])) + '</td><td>' + str(customerOutageData.loc[row, 'Duration']) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Season'])) + '</td><td>' + '{0:.2f}'.format(customerOutageData.loc[row, 'Time Average kW']) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Business Type'])) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Load Name'])) + '</td><td>' + "${:,.2f}".format(outageCost[row])+ '</td></tr>'
 			row += 1
 		new_html_str +="""</tbody></table>"""
 		return new_html_str
@@ -627,7 +627,7 @@ def tradMetricsByMgTable(outputTimeline, loadMgDict, startTime, numTimeSteps, mo
 							<td>{ metrics["Average LCIxPriorities"] }</td>''' if useLci == 'Yes' else ''
 		mg_html_str += f"""
 						<tr>
-							<td>Microgrid ID: {mg}</td>
+							<td>Microgrid ID: {html.escape(str(mg))}</td>
 							<td>{ metrics["SAIDI"] }</td>
 							<td>{ metrics["SAIFI"] }</td>
 							<td>{ metrics["CAIDI"] }</td>
@@ -1664,10 +1664,10 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			else:
 				coordStr = f'({rawCoords[0][1]},{rawCoords[0][0]}), ({rawCoords[1][1]},{rawCoords[1][0]})'
 			props['popupContent'] =	f'''Location: <b>{coordStr}</b><br>
-										Device: <b>{name}</b><br>
+										Device: <b>{html.escape(str(name))}</b><br>
 										''' 
 			if mgID: 
-				props['popupContent'] += f'Microgrid ID: <b>{mgID}</b>'
+				props['popupContent'] += f'Microgrid ID: <b>{html.escape(str(mgID))}</b>'
 			if kW:
 				props['popupContent'] += f'<br>kW: <b>{smartRound(kW,3)}</b>'
 				kWPropDict[name] = kW
@@ -1697,7 +1697,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				'loadBefore': loadBefore,
 				'loadAfter': loadAfter,
 				'popupContent': f'''Location: <b>{coordStrFormatter(str(coordStr))}</b><br>
-									Device: <b>{str(device)}</b><br>
+									Device: <b>{html.escape(str(device))}</b><br>
 									{hr4Popup}<br>Latest Action: <b>{str(action)}</b><br>
 									Timestep: <b>{str(time)}</b><br>
 									Before: <b>{str(smartRound(loadBefore,3))}{units}</b><br>
@@ -1711,7 +1711,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				if obMgDict != None:
 					mgID = obMgDict.get(str(device),'no MG ID')
 					dev_dict['properties']['microgrid_id'] = mgID
-					dev_dict['properties']['popupContent'] = dev_dict['properties']['popupContent'].replace(f'{hr4Popup}<br>Latest Action', f'Microgrid ID: <b>{mgID}</b><br>{hr4Popup}<br>Latest Action')
+					dev_dict['properties']['popupContent'] = dev_dict['properties']['popupContent'].replace(f'{hr4Popup}<br>Latest Action', f'Microgrid ID: <b>{html.escape(str(mgID))}</b><br>{hr4Popup}<br>Latest Action')
 				obkW = kWPropDict.get(device)
 				if obkW != None:
 					dev_dict['properties']['kW'] = obkW

@@ -7,7 +7,7 @@ substation regulator at a baseline and a lowered tap, and interpolates them to e
 month's average and peak load.
 """
 
-import json, os, shutil, math, calendar, base64
+import json, os, shutil, math, calendar, base64, html
 from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
@@ -409,8 +409,8 @@ def work(modelDir,inputDict):
 		if not voltageNodeExists:
 			if outData.get('warnings','') != '':
 				previousWarning = outData['warnings']
-				outData['warnings'] = previousWarning + ' The voltage node: ' + str(inputDict.get('voltageNodes', 0)) + ' does not exist in the feeder.'
-			else: outData['warnings'] = '<strong>WARNING:</strong> The voltage node <i>' + str(inputDict.get('voltageNodes', 0)) + '</i> does not exist in the feeder.'
+				outData['warnings'] = previousWarning + ' The voltage node: ' + html.escape(str(inputDict.get('voltageNodes', 0))) + ' does not exist in the feeder.'
+			else: outData['warnings'] = '<strong>WARNING:</strong> The voltage node <i>' + html.escape(str(inputDict.get('voltageNodes', 0))) + '</i> does not exist in the feeder.'
 	except:
 		pass
 	return outData

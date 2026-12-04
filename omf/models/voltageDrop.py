@@ -3,7 +3,7 @@ The voltageDrop model runs loadflow in OpenDSS to show system voltages at all no
 one line of a GridLAB-D feeder, operate the fuses, reclosers, switches and sectionalizers as GridLAB-D 4.0 did,
 and show the circuit they leave.
 """
-import json, os, tempfile, shutil, csv, math, base64, glob, warnings, io, contextlib, collections, copy, re
+import json, os, tempfile, shutil, csv, math, base64, glob, warnings, io, contextlib, collections, copy, re, html
 from os.path import join as pJoin
 import networkx as nx
 import matplotlib
@@ -720,7 +720,7 @@ def drawTable(path, final=None):
 	types, initial, states = _protDevStates(_readFeeder(path)[0])
 	if final is None:
 		final = states
-	phaseStates = lambda states: ''.join("Phase " + phase + " = " + state + "</br>" for phase, state in states.items())
+	phaseStates = lambda states: ''.join("Phase " + phase + " = " + html.escape(state) + "</br>" for phase, state in states.items())
 	html_str = """
 		<table cellpadding="0" cellspacing="0">
 			<thead>
@@ -734,8 +734,8 @@ def drawTable(path, final=None):
 			</thead>
 			<tbody>"""
 	for device, init in initial.items():
-		changes = ''.join("Phase " + phase + " : " + init[phase] + " -> " + state + "</br>" for phase, state in final[device].items() if phase in init and init[phase] != state)
-		html_str += "<tr><td>" + device + "</td><td>" + types[device].capitalize() + " (" + PROT_DEVICES[types[device]] + ")</td><td>" + phaseStates(init) + "</td><td>" + phaseStates(final[device]) + "</td>"
+		changes = ''.join("Phase " + phase + " : " + html.escape(init[phase]) + " -> " + html.escape(state) + "</br>" for phase, state in final[device].items() if phase in init and init[phase] != state)
+		html_str += "<tr><td>" + html.escape(device) + "</td><td>" + types[device].capitalize() + " (" + PROT_DEVICES[types[device]] + ")</td><td>" + phaseStates(init) + "</td><td>" + phaseStates(final[device]) + "</td>"
 		html_str += ("<td style=\"color: red;\">" + changes if changes else "<td>No Change") + "</td></tr>"
 	return html_str + """</tbody></table>"""
 
