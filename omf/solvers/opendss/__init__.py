@@ -1480,7 +1480,7 @@ def _tests():
 				# involts = getVoltages(ckt, keep_output=True, outdir=outdir, output_filename=involts_loc)
 				# outvolts_loc = outckt_loc[:-4] + '_volts.dss'
 				# outvolts = getVoltages(outckt_loc, keep_output=True, outdir=outdir, output_filename=outvolts_loc)
-				# rsumm_P, rsumm_D = voltageCompare(involts, outvolts, saveascsv=True, with_plots=False, outdir=outdir, outfilebase=ckt[:-4])		
+				# rsumm_P, rsumm_D = voltageCompare(involts, outvolts, saveascsv=True, with_plots=False, outdir=outdir, outfilebase=ckt[:-4])
 				# maxPerrM = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' magnitude')]
 				# maxPerrM = pd.Series(maxPerrM).max()
 				# maxPerrA = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' angle')]
@@ -1493,7 +1493,7 @@ def _tests():
 				# os.remove(outckt_loc)
 				# rmtree(outdir)
 				#print('Objects removed: %s (of %s).\nPercent reduction: %s%%\nMax RMSPE for voltage magnitude: %s%%\nMax RMSPE for voltage angle: %s%%\nMax RMSE for voltage magnitude: %s\nMax RMSE for voltage angle: %s\n'%(oldsz-newsz, oldsz, (oldsz-newsz)*100/oldsz, maxPerrM, maxPerrA, maxDerrM, maxDerrA)) # DEBUG
-				# errlim = 0.30 # threshold of 30% error between reduced files. 
+				# errlim = 0.30 # threshold of 30% error between reduced files.
 				# assert maxPerrM <= errlim*100, 'The voltage magnitude error between the compared files exceeds the allowable limit of %s%%.'%(errlim*100)
 		finally:
 			os.chdir(cwd)
