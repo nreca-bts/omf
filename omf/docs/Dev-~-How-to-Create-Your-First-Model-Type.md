@@ -2,7 +2,7 @@ This document explains how to create a new kind of model in the OMF.
 
 In this guide, we'll create a model named integerSum that adds two numbers and displays the result. Specifically, we will show how to start with the model skeleton files, adjust the file paths and modelType parameters, add new inputs and model logic, and finally create a default test case.
 
-It assumes that the developer has successfully installed and setup the OMF per the wiki instructions [here](./Dev-~-Installation-Instructions). Also please read the OMF [code style guide here](./Dev-~-Architecture-Notes).
+It assumes that the developer has successfully installed and setup the OMF per the wiki instructions [here](./Dev-~-Installation-Instructions.md). Also please read the OMF [code style guide here](./Dev-~-Architecture-Notes.md).
 
 ### Start With the modelSkeleton
 
@@ -140,7 +140,7 @@ loadShape = [float(x) for x in inputText(modelDir, inputDict, "loadShapeDataFile
 path = inputPath(modelDir, inputDict, "loadShapeDataFileName")
 ```
 
-Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs) describes the chooser's View, Edit and Clear buttons.
+Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the chooser's View, Edit and Clear buttons.
 
 ### Add a Test Case
 

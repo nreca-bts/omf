@@ -12,10 +12,10 @@ This tutorial will lead the user through an ad hoc solar analysis model, and sho
 
 Tutorial Contents:
 
-1. [Quick-Start Guide](./Walkthrough%20of%20a%20Solar%20Analysis#1-quick-start-guide)
-2. [Set-up and Log-in](./Walkthrough%20of%20a%20Solar%20Analysis#2--setup-and-login)
-3. [Feeders](./Walkthrough%20of%20a%20Solar%20Analysis#3--feeder-editing)
-4. [Additional Resources](./Walkthrough%20of%20a%20Solar%20Analysis#4--conclusion-and-additional-resources)
+1. [Quick-Start Guide](#1-quick-start-guide)
+2. [Set-up and Log-in](#2-setup-and-login)
+3. [Feeders](#3-feeder-editing)
+4. [Additional Resources](#4-conclusion-and-additional-resources)
 
 
 ## 1. Quick-Start Guide
@@ -38,7 +38,7 @@ In using the OMF there are several important conceptual terms to know:
 
 The rest of the tutorial will demonstrate how to perform an ad hoc solar analysis model, and showcase the other solar models that are available. 
 
-## 2.  Setup and Login
+## 2. Setup and Login
 
 This is the log-in screen to the OMF:
 
@@ -70,7 +70,7 @@ That allows the user to change their password.
 In the top middle of the homepage are the links **Models** (selected by default) and **Feeders**. Clicking Feeders will bring a new page that displays all of the public feeders by their name and status (ready or not ready). 
 
 
-##3.  Feeder Editing
+## 3. Feeder Editing
 
 ![Picture 4](images/solarAnalysisWalk_Picture_4.jpg)
 
@@ -145,7 +145,7 @@ The **Cost-Benefit Analysis** (Monetization Report) is dynamic and can be re-cal
 The **Model Runtime Statistics** show results from the profiler such as how long each object ran for, the simulation rate, and other stats.
 At this point, the analysis has run, the reports may be viewed at any time, and the final choice is whether to publish this analysis, or keep it private. Publishing the report makes it public- other users cannot delete public reports but they can view or duplicate them. 
 
-## 4.  Conclusion and Additional Resources
+## 4. Conclusion and Additional Resources
 
 A [video example](images/OMF_Preview.mp4) of a CVR analysis in the OMF is available.
 
