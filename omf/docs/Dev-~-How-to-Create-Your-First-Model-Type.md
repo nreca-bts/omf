@@ -1,6 +1,6 @@
 This document explains how to create a new kind of model in the OMF.
 
-In this guide, we'll create a model named integerSum that adds two numbers and displays the result. Specifically, we will show how to start with the model skeleton files, adjust the file paths and modelType parameters, add new inputs and model logic, and finally create a default test case.
+In this guide, we'll create a model named integerSum that adds two numbers and displays the result. Specifically, we will show how to start with the model skeleton files, make the new model appear in the OMF, add new inputs and model logic, and finally set the default inputs that its test case uses.
 
 It assumes that the developer has successfully installed and setup the OMF per the wiki instructions [here](./Dev-~-Installation-Instructions.md). Also please read the OMF [code style guide here](./Dev-~-Architecture-Notes.md).
 
@@ -8,56 +8,33 @@ It assumes that the developer has successfully installed and setup the OMF per t
 
 Every OMF model is described in a pair of files: a .py file that does the calculation, and an .html file that defines the user interface.
 
-0. Make a copy of the model skeleton python and template files: _modelSkeleton.py and _modelSkeleton.html, renaming them to "newModel.py" and "newModel.html". These are available under /omf/omf/models/.
+0. Make a copy of the model skeleton python and template files, modelSkeleton.py and modelSkeleton.html, naming the copies integerSum.py and integerSum.html. These are available under /omf/omf/models/.
 
-1. (The skeleton model has the minimum code required for a new OMF model. Don't delete any of it.)
+1. (The skeleton model has the minimum code required for a new OMF model: the metadata line, work(), new() and _tests(). Don't delete any of them.)
 
-2. Open the python file (integerSum.py) and modify the html template filename at line 16 to the name of your template. The previous path should contain modelSkeleton.html and be changed to integerSum.html.
-
-```
-with open(pJoin(__metaModel__._myDir,"modelSkeleton.html"),"r") as tempFile:
-template = Template(tempFile.read())
-```
-
-Becomes:
+2. Open the python file (integerSum.py). The skeleton is hidden from the New Model menu, so change
 
 ```
-with open(pJoin(__metaModel__._myDir,"integerSum.html"),"r") as tempFile:
-template = Template(tempFile.read())
+hidden = True
 ```
 
-This argument must be correct because it is passed to the renderTemplate function, which is responsible for loading all the inputs, outputs and other variables required by the user interface. The renderTemplate function is specifically used in the OMF for passing the input and output after the model successfully runs to the metaModel, the master controller of the OMF containing the functions common to all models which then loads the user interface on the web page.
-
-3. Open the template file integerSum.html, and change the title text on line 23 and modelType text on lines 30-31 to match the new model. 
+To:
 
 ```
-<p id="titleText">A barebones skeleton of a new model</p>
+hidden = False
 ```
 
-Becomes:
+The line above it, `modelName, template = __neoMetaModel__.metadata(__file__)`, takes the model's name from the python file's name and loads the template file with the same name, integerSum.html, so nothing else in the file needs renaming. The renderTemplate function renders that template with the model's inputs, outputs and the other variables the user interface needs.
+
+3. Add the model to `/omf/omf/models/__init__.py`, which imports every model the OMF offers, next to the other model imports:
 
 ```
-<p id="titleText">New Integer Sum Model</p>
+from omf.models import integerSum
 ```
 
-And
+The template integerSum.html needs no change yet: its page title and Model Type box show the model's name. Its Help? link opens this guide; when you write a page for your model, omf/docs/Models-~-integerSum.md, point the link at /docs/Models-~-integerSum as the other models do.
 
-```
-<div class="shortInput">
-	<label>Model Type <a href="./Models:-modelSkeleton" target="blank">Help?</a></label>
-	<input type="text" id="modelType" name="modelType" value="modelSkeleton" readonly/>
-</div>
-```
-Becomes:
-
-```
-<div class="shortInput">
-	<label>Model Type <a href="./Models:-integerSum" target="blank">Help?</a></label>
-	<input type="text" id="modelType" name="modelType" value="integerSum" readonly/>
-</div>
-```
-
-4. Now test the changes so far before proceeding. Create and run a new model in your web browser ensuring the parameters changed before are correct. For the Integer Sum Model we have been working with so far, the screen will look as follows:
+4. Now test the changes so far before proceeding. Restart the web server, which loads the models only when it starts. Pick integerSum from the New Model menu, name the new model, and click Run Model. For the Integer Sum Model we have been working with so far, the screen will look as follows:
 
 ![1](./images/createFirstModel_newMod1.png)
 ![2](./images/createFirstModel_newMod2.png)
@@ -65,15 +42,15 @@ Becomes:
 
 ### Add Inputs and Functionality
 
-You may have noticed the output does not mathematically add the sum of the two inputs as numbers. This is because the skeleton models logic only adds two inputs together as strings. The model has a run function where the logic for such operations should reside. We will modify the section in skeleton run function after "Model operations goes here".
+You may have noticed the output does not mathematically add the sum of the two inputs as numbers. This is because the default inputs are text, which the skeleton joins as strings. The model has a work function where the logic for such operations should reside. We will modify the section in the skeleton's work function after "Model operations goes here".
 
-5. Go to the section “Model operations goes here” at line 43. Modify the lines after line 43. For the integer sum model, the prior code from the skeleton will only have to be slightly modified to achieve the functionality desired. 
+5. Go to the section "Model operations goes here" in work(). For the integer sum model, the prior code from the skeleton will only have to be slightly modified to achieve the functionality desired.
 
 ```
 # Model operations goes here.
 inputOne = inputDict.get("input1", 123)
 inputTwo = inputDict.get("input2", 867)
-output = inputOne + inputTwo
+output = str(castAddInputs(inputOne,inputTwo))
 outData["output"] = output
 # Model operations typically ends here.
 ```
@@ -84,29 +61,32 @@ Becomes:
 # Model operations goes here.
 Num1 = inputDict.get("integer1", 123)
 Num2 = inputDict.get("integer2", 867)
-output = float(Num1) + float(Num2)
+output = int(Num1) + int(Num2)
 outData["output"] = output
 # Model operations typically ends here.
 ```
 
-6. For function changes such as input name changes or additional inputs we'll have to add the inputs to the html template. For the integer model, we'll only have to modify the previous inputs input1 and input2 to integer 1 and integer 2 an (lines 55 and 59):
+The skeleton's castAddInputs function is no longer used, so you can delete it.
+
+6. For function changes such as input name changes or additional inputs we'll have to add the inputs to the html template. For the integer model, we'll only have to change the previous inputs input1 and input2 under System Parameters to integer1 and integer2:
 
 ```
-<label class="tooltip">Integer 1<span class="classic">Enter an input of any kind.</span></label>
-<input type="text" id="integer1" name="integer1" required="required"/>
-<label class="tooltip">Integer 2<span class="classic">Enter an input of another kind.</span></label>
-<input type="text" id="integer2" name="integer2" required="required"/>
+<label class="tooltip">Integer 1<span class="classic">Enter a whole number.</span></label>
+<input type="text" id="integer1" name="integer1" value="{{allInputDataDict.integer1}}" required="required"/>
+<label class="tooltip">Integer 2<span class="classic">Enter another whole number.</span></label>
+<input type="text" id="integer2" name="integer2" value="{{allInputDataDict.integer2}}" required="required"/>
 ```
 
-We'll also add input validation so that only integers can be submitted, via the pattern attribute:
+The output table at the end of the template shows the inputs too, so change `{{allInputDataDict.input1}}` and `{{allInputDataDict.input2}}` there to `{{allInputDataDict.integer1}}` and `{{allInputDataDict.integer2}}`.
+
+We'll also add input validation so that only whole numbers can be submitted, via the pattern attribute:
 
 ```
-# Model operations goes here.
-<input type="text" id="integer1" name="integer1" pattern="^\d+\.?\d*$" required="required"/>
-<input type="text" id="integer2" name="integer2” pattern="^\d+\.?\d*$" required="required"/>
+<input type="text" id="integer1" name="integer1" value="{{allInputDataDict.integer1}}" pattern="^\d+$" required="required"/>
+<input type="text" id="integer2" name="integer2" value="{{allInputDataDict.integer2}}" pattern="^\d+$" required="required"/>
 ```
 
-7. Test the model functionality by re-running the integerSum model and confirming the results are now correct. We have now successfully created our first model to add up two numbers!
+7. Restart the web server again and open the model. Test the model functionality by entering 123 and 456, re-running the integerSum model and confirming the result is now their sum, 579. We have now successfully created our first model to add up two numbers!
 
 ![4](./images/createFirstModel_newMod4.png)
 
@@ -144,20 +124,20 @@ Never write a file under a name the form posted: the chooser and runModel alread
 
 ### Add a Test Case
 
-The test case runs the model from the command line with pre-set values, without needing to run the entire OMF web application and manually enter the inputs. By default, the skeleton model includes a test case for the two inputs: input1 and input2 (at lines 75 and 76) but these input names are outdated for our new model. These must be modified to the work with the integerSum model by changing their names and default values. 
+The test case runs the model from the command line with pre-set values, without needing to run the entire OMF web application and manually enter the inputs. The skeleton's _tests() creates a model with the default inputs in new(), runs it, and shows the result; a model created in the web application starts with the same defaults. The skeleton's defaults are for its two inputs, input1 and input2, but these input names are outdated for our new model. These must be modified to work with the integerSum model by changing their names and default values.
 
-8. Change the names input1 and input 2 to integer1 and integer2, updating their default values as well. 
+8. In new()'s defaultInputs, change the names input1 and input2 to integer1 and integer2, updating their default values as well.
 
 ```
-inData = {"input1": "abc1 Easy as...",
-	"input2": "123 Or Simple as..."}
+"input1": "abc1 Easy as...",
+"input2": "123 Or Simple as...",
 ```
 
 Becomes:
 
 ```
-inData = {"integer1": "123",
-	"integer2": "456"}
+"integer1": "123",
+"integer2": "456",
 ```
 
-9. You can run the test by executing the models python file at commandline.  It should display output similar to when running the model from the web interface by opening two new browser tabs, one with a blank input-free template and one with the output derived from the test inputs.
+9. You can run the test by executing `python -m omf.runAllTests omf.models.integerSum` at the command line, from the folder that holds your copy of the OMF code (the one with pyproject.toml). It should display output similar to when running the model from the web interface by opening two new browser tabs, one with the inputs before the run and one with the output derived from the test inputs.
