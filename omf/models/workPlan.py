@@ -150,10 +150,12 @@ def work(modelDir, inputDict):
 	limits = {'Low voltage': float(inputDict['lowVoltsThreshold']), 'High voltage': float(inputDict['highVoltsThreshold']), 'Line': float(inputDict['lineThreshold']),
 		'Power transformer': float(inputDict['transformerThreshold']), 'Regulator': float(inputDict['regulatorThreshold'])}
 	costs = {'Line': float(inputDict['reconductorCost']), 'Transformer': float(inputDict['transformerCost']), 'Regulator': float(inputDict['regulatorCost'])}
-	# Feeder to OpenDSS. The editor can rename the feeder, so find it by listing the folder. Drop commands that write or open files.
+	# Feeder to OpenDSS. The editor can rename the feeder, so find it by listing the folder. Drop the feeder's export, show and plot
+	# commands, which would add report files to the model folder or open a viewer. This does not make a hostile feeder safe:
+	# OpenDSS also takes abbreviated commands and has others that write files.
 	omdName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
 	inputDict['feederName1'] = omdName[:-4]
-	tree = [x for x in opendss.dssConvert.omdToTree(Path(modelDir, omdName)) if x.get('!CMD') not in ('export', 'show', 'plot')]
+	tree = [x for x in opendss.dssConvert.omdToTree(Path(modelDir, omdName)) if str(x.get('!CMD')).lower() not in ('export', 'show', 'plot')]
 	dssPath = str(Path(modelDir, 'circuit.dss'))
 	opendss.dssConvert.treeToDss(tree, dssPath)
 	# Known new loads, uploaded with the file chooser. Clearing the file deletes it, which means no new loads.
@@ -161,6 +163,10 @@ def work(modelDir, inputDict):
 	newLoads = pd.read_csv(newLoadsPath) if newLoadsPath else pd.DataFrame(columns=['year', 'bus', 'kw', 'pf'])
 	if not {'year', 'bus', 'kw', 'pf'} <= set(newLoads.columns):
 		raise Exception('The new loads file needs the columns year, bus, kw and pf.')
+	# kw and pf go into an OpenDSS command, where a line break in a cell would start another command. solveYear writes OpenDSS's own name for each bus.
+	newLoads[['year', 'kw', 'pf']] = newLoads[['year', 'kw', 'pf']].apply(pd.to_numeric, errors='coerce')
+	if not newLoads[['year', 'kw', 'pf']].map(math.isfinite).all(axis=None):
+		raise Exception('The new loads file needs a number in every year, kw and pf cell.')
 	first, worst, yearRows, equipmentLoading, notes = {}, {}, [], [], []
 	try:
 		if not solveYear(dssPath, 1.0, []):
