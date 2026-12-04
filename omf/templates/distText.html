@@ -388,17 +388,17 @@
                 }
                 tokenInput.value = csrfToken;
             }
+            $.ajaxSetup({
+                beforeSend: function(xhr, settings) {
+                    const method = String((settings && (settings.type || settings.method)) || 'GET').toUpperCase();
+                    if (!/^(GET|HEAD|OPTIONS|TRACE)$/.test(method) && csrfToken) {
+                        xhr.setRequestHeader('X-CSRFToken', csrfToken);
+                    }
+                }
+            });
             $(function() {
                 $('form').each(function() { ensureCsrfToken(this); });
                 $(document).on('submit', 'form', function() { ensureCsrfToken(this); });
-                $.ajaxSetup({
-                    beforeSend: function(xhr, settings) {
-                        const method = String((settings && (settings.type || settings.method)) || 'GET').toUpperCase();
-                        if (!/^(GET|HEAD|OPTIONS|TRACE)$/.test(method) && csrfToken) {
-                            xhr.setRequestHeader('X-CSRFToken', csrfToken);
-                        }
-                    }
-                });
             });
         </script>
         <script type="text/javascript" src="/static/jquery-ui.js"></script>
