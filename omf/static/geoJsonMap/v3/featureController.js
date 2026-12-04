@@ -315,6 +315,7 @@ class FeatureController { // implements ControllerInterface
                             modalInsert.addEventListener('click', hideModalInsert);
                         }
                     } else if (data.exists === undefined) {
+                        data = data.error;
                         clearInterval(intervalId);
                         if (submitButton !== null) {
                             submitButton.disabled = false;
