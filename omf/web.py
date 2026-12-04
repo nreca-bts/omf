@@ -32,7 +32,8 @@ except:
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
 from omf import models, transmission, weather, anonymization, distNetViz, omfStats, geo, comms
-from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling, loadModelingAmi
+from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling
+from omf.solvers.gridlabd.loadModelingAmi import writeNewGlmAndPlayers
 from omf.solvers.opendss import dssConvert
 
 _omfDir = os.path.dirname(os.path.abspath(__file__))
@@ -2183,7 +2184,7 @@ def _background_load_modeling_ami(owner, modelName, feederName, loadName):
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		loadModelingAmi.writeNewGlmAndPlayers(omdPath, ami_filepath, outDir)
+		writeNewGlmAndPlayers(omdPath, ami_filepath, outDir)
 		os.remove(pid_filepath)
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
