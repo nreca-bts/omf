@@ -131,7 +131,7 @@ If the file cannot be read, has fewer than 26,280 rows or lacks the `year`, `mon
 
 - A file with no header and one temperature per line, exactly 72 numeric lines.
 - Lines 1 to 24 are hours 0 to 23 of tomorrow, lines 25 to 48 are day 2, and lines 49 to 72 are day 3.
-- If the file does not have exactly 72 numbers, the run fails and the error message shows the file's contents.
+- If the file does not have exactly 72 numbers, the run stops with "The Weather Forecast file needs 72 hourly temperatures, one number per line."
 - Example from `omf/static/testFiles/72hr_TexasTemp.csv`:
 
 ```csv

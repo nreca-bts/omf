@@ -129,9 +129,9 @@ def _peakLikelihood(modelDir, inputDict):
 	weatherText = inputText(modelDir, inputDict, 'tempCurveDataFileName')
 	try:
 		weather = [float(i) for i in weatherText.split('\n') if i != '']
-		assert len(weather) == 72, "weather csv in wrong format"
+		assert len(weather) == 72
 	except:
-		raise Exception(weatherText)
+		raise Exception('The Weather Forecast file needs 72 hourly temperatures, one number per line.')
 	# Keep only the days with all 24 hours.
 	df = df.sort_values(by='dates')
 	d = dict(df.groupby(df.dates.dt.date)['dates'].count())
