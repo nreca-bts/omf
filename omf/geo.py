@@ -1401,7 +1401,7 @@ def _tests():
 	Run this module's local smoke tests or debugging workflow.
 	"""
 	prefix = pathlib.Path(__file__).parent
-	map_omd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', './', open_browser=True)
+	map_omd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', tempfile.mkdtemp(), open_browser=True)
 	# viz(str(prefix / 'static/publicFeeders/Olin Barre LatLon.omd'))
 	# viz(str(prefix / 'solvers/opendss/iowa240.clean.dss'))
 	# showOnMap(hullOfOmd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', conversion=False))

@@ -1830,7 +1830,7 @@ def _tests(
 	keepFiles=True,
 	wipeBefore=False,
 	openPrefix=omf.omfDir + '/static/testFiles/',
-	outPrefix=omf.omfDir + '/scratch/milToGridlabTests/',
+	outPrefix=None,
 	testFiles=[('Olin-Barre.std', 'Olin.seq'), ('Olin-Brown.std', 'Olin.seq')],
 	testAttachments={'schedules.glm': '','climate.tmy2': None},
 	voltdumpCsvName='{}_VD.csv',
@@ -1844,6 +1844,7 @@ def _tests(
 			testAttachments['climate.tmy2'] = f.read()
 
 	from tempfile import mkdtemp
+	outPrefix = outPrefix or mkdtemp()
 	''' Test convert every windmil feeder we have (in static/testFiles). '''
 	# testFiles = [('INEC-RENOIR.std','INEC.seq'), ('INEC-GRAHAM.std','INEC.seq'),
 	#   ('Olin-Barre.std','Olin.seq'), ('Olin-Brown.std','Olin.seq'),

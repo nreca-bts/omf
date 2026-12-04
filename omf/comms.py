@@ -732,10 +732,11 @@ def _tests():
 	print('cost of rf rfCollector equipment: ' + str(getrfCollectorsCost(nxG, 10000)))
 	print('cost of rf smartMeter equipment: ' + str(getsmartMetersCost(nxG, 100)))
 	print('cost of fiber: ' + str(getFiberCost(nxG, 4)))
-	saveOmc(graphGeoJson(nxG), 'output')
+	outDir = tempfile.mkdtemp()
+	saveOmc(graphGeoJson(nxG), outDir)
 	showOnMap(graphGeoJson(nxG))
 	#load an omc, recalculate (as if refresh), redisplay
-	newNxg = omcToNxg('output/commsGeoJson.omc', fromFile=True)
+	newNxg = omcToNxg(pJoin(outDir, 'commsGeoJson.omc'), fromFile=True)
 	clearFiber(newNxg)
 	clearRFEdges(newNxg)
 	setFiber(newNxg)

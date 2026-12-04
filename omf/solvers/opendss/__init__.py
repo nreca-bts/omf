@@ -1438,59 +1438,65 @@ def _tests():
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	import omf
+	import omf, tempfile
 	fpath = ['ieee37.clean.dss','ieee123_solarRamp.clean.dss','iowa240.clean.dss','ieeeLVTestCase.clean.dss','ieee8500-unbal_no_fuses.clean.dss']
-	for fname in fpath:
-		ckt = omf.omfDir + '/solvers/opendss/' + fname
-		print('!!!!!!!!!!!!!! ',ckt,' !!!!!!!!!!!!!!')
-		# Test for reduceCircuit, voltageCompare, getVoltages, and runDSS.
-		tree = dssConvert.dssToTree(ckt)
-		#voltagePlot(ckt,PU=False)
-		#gldtree = dssConvert.evilDssTreeToGldTree(tree) # DEBUG
-		#distNetViz.viz_mem(gldtree, open_file=True, forceLayout=True) # DEBUG
-		oldsz = len(tree)
-		tree = reduceCircuit(tree)
-		newsz = len(tree)
-		#gldtree = dssConvert.evilDssTreeToGldTree(tree) # DEBUG
-		#distNetViz.viz_mem(gldtree, open_file=True, forceLayout=True) # DEBUG
-		#tree = dssConvert.evilGldTreeToDssTree(gldtree) # DEBUG
-		# outckt_loc = ckt[:-4] + '_reduced.dss'
-		dssConvert.treeToDss(tree, ckt+'out.dss')
-		runDSS(ckt+'out.dss')
-		# Example of hosting capacity for all buses with loads, i.e. metered buses.
-		# fname = 'iowa240clean.dss'
-		### Hosting Capacity Section
-		# meter_buses = get_meter_buses(ckt)
-		# hosting_capacity_all(ckt, 10, 10.0, BUS_LIST=meter_buses)
-		# outdir = omf.omfDir + '/solvers/opendss/voltageCompare_' + fname[:-4]
-		#voltagePlot(outckt_loc,PU=False)
-		# if not os.path.exists(outdir):
-		# 	os.mkdir(outdir)
-		#currentPlot(ckt)
-		#networkPlot(ckt)
-		#THD(ckt)
-		#dynamicPlot(ckt, 1, 10)
-		#faultPlot(ckt)
-		#capacityPlot(ckt)
-		# involts_loc = ckt[:-4] + '_volts.dss'
-		# involts = getVoltages(ckt, keep_output=True, outdir=outdir, output_filename=involts_loc)
-		# outvolts_loc = outckt_loc[:-4] + '_volts.dss'
-		# outvolts = getVoltages(outckt_loc, keep_output=True, outdir=outdir, output_filename=outvolts_loc)
-		# rsumm_P, rsumm_D = voltageCompare(involts, outvolts, saveascsv=True, with_plots=False, outdir=outdir, outfilebase=ckt[:-4])		
-		# maxPerrM = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' magnitude')]
-		# maxPerrM = pd.Series(maxPerrM).max()
-		# maxPerrA = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' angle')]
-		# maxPerrA = pd.Series(maxPerrA).max()
-		# maxDerrA = [rsumm_D.loc['RMSE',c] for c in rsumm_D.columns if c.lower().startswith(' angle')]
-		# maxDerrA = pd.Series(maxDerrA).max()
-		# maxDerrM = [rsumm_D.loc['RMSE',c] for c in rsumm_D.columns if c.lower().startswith(' magnitude')]
-		# maxDerrM = pd.Series(maxDerrM).max()
-		# from shutil import rmtree
-		# os.remove(outckt_loc)
-		# rmtree(outdir)
-		#print('Objects removed: %s (of %s).\nPercent reduction: %s%%\nMax RMSPE for voltage magnitude: %s%%\nMax RMSPE for voltage angle: %s%%\nMax RMSE for voltage magnitude: %s\nMax RMSE for voltage angle: %s\n'%(oldsz-newsz, oldsz, (oldsz-newsz)*100/oldsz, maxPerrM, maxPerrA, maxDerrM, maxDerrA)) # DEBUG
-		# errlim = 0.30 # threshold of 30% error between reduced files. 
-		# assert maxPerrM <= errlim*100, 'The voltage magnitude error between the compared files exceeds the allowable limit of %s%%.'%(errlim*100)
+	cwd = os.getcwd()
+	with tempfile.TemporaryDirectory() as tmp:
+		os.chdir(tmp)
+		try:
+			for fname in fpath:
+				ckt = omf.omfDir + '/solvers/opendss/' + fname
+				print('!!!!!!!!!!!!!! ',ckt,' !!!!!!!!!!!!!!')
+				# Test for reduceCircuit, voltageCompare, getVoltages, and runDSS.
+				tree = dssConvert.dssToTree(ckt)
+				#voltagePlot(ckt,PU=False)
+				#gldtree = dssConvert.evilDssTreeToGldTree(tree) # DEBUG
+				#distNetViz.viz_mem(gldtree, open_file=True, forceLayout=True) # DEBUG
+				oldsz = len(tree)
+				tree = reduceCircuit(tree)
+				newsz = len(tree)
+				#gldtree = dssConvert.evilDssTreeToGldTree(tree) # DEBUG
+				#distNetViz.viz_mem(gldtree, open_file=True, forceLayout=True) # DEBUG
+				#tree = dssConvert.evilGldTreeToDssTree(gldtree) # DEBUG
+				# outckt_loc = ckt[:-4] + '_reduced.dss'
+				dssConvert.treeToDss(tree, fname + 'out.dss')
+				runDSS(fname + 'out.dss')
+				# Example of hosting capacity for all buses with loads, i.e. metered buses.
+				# fname = 'iowa240clean.dss'
+				### Hosting Capacity Section
+				# meter_buses = get_meter_buses(ckt)
+				# hosting_capacity_all(ckt, 10, 10.0, BUS_LIST=meter_buses)
+				# outdir = omf.omfDir + '/solvers/opendss/voltageCompare_' + fname[:-4]
+				#voltagePlot(outckt_loc,PU=False)
+				# if not os.path.exists(outdir):
+				# 	os.mkdir(outdir)
+				#currentPlot(ckt)
+				#networkPlot(ckt)
+				#THD(ckt)
+				#dynamicPlot(ckt, 1, 10)
+				#faultPlot(ckt)
+				#capacityPlot(ckt)
+				# involts_loc = ckt[:-4] + '_volts.dss'
+				# involts = getVoltages(ckt, keep_output=True, outdir=outdir, output_filename=involts_loc)
+				# outvolts_loc = outckt_loc[:-4] + '_volts.dss'
+				# outvolts = getVoltages(outckt_loc, keep_output=True, outdir=outdir, output_filename=outvolts_loc)
+				# rsumm_P, rsumm_D = voltageCompare(involts, outvolts, saveascsv=True, with_plots=False, outdir=outdir, outfilebase=ckt[:-4])		
+				# maxPerrM = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' magnitude')]
+				# maxPerrM = pd.Series(maxPerrM).max()
+				# maxPerrA = [rsumm_P.loc['RMSPE',c] for c in rsumm_P.columns if c.lower().startswith(' angle')]
+				# maxPerrA = pd.Series(maxPerrA).max()
+				# maxDerrA = [rsumm_D.loc['RMSE',c] for c in rsumm_D.columns if c.lower().startswith(' angle')]
+				# maxDerrA = pd.Series(maxDerrA).max()
+				# maxDerrM = [rsumm_D.loc['RMSE',c] for c in rsumm_D.columns if c.lower().startswith(' magnitude')]
+				# maxDerrM = pd.Series(maxDerrM).max()
+				# from shutil import rmtree
+				# os.remove(outckt_loc)
+				# rmtree(outdir)
+				#print('Objects removed: %s (of %s).\nPercent reduction: %s%%\nMax RMSPE for voltage magnitude: %s%%\nMax RMSPE for voltage angle: %s%%\nMax RMSE for voltage magnitude: %s\nMax RMSE for voltage angle: %s\n'%(oldsz-newsz, oldsz, (oldsz-newsz)*100/oldsz, maxPerrM, maxPerrA, maxDerrM, maxDerrA)) # DEBUG
+				# errlim = 0.30 # threshold of 30% error between reduced files. 
+				# assert maxPerrM <= errlim*100, 'The voltage magnitude error between the compared files exceeds the allowable limit of %s%%.'%(errlim*100)
+		finally:
+			os.chdir(cwd)
 
 if __name__ == "__main__":
 	_tests()
