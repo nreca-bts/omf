@@ -98,10 +98,7 @@ Models saved before the modes were merged have no inputs for the other modes. Wh
 
 ### Input file formats
 
-**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. The modes read the file differently:
-
-- Peak Shaving and Upgrade Deferral need exactly one column and exactly 8760 numeric rows. A file with the wrong number of rows or columns stops the run with an "Incorrect CSV size" message; a header row counts as an extra row, and blank lines are skipped when the file is read, so they change the row count. A value read as missing (for example `NaN`) stops the run with a "NaNs detected" message, and any other non-numeric value also stops the run with an error. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
-- Arbitrage reads only the first column of each row and ignores the rows after the first 8760. A file with fewer than 8760 rows, a blank line within them, or a non-numeric value stops the run with "Demand CSV file is incorrect format."
+**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Every mode needs exactly one column and exactly 8760 numeric rows. A file with the wrong number of rows or columns stops the run with an "Incorrect CSV size" message; a header row counts as an extra row, and blank lines are skipped when the file is read, so they change the row count. A value read as missing (for example `NaN`) stops the run with a "NaNs detected" message, and any other non-numeric value also stops the run with an error. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
 
 First rows of `omf/static/testFiles/Texas_1yr_Load.csv`:
 
@@ -154,7 +151,7 @@ The example file has 48 hours set to 1. Because a 0 always means charge, set 1 f
 
 The six-column format (`load, tempc, year, month, day, hour`) described in [Forecast-Based Dispatch](Other-~-Forecast-Based-Dispatch.md) does not work in this model.
 
-**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). The same rules as the Arbitrage demand curve: no header row, only the first column of the first 8760 rows is read, and a file with fewer than 8760 rows, a blank line within them, or a non-numeric value stops the run with "Price Curve File is in an incorrect format." Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
+**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). The same rules as the demand curve: no header row, exactly one column and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
 
 ```csv
 0.06

@@ -14,7 +14,7 @@ replaces the storageDeferral model, calculates the amount of energy storage capa
 needed to keep the load on a substation transformer or line under a user-defined limit.
 """
 
-import json, shutil, csv, io
+import json, shutil
 from math import inf, ceil
 from datetime import datetime as dt, timedelta
 import pulp
@@ -106,11 +106,9 @@ def work(modelDir, inputDict):
 	# Note: inverterEfficiency is squared to get round trip efficiency.
 	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
 
+	demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
 	if mode == 'arbitrage':
-		demand = _hourlyValues(inputText(modelDir, inputDict, 'demandCurveDataFileName'), 'Demand CSV file is incorrect format.')
-		prices = _hourlyValues(inputText(modelDir, inputDict, 'priceCurveDataFileName'), 'Price Curve File is in an incorrect format.')
-	else:
-		demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
+		prices = csvValidateAndLoad(pJoin(modelDir, inputDict['priceCurveDataFileName']), header=None, ignore_nans=False)[0]
 
 	dates = [(dt(2011, 1, 1) + timedelta(hours=1)*x) for x in range(8760)]
 	dc = [{'power': load, 'month': date.month -1, 'hour': date.hour} for load, date in zip(demand, dates)]
@@ -218,15 +216,6 @@ def work(modelDir, inputDict):
 		out['LCOE'] = lcoeTotCost / (cycleEquivalents*battCapacity)
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
-
-def _hourlyValues(text, error):
-	''' Read the first value of each of the first 8760 rows of a CSV file's text as numbers, or stop with the error. '''
-	try:
-		values = [float(row[0]) for row, hour in zip(csv.reader(io.StringIO(text)), range(8760))]
-		assert len(values) == 8760
-	except Exception:
-		raise Exception(error)
-	return values
 
 def _dispatch(dc, wants, battCapacity, battCharge, battDischarge):
 	''' Run the battery through the hours of dc, starting full. Each hour's want is the energy (kWh) the strategy asks the
