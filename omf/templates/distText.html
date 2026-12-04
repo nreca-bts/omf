@@ -1161,6 +1161,7 @@ async function submitForm({formId, pollUrl, inputId}) {
                             modal.finish();
                         } else if (data.exists == null) { // processing ended in error
                             clearInterval(intervalId);
+                            data = data.error;
                             if (data === 'milError') {
                                 modal.clearAndAddMessage('The .std and .seq files used were incorrectly formatted.');
                             } else if (data === 'glmError') {
@@ -2729,7 +2730,6 @@ function checkServerConversion() {
         modal.clearAndAddMessage('Checking for an in-progress server file conversion...')
         const intervalId = setInterval(function pollServer() {
             $.ajax({
-                type: "POST",
                 url: "/checkConversion/{{thisModelName}}/{{thisOwner}}",
             }).done((data) => {
                 if (!cancelled) {
