@@ -45,8 +45,9 @@ app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['REMEMBER_COOKIE_HTTPONLY'] = True
 app.config['REMEMBER_COOKIE_DURATION'] = dt.timedelta(days=7)  # Expire remember_token after 1 week
 # The map editor saves a whole feeder as one form field, about 20 MB for the largest public feeder. Flask 3.1
-# caps form fields at 500 KB by default, which made saves fail for most feeders.
-app.config['MAX_FORM_MEMORY_SIZE'] = 256 * 1024 * 1024
+# caps form fields at 500 KB by default, which made saves fail for most feeders. Werkzeug holds a field in memory,
+# and the CSRF check reads the form before any login check, so keep the cap close to what the editor needs.
+app.config['MAX_FORM_MEMORY_SIZE'] = 32 * 1024 * 1024
 
 STRICT_TRANSPORT_SECURITY_HEADER = 'max-age=31536000'
 
