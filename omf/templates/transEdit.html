@@ -1269,7 +1269,7 @@ async function startConversion(elementName, formId, nextAction) {
 	formRequest.done(function(data) {
 		checkConversion();
 	}).fail(function(jqXHR) {
-		hideProgressDialog();
+		removeProgressDialog();
 		if (jqXHR.status === 409) {
 			alert('A network with that name already exists. Please choose a different name.');
 		} else {
