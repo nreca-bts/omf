@@ -181,7 +181,7 @@
 	</div>
 	<div id='blankNetworkModal' class= 'modal'>
 		<div class="modalContent" id='blankModal'>
-			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew",1);' action='/newBlankNetwork/{{ owner | urlencode }}' id='newnetwork' enctype='multipart/form-data' method='post'>
+			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew", "newnetwork", 1);' action='/newBlankNetwork/{{ owner | urlencode }}' id='newnetwork' enctype='multipart/form-data' method='post'>
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
 				<table class='importOptions'>
