@@ -1194,8 +1194,7 @@ function savePoster(name, modelName, user) {
 	payload = {
 		'name': name,
 		'feederObjectJson': JSON.stringify(feederObject),
-		"_csrf_token": "{{ csrf_token() }}",
-		ref: "{{ ref }}"
+		"_csrf_token": "{{ csrf_token() }}"
 	}
 	unsavedChanges=false
 	post_to_url("/saveFeeder/" + user + "/" + modelName + "/" + name, payload)

@@ -1665,7 +1665,7 @@ def feederGet(owner, modelName, feederNum):
 	feederName = _get_model_metadata(owner, modelName).get('feederName' + str(feederNum))
 	return render_template(
 		"gridEdit.html", feeders=yourFeeders, publicFeeders=publicFeeders, modelName=modelName, feederName=feederName,
-		feederNum=feederNum, ref=request.referrer, is_admin=User.cu()=="admin",
+		feederNum=feederNum, is_admin=User.cu()=="admin",
 		public=owner=="public", currUser=User.cu(), owner=owner)
 
 
@@ -1683,7 +1683,7 @@ def networkGet(owner, modelName, networkNum):
 		data = json.load(f)
 	#Currently unused template variables: networks, publicNetworks, currUser, 
 	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=data,
-		networkName=networkName, networkNum=networkNum, ref=request.referrer, is_admin=User.cu()=="admin", public=owner=="public",
+		networkName=networkName, networkNum=networkNum, is_admin=User.cu()=="admin", public=owner=="public",
 		currUser=User.cu(), owner=owner)
 
 
