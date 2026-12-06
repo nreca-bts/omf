@@ -1808,12 +1808,12 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 				feederName + '.omd',
 				'', 'gridError.txt']
 		]
+		with locked_open(pid_filepath, 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		with open(std_filepath) as f:
 			stdString = f.read()
 		with open(seq_filepath) as f:
 			seqString = f.read()
-		with locked_open(pid_filepath, 'w') as pid_file:
-			pid_file.write(str(os.getpid()))
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = milToGridlab.convert(stdString, seqString)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
@@ -1824,12 +1824,12 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 		if len(feederTree['tree']) < 12:
 			with locked_open(error_filepath, 'w') as errorFile:
 				errorFile.write('milError')
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write("milError")
+	os.remove(pid_filepath)
 
 
 @app.route("/matpowerImport/<owner>", methods=["POST"])
@@ -2020,13 +2020,13 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			newFeeder["attachments"] = {"schedules.glm":schedFile.read()}
 		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
 			errorFile.write('glmError')
+	os.remove(pid_filepath)
 
 
 @app.route("/opendssImport/<owner>", methods=["POST"])
@@ -2070,13 +2070,13 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
 			errorFile.write('dssError')
+	os.remove(pid_filepath)
 
 
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
@@ -2144,12 +2144,12 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 			os.rename(feederPath, feederPath + '.backup')
 		os.rename(os.path.join(workDir, 'calibratedFeeder.omd'), feederPath)
 		# shutil.move(workDir+"/"+feederFileName, modelDirec)
-		os.remove(pid_filepath)
 	except Exception as error:
 		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
 		 	errorFile.write('The CSV used is incorrectly formatted. Please refer to the OMF Wiki for CSV formatting information. '
 				'The Wiki can be access by clicking the Help button on the toolbar.')
+	os.remove(pid_filepath)
 
 
 @app.route("/loadModelingAmi/<owner>/<feederName>", methods=["POST"])
@@ -2225,12 +2225,12 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 		# Use 'w' mode becuase the feederName is the name of a completely NEW feeder file
 		with locked_open(feeder_filepath, 'w') as f: 
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum) # remove the old feeder file that had the same feeder number
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('cymeError')
+	os.remove(pid_filepath)
 
 
 def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
@@ -2725,14 +2725,11 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 			with locked_open(omdPath, 'r+') as f:
 				f.truncate(0)
 				json.dump(feederJson, f, indent=4)
-		try:
-			os.remove(pid_filepath)
-		except:
-			pass
 	except Exception as e:
 		with locked_open(error_filepath, 'w') as errorFile:
 			message = 'climateError' if len(e.args) == 0 else e.args[0]
 			errorFile.write(message)
+	os.remove(pid_filepath)
 
 
 @app.route("/anonymize/<owner>/<feederName>", methods=["POST"])
@@ -2777,9 +2774,8 @@ def _background_anonymize(owner, modelName, feederName, options):
 		with locked_open(omdPath, 'r') as inFile:
 			inFeeder = json.load(inFile)
 		# Name option
-		newNameKey = None
 		if options['nameOption'] == 'pseudonymize':
-			newNameKey = anonymization.distPseudomizeNames(inFeeder)
+			anonymization.distPseudomizeNames(inFeeder)
 		elif options['nameOption'] == 'randomize':
 			anonymization.distRandomizeNames(inFeeder)
 		# Location option
@@ -2805,13 +2801,11 @@ def _background_anonymize(owner, modelName, feederName, options):
 		with locked_open(omdPath, 'r+') as f:
 			f.truncate(0)
 			json.dump(inFeeder, f, indent=4)
-		os.remove(pid_filepath)
-		if newNameKey:
-			return newNameKey
 	except Exception:
 		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(error_path, 'w') as errorFile:
 			errorFile.write('anonymizeError')
+	os.remove(pid_filepath)
 
 
 @app.route("/zillowHouses", methods=["POST"])
@@ -2854,11 +2848,11 @@ def _background_zillow_houses(model_dir, triplex_objects):
 		payload_filepath = os.path.join(model_dir, "zillow_houses.json")
 		with locked_open(payload_filepath, 'w') as f:
 			json.dump(zillow_houses, f)
-		os.remove(pid_filepath)
 	except Exception as e:
 		with locked_open(os.path.join(model_dir, "error.txt"), 'w') as error_file:
 			message = 'zillowError' if len(e.args) == 0 else e.args[0]
 			error_file.write(message)
+	os.remove(pid_filepath)
 
 
 @app.route("/checkZillowHouses", methods=["POST"])
