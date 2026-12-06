@@ -1376,13 +1376,6 @@ function checkNetworkName(newName) {
 	}
 }
 
-function startProcess(startUrl) {
-	// Start a long running process using startUrl.
-	$.ajax({
-		url: startUrl
-	}).done(function (data) {})
-}
-
 function startCheck(checkUrl) {
 	// Do get requests to checkUrl for long running process monitoring.
 	window.setInterval(function checkAPI() {
@@ -1408,7 +1401,6 @@ function startCheck(checkUrl) {
 function anonymize() {
 	// Start anonymization function.
 	showProgressDialog('spinner', 'Anonymizing Network')
-	startProcess('/anonymizeTrans/{{owner}}/{{networkName}}')
 	startCheck('/checkAnonymizeTran/{{owner}}/{{modelName}}')
 }
 

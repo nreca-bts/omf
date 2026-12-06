@@ -208,7 +208,7 @@
 	<div id="menuLeft">
 		&nbsp;<span contenteditable="false" id='feederName' name='feederName' style="font-weight:bold;">{{ feederName }}</span>
 		<br>
-		&nbsp;from&#8220;<span id = 'modelNameHeader'>{{ modelName }}</span>&#8221;
+		&nbsp;from&#8220;<span>{{ modelName }}</span>&#8221;
 	</div>
 	<div id="menuRight">
 		<div id="fileDiv">
@@ -1030,59 +1030,20 @@ function checkConversion() {
 	}, 5000);
 }
 
-function startProcess(startUrl) {
-	// Start a long running process using startUrl.
-	$.ajax({
-		url: startUrl
-	}).done(function (data) {
-		console.log(data)
-	})
-}
-function startCheck(checkUrl) {
-	// Do get requests to checkUrl for long running process monitoring.
-	window.setInterval(function checkAPI() {
-		$.ajax({
-			url: checkUrl
-		}).done(function (data) {
-			console.log(data)
-			if (data.exists == true) {
-				// Still processing.
-			} else if (data.exists == false) {
-				// Success processing.
-				removeProgressDialog()
-				window.location.reload();
-			} else {
-				// Error processing.
-				alert(data)
-				removeProgressDialog()
-				window.location.reload();
-			}
-		})
-	}, 5000)
-}
-
 function scadaLoadshape() {
-	showProgressDialog('spinner', 'Calibrating Feeder', 'calibrating')
-	startProcess('/scadaLoadshape/{{owner}}/{{feederName}}')
-	startCheck('/checkScadaLoadshape/{{modelName}}')
+	showProgressDialog('spinner', 'Calibrating Feeder')
 }
 
 function loadModelingAmi() {
-	showProgressDialog('spinner', 'Loading Ami Data', 'calibrating')
-	startProcess('/loadModelingAmi/{{owner}}/{{feederName}}')
-	startCheck('/checkLoadModelingAmi/{{modelName}}')
+	showProgressDialog('spinner', 'Loading Ami Data')
 }
 
 function climateChange() {
 	showProgressDialog('spinner', 'Adding climate data to model')
-	startProcess('/climateChange/{{owner}}/{{feederName}}')
-	startCheck('/checkClimateChange/{{owner}}/{{modelName}}')
 }
 
 function anonymize() {
 	showProgressDialog('spinner', 'Anonymizing Feeder')
-	startProcess('/anonymize/{{owner}}/{{feederName}}')
-	startCheck('/checkAnonymize/{{owner}}/{{modelName}}')
 }
 
 function showProgressDialog(progressType, dialogMessage, cancelType) {
@@ -1121,24 +1082,13 @@ function showProgressDialog(progressType, dialogMessage, cancelType) {
 		progContent.appendChild(progBar)
 		progContent.appendChild(progressText)
 	}
-	// If cancelType is not none, add an onclick even to the cancel button to cancel the calibration or conversion
+	// If cancelType is not none, add an onclick even to the cancel button to cancel the conversion
 	if (cancelType != 'none') {
 		cancelType = (typeof cancelType === 'undefined') ? 'no' : cancelType;
 		cancelBtn.onclick = function() {
 			if (cancelType == 'conversion'){
 				if (confirm('Are you sure you want to cancel the conversion?')) {
 					newfeeder.submit();
-				}
-			}
-			else if(cancelType == 'calibrating'){
-				if (confirm('Are you sure you want to cancel the calibration?')){
-					var modelName = gebi("modelNameHeader").innerHTML
-					$.ajax({
-							url: "/cancelScadaLoadshape/" + modelName
-						}).done(function (data) {
-							
-						})
-					removeProgressDialog()
 				}
 			}
 			else if(cancelType == 'none'){
