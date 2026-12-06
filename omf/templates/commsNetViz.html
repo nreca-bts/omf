@@ -44,7 +44,8 @@
 </head>
 <body>
 	<div id="map"></div>
-	<script>var geojson={% if geojson %}{{geojson | tojson}}{% else %}null{% endif %}</script>
+	<script>var geojson={% if geojson %}{{geojson | tojson}}{% else %}null{% endif %}
+	var saveCommsMapUrl = {{ url_for('saveCommsMap', owner=owner, modelName=modelName, feederName=feederName, feederNum=feederNum) | tojson }}</script>
 	{% if not geojson %}<script type="text/javascript" src="commsGeoJson.js"></script>{% endif %}
 	<script type="text/javascript">
 
@@ -62,12 +63,12 @@
 					geoKey.classList.add('geoKey');
 					//geoKey.classList.add(key);
 					geoKey.style.display = 'inline-block';
-					geoKey.innerHTML = '<b>'+key +': </b>';
+					geoKey.appendChild(document.createElement('b')).textContent = key + ': ';
 					let geoValue = L.DomUtil.create('div');
 					geoValue.classList.add('geoValue');
 					geoValue.classList.add(key);
 					geoValue.style.display = 'inline-block';
-					geoValue.innerHTML = feature.properties[key];
+					geoValue.textContent = feature.properties[key];
 					geoValue.contentEditable = "true";
 					geoPair.appendChild(geoKey);
 					geoPair.appendChild(geoValue);
@@ -508,7 +509,7 @@
 	function saveCommsMap(){
 		$.ajax({
 		    type: 'POST',
-		    url: `/saveCommsMap/{{owner}}/{{modelName}}/{{feederName}}/{{feederNum}}`,
+		    url: saveCommsMapUrl,
 		    dataType: 'json',
 		    contentType: 'application/json; charset=utf-8',
 		    data: JSON.stringify(geojson),
