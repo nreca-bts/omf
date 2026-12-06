@@ -281,7 +281,7 @@
                     // Load risk data into popups if available. 
                     drawnItems.on("click", function(e) {
                         const shapeId = e.layer.feature && e.layer.feature.properties && e.layer.feature.properties.shape_id;
-                        if (typeof allOutputData != "undefined" && shapeId) {
+                        if (allOutputData && shapeId) {
                             const fireRisk = allOutputData.fire_risk_from_map[shapeId] || "Not available"; 
                             const thunderstormRisk = allOutputData.thunderstorm_risk_from_map[shapeId] || "Not available";
                             // The shape ID comes from the user's GeoJSON, so it goes in as text.
