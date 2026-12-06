@@ -1732,6 +1732,8 @@ def distribution_text_get(owner, modelName, fileName):
 	file_filepath = path_manager.join('data', 'Model', owner, modelName, fileName)
 	if not os.path.isfile(file_filepath):
 		file_filepath = path_manager.join('solvers', 'opendss', fileName)
+	if not os.path.isfile(file_filepath):
+		return 'File not found', 404
 	try:
 		with locked_open(file_filepath) as f:
 			data = f.read()
