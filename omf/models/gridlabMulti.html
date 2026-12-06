@@ -665,15 +665,19 @@
 										cap = (allInputData['equipAndInstallCost'] || 30000);
 										om = (allInputData['opAndMaintCost'] || 1000)
 									}
-									newRow.innerHTML = '<td class="studyName">' + study + '</td>' +
+									newRow.innerHTML = '<td class="studyName"></td>' +
 									'<td><input type="radio" name="baseline" class="baseline" ' + checked + '/></td>' +
-									'<td><input class="capCost" value="' + cap + '"/></td>' +
-									'<td><input class="omCost" value="' + om + '"/></td>' +
+									'<td><input class="capCost"/></td>' +
+									'<td><input class="omCost"/></td>' +
 									'<td class="capacityCost">calcMe</td>' +
 									'<td class="energyCost">calcMe</td>' +
 									'<td class="y1save">calcMe</td>' +
 									'<td class="annualSave">calcMe</td>' +
 									'<td class="payback">calcMe</td>'
+									// The study name is text, and the cost cells hold saved input values, so set them after the markup.
+									newRow.querySelector('.studyName').textContent = study
+									newRow.querySelector('.capCost').value = cap
+									newRow.querySelector('.omCost').value = om
 								}
 							}
 						</script>
