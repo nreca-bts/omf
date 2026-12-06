@@ -1744,18 +1744,10 @@ def distribution_text_get(owner, modelName, fileName):
 		tests = helper.load_test_files(['spec_distNetVizInterface.js'])
 		jasmine = tests['jasmine']
 		spec = tests['spec']
-	all_data = _get_data_names()
-	user_files = all_data['feeders']
-	# Must get rid of the 'u' for unicode strings before passing the strings to JavaScript
-	for dictionary in user_files:
-		dictionary['model'] = str(dictionary['model'])
-		dictionary['name'] = str(dictionary['name'])
-	public_files = all_data['publicFeeders']
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
 	return render_template(
 		'distText.html', thisFileData=file, thisFileName=fileName,
-		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec,
-		publicFiles=public_files, userFiles=user_files, showFileMenu=show_file_menu, currentUser=User.cu())
+		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec, showFileMenu=show_file_menu)
 
 
 @app.route("/getComponents/")

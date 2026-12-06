@@ -403,8 +403,6 @@
         </script>
         <script type="text/javascript" src="/static/jquery-ui.js"></script>
         <script type="text/javascript" src="/static/svg-pan-zoom.js"></script>
-        <script type="text/javascript" src="/static/geoJsonMap/v3/lib/chroma.js"></script>
-        <script type="text/javascript" src="/static/geoJsonMap/v3/lib/papaparse.js"></script>
         <link rel="shortcut icon" href="/static/favicon.ico"/>
 		{% if jasmine %}{{ jasmine | safe }}{% endif %}
 		<!-- <script id='fileLoadScript' type='text/javascript' src='./Data for Testing/testFeeder.js'></script> -->
@@ -486,10 +484,6 @@
 </script>
 <script id="panZoomInsert">
 </script>
-<script id="chromaInsert">
-</script>
-<script id="papaParseInsert">
-</script>
 <script type="text/javascript">
     /**
      * Need to do browser detection in a separate script because IE won't do anything inside of a <script><\/script> if there are syntax errors. If
@@ -514,12 +508,8 @@
 
 "use strict";
 let gThisFileName = {{ thisFileName | default(none) | tojson }};
-const gThisFileNum = {{ thisFileNum | default(none) | tojson }};
 let gThisModelName = {{ thisModelName | default(none) | tojson }};
 const gThisOwner = {{ thisOwner | default(none) | tojson }};
-const gCurrentUser = {{ currentUser | default(none) | tojson }};
-const gPublicFiles = {{ publicFiles | default(none) | tojson }};
-const gUserFiles = {{ userFiles | default(none) | tojson }};
 const gWriteFile = deepCopy(gReadFile);
 let gTree; // A wrapper around the gWriteFile.tree data structure. Has methods for accessing and modifying the data.
 let gComponentManager; // A wrapper around all component.json objects.
@@ -532,7 +522,6 @@ let gMaxLat; // The maximum latitude found among all the gWriteFile.tree objects
 let gDrawScaleFactor; // A number that scales all graph data to fit within a 1000 x 1000 viewport size so the graph draws nicely.
 let gDownX;
 let gDownY;
-const gViridisColors = ["#440154FF", "#481567FF", "#482677FF", "#453781FF", "#404788FF", "#39568CFF", "#33638DFF", "#2D708EFF", "#287D8EFF", "#238A8DFF", "#1F968BFF", "#20A387FF", "#29AF7FFF", "#3CBB75FF", "#55C667FF", "#73D055FF", "#95D840FF", "#B8DE29FF", "#DCE319FF", "#FDE725FF"];
 let gScaleLevel = 1.0; // Scale that all SVG objects are drawn at
 
 //**************************************************
@@ -770,34 +759,6 @@ function closeHeader() {
     }
 }
 
-/** 
- * Fill a list with files that the user can load into this file
- * @param {Element} ul - An html element where the list will be attached.
- * @param {Array} files - An array of objects, where each object has properties "model" and "name", or null. 
- * @param {string} owner - Either "public" or the current user.
- */
-function fillFileList(ul, files, owner, thisModelName, thisFileName) {
-    if (files == null) return; // sometimes the user has no files
-    if (ul == null) return; // there is no ul if we don't show the file menu
-    const sortedNames = [...new Set(files.map(file => file.name.toLowerCase()))].sort();
-    sortedNames.forEach(name => {
-        const file_ary = files.filter(f => f.name.toLowerCase() === name);
-        file_ary.forEach(f => {
-            if (f.model !== thisModelName || f.name !== thisFileName) {
-                const li = document.createElement("li");
-                li.classList.add("fileItem");
-                li.innerHTML = `<strong>${f.name}</strong> from <br>"${f.model}"`;
-                li.addEventListener("click", function() {
-                    // What is the file.model for a public file? It's "publicFiles". Do files not have their own owner property? No they
-                    // don't. That's why I have a separate owner variable 
-                    loadFile(f.name, f.model, owner);
-                });
-                ul.append(li);
-            }
-        });
-    });
-}
-
 /**
  * These features should be enabled for every user who views this model, whether they are an owner or not.
  * @param {boolean} interfaceIsStatic - true if this interface was rendered outside of a web server context.
@@ -819,9 +780,6 @@ function addModelOwnerHandlers(interfaceIsStatic=true) {
         fileMenu.querySelector("li[data-web='save']").addEventListener("click", () => saveFile(gWriteFile));
         // fileMenu.querySelector("li[data-web='rename']").addEventListener("click", getNewFeederName);
         fileMenu.querySelector("li[data-web='load']").addEventListener("click", () => toggleDisplay(document.getElementById("loadModal")));
-        // Fill file lists
-        // fillFileList(document.getElementById("publicFileList"), gPublicFiles, "public", gThisModelName, gThisFileName);
-        // fillFileList(document.getElementById("userFileList"), gUserFiles, gCurrentUser, gThisModelName, gThisFileName);
     }
 }
 {% endif %}
@@ -937,72 +895,6 @@ function saveFile(file) {
             modal.finish();
         });
     }
-}
-
-/**
- * serverFileName: The name of the file I want to load, e.g. "ABEC Columbia"
- * serverModelName: Either "publicFiles" or something like "Simple Market System Indy Solar"
- * 
- * @param {string} owner - either "public" or the current user.
- */
-async function loadFile(serverFileName, serverModelName, owner) {
-    let cancelled = false;
-    const modal = createProgressModal(() => {
-        cancelled = true;
-        saveFile(gReadFile);
-    });
-    if (fileNeedsSave()) {
-        modal.clearAndAddMessage('You have unsaved changes. Please save this file before loading a new file.');
-        modal.hideCancelButton();
-        modal.finish();
-        return;
-    }
-    let submitForm = false;
-    await $.ajax({ // I need to check if a user's file still exists.
-        url: `/uniqObjName/circuitFile/${owner}/${serverModelName}/${serverFileName}`// good
-    }).done(function(data) {
-        if (data.exists) { 
-            submitForm = true;
-        } else {
-            modal.clearAndAddMessage('This file no longer exists. Please refresh the page, or select another file.');
-            modal.hideCancelButton();
-            modal.finish();
-        }
-    }).fail(function() {
-        modal.clearAndAddMessage('The AJAX request failed to get a successful response from the server.');
-        modal.hideCancelButton();
-        modal.finish();
-    });
-    if (submitForm === false) return;
-    modal.clearAndAddMessage('Loading file from the server...');
-    let formData = new FormData();
-    formData.set('referrer', 'distribution');
-    $.ajax({
-        type: "POST",
-        // {owner} is correct. {owner} is either "public" to load from public files or <current user> to load from the users files. {gThisOwner}
-        // is correct because I am overwriting THIS file file, which is either publicly owned or owned by the current user. {gThisOwner} cannot be
-        // {gCurrentUser} because then I can't overwrite public files as the admin.
-        url: `/loadFile/${serverFileName}/${serverModelName}/${gThisModelName}/${gThisFileNum}/${owner}/${gThisOwner}`,
-        data: formData,
-        processData: false,
-        contentType: false,
-    }).done(function() {
-        if (!cancelled) { // This is to prevent this modal from overwriting the active save modal
-            modal.clearAndAddMessage('Success. This file has been overwritten with the selected file.');
-            modal.cancelButton.textContent = 'Undo';
-            modal.finishButton.onclick = () => {
-                modal.hide();
-                reloadWrapper();
-            }
-            modal.finish();
-        }
-    }).fail(function() {
-        if (!cancelled) {
-            modal.clearAndAddMessage('The server raised an internal exception while loading the file.');
-            modal.hideCancelButton();
-            modal.finish();
-        }
-    });
 }
 
 // async function getNewFeederName() {
@@ -1224,74 +1116,12 @@ function enableDrag(element) {
 }
 
 /**
- * Return the minimum and maximum values inside of an object or an object of objects.
- * 
- * @param {Object} object - the object within which to find the minimum and maximum values.
- * @param {Object} objectContainer - an object which has other objects as properties.
- * @param {Array} properties - the properties to scan for min and max values across all objects in the objectContainer.
- * @return {Object}
- */
-function getMinMax({object=null, objectContainer=null, properties=null}) {
-    if (object != null) {
-        let min, max;
-        const values = Object.values(object);
-        values.forEach(val => {
-            val = parseFloat(val);
-            if (!isNaN(val)) {
-                if (min == null) {
-                    min = val;
-                    max = val;
-                } else {
-                    if (val < min) min = val;
-                    if (val > max) max = val;
-                }
-            }
-        });
-        return {
-            min: min,
-            max: max
-        }
-    }
-    if (objectContainer != null && properties != null) {
-        const minMax = {};
-        const objects = Object.values(objectContainer);
-        properties.forEach(prop => minMax[prop] = {});
-        objects.forEach(obj => {
-            properties.forEach(prop => {
-                const propVal = parseFloat(obj[prop]);
-                if (!isNaN(propVal)) {
-                    if (minMax[prop].min == null) {
-                        minMax[prop].min = propVal;
-                        minMax[prop].max = propVal;
-                    } else {
-                        if (propVal < minMax[prop].min) minMax[prop].min = propVal;
-                        if (propVal > minMax[prop].max) minMax[prop].max = propVal;
-                    }
-                }
-            });
-        });
-        return minMax;
-    }
-}
-
-/**
  * Doesn't need unit tests.
  * @param {HTMLElement} e
  */
  function getStyleAttribute(e) {
     const tagName = e.tagName.toLowerCase();
     return tagName === "circle" ? "fill" : "stroke";
-}
-
-/**
- * TODO: add unit tests
- * @param {string} rgba
- * @return {string|undefined}
- */
-function getAlpha(rgba) {
-    if (/rgba\(/.test(rgba)) {
-        return rgba.match(/\d[^,]*\d(?=\))/)[0];
-    }
 }
 
 /**
@@ -1322,35 +1152,6 @@ function getDefaultStroke(className) {
 function insertAlpha(rgb, alpha) {
     if (!/rgb\(/.test(rgb)) throw new Error("rgb argument must be an 'rgb' string, not an 'rgba' string");
     return rgb.replace(")", `, ${alpha})`).replace("b", "ba");
-}
-
-/**
- * Doesn't need unit tests. Tested via color().
- * @param {HTMLElement} e - the HTMLElement to color.
- * @param {string|Object} rgb - either an "rgb()" string or an instance of custom class from chroma.js
- */
-function preserveAlphaWithNewColor(e, rgb) {
-    if (typeof rgb === "string") {
-        if (!/rgb\(/.test(rgb)) throw new Error("rgb argument must be an 'rgb' string, not an 'rgba' string");
-    } else {
-        rgb = rgb.css().replace(/,/g, ", ");
-    }
-    const firstThreeNumbers = /(\d+[^\d]+){2}\d+/;
-    const styleAttribute = getStyleAttribute(e);
-    const oldColor = e.style[styleAttribute];
-    const alpha = getAlpha(oldColor);
-    const defaultColorValues = (styleAttribute === "fill" ? getDefaultFill(e.classList[0]) : getDefaultStroke(e.classList[0])).match(firstThreeNumbers)[0];
-    if (alpha != null) {
-        e.style[styleAttribute] = insertAlpha(rgb, alpha);
-        //e.style[styleAttribute] = rgb.replace(")", `, ${alpha})`).replace("b", "ba");
-        return;
-    }
-    if (rgb.match(firstThreeNumbers)[0] === defaultColorValues) {
-        e.removeAttribute("style");
-        return;
-    }
-    e.style[styleAttribute] = rgb;
-    return;
 }
 
 /**
@@ -1612,317 +1413,6 @@ function createOpacityManager() {
         });
     });
     return om;
-}
-
-//**************************************************
-// Coloring classes
-//**************************************************
-
-const colorMapPrototype = {
-
-    /* Public methods */
-
-    /**
-     * Apply a color to each HTMLElement that maps to an object that exists in this ColorMap. If any element had an alpha value, preserve it.
-     */ 
-    color() {
-        const invalidNames = [];
-        Object.keys(this.colorMap).forEach(name => {
-            try {
-                const key = gTree.treeMap.getKey(name);
-                const e = document.getElementById(key);
-                preserveAlphaWithNewColor(e, this.colorMap[name]);
-            } catch (e) {
-                invalidNames.push(name);
-            }
-        });
-        if (invalidNames.length > 0) {
-            alert(`Unable to color the following objects because they weren't found in this graph: "${invalidNames.join(", ")}".`);
-        } else {
-            alert(`Successfully colored all objects according to the specified column "${this.title}" in the specified csv file "${this.parentTitle}".`);
-        }
-    },
-
-    /**
-     * TODO: break up into smaller methods?
-     * Doesn't need unit tests.
-     * Create a legend for the color map and append it to the "colorLegends" div.
-     */
-    appendLegend() {
-        const masterDiv = document.createElement("div");
-        masterDiv.classList.add("modalContent");
-        masterDiv.classList.add("centered");
-        masterDiv.style.border = "1px solid black";
-        masterDiv.style.alignContent = "center";
-        masterDiv.setAttribute("data-colorfile", this.parentTitle);
-        masterDiv.setAttribute("data-colormap", this.title);
-        let h = document.createElement("h2");
-        h.textContent = this.parentTitle;
-        masterDiv.append(h);
-        h = document.createElement("h3");
-        h.textContent = this.title;
-        masterDiv.append(h);
-        const flexbox = document.createElement("div");
-        flexbox.classList.add("legendFlex");
-        let div = document.createElement("div");
-        div.classList.add("legendGradiant");
-        div.style.background = `linear-gradient(0deg,${gViridisColors.join(",")})`;
-        flexbox.append(div);
-        div = document.createElement("div");
-        div.classList.add("vertFlex");
-        div.classList.add("legendAxis");
-        div.classList.add("leftText");
-        const increment = (this.max - this.min) / 7;
-        for (let i = 0; i < 8; i++) {
-            let p = document.createElement("p");
-            let val;
-            if (i === 0) {
-                val = this.min;
-            } else if (i === 7) {
-                val = this.max;
-            } else {
-                val = this.min + i * increment;
-            }
-            val = val.toString();
-            let decimalIdx = val.indexOf(".");
-            if (decimalIdx !== -1) {
-                val = val.slice(0, decimalIdx + 5);
-            }
-            p.textContent = val;
-            div.prepend(p);
-        }
-        flexbox.append(div);
-        masterDiv.append(flexbox);
-        div = document.createElement("div");
-        div.style.margin = "20px 0px 0px 0px";
-        const button = getTableButton("Close", () => {
-            const legendDiv = document.getElementById("colorLegends");
-            const legend = legendDiv.querySelector(`div[data-colorfile='${this.parentTitle}'],[data-colormap='${this.title}']`);
-            legend.parentElement.removeChild(legend);
-        });
-        div.append(button);
-        masterDiv.append(div);
-        document.getElementById("colorLegends").append(masterDiv);
-        enableDrag(masterDiv);
-    },
-
-    /* private methods */
-
-    /**
-     * Create a color map by mapping the 'viridis' color scale to the data inside of this.colorMap.
-     */
-    buildColorScale() {
-        const {min, max} = getMinMax({object: this.colorMap});
-        this.min = min;
-        this.max = max;
-        const f = chroma.scale(gViridisColors).domain([min, max]);
-        Object.keys(this.colorMap).forEach(key => {
-            this.colorMap[key] = f(this.colorMap[key]);
-        });
-        this.colorScale = f;
-    }
-}
-
-/**
- * Doesn't need unit tests.
- * A ColorMap is a wrapper around an object that maps tree object names to colors.
- * @param {string} title - the header of the column in the csv that this color map is representing.
- * @param {ColorFile} parent - the ColorFile that contains this ColorMap. 
- * @return {ColorMap}
- */
-function createColorMap(title, parentTitle) {
-    const obj = Object.create(colorMapPrototype);
-    obj.title = title;
-    obj.parentTitle = parentTitle;
-    obj.colorMap = {};
-    return obj;
-}
-
-const colorFilePrototype = {
-    
-    /* Public methods */
-
-    /* Doesn't need unit tests */
-    getTable() {
-        const table = document.createElement("table");
-        let tr = document.createElement("tr");
-        let td = document.createElement("td");
-        let h = document.createElement("h4");
-        h.classList.add("modalTableHeader");
-        h.textContent = this.title;
-        td.append(h);
-        tr.append(td);
-        table.append(tr);
-        tr = document.createElement("tr");
-        td = document.createElement("td");
-        td.classList.add("fullPadded");
-        const select = document.createElement("select");
-        select.setAttribute("data-colorfile", this.title);
-        td.append(select);
-        tr.append(td);
-        table.append(tr);
-        this.colorMaps.forEach(cm => {
-            select.innerHTML += `<option value=${cm.title}>${cm.title}</option>`
-        });
-        tr = document.createElement("tr");
-        td = document.createElement("td");
-        td.classList.add("fullPadded");
-        const button = getTableButton("Color", () => {
-            const colorMapName = document.getElementById("colorModal").querySelector(`select[data-colorfile='${this.title}']`).value;//need quotes around the dataset value because of the '.' in the file name.
-            const colorMap = this.colorMaps.find(cm => cm.title === colorMapName);
-            //If the graph hasn't been desaturated, then it needs to be. If is has been desaturated, then do nothing
-            if (this.parent.graphIsDesaturated === false) {
-                this.parent.desaturateGraph();
-            }
-            colorMap.color();
-            colorMap.appendLegend();
-        });
-        td.append(button);
-        tr.append(td);
-        table.append(tr);
-        return table;
-    },
-
-    /* Private methods */
-
-    /**
-     * TODO: add unit tests
-     * Build an array of ColorMaps by parsing the csv file and return the array.
-     * @param {File} file
-     * @return {Promise}
-     */
-    buildColorMaps(file) {
-        const that = this;
-        return new Promise(function(resolve, reject) {
-            Papa.parse(file, {
-                dynamicTyping: true,
-                complete: function(results, file) {
-                    const colorMaps = [];
-                    try {
-                        const headerRow = results.data[0];
-                        for (let i = 1; i < headerRow.length; i++) {
-                            colorMaps.push(createColorMap(headerRow[i], that.title));
-                        }
-                        for (let i = 1; i < results.data.length; i++) {
-                            let row = results.data[i];
-                            for (let j = 1; j < row.length; j++) {
-                                colorMaps[j - 1].colorMap[row[0]] = row[j];
-                            }
-                        }
-                        colorMaps.forEach(cm => cm.buildColorScale());
-                        resolve(colorMaps);
-                    } catch (e) {
-                        reject();
-                    }
-                }
-            });
-        });
-    }
-}
-
-/**
- * A ColorFile is a grouping of associated ColorMap objects.
- * @param {File} file - a csv file that maps the name of an object in this tree data to other data.
- * @return {ColorFile}
- */
-async function createColorFile(file, parent) {
-    const obj = Object.create(colorFilePrototype);
-    obj.title = file.name;
-    obj.parent = parent;
-    obj.colorMaps = await obj.buildColorMaps(file);
-    return obj;
-}
-
-const colorManagerPrototype = {
-
-    /* Public methods */
-
-    /**
-     * Doesn't need unit tests.
-     * Load the CSV files into ColorFile objects and fill the color modal HTML with content.
-     * 
-     * @param {FileList} files - the CSV files to be used to color the graph.
-     */
-    async buildHTML(files) {
-        this.colorFiles = await this.buildColorFiles(Array.from(files));
-        const tableDiv = document.getElementById("colorModal").querySelector("div[data-tableinsert]");
-        while (tableDiv.firstChild) {
-            tableDiv.removeChild(tableDiv.firstChild);
-        }
-        this.colorFiles.forEach(cf => {
-            tableDiv.append(cf.getTable());
-        });
-    },
-
-    /**
-     * Remove all colors that were applied by all ColorMaps from all HTMLElements. If any element had an inline alpha value, preserve it.
-     */
-    removeColors() {
-        Object.keys(gTree.tree).forEach(key => {
-            const e = document.getElementById(key);
-            // Need to watch out for objects that weren't drawn, like lines with non-existent node ends
-            if (e != null) {
-                const color = e.tagName.toLowerCase() === "circle" ? getDefaultFill(e.classList[0]) : getDefaultStroke(e.classList[0]);
-                preserveAlphaWithNewColor(e, color);
-            }
-        });
-        this.graphIsDesaturated = false;
-    },
-
-    /**
-     * Prepare the graph to handle multiple overlapping ColorMap colorings by removing all special default colors from nodes and lines. For example, houses will go from blue to gray and transformers will go from yellow to gray.
-     */
-    desaturateGraph() {
-        const cssRules = document.styleSheets[0].cssRules;
-        const keys = Object.keys(cssRules);
-        const circleFill = cssRules[keys.find(key => cssRules[key].selectorText === "circle")].style.fill;
-        const lineStroke = cssRules[keys.find(key => cssRules[key].selectorText === "line")].style.stroke;
-        Object.keys(gTree.tree).forEach(key => {
-            const e = document.getElementById(key);
-            // Need to watch out for data objects that weren't drawn, like lines with non-existent nodes
-            if (e != null) {
-                const color = e.tagName.toLowerCase() === "circle" ? circleFill : lineStroke;
-                preserveAlphaWithNewColor(e, color)
-            }
-        });
-        this.graphIsDesaturated = true;
-    },
-
-    /* Private methods */
-
-    /**
-     * Doesn't need unit tests.
-     * Asynchronously create an array of ColorFiles and return it inside of a Promise.
-     * @param {Array} files
-     * @return {Promise}
-     */
-    buildColorFiles(files) {
-        const that = this;
-        return new Promise(async function(resolve, reject) {
-            const colorFiles = [];
-            for (let file of files) {
-                try {
-                    const cf = await createColorFile(file, that);
-                    colorFiles.push(cf);
-                } catch (e) {
-                    alert(`We could not parse the CSV file "${file.name}" that you provided.`);
-                }
-            }
-            resolve(colorFiles);
-        });
-    }
-}
-
-/**
- * Doesn't need unit tests.
- * A ColorManager object contains ColorFile objects.
- * @return {ColorManager}
- */
-function createColorManager() {
-    const obj = Object.create(colorManagerPrototype);
-    obj.graphIsDesaturated = false;
-    //obj.colorFiles = await obj.buildColorFiles(Array.from(files));
-    return obj;
 }
 
 
