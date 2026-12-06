@@ -1879,14 +1879,14 @@ def matpowerImport(owner):
 	for error_path in error_paths:
 		if os.path.isfile(error_path):
 			os.remove(error_path)
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
 	networkName = secure_filename(str(request.form.get('networkNameM', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')):
 		return 'Name already exists', 409
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	request.files['matFile'].save(network_filepath)
+	with locked_open(con_file_path, 'w') as conFile:
+		conFile.write("WORKING")
 	importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
 	importProc.start()
 	return 'Success'
