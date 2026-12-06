@@ -843,9 +843,9 @@
                                         <label for="translation">Translate</label>
                                     </td>
                                 </tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="translateRight" class="modalInputLine"> [ft] to the right and</td></tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="translateUp" class="modalInputLine"> [ft] up with a</td></tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="rotate" class="modalInputLine"> [degree] rotation.</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="translateRight" class="modalInputLine"> [ft] to the right and</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="translateUp" class="modalInputLine"> [ft] up with a</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="rotate" class="modalInputLine"> [degree] rotation.</td></tr>
                                 <tr><th class="leftText">Electrical properties:</th></tr>
                                 <tr>
                                     <td>
@@ -865,7 +865,7 @@
                                         <label for="shuffleLoadGen">Shuffle loads and generators:</label>
                                         <!--<input type="text" name="shufflePerc" class="modalInputLine"> [%]</label>-->
                                         <!--Commented both of these out because I think the server expects a fractional decimal number-->
-                                        <input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="shufflePerc" class="modalInputLine"> [%]</label>
+                                        <input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="shufflePerc" class="modalInputLine"> [%]</label>
                                     </td>
                                 </tr>
                                 <tr>
@@ -873,7 +873,7 @@
                                         <input type="checkbox" id="addNoise" name="addNoise" value="addNoise">
                                         <label for="addNoise">Add noise:</label>
                                         <!--<input type="text" name="noisePerc" class="modalInputLine"> [%]</label>-->
-                                        <input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="noisePerc" class="modalInputLine"> [%]</label>
+                                        <input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="noisePerc" class="modalInputLine"> [%]</label>
                                     </td>
                                 </tr>
                             </tbody>
