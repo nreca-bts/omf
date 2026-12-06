@@ -1222,7 +1222,7 @@ function loading() {
 		})
 		// Send network name to model and remove loading dialog.
 		try {
-			window.opener.$(window.opener.document).trigger('mainWindow', modelName + ";networkName{{ networkNum }};" + lastNetworkName);
+			window.opener.$(window.opener.document).trigger('mainWindow', [modelName, "networkName{{ networkNum }}", lastNetworkName]);
 		} catch (err) {} // Opened directly with no previous window.
 		// Finally, draw the network:
 		buildNetwork();
@@ -1367,7 +1367,7 @@ function checkNetworkName(newName) {
 				document.getElementById('networkName').innerHTML = newName;
 				lastNetworkName = newName; //permits multiple name changes without forcing page refresh.
 				// Send updated name to model.
-				window.opener.$(window.opener.document).trigger('mainWindow', modelName + ";networkName{{ networkNum }};" + lastNetworkName);
+				window.opener.$(window.opener.document).trigger('mainWindow', [modelName, "networkName{{ networkNum }}", lastNetworkName]);
 				clickCloseEvent("File","fileOps")
 			}
 		})

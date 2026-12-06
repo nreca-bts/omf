@@ -11,7 +11,7 @@
 		function editNetwork(modelName, networkNum) {
 			console.log("modelName:",modelName)
 			studyUser = allInputData.user
-			window.open("/network/" + studyUser + "/" + modelName + "/" + networkNum,  "_blank")
+			window.open("/network/" + [studyUser, modelName, networkNum].map(encodeURIComponent).join("/"), "_blank")
 		}
 		function parseEqualDict(volt, real, react) {
 			htmlCollector = ""
@@ -28,14 +28,10 @@
 		}
 		// // Update network name from editor.
 		$(document).ready(function(){
-			$(document).bind('mainWindow', function(e, message){
-				var modelName = message.split(";")[0]
-				var networkNum = message.split(";")[1]
-				var networkName = message.split(";")[2]
+			$(document).bind('mainWindow', function(e, modelName, networkNum, networkName){
 				if (allInputData.modelName == modelName){
 					gebi('networkName1').value = networkName;
 					gebi('networkName1Label').textContent = networkName;
-					console.log('got network name', networkName)
 				}
 			});
 		});		
