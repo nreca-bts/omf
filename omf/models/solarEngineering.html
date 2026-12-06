@@ -305,7 +305,6 @@
 							"data":allOutputData[reg].RegTapC,
 							"name":"C",
 						}
-					}
 						phaseValue= allOutputData[reg].RegPhases
 						var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
 						localHighChart["chart"]["renderTo"] = "regulatorSeries_" + reg
@@ -343,6 +342,7 @@
 						{
 	  						chart.addSeries(reg1CTSeries)
 	  					}
+					}
 
 
 				</script>

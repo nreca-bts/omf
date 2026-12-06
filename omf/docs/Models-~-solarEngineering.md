@@ -90,7 +90,7 @@ In Hours mode the totals are in Wh. The screenshot below is from an earlier run.
 
 ![solarEngineering energy balance](images/solarEngineering_EnergyBalance.png)
 
-**Regulator Tap Changes.** Tap position by phase (axis -17 to 17) for a regulator on the feeder. If the feeder has no regulators, a "No Regulators were found on the feeder." message appears. See Limitations about feeders with more than one regulator and about this chart's time axis.
+**Regulator Tap Changes.** One line chart per regulator on the feeder, with the tap position of each phase (axis -17 to 17). If the feeder has no regulators, a "No Regulators were found on the feeder." message appears. See Limitations about this chart's time axis.
 
 ![solarEngineering regulator taps](images/solarEngineering_RegTap.png)
 
@@ -150,7 +150,6 @@ The still below is from an earlier version without line coloring.
   - A feeder with underground lines but no overhead lines fails.
 - Only the first `.omd` file in the model folder is simulated.
 - Known display issues:
-  - With more than one regulator, only the last one gets a chart.
   - The regulator and capacitor charts space points 18 minutes apart starting at January 1970, so their time axis labels do not match the simulation dates. The order of the points is correct.
   - In Minutes mode the Energy Balance totals are sums of per-minute watts but are still labeled Wh, so they are 60 times the true Wh.
   - The run fails with a division-by-zero error if apparent power at the swing bus is ever exactly zero, because the substation power factor is computed for every step.
