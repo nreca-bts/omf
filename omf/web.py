@@ -548,6 +548,26 @@ def _handle_pathtraversalerror(e):
 
 path_manager = PathManager(_omfDir)
 docs_path_manager = PathManager(os.path.join(_omfDir, "docs"))
+
+
+def _is_storable_username(name):
+	'''Return True only when the file layer keeps this name exactly as given.
+
+	The user file and model folder for a name are built with path_manager, which
+	drops characters it cannot store (<>:"|?* , non-ASCII, NUL) and trims
+	surrounding whitespace. When it does, a name an identity or collision check
+	reads as new or distinct is written and read back under some other, existing
+	name. Accepting a name only when it survives that step unchanged keeps the
+	name the app checks and the name on disk the same, so one account's files
+	cannot be reached or overwritten through a different spelling of its name.'''
+	if not isinstance(name, str) or name == '':
+		return False
+	try:
+		return path_manager._sanitize_component(name) == name
+	except PathManager.PathTraversalError:
+		return False
+
+
 DOC_PATH_ALIASES = {
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
 	"Models-~-faultAnalysis": "Models-~-voltageDrop",
@@ -984,6 +1004,10 @@ def _send_link(email, message, u=None):
 @login_manager.user_loader
 def load_user(username):
 	'''Return the current user instance, or None if the account no longer exists.'''
+	# A session identity must be a name the file layer keeps verbatim, so a cookie
+	# carrying some other spelling cannot resolve onto another account's user file.
+	if not _is_storable_username(username):
+		return None
 	try:
 		with locked_open(path_manager.join('data', 'User', username + '.json')) as f:
 			data = json.load(f)
@@ -1095,6 +1119,8 @@ def new_user():
 	"""
 	email = request.form.get("email")
 	if email == "": return "EMPTY"
+	if not _is_storable_username(email):
+		return "Invalid email address."
 	path_manager.join('data', 'User', email + '.json')
 	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
@@ -1110,6 +1136,8 @@ def forgotpwd(email):
 	"""
 	Perform forgotpwd processing for OMF helper-library workflows.
 	"""
+	if not _is_storable_username(email):
+		return "We do not have a record of a user with that email address. Please click back and create an account."
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			user = json.load(f)
@@ -1127,6 +1155,8 @@ def forgotpwd(email):
 @app.route("/fastNewUser/<email>", methods=["POST"])
 def fastNewUser(email):
 	''' Create a new user, email them their password, and immediately create a new model for them.'''
+	if not _is_storable_username(email):
+		return "Please enter a valid email address, then go back and try again.", 200, {'Content-Type': 'text/plain'}
 	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
 		return "User with email {} already exists. Please log in or go back and use the 'Forgot Password' link. Or use a different email address.".format(email), 200, {'Content-Type': 'text/plain'}
 	else:
@@ -1149,6 +1179,8 @@ def register(email, reg_key):
 	"""
 	if current_user.is_authenticated:
 		return redirect("/")
+	if not _is_storable_username(email):
+		return "This page either expired, or you are not supposed to access it. It might not even exist"
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			user = json.load(f)
@@ -1485,7 +1517,7 @@ def shareModel():
 	emails = list(set(raw_emails)) if raw_emails else None
 	# Validate all emails before proceeding — use a single generic error to prevent user enumeration
 	if emails is not None:
-		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
+		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not _is_storable_username(e) or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
 		if invalid_emails:
 			return 'One or more emails are invalid or not registered', 400
 	# Reject sharing while the model is running
