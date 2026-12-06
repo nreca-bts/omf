@@ -6,41 +6,12 @@
 		th {padding:2px; text-align: center}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript">
-		var outputIDs = allOutputData ? Object.keys(allOutputData.tableData) : [];
-	</script>
 	<!-- Global Functions -->
 	<script type="text/javascript">
 		function editNetwork(modelName, networkNum) {
 			console.log("modelName:",modelName)
 			studyUser = allInputData.user
 			window.open("/network/" + studyUser + "/" + modelName + "/" + networkNum,  "_blank")
-		}
-		function insertMetric(tableId, vector) {
-			// Add a vector to a table as a row.
-			table = gebi(tableId)
-			newRow = table.insertRow()
-			if (vector.length > 0){
-				newRow.insertCell().innerHTML = vector[0]
-				cell = newRow.insertCell()
-				if (isNaN()){
-					cell.innerHTML = vector[1]
-				}else{
-					cell.innerHTML = delimitNumbers(vector[1].toFixed(2))
-				}
-			}
-		}
-		function showOutput(){
-			// Show specific image/table and hide others.
-			var sel = document.getElementById('outputSel').value;
-			gebi(sel).style.display = 'inline';
-			for (var i=0; i < outputIDs.length; i++){
-				console.log(outputIDs[i], sel)
-				if (outputIDs[i] != sel) {
-					gebi(outputIDs[i]).style.display = 'none';
-				}
-			}
-			document.getElementById("windowLoc").scrollIntoView()
 		}
 		function parseEqualDict(volt, real, react) {
 			htmlCollector = ""
