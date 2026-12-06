@@ -901,8 +901,9 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		with open(pJoin(workDir, 'flisrStatsCalc.html'), 'w') as statsFile:
 			statsFile.write(flisrMetrics)
 	else:
-		with open(pJoin(workDir, 'statsCalc.html'), 'w') as statsFile:
-			statsFile.write('No outage stats are available given the input data provided by the user.')
+		for fileName in ['statsCalc.html', 'flisrStatsCalc.html']:
+			with open(pJoin(workDir, fileName), 'w') as statsFile:
+				statsFile.write('No outage stats are available given the input data provided by the user.')
 
 	# Draw a leaflet graph of the feeder with outages
 	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
