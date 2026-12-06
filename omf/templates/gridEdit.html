@@ -469,7 +469,7 @@
 								{% for feeder in publicFeeders %}
 									{% if feeder.name != feederName %}
 										<li>
-										<a href='#' onclick='loadFeeder("{{feeder.name}}","{{feeder.model}}","public")'>
+										<a href='#' onclick='loadFeeder({{ feeder.name | tojson }},{{ feeder.model | tojson }},"public")'>
 										&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
 										<strong>{{feeder.name}}</strong> from
 										<br>
@@ -490,7 +490,7 @@
 								{% for feeder in feeders %}
 									{% if feeder.name != feederName %}
 										<li>
-										<a href='#' onclick='loadFeeder("{{feeder.name}}","{{feeder.model}}","{{owner}}")'>
+										<a href='#' onclick='loadFeeder({{ feeder.name | tojson }},{{ feeder.model | tojson }},{{ owner | tojson }})'>
 										&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
 										Model &nbsp; &#8220;{{feeder.model}}&#8221;
 										<br>
@@ -1334,7 +1334,7 @@ function getComponentsList(type) {
 function getAttachmentsList() {
 	document.getElementById('attachmentsList').innerHTML = ''
 	for (var attachment in attachments) {
-		document.getElementById('attachmentsList').innerHTML += '<option value="'+attachment+'">'+attachment+'</option>'
+		document.getElementById('attachmentsList').add(new Option(attachment, attachment))
 	}
 }
 
@@ -1343,14 +1343,14 @@ function editAttachment(attachment) {
 	setTimeout(function(){
 		showModal('editAttachmentModal')
 		var attachment = document.getElementById('attachmentsList').value
-		document.getElementById('attachmentSelect').innerHTML = attachment 
-		document.getElementById('editAttachmentBox').innerHTML = attachments[attachment]
+		document.getElementById('attachmentSelect').textContent = attachment
+		document.getElementById('editAttachmentBox').value = attachments[attachment]
 		document.body.style.cursor = 'auto'
 	}, 100);
 }
 
 function saveAttachment(attachment) {
-	var attachName = document.getElementById('attachmentSelect').innerHTML
+	var attachName = document.getElementById('attachmentSelect').textContent
 	attachments[attachName] = document.getElementById('editAttachmentBox').value
 }
 // Mass Edit functions
@@ -2902,12 +2902,12 @@ function create_table() {
 	for (prop in treeData) {
 		if (prop == "object" || prop == "module") {
 			$("#objmod").html(prop)
-			$("#value").html(treeData[prop])
+			$("#value").text(treeData[prop])
 		} else if (prop != 'from' && prop != 'to' && prop != 'parent' && prop != 'file') { // Avoid editing machine-written properties!
 			var valueEl;
 			if (prop == "configuration") {
-				valueEl = $("<a>").html(treeData[prop]).attr("href", "#").click(function (e) {
-					var myname = $(this).html()
+				valueEl = $("<a>").text(treeData[prop]).attr("href", "#").click(function (e) {
+					var myname = $(this).text()
 					$("#searchTerm").val("\"name\":\"" + myname + "\"")
 					findNext()
 					var theButton = $.makeArray($("button")).filter(function (b) {
@@ -2920,10 +2920,10 @@ function create_table() {
 					return false
 				})
 			} else
-				valueEl = treeData[prop]
+				valueEl = document.createTextNode(treeData[prop])
 			$("#body").append($("<tr>")
-				.append($("<td>").html(prop))
-				.append($("<td>").html(valueEl)))
+				.append($("<td>").text(prop))
+				.append($("<td>").append(valueEl)))
 		}
 	}
 }
@@ -3016,7 +3016,7 @@ $(function () {
 		for (prop in treeData) {
 			if (prop != "object" && prop != "module") {
 				var tr = $("<tr>")
-					.append($("<td>").addClass("propertyName").html(prop))
+					.append($("<td>").addClass("propertyName").text(prop))
 					.append($("<td>")
 						.append($("<input>")
 							.val(treeData[prop])
@@ -3057,7 +3057,7 @@ $(function () {
 		}
 		var propNames = $("#body td.propertyName");
 		for (i = 0; i < propNames.length; i++) {
-			var key = propNames[i].innerHTML;
+			var key = propNames[i].textContent;
 			var newValue = $("#body input[name=" + key + "]").val();
 			var oldValue = treeData[key];
 			if (key == 'name') {
@@ -3092,7 +3092,7 @@ $(function () {
 		}
 		Object.keys(treeData).filter(function (e) {
 			return $.makeArray(propNames).map(function (x) {
-				return x.innerHTML;
+				return x.textContent;
 			}).indexOf(e) == -1;
 		}).forEach(function (e) {
 			if (e != "object" && e != "module")
