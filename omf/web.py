@@ -2471,10 +2471,15 @@ def saveFile(owner, modelName, fileName):
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
+	if fileName.lower().endswith('.dss'):
+		_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
 	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode) as f:
+		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
+		if mode == 'w' or b'\r\n' not in f.buffer.read():
+			payload = payload.replace('\r\n', '\n')
+		f.seek(0)
 		f.truncate(0)
 		f.write(payload)
 	return 'Success'
