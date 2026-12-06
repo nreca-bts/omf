@@ -719,9 +719,6 @@
 					baseRow = gebi('additionalMetricsTable').querySelector('[checked]').parentElement.parentElement
 					baseAnnual = parseFloat(baseRow.querySelector('.omCost').value) + parseFloat(baseRow.querySelector('.capacityCost').innerHTML)/yearPercentage + parseFloat(baseRow.querySelector('.energyCost').innerHTML)/yearPercentage
 					baseCost = baseAnnual + parseFloat(baseRow.querySelector('.capCost').value)
-					baseRow.querySelector('.y1save').innerHTML = '0'
-					baseRow.querySelector('.annualSave').innerHTML = '0'
-					baseRow.querySelector('.payback').innerHTML = '0'
 					// Update things that depend on the baseline diff.
 					for (index in studyList) {
 						study = studyList[index]
@@ -734,7 +731,7 @@
 							thisRow.querySelector('.y1save').innerHTML = round(y1save,4)
 							annualSave = baseAnnual - annualCost
 							thisRow.querySelector('.annualSave').innerHTML = round(annualSave,4)
-							thisRow.querySelector('.payback').innerHTML = round(Math.abs(y1save/annualSave),2)
+							thisRow.querySelector('.payback').innerHTML = thisRow === baseRow ? '0' : round(Math.abs(y1save/annualSave),2)
 							// update the costBen graph.
 							costGrowthIndex = indexFind(costGrowthGraph['series'], function (x) {return x.name == study})
 							costSeries = []
