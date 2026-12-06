@@ -86,11 +86,11 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">System Capacity (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
@@ -113,7 +113,7 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Site ID<span class="classic">bus name or site id. ex: "bus3131"</span></label>
-				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.-]*$" required="required">
+				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.\-]*$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Target Hosting Capacity (MW) <span class="classic">Target Hosting Capacity in MW.</span></label>
