@@ -551,7 +551,7 @@
             <div id="blankFeederModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--{{thisOwner}} is correct because this form is supposed to replace THIS feeder with a new blank one-->
-                    <form onsubmit="submitForm({formId:'blankFeederForm'}); return false;" action="/newBlankFeeder/{{thisOwner}}" id="blankFeederForm">
+                    <form onsubmit="submitForm({formId:'blankFeederForm'}); return false;" action="{{ url_for('newBlankFeeder', owner=thisOwner) }}" id="blankFeederForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <input type="hidden" name="referrer" value="distribution"/>
@@ -577,8 +577,8 @@
             <div id="milsoftModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the milsoft upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'milsoftInput'}); return false;"
-                    action="/milsoftImport/{{thisOwner}}" id="milsoftForm">
+                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'milsoftInput'}); return false;"
+                    action="{{ url_for('milsoftImport', owner=thisOwner) }}" id="milsoftForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -611,8 +611,8 @@
             <div id="opendssModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'feederNameOpendss'}); return false;"
-                    action="/opendssImport/{{thisOwner}}" id="opendssForm">
+                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'feederNameOpendss'}); return false;"
+                    action="{{ url_for('dssImport', owner=thisOwner) }}" id="opendssForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -641,8 +641,8 @@
             <div id="gridlabdModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'gridlabdInput'}); return false;"
-                    action="/gridlabdImport/{{thisOwner}}" id="gridlabdForm">
+                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'gridlabdInput'}); return false;"
+                    action="{{ url_for('gridlabdImport', owner=thisOwner) }}" id="gridlabdForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -671,8 +671,8 @@
             <div id="cymeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the cyme upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner, inputId:'cymeInput'}); return false;"
-                    action="/cymeImport/{{thisOwner}}" id="cymeForm">
+                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'cymeInput'}); return false;"
+                    action="{{ url_for('cymeImport', owner=thisOwner) }}" id="cymeForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -701,8 +701,8 @@
             <div id="scadaModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the scada loadshape. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;"
-                    action="/scadaLoadshape/{{thisOwner}}/{{thisFeederName}}" id="scadaForm">
+                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;"
+                    action="{{ url_for('scadaLoadshape', owner=thisOwner, feederName=thisFeederName) }}" id="scadaForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -728,8 +728,8 @@
             <div id="amiModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the ami modeling. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;"
-                    action="/loadModelingAmi/{{thisOwner}}/{{thisFeederName}}" id="amiForm">
+                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;"
+                    action="{{ url_for('loadModelingAmi', owner=thisOwner, feederName=thisFeederName) }}" id="amiForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <!--<input type="hidden" name="referrer" value="distribution"/>-->
@@ -759,8 +759,8 @@
             <div id="climateModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the climate data. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}) } return false;"
-                    action="/climateChange/{{thisOwner}}/{{thisFeederName}}" id="climateForm">
+                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}) } return false;"
+                    action="{{ url_for('climateChange', owner=thisOwner, feederName=thisFeederName) }}" id="climateForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -802,7 +802,7 @@
             <div id="anonymizeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to anonymize THIS feeder. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:'/checkConversion/' + gThisModelName + '/' + gThisOwner}); return false;" action="/anonymize/{{thisOwner}}/{{thisFeederName}}" id="anonymizeForm">
+                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;" action="{{ url_for('anonymize', owner=thisOwner, feederName=thisFeederName) }}" id="anonymizeForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -2528,7 +2528,7 @@ function addModelViewerHandlers(interfaceIsStatic=true) {
     editMenuNodes.find(li => li.textContent.toLowerCase() === "static loads to houses").addEventListener("click", convertStaticLoadsIntoHouses);
     if (!interfaceIsStatic) {
         fileMenu.querySelector("li[data-web='map']").addEventListener("click", () => {
-            window.open(`/displayMap/${gThisOwner}/${gThisModelName}/${gThisFeederNum}`, '_blank');
+            window.open(routeUrl('/displayMap', gThisOwner, gThisModelName, gThisFeederNum), '_blank');
         });
     } else {
         fileMenu.querySelector("li[data-web='map']").remove()
@@ -3175,7 +3175,7 @@ function saveFeeder(feeder) {
     formData.set("feederObjectJson", JSON.stringify(feeder));
     const postRequest = $.ajax({
         type: "POST",
-        url: `/saveFeeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}/${gThisFeederNum}`,
+        url: routeUrl('/saveFeeder', gThisOwner, gThisModelName, gThisFeederName, gThisFeederNum),
         data: formData,
         processData: false,
         contentType: false,
@@ -3222,7 +3222,7 @@ async function loadFeeder(serverFeederName, serverModelName, owner) {
     }
     let submitForm = false;
     await $.ajax({ // I need to check if a user's feeder still exists.
-        url: `/uniqObjName/Feeder/${owner}/${serverModelName}/${serverFeederName}`// good
+        url: routeUrl('/uniqObjName/Feeder', owner, serverModelName, serverFeederName) // good
     }).done(function(data) {
         if (data.exists) { 
             submitForm = true;
@@ -3245,7 +3245,7 @@ async function loadFeeder(serverFeederName, serverModelName, owner) {
         // {owner} is correct. {owner} is either "public" to load from public feeders or <current user> to load from the users feeders. {gThisOwner}
         // is correct because I am overwriting THIS feeder file, which is either publicly owned or owned by the current user. {gThisOwner} cannot be
         // {gCurrentUser} because then I can't overwrite public files as the admin.
-        url: `/loadFeeder/${serverFeederName}/${serverModelName}/${gThisModelName}/${gThisFeederNum}/${owner}/${gThisOwner}`,
+        url: routeUrl('/loadFeeder', serverFeederName, serverModelName, gThisModelName, gThisFeederNum, owner, gThisOwner),
         data: formData,
         processData: false,
         contentType: false,
@@ -3334,7 +3334,7 @@ async function submitForm({formId, pollUrl, inputId}) {
         submitForm = false;
         const fileName = document.getElementById(inputId).value;
         await $.ajax({ // Check if the file exists, using the user-provided fileName
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${fileName}` // good
+            url: routeUrl('/uniqObjName/Feeder', gThisOwner, gThisModelName, fileName) // good
         }).done(function(data) {
             if (data.exists === true) {
                 modal.clearAndAddMessage(`You already have a feeder named "${fileName}". Please choose a different name.`);
@@ -3465,7 +3465,7 @@ async function getNewFeederName() {
     }
     if (newName != null) {
         await $.ajax({
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}` // good because of course I am renaming THIS feeder file
+            url: routeUrl('/uniqObjName/Feeder', gThisOwner, gThisModelName, newName) // good because of course I am renaming THIS feeder file
         }).done(function(data) {
             if (data.exists) {
                 modal.clearAndAddMessage(`You already have a feeder named "${newName}". Please choose a different name.`);
@@ -3503,7 +3503,7 @@ async function renameFeeder(oldServerName, newName, showModal=true) {
     }
     await $.ajax({
         type: 'POST',
-        url: `/renameFeeder/${gThisOwner}/${gThisModelName}/${oldServerName}/${newName}/${gThisFeederNum}`
+        url: routeUrl('/renameFeeder', gThisOwner, gThisModelName, oldServerName, newName, gThisFeederNum)
     }).done(function(data) {
         if (showModal === true) {
             if (data === 'Failure') {
@@ -3769,6 +3769,14 @@ function isValidForAdd(keys, component) {
  * The line between a parent and child doesn't exist in the data itself, it's merely shown in the svg
  * to demonstrate the relationship between two nodes.
  */
+
+/**
+ * Return the path of a server route with each segment percent-encoded, so that names holding characters such as # or % reach the
+ * server as they are.
+ */
+function routeUrl(route, ...segments) {
+    return [route, ...segments.map(encodeURIComponent)].join('/');
+}
 
 /**
  * Return true if the string is a valid number, otherwise return false. Thanks stackoverflow.
@@ -5728,7 +5736,7 @@ function checkServerConversion() {
         modal.clearAndAddMessage('Checking for an in-progress server file conversion...')
         const intervalId = setInterval(function pollServer() {
             $.ajax({
-                url: "/checkConversion/{{thisModelName}}/{{thisOwner}}",
+                url: routeUrl('/checkConversion', gThisModelName, gThisOwner),
             }).done((data) => {
                 if (!cancelled) {
                     if (data.exists === true) {

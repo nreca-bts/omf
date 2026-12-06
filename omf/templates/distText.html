@@ -507,9 +507,6 @@
 //**************************************************
 
 "use strict";
-let gThisFileName = {{ thisFileName | default(none) | tojson }};
-let gThisModelName = {{ thisModelName | default(none) | tojson }};
-const gThisOwner = {{ thisOwner | default(none) | tojson }};
 const gWriteFile = deepCopy(gReadFile);
 let gTree; // A wrapper around the gWriteFile.tree data structure. Has methods for accessing and modifying the data.
 let gComponentManager; // A wrapper around all component.json objects.
@@ -868,7 +865,7 @@ function saveFile(file) {
     formData.set("fileContents", file);
     const postRequest = $.ajax({
         type: "POST",
-        url: `/saveFile/${gThisOwner}/${gThisModelName}/${gThisFileName}`,
+        url: {{ url_for('saveFile', owner=thisOwner, modelName=thisModelName, fileName=thisFileName) | tojson }},
         data: formData,
         processData: false,
         contentType: false,
@@ -2035,7 +2032,7 @@ function checkServerConversion() {
         modal.clearAndAddMessage('Checking for an in-progress server file conversion...')
         const intervalId = setInterval(function pollServer() {
             $.ajax({
-                url: "/checkConversion/{{thisModelName}}/{{thisOwner}}",
+                url: {{ url_for('checkConversion', modelName=thisModelName, owner=thisOwner) | tojson }},
             }).done((data) => {
                 if (!cancelled) {
                     if (data.exists === true) {
