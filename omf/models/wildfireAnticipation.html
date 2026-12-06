@@ -284,11 +284,13 @@
                         if (typeof allOutputData != "undefined" && shapeId) {
                             const fireRisk = allOutputData.fire_risk_from_map[shapeId] || "Not available"; 
                             const thunderstormRisk = allOutputData.thunderstorm_risk_from_map[shapeId] || "Not available";
-                            e.layer.bindPopup(
-                                `<strong>Shape ID:</strong> ${shapeId}<br/>
+                            // The shape ID comes from the user's GeoJSON, so it goes in as text.
+                            const popup = document.createElement("div");
+                            popup.innerHTML = `<strong>Shape ID:</strong> <span></span><br/>
                                 <strong>Risk From Temperature, Wind, and Relative Humidity:</strong> ${fireRisk}<br/>
-                                <strong>Risk From Dry Thunderstorms:</strong> ${thunderstormRisk}`
-                            ).openPopup();
+                                <strong>Risk From Dry Thunderstorms:</strong> ${thunderstormRisk}`;
+                            popup.querySelector("span").textContent = shapeId;
+                            e.layer.bindPopup(popup).openPopup();
                         }
                     })
 
