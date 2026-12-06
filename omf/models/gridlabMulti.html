@@ -687,6 +687,8 @@
 			<script type="text/javascript">
 				// render data for monetization charts
 				recalculateCostBenefit()
+				// A browser that brings the page back can restore the baseline and costs chosen before, after the line above ran.
+				window.addEventListener('pageshow', recalculateCostBenefit)
 				function recalculateCostBenefit() {
 					/*
 					 * Calculate the cost of power and energy
@@ -716,7 +718,10 @@
 						}
 					}
 					// Calculate baseline.
-					baseRow = gebi('additionalMetricsTable').querySelector('[checked]').parentElement.parentElement
+					// A page brought back after its feeders changed can have no button chosen; the first is the baseline then.
+					var baseButton = gebi('additionalMetricsTable').querySelector('.baseline:checked') || gebi('additionalMetricsTable').querySelector('.baseline')
+					baseButton.checked = true
+					baseRow = baseButton.parentElement.parentElement
 					baseAnnual = parseFloat(baseRow.querySelector('.omCost').value) + parseFloat(baseRow.querySelector('.capacityCost').innerHTML)/yearPercentage + parseFloat(baseRow.querySelector('.energyCost').innerHTML)/yearPercentage
 					baseCost = baseAnnual + parseFloat(baseRow.querySelector('.capCost').value)
 					// Update things that depend on the baseline diff.
