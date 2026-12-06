@@ -285,7 +285,9 @@ def _tests():
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
 	assert set(out['fileNames']) == {'PPID.txt', 'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv'}, out['fileNames']
-	# The file chooser's Clear deletes the stored file; the model then runs with no new loads.
+	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
+	inputsFile = Path(modelLoc, 'allInputData.json')
+	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': ''}, indent=4))
 	os.remove(Path(modelLoc, 'input_newLoads.csv'))
 	__neoMetaModel__.runForeground(modelLoc)
 	with open(Path(modelLoc, 'allOutputData.json')) as f:
