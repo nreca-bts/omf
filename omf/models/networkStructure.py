@@ -547,8 +547,14 @@ def work(modelDir, inputDict):
 	# Textual outputs of cost statistic
 	with open(pJoin(modelDir,'statsCalc.html'),'rb') as inFile:
 		outData['statsCalc'] = inFile.read().decode()
-	with open(pJoin(modelDir,'svmCalc.html'),'rb') as inFile:
-		outData['svmCalc'] = inFile.read().decode()
+	# svmCalc.html is written just above only when the SVM runs. Read it back
+	# only in that case: otherwise the model would show whatever svmCalc.html is
+	# in its folder as HTML, including a file a user uploaded under that name.
+	if inputDict['useSVM'] == 'True':
+		with open(pJoin(modelDir,'svmCalc.html'),'rb') as inFile:
+			outData['svmCalc'] = inFile.read().decode()
+	else:
+		outData['svmCalc'] = ''
 
 	# Stdout/stderr.
 	outData['stdout'] = 'Success'
