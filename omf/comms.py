@@ -660,7 +660,7 @@ def alpha_shape(points, alpha, only_outer=True):
 	edges = set()
 	# Loop over triangles:
 	# ia, ib, ic = indices of corner points of the triangle
-	for ia, ib, ic in tri.vertices:
+	for ia, ib, ic in tri.simplices:
 		pa = points[ia]
 		pb = points[ib]
 		pc = points[ic]
@@ -748,10 +748,7 @@ def _tests():
 	#Display mesh network levels on a leaflet map
 	nxG = createGraph(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd')
 	setSmartMeters(nxG)
-	try:
-		meshMap(nxG)
-	except Exception as e:
-		print('Ignored exception: ' + str(e))
-	
+	meshMap(nxG)
+
 if __name__ == '__main__':
 	_tests()
