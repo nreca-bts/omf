@@ -150,7 +150,7 @@ FLISR reports as powered every node that is still connected to a source after sw
 - When called from this model, FLISR always uses its non-radial mode.
 - In the FLISR table, a blank Meters Affected cell is counted as one affected meter. The base table skips such rows.
 - Synthetic fault generation does not complete:
-  - The Simple Method uses Python 2 dictionary methods and fails.
+  - The Simple Method fails while counting the input outages by location. A blank Location, Component Type or Meters Affected cell is read as a number, so on the default file (25 blank Meters Affected cells) the run stops with "can only concatenate str (not "float") to str". A file without such blanks stops at the next step, which uses Python 2 dictionary methods.
   - Showing generated faults (Data to be Graphed `0` or `2`) fails when the model computes their indices.
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Dependent Variables for Distribution options other than Cause/time/location fail.
