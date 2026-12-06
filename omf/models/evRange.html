@@ -89,14 +89,19 @@
             disableClusteringAtZoom: 12
         });
 
-        // Simple markers.
+        // Simple markers. Their popups show NREL's station fields as text, with entities such as &amp; decoded.
+        const decode = s => new DOMParser().parseFromString(s, "text/html").documentElement.textContent;
         allOutputData.fuel_stations.forEach(station => {
             const lat = parseFloat(station.latitude);
             const lon = parseFloat(station.longitude);
             if (!isNaN(lat) && !isNaN(lon)) {
                 const marker = L.marker([lat, lon]);
-                const popupText = `<strong>${station.station_name || "Unknown"}</strong><br>${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`;
-                marker.bindPopup(popupText);
+                marker.bindPopup(() => {
+                    const popup = document.createElement("div");
+                    popup.appendChild(document.createElement("strong")).textContent = decode(station.station_name || "Unknown");
+                    popup.append(document.createElement("br"), decode(`${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`));
+                    return popup;
+                });
                 markerCluster.addLayer(marker);
             }
         });
