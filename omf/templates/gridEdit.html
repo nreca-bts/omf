@@ -3007,7 +3007,7 @@ $(function () {
 		var propNames = $("#body td.propertyName");
 		for (i = 0; i < propNames.length; i++) {
 			var key = propNames[i].textContent;
-			var newValue = $("#body input[name=" + key + "]").val();
+			var newValue = $("#body input").filter(function () { return this.name === key }).val();
 			var oldValue = treeData[key];
 			if (key == 'name') {
 				// 1. If the name is already the name of something else, skip the renaming.
