@@ -266,8 +266,7 @@
 					{
 	  					if (key.indexOf('Regulator') === 0)
 	  					{
-	  						regName = "allOutputData.".concat(key);
-	  						regNamesArray.push(regName)
+							regNamesArray.push(key)
 						}
 
 					}
@@ -288,7 +287,7 @@
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"RoyalBlue",
-							"data":eval(regNamesArray[i].concat(".RegTapA")),
+							"data":allOutputData[reg].RegTapA,
 							"name":"A",
 						}
 
@@ -296,25 +295,25 @@
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"Red",
-							"data":eval(regNamesArray[i].concat(".RegTapB")),
+							"data":allOutputData[reg].RegTapB,
 							"name":"B",
 						}
 						var reg1CTSeries = {
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"Green",
-							"data":eval(regNamesArray[i].concat(".RegTapC")),
+							"data":allOutputData[reg].RegTapC,
 							"name":"C",
 						}
 					}
-						phaseValue= eval(reg.concat(".RegPhases"))
+						phaseValue= allOutputData[reg].RegPhases
 						var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
 						localHighChart["chart"]["renderTo"] = "regulatorSeries_" + reg
 						localHighChart["chart"]["inverted"] = false
 						localHighChart["chart"]["height"] = 150
 						localHighChart["chart"]["width"] = 1000
 						localHighChart["chart"]["type"] = "line"
-						localHighChart["title"]["text"] = reg.substr(14)
+						localHighChart["title"]["text"] = reg
 						localHighChart["series"] = []
 						localHighChart["xAxis"] = { "type":"datetime",
 							"tickColor":"gray",
@@ -357,8 +356,7 @@
 
 		  				if (key.indexOf('Capacitor') === 0)
 		  				{
-		  					capName = "allOutputData.".concat(key);
-		  					capNamesArray.push(capName)
+							capNamesArray.push(key)
 						}
 					}
 					if (capNamesArray.length == 0){
@@ -380,31 +378,31 @@
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"Red",
-							"data":eval(capNamesArray[i].concat(".Cap1B")),
+							"data":allOutputData[cap].Cap1B,
 							"name":"B"
 						}
 						var cap1ASeries = {
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"RoyalBlue",
-							"data":eval(capNamesArray[i].concat(".Cap1A")),
+							"data":allOutputData[cap].Cap1A,
 							"name":"A"
 						}
 						var cap1CSeries = {
 							"pointWidth": 40,
 							"pointInterval": 3 * 3600 * 100,
 							"color":"Green",
-							"data":eval(capNamesArray[i].concat(".Cap1C")),
+							"data":allOutputData[cap].Cap1C,
 							"name":"C"
 						}
-						phaseValue= eval(cap.concat(".CapPhases"))
+						phaseValue= allOutputData[cap].CapPhases
 						var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
 						localHighChart["chart"]["renderTo"] = "capacitorSeries_" + cap
 						localHighChart["chart"]["inverted"] = false
 						localHighChart["chart"]["height"] = 150
 						localHighChart["chart"]["width"] = 1000
 						localHighChart["chart"]["type"] = "column"
-						localHighChart["title"]["text"] = cap.substr(14)
+						localHighChart["title"]["text"] = cap
 						localHighChart["series"] = []
 						localHighChart["xAxis"] = {
 							"type":"datetime",
@@ -556,22 +554,12 @@
 			<div id="runtimeStatsReport" style="width:495px; height:340px; margin:5 0 0 0; overflow-y:scroll; overflow-x:hidden; display:inline-block; vertical-align:top">
 				<pre id="stdout" style="font-size:13px; text-align:left"></pre>
 			</div>
-			<script>gebi("stdout").innerHTML = allOutputData.stdout</script>
+			<script>gebi("stdout").textContent = allOutputData.stdout</script>
 		</div>
 		<p class="reportTitle " style="page-break-before:always">Gridlab-D Warnings <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="gridlabDWarningsBlock" class="tightContent  detailsContainer" style="position: relative;">
 				<pre id="stderr" style="font-size:13px; text-align:left; padding-left: 10px;overflow-x: scroll; overflow-y: scroll; width: 100%"></pre>
-			<script>gebi("stderr").innerHTML = allOutputData.stderr</script>
-		</div>
-		<p class="reportTitle ">Gridlab-D Violation Summary <a target="_self" class="toggle">Hide / Show</a></p>
-		<div id="gridlabDViolationSummary" class="tightContent  detailsContainer" style="position: relative;">
-				<pre id="vioSum" style="font-size:13px; text-align:left; padding-left: 10px;overflow-x: scroll; overflow-y: scroll; width: 100%"></pre>
-			<script>gebi("vioSum").innerHTML = allOutputData.violationSummary</script>
-		</div>
-		<p class="reportTitle ">Gridlab-D Violation Log <a target="_self" class="toggle">Hide / Show</a></p>
-		<div id="gridlabDViolationLog" class="tightContent  detailsContainer" style="position: relative;">
-				<pre id="vioLog" style="font-size:13px; height: 400px; text-align:left; overflow-x: scroll; overflow-y: scroll; width: 100%"></pre>
-			<script>gebi("vioLog").innerHTML = allOutputData.violationLog</script>
+			<script>gebi("stderr").textContent = allOutputData.stderr</script>
 		</div>
 		{{ rawOutputFiles }}
 	</div>

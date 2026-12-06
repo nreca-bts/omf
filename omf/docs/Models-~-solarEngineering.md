@@ -120,8 +120,6 @@ The still below is from an earlier version without line coloring.
 
 **Gridlab-D Warnings.** GridLAB-D's error and warning output.
 
-**Gridlab-D Violation Summary** and **Gridlab-D Violation Log.** These sections are shown but contain only the word "undefined". See Limitations.
-
 **Raw Input and Output Files.** Links to the generated GLM, every recorder CSV, the climate file, the MP4 and the JSON input and output files.
 
 ## Methodology
@@ -155,7 +153,6 @@ The still below is from an earlier version without line coloring.
   - With more than one regulator, only the last one gets a chart.
   - The regulator and capacitor charts space points 18 minutes apart starting at January 1970, so their time axis labels do not match the simulation dates. The order of the points is correct.
   - In Minutes mode the Energy Balance totals are sums of per-minute watts but are still labeled Wh, so they are 60 times the true Wh.
-  - The Violation Summary and Violation Log sections never show violation data (they read "undefined") because violation recording is turned off in the code.
   - The run fails with a division-by-zero error if apparent power at the swing bus is ever exactly zero, because the substation power factor is computed for every step.
 - The map animation always has hourly frames, even in Minutes mode.
 
