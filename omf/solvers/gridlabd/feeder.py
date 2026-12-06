@@ -674,7 +674,8 @@ def _dictToString(inDict):
 	if 'omftype' in inDict:
 		return inDict['omftype'] + ' ' + inDict['argument'] + ';'
 	elif 'module' in inDict:
-		return 'module ' + inDict['module'] + ' {\n' + _gatherKeyValues(inDict, 'module') + '};\n'
+		# GridLAB-D stops on a module block that holds latitude or longitude, which the circuit editor gives module entries.
+		return 'module ' + inDict['module'] + ' {\n' + _gatherKeyValues({k: v for k, v in inDict.items() if k not in ('latitude', 'longitude')}, 'module') + '};\n'
 	elif 'clock' in inDict:
 		## This object has known property order issues writing it out explicitly
 		clock_string = 'clock {\n'
