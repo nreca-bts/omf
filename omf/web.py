@@ -2339,31 +2339,6 @@ def newBlankFeeder(owner):
 	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
 
 
-# @app.route("/newBlankFile/<owner>", methods=["POST"])
-# @login_required
-# @write_permission_function
-# def newBlankFile(owner):
-# 	'''This function is used for creating a new blank feeder.'''
-# 	modelName = request.form.get("modelName","")
-# 	fileName = str(request.form.get("fileNameNew"))
-# 	fileNum = request.form.get("fileNum",1)
-# 	if fileName == '': fileName = 'feeder'
-# 	modelDir = path_manager.join("data","Model", owner, modelName)
-# 	try:
-# 		os.remove("data/Model/"+owner+"/"+modelName+'/' + "ZPID.txt")
-# 		print("removed, ", ("data/Model/"+owner+"/"+modelName+'/' + "ZPID.txt"))
-# 	except: pass
-# 	_remove_feeder(owner, modelName, feederNum)
-# 	removeFile(owner, modelName, fileNum)
-# 	newSimpleFeeder(owner, modelName, feederNum, False, feederName)
-# 	newSimpleFile(owner, modelName, fileNum, False, fileName)
-# 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
-# 	_write_to_input(modelDir, fileName, 'feederName'+str(fileNum))
-# 	if request.form.get("referrer") == "distribution":
-# 		return redirect(url_for("distribution_text_get", owner=owner, modelName=modelName, file_num=fileNum))
-# 	return redirect(url_for('fileGet', owner=owner, modelName=modelName, feederNum=feederNum))
-
-
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
