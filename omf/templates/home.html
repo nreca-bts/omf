@@ -90,7 +90,7 @@
 					{% for model in models %}
 					<tr>
 						<td>{{ model.owner }}</td>
-						<td><a href = "{{'./model/' + model.owner + '/' + model.name}}">{{ model.name }}</a></td>
+						<td><a href="./model/{{ model.owner | urlencode }}/{{ model.name | urlencode }}">{{ model.name }}</a></td>
 						<td>{{ model.modelType }}</td>
 						<td>{{ model.runTime }}</td>
 						<td class="{{ model.status }}Status">{{ model.status }}</td>
