@@ -804,9 +804,9 @@
 		else if (allInputData.source == "PirateWeather"){
 			station = "Dark Sky Entry"
 		}
-		if(allOutputData.errorCount !== 0){gebi('errorDisplay').innerHTML = "Your search for " + allInputData.year + " " + station + 
+		if(allOutputData.errorCount !== 0){gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
 			" is completed. There were " + allOutputData.errorCount + " out of 8760, missing or corrupt values found in this set"}
-		else{gebi('errorDisplay').innerHTML = "Your search for " + allInputData.year + " " + station + 
+		else{gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
 			" is completed. There were no errors found in this data pull"}
 		</script>
 	</div>

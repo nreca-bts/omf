@@ -417,7 +417,7 @@
 			<div class="shortInput">
 				<strong>Climate TMY Data Selected</strong>
 				<p id="climSource"></p>
-				<script>gebi("climSource").innerHTML = allInputData.climateName</script>
+				<script>gebi("climSource").textContent = allInputData.climateName</script>
 			</div>
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Download Full Model</p>
@@ -497,7 +497,7 @@
 			<script type="text/javascript">
 				// Set values for this section.
 				gebi("projName").innerHTML = allInputData.modelName
-				gebi("climSource").innerHTML = allInputData.climateName
+				gebi("climSource").textContent = allInputData.climateName
 				gebi("sysSize").innerHTML = parseFloat(allInputData.systemSize)
 				gebi("invSize").innerHTML = parseFloat(allInputData.inverterSize)
 				gebi("perClip").innerHTML = (parseFloat(allOutputData.percentClipped).toFixed(1)) + "%"

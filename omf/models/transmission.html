@@ -63,7 +63,7 @@
 				var networkName = message.split(";")[2]
 				if (allInputData.modelName == modelName){
 					gebi('networkName1').value = networkName;
-					gebi('networkName1Label').innerHTML = networkName;
+					gebi('networkName1Label').textContent = networkName;
 					console.log('got network name', networkName)
 				}
 			});
@@ -92,7 +92,7 @@
 				<label id="networkName1Label" style="display:inline;font-size:12pt;overflow-x:auto;"></label>
 				<script>
 					gebi('networkName1').value = allInputData.networkName1;
-					gebi('networkName1Label').innerHTML = allInputData.networkName1;</script>
+					gebi('networkName1Label').textContent = allInputData.networkName1;</script>
 			</div>
 			<div class="shortInput">
 				<label>User</label>
