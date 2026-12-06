@@ -1296,8 +1296,8 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	# Intentionally omitted bus, switch, and protection
 	ordDesiredTypes = ['storage','solar','generator','voltage_source']
 	pfTypes = [type for type in ordDesiredTypes if type in powerflow[0]]
-	pfDataAggregated = {mgID:pd.DataFrame(0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
-	pfDataSystemwide = pd.DataFrame(0, index=simTimeSteps, columns=pfTypes)
+	pfDataAggregated = {mgID:pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
+	pfDataSystemwide = pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes)
 	pfTotalsAtEachT = []
 	
 	for timestepIndex in range(len(powerflow)):
