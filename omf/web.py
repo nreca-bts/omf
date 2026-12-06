@@ -16,7 +16,7 @@ import markdown
 import dateutil
 from subprocess import Popen
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from werkzeug.exceptions import BadRequest, HTTPException
 from werkzeug.local import LocalProxy
 from werkzeug.utils import secure_filename
@@ -989,7 +989,7 @@ def _send_link(email, message, u=None):
 		u = {}
 	try:
 		reg_key = secrets.token_hex(32)
-		_send_email(email, 'OMF Registration Link', message.replace('reg_link', URL + '/register/' + email + '/' + reg_key))
+		_send_email(email, 'OMF Registration Link', message.replace('reg_link', URL + '/register/' + quote(email, safe='') + '/' + reg_key))
 		u["reg_key"] = reg_key
 		u["timestamp"] = dt.datetime.strftime(dt.datetime.now(), format="%c")
 		u["registered"] = False

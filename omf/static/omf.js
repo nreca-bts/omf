@@ -162,7 +162,7 @@ function cancelModel() {
 function deleteModel() {
 	// Warn before deleting when user hits delete button on model.
 	if (confirm("Deleting this model cannot be undone. Continue?")){
-		post_to_url("/delete/Model/"+allInputData.user+"/"+allInputData.modelName, {}, "POST")
+		post_to_url("/delete/Model/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName), {}, "POST")
 	} else {
 		return false
 	}
@@ -334,12 +334,12 @@ function duplicateModel() {
 		newName = prompt("Public a copy with new name, only letters, digits and underscore are allowed in the model name.\nPlease rename your new model", allInputData.modelName)
 	}
 	if (newName) {
-		$.ajax({url:"/uniqObjName/Model/" + currentUser + "/" + newName}).done(function(data) {
+		$.ajax({url:"/uniqObjName/Model/" + encodeURIComponent(currentUser) + "/" + encodeURIComponent(newName)}).done(function(data) {
 			if (data.exists) {
 				alert("There is already a model named " + newName)
 				duplicateModel()
 			} else {
-				post_to_url("/duplicateModel/" + allInputData.user + "/" + allInputData.modelName+"/", {"newName":newName})
+				post_to_url("/duplicateModel/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName) + "/", {"newName":newName})
 			}
 		}).fail(function(jqXHR, textStatus, errorThrown) {
 			alert("AJAX request failed to get a successful response from the server.");
@@ -394,13 +394,13 @@ function createModelName(modelType, modelName) {
 	}
 	if (modelName) {
 		$.ajax({
-			url:"/uniqObjName/Model/" + username + "/" + modelName
+			url:"/uniqObjName/Model/" + encodeURIComponent(username) + "/" + encodeURIComponent(modelName)
 		}).done(function(data) {
 			if (data.exists) {
 				alert("There is already a model named " + modelName)
 				createModelName(modelType, modelName)
 			} else {
-				post_to_url("/newModel" + "/"+ modelType + "/" + modelName)
+				post_to_url("/newModel/" + encodeURIComponent(modelType) + "/" + encodeURIComponent(modelName))
 			}
 		}).fail(function(jqXHR, textStatus, errorThrown) {
 			alert("AJAX request failed to get a successful response from the server.");
@@ -412,7 +412,7 @@ function editFeeder(modelName, feederNum) {
 	// TODO: remove, replace with just having the button open a new window with the edit feeder route. But... can buttons be forced to open a new window?
 	console.log("modelName:",modelName)
 	studyUser = allInputData.user
-	window.open('/displayMap/' + studyUser + '/' + modelName + '/' + feederNum, '_blank');
+	window.open('/displayMap/' + encodeURIComponent(studyUser) + '/' + encodeURIComponent(modelName) + '/' + feederNum, '_blank');
 }
 
 // Shared file chooser for model input pages (macro in omf/templates/fileChooser.html).

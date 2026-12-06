@@ -337,15 +337,15 @@ function getAnonymizationButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/anonymize/${gThisOwner}/${gThisFeederName}`
+                    url: `/anonymize/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisFeederName)}`
                 }
             },
             formProps: {
@@ -428,7 +428,7 @@ function _getSaveFeature() {
             urlProps: {
                 submitUrl: {
                     method: 'POST',
-                    url: `/saveFeeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}/${gThisFeederNum}`
+                    url: `/saveFeeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}/${gThisFeederNum}`
                 }
             },
             // - I need to read all of the data every time the save button is clicked, so set "feederObjectJson" in the event handler function
@@ -542,12 +542,12 @@ function _getRenameTable(observable, controller) {
     const input = _getNameInput(observable, function(newName) {
         const fileExistsUrl = {
             method: 'GET',
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}`
+            url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(newName)}`
         }
         observable.setProperty('fileExistsUrl', fileExistsUrl, 'urlProps');
         const submitUrl = {
             method: 'POST',
-            url: `/renameFeeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}/${newName}/${gThisFeederNum}`
+            url: `/renameFeeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}/${encodeURIComponent(newName)}/${gThisFeederNum}`
         }
         observable.setProperty('submitUrl', submitUrl, 'urlProps');
     });
@@ -601,11 +601,11 @@ function getRenameButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/Default Name`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/Default Name`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/renameFeeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}/Default Name/${gThisFeederNum}`
+                    url: `/renameFeeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}/Default Name/${gThisFeederNum}`
                 }
             }
         },
@@ -660,11 +660,11 @@ function _getLoadFeederTable(observable, controller) {
             modalInsert.removeEventListener('click', hideModalInsert);
             observable.setProperty('fileExistsUrl', {
                 method: 'GET', 
-                url: `/uniqObjName/Feeder/public/${obj.model}/${obj.name}`
+                url: `/uniqObjName/Feeder/public/${encodeURIComponent(obj.model)}/${encodeURIComponent(obj.name)}`
             }, 'urlProps');
             observable.setProperty('submitUrl', {
                 method: 'POST',
-                url: `/loadFeeder/${obj.name}/${obj.model}/${gThisModelName}/${gThisFeederNum}/public/${gThisOwner}`,
+                url: `/loadFeeder/${encodeURIComponent(obj.name)}/${encodeURIComponent(obj.model)}/${encodeURIComponent(gThisModelName)}/${gThisFeederNum}/public/${encodeURIComponent(gThisOwner)}`,
             }, 'urlProps');
             await controller.submitFeature(observable, publicFeedersLoadingSpan);
         });
@@ -699,11 +699,11 @@ function _getLoadFeederTable(observable, controller) {
                 //   admin's feeders. Therefore, to see if the admin's feeders exist in order to load them, I need /uniqObjName to check the current
                 //   user's feeders, NOT the owner's feeders. Usually, gThisOwner === gCurrentUser, but this one special case is why this url is
                 //   different
-                url: `/uniqObjName/Feeder/${gCurrentUser}/${obj.model}/${obj.name}`
+                url: `/uniqObjName/Feeder/${encodeURIComponent(gCurrentUser)}/${encodeURIComponent(obj.model)}/${encodeURIComponent(obj.name)}`
             }, 'urlProps');
             observable.setProperty('submitUrl', {
                 method: 'POST',
-                url: `/loadFeeder/${obj.name}/${obj.model}/${gThisModelName}/${gThisFeederNum}/${gCurrentUser}/${gThisOwner}`,
+                url: `/loadFeeder/${encodeURIComponent(obj.name)}/${encodeURIComponent(obj.model)}/${encodeURIComponent(gThisModelName)}/${gThisFeederNum}/${encodeURIComponent(gCurrentUser)}/${encodeURIComponent(gThisOwner)}`,
             }, 'urlProps');
             await controller.submitFeature(observable, userFeedersLoadingSpan); 
         });
@@ -807,7 +807,7 @@ function getBlankFeederButton(controller) {
             urlProps: {
                 submitUrl: {
                     method: 'POST',
-                    url: `/newBlankFeeder/${gThisOwner}`
+                    url: `/newBlankFeeder/${encodeURIComponent(gThisOwner)}`
                 }
             },
             formProps: {
@@ -847,7 +847,7 @@ function _getWindmilTable(observable, controller) {
         observable.setProperty('feederNameM', newName, 'formProps');
         const fileExistsUrl = {
             method: 'GET',
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}`
+            url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(newName)}`
         }
         observable.setProperty('fileExistsUrl', fileExistsUrl, 'urlProps');
     });
@@ -926,15 +926,15 @@ function getWindmilButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/Default Name`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/Default Name`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/milsoftImport/${gThisOwner}`                    
+                    url: `/milsoftImport/${encodeURIComponent(gThisOwner)}`
                 }
             },
             formProps: {
@@ -975,7 +975,7 @@ function _getGridlabdTable(observable, controller) {
         observable.setProperty('feederNameG', newName, 'formProps');
         const fileExistsUrl = {
             method: 'GET',
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}`
+            url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(newName)}`
         }
         observable.setProperty('fileExistsUrl', fileExistsUrl, 'urlProps');
     });
@@ -1040,15 +1040,15 @@ function getGridlabdButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/Default Name`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/Default Name`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/gridlabdImport/${gThisOwner}`
+                    url: `/gridlabdImport/${encodeURIComponent(gThisOwner)}`
                 }
             },
             formProps: {
@@ -1088,7 +1088,7 @@ function _getCymdistTable(observable, controller) {
         observable.setProperty('feederNameC', newName, 'formProps');
         const fileExistsUrl = {
             method: 'GET',
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}`
+            url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(newName)}`
         }
         observable.setProperty('fileExistsUrl', fileExistsUrl, 'urlProps');
     });
@@ -1152,15 +1152,15 @@ function getCymdistButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/Default Name`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/Default Name`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/cymeImport/${gThisOwner}`
+                    url: `/cymeImport/${encodeURIComponent(gThisOwner)}`
                 }
             },
             formProps: {
@@ -1201,7 +1201,7 @@ function _getOpendssTable(observable, controller) {
         observable.setProperty('feederNameOpendss', newName, 'formProps');
         const fileExistsUrl = {
             method: 'GET',
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}`
+            url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(newName)}`
         }
         observable.setProperty('fileExistsUrl', fileExistsUrl, 'urlProps');
     });
@@ -1265,15 +1265,15 @@ function getOpendssButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/Default Name`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/Default Name`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/opendssImport/${gThisOwner}`
+                    url: `/opendssImport/${encodeURIComponent(gThisOwner)}`
                 }
             },
             formProps: {
@@ -1370,15 +1370,15 @@ function getAmiButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/loadModelingAmi/${gThisOwner}/${gThisFeederName}`
+                    url: `/loadModelingAmi/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisFeederName)}`
                 }
             },
             formProps: {
@@ -1692,15 +1692,15 @@ function getClimateButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/climateChange/${gThisOwner}/${gThisFeederName}`
+                    url: `/climateChange/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisFeederName)}`
                 }
             },
             formProps: {
@@ -1798,15 +1798,15 @@ function getScadaButton(controller) {
             urlProps: {
                 fileExistsUrl: {
                     method: 'GET',
-                    url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}`
+                    url: `/uniqObjName/Feeder/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisFeederName)}`
                 },
                 pollUrl: {
                     method: 'GET',
-                    url: `/checkConversion/${gThisModelName}/${gThisOwner}`
+                    url: `/checkConversion/${encodeURIComponent(gThisModelName)}/${encodeURIComponent(gThisOwner)}`
                 },
                 submitUrl: {
                     method: 'POST',
-                    url: `/scadaLoadshape/${gThisOwner}/${gThisFeederName}`
+                    url: `/scadaLoadshape/${encodeURIComponent(gThisOwner)}/${encodeURIComponent(gThisFeederName)}`
                 }
             },
             formProps: {

@@ -59,7 +59,7 @@
 				return
 			}
 			else if (validateEmail(email)) {
-				post_to_url('/forgotPassword/' + email)
+				post_to_url('/forgotPassword/' + encodeURIComponent(email))
 			} else {
 				alert("Sorry, but that is not a valid email address.")
 			}
