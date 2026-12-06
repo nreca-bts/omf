@@ -685,6 +685,7 @@
 						.style('stroke-width', 1)})
 				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
 					climate = allInputData.climateName
+					if (!climate) return
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]
 					NAME = ST_NAME[1].replace("_"," ")
