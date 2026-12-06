@@ -220,7 +220,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		<p class="reportTitle">Raw Input and Output Files</p>
 		<div id="rawOutput" class="content" style="margin-top:0px">
 			{% for name in allOutputDataDict['fileNames'] %}
-				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']}}/{{allInputDataDict['modelName']}}/{{name}}">{{name}}</a>
+				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']|urlencode}}/{{allInputDataDict['modelName']|urlencode}}/{{name|urlencode}}">{{name}}</a>
 			{% endfor %}
 		</div>
 	'''
