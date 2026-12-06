@@ -4293,15 +4293,9 @@ const opacityManagerPrototype = {
                 this.setAlpha({className: key, value: "1"});
             }
         });
-        const opacityModal = document.getElementById("opacityModal");
-        const classInput = opacityModal.querySelector(`input[data-objecttype='${className}']`);
-        Array.from(opacityModal.querySelectorAll("input[data-objecttype]")).forEach(input => {
-            if (input !== classInput) {
-                input.value = 0.1;
-            } else {
-                input.value = 1;
-            }
-        }); 
+        Array.from(document.getElementById("opacityModal").querySelectorAll("input[data-objecttype]")).forEach(input => {
+            input.value = input.dataset.objecttype === className ? 1 : 0.1;
+        });
     },
 
     /**
