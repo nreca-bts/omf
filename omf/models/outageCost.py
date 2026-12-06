@@ -4,7 +4,7 @@ then computes the SAIDI/SAIFI/MAIFI metrics of the system and graphs an outage t
 to better illustrate the fault data. It then can create a set of random faults from this
 outage data and graph a leaflet map of the original data, the new data, or both.
 """
-import random, re, datetime, json, os, tempfile, shutil, csv, math
+import random, re, datetime, json, os, tempfile, shutil, csv, math, html
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
@@ -979,7 +979,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'durationMaxFilter': int(durationMaxFilter), 
 								  'meters': str(lis), 
 								  'pointColor': 'blue', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + str(cause) + '</b><br>Meters Affected: <b><br>' + str(mc.loc[row, 'Meters Affected']) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + str(componentType) + '</b><br>Fault Type: <b>' + str(faultType) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(str(mc.loc[row, 'Meters Affected'])) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
@@ -1020,7 +1020,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'durationMaxFilter': int(durationMaxFilter), 
 								  'meters': lis, 
 								  'pointColor': 'red', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + str(cause) + '</b><br>Meters Affected: <b><br>' + str(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + str(componentType) + '</b><br>Fault Type: <b>' + str(faultType) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(str(lis)) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
