@@ -124,7 +124,7 @@
 
 		function restoreInputs() {
 			// Restore all the input values that were used and stored in allInputData.json
-			gebi("titleText").innerHTML = allInputData.modelName
+			gebi("titleText").textContent = allInputData.modelName
 			for (index in allInputData) {
 				try {document.querySelector("#" + index).value = allInputData[index]}
 				catch(err){}
@@ -360,7 +360,7 @@
 					$("<div/>").appendTo("#powerConsumptionReport")
 						.attr("class", "studyContainer")
 						.attr("id", study)
-						.append("<div class='studyTitleBox'><p class='studyTitle'>"+study.substring(7)+"</p></div>")
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
 					// Create div of power timeseries appending to powerConsumption
 					$("<div/>").appendTo("#powerConsumptionReport .studyContainer:last")
 						.attr("id", "powerTimeSeries_" + study)
@@ -481,7 +481,7 @@
 					$("<div/>").appendTo("#triplexMeterVoltageReport")
 						.attr("class", "studyContainer")
 						.attr("id", study)
-						.append("<div class='studyTitleBox'><p class='studyTitle'>"+study.substring(7)+"</p></div>")
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
 					$("<div/>").appendTo("#triplexMeterVoltageReport .studyContainer:last")
 						.attr("id", "triplexMeterVoltageChart_"+study)
 					triplexSeriesData = [{
