@@ -476,7 +476,7 @@
 	</body>
 </html>
 <script id="fileInsert">
-    let gReadFile = `{% if thisFileData %}{{ thisFileData | safe }}{% else %}null{% endif %}`; 
+    let gReadFile = {{ thisFileData | default(none) | tojson }};
 </script>
 <style id="jqueryCssInsert">
 </style>
@@ -513,13 +513,13 @@
 //**************************************************
 
 "use strict";
-let gThisFileName = "{% if thisFileName %}{{ thisFileName | safe }}{% else %}null{% endif %}";
-const gThisFileNum = {% if thisFileNum %}{{ thisFileNum | safe }}{% else %}null{% endif %}; 
-let gThisModelName = "{% if thisModelName %}{{ thisModelName | safe }}{% else %}null{% endif %}"; 
-const gThisOwner = "{% if thisOwner %}{{ thisOwner | safe }}{% else %}null{% endif %}"; 
-const gCurrentUser = "{% if currentUser %}{{ currentUser | safe }}{% else %}null{% endif %}"
-const gPublicFiles = {% if publicFiles %}{{ publicFiles | safe }}{% else %}null{% endif %};
-const gUserFiles = {% if userFiles %}{{ userFiles | safe }}{% else %}null{% endif %}; 
+let gThisFileName = {{ thisFileName | default(none) | tojson }};
+const gThisFileNum = {{ thisFileNum | default(none) | tojson }};
+let gThisModelName = {{ thisModelName | default(none) | tojson }};
+const gThisOwner = {{ thisOwner | default(none) | tojson }};
+const gCurrentUser = {{ currentUser | default(none) | tojson }};
+const gPublicFiles = {{ publicFiles | default(none) | tojson }};
+const gUserFiles = {{ userFiles | default(none) | tojson }};
 const gWriteFile = deepCopy(gReadFile);
 let gTree; // A wrapper around the gWriteFile.tree data structure. Has methods for accessing and modifying the data.
 let gComponentManager; // A wrapper around all component.json objects.
