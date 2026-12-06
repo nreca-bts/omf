@@ -82,7 +82,7 @@
 		<script>
 		function commsMap(modelName, feederNum) {
 			studyUser = allInputData.user;
-			window.open("/commsMap/" + studyUser + "/" + modelName + "/" + feederNum);
+			window.open("/commsMap/" + encodeURIComponent(studyUser) + "/" + encodeURIComponent(modelName) + "/" + feederNum);
 		}
 
 		//function to convert value to currency with dollar sign, commas and 2 decimal places
