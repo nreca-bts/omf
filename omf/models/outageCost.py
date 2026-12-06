@@ -978,9 +978,9 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'duration': int(duration), 
 								  'durationMinFilter': int(durationMinFilter), 
 								  'durationMaxFilter': int(durationMaxFilter), 
-								  'meters': str(lis), 
+								  'meters': lis,
 								  'pointColor': 'blue', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(str(mc.loc[row, 'Meters Affected'])) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
@@ -1021,7 +1021,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'durationMaxFilter': int(durationMaxFilter), 
 								  'meters': lis, 
 								  'pointColor': 'red', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(str(lis)) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
