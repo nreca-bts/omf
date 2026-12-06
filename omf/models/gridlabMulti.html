@@ -693,8 +693,10 @@
 					/*
 					 * Calculate the cost of power and energy
 					 */
-					energyRate = (parseFloat(gebi('distrEnergyRate').value) || 0.08)
-					capRate = (parseFloat(gebi('distrCapacityRate').value) || 15)
+					// As before, but a box whose text is a number equal to 0 gives 0, not the default.
+					function rate(box, dflt) { return box.value.trim() && Number(box.value) === 0 ? 0 : parseFloat(box.value) || dflt }
+					energyRate = rate(gebi('distrEnergyRate'), 0.08)
+					capRate = rate(gebi('distrCapacityRate'), 15)
 					// Update everything not depending on baseline diff.
 					for (index in studyList) {
 						study = studyList[index]
@@ -736,7 +738,7 @@
 							thisRow.querySelector('.y1save').innerHTML = round(y1save,4)
 							annualSave = baseAnnual - annualCost
 							thisRow.querySelector('.annualSave').innerHTML = round(annualSave,4)
-							thisRow.querySelector('.payback').innerHTML = thisRow === baseRow ? '0' : round(Math.abs(y1save/annualSave),2)
+							thisRow.querySelector('.payback').innerHTML = thisRow === baseRow || (y1save == 0 && annualSave == 0) ? '0' : round(Math.abs(y1save/annualSave),2)
 							// update the costBen graph.
 							costGrowthIndex = indexFind(costGrowthGraph['series'], function (x) {return x.name == study})
 							costSeries = []
