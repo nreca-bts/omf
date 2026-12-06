@@ -459,7 +459,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 		plt.title(rawOut['aVoltDump.csv']['# timestamp'][step])
 		nodeIm.set_array(nodeColors)
 		return nodeColors,
-	mapTimestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
+	mapTimestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 	anim = FuncAnimation(voltChart, update, frames=len(rawOut['aVoltDump.csv']['# timestamp']), interval=200, blit=False)
 	try:
 		import imageio_ffmpeg
