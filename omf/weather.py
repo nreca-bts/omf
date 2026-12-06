@@ -36,12 +36,10 @@ def pullAsos(year, station, datatype):
 	* For datatypes see bottom of https://mesonet.agron.iastate.edu/request/download.phtml
 	* Note for USA stations (beginning with a K) you must NOT include the 'K' 
 	'''
-	url = ('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?'
-		'station={}&data={}&year1={}&month1=1&day1=1&year2={}&month2=1&day2=1'
-		'&tz=Etc%2FUTC&format=onlycomma&latlon=no&direct=no&report_type=1'
-		'&report_type=2').format(station, datatype, year, int(year)+1)
-	r = requests.get(url)
-	assert r.status_code != 404, "Dataset URL does not exist. " + url
+	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
+		'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
+		'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
+	assert r.status_code != 404, "Dataset URL does not exist. " + r.url
 	data = [x.split(',') for x in r.text.splitlines()[1:]]
 	verifiedData = [-9999.0] * 8760
 	firstDT = dt.datetime(int(year), 1, 1)
@@ -198,7 +196,7 @@ def pullUscrn(year, station, datatype):
 		'''The diffuse component of solar irradiance is estimated as 0.271 times the total irradiance estimate, based on the work of Erbs et al. (1982).'''
 		return 0.271 * irradiance_estimate
 	url = ('https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/{0}/'
-		'CRNH0203-{0}-{1}.txt'.format(year, station))
+		'CRNH0203-{0}-{1}.txt'.format(quote(str(year), safe=''), quote(str(station), safe='')))
 	r = requests.get(url)
 	assert r.status_code != 404, "Dataset URL does not exist. " + url 
 	# Columns name and index (subtracted 1 from readme's Field #)
@@ -455,6 +453,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 def _get_USCRN_data(year, station, frequency):
 	"""Get a .txt file from the USCRN server and return the data as a list of lists."""
 	url = "https://www1.ncdc.noaa.gov/pub/data/uscrn/products/"
+	year, station = quote(str(year), safe=''), quote(str(station), safe='')
 	if frequency == "hourly":
 		url += "hourly02/{year}/CRNH0203-{year}-{station}.txt".format(year=year, station=station)
 	elif frequency == "subhourly":
