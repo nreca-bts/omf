@@ -429,7 +429,6 @@
             <div style="top:95px;" class="divButton" onclick="window.panZoom.zoomOut()" title="Zoom Out">-</div>
             <div style="top:135px;" class="divButton" onclick="window.panZoom.reset()" title="Reset Zoom">R</div>
             <div id="scaleButton" class="divButton" title="Scale To">S</div>
-            <!-- <div style='background:navy; top:215px; left:5px' id='saveLink' class='divButton' onclick='saveSvg()' title='Save File' download>S</div> -->
             <!-- Menu Bar -->
             <div id="header">
                 <div id="menuLeft" class="white">
@@ -1903,14 +1902,6 @@ function createSelection() {
     const obj = Object.create(selectionPrototype);
     obj.selectedElements = [];
     return obj;
-}
-
-function saveSvg() {
-	// Create an SVG that can be saved.
-	alert("We are redirecting you to a static version of the SVG that you can save as a .svg file.")
-	var svg = document.getElementById("svgContainer").outerHTML
-	var win = window.open()
-	win.document.write(svg)
 }
 
 function downloadTextFile() {
