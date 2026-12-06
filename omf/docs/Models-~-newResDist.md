@@ -64,10 +64,7 @@ The example file does not match the default feeder: its lines (`line_20549`, `li
 
 ### Outputs
 
-When a run finishes, the page is set up to show:
-
-1. **Hosting Capacity Map.** A panel that loads a map file (`geoJson_offline.html`) from the model folder. The model does not create this file yet.
-2. **Raw Input and Output Files.** Download links for files in the model folder, such as `circuit.dss`, `outage_circuit.dss` and `voltages.csv`.
+When a run finishes, the page is set up to show **Raw Input and Output Files**: download links for files in the model folder, such as `circuit.dss`, `outage_circuit.dss` and `voltages.csv`.
 
 The mitigation list and costs are stored in the model's output data (`mitigation_costs`) but are not displayed.
 
@@ -101,7 +98,6 @@ The intended workflow in `work()` is:
   - The power-flow step passes a path object to the OpenDSS helper, which expects a text path and fails on it.
   - `mitigation_circuit.dss` is never created.
   - The cost function is called with fewer arguments than it requires.
-  - The map file for the output panel is never created.
 - A chosen Outage Data Input File is saved in the model folder when you run the model; with no new file, the CSV copied in when the model was created is used.
 - Only the first row of the outage CSV is considered.
 - In the rule table, a mitigation with any excluded causes (undergrounding, recloser) can never match, because the code tests whether the exclusion list is empty rather than whether the cause is in it.

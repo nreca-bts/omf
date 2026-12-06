@@ -198,9 +198,6 @@ def work(modelDir, inputDict):
 	costs = mitigationAnalysis(mitigationOptions, Path(modelDir, 'mitigation_circuit.dss'), prices_per_ft)
 	outData['mitigation_costs'] = costs
 
-
-	outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r').read()
-
 	# And we're done.
 	return outData
 
