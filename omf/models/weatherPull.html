@@ -796,6 +796,7 @@
 		<script>gebi('dTest').href = "/downloadModelData/" + allInputData.user + "/" + allInputData.modelName + "/weather.csv"</script>
 		<p id="errorDisplay"></p>
 		<script type="text/javascript">
+		var station = allInputData.source
 		if(allInputData.source == "ASOS"){
 			station = allInputData.stationASOS
 		}else if (allInputData.source == "USCRN"){
