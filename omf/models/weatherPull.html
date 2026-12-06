@@ -793,7 +793,7 @@
 	<p class="reportTitle" style="page-break-before:always">Download Output Data</p>	
 	<div style="text-align:left" class="content">
 		<a id="dTest" download>Output Download</a><br>
-		<script>gebi('dTest').href = "/downloadModelData/" + allInputData.user + "/" + allInputData.modelName + "/weather.csv"</script>
+		<script>gebi('dTest').href = "/downloadModelData/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName) + "/weather.csv"</script>
 		<p id="errorDisplay"></p>
 		<script type="text/javascript">
 		var station = allInputData.source
