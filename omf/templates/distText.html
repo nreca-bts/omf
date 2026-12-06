@@ -432,7 +432,6 @@
                             <li data-web="save">Save</li>
                             <!-- <li data-web="rename">Rename</li> -->
                             <li data-web="load">Load from file...</li>
-                            <!-- <li data-web="new">New blank circuit file...</li> -->
                             {% endif %}
                         </ul>
                     </div>
@@ -471,33 +470,6 @@
                     </div>
                 </div>
             </div>
-            <!-- <div id="blankFileModal" class="modal" style="display: none">
-                <div class="modalContent"> -->
-                    <!--{{thisOwner}} is correct because this form is supposed to replace THIS file with a new blank one-->
-                   <!--  <form onsubmit="submitForm({formId:'blankFileForm'}); return false;" action="/newBlankFile/{{thisOwner}}" id="blankFileForm">
-                        <input type="hidden" name="_csrf_token" value="{{csrf_token()}}"/>
-                        <input type="hidden" id="fileNum" name="fileNum" value="{{thisFeederNum}}"/>
-                        <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
-                        <input type="hidden" name="referrer" value="distribution"/>
-                        <table>
-                            <tbody>
-                                <tr><th colspan="2">New Blank File</th></tr>
-                                <tr>
-                                    <td><label for="blankFileInput">Name</label></td>
-                                    <td> -->
-                                        <!-- TODO: add better validation than just the "required" attribute-->
-                                       <!--  <input type="text" required id="blankFileInput" name="fileNameNew" class="modalInput"/>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                        <div class="modalContentButtons">
-                            <button type="button" data-buttonfunction="toggle">Close</button>
-                            <button type="submit">Create</button>
-                        </div>
-                    </form>
-                </div>
-            </div> -->
             {% endif %}
             <!--Modals-->
         </div>
@@ -847,7 +819,6 @@ function addModelOwnerHandlers(interfaceIsStatic=true) {
         fileMenu.querySelector("li[data-web='save']").addEventListener("click", () => saveFile(gWriteFile));
         // fileMenu.querySelector("li[data-web='rename']").addEventListener("click", getNewFeederName);
         fileMenu.querySelector("li[data-web='load']").addEventListener("click", () => toggleDisplay(document.getElementById("loadModal")));
-        // fileMenu.querySelector("li[data-web='new']").addEventListener("click", () => toggleDisplay(document.getElementById("blankFileModal")));
         // Fill file lists
         // fillFileList(document.getElementById("publicFileList"), gPublicFiles, "public", gThisModelName, gThisFileName);
         // fillFileList(document.getElementById("userFileList"), gUserFiles, gCurrentUser, gThisModelName, gThisFileName);
@@ -908,7 +879,6 @@ function toggleDisplay(element) {
 
 function makeModalsDraggable() {
     $("#loadModal .modalContent").draggable();
-    // $("#blankFileModal .modalContent").draggable();
     // Position the description table depending on whether or not it is draggable
     //document.getElementById("descriptionTable").removeAttribute("style");
     //document.getElementById("descriptionTable").style.left = "70vw";
@@ -1033,161 +1003,6 @@ async function loadFile(serverFileName, serverModelName, owner) {
             modal.finish();
         }
     });
-}
-
-/** 
- * Submit a from to do one of the following:
- * 1) Import a Milsoft, GridLAB-D, or CYME file into this .omd file.
- * 2) Load a new blank file into this .omd file
- * 3) Modify this .omd file with SCADA calibration
- * 4) Modify this .omd file with AMI 
- * 5) Modify this .omd file with climate
- * 6) Modify this .omd file with anonymization
- */
-async function submitForm({formId, pollUrl, inputId}) {
-    let cancelled = false;
-    const modal = createProgressModal(() => {
-        cancelled = true;
-        // In cases where the initial operation changed the name of the .omd file on the server, we must rename the .omd file to its previous name
-        // in order to completely undo the operation. These operations don't change the .omd name: climate, anonymize, scada, ami
-        // if (['blankFileForm', 'milsoftForm', 'gridlabdForm', 'cymeForm'].includes(formId)) {
-        //     let oldServerName;
-        //     if (formId === 'blankFileForm') {
-        //         oldServerName = document.getElementById('blankFileInput').value;
-        //     } else if (formId === 'milsoftForm') {
-        //         oldServerName = document.getElementById('milsoftInput').value;
-        //     } else if (formId === 'gridlabdForm') {
-        //         oldServerName = document.getElementById('gridlabdInput').value;
-        //     } else if (formId === 'cymeForm') {
-        //         oldServerName = document.getElementById('cymeInput').value;
-        //     }
-        //     renameFeeder(oldServerName, gThisFileName, false);
-        // }
-        saveFile(gReadFile);
-    });
-    if (fileNeedsSave()) {
-        modal.clearAndAddMessage('You have unsaved changes. Please save your file before modifying it.');
-        modal.hideCancelButton();
-        modal.finish();
-        return;
-    }
-    let submitForm = true;
-    if (inputId !== undefined) { // inputId was defined, therefore we need to check the file name on the server before submitting the form
-        submitForm = false;
-        const fileName = document.getElementById(inputId).value;
-        await $.ajax({ // Check if the file exists, using the user-provided fileName
-            url: `/uniqObjName/circuitFile/${gThisOwner}/${gThisModelName}/${fileName}` // good
-        }).done(function(data) {
-            if (data.exists === true) {
-                modal.clearAndAddMessage(`You already have a file named "${fileName}". Please choose a different name.`);
-                modal.hideCancelButton();
-                modal.finish();
-            } else {
-                submitForm = true; // The file does not exist. Submit the form.
-            }
-        }).fail(function() {
-            modal.clearAndAddMessage('The AJAX request failed to get a successful response from the server');
-            modal.hideCancelButton();
-            modal.finish();
-        });
-    }
-    if (submitForm === false) return;
-    modal.clearAndAddMessage('Submitting your file...');
-    const form = document.getElementById(formId);
-    const formData = new FormData(form);
-    if (formId === 'milsoftForm') {
-        const stdFileSize = formData.get('stdFile').size;
-        let conversionTime = Math.round(0.8860308267 * Math.E ** (0.000000460300437 * stdFileSize));
-        if (conversionTime === 0) {
-            modal.addMessage('Estimated conversion duration: < 1 minute');
-        } else if (conversionTime === 1) {
-            modal.addMessage('Estimated conversion duration: 1 minute');
-        } else {
-            modal.addMessage(`Estimated conversion duration: ${conversionTime} minutes`);
-        }
-    }
-    const formRequest = $.ajax({
-        type: "POST",
-        url: form.action,
-        data: formData,
-        processData: false,
-        contentType: false,
-    });
-    if (pollUrl === undefined) { // We don't want to poll the server. Just reload the page.
-        formRequest.done(function() {
-            if (!cancelled) {
-                modal.clearAndAddMessage('Success. Your file was loaded into this file.');
-                modal.cancelButton.textContent = 'Undo';
-                modal.finishButton.onclick = () => {
-                    modal.hide();
-                    reloadWrapper();
-                }
-                modal.finish();
-            }
-        }).fail(function() {
-            if (!cancelled) {
-                modal.clearAndAddMessage('The server raised an internal exception during form submission.')
-                modal.hideCancelButton();
-                modal.finish();
-            }
-        });
-    } else {
-        formRequest.done(function(data) {
-            const intervalId = setInterval(function() {
-                $.ajax({
-                    url: pollUrl
-                }).done(function(data) { // Try not to modify this section. The only way this section can be improved is if the server code is improved first
-                    if (cancelled) {
-                        clearInterval(intervalId); // If operation was canceled, stop polling. The cancelFunc() will do the rest.
-                    } else { // data can be a string, or it can be json with an "exists" property
-                        if (data.exists === false) { // processing completed successfully
-                            clearInterval(intervalId);
-                            if (formId == 'anonymizeForm') {
-                                modal.clearAndAddMessage('Success. Your file was anonymized.');
-                            } else if (formId === 'climateForm') {
-                                modal.clearAndAddMessage('Success. Climate data was added.');
-                            } else if (formId === 'scadaForm') {
-                                modal.clearAndAddMessage('Success. SCADA data was added.');
-                            } else if (formId === 'amiForm') {
-                                modal.clearAndAddMessage('Success. AMI data was added.');
-                            } else {
-                                modal.clearAndAddMessage('Success. Your file was loaded into this file.');
-                            }
-                            modal.cancelButton.textContent = 'Undo';
-                            modal.finishButton.onclick = () => {
-                                modal.hide();
-                                reloadWrapper();
-                            }
-                            modal.finish();
-                        } else if (data.exists == null) { // processing ended in error
-                            clearInterval(intervalId);
-                            data = data.error;
-                            if (data === 'milError') {
-                                modal.clearAndAddMessage('The .std and .seq files used were incorrectly formatted.');
-                            } else if (data === 'glmError') {
-                                modal.clearAndAddMessage('The .glm file used was incorrectly formatted.');
-                            } else if (data === 'amiError') {
-                                modal.clearAndAddMessage('The AMI file used was incorrectly formatted.');
-                            } else {
-                                if (!data.endsWith('.')) data += '.';
-                                modal.clearAndAddMessage(data);
-                            }
-                            modal.cancelButton.textContent = 'Undo';
-                            modal.hideCancelButton();
-                            modal.finish();
-                        }
-                    }
-                }).fail(function() {
-                    clearInterval(intervalId);
-                    if (!cancelled) {
-                        modal.clearAndAddMessage('The server raised an internal exception during the file operation.')
-                        modal.hideCancelButton();
-                        modal.finish();
-                    }
-                });
-            }, 5000);
-        });
-    }
 }
 
 // async function getNewFeederName() {
