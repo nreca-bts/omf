@@ -4373,8 +4373,6 @@ const colorMapPrototype = {
         masterDiv.classList.add("centered");
         masterDiv.style.border = "1px solid black";
         masterDiv.style.alignContent = "center";
-        masterDiv.setAttribute("data-colorfile", this.parentTitle);
-        masterDiv.setAttribute("data-colormap", this.title);
         let h = document.createElement("h2");
         h.textContent = this.parentTitle;
         masterDiv.append(h);
@@ -4414,11 +4412,7 @@ const colorMapPrototype = {
         masterDiv.append(flexbox);
         div = document.createElement("div");
         div.style.margin = "20px 0px 0px 0px";
-        const button = getTableButton("Close", () => {
-            const legendDiv = document.getElementById("colorLegends");
-            const legend = legendDiv.querySelector(`div[data-colorfile='${this.parentTitle}'],[data-colormap='${this.title}']`);
-            legend.parentElement.removeChild(legend);
-        });
+        const button = getTableButton("Close", () => masterDiv.remove());
         div.append(button);
         masterDiv.append(div);
         document.getElementById("colorLegends").append(masterDiv);
@@ -4476,7 +4470,6 @@ const colorFilePrototype = {
         td = document.createElement("td");
         td.classList.add("fullPadded");
         const select = document.createElement("select");
-        select.setAttribute("data-colorfile", this.title);
         td.append(select);
         tr.append(td);
         table.append(tr);
@@ -4487,8 +4480,7 @@ const colorFilePrototype = {
         td = document.createElement("td");
         td.classList.add("fullPadded");
         const button = getTableButton("Color", () => {
-            const colorMapName = document.getElementById("colorModal").querySelector(`select[data-colorfile='${this.title}']`).value;//need quotes around the dataset value because of the '.' in the file name.
-            const colorMap = this.colorMaps.find(cm => cm.title === colorMapName);
+            const colorMap = this.colorMaps[select.selectedIndex];
             //If the graph hasn't been desaturated, then it needs to be. If is has been desaturated, then do nothing
             if (this.parent.graphIsDesaturated === false) {
                 this.parent.desaturateGraph();
