@@ -1918,7 +1918,7 @@ function downloadTextFile() {
 	alert("We are opening a window with JSON in it that you can save as a .json file.")
 	var modJson = JSON.stringify(gWriteFeeder);
 	var win = window.open();
-	win.document.write(modJson);
+	win.document.body.textContent = modJson;
 }
 
 function scaleGraphForVisualAppearance(objectCount) {
@@ -2485,7 +2485,9 @@ function fillFeederList(ul, feeders, owner, thisModelName, thisFeederName) {
             if (f.model !== thisModelName || f.name !== thisFeederName) {
                 const li = document.createElement("li");
                 li.classList.add("feederItem");
-                li.innerHTML = `<strong>${f.name}</strong> from <br>"${f.model}"`;
+                const strong = document.createElement("strong");
+                strong.textContent = f.name;
+                li.append(strong, " from ", document.createElement("br"), `"${f.model}"`);
                 li.addEventListener("click", function() {
                     // What is the feeder.model for a public feeder? It's "publicFeeders". Do feeders not have their own owner property? No they
                     // don't. That's why I have a separate owner variable 
@@ -2775,7 +2777,7 @@ function updateAttachTargets(id, tree) {
         }
     }
     alphabeticalForEach.bind(attachList)(object => {
-        document.getElementById(id).innerHTML += `<option value=${object}>${object}</option>`;
+        document.getElementById(id).add(new Option(object, object));
     });
 }
 
@@ -3009,14 +3011,14 @@ function loadAttachments() {
     const selectElement = document.getElementById("attachmentSelect");
     selectElement.innerHTML = "";
 	for (let key in gWriteFeeder.attachments) {
-        selectElement.innerHTML += `<option value=${key}>${key}</option>`;
+        selectElement.add(new Option(key, key));
     }
 }
 
 function editAttachment() {
 	toggleDisplay(document.getElementById("editAttachmentModal"));
 	let name =  document.getElementById("attachmentSelect").value; // Get the name of the attachment
-	document.getElementById("attachmentTd").innerHTML = name;  // Set the name of the attachment in the window
+	document.getElementById("attachmentTd").textContent = name;  // Set the name of the attachment in the window
 	document.getElementById("editAttachmentBox").value = gWriteFeeder.attachments[name];
 }
 
@@ -4479,7 +4481,7 @@ const colorFilePrototype = {
         tr.append(td);
         table.append(tr);
         this.colorMaps.forEach(cm => {
-            select.innerHTML += `<option value=${cm.title}>${cm.title}</option>`
+            select.add(new Option(cm.title, cm.title));
         });
         tr = document.createElement("tr");
         td = document.createElement("td");
