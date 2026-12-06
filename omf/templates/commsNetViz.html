@@ -66,7 +66,7 @@
 					geoKey.appendChild(document.createElement('b')).textContent = key + ': ';
 					let geoValue = L.DomUtil.create('div');
 					geoValue.classList.add('geoValue');
-					geoValue.classList.add(key);
+					geoValue.dataset.key = key;
 					geoValue.style.display = 'inline-block';
 					geoValue.textContent = feature.properties[key];
 					geoValue.contentEditable = "true";
@@ -122,19 +122,20 @@
 		let currentElementDiv = e.target.parentNode;
 		let nodeId = currentElementDiv.id;
 		let currentFeature = geojson.features.findIndex(getFeature, currentElementDiv);
-		currentElementDiv.getElementsByClassName("geoValue");
+		let geoValues = [...currentElementDiv.getElementsByClassName("geoValue")];
 		//Update the properties in the geojson to the current text values
 		for (let key in geojson.features[currentFeature].properties) {
 			if (geojson.features[currentFeature].properties.hasOwnProperty(key)){
+				let text = geoValues.find(geoValue => geoValue.dataset.key === key).textContent;
 				let newValue;
 				if (key == 'substation' || key =='smartMeter' || key == 'rfCollector'){
-					newValue = (currentElementDiv.getElementsByClassName(key)[0].textContent === 'true');
+					newValue = (text === 'true');
 				}
 				else if (key == 'bandwidthUse' || key == 'bandwidthCapacity'){
-					newValue = parseFloat(currentElementDiv.getElementsByClassName(key)[0].textContent);
+					newValue = parseFloat(text);
 				}
 				else{
-					newValue = currentElementDiv.getElementsByClassName(key)[0].textContent;
+					newValue = text;
 				}
 				//console.log(typeof(newValue));
 				geojson.features[currentFeature].properties[key] = newValue;
