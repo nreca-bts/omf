@@ -1699,12 +1699,13 @@ def distribution_get(owner, modelName, feeder_num):
 def distribution_text_get(owner, modelName, fileName):
 	'''Render the raw text editing interface for distribution networks.'''
 	file_filepath = path_manager.join('data', 'Model', owner, modelName, fileName)
+	if not os.path.isfile(file_filepath):
+		file_filepath = path_manager.join('solvers', 'opendss', fileName)
 	try:
 		with locked_open(file_filepath) as f:
 			data = f.read()
-	except FileNotFoundError:
-		with locked_open(path_manager.join('solvers', 'opendss', fileName)) as f:
-			data = f.read()
+	except UnicodeDecodeError:
+		return 'Not a UTF-8 text file', 400
 	file = data
 	jasmine = spec = None
 	if request.path.endswith('/test') and User.cu() == 'admin':
