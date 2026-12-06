@@ -114,7 +114,7 @@
 		table.importOptions {font-size:10pt;width:100%; text-align:left; margin-left:5px;display:inline;border:none;background:transparent;color:black;}
 		table.importOptions tr td th {text-align:left;width:40%;border:none;background:transparent;color:black;}
 	</style>
-	<script>networkData={% if networkData %}{{networkData | safe}}{% else %}null{% endif %}</script>
+	<script>networkData={{ networkData | tojson }}</script>
 </head>
 <body onkeypress='hotkeys()' onload="loading();" style='width:100%;height:100%'>
 	<!-- Start Controls -->
@@ -584,8 +584,8 @@ function tableCreate(inputObject) {
 	tbl = document.createElement('table')
 	// Show what type of thing you clicked
 	whatSelected = document.createElement('tr')
-	whatSelected.innerHTML = '<th>'+objType.charAt(0).toUpperCase()+objType.slice(1);+'</th>'
-	whatSelected.innerHTML += '<th>'+String(objId)+'</th>'
+	whatSelected.appendChild(document.createElement('th')).textContent = objType.charAt(0).toUpperCase()+objType.slice(1)
+	whatSelected.appendChild(document.createElement('th')).textContent = objId
 	tbl.appendChild(whatSelected)
 	// Put in the header.
 	headRow = document.createElement('tr')
@@ -605,8 +605,9 @@ function tableCreate(inputObject) {
 		}
 		if (!(notAllowed.indexOf(key) > -1)) {
 			row = document.createElement('tr')
-			row.innerHTML = '<td><button onclick="tableDel(this)">&#215;</button><input style="width:112px" value=' + key + '></input></td>'
-			row.innerHTML += '<td><input value="' + inputObject[key] + '"></input></td>'
+			row.innerHTML = '<td><button onclick="tableDel(this)">&#215;</button><input style="width:112px"></input></td><td><input></input></td>'
+			row.cells[0].lastElementChild.value = key
+			row.cells[1].lastElementChild.value = inputObject[key]
 			tbl.appendChild(row)
 		}
 	}
@@ -786,7 +787,7 @@ function multiSelectionTable() {
 	// Put the object in.
 	for (i = 0; i < selection.length; i++) {
 		row = document.createElement('tr')
-		row.innerHTML = '<td>' + selection[i].id + '</td>'
+		row.insertCell().textContent = selection[i].id
 		tbl.appendChild(row)
 	}
 	tabScroll.appendChild(tbl)

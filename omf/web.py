@@ -1649,9 +1649,8 @@ def networkGet(owner, modelName, networkNum):
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	with locked_open(network_filepath) as f:
 		data = json.load(f)
-	networkData = json.dumps(data)
 	#Currently unused template variables: networks, publicNetworks, currUser, 
-	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=networkData,
+	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=data,
 		networkName=networkName, networkNum=networkNum, ref=request.referrer, is_admin=User.cu()=="admin", public=owner=="public",
 		currUser=User.cu(), owner=owner)
 
