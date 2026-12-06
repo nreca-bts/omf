@@ -2850,6 +2850,7 @@ def zillow_houses():
 	owner = request.form.get("user")
 	model_name = request.form.get("modelName")
 	model_dir = path_manager.join("data", "Model", owner, model_name)
+	triplex_objects = json.loads(request.form.get("triplexObjects"))
 	error_filepath = os.path.join(model_dir, "error.txt")
 	if os.path.isfile(error_filepath):
 		os.remove(error_filepath)
@@ -2860,7 +2861,6 @@ def zillow_houses():
 	zpid_filepath = os.path.join(model_dir, "ZPID.txt")
 	with locked_open(zpid_filepath, 'w'):
 		pass
-	triplex_objects = json.loads(request.form.get("triplexObjects"))
 	importProc = Process(target=_background_zillow_houses, args=[model_dir, triplex_objects])
 	importProc.start()
 	return ""
