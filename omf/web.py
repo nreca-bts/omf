@@ -3083,6 +3083,8 @@ def saveCommsMap(owner, modelName, feederName, feederNum):
 	Save comms map data produced by this workflow.
 	"""
 	path_manager.join('data', 'Model', owner, modelName, feederName + '.omc')
+	if not os.path.isfile(path_manager.join('data', 'Model', owner, modelName, 'allInputData.json')):
+		return jsonify(savemessage='Error saving communications network'), 404
 	try:
 		geoDict = request.get_json()
 		model_dir = path_manager.join('data', 'Model', owner, modelName)
