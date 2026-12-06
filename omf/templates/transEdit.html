@@ -181,7 +181,7 @@
 	</div>
 	<div id='blankNetworkModal' class= 'modal'>
 		<div class="modalContent" id='blankModal'>
-			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew",1);' action='/newBlankNetwork/{{ owner }}' id='newnetwork' enctype='multipart/form-data' method='post'>
+			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew",1);' action='/newBlankNetwork/{{ owner | urlencode }}' id='newnetwork' enctype='multipart/form-data' method='post'>
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
 				<table class='importOptions'>
@@ -200,7 +200,7 @@
 	</div>
 	<div id="matpowerModal" class= 'modal'>
 		<div class="modalContent" id='matModal' style='width:350px;'>
-			<form onsubmit='startConversion("networkNameM", "matpower", 2); return false;' action="/matpowerImport/{{ owner }}" id='matpower' enctype='multipart/form-data' method='post'>
+			<form onsubmit='startConversion("networkNameM", "matpower", 2); return false;' action="/matpowerImport/{{ owner | urlencode }}" id='matpower' enctype='multipart/form-data' method='post'>
 				<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
@@ -225,7 +225,7 @@
 	</div>
 	<div id="cimModal" class= 'modal'>
 		<div class="modalContent" id='cimModalContent' style='width:350px;'>
-			<form onsubmit='startConversion("networkNameC", "cim", 2); return false;' action="/cimImport/{{ owner }}" id='cim' enctype='multipart/form-data' method='post'>
+			<form onsubmit='startConversion("networkNameC", "cim", 2); return false;' action="/cimImport/{{ owner | urlencode }}" id='cim' enctype='multipart/form-data' method='post'>
 				<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
@@ -261,7 +261,7 @@
 		<div class='modalContent' id='anonymizeModalContent' style='width:500px'>
 			<div style='font-weight:bold; font-size:14pt'>Anonymization</div>
 			<br>
-			<form onsubmit='anonymize();' action='/anonymizeTran/{{owner}}/{{networkName}}' id='anonymize' enctype='multipart form-data' method='post'>
+			<form onsubmit='anonymize();' action='/anonymizeTran/{{ owner | urlencode }}/{{ networkName | urlencode }}' id='anonymize' enctype='multipart form-data' method='post'>
 				<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 				<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
 				<div id='anonymizeInputs' align='left'>
@@ -328,7 +328,9 @@
 <script type='text/javascript'>
 // Globals
 var unsavedChanges = false;
-var lastNetworkName = "{{ networkName }}";
+var owner = {{ owner | tojson }};
+var modelName = {{ modelName | tojson }};
+var lastNetworkName = {{ networkName | tojson }};
 var previousTarget = {} // Global to keep track of previous selection target
 var lastElementSelected = {}
 var selection = [] // Global to keep track of multiple alt-selections
@@ -1209,10 +1211,9 @@ function loading() {
 	showProgressDialog('spinner','Loading Network', 'loading');
 	// Helper function to do the stuff that takes a long time:
 	function longLoadingProcess() {
-		var modelName = '{{modelName}}'
 		// Check conversion.
 		$.ajax({
-			url: "/checkConversion/" + modelName + "/" + "{{ owner }}"
+			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists == true) {
 				showProgressDialog('spinner','Converting network','conversion');
@@ -1221,7 +1222,7 @@ function loading() {
 		})
 		// Send network name to model and remove loading dialog.
 		try {
-			window.opener.$(window.opener.document).trigger('mainWindow', "{{ modelName }};"+"networkName{{networkNum}};"+lastNetworkName);
+			window.opener.$(window.opener.document).trigger('mainWindow', modelName + ";networkName{{ networkNum }};" + lastNetworkName);
 		} catch (err) {} // Opened directly with no previous window.
 		// Finally, draw the network:
 		buildNetwork();
@@ -1236,9 +1237,8 @@ async function startConversion(elementName, formId, nextAction) {
 	let submitForm = false;
 	// Check if the file exists, using the user-provided name
 	if (true) {
-		var modelName = '{{ modelName }}'
 		await $.ajax({
-			url: '/uniqObjName/Network/' + '{{ owner }}' + '/' + modelName + '/' + newName
+			url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists) {
 				alert('You already have a Network named "' + newName + '", please choose a different name.')
@@ -1283,9 +1283,8 @@ function checkConversion() {
 	var conversionStatus = 'converting';
 	// Check every 5 seconds for a feeder & refresh.
 	var intervalId = window.setInterval(function pingAPI(){
-		var modelName = '{{ modelName }}'
 		$.ajax({
-			url: '/checkConversion/' + modelName + '/' + '{{ owner }}'
+			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.error) {
 				var messages = {
@@ -1314,7 +1313,7 @@ function checkConversion() {
 function saveNetwork() {
 	// Start save process on user command.
 	gebi("fileOps").click();
-	savePoster("{{ networkName }}", "{{ modelName }}", "{{ owner }}")
+	savePoster({{ networkName | tojson }}, modelName, owner)
 	alert("Network saved to disk.")
 }
 
@@ -1333,7 +1332,7 @@ function savePoster(name, modelName, user) {
 		"_csrf_token": "{{ csrf_token() }}"
 	}
 	unsavedChanges=false
-	post_to_url("/saveNetwork/" + user + "/" + modelName + "/" + name + "/{{ networkNum }}", payload)
+	post_to_url("/saveNetwork/" + [user, modelName, name, {{ networkNum }}].map(encodeURIComponent).join("/"), payload)
 }
 
 function renameNetwork() {
@@ -1344,7 +1343,7 @@ function renameNetwork() {
 	else{
 		var newName = prompt("Rename the network to",lastNetworkName)
 		while (! /^[\w\s]+$/.test(newName) || /^\s+$/.test(newName)){
-			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", "{{ networkName }}")
+			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", {{ networkName | tojson }})
 		}
 		if (newName){
 			checkNetworkName(newName)
@@ -1355,9 +1354,8 @@ function renameNetwork() {
 function checkNetworkName(newName) {
 	// Check to make sure network name is unique.
 	if (true) {
-		var modelName = "{{ modelName }}"
 		$.ajax({
-			url: "/uniqObjName/Network/" + "{{ owner }}" + "/" + modelName + "/" + newName
+			url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists) {
 				alert("You already have a Network named '" + newName + "', please choose a different name.")
@@ -1365,11 +1363,11 @@ function checkNetworkName(newName) {
 			}
 			else{
 				gebi("fileOps").click();
-				post_to_url("/renameNetwork/" + "{{ owner }}" + "/" + "{{ modelName }}" + "/" + lastNetworkName + "/" + newName + "/" + "{{ networkNum }}")
+				post_to_url("/renameNetwork/" + [owner, modelName, lastNetworkName, newName, {{ networkNum }}].map(encodeURIComponent).join("/"))
 				document.getElementById('networkName').innerHTML = newName;
 				lastNetworkName = newName; //permits multiple name changes without forcing page refresh.
 				// Send updated name to model.
-				window.opener.$(window.opener.document).trigger('mainWindow', "{{ modelName }};"+"networkName{{networkNum}};"+lastNetworkName);
+				window.opener.$(window.opener.document).trigger('mainWindow', modelName + ";networkName{{ networkNum }};" + lastNetworkName);
 				clickCloseEvent("File","fileOps")
 			}
 		})
@@ -1401,7 +1399,7 @@ function startCheck(checkUrl) {
 function anonymize() {
 	// Start anonymization function.
 	showProgressDialog('spinner', 'Anonymizing Network')
-	startCheck('/checkAnonymizeTran/{{owner}}/{{modelName}}')
+	startCheck("/checkAnonymizeTran/" + [owner, modelName].map(encodeURIComponent).join("/"))
 }
 
 // *********************************************
