@@ -37,6 +37,13 @@ def convertTime(seconds: float) -> str:
 	return "{:02d}:{:02d}:{:02d}.{:03d}".format(int(hours), int(minutes), int(seconds), int(milliseconds))
 
 
+def _feederOmd(modelDir, inputDict):
+	''' The feeder .omd: the one feederName1 names, else the first other than the color.omd this model writes, else color.omd. '''
+	omds = sorted(x for x in os.listdir(modelDir) if x.endswith('.omd') and x != 'color.omd') or ['color.omd']
+	named = inputDict.get('feederName1', '') + '.omd'
+	return Path(modelDir, named if named in omds else omds[0])
+
+
 def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 	"""
 	Perform hosting capacity map processing for the hosting capacity model.
@@ -44,9 +51,11 @@ def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 	Checks if model free has buses that are shared with OMD file. That way model-free coloring can be on the map.
 
 	"""
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	pathToOmd = Path(modelDir, feederName)
+	pathToOmd = _feederOmd(modelDir, inputDict)
 	starting_omd = json.load(open(pathToOmd))
+	# Build the map from the feeder, not from the color.omd an earlier run left.
+	if pathToOmd.name != 'color.omd':
+		Path(modelDir, 'color.omd').unlink(missing_ok=True)
 	# Starting there are no warnings
 	outData['mapWarningFlag'] = False
 	outData['hideMap'] = False
@@ -177,8 +186,7 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 	"""
 	Run the downline load algorithm workflow and return its results.
 	"""
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	pathToOmd = Path(modelDir, feederName)
+	pathToOmd = _feederOmd(modelDir, inputDict)
 	tree = opendss.dssConvert.omdToTree(pathToOmd)
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'downlineLoad.dss'))
 	downline_start_time = time.time()
@@ -424,10 +432,9 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 		- "output_tradHC.csv" file is created with the traditional hosting capacity results.
 		- "modelBasedGraphData" key in outData is updated with the graph data for the model-based results.
 	"""
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	inputDict['feederName1'] = feederName[:-4]
-	pathToOmd = Path(modelDir, feederName)
+	pathToOmd = _feederOmd(modelDir, inputDict)
 	tree = opendss.dssConvert.omdToTree(pathToOmd)
+	inputDict['feederName1'] = pathToOmd.stem
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 	modelBasedStartTime = time.time()
 	modelBasedHCResults = opendss.hosting_capacity_all( FNAME = Path(modelDir, 'circuit.dss'), max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]))
