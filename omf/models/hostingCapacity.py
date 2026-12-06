@@ -478,13 +478,9 @@ This file comes from a sample input from Sandia to match the secondaryTestCircui
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	meterFileName = 'input_mohcaData.csv'
-	meterFilePath = Path(omf.omfDir,'static','testFiles', 'hostingCapacity', meterFileName)
 	xfLookupFileName = "input_xfLookup.csv"
-	xfLookupFilePath = Path( omf.omfDir, 'static','testFiles', 'hostingCapacity', xfLookupFileName )
 	completed_xfmrCustFileName = 'input_completed_xfmrCust.csv'
-	completed_xfmrCustFilePath = Path(omf.omfDir, 'static', 'testFiles', 'hostingCapacity', completed_xfmrCustFileName)
 	busCoordsFileName = "input_busCoords.csv"
-	busCoordsFilePath = Path(omf.omfDir, 'static', 'testFiles', 'hostingCapacity', busCoordsFileName)
 
 	defaultInputs = {
 		"modelType": modelName,
@@ -511,16 +507,15 @@ def new(modelDir):
 		"runDownlineAlgorithm": 'on',
 		'custTransPairingPresent': 'compute'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	# Copy files from the test directory ( or respective places ) and put them in the model for use
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'AmiDataFileName': 'hostingCapacity/' + meterFileName,
+		'xfLookupDataFileName': 'hostingCapacity/' + xfLookupFileName,
+		'busCoordsDataFileName': 'hostingCapacity/' + busCoordsFileName,
+		'completed_xfmrCustDataFileName': 'hostingCapacity/' + completed_xfmrCustFileName})
 	try:
 		shutil.copyfile(
 			Path(__neoMetaModel__._omfDir, "static", "testFiles", 'hostingCapacity', defaultInputs["feederName1"]+'.omd'),
 			Path(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( meterFilePath, Path(modelDir, meterFileName) )
-		shutil.copyfile( xfLookupFilePath, Path(modelDir, xfLookupFileName) )
-		shutil.copyfile( busCoordsFilePath, Path(modelDir, busCoordsFileName))
-		shutil.copyfile( completed_xfmrCustFilePath, Path(modelDir, completed_xfmrCustFileName) )
 	except:
 		return False
 	return creationCode

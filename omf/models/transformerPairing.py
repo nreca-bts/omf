@@ -120,16 +120,13 @@ def new(modelDir):
 		"reactivePowerDataFileName": reactive_power_file_name
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile( Path( test_data_file_path, voltage_file_name), Path(modelDir, voltage_file_name))
-		shutil.copyfile( Path( test_data_file_path, real_power_file_name), Path(modelDir, real_power_file_name))
-		shutil.copyfile( Path( test_data_file_path, customer_ids_file_name), Path(modelDir, customer_ids_file_name))
-		shutil.copyfile( Path( test_data_file_path, customer_latlong_file_name), Path(modelDir, customer_latlong_file_name))
-		shutil.copyfile( Path( test_data_file_path, reactive_power_file_name), Path(modelDir, reactive_power_file_name))
-		shutil.copyfile( Path( test_data_file_path, transformer_labels_errors_file_name ), Path(modelDir, transformer_labels_errors_file_name) )
-	except:
-		return False
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'voltageDataFileName': 'transformerPairing/' + voltage_file_name,
+		'realPowerDataFileName': 'transformerPairing/' + real_power_file_name,
+		'customerIDDataFileName': 'transformerPairing/' + customer_ids_file_name,
+		'customerLatLongDataFileName': 'transformerPairing/' + customer_latlong_file_name,
+		'reactivePowerDataFileName': 'transformerPairing/' + reactive_power_file_name})
+	shutil.copyfile( Path( test_data_file_path, transformer_labels_errors_file_name ), Path(modelDir, transformer_labels_errors_file_name) )
 	return creationCode
 
 @neoMetaModel_test_setup

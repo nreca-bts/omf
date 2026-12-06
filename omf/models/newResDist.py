@@ -7,7 +7,6 @@ import os.path
 from pathlib import Path
 import numpy as np
 import networkx as nx
-import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import opendss
@@ -209,7 +208,6 @@ def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultCircuit = "iowa240.clean.dss"
 	previousOutageData = "input_previousOutageData.csv"
-	previousOutageDataPath = Path(omf.omfDir, 'static', 'testFiles', 'newResDist', previousOutageData)
 	
 	defaultInputs = {
 		"modelType": modelName,
@@ -227,11 +225,10 @@ def new(modelDir):
 		"criticalLoads": "load_001,load_004",
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'newResDist/' + previousOutageData})
 	try:
 		# Copy the feeder from one place to another
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( previousOutageDataPath, Path(modelDir, previousOutageData) )
 	except:
 		return False
 	return creationCode
