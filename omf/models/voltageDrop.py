@@ -128,6 +128,8 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None):
 		os.chdir(cwd) # OpenDSS works in the circuit's folder.
 	dss = opendss.dss
 	dss.Error.Number() # Reading the last error clears it, so the calls below don't raise it.
+	if not dss.Circuit.NumBuses() or not dss.Solution.Converged():
+		raise ValueError('OpenDSS did not converge. Check the feeder and its load before using voltage or current results.')
 	errors = ['OpenDSS: ' + ' '.join(text.split()) for text in log.getvalue().split('WARNING: OpenDSS Error:')[1:]]
 	notes += errors
 	busVolts = {}
@@ -680,14 +682,12 @@ def _nominalVolts(tree, names):
 	feedVoltage, nameToObject = None, {}
 	for ob in tree.values():
 		if type(ob)==dict and ob.get('bustype','')=='SWING':
-			feedVoltage = float(ob.get('nominal_voltage',1))
-		nameToObject[ob.get('name','')] = ob
+			feedVoltage = gldToDss._num(ob, 'nominal_voltage', 'V', 1)
+		nameToObject[ob.get('name','').strip("'\"")] = ob
 	nominals = {}
 	for name in names:
-		try:
-			nominals[name] = float(nameToObject[name]['nominal_voltage'])
-		except:
-			nominals[name] = feedVoltage
+		ob = nameToObject.get(name, {})
+		nominals[name] = gldToDss._num(ob, 'nominal_voltage', 'V') if ob.get('nominal_voltage') else feedVoltage
 	return nominals
 
 def _ratings(tree):
@@ -827,10 +827,13 @@ def _tests():
 	with open(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", "ieee37fixed.omd")) as f:
 		omd = json.load(f)
 	for ob in omd["tree"].values():
+		if ob.get('nominal_voltage'):
+			ob['nominal_voltage'] = f"{gldToDss._num(ob, 'nominal_voltage', 'V') / 1000} kV"
 		if ob.get("module") == "powerflow":
 			ob["line_capacitance"] = "true"
 	with tempfile.TemporaryDirectory() as workDir:
-		solveOpenDss(omd, workDir)
+		(_, bases, _, _, _), _ = solveOpenDss(omd, workDir)
+		assert bases['ob711'] == 4800, 'GridLAB-D kV and V give the same per-unit base.'
 		with open(pJoin(workDir, "circuit.dss")) as dssFile:
 			assert re.search(r'cmatrix=\[[^\]]*[1-9]', dssFile.read()), "The circuit has the feeder's line capacitance."
 
