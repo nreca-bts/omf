@@ -709,9 +709,11 @@
 							monCapCostGraph['series'][capStudyIndex].setData(monthlyPower)
 							// Update the energy graph.
 							enStudyIndex = indexFind(monEnergyCostGraph['series'], function (x) {return x.name == study})
+							// Convert each W sample to kWh before applying the energy rate.
+							const hoursPerSample = intervalMap[allInputData.simLengthUnits] / 3600
 							function avg(arr) {total=arrSum(arr.filter(function(n){return n!=undefined})); len=arr.length; return arr.map(function(x){return total/len})}
 							energyAgged = monthAgg(allOutputData.timeStamps, allOutputData[study].Consumption.Power, avg)
-							monthlyEnergy = energyAgged.map(function(x){return round(x*energyRate/1000,4)})
+							const monthlyEnergy = energyAgged.map(function(watts){return watts * hoursPerSample / 1000 * energyRate})
 							monEnergyCostGraph['series'][enStudyIndex].setData(monthlyEnergy)
 							// update the table:
 							thisRow = gebi('row' + study)

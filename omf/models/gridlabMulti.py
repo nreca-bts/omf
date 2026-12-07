@@ -167,18 +167,18 @@ def runForeground(modelDir, test_mode=False):
 			for key in rawOut:
 				if key.startswith('Climate_') and key.endswith('.csv'):
 					cleanOut['climate'] = {}
-					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level)
-					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level)
-					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level)
-					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level)
-					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level)
+					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level, stamps)
+					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level, stamps)
+					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
+					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
+					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level, stamps)
 			# Voltage Band
 			if 'VoltageJiggle.csv' in rawOut:
 				cleanOut['allMeterVoltages'] = {}
-				cleanOut['allMeterVoltages']['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level)
-				cleanOut['allMeterVoltages']['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level)
-				cleanOut['allMeterVoltages']['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level)
-				cleanOut['allMeterVoltages']['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level)
+				cleanOut['allMeterVoltages']['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
+				cleanOut['allMeterVoltages']['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
+				cleanOut['allMeterVoltages']['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level, stamps)
+				cleanOut['allMeterVoltages']['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
 			cleanOut['allMeterVoltages']['stdDevPos'] = [(x+y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
 			cleanOut['allMeterVoltages']['stdDevNeg'] = [(x-y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
 			# Total # of meters
@@ -197,7 +197,7 @@ def runForeground(modelDir, test_mode=False):
 			cleanOut['Consumption']['DG'] = [0] * int(inputDict["simLength"])
 			for key in rawOut:
 				if key.startswith('SwingKids_') and key.endswith('.csv'):
-					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level)
+					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level, stamps)
 					if 'Power' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['Power'] = oneSwingPower
 					else:
@@ -209,7 +209,7 @@ def runForeground(modelDir, test_mode=False):
 					imagA = rawOut[key]['power_A.imag']
 					imagB = rawOut[key]['power_B.imag']
 					imagC = rawOut[key]['power_C.imag']
-					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
+					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
 					if 'DG' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['DG'] = oneDgPower
 					else:
@@ -231,7 +231,7 @@ def runForeground(modelDir, test_mode=False):
 					powerB = vecProd(vecPyth(vrB,viB),vecPyth(crB,ciB))
 					powerC = vecProd(vecPyth(vrC,viC),vecPyth(crC,ciC))
 					# HACK: multiply by negative one because turbine power sign is opposite all other DG:
-					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level)]
+					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level, stamps)]
 					if 'DG' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['DG'] = oneDgPower
 					else:
@@ -243,7 +243,7 @@ def runForeground(modelDir, test_mode=False):
 					imagB = rawOut[key]['sum(power_losses_B.imag)']
 					realC = rawOut[key]['sum(power_losses_C.real)']
 					imagC = rawOut[key]['sum(power_losses_C.imag)']
-					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
+					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
 					if 'Losses' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['Losses'] = oneLoss
 					else:
@@ -352,7 +352,7 @@ def avg(inList):
 	''' Average a list. Really wish this was built-in. '''
 	return sum(inList)/len(inList)
 
-def hdmAgg(series, func, level):
+def hdmAgg(series, func, level, stamps):
 	''' Simple hour/day/month aggregation for Gridlab. '''
 	if level in ['days','months']:
 		return aggSeries(stamps, series, func, level)
