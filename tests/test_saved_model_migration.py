@@ -46,3 +46,12 @@ class SavedModelMigrationTests(unittest.TestCase):
                 restoration.runMicrogridControlSim(tmp, '0.05', 'input_event.json', None, None, settings, output)
             self.assertEqual((root / 'settings.json').read_bytes(), settings.read_bytes())
             self.assertEqual((root / 'output.json').read_bytes(), output.read_bytes())
+
+    def test_rejects_cached_times_that_disagree_with_hourly_loadshapes(self):
+        for hours in ([0], [0, 0.5, 1], [1, 2, 4], [2, 1]):
+            with self.subTest(hours=hours), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / 'output.json').write_text(json.dumps({
+                    'Generator profiles': {}, 'Simulation time steps': hours,
+                }))
+                with self.assertRaisesRegex(ValueError, 'consecutive hourly'):
+                    restoration.graphMicrogrid(tmp, None, None, None, None, {}, {}, {}, set(), {}, {}, {}, 'No')

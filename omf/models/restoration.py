@@ -1465,13 +1465,18 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		except ValueError:
 			raise Exception("ERROR - Simulation timesteps in output.json must be numbers of hours, not datetime strings")
 		numTimeSteps = len(simTimeStepsRaw)
-		stepSize = simTimeStepsRaw[1]-simTimeStepsRaw[0]
+		# The feeder loadshapes, action timeline, and reliability metrics use one record per hour.
+		if numTimeSteps < 2 or not all(math.isclose(b-a, 1.0, rel_tol=0, abs_tol=1e-8) for a, b in zip(simTimeStepsRaw, simTimeStepsRaw[1:])):
+			raise ValueError('Restoration requires at least two consecutive hourly ONM samples matching the feeder loadshapes.')
+		stepSize = 1.0
 		voltages = data['Voltages']
 		simulationDuration = stepSize * numTimeSteps
 		loadServed = data['Load served']
 		storageSOC = data['Storage SOC (%)']
 		deviceActionTimeline = data['Device action timeline']
 		powerflow = data['Powerflow output']
+		if len(deviceActionTimeline) != numTimeSteps or len(powerflow) != numTimeSteps:
+			raise ValueError('ONM must provide one device action and power flow record per hour.')
 	
 	startTime = 1
 	timestep = startTime
