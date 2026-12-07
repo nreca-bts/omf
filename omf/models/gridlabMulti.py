@@ -151,24 +151,19 @@ def runForeground(modelDir, test_mode=False):
 			# Std Err and Std Out
 			cleanOut['stderr'] = rawOut['stderr']
 			cleanOut['stdout'] = rawOut['stdout']
-			# Time Stamps
-			for key in rawOut:
-				if '# timestamp' in rawOut[key]:
-					cleanOut['timeStamps'] = rawOut[key]['# timestamp']
-					break
-				elif '# property.. timestamp' in rawOut[key]:
-					cleanOut['timeStamps'] = rawOut[key]['# property.. timestamp']
-				else:
-					cleanOut['timeStamps'] = []
-			# Day/Month Aggregation Setup:
-			stamps = cleanOut.get('timeStamps',[])
-			level = inputDict.get('simLengthUnits','hours')
+			# Collectors can start one interval later than climate and inverter recorders.
+			stamps = alignRecorders(rawOut)
+			cleanOut['timeStamps'] = stamps
+			level = inputDict.get('simLengthUnits', 'hours')
+			# Tariffs use real watts at the recorder interval, including the hourly peaks of a Days run.
+			watts = vecSum(*(data['sum(power_in.real)'] for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
+			cleanOut['billing'] = {'watts': watts, 'stamps': stamps, 'hours': 1/60 if level == 'minutes' else 1}
 			# Climate
 			for key in rawOut:
 				if key.startswith('Climate_') and key.endswith('.csv'):
 					cleanOut['climate'] = {}
 					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level, stamps)
-					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level, stamps)
+					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level, stamps)
 					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
 					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
 					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level, stamps)
@@ -192,9 +187,12 @@ def runForeground(modelDir, test_mode=False):
 			# Power Consumption
 			cleanOut['Consumption'] = {}
 			# Set default value to be 0, avoiding missing value when computing Loads
-			cleanOut['Consumption']['Power'] = [0] * int(inputDict["simLength"])
-			cleanOut['Consumption']['Losses'] = [0] * int(inputDict["simLength"])
-			cleanOut['Consumption']['DG'] = [0] * int(inputDict["simLength"])
+			if level in ('days', 'months'):
+				cleanOut['Consumption']['sampleHours'] = hdmAgg(stamps, len, level, stamps)
+			sampleCount = len(cleanOut['Consumption'].get('sampleHours', stamps))
+			cleanOut['Consumption']['Power'] = [0] * sampleCount
+			cleanOut['Consumption']['Losses'] = [0] * sampleCount
+			cleanOut['Consumption']['DG'] = [0] * sampleCount
 			for key in rawOut:
 				if key.startswith('SwingKids_') and key.endswith('.csv'):
 					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level, stamps)
@@ -289,13 +287,14 @@ def runForeground(modelDir, test_mode=False):
 						output["failures"]["feeder_" + str(os.path.split(root)[-1])] = {"stderr": tempString}
 						continue
 			# dump simulated data into dict
-			if "allOutputData.json" in files:
+			if root != os.fspath(modelDir) and "allOutputData.json" in files:
 				with open(pJoin(root, "allOutputData.json"), "r") as feederOutputData:
 					numOfFeeders += 1
 					feederOutput = json.load(feederOutputData)
 					# TODO: a better feeder name
 					output["feeder_"+str(os.path.split(root)[-1])] = {}
 					output["feeder_"+str(os.path.split(root)[-1])]["Consumption"] = feederOutput["Consumption"]
+					output["feeder_"+str(os.path.split(root)[-1])]["billing"] = feederOutput["billing"]
 					output["feeder_"+str(os.path.split(root)[-1])]["allMeterVoltages"] = feederOutput["allMeterVoltages"]
 					output["feeder_"+str(os.path.split(root)[-1])]["stderr"] = feederOutput["stderr"]
 					output["feeder_"+str(os.path.split(root)[-1])]["stdout"] = feederOutput["stdout"]
@@ -347,6 +346,26 @@ def runForeground(modelDir, test_mode=False):
 			return web.send_link(email, message, user)
 		except Exception as e:
 			print("Failed sending model status email to user: ", email, ", with exception: \n", e)
+
+def alignRecorders(raw):
+	"""Align model series to the instants at which the swing collectors measured power."""
+	def stampKey(data):
+		return '# timestamp' if '# timestamp' in data else '# property.. timestamp'
+	swing = next((data for name, data in raw.items() if name.startswith('SwingKids_') and name.endswith('.csv')), {})
+	stamps = swing.get(stampKey(swing), [])
+	if not stamps:
+		raise ValueError('No substation power samples were recorded. Try a longer simulation.')
+	for name, data in raw.items():
+		if not name.endswith('.csv') or not (name.startswith(('Climate_', 'Inverter_', 'Windmill_', 'SwingKids_')) or name.endswith('Losses.csv') or name == 'VoltageJiggle.csv'):
+			continue
+		times = data[stampKey(data)]
+		if times != stamps:
+			index = {stamp: i for i, stamp in enumerate(times)}
+			if any(stamp not in index for stamp in stamps):
+				raise ValueError(f'{name} is missing samples recorded at the substation.')
+			positions = [index[stamp] for stamp in stamps]
+			raw[name] = {key: [values[i] for i in positions] for key, values in data.items()}
+	return stamps
 
 def avg(inList):
 	''' Average a list. Really wish this was built-in. '''
@@ -468,6 +487,15 @@ def _tests():
 	renderAndShow(modelLoc)
 	# Run the model.
 	runForeground(modelLoc, test_mode=True)
+	# Compare the published timestamps and real-power series with the raw collector, including its delayed first record.
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		out = json.load(f)
+	for i in range(1, out['numOfFeeders'] + 1):
+		name = out['feederName' + str(i)]
+		bill = out['feeder_' + name]['billing']
+		raw = gridlabd.anaDataTree(pJoin(modelLoc, name), lambda key: key.startswith('SwingKids_'))
+		assert bill['stamps'] == out['timeStamps'] == next(iter(raw.values()))['# property.. timestamp']
+		assert bill['watts'] == vecSum(*(series['sum(power_in.real)'] for series in raw.values()))
 	## Cancel the model.
 	# time.sleep(2)
 	# cancel(modelLoc)
