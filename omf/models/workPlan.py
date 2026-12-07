@@ -47,12 +47,12 @@ def readCircuit(tree):
 	''' Facts that do not change with load: bus base volts, rated primary lines, and the power transformers and regulators. '''
 	dss = opendss.dss
 	baseVolts = {n.split('.')[0]: v / p for n, p, v in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu(), dss.Circuit.AllBusVMag()) if p > 0.1}
-	rated = {x['object'].split('.', 1)[1].lower() for x in tree if 'normamps' in x and '.' in x.get('object', '')} # lines and linecodes that state an ampacity
+	rated = {x.get('object', '').lower() for x in tree if 'normamps' in x} # lines and linecodes that state an ampacity
 	lines, unrated = {}, 0
 	for _, r in dss.utils.lines_to_dataframe().iterrows():
 		if r.IsSwitch or not isPrimary(baseVolts.get(r.Bus1.split('.')[0].lower(), 0)):
 			continue
-		if r.Name.lower() in rated or r.LineCode.lower() in rated:
+		if 'line.' + r.Name.lower() in rated or 'linecode.' + r.LineCode.lower() in rated:
 			lines[r.Name.lower()] = (r.NormAmps, r.Length * MILES_PER_UNIT[r.Units] if r.Units in MILES_PER_UNIT else None, r.Bus1.split('.')[0].lower(), r.Bus2.split('.')[0].lower())
 		else:
 			unrated += 1
@@ -104,7 +104,7 @@ def planProjects(first, worst, lines, equipment, limits, costs):
 	rows = []
 	# Overloaded line sections that touch and first fail in the same year make one reconductoring project.
 	for year in sorted({y for (check, _), (y, _) in first.items() if check == 'Line'}):
-		G = nx.Graph([(lines[n][2], lines[n][3], {'name': n}) for (check, n), (y, _) in first.items() if check == 'Line' and y == year])
+		G = nx.MultiGraph([(lines[n][2], lines[n][3], {'name': n}) for (check, n), (y, _) in first.items() if check == 'Line' and y == year])
 		for buses in nx.connected_components(G):
 			names = sorted(d['name'] for _, _, d in G.subgraph(buses).edges(data=True))
 			miles = [lines[n][1] for n in names]
@@ -149,6 +149,10 @@ def work(modelDir, inputDict):
 	growth = float(inputDict['loadGrowth']) / 100
 	limits = {'Low voltage': float(inputDict['lowVoltsThreshold']), 'High voltage': float(inputDict['highVoltsThreshold']), 'Line': float(inputDict['lineThreshold']),
 		'Power transformer': float(inputDict['transformerThreshold']), 'Regulator': float(inputDict['regulatorThreshold'])}
+	if any(not math.isfinite(limit) or limit <= 0 for limit in limits.values()):
+		raise ValueError('Voltage and equipment loading limits must be positive finite numbers.')
+	if limits['Low voltage'] >= limits['High voltage']:
+		raise ValueError('The low voltage limit must be below the high voltage limit.')
 	costs = {'Line': float(inputDict['reconductorCost']), 'Transformer': float(inputDict['transformerCost']), 'Regulator': float(inputDict['regulatorCost'])}
 	# Feeder to OpenDSS. The editor can rename the feeder, so find it by listing the folder. Drop the feeder's export, show and plot
 	# commands, which would add report files to the model folder or open a viewer. This does not make a hostile feeder safe:
@@ -167,6 +171,10 @@ def work(modelDir, inputDict):
 	newLoads[['year', 'kw', 'pf']] = newLoads[['year', 'kw', 'pf']].apply(pd.to_numeric, errors='coerce')
 	if not newLoads[['year', 'kw', 'pf']].map(math.isfinite).all(axis=None):
 		raise Exception('The new loads file needs a number in every year, kw and pf cell.')
+	if (newLoads['year'] % 1 != 0).any():
+		raise ValueError('New load years must be whole calendar years.')
+	if ((newLoads['pf'].abs() > 1) | (newLoads['pf'] == 0)).any():
+		raise ValueError('New load power factors must have a magnitude greater than zero and at most one.')
 	first, worst, yearRows, equipmentLoading, notes = {}, {}, [], [], []
 	try:
 		if not solveYear(dssPath, 1.0, []):
@@ -266,6 +274,11 @@ def new(modelDir):
 @neoMetaModel_test_setup
 def _tests():
 	''' Run the example, check the projects its new loads and 2%/yr growth call for, then run it again with the new loads cleared. '''
+	# Both overloaded circuits between the same buses need work.
+	lines = {'a': (100, 1, 'source', 'end'), 'b': (200, 2, 'source', 'end')}
+	rows = planProjects({('Line', n): (1, 90) for n in lines}, {('Line', 'a'): 96, ('Line', 'b'): 120},
+		lines, {}, {'Line': 80}, {'Line': 1000})
+	assert rows[0][3:7] == ['Reconductor 2 section(s) to at least 300 A', 3, 'mi', 3000], rows
 	modelLoc = Path(__neoMetaModel__._omfDir, 'data', 'Model', 'admin', 'Automated Testing of ' + modelName)
 	try:
 		shutil.rmtree(modelLoc)
