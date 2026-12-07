@@ -261,7 +261,7 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * Customer outage costs are capped at 25 hours of outage; when any duration exceeds 25 hours, the Customer Outage Plots title says so.
 * Lost kWh and Demand Not Served only include loads listed in the Customer Information file.
 * Every load in the Customer Information file must have a `daily` loadshape in the feeder.
-* PowerModelsONM must be installed (attempted automatically on first run). The installation is tried even when a cached output means ONM will not run.
+* Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Restoration Cost and Hardware Cost must be whole numbers; the form accepts decimals, but a decimal stops the run with an error.
 * Lost kWh Sales and Restoration Labor Cost count the whole simulation for every load, not each load's own outage hours.
 * Load names should be lowercase. The simplified circuit and ONM results use lowercase names, so Customer Information rows for names with uppercase letters get no outage cost, and Load LCI Data for such loads can stop the run when the LCI plots are built.

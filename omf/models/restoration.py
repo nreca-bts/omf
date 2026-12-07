@@ -1222,8 +1222,8 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 		Before running the simulation, a settings file for the simulation is generated using the feeder file, a load priorities file, and a microgrid tagging file. 
 		A settingsFile given is used in place of the generated settings, and an outputFile given (a saved PowerModelsONM output) in place of the simulation.
 	'''
-	# Setup ONM if it hasn't been done already. Known bug, kept from microgridControl: this also happens when ONM will not run.
-	if not PowerModelsONM.check_instantiated():
+	# Uploaded settings and cached output can be replayed without installing Julia or ONM.
+	if (not settingsFile or not outputFile) and not PowerModelsONM.check_instantiated():
 		PowerModelsONM.install_onm()
 
 	# Define file paths for use in function

@@ -1425,7 +1425,7 @@ def runModel():
 	for key in [k for k in pData if k.endswith('DataFileName')]:
 		pData[key] = name = _modelFileName(pData[key])
 		legacy = savedInputs.get(key[:-12], savedInputs.get(key[:-8]))
-		if legacy and name and not os.path.exists(os.path.join(modelDir, name)):
+		if legacy is not None and legacy != '' and name and not os.path.exists(os.path.join(modelDir, name)):
 			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
 			try:
 				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
