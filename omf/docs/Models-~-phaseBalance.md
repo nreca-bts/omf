@@ -150,7 +150,7 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
 - [voltageDrop](Models-~-voltageDrop.md): draws the same feeder maps for a single case and can color nodes by voltage imbalance.
 - [solarEngineering](Models-~-solarEngineering.md): time-series GridLAB-D study of PV impacts on feeder voltages, losses and equipment.
-- [derInterconnection](Models-~-derInterconnection.md): DER impact study (load flow, short circuit and effective grounding screens) with GridLAB-D.
+- [derInterconnection](Models-~-derInterconnection.md): DER impact study (load flow, short circuit and effective grounding screens) in OpenDSS, on a GridLAB-D feeder.
 - [cyberInverters](Models-~-cyberInverters.md): an experimental (hidden) model of inverter control and voltage unbalance using PyCIGAR.
 
 ## References

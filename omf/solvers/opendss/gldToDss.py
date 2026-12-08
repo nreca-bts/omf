@@ -21,7 +21,7 @@ _R_EARTH, _X_EARTH, _X_LOG = 0.00158836 * 60, 0.00202237 * 60, math.log(100 / 60
 _EPS_AIR, _EPS_FREE = 0.014240, 0.01420 # uF/mile, as GridLAB-D's line.h has them.
 _SWITCH_OHMS = 0.0001 # GridLAB-D's default_resistance, used for closed switches, fuses and regulators.
 _UNITS = {'': 1, 'v': 1, 'kv': 1e3, 'va': 1, 'kva': 1e3, 'mva': 1e6, 'var': 1, 'kvar': 1e3, 'mvar': 1e6, 'w': 1, 'kw': 1e3,
-	'mw': 1e6, 'a': 1, 'ohm': 1, 'pu': 1, 'ft': 1, 'in': 1 / 12, 'm': 3.28084, 'km': 3280.84, 'mile': 5280, 'sf': 1}
+	'mw': 1e6, 'a': 1, 'ohm': 1, 'pu': 1, 'ft': 1, 'in': 1 / 12, 'm': 3.28084, 'km': 3280.84, 'mile': 5280, 'sf': 1, 's': 1, 'min': 60, 'h': 3600}
 _TRANSFORM = re.compile(r'(.+?)\*([-+]?[\d.]+(?:[eE][-+]?\d+)?)([-+][\d.]+(?:[eE][-+]?\d+)?)?$') # GridLAB-D's 'source*scale+bias'.
 _NUMBER = re.compile(r'([-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*(?:([-+])\s*([\d.]+(?:[eE][-+]?\d+)?)([ijd]))?\s*([A-Za-z]*)$')
 _NODES = {'node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load', 'capacitor', 'substation'}

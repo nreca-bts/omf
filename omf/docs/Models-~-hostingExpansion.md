@@ -189,4 +189,4 @@ The steps are:
 - [hostingCapacity](Models-~-hostingCapacity.md): computes hosting capacity for your own circuit and AMI data (AMI-based MoHCA and circuit-model methods). hostingExpansion adds upgrade planning, but only for the frozen Iowa 240-bus data set.
 - [pvWatts](Models-~-pvWatts.md): uses the same PySAM PVWatts v8 and NSRDB weather pipeline to estimate PV output.
 - [solarEngineering](Models-~-solarEngineering.md): runs detailed power-flow studies of solar on a feeder.
-- [derInterconnection](Models-~-derInterconnection.md): runs a DER impact study (load flow, short circuit and effective grounding) with GridLAB-D for a single proposed DER.
+- [derInterconnection](Models-~-derInterconnection.md): runs a DER impact study (load flow, short circuit and effective grounding) in OpenDSS for a single proposed DER on a GridLAB-D feeder.

@@ -153,8 +153,8 @@
 				<input type="text" id="newGenerationBreaker" name="newGenerationBreaker" value="{{allInputDataDict.newGenerationBreaker}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Added System Insolation (W/sf)
-					<span class="classic">Insolation of the added solar generation between 0 and 1000 W per sq ft; The default value is an approximation of the highest expected insolation in the US given an average year. See the green 'Help?' link above for more information</span>
+				<label class="tooltip">Added System Insolation Setting
+					<span class="classic">0-1000. The model scales the solar object's direct sunlight by this value / 1000 on top of GridLAB-D's built-in weather (no weather file): 0 gives 97 W/sf, the default 30 gives 100 W/sf (about full sun), 1000 gives 190 W/sf. See the green 'Help?' link above for more information</span>
 				</label>
 				<input type="text" id="newGenerationInsolation" name="newGenerationInsolation" value="{{allInputDataDict.newGenerationInsolation}}" required="required"/>
 			</div>
@@ -178,7 +178,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Max Fault Current Difference(&percnt;)
-					<span class="classic">Higher absolute differences in pre-fault and post-fault currents as a percentage of pre-fault current will be considered violations</span>
+					<span class="classic">Higher changes that the DER makes to a link's current during a fault at the POI, as a percentage of its current with the DER off, will be considered violations</span>
 				</label>
 				<input type="text" id="faultCurrentThreshold" name="faultCurrentThreshold" value="{{allInputDataDict.faultCurrentThreshold}}" required="required"/>
 			</div>
@@ -213,6 +213,9 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
+		{% for note in allOutputDataDict.notes %}
+		<div class="tightContent"><p style="padding:8px;"><span style="color:cadetblue; font-weight:bold;">NOTE: </span>{{ note }}</p></div>
+		{% endfor %}
 		<p class="reportTitle" style="page-break-before:always">Load Flow Analysis</p>
 		<!-- Radio Buttons -->
 		<div class="content">
@@ -536,7 +539,7 @@
 
 		<p class="reportTitle" style="page-break-before:always">Short Circuit Analysis</p>
 		<div class="content tableContainer">
-			
+			<p>The highest phase current, in amps, during a fault to ground at the POI: on one phase (SLG) or on all of its phases (TLG). The DER gives the fault at most 1.2 times its current at nominal voltage, as a current-limited inverter. The substation is an ideal source, as in GridLAB-D, so all fault currents are upper bounds.</p>
 			<p>DER Breaker Fault Current</p>
 			<table class="sortable" id="faultBreaker">
 			<thead><tr>
@@ -571,22 +574,23 @@
 			</script> 
 		</div>
 
-		<p class="reportTitle" style="page-break-before:always">Fault Current Violations with DER On</p>
+		<p class="reportTitle" style="page-break-before:always">Fault Current Violations</p>
 		<div class="content tableContainer">
+			<p>Each link's highest phase current, in amps, during each fault at the POI, with the DER off and on, and the change the DER makes as a percentage of the current with it off. A current below 0.01 A counts as none.</p>
 			<table class="sortable" id="faultCurrentViolations">
-			<thead><tr> <th>Load Condition</th> <th>Fault Location</th> <th>Fault Type</th> <th>Measurement Location</th> <th>Pre-fault Current</th> <th>Post-fault Current</th> <th>&percnt; Change</th> </tr></thead>
+			<thead><tr> <th>Load Condition</th> <th>Fault Location</th> <th>Fault Type</th> <th>Measurement Location</th> <th>Fault Current DER Off</th> <th>Fault Current DER On</th> <th>&percnt; Change</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
 				allOutputData['faultCurrentViolations'].forEach(function(v) {
 					addRow('faultCurrentViolations', [v[0], v[1], v[2], v[3], v[4].toFixed(2), v[5].toFixed(2), v[6].toFixed(2)], v[7])
 				})
 			</script> 
-			<span style="color: red">Fault current differences as a percent of the pre-fault current that are greater than or equal to the input threshold are displayed in red</span>
+			<span style="color: red">Fault current changes as a percent of the current with the DER off that are greater than or equal to the input threshold are displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Effective Grounding Screening</p>
 		<div class="content tableContainer">
-			<p>Line to Ground Fault at the POI</p>
+			<p>Faults to ground at the POI: the post-fault voltage is the highest phase voltage at the POI during the fault. The substation stays connected, so the screen shows how well the feeder is grounded, not the voltage the DER could raise in an island once the substation breaker opens. At a single-phase POI the only phase is the faulted one, so the screen cannot flag there.</p>
 			<table class="sortable" id="faultPOIVolts">
 			<thead><tr> <th>DER Status</th> <th>Fault Location</th> <th>Fault Type</th> <th>Pre-fault Voltage</th> <th>Post-fault Voltage</th> <th>Post-fault Percent</th> </tr></thead>
 			</table>

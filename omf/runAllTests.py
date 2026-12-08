@@ -14,7 +14,7 @@ PY_BIN_NAME = 'python3'
 IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg', 'omf.solvers.gridlabd.cymeToGridlab', 'omf.solvers.gridlabd.milToGridlab', 'omf.solvers.gridlabd.loadModelingAmi']
 
 if platform.system()=='Windows':
-	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.distNetViz', 'omf.models.derInterconnection', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
+	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.distNetViz', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
 	PY_BIN_NAME = 'python' # also annoying binary naming on Windows
 	IGNORE_FILES.extend(NO_WINDOWS_SUPPORT)
 
