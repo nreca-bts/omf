@@ -532,8 +532,8 @@ def runtimeEstimate(modelDir):
 	''' Estimated runtime of model in minutes. '''
 	return 8.5
 
-def new(modelDir):
-	""" Create a new instance of this model. Returns true on success, false on failure. """
+def new(modelDir, **inputs):
+	""" Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. """
 	fName = "ERCOT_south_shortened.csv"
 	defaultInputs = {
 		"created": "2015-06-12 17:20:39.308239",
@@ -550,29 +550,48 @@ def new(modelDir):
 		"samples":"0.1",
 		"alphabetSize":"9",
 		"windowSize":"12",
-		"demandTempBool":"True"
+		"demandTempBool":"True",
+		**inputs
 	}
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={"fileDataFileName": fName})
 
 
-def _debugging():
+@neoMetaModel_test_setup
+def _tests():
 	"""
-	Run this module's local smoke tests or debugging workflow.
+	Run the default inputs on the first year of the default data, since SAX-Sequitur takes about five minutes on all three years.
+	No column of the data passes the elliptic envelope's normality test, so run again with Elliptic - Gaussian Level 1, which
+	passes every column. Then check what each method found.
 	"""
-	modelLoc = pJoin(
-		__neoMetaModel__._omfDir,
-		"data",
-		"Model",
-		"admin",
-		"Automated Testing of " + modelName,
-	)
-	# Blow away old test results if necessary.
-	if isdir(modelLoc):
-		shutil.rmtree(modelLoc)
-	new(modelLoc)  # Create New.
-	__neoMetaModel__.runForeground(modelLoc)  # Run the model.
-	__neoMetaModel__.renderAndShow(modelLoc)  # Show the output.
+	for suffix, inputs in [("", {}), (" Elliptic", {"norm_confidence": "1"})]:
+		modelLoc = pJoin(__neoMetaModel__._omfDir, "data", "Model", "admin", "Automated Testing of " + modelName + suffix)
+		# Blow away old test results if necessary.
+		if isdir(modelLoc):
+			shutil.rmtree(modelLoc)
+		new(modelLoc, **inputs)  # Create New.
+		dataPath = pJoin(modelLoc, "input_file.csv")
+		with open(dataPath) as f:
+			rows = f.readlines()[:8760]
+		with open(dataPath, "w") as f:
+			f.writelines(rows)
+		__neoMetaModel__.renderAndShow(modelLoc)  # Show the inputs.
+		__neoMetaModel__.runForeground(modelLoc)  # Run the model.
+		__neoMetaModel__.renderAndShow(modelLoc)  # Show the output.
+		with open(pJoin(modelLoc, "allOutputData.json")) as f:
+			outData = json.load(f)
+		demand = [float(row.split(",")[0]) for row in rows]
+		assert len(outData["y"]) == len(demand) and np.allclose(outData["y"], demand), "The demand is the first column of every row."
+		assert 0 < len(outData["katrina_outlier"]) < 0.1 * len(rows) / 24, "The T-test flags some days, but under a tenth of them."
+		flagged = sum(outData.get("elliptic_outlier", [])) / len(rows)
+		assert abs(flagged - (0.1 if inputs else 0)) < 0.01, "The elliptic envelope runs only when a column passes, and flags its default 10% of rows."
+		for plot in ["plotLof", "plotIso"]:
+			data, outliers = json.loads(outData[plot])
+			assert 0 < len(outliers["x"]) < len(data["x"]), "LOF and Isolation Forest flag some rows but not all."
+		sax = json.loads(outData["plotSax"])[0]
+		assert len(sax["x"]) == len(rows) - 12, "SAX-Sequitur scores every 12-hour window but the last."
+		assert 0 < min(sax["marker"]["color"]) < max(sax["marker"]["color"]), "Every SAX window gets a repeat count, and the counts vary."
+		assert outData["startDate"] == "2002-01-01", "The output keeps the start date the charts use."
 
 
 if __name__ == "__main__":
-	_debugging()
+	_tests()
