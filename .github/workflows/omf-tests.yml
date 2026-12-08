@@ -1,4 +1,4 @@
-name: OMF Integration Tests
+name: OMF Tests
 
 on:
   push:
@@ -9,9 +9,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
-  PackageInstall:
-    name: Pip install OMF on ubuntu-24.04
+  integration:
+    name: OMF integration tests on ubuntu-24.04
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -40,7 +43,7 @@ jobs:
       # until all artifacts are present, so the post-job save cannot cache half a build.
       - name: Cache REopt Julia artifacts
         id: reopt-cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/reopt-cache
           key: reopt-sysimage-v2-ubuntu-24.04-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-julia-1.9.4-${{ hashFiles('omf/solvers/reopt_jl/__init__.py', 'omf/solvers/reopt_jl/REoptSolver/**/*.jl', 'omf/solvers/reopt_jl/REoptSolver/Project.toml', 'omf/solvers/reopt_jl/REoptSolver/Manifest.toml', 'omf/solvers/reopt_jl/precompile_reopt.jl') }}
@@ -79,3 +82,72 @@ jobs:
           mv "$julia_home" "$CACHE_DIR/runtime"
           mv "$HOME/.julia" "$CACHE_DIR/depot"
           cp -a "$REOPT_DIR/instantiated.txt" "$REOPT_DIR/reopt_jl.so" "$CACHE_DIR/"
+
+  smoke:
+    name: OMF smoke tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # The summary job judges these results: it fails when a smoke job ran and did
+    # not pass, but not when GitHub never gave the job a runner.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Check out tested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install OMF
+        run: python -m pip install .
+      - name: Run model and solver smoke tests
+        working-directory: ${{ runner.temp }}
+        run: python -m omf.runAllTests --smoke
+
+  # The check to require for merging: it fails when the Linux job did not succeed
+  # or another job ran and did not pass or did not finish. A job with no steps never
+  # got a runner, because GitHub gave up on it or it failed to start (as it would on
+  # a retired runner label), and does not fail this check unless it is the Linux job.
+  summary:
+    name: OMF test summary
+    needs: [integration, smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Summarize the jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+        run: |
+          set -eu
+          # Each job's latest attempt, so a partial re-run still counts the jobs it did not repeat.
+          rows=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" --jq '.jobs
+            | map(select(.name != "OMF test summary")) | group_by(.name) | map(max_by(.run_attempt))[]
+            | "| \(.name) | \(if .conclusion == "success" then "passed"
+                elif .status != "completed" then "did not finish (\(.status))"
+                elif (.steps | length) == 0 then "never got a runner (\(.conclusion))"
+                else "ran and did not pass (\(.conclusion))" end) |"')
+          {
+            printf '| Job | Result |\n| --- | --- |\n%s\n' "$rows"
+            if grep -q 'never got a runner' <<< "$rows"; then
+              printf '\nExcept for the Linux job, which must pass, a job that never got a runner ran no tests and does not\n'
+              printf 'fail this check. GitHub gives up on such a job after about 15 minutes and marks the run failed\n'
+              printf 'anyway, so go by this check. Re-run the job to test its platform; a passing re-run turns the run green.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$INTEGRATION_RESULT" != success ]; then
+            echo "::error::The Linux integration job did not succeed ($INTEGRATION_RESULT)."
+            exit 1
+          fi
+          if [ -z "$rows" ] || grep -qE 'did not (pass|finish)' <<< "$rows"; then
+            echo "::error::A job did not pass or did not finish, or none was listed. See the table in the run summary."
+            exit 1
+          fi
