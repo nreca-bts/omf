@@ -1846,7 +1846,7 @@ def matpowerImport(owner):
 	''' API for importing a MATPOWER network. '''
 	modelName = request.form.get('modelName', '')
 	model_dir, con_file_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'ZPID.txt')]
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt')]
+	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	# Delete existing .m files to not clutter model.
 	for filename in _safe_list_dir(model_dir):
 		if filename.endswith(".m"):
@@ -1898,7 +1898,7 @@ def cimImport(owner):
 	modelName = request.form.get('modelName', '')
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	con_file_path = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt')]
+	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	for filename in _safe_list_dir(model_dir):
 		if filename.startswith('cim_import_'):
 			os.remove(os.path.join(model_dir, filename))
@@ -2871,11 +2871,16 @@ def anonymizeTran(owner, networkName):
 		'shuffleLoadGen': request.form.get('shuffleLoadGen'),
 		'addNoise': request.form.get('addNoise'),
 	}
-	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
-	importProc.start()
+	# Clear an error left by an earlier run, so checkAnonymizeTran reports this one.
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
+	if os.path.isfile(error_path):
+		os.remove(error_path)
+	# Create the PID file before the process starts, so the page's first check already sees this run and the process cannot remove the file before it exists.
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
 	with locked_open(pid_path, 'w') as outFile:
-		outFile.write(str(importProc.pid))
+		outFile.write('WORKING')
+	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
+	importProc.start()
 	return 'Success'
 
 
@@ -2883,44 +2888,49 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 	"""
 	Internal helper for web background anonymize tran processing.
 	"""
-	omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
-	with locked_open(omtPath, 'r') as inFile:
-		inNetwork = json.load(inFile)
-	# Name options
-	newBusKey = None
-	if options['nameOption'] == 'pseudonymize':
-		newBusKey = anonymization.tranPseudomizeNames(inNetwork)
-	elif options['nameOption'] == 'randomize':
-		anonymization.tranRandomizeNames(inNetwork)
-	# Location options
-	if options['locOption'] == 'translation':
-		anonymization.tranTranslateLocations(inNetwork, options['translationRight'], options['translationUp'], options['rotation'])
-	elif options['locOption'] == 'randomize':
-		anonymization.tranRandomizeLocations(inNetwork)
-	# Electrical properties
-	if options['shuffleLoadGen']:
-		anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
-	if options['addNoise']:
-		anonymization.tranAddNoise(inNetwork, options['noisePerc'])
-	with locked_open(omtPath, 'w') as outFile:
-		json.dump(inNetwork, outFile, indent=4)
-	os.remove(pid_path)
-	if newBusKey:
-		return newBusKey
+	try:
+		omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
+		with locked_open(omtPath, 'r') as inFile:
+			inNetwork = json.load(inFile)
+		# Name options
+		if options['nameOption'] == 'pseudonymize':
+			anonymization.tranPseudomizeNames(inNetwork)
+		elif options['nameOption'] == 'randomize':
+			anonymization.tranRandomizeNames(inNetwork)
+		# Location options
+		if options['locOption'] == 'translation':
+			anonymization.tranTranslateLocations(inNetwork, options['translationRight'], options['translationUp'], options['rotation'])
+		elif options['locOption'] == 'randomize':
+			anonymization.tranRandomizeLocations(inNetwork)
+		# Electrical properties
+		if options['shuffleLoadGen']:
+			anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
+		if options['addNoise']:
+			anonymization.tranAddNoise(inNetwork, options['noisePerc'])
+		with locked_open(omtPath, 'w') as outFile:
+			json.dump(inNetwork, outFile, indent=4)
+	except Exception:
+		app.logger.exception('Could not anonymize network %r in model %r', networkName, modelName)
+		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
+		with locked_open(error_path, 'w') as errorFile:
+			errorFile.write('anonymizeError')
+	finally:
+		if os.path.isfile(pid_path):
+			os.remove(pid_path)
 
 
 @app.route("/checkAnonymizeTran/<owner>/<modelName>", methods=["GET"])
 @login_required
 @read_permission_function
 def checkAnonymizeTran(owner, modelName):
-	# print 'Check conversion status:', os.path.exists(pidPath), 'for path', pidPath                                  
-    # checks to see if PID file exists, if theres no PID file process is done.         
-	"""
-	Perform check anonymize tran processing for OMF helper-library workflows.
-	"""
-	pidPath = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
-	return jsonify(exists=os.path.exists(pidPath))
+	''' Report a failed or running network anonymization the way checkConversion reports imports. Only the editor's anonymize()
+	polls this, so a TPPID.txt left behind by a killed process or an older version's failed run does not block the editor when it loads. '''
+	error_path, pid_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', 'TPPID.txt')]
+	if os.path.isfile(error_path):
+		with locked_open(error_path) as f:
+			return jsonify(error=f.read())
+	return jsonify(exists=os.path.isfile(pid_path))
 
 
 @app.route('/displayMap/<owner>/<modelName>/<int:feederNum>', methods=["GET"])
