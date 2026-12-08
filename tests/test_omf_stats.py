@@ -1,10 +1,41 @@
 import collections
+import json
 import os
+import re
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
-from omf import web
+import omf
+from omf import omfStats, web
+
+COUNTRIES = ['US', 'CA', 'MX', 'BR', 'GB', 'FR', 'DE', 'IN', 'CN', 'JP', 'AU', 'ZA', 'NG', 'KE', 'XK']
+
+
+class FakeGeolite2:
+    '''Stands in for the optional maxminddb-geolite2 package: reader().get(ip) returns a record or None, and raises
+    ValueError for something that is not an IP address. 1.x.x.x is in COUNTRIES[0], 2.x.x.x in COUNTRIES[1], and so on.'''
+    def reader(self):
+        return self
+
+    def get(self, ip):
+        first = int(ip.split('.')[0])
+        if first > len(COUNTRIES):
+            return None
+        return {'country': {'iso_code': COUNTRIES[first - 1]}, 'location': {'latitude': first, 'longitude': -first}}
+
+
+def log_line(ip, agent):
+    return '{} - - [01/Mar/2024:10:00:00 +0000] "GET / HTTP/1.1" 200 5 "-" "{}"\n'.format(ip, agent)
+
+
+def plotted_axes(stats_function, *args):
+    '''Run a stats function and return the axes of the figure it saves.'''
+    figures = []
+    with patch.object(omfStats.plt, 'savefig', side_effect=lambda path: figures.append(omfStats.plt.gcf())):
+        stats_function(*args)
+    return figures[0].axes
 
 
 def text_mode_tail(path, line_count):
@@ -40,6 +71,86 @@ class TailLogTests(unittest.TestCase):
                 info = web._tail_log_file('omf.access.log', 250)
                 self.assertEqual((info['lines'], info['size'], info['error']), (text_mode_tail(path, 250), len(data), None))
                 self.assertEqual(web._tail_log_file('omf.error.log', 250)['error'], 'Log file not found.')
+
+
+class OmfStatsTests(unittest.TestCase):
+    def test_new_users_are_counted_in_every_year(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'modelDatabase.tsv')
+            with open(path, 'w') as f:
+                f.write('Owner\tModel Name\tType\tRuntime (H:M:S)\tStatus\tCreated\n')
+                for year, users in ((2016, 1), (2018, 3), (2020, 2)):
+                    for i in range(users):
+                        f.write('u{0}_{1}\tfirst\tpvWatts\t0:00:01\tNOSTATUS\t{0}-05-01 10:00:00\n'.format(year, i))
+                        f.write('u{0}_{1}\tlater\tvoltageDrop\t0:00:01\tNOSTATUS\t2024-05-01 10:00:00\n'.format(year, i))
+            users_by_year = plotted_axes(omfStats.modelDatabaseStats, path, os.path.join(tmp, 'model_db_stats.png'))[0]
+            self.assertEqual([t.get_text() for t in users_by_year.get_xticklabels()], ['2016', '2018', '2020'])
+            self.assertEqual([bar.get_height() for bar in users_by_year.patches], [1, 3, 2])
+
+    def test_traffic_stats_with_more_than_eleven_countries(self):
+        # Hits from 15 countries (i + 1 hits from the i-th), one from an unknown IP, one from a host that is not an IP, a blank
+        # line, a line with no timestamp, and a byte that is not UTF-8.
+        lines = [log_line('{}.0.0.1'.format(i + 1), 'Mozilla/5.0 Firefox/120.0') for i in range(len(COUNTRIES)) for _ in range(i + 1)]
+        lines += [log_line('99.0.0.1', 'curl/8.5.0'), '\n', log_line('-', 'Mozilla/5.0 Chrome/120.0'), 'garbage\n']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'omf.access.log')
+            with open(path, 'wb') as f:
+                f.write(''.join(lines).encode().replace(b'GET /', b'GET /\xff', 1))
+            with zipfile.ZipFile(path + '.zip', 'w') as z:
+                z.write(path, 'omf.access.log')
+            for log_path in (path, path + '.zip'):
+                with self.subTest(log=os.path.basename(log_path)), patch.object(omfStats, 'geolite2', FakeGeolite2()):
+                    axes = plotted_axes(omfStats.trafficLogStats, log_path, os.path.join(tmp, 'traffic_log_stats.png'))
+                    hits_by_month, countries, browsers = axes[1], axes[3], axes[4]
+                    self.assertEqual([t.get_text() for t in hits_by_month.get_xticklabels()], ['19-01', '24-03'])
+                    self.assertEqual([bar.get_height() for bar in hits_by_month.patches], [1, 122])
+                    self.assertEqual(countries.get_title(), 'Hits by Country. Total Countries: 15')
+                    self.assertEqual([t.get_text() for t in countries.get_yticklabels()][:3], ['Kosovo', 'Kenya', 'Nigeria'])
+                    self.assertEqual([bar.get_width() for bar in countries.patches], list(range(15, 5, -1)))
+                    self.assertEqual([t.get_text() for t in browsers.get_legend().get_texts()], ['FireFox: 120', 'Chrome: 1'])
+                    with open(os.path.join(tmp, 'ipLoc.html')) as f:
+                        page = f.read()
+                    self.assertIn("L.esri.basemapLayer('Streets')", page)
+                    self.assertNotIn('TBD', page)
+                    self.assertNotIn('mapbox', page)
+                    locations = json.loads(re.search(r'(\[.*\])\.forEach', page).group(1))
+                    self.assertEqual(locations, [[i, -i] for i in range(1, 16)])
+
+    def test_traffic_stats_without_geolite2(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(omfStats, 'geolite2', None):
+            path = os.path.join(tmp, 'omf.access.log')
+            with open(path, 'w') as f:
+                f.write(log_line('1.0.0.1', 'curl/8.5.0'))
+            countries = plotted_axes(omfStats.trafficLogStats, path, os.path.join(tmp, 'traffic_log_stats.png'))[3]
+            self.assertEqual(countries.get_title(), 'Hits by Country: GeoIP database not installed')
+            with open(os.path.join(tmp, 'ipLoc.html')) as f:
+                self.assertIn('[].forEach', f.read())
+
+    def test_long_logs_label_every_few_months(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'omf.access.log')
+            months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+            with open(path, 'w') as f:
+                for i in range(100):
+                    f.write(log_line('1.0.0.1', 'curl/8.5.0').replace('Mar/2024', '{}/{}'.format(months[i % 12], 2016 + i // 12)))
+            hits_by_month = plotted_axes(omfStats.trafficLogStats, path, os.path.join(tmp, 'traffic_log_stats.png'))[1]
+            self.assertEqual(len(hits_by_month.patches), 100)
+            labels = [t.get_text() for t in hits_by_month.get_xticklabels()]
+            self.assertEqual((len(labels), labels[:3]), (25, ['16-01', '16-05', '16-09']))
+
+    def test_gen_all_images_needs_no_scratch_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'static'))
+            model = os.path.join(tmp, 'data', 'Model', 'admin', 'test')
+            os.makedirs(model)
+            with open(os.path.join(model, 'allInputData.json'), 'w') as f:
+                json.dump({'modelType': 'voltageDrop', 'created': '2020-01-01 00:00:00.1'}, f)
+            with open(os.path.join(tmp, 'omf.access.log'), 'w') as f:
+                f.write(log_line('1.0.0.1', 'curl/8.5.0'))
+            with patch.object(omf, 'omfDir', tmp), patch.object(omfStats, '__file__', os.path.join(tmp, 'omfStats.py')):
+                omfStats.genAllImages()
+            self.assertEqual(sorted(os.listdir(tmp)), ['data', 'omf.access.log', 'static'])
+            self.assertEqual(sorted(os.listdir(os.path.join(tmp, 'static'))), ['ipLoc.html', 'model_db_stats.png', 'traffic_log_stats.png'])
 
 
 if __name__ == '__main__':
