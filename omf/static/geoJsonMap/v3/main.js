@@ -394,7 +394,12 @@ function addGeocoding() {
 
 function createHelpMenu() {
     const anchor = document.createElement('a');
-    anchor.href = 'https://github.com/dpinney/omf/wiki/Tools-~-gridEdit';
+    // - A standalone map from omf.geo.map_omd opens from disk, where the app's /docs pages do not exist
+    if (location.protocol.startsWith('http')) {
+        anchor.href = '/docs/Other-~-gridEdit';
+    } else {
+        anchor.href = 'https://github.com/dpinney/omf2/blob/master/omf/docs/Other-~-gridEdit.md';
+    }
     anchor.textContent = 'Help';
     anchor.target = '_blank';
     const button = new IconLabelButton({text: anchor});

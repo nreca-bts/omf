@@ -1321,7 +1321,7 @@ function _getAmiTable(observable, controller) {
     amiLabel.innerHTML = 'File containing AMI load data (.csv)';
     // - Format help anchor
     const anchor = document.createElement('a');
-    anchor.href = 'https://github.com/dpinney/omf/wiki/Tools-~-gridEdit#ami-load-modeling';
+    anchor.href = '/docs/Other-~-gridEdit#ami-load-modeling';
     anchor.textContent = 'Format Help';
     anchor.target = '_blank';
     const propTable = new PropTable();
@@ -1748,7 +1748,7 @@ function _getScadaTable(observable, controller) {
     scadaLabel.innerHTML = 'File containing SCADA load data (.csv)';
     // - Format help anchor
     const anchor = document.createElement('a');
-    anchor.href = 'https://github.com/dpinney/omf/wiki/Tools-~-gridEdit#scada-loadshapes';
+    anchor.href = '/docs/Other-~-gridEdit#scada-loadshapes';
     anchor.textContent = 'Format Help';
     anchor.target = '_blank';
     const propTable = new PropTable();
