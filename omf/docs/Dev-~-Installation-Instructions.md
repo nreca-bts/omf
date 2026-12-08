@@ -25,6 +25,13 @@ python -m omf.runAllTests
 python -m omf.runAllTests omf.models.modelSkeleton
 ```
 
+CI also runs the standalone tests in `tests/`. From a clone of the repository, run them with the commands below; the second needs Node.js.
+
+```bash
+python -m unittest discover -s tests -v
+(cd tests && node --test)
+```
+
 The repository also provides an [OMF Dockerfile](https://github.com/nreca-bts/omf/blob/master/omf.dockerfile). The hosted version is available at [omf.coop](https://omf.coop/).
 
 ## Updating a production server

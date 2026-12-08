@@ -34,6 +34,12 @@ jobs:
       - name: Check installed package and solvers
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke solvers
+      - name: Run the Python tests in tests/ against the installed package
+        working-directory: ${{ runner.temp }}
+        run: python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
+      - name: Run the Node tests in tests/
+        working-directory: tests
+        run: node --test
       - name: Locate the installed REopt package
         id: reopt-path
         working-directory: ${{ runner.temp }}
