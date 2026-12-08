@@ -451,7 +451,7 @@ def treeToNxGraph(inTree, digraph=False):
 				for k in item:
 					outGraph.nodes[item_name][k] = item[k]
 				outGraph.nodes[item_name]['type'] = item['object']
-				# Note that attached houses via gridEdit.html won't have lat/lon values, so this try is a workaround.
+				# Note that houses attached without coordinates won't have lat/lon values, so this try is a workaround.
 				try:
 					outGraph.nodes[item_name]['pos'] = (float(item['latitude']), float(item['longitude']))
 				except KeyError:

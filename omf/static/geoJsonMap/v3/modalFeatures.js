@@ -732,9 +732,7 @@ function getLoadFeederButton(controller) {
         properties: {
             treeKey: 'modal:loadFeeder',
             urlProps: {},
-            formProps: {
-                referrer: 'distribution'
-            }
+            formProps: {}
         },
         'type': 'Feature'
     });
@@ -813,8 +811,7 @@ function getBlankFeederButton(controller) {
             formProps: {
                 modelName: gThisModelName,
                 feederNameNew: 'Default Name',
-                feederNum: gThisFeederNum,
-                referrer: 'distribution'
+                feederNum: gThisFeederNum
             }
         },
         type: 'Feature'

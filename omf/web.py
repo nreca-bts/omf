@@ -1654,21 +1654,6 @@ def _write_to_input(workDir, entry, key):
 		return "Failed"
 
 
-@app.route("/gridEdit/<owner>/<modelName>/<int:feederNum>")
-@login_required
-@read_permission_function
-def feederGet(owner, modelName, feederNum):
-	''' Editing interface for feeders. '''
-	allData = _get_data_names()
-	yourFeeders = allData["feeders"]
-	publicFeeders = allData["publicFeeders"]
-	feederName = _get_model_metadata(owner, modelName).get('feederName' + str(feederNum))
-	return render_template(
-		"gridEdit.html", feeders=yourFeeders, publicFeeders=publicFeeders, modelName=modelName, feederName=feederName,
-		feederNum=feederNum, is_admin=User.cu()=="admin",
-		public=owner=="public", currUser=User.cu(), owner=owner)
-
-
 @app.route("/network/<owner>/<modelName>/<int:networkNum>")
 @login_required
 @read_permission_function
@@ -1752,9 +1737,6 @@ def distribution_text_get(owner, modelName, fileName):
 		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec, showFileMenu=show_file_menu)
 
 
-@app.route("/getComponents/")
-@app.route("/getComponents/<schema>")
-@login_required
 def get_components(schema='gld'):
 	"""
 	Return the components needed by this workflow.
@@ -2328,9 +2310,7 @@ def newBlankFeeder(owner):
 	_remove_feeder(owner, modelName, feederNum)
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
-	if request.form.get("referrer") == "distribution":
-		return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
-	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
+	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
@@ -2351,18 +2331,6 @@ def newBlankNetwork(owner):
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
-
-
-@app.route("/feederData/<owner>/<modelName>/<feederName>/")
-@login_required
-@read_permission_function
-def feederData(owner, modelName, feederName):
-	"""
-	Perform feeder data processing for OMF helper-library workflows.
-	"""
-	filepath = path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')
-	with locked_open(filepath) as feedFile:
-		return feedFile.read(), 200, {'Content-Type': 'application/json'}
 
 
 @app.route("/networkData/<owner>/<modelName>/<networkName>/")
@@ -2584,9 +2552,7 @@ def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 	with locked_open(destPath, mode) as outFile:
 		outFile.truncate(0)
 		outFile.write(feeder_string)
-	if request.form.get("referrer") == "distribution":
-		return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
-	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
+	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
 @app.route("/loadFile/<frfileName>/<frmodelName>/<modelName>/<int:fileNum>/<frUser>/<owner>", methods=["POST"])
