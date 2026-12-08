@@ -1179,14 +1179,21 @@ def deleteUser():
 	if User.cu() != "admin":
 		return "You are not authorized to delete users"
 	username = request.form.get("username")
-	if username in ('admin', 'public'):
+	# A name the file layer would change could reach another account's files, and an empty one every user's models.
+	if not _is_storable_username(username):
+		return "Missing or invalid user name", 400
+	# Case-insensitive filesystems store Admin as admin.
+	if username.lower() in ('admin', 'public'):
 		return "Cannot delete protected system account", 400
+	user_filepath = path_manager.join('data', 'User', f'{username}.json')
+	if not os.path.isfile(user_filepath):
+		return "No such user", 404
 	# Clean up user data.
 	try:
 		shutil.rmtree(path_manager.join('data', 'Model', username))
 	except Exception as e:
 		print("USER DATA DELETION FAILED FOR", e)
-	os.remove(path_manager.join('data', 'User', f'{username}.json'))
+	os.remove(user_filepath)
 	print("SUCCESFULLY DELETE USER", username)
 	return "Success"
 
