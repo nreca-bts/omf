@@ -21,7 +21,7 @@ _R_EARTH, _X_EARTH, _X_LOG = 0.00158836 * 60, 0.00202237 * 60, math.log(100 / 60
 _EPS_AIR, _EPS_FREE = 0.014240, 0.01420 # uF/mile, as GridLAB-D's line.h has them.
 _SWITCH_OHMS = 0.0001 # GridLAB-D's default_resistance, used for closed switches, fuses and regulators.
 _UNITS = {'': 1, 'v': 1, 'kv': 1e3, 'va': 1, 'kva': 1e3, 'mva': 1e6, 'var': 1, 'kvar': 1e3, 'mvar': 1e6, 'w': 1, 'kw': 1e3,
-	'mw': 1e6, 'a': 1, 'ohm': 1, 'pu': 1, 'ft': 1, 'in': 1 / 12, 'm': 3.28084, 'km': 3280.84, 'mile': 5280}
+	'mw': 1e6, 'a': 1, 'ohm': 1, 'pu': 1, 'ft': 1, 'in': 1 / 12, 'm': 3.28084, 'km': 3280.84, 'mile': 5280, 'sf': 1}
 _TRANSFORM = re.compile(r'(.+?)\*([-+]?[\d.]+(?:[eE][-+]?\d+)?)([-+][\d.]+(?:[eE][-+]?\d+)?)?$') # GridLAB-D's 'source*scale+bias'.
 _NUMBER = re.compile(r'([-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*(?:([-+])\s*([\d.]+(?:[eE][-+]?\d+)?)([ijd]))?\s*([A-Za-z]*)$')
 _NODES = {'node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load', 'capacitor', 'substation'}
@@ -167,6 +167,30 @@ def gldTreeToDss(tree, outputPath, values=None):
 	with open(outputPath, 'w') as dssFile:
 		dssFile.write('\n'.join(out) + '\n')
 	return busOf
+
+def solarPower(solar, inverter):
+	''' The complex power (VA) that GridLAB-D 4.0 gives the GridLAB-D solar object solar through inverter, its parent, at its first time step with
+	no climate object, the value gldTreeToDss takes as the inverter's VA_Out. GridLAB-D's static weather is 92.902 W/sf of direct, diffuse and
+	ground-reflected sun at 59 F; shading_factor scales the direct part, and tilt_angle, in degrees, is taken as radians, as GridLAB-D does. The
+	panel's size (its area, or else its rated_power), efficiency, temperature coefficient, derating and soiling, and the inverter's efficiency and
+	power_factor follow, with GridLAB-D's defaults. Only a solar object with the DEFAULT orientation and solar_power_model, under an inverter of a
+	type other than FOUR_QUADRANT in CONSTANT_PF mode, has this output. '''
+	if (solar.get('orientation', 'DEFAULT').upper() != 'DEFAULT' or solar.get('solar_power_model', 'DEFAULT').upper() not in ('DEFAULT', 'BASEEFFICIENT')
+		or inverter.get('inverter_type', 'PWM').upper() == 'FOUR_QUADRANT' or inverter.get('generator_mode', 'CONSTANT_PF').upper() != 'CONSTANT_PF'):
+		raise ValueError(f"Solar {solar.get('name')} has no static output: that needs the DEFAULT orientation and solar_power_model, and an inverter "
+			'of a type other than FOUR_QUADRANT in CONSTANT_PF mode.')
+	panel = solar.get('panel_type', 'SINGLE_CRYSTAL_SILICON').upper()
+	efficiency = _num(solar, 'efficiency') or {'SINGLE_CRYSTAL_SILICON': 0.2, 'MULTI_CRYSTAL_SILICON': 0.15, 'AMORPHOUS_SILICON': 0.07,
+		'THIN_FILM_GA_AS': 0.3, 'CONCENTRATOR': 0.15}.get(panel, 0.1)
+	perDegree = _num(solar, 'Pmax_temp_coeff') or {'SINGLE_CRYSTAL_SILICON': -0.00437, 'MULTI_CRYSTAL_SILICON': -0.00416,
+		'AMORPHOUS_SILICON': 0.1745}.get(panel, 0.0) / 33.8
+	sun = 92.902 * _num(solar, 'shading_factor', default=1.0) + 92.902 + 92.902 * (1 - math.cos(_num(solar, 'tilt_angle', default=45.0))) * 0.2 / 2
+	module = 59 + (_num(solar, 'NOCT', default=118.4) - 68) / 74.32 * sun # Degrees F.
+	rated = 92.902 * efficiency * _num(solar, 'area', 'sf') or _num(solar, 'rated_power', 'W')
+	dc = rated * sun / 92.902 * (1 + perDegree * (module - 77)) * _num(solar, 'derating', default=0.95) * _num(solar, 'soiling', default=0.95)
+	ac = dc * (_num(inverter, 'inverter_efficiency') or (0.9 if inverter.get('inverter_type', 'PWM').upper() == 'PWM' else 0.8))
+	pf = _num(inverter, 'power_factor', default=1.0)
+	return complex(ac * abs(pf), math.copysign(ac * math.sin(math.acos(pf)), pf))
 
 def _prepare(tree, values):
 	''' The tree's objects by name: de-embedded, 'type:id' names fixed, quotes stripped and snapshot values applied. '''
@@ -522,6 +546,12 @@ def _tests():
 			dss.Circuit.SetActiveBus(bus)
 			assert dss.Bus.Coorddefined(), bus
 		assert dict(zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusVMag())).get(busMap['n3'].lower() + '.1', 0) > 7000, 'The banked switch left phase A open.'
+	# The solar VA_Out that GridLAB-D 4.0 recorded at three shading factors for a 2500 sf panel with no climate object, through a PWM inverter,
+	# which is 0.9 efficient.
+	solar = {'name': 'pv', 'area': '2500 sf', 'efficiency': '0.2', 'panel_type': 'SINGLE_CRYSTAL_SILICON'}
+	for shading, recorded in ((0, 43639.5), (0.03, 44878.3), (1, 84602.3)):
+		power = solarPower(dict(solar, shading_factor=shading), {'inverter_type': 'PWM', 'power_factor': '1.0'})
+		assert abs(power - 0.9 * recorded) < 0.1, (shading, power)
 	print('gldTreeToDss tests passed.')
 
 if __name__ == '__main__':
