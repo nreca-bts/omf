@@ -37,12 +37,7 @@ def work(modelDir, inputDict):
 	feederPath = pJoin(modelDir, feederName + ".omd")
 	with open(feederPath) as f:
 		omd = json.load(f)
-	# Clear an earlier run's outputs, including those of the GridLAB-D runs this model made before (their .glm and the feeder's attachments),
-	# so the page lists only those this run makes. A .glm the feeder was imported from stays.
-	attachments = [glob.escape(os.path.basename(name)) for name in omd.get("attachments", {})]
-	for pattern in ["output.png", "circuit.dss", "main.*.glm", "stdout.txt", "stderr.txt", "PID.txt", "*Dump.csv", "*_rating.csv", "*_state.csv", "Fault_check_out.txt", "Metrics_Output.csv", "statusTable.html"] + attachments:
-		for path in glob.glob(pJoin(glob.escape(modelDir), pattern)):
-			os.remove(path)
+	_clearOutputs(modelDir, omd, ["output.png", "*Dump.csv", "*_rating.csv", "*_state.csv", "Fault_check_out.txt", "Metrics_Output.csv", "statusTable.html"])
 	# The word None in an input means no value.
 	opt = lambda key: None if inputDict.get(key, "None") == "None" else inputDict[key]
 	display = dict(
@@ -67,6 +62,15 @@ def work(modelDir, inputDict):
 		with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 			tabFile.write(outData["tableHtml"])
 	return outData
+
+def _clearOutputs(modelDir, omd, patterns):
+	''' Clear an earlier run's outputs from modelDir, so the page lists only those this run makes: the files that match patterns, circuit.dss,
+	and the .glm files, logs and attachments of omd, the loaded feeder, that the model's GridLAB-D runs left there before it ran OpenDSS. A
+	.glm the feeder was imported from stays. '''
+	attachments = [glob.escape(os.path.basename(name)) for name in omd.get("attachments", {})]
+	for pattern in patterns + ["circuit.dss", "main.*.glm", "stdout.txt", "stderr.txt", "PID.txt"] + attachments:
+		for path in glob.glob(pJoin(glob.escape(modelDir), pattern)):
+			os.remove(path)
 
 def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after=None):
 	''' Solve the feeder in omd, a loaded .omd file, with OpenDSS, writing the circuit to circuit.dss in workDir. A GridLAB-D feeder is
