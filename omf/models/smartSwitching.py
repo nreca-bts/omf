@@ -809,7 +809,7 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
 
 		#add a recloser
-		for key in tree:
+		for key in list(tree.keys()):
 			if tree[key].get('name', '') == lineNameForRecloser:
 				tree[str(biggestKey*10 + index)] = {'object':'recloser','phases':tree[key]['phases'],'name':tree[key]['name'] + '_addedRecloser' , 'from':tree[key]['from'], 'to':tree[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
 				del tree[key]
@@ -1206,6 +1206,12 @@ def _tests():
 	__neoMetaModel__.runForeground(modelLoc)
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	# Run again with the outage file instead of random faults.
+	with open(pJoin(modelLoc, 'allInputData.json')) as f:
+		inputDict = json.load(f)
+	with open(pJoin(modelLoc, 'allInputData.json'), 'w') as f:
+		json.dump(inputDict | {'generateRandomFaults': 'False'}, f, indent=4)
+	__neoMetaModel__.runForeground(modelLoc)
 
 if __name__ == '__main__':
 	_tests()
