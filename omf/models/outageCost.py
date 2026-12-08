@@ -844,7 +844,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		totalInterruptions = 0.0
 		customersAffected = 0
 		while row < row_count_mc:
-			flisrDict = flisr.flisr(pathToOmd, pathToTieLines, mc.loc[row, 'Object Name'], workDir, True, False)
+			flisrDict = flisr.flisr(pathToOmd, pathToTieLines, mc.loc[row, 'Object Name'], workDir, 'True', 'False')
 			if (datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))) > int(sustainedOutageThreshold):
 				powered = flisrDict['powered']
 				entry = str(mc.loc[row, 'Meters Affected'])

@@ -117,7 +117,7 @@ All values are rounded to 5 decimals.
 
 **FLISR-adjusted indices.** For each outage row the model calls the flisr algorithm with the feeder, the tie file and the row's `Object Name` as the faulted line:
 
-1. Open the switching device nearest the fault on the path from each source, repeating until no source can reach the fault (FLISR's non-radial mode).
+1. Open the switching device nearest the fault on the path from each source, one device per source (FLISR's radial mode).
 2. Close the first tie lines that connect a powered node to an unpowered node.
 
 FLISR reports as powered every node that is still connected to a source after switching. If the fault was not isolated, that includes the faulted section. Meters listed in Meters Affected whose names are in this powered set are dropped. The remaining meters are counted as follows:
@@ -150,11 +150,11 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 - The FLISR table uses different units from the base table: hours instead of minutes, and no division by years.
 - On the default data, the FLISR adjustment removes nearly every affected meter, so the FLISR table does not estimate a FLISR benefit:
   - Numeric `Object Name` values (as in the default file) are read as numbers and never match the feeder's line names, which are text. No fault is located, so nothing is isolated and no tie is closed.
-  - With nothing isolated, every node is still connected to the swing bus. All 192 triplex meters are connected through transformers, so all of them are in the powered set, and every meter name listed in Meters Affected is dropped.
-  - Only the 25 rows with a blank Meters Affected cell are still counted, as one meter each (see below). All of them are momentary, so the table shows SAIDI 0.0, SAIFI 0.0, MAIFI 0.13021 (25 / 192), CAIDI "Error: Check sustained outage threshold" and ASAI 1.0.
+  - With nothing isolated, every node is still connected to the swing bus. All 192 triplex meters are connected through transformers, so all of them are in the powered set, and every feeder meter named in Meters Affected is dropped.
+  - Only entries that are not feeder meter names are still counted: 87 rows list their meters by number (`1 2 3 ...`, 1,361 entries in all), the 25 blank cells count as one meter each (see below), and two cells hold the cause `earthquake`. All of these rows are momentary, so the table shows SAIDI 0.0, SAIFI 0.0, MAIFI 7.22917 (1,388 / 192), CAIDI "Error: Check sustained outage threshold" and ASAI 1.0.
 - If isolation fails for a fault (no openable device between the source and the fault), the faulted section stays connected to the source and its meters are also dropped as powered.
 - FLISR runs once per outage row, and each run includes a GridLAB-D power flow whose results are not used. On the default feeder that GridLAB-D run fails, because the feeder includes a `schedules.glm` file that is not supplied, and the failure is not reported. Large outage files make the model slow.
-- When called from this model, FLISR always uses its non-radial mode.
+- FLISR runs in its radial mode, which opens one switching device per source. On a feeder with more than one path between a source and the fault, the fault can stay connected.
 - In the FLISR table, a blank Meters Affected cell is counted as one affected meter. The base table skips such rows.
 - Synthetic fault generation:
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
