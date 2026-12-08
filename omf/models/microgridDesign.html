@@ -1,14 +1,15 @@
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script type="text/javascript">
 
 		function populateTables() {
 			var list = document.getElementsByTagName("td");
 			for (var i = 0; i < list.length; i++) {
 				let id = list[i].id;
-				let data = allOutputData[id];
+				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
+				let data = id in allOutputData ? allOutputData[id] : '';
 				int_data = parseFloat(data); //parseInt(data);
 				if (!isNaN(int_data)) {
 					list[i].innerHTML = int_data.toLocaleString();
@@ -467,16 +468,17 @@
 				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
 				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
 				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
-				Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
-				Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
+				// Battery charge and resilience results exist only when the run has storage and an outage.
+				if (allOutputData['batteryChargeData' + indexString]) Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
+				if (allOutputData['resilienceData' + indexString]) Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
+				if (allOutputData['resilienceProbData' + indexString]) Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
 
 			}
 
 		}
 
 		$(window).on('pageshow',function(){
-			loadContent();
+			if (allOutputData) loadContent();
 		});
 
 	</script>
@@ -551,7 +553,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -571,15 +573,15 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape.</span></label>
-				{{ file_chooser('loadShapeFile', 'fileName', contents_id='loadShape') }}
+				{{ file_chooser('loadShapeFile', 'fileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Specify the longitude of the load/grid.</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Year<span class="classic">Specify the year to which the load shape values corresond.</span></label>
@@ -800,7 +802,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
-				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', contents_id='criticalLoadShape') }}
+				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', data_file_name_id='criticalLoadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Critical Load Factor<span class="classic">Please enter a number 0-1 for the fraction of total typical load that must be met during a grid outage. Format 0.XX</span></label>

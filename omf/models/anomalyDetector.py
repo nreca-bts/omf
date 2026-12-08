@@ -3,7 +3,7 @@ The various anomaly detectors in anomalyDetector take in some combination of for
 temperature, date, and historical demand data to flag demand data-points as anomalously
 high or low.
 """
-import sys, shutil, csv, hashlib, plotly, json
+import sys, shutil, csv, hashlib, plotly, json, importlib.util
 from os.path import isdir, join as pJoin
 from io import StringIO
 import numpy as np
@@ -29,7 +29,7 @@ def workProphet(modelDir, inputDict):
 		'confidence': The required confidence level to classify the data as Gaussian,
 		'norm_confidence': confidence interval using a normal distribution?,
 		'startDate': start date of data to be used for forecasting,
-		'file': csv file of data
+		'fileDataFileName': name of the stored csv file of data
 		'demandTempBool': optional dictionary containing parameters for Peak Forecast T-test Method,
 		'ylabel': demand points	throughout the day
 			}
@@ -60,8 +60,9 @@ def workProphet(modelDir, inputDict):
 		)
 
 		# do we have a cached forecast?
+	text = inputText(modelDir, inputDict, 'fileDataFileName')
 	input_hasher = hashlib.md5()
-	input_hasher.update(inputDict["file"].encode())
+	input_hasher.update(text.encode())
 	cached = (
 		"forecasted_{}.csv".format(confidence)
 		if cached_hash == input_hasher.hexdigest()
@@ -74,7 +75,7 @@ def workProphet(modelDir, inputDict):
 	out = {}
 
 	# load our csv to df
-	f = StringIO(inputDict["file"])
+	f = StringIO(text)
 	header = csv.Sniffer().has_header(f.read(1024))
 	header = 0 if header else None
 	f.seek(0)
@@ -93,26 +94,25 @@ def workProphet(modelDir, inputDict):
 	df = df.rename(columns={inputDict.get("yLabel",""): "y"})
 	if "y" not in df.columns:
 		df = df.rename(columns={df.columns[0]: "y"})
+	out["y"] = df["y"].astype(float).tolist()
 
 		# add our boy for prophet
 	df["ds"] = pd.date_range(
 		start=inputDict["startDate"], freq="h", periods=df.shape[0]
 	)
 
-	prophet_df = anomalyDetection.prophet(
-		df[["ds", "y"]], modelDir, confidence=confidence, cached=cached
-	)
+	# Prophet is one of OMF's optional 'ml' dependencies. Without it, skip this method and run the others.
+	if importlib.util.find_spec("prophet"):
+		prophet_df = anomalyDetection.prophet(
+			df[["ds", "y"]], modelDir, confidence=confidence, cached=cached
+		)
+		out["yhat"] = prophet_df.yhat.values.tolist()
+		out["yhat_upper"] = prophet_df.yhat_upper.values.tolist()
+		out["yhat_lower"] = prophet_df.yhat_lower.values.tolist()
+		out["prophet_outlier"] = prophet_df.outlier.values.tolist()
 
 	elliptic_df = anomalyDetection.elliptic_envelope(df, modelDir, float(inputDict["norm_confidence"]))
-
-	out["y"] = prophet_df.y.values.tolist()
-	out["yhat"] = prophet_df.yhat.values.tolist()
-	out["yhat_upper"] = prophet_df.yhat_upper.values.tolist()
-	out["yhat_lower"] = prophet_df.yhat_lower.values.tolist()
-	out["prophet_outlier"] = prophet_df.outlier.values.tolist()
-
 	if elliptic_df is not None:
-		# This might be wrong, IDK
 		out["elliptic_outlier"] = elliptic_df.outlier.values.tolist()
 
 	if inputDict.get("demandTempBool"):
@@ -135,7 +135,7 @@ def workLof(modelDir, inputDict):
 	type inputDict: dictionary,{
 								'neighbors': number of neighbors used neighborhood of a given point,
 								'contaminationLof': the percent of data expected to be anomalous,
-								'file': csv file of data
+								'fileDataFileName': name of the stored csv file of data
 								}
 
 	rtype plotData: list, containinng scatter plot of original input data and predicted anomalous points.
@@ -147,7 +147,7 @@ def workLof(modelDir, inputDict):
 	clf = LocalOutlierFactor(n_neighbors=neighbors, contamination=contamination)
 
 	# load our csv to df
-	f = StringIO(inputDict["file"])
+	f = StringIO(inputText(modelDir, inputDict, 'fileDataFileName'))
 	df = pd.read_csv(f)
 	datapoints = df.to_numpy()
 
@@ -178,7 +178,7 @@ def workIso(modelDir, inputDict):
 								'samples': the percent of data to sample to create each decision tree.,
 								'estimators': number of decision tress to generate,
 								'contaminationIso': the percent of data expected to be anomalous,
-								'file': csv file of data
+								'fileDataFileName': name of the stored csv file of data
 								}
 
 	rtype plotData: list, containinng scatter plot of original input data and predicted anomalous points.
@@ -192,7 +192,7 @@ def workIso(modelDir, inputDict):
 		contamination=contamination, random_state=42)
 
 	# load our csv to df
-	f = StringIO(inputDict["file"])
+	f = StringIO(inputText(modelDir, inputDict, 'fileDataFileName'))
 	df = pd.read_csv(f)
 	datapoints = df.to_numpy()
 
@@ -221,7 +221,7 @@ def workSAX(modelDir, inputDict):
 	type inputDict: dictionary,{
 								'windowSize': number of data points to consider for the normalization process,
 								'alphabetSize': rhe number of symbols to use in representation,
-								'file': csv file of data
+								'fileDataFileName': name of the stored csv file of data
 								}
 
 	rtype plotData: list, containinng scatter plot of original input data and predicted anomalous points.
@@ -488,7 +488,7 @@ def workSAX(modelDir, inputDict):
 
 
 	# load our csv to df
-	f = StringIO(inputDict["file"])
+	f = StringIO(inputText(modelDir, inputDict, 'fileDataFileName'))
 	df = pd.read_csv(f, header=None)
 	datapoints = df.to_numpy()
 
@@ -535,12 +535,10 @@ def runtimeEstimate(modelDir):
 def new(modelDir):
 	""" Create a new instance of this model. Returns true on success, false on failure. """
 	fName = "ERCOT_south_shortened.csv"
-	with open(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", fName)) as f:
-		file_ = f.read()
 	defaultInputs = {
 		"created": "2015-06-12 17:20:39.308239",
 		"modelType": modelName,
-		"file": file_,
+		"fileDataFileName": "input_file.csv",
 		"fileName": fName,
 		"confidence": "0.99",
 		"norm_confidence": "0.90",
@@ -554,7 +552,7 @@ def new(modelDir):
 		"windowSize":"12",
 		"demandTempBool":"True"
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"fileDataFileName": fName})
 
 
 def _debugging():

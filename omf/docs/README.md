@@ -7,7 +7,7 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 ### Getting Started
 
 * [**Create an account on omf.coop and look at the example models**](https://www.omf.coop/)
-* [**Walkthrough of a solar analysis**](./Other-~-Walkthrough-of-a-Solar-Analysis)
+* [**Walkthrough of a solar analysis**](./Other-~-Walkthrough-of-a-Solar-Analysis.md)
 * [**Using model file inputs**](./Other-~-File-Inputs.md): choose, view, edit and clear the data files a model reads.
 * A [**video overview**](https://drive.google.com/file/d/1vBv2nmYjUtIiBgowrpg0An68QHd0p3GL/view) of the OMF.
 
@@ -17,25 +17,18 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [circuitRealTime](./Models-~-circuitRealTime.md)
 * [commsBandwidth](./Models-~-commsBandwidth.md)
 * [cvrDynamic](./Models-~-cvrDynamic.md)
-* [cvrStatic](./Models-~-cvrStatic.md)
 * [cyberInverters](./Models-~-cyberInverters.md)
 * [demandResponse](./Models-~-demandResponse.md)
-* [derConsumer](./Models-~-derConsumer.md)
 * [derInterconnection](./Models-~-derInterconnection.md)
 * [derUtilityCost](./Models-~-derUtilityCost.md)
 * [disaggregation](./Models-~-disaggregation.md)
 * [evInterconnection](./Models-~-evInterconnection.md)
 * [evRange](./Models-~-evRange.md)
-* [faultAnalysis](./Models-~-faultAnalysis.md)
-* [flisr](./Models-~-flisr.md)
 * [forecastLoad](./Models-~-forecastLoad.md)
-* [forecastTool](./Models-~-forecastTool.md)
 * [gridlabMulti](./Models-~-gridlabMulti.md)
 * [hostingCapacity](./Models-~-hostingCapacity.md)
 * [hostingExpansion](./Models-~-hostingExpansion.md)
-* [microgridControl](./Models-~-microgridControl.md)
 * [microgridDesign](./Models-~-microgridDesign.md)
-* [microgridPlan](./Models-~-microgridPlan.md)
 * [networkStructure](./Models-~-networkStructure.md)
 * [newResDist](./Models-~-newResDist.md)
 * [outageCost](./Models-~-outageCost.md)
@@ -43,7 +36,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [phaseId](./Models-~-phaseId.md)
 * [pvWatts](./Models-~-pvWatts.md)
 * [resilientCommunity](./Models-~-resilientCommunity.md)
-* [resilientDist](./Models-~-resilientDist.md)
 * [restoration](./Models-~-restoration.md)
 * [rfCoverage](./Models-~-rfCoverage.md)
 * [smartSwitching](./Models-~-smartSwitching.md)
@@ -52,17 +44,14 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [solarDisagg](./Models-~-solarDisagg.md)
 * [solarEngineering](./Models-~-solarEngineering.md)
 * [solarFinancial](./Models-~-solarFinancial.md)
-* [solarSunda](./Models-~-solarSunda.md)
-* [storageArbitrage](./Models-~-storageArbitrage.md)
-* [storageDeferral](./Models-~-storageDeferral.md)
 * [storagePeakShave](./Models-~-storagePeakShave.md)
 * [transformerPairing](./Models-~-transformerPairing.md)
 * [transmission](./Models-~-transmission.md)
 * [vbatDispatch](./Models-~-vbatDispatch.md)
-* [vbatStacked](./Models-~-vbatStacked.md)
 * [voltageDrop](./Models-~-voltageDrop.md)
 * [weatherPull](./Models-~-weatherPull.md)
 * [wildfireAnticipation](./Models-~-wildfireAnticipation.md)
+* [workPlan](./Models-~-workPlan.md)
 * [wteFeasibility](./Models-~-wteFeasibility.md)
 
 ### Other Tools in the OMF
@@ -82,7 +71,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [HTTP API Container](./Dev-~-HTTP-API-Container.md)
 * [Installation Instructions](./Dev-~-Installation-Instructions.md)
 * [Mac OS X GLD Install Instructions](./Dev-~-Mac-OS-X-GLD-Install-Instructions.md)
-* [Notes on calibrateFeeder.py](./Dev-~-Notes-on-calibrateFeeder.py.md)
 * [Packaging the OMF for Distribution](./Dev-~-Packaging-the-OMF-for-Distribution.md)
 
 ### Example Screenshots

@@ -3,47 +3,60 @@ omf.models.derUtilityCost is a new model currently under development. Check back
 # Introduction
 There is growing interest among electric cooperatives and utilities across the U.S. in adopting distributed energy resources (DER) for the financial benefit, increased community resilience during power outages, and progress towards a decarbonized future. DER can be adopted either as a utility-owned asset (e.g. one large battery) or by leveraging a fleet of behind-the-meter residential DER to form a "virtual power plant."
 
-The derUtilityCost model performs a cost-benefit analysis for an electric utility interested in enrolling and controlling a fleet of member-owned, behind-the-meter DER. Utility-owned DER is not modeled: there are no capital cost inputs, and the enrolled devices have zero purchase and replacement cost to the utility. The utility's costs are the program startup and operational costs and the subsidies paid to members. The DER options available in the model are: chemical battery energy storage systems (BESS), fossil fuel generators (GEN), gas/electric ignition water heaters (WH), air conditioners (AC), and air-source heat pumps (HP). The utility can choose a mixture of DER technologies and assess the financial impact of offering upfront and/or monthly ongoing incentives to encourage continued enrollment of DER devices for utility control and benefit. 
+The derUtilityCost model performs a cost-benefit analysis of a program in which an electric utility enrolls and controls member-owned, behind-the-meter DER. The [Perspective](#perspective) input chooses whose costs and benefits it counts:
+- **Utility** (the default) values the program for the utility, with a fleet of enrolled devices. Utility-owned DER is not modeled: there are no capital cost inputs, and the enrolled devices have zero purchase and replacement cost to the utility. The utility's costs are the program startup and operational costs and the subsidies paid to members.
+- **Member** values the program for a single residential home that enrolls one of each enabled device: the subsidies and the savings on its electric bill against its generator fuel, retrofit and replacement costs. This perspective was the separate derConsumer model, and saved derConsumer models open in it.
+
+The DER options available in the model are: chemical battery energy storage systems (BESS), fossil fuel generators (GEN), gas/electric ignition water heaters (WH), air conditioners (AC), and air-source heat pumps (HP). The user can choose a mixture of DER technologies and assess the financial impact of upfront and/or monthly ongoing incentives that encourage continued enrollment of DER devices for utility control and benefit. 
 
 Modeling resources used in this model include the National Laboratory of the Rockies (NLR) Renewable Energy Optimization Tool (REopt) and the OMF virtual battery dispatch model (omf.models.vbatDispatch). The BESS and GEN are modeled with REopt, while all thermal technologies (i.e. WH, AC, and HP) are modeled with vbatDispatch.
 
 ## Requirements
 - The model runs REopt.jl through Julia (`omf.solvers.reopt_jl`). On the first run OMF downloads and installs Julia and the REopt.jl packages and builds a system image, which is why the first run is slow.
 - The model is currently hidden: it does not appear in the New Model menu on the OMF home page.
+- When [Use URDB Label?](#use-urdb-label) is checked (Member perspective), the model needs internet access: it downloads the tariff from the OpenEI URDB API (`https://api.openei.org/utility_rates`), and REopt.jl is also given the URDB label and fetches the rate itself.
 
 ## How the model works
-1. **Tariff.** With the JSON option, the model builds an hourly wholesale energy rate array from `energyweekdayschedule`, `energyweekendschedule` and `energyratestructure`, and REopt.jl receives the JSON as the tariff. With the CSV option (the default), the 8760 hourly $/kWh values and the 12 monthly $/kW demand charges are used directly and passed to REopt.jl as time-of-use energy rates and monthly demand rates.
-2. **Fleet modeling.** All devices of one type are modeled as a single aggregate device. The batteries become one REopt battery whose power and energy are Number of Home Chemical Batteries x Home Battery Power (or Energy) Capacity x Portion of Charge Used by Utility. The generators become one existing REopt generator of Number of Devices x Rated Power Capacity, with Available Fuel x Number of Devices of fuel. Each thermal device type becomes one vbatDispatch run with its Number of Devices.
-3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the utility's demand curve and the wholesale tariff. The battery has zero installed and replacement cost and may charge from the grid. The generator may run at any time (not only during outages). The Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost.
-4. **Thermal devices (vbatDispatch).** For each enabled thermal device type the model runs the OMF vbatDispatch model once, with that type's Number of Devices and against the original demand curve (not the demand after the BESS and generator). vbatDispatch dispatches the devices as a virtual battery with a linear program (PuLP/CBC) that minimizes the sum of monthly peak demands. Temperatures, setpoints and deadbands are converted from degF to degC first. When two thermal types charge in the same hour, only the highest priority type keeps its charge (Water Heater > Air Conditioner > Heat Pump); the other types lose that hour's charge and the same amount of their later discharge (see [Prioritization of Water Heater, Air Conditioner, and Heat Pump](#prioritization-of-water-heater-air-conditioner-and-heat-pump)).
+1. **Tariff.** With a JSON tariff, the model builds an hourly energy rate array from `energyweekdayschedule`, `energyweekendschedule` and `energyratestructure` (tiers are applied using the cumulative monthly kWh of the original demand, and the same hourly rates then price the adjusted demand), and REopt.jl receives the JSON as the tariff. The utility uses its wholesale tariff: the JSON option, or with the CSV option (the default) the 8760 hourly $/kWh values and the 12 monthly $/kW demand charges, used directly and passed to REopt.jl as time-of-use energy rates and monthly demand rates. The member uses its residential tariff, from the uploaded JSON file or from the URDB API.
+2. **Fleet modeling.** All devices of one type are modeled as a single aggregate device. The batteries become one REopt battery whose power and energy are Number of Home Chemical Batteries x Home Battery Power (or Energy) Capacity x Portion of Charge Used by Utility. The generators become one existing REopt generator of Number of Devices x Rated Power Capacity, with Available Fuel x Number of Devices of fuel. Each thermal device type becomes one vbatDispatch run with its Number of Devices. The Member perspective models one device of each type, and its battery is the member's share: (100% - Portion of Charge Used by Utility) of one battery.
+3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the demand curve and the tariff. The battery has zero installed cost and may charge from the grid. The generator may run at any time (not only during outages). For the utility the battery has zero replacement cost, and the Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost. For the member, REopt.jl also gets the battery, inverter and generator replacement costs and years, and fuel is a member cost.
+4. **Thermal devices (vbatDispatch).** For each enabled thermal device type the model runs the OMF vbatDispatch model once, with that type's Number of Devices (one for the member) and against the original demand curve (not the demand after the BESS and generator). vbatDispatch dispatches the devices as a virtual battery with a linear program (PuLP/CBC) that minimizes the sum of monthly peak demands. Temperatures, setpoints and deadbands are converted from degF to degC first. When two thermal types charge in the same hour, only the highest priority type keeps its charge (Water Heater > Air Conditioner > Heat Pump); the other types lose that hour's charge and the same amount of their later discharge (see [Prioritization of Water Heater, Air Conditioner, and Heat Pump](#prioritization-of-water-heater-air-conditioner-and-heat-pump)).
 5. **Savings.** Energy and demand charges are computed for the original and adjusted demand (see [Table: Monthly Cost Comparison](#table-monthly-cost-comparison)). Demand savings are split between BESS, TESS and GEN with a linear scaling factor (Fval) so that the per-DER savings add up to the total demand savings.
-6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. Startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year.
+6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
 7. **Cash flow.** Year 1 savings and recurring costs are repeated for every year of the [Financial Projection Length](#financial-projection-length).
 
 The estimated runtime of the model (for the first time; including building and compiling the REopt Julia system image) is about 8.5 minutes for MacOS running with an Apple M2 CPU. On a Windows machine, the first run can take about 1.5 hours. Fortunately after the first run, the model should compile much faster (e.g. on the order of 30 seconds to 1 min for the same MacOS system). Runtimes may vary depending on computer specifications.
 
 # Walkthrough
-Default values for all settings are automatically loaded and ready to run. The user is encouraged to change the settings as desired. To tailor the model to a specific utility, the minimum number of inputs that are recommended for modification are:
+Default values for all settings are automatically loaded and ready to run. The user is encouraged to change the settings as desired. To tailor the model to a specific utility or home, the minimum number of inputs that are recommended for modification are:
+- [Perspective](#perspective)
 - [Demand Curve](#demand-curve)
 - [Temperature Curve](#temperature-curve)
 - [Latitude](#latitude)
 - [Longitude](#longitude)
 - [Year](#year)
-- Either inputting [Wholesale Energy & Demand Rate Structure (.json file)](#wholesale-energy-demand-rate-structure) **OR** the two optional inputs: [(Optional) Wholesale Energy Rate Curve (.csv file)](#optional-wholesale-energy-rate-curve)+[(Optional) Monthly Demand Charges (.csv file)](#optional-monthly-demand-charges). Make sure to toggle the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) input ON/OFF to reflect the chosen option.
+- Either inputting [Wholesale Energy & Demand Rate Structure (.json file)](#wholesale-energy-demand-rate-structure) **OR** the two optional inputs: [(Optional) Wholesale Energy Rate Curve (.csv file)](#optional-wholesale-energy-rate-curve)+[(Optional) Monthly Demand Charges (.csv file)](#optional-monthly-demand-charges). Make sure to toggle the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) input ON/OFF to reflect the chosen option. For a member, either the [URDB Label](#urdb-label) **OR** the [(Optional) Residential Rate Structure (.json file)](#optional-residential-rate-structure) instead, with [Use URDB Label?](#use-urdb-label) toggled to match.
 - [Enable GEN?](#enable-use-of-fossil-fuel-generator) and [Number of GEN devices](#number-of-home-fossil-fuel-generators)
 - [Enable BESS?](#enable-use-of-home-chemical-bess) and [Number of BESS devices](#number-of-home-chemical-batteries)
 - [Enable Air Conditioners?](#enable-air-conditioner) and [Number of Air Conditioner devices](#number-of-air-conditioner-devices)
 - [Enable Heat Pumps?](#enable-heat-pump) and [Number of Heat Pump devices](#number-of-heat-pump-devices)
 - [Enable Water Heaters?](#enable-water-heater) and [Number of Water Heater devices](#number-of-water-heater-devices)
 
-Model inputs are organized into sections: General Model Inputs, Financial Inputs, Home Fossil Fuel Generator Device Inputs, Home Chemical Battery Energy Storage Device Inputs, Home Air Conditioner Device Inputs, Home Heat Pump Device Inputs, and Home Water Heater Device Inputs. The following sections describe each input in detail, its default value, and an example file format if applicable. 
+Model inputs are organized into sections: General Model Inputs, Financial Inputs, Home Fossil Fuel Generator Device Inputs, Home Chemical Battery Energy Storage Device Inputs, Home Air Conditioner Device Inputs, Home Heat Pump Device Inputs, and Home Water Heater Device Inputs. The following sections describe each input in detail, its default value, and an example file format if applicable. The page shows only the chosen perspective's inputs; the inputs of one perspective say so.
+
+A new model's demand curve, generator and fleet inputs are the utility's. For a member, upload the home's demand curve and set its generator: the member example that the retired derConsumer model ran by default uses `example_load_consumer_10kW.csv`, a 5 kW Rated Power Capacity, 1000 gallons of Available Fuel and a Fuel Cost of $3.80/gal. A saved derConsumer model has no wholesale rate files and a saved Utility model has no residential rate file, so upload them before running a saved model in the other perspective.
+
+## Perspective
+Utility values the program for the utility; Member values one member's enrollment of one of each enabled device in it.
+
+Field name: `perspective`. Default: `utility` (utility/member). A saved derConsumer model has no `perspective` and opens as `member`.
 
 ## General Model Inputs
 ![General Model Inputs](./images/derUtilityCost_inputs_generalmodel.png)
 ### Demand Curve
-The demand curve is the utility's hourly demand (kW) for one year. Any generation from existing utility-owned photovoltaic installations and/or existing chemical battery storage systems should be removed, so that only the remaining (net) demand is given. This must be formatted as a .csv file with a length of 8760 values representing the hourly demand (kW) for one entire year beginning on January 1.
+The demand curve is the utility's hourly demand (kW) for one year, or the home's for the Member perspective. Any generation from existing utility-owned photovoltaic installations and/or existing chemical battery storage systems should be removed, so that only the remaining (net) demand is given. This must be formatted as a .csv file with a length of 8760 values representing the hourly demand (kW) for one entire year beginning on January 1.
 
-Field name: `demandCurve`. Default: `example_load_utility_kW_2018.csv` (.csv file)
+Field name: `demandCurveDataFileName` (stored as `input_demandCurve.csv`; name shown in `fileName`, or in `demandFileName` in a saved derConsumer model). Default: `example_load_utility_kW_2018.csv` (.csv file). The home examples `example_load_consumer_10kW.csv` and `example_load_consumer_1kW.csv` are in `omf/static/testFiles/derUtilityCost`.
 
 >NOTE: All provided input data are assumed to begin on Jan 1. If the data correspond to a leap year, it is recommended to remove December 31 from the dataset. This preserves the extra day in February and allows the REopt model to run correctly (with 8760 total values).
 
@@ -71,7 +84,7 @@ An example of a valid .csv (shortened for brevity):
 ### Temperature Curve
 The temperature curve is the outdoor air temperature in degrees Fahrenheit corresponding to the utility’s service area and time corresponding to the Demand Curve. The format is a .csv file with a length of 8760 values representing the hourly temperature data in degrees Fahrenheit for the entire year. 
 
-Field name: `temperatureCurve`. Default: `example_temperatures_open-meteo-denverCO-noheaders.csv` (.csv file)
+Field name: `temperatureCurveDataFileName` (stored as `input_temperatureCurve.csv`; name shown in `temperatureFileName`). Default: `example_temperatures_open-meteo-denverCO-noheaders.csv` (.csv file)
 
 An example of a valid .csv (shortened for brevity):
 ```csv
@@ -115,20 +128,20 @@ Begin by navigating to the [OpenMeteo Historical Weather Data API](https://open-
   <b> AFTER DOWNLOADING THE .CSV, YOU MUST EDIT THE .CSV FILE BY DOING THE FOLLOWING:</b>
   <ul>
     <li> Open the .csv file after downloading. It may be in your Downloads folder, or wherever your files go when they are downloaded. You want to be able to make changes and edit the file (e.g. the easiest way would be to open the file in Excel, Google Sheets, CryptPad Spreadsheet, OnlyOffice Spreadsheet, or some other spreadsheet program). The .csv file should look like this: </li>
-    <img width="703" alt="open-meteo-googlesheet-example" src="./images/derConsumer_open-meteo-googlesheet-example.png"/>
+    <img width="703" alt="open-meteo-googlesheet-example" src="./images/derUtilityCost_open-meteo-googlesheet-example.png"/>
     <li> Delete the header rows and the timestamp column. The .csv file should look like this when you upload it to the Temperature Curve input:</li>
-    <img width="704" alt="open-meteo-googlesheets-example-edited" src="./images/derConsumer_open-meteo-googlesheet-example-edited.png"/>
+    <img width="704" alt="open-meteo-googlesheets-example-edited" src="./images/derUtilityCost_open-meteo-googlesheet-example-edited.png"/>
     <li> Be sure that there are 8760 rows total. Save the file (e.g. if you’re using Google Sheets, go to File > Download > Comma Separated Values (.csv). Now you can upload the .csv file to the Temperature Curve input!</li>
   </ul>
 </ol>
 
 ### Latitude 
-The approximate latitude coordinate of the utility’s service area. The default case assumes the latitude for Brighton, CO.
+The approximate latitude coordinate of the utility’s service area or the member's home. The default case assumes the latitude for Brighton, CO.
 
 Field name: `latitude`. Default: `39.969753` (decimal)
 
 ### Longitude
-The longitude coordinate of the utility’s approximate service area. The default case assumes the longitude for Brighton, CO.
+The longitude coordinate of the utility’s approximate service area or the member's home. The default case assumes the longitude for Brighton, CO.
 
 Field name: `longitude`. Default: `-104.812599` (decimal) 
 
@@ -169,7 +182,7 @@ Field name: `random_seed_PuLP_hp`. Default: `2147483647` (int)
 ### Random Numbers for Water Heater
 A file with random numbers that will help determine the water heater's water draw in gallons per minute. If the [Use the user-provided random numbers?](#use-the-user-provided-random-numbers) input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save a water_heater_random_numbers.csv file in the ouput files, which the user can re-upload here.
 
-Field name: `randomNumbers`. Default: `example_water_heater_random_numbers.csv` (.csv file)
+Field name: `randomNumbersDataFileName` (stored as `input_randomNumbers.csv`; name shown in `randomNumbersFileName`). Default: `example_water_heater_random_numbers.csv` (.csv file)
 
 Example file:
 ```csv
@@ -231,7 +244,7 @@ For instructions on how to generate a water_heater_random_numbers.csv file and r
 This section contains the financial inputs for the model.
 ![Financial Inputs](./images/derUtilityCost_inputs_financial.png)
 ### Use Wholesale Energy & Demand Rate Structure (.json) file? 
-This input toggles the choice between using the [Wholesale Energy & Demand Structure (.json)](#wholesale-energy-demand-rate-structure) OR the two optional CSV inputs: [(Optional) Wholesale Energy Rate Curve (.csv)](#optional-wholesale-energy-rate-curve) file and the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file to upload the wholesale tariff information.
+Utility perspective only. This input toggles the choice between using the [Wholesale Energy & Demand Structure (.json)](#wholesale-energy-demand-rate-structure) OR the two optional CSV inputs: [(Optional) Wholesale Energy Rate Curve (.csv)](#optional-wholesale-energy-rate-curve) file and the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file to upload the wholesale tariff information.
 
 If the checkbox is selected, the model will use the user-provided [Wholesale Energy & Demand Structure (.json)](#wholesale-energy-demand-rate-structure) file. This file is best suited for tiered energy rate structures and hourly demand information (NOTE: if the user has a monthly demand rate structure, then it is recommended to uncheck this box and use the two optional CSV inputs [(Optional) Wholesale Energy Rate Curve (.csv)](#optional-wholesale-energy-rate-curve) and [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges)). 
 
@@ -240,13 +253,13 @@ If the checkbox is not selected, the model will instead use the two CSV inputs [
 Field name: `useWholesaleJSONBool`. Default: Unchecked (Checked/Unchecked). The default uses the [(Optional) Wholesale Energy Rate Curve (.csv)](#optional-wholesale-energy-rate-curve) and [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) files.
 
 ### Wholesale Energy & Demand Rate Structure 
-This is a .json file describing the wholesale energy and demand rate structure that utility pays to their G&T or other provider for their energy. It is used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is checked.
+Utility perspective only. This is a .json file describing the wholesale energy and demand rate structure that utility pays to their G&T or other provider for their energy. It is used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is checked.
 
 The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
 - Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Only the first tier of each demand period is used. Without `demandratestructure`, the demand rows of the Monthly Cost Comparison are 0 and the per-device thermal savings are not produced.
 
-Field name: `wholesaleRateStructure`. Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
+Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
 
 An example of a valid .json file (this is the default file):
 
@@ -258,9 +271,9 @@ The example above was created using the REopt Web Tool custom electric rate tari
 Although the REopt Web Tool provides options to include more information (e.g. Fixed monthly charge, facility demand charge), the derUtilityCost model currently does not handle that information. If monthly demand charges are desired, then it's suggested to use the optional Monthly Demand Charges (.csv) input along with the optional Wholesale Energy Rate Curve (.csv) input, and un-selecting the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) input to allow these optional inputs to be used.
 
 ### (Optional) Wholesale Energy Rate Curve
-A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
+Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
 
-Field name: `wholesaleRateCurve`. Default: `example_TODrate66a13566e90ecdb7d40581d2.csv` (.csv file)
+Field name: `wholesaleRateCurveDataFileName` (stored as `input_wholesaleRateCurve.csv`; name shown in `wholesaleRateCurveFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.csv` (.csv file)
 
 Example of a valid .csv (shortened for brevity):
 
@@ -290,9 +303,9 @@ Example of a valid .csv (shortened for brevity):
 ```
 
 ### (Optional) Monthly Demand Charges 
-The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). This file is also always passed to vbatDispatch, even when the JSON option is used; vbatDispatch uses it only for its own reporting, not for dispatch, but a file that does not hold 12 values can still make the run fail when a thermal device is enabled. For example:
+Utility perspective only. The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). This file is also always passed to vbatDispatch, even when the JSON option is used; vbatDispatch uses it only for its own reporting, not for dispatch, but a file that does not hold 12 values can still make the run fail when a thermal device is enabled. For example:
 
-Field name: `monthlyDemandCharges`. Default: `example_utility_monthly_demand_charges.csv` (.csv)
+Field name: `monthlyDemandChargesDataFileName` (stored as `input_monthlyDemandCharges.csv`; name shown in `monthlyDemandChargesFileName`). Default: `example_utility_monthly_demand_charges.csv` (.csv)
 
 ```csv
 50
@@ -310,6 +323,56 @@ Field name: `monthlyDemandCharges`. Default: `example_utility_monthly_demand_cha
 ```
 This file represents a $\$50/\rm{kW}$ demand charge for all 12 months.
 
+### Use URDB Label?
+Member perspective only. This input toggles the choice between using the [URDB Label](#urdb-label) **OR** the [(Optional) Residential Rate Structure (.json)](#optional-residential-rate-structure) file to upload the residential tariff information.
+
+If checkbox is selected, the model will use the provided [URDB Label](#urdb-label) to obtain rate structure information for the financial analysis. 
+
+If the checkbox is not selected, the model will instead use the provided [(Optional) Residential Rate Structure (.json)](#optional-residential-rate-structure) file for the financial analysis.
+
+Field name: `urdbLabelBool`. Default: Unchecked (Checked/Unchecked). The default uses the [(Optional) Residential Rate Structure (.json)](#optional-residential-rate-structure) file.
+
+### URDB Label
+Member perspective only. The Utility Rate Database (URDB) Label is a string of letters and numbers that point to a specific residential rate structure. URDB is a free database developed by the National Laboratory of the Rockies containing rate structures for utilities and cooperatives across Turtle Island (a.k.a the United States) based on rate information maintained by the U.S. Department of Energy’s Energy Information Administration. 
+
+Field name: `urdbLabel`. Default: `66a13566e90ecdb7d40581d2` (string). The default case is a Residential Time of Day rate structure for an energy cooperative in Colorado.
+
+The URDB label may be obtained by navigating to the [Utility Rate Database Homepage](https://apps.openei.org/USURDB/), searching for the desired residential tariff, and copying the string of letters and numbers found at the end of the tariff page's URL.
+
+![OpenEI Utility Rate Database search page](./images/derUtilityCost_OpenEI_URDB.png)
+
+Search by zip code or utility name. The results list each rate with its sector; open the residential rate you want and copy the label from the page URL.
+
+![OpenEI URDB search results for a utility](./images/derUtilityCost_OpenEI_URDB_example.png)
+
+For example:
+
+
+
+> The URL `https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2` would yield the URDB label: `66a13566e90ecdb7d40581d2` 
+NOTE: Be sure to remove the suffix (e.g. 
+`“#3__Energy”, “#2__Demand”, or “#1__Basic_Information”`)
+from the URDB label, if present. This can be seen at the end of the website link when retrieving your URDB URL: 
+`https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy`. This can happen when you have clicked on one of those pages to view the rate information which changes the URL. 
+
+### (Optional) Residential Rate Structure 
+Member perspective only. The residential rate structure input accepts a .json file describing the energy and/or demand rate structure that a residential consumer pays to the utility or cooperative for their electricity. This input allows the user to upload a custom rate structure if the URDB Label is not known or is incorrect. It is used only when [Use URDB Label?](#use-urdb-label) is unchecked.
+
+The file uses the URDB / REopt custom tariff format:
+- Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
+- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Only the first tier of each demand period is used. Flat monthly demand charges (`flatdemandstructure`, `flatdemandmonths`) are not used.
+- The numbers in the schedules are used directly as positions (starting at 0) in the matching rate structure list. The example below uses periods 1 and 2 in its schedules, so its rate structures start with a placeholder period 0.
+- Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh. If `demandratestructure` is missing, all demand charge rows are 0 and the per-device thermal savings in [Plot: Savings Breakdown of Thermal Technologies](#plot-savings-breakdown-of-thermal-technologies) are not produced.
+
+Field name: `residentialRateStructureDataFileName` (stored as `input_residentialRateStructure.json`; name shown in `residentialRateStructureFileName`). Default: `example_residential_tariff.json` (.json file) 
+
+An example of a valid Residential Rate Structure (.json) file is: 
+
+```json
+{"energyweekdayschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],"energyweekendschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],"energyratestructure":[[{"rate":0,"unit":"kWh"}],[{"rate":0.02,"max":100.0,"unit":"kWh"},{"rate":0.04,"max":300,"unit":"kWh"},{"rate":0.120,"unit":"kWh"}]],"demandratestructure":[[{"rate":0,"unit":"kW"}],[{"rate":0.0,"unit":"kW"}],[{"rate":5.0,"unit":"kW"}]],"demandweekdayschedule":[[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1],[1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,2,2,2,1,1,1,1]],"demandweekendschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]]}
+```
+The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions here: https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates.
+
 ### Financial Projection Length 
 The number of years to project out estimated financial savings. Must be between 1 and 75 years (the page does not enforce this range). The value is also passed to REopt.jl as its analysis period. Note that the financial analysis only takes into account the first year (since only a one year demand curve is provided) and project those financial findings out for all subsequent years. 
 
@@ -321,22 +384,22 @@ The discount rate is used to devalue future incomes in the financial analysis wh
 Field name: `discountRate`. Default: `1` (integer, unit: %). The form accepts whole numbers from 1 to 999 only; 0 and decimals are rejected.
 
 ### Program Startup Costs 
-The total costs for the utility to start the DER program.
+Utility perspective only. The total costs for the utility to start the DER program.
 
 Field name: `startupCosts`. Default: `200000` (int/decimal, unit: $\$$)
 
 ### Ongoing Operational Costs 
-The total monthly costs to the utility for all operational costs (e.g. API calls per month).
+Utility perspective only. The total monthly costs to the utility for all operational costs (e.g. API calls per month).
 
 Field name: `operationalCosts_ongoing`. Default: `1000` (int/decimal, unit: $\$/\rm{month}$). 
 
 ### One-time Operational Costs 
-The total one-time costs to the utility for all operational costs (e.g. contracted agreements for DER device usage, etc.). 
+Utility perspective only. The total one-time costs to the utility for all operational costs (e.g. contracted agreements for DER device usage, etc.). 
 
 Field name: `operationalCosts_onetime`. Default: `20000` (int/decimal, unit: $\$$)
 
 ### Home BESS - Upfront Subsidy Amount 
-The one-time subsidy amount paid to the member-consumer for enrolling their BESS in the DER-sharing program. All subsidy amounts are per device; the model multiplies them by the number of devices of that type.
+The one-time subsidy amount paid to the member-consumer for enrolling their BESS in the DER-sharing program. All subsidy amounts are per device; the model multiplies them by the number of devices of that type (one for the member, for whom they are income).
 
 Field name: `BESS_subsidy_onetime`. Default: `50.0` (int/decimal, unit: $\$$) 
 
@@ -394,21 +457,21 @@ This toggle enables or disables the fossil fuel generator technology in the anal
 Field name: `fossilGenerator`. Default: `No` (Yes/No)
 
 ### Fuel Type
-The type of fossil fuel used for all generators. Choosing a fuel type in the form fills in the Fuel Cost and Available Fuel inputs with the values in the table below. The model calculation itself does not use the fuel type; only the Fuel Cost and Available Fuel values are passed to REopt.
+The type of fossil fuel used for all generators. Choosing a fuel type in the form fills in the Fuel Cost, Efficiency and Available Fuel inputs with the values in the table below; the filled-in values can then be edited. Only the Fuel Cost and Available Fuel values are passed to REopt; for the member, the fuel type also sets the fuel energy content used for the monthly [Generator Fuel Cost](#generator-fuel-cost) estimate.
 
 Field name: `fuel_type`. Default: `Diesel` (Natural Gas/Propane/Diesel/Gasoline)
 
 ---
-| Fuel Type     | Fuel Cost[[1]](#references) | Available Fuel |
-| :---: | --- | --- |
-| Natural Gas |\$0.00386/cu.ft.| 1000 cu.ft.    |
-| Propane  |\$2.70/gallon   | 1000 gallons   |
-| Diesel  |\$3.80/gallon   | 1000 gallons   |
-| Gasoline |\$3.17/gallon   | 1000 gallons   |
+| Fuel Type     | Efficiency    | Fuel Cost[[1]](#references) | Available Fuel |
+| :---: | --- | --- | --- |
+| Natural Gas | 30\%[[4]](#references) |\$0.00386/cu.ft.| 1000 cu.ft.    |
+| Propane  | 25\%[[2]](#references)[[4]](#references)  |\$2.70/gallon   | 1000 gallons   |
+| Diesel  | 35\%[[3]](#references)[[4]](#references)  |\$3.80/gallon   | 1000 gallons   |
+| Gasoline | 25\%[[3]](#references)[[4]](#references)  |\$3.17/gallon   | 1000 gallons   |
 ---
 
 ### Number of Home Fossil Fuel Generators
-On the page this input is labeled **Number of Devices** (`number_devices_GEN`). Total number of home fossil fuel generators to include in the model. If it is 0, the generator is left out even when it is enabled.
+Utility perspective only. On the page this input is labeled **Number of Devices** (`number_devices_GEN`). Total number of home fossil fuel generators to include in the model. If it is 0, the generator is left out even when it is enabled.
 
 Default: `5` (int)
 
@@ -417,15 +480,35 @@ The average capacity size (kW) of each home fossil fuel generator. The default v
 
 Field name: `existing_gen_kw`. Default: `20` (int, unit: kW) 
 
+### Efficiency 
+Member perspective only. The combustion efficiency of the generator. The default value corresponds to a diesel fuel generator. 
+
+Field name: `thermal_efficiency`. Default: `35` (int, unit: \%)
+
+### Retrofit Cost 
+Member perspective only. Specify the cost to enable the generator for utility control.
+
+Field name: `gen_retrofit_cost`. Default: `0.0` (decimal, unit: $\$$)
+
 ### Available Fuel
 The amount of generator fuel available per device for the year (gallons, or cubic feet for natural gas). The model multiplies it by the number of generators and passes it to REopt as the fuel limit. The default value of a new model is based on a Generac 20 kW diesel model with a fuel tank capacity of 95 gallons. This input will change to the table value if a fuel type is selected (see table above). 
 
 Field name: `fuel_avail`. Default: `95` (int, unit: gallons)
 
 ### Fuel Cost
-The cost in USD per gallon (or cu.ft. in the case of natural gas) of fuel used for the generator. It is used only by REopt to decide generator dispatch; fuel is not counted as a cost to the utility. This input will change to the table value if a fuel type is selected (see table above). 
+The cost in USD per gallon (or cu.ft. in the case of natural gas) of fuel used for the generator. For the utility, it is used only by REopt to decide generator dispatch; fuel is not counted as a cost to the utility. For the member, fuel is a cost (see [Generator Fuel Cost](#generator-fuel-cost)). This input will change to the table value if a fuel type is selected (see table above). 
 
 Field name: `fuel_cost`. Default: `3.49` (decimal, unit: $\$/\rm{gal}$)
+
+### Generator Replacement Cost
+Member perspective only. The cost of replacing the generator in $\$/\rm{kW}$. This value is usually around $450 every 15 years.
+
+Field name: `replace_cost_generator_per_kw`. Default: `0.0` (decimal, unit: $\$/\rm{kW}$)
+
+### Generator Lifetime
+Member perspective only. The number of years until the generator will be replaced.
+
+Field name: `generator_replacement_year`. Default: `15` (int, unit: years) 
 
 ## Home Chemical Battery Energy Storage Device Inputs
 ![Chemical Battery Inputs](./images/derUtilityCost_inputs_BESS.png)
@@ -435,12 +518,12 @@ Toggle to enable or disable the use of home chemical battery energy storage syst
 Field name: `enableBESS`. Default: `Yes` (Yes/No) 
 
 ### Number of Home Chemical Batteries 
-Total number of residential chemical batteries to model (`number_devices_BESS`). If it is 0, the battery is left out even when it is enabled.
+Utility perspective only. Total number of residential chemical batteries to model (`number_devices_BESS`). If it is 0, the battery is left out even when it is enabled.
 
 Default: `20000` (int) 
 
 ### Portion of Charge Used by Utility 
-The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. The aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh. The members' share is not modeled.
+The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. For the utility, the aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh, and the members' share is not modeled. For the member, REopt.jl dispatches the rest of one battery, (100% - this value), and the utility's share is not dispatched or credited.
 
 Field name: `utility_BESS_portion`. Default: `20.0` (decimal, unit: %) 
 
@@ -454,6 +537,39 @@ The battery energy capacity in kWh for each individual battery enrolled by a mem
 
 Field name: `BESS_kwh`. Default: `13.5` (decimal, unit: kWh)
 
+### Retrofit Cost
+Member perspective only. Specify the cost to enable the battery for utility control. Typically, the BESS will already be enabled and this cost will be $\$0$.
+
+Field name: `BESS_retrofit_cost`. Default: `0.0` (decimal, unit: $\$$)
+
+### Battery Replacement Power Cost 
+Member perspective only. The cost of replacing the battery in $\$/\rm{kW}$. A suggested starting value of $324 is based on a Tesla Powerwall battery (see NOTE below). In the cash flow, the battery replacement cost is Battery Power Capacity x Battery Replacement Power Cost + Battery Energy Capacity x Battery Replacement Energy Cost, using the full battery size (not only the member's share).
+
+Field name: `replace_cost_per_kw`. Default: `0.0` (decimal, unit: $\$/\rm{kW}$)
+
+> NOTE: The total battery replacement cost is modeled as (BESS kW Power Capacity) * ($324/kW) + (BESS kWh Energy Capacity) * ($351/kWh). These values were derived by reducing the 2022 values from Figure 4 in [NREL FY23 OSTI](https://www.nrel.gov/docs/fy23osti/85332.pdf) to 90%.
+
+### Battery Replacement Energy Cost
+Member perspective only. The cost of replacing the battery in $\$/\rm{kWh}$. A suggested starting value is $351 based on a Tesla Powerwall battery.
+
+Field name: `replace_cost_per_kwh`. Default: `0.0` (decimal, unit: $\$/\rm{kWh}$)
+
+> NOTE: The total battery replacement cost is modeled as (BESS kW Power Capacity) * ($324/kW) + (BESS kWh Energy Capacity) * ($351/kWh). These values were derived by reducing the 2022 values from Figure 4 in [NREL FY23 OSTI](https://www.nrel.gov/docs/fy23osti/85332.pdf) to 90%.
+
+### Battery Lifetime 
+Member perspective only. The number of years until the battery cells will need to be replaced at the cost given by the Battery Replacement Power Cost and Battery Replacement Energy Cost inputs.
+
+Field name: `battery_replacement_year`. Default: `10` (int, unit: years)
+
+### Inverter Replacement Cost 
+Member perspective only. The cost of replacing the inverter. A suggested starting value would be $2400.
+
+Field name: `replace_cost_inverter`. Default: `0.0` (decimal, unit: $\$$)
+
+### Inverter Lifetime 
+Member perspective only. The number of years until the battery inverter will need to be replaced at the cost specified in Inverter Replacement Cost.
+
+Field name: `inverter_replacement_year`. Default: `10` (int, unit: years)
 
 ## Home Air Conditioner Device Inputs
 ![Air Conditioner Inputs](./images/derUtilityCost_inputs_AC.png)
@@ -463,7 +579,7 @@ If Yes, the model will run with a home central air conditioner. If No, the model
 Field name: `load_type_ac`. Default: `Yes` (Yes/No)
 
 ### Number of Air Conditioner Devices 
-On the page this input is labeled **Number of Devices** (`number_devices_ac`). Total number of home air conditioner devices to simulate.
+Utility perspective only. On the page this input is labeled **Number of Devices** (`number_devices_ac`). Total number of home air conditioner devices to simulate.
 
 Default: `33000` (int)
 
@@ -471,6 +587,11 @@ Default: `33000` (int)
 Maximum input power of the air conditioner. Must be a positive rational number between 0.1 and 7.2. The default value 5.6 represents a central AC system. For in-window units, use a value of around 0.5.
 
 Field name: `power_ac`. Default: `5.6` (decimal, unit: kW)
+
+### Retrofit Cost
+Member perspective only. The cost to equip the air conditioner to respond to utility load control signals. For an in-window unit, this would be the cost of installing a Wi-Fi enabled smart plug, typically about $13 (see References [[6]](#references)). For central air conditioner, this would be around $120 for something like a smart thermostat (see References [[8]](#references), a Google Nest smart thermostat). If the heat pump technology is also enabled, consider that typically only one smart thermostat is needed to control both the central AC and heat pump, depending on the home.
+
+Field name: `unitDeviceCost_ac`. Default: `13` (decimal, unit: $\$$) 
 
 ### Thermal Capacitance 
 Thermal capacitance of each home or room conditioned by the air conditioner. Must be between 0.2 and 2.5 with exactly one decimal digit.  
@@ -505,7 +626,7 @@ This toggle enables or disables the heat pump technology in the analysis. If 'Ye
 Field name: `load_type_hp`. Default: `Yes` (Yes/No)
 
 ### Number of Heat Pump Devices 
-On the page this input is labeled **Number of Devices** (`number_devices_hp`). Total number of home heat pump devices to simulate.
+Utility perspective only. On the page this input is labeled **Number of Devices** (`number_devices_hp`). Total number of home heat pump devices to simulate.
 
 Default: `16500` (int)
 
@@ -513,6 +634,11 @@ Default: `16500` (int)
 Maximum input power of the heat pump. Must be a positive rational number between 0.1 and 7.2.  
 
 Field name: `power_hp`. Default: `5.6` (decimal, unit: kW)
+
+### Retrofit Cost 
+Member perspective only. The cost to equip heat pump to respond to utility load control signals (e.g. see References #8, Google Nest smart thermostat). If the air conditioner technology is also enabled, consider that typically a single smart thermostat is needed to control both the central AC and heat pump, depending on the home.
+
+Field name: `unitDeviceCost_hp`. Default: `150` (decimal, unit: $\$$)
 
 ### Thermal Capacitance
 Thermal capacitance of each home heated by the heat pump. Must be between 0.2 and 2.5 with exactly one decimal digit. 
@@ -548,7 +674,7 @@ This toggle enables or disables the water heater technology in the analysis. If 
 Field name: `load_type_wh`. Default: `Yes` (Yes/No)
 
 ### Number of Water Heater Devices
-On the page this input is labeled **Number of Devices** (`number_devices_wh`). Total number of home water heater devices to simulate.
+Utility perspective only. On the page this input is labeled **Number of Devices** (`number_devices_wh`). Total number of home water heater devices to simulate.
 
 Default: `33000` (int)
 
@@ -556,6 +682,11 @@ Default: `33000` (int)
 Maximum input power of the water heater. Must be a positive rational number between 0.1 and 7.2.  
 
 Field name: `power_wh`. Default: `4.5` (decimal, unit: kW)
+
+### Retrofit Cost
+Member perspective only. The cost to equip water heater to respond to utility load control signals. E.g. for a virtual power plant program, this would be the cost of installing a Wi-Fi enabled water heater control unit, typically about $\$175$ [[7]](#references).
+
+Field name: `unitDeviceCost_wh`. Default: `175` (int, unit: $\$$)
 
 ### Thermal Capacitance 
 Thermal capacitance of the water tank. Must be between 0.2 and 2.5 with exactly one decimal digit.  
@@ -642,7 +773,7 @@ To reproduce the results of a model run:
 <li> Set the `Use the user-provided random numbers?` input to `Yes`.
 <li> Ensure that all model inputs are the same as your previous model run. Do not change any inputs yet.
 <li> Run the duplicated model.
-<li> Compare the output plot results with the previous desired model. I like to look at the Cash Flow Projection Plot and see if the Utility Savings is identical. If not, carefully review that all steps were done correctly.
+<li> Compare the output plot results with the previous desired model. I like to look at the Cash Flow Projection Plot and see if the Utility Savings (or Member Savings) is identical. If not, carefully review that all steps were done correctly.
 <li> After confirming that the results can be reproduced, you can make changes to the inputs in your duplicated model, run again, and continue your analysis!
 </ol>
 
@@ -651,22 +782,24 @@ To reproduce the results of a model run:
 
 This plot shows the minimum and maximum calculated power capacity and the Actual Power Utilized for all of the thermal technologies combined. This is useful for diagnosing the behavior of the thermal technologies and/or the underlying vbatDispatch model used to simulate them. If no thermal device is enabled, the plot is replaced by the message "No Home TESS was specified or built by the model."
 
-## Plot: Home Chemical BESS State of Charge (Utility Portion)
+## Plot: Home Chemical BESS State of Charge (Utility or Consumer Portion)
 ![Chemical battery state of charge plot](./images/derUtilityCost_outputs_SOC.png)
 
 This plot shows the state of charge of all chemical batteries in the analysis. 100% here means the maximum charge of the battery allowed to the utility. If the `Portion of Charge Used by Utility (%)` input is 20\%, then 100% in this plot would correspond to the full 20\% of every chemical battery's energy capacity (kWh) allowed for utility use. If the BESS is disabled, its Number of Home Chemical Batteries is 0, or it never charges, the plot is replaced by the message "No Home Chemical BESS was specified or built by the model."
 
+In the Member perspective the title says Consumer Portion and 100% is the member's share: with the default 20\% for the utility, 100\% in this plot is the full 80\% of the battery's power (kW) and energy capacity (kWh) allowed for consumer use.
+
 ## Table: Monthly Cost Comparison
 ![Monthly Cost Comparison Plot](./images/derUtilityCost_outputs_MCC.png)
 
-This table shows a detailed monthly overview of all the energy, demand, and financial variables. Below is a detailed explanation of each row in this table.
+This table shows a detailed monthly overview of all the energy, demand, and financial variables. Below is a detailed explanation of each row in this table. The Utility perspective ends with the rows from [Total Consumer Compensation](#total-consumer-compensation) to [Net Utility Savings](#net-utility-savings); the Member perspective ends with the rows from [Utility Subsidies Paid](#utility-subsidies-paid) to [Net Consumer Savings](#net-consumer-savings) instead.
 
 ### Total Peak Demand (kW)
 This is the total peak demand (kW) for each month. If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is selected and the user provides demand rate structure information in that .json file, the [Total Peak Demand (kW)](#total-peak-demand-kw) is the sum, over every rate period window in that month, of the highest hourly kW in that window. A rate period window is a run of consecutive hours in the month that have the same demand period number, so a window can span midnight or a weekend. 
 
 For example, if the `demandratestructure` in the .json file has rates of 0, 0.01, 1, this corresponds Rate Periods numbered 0, 1, 2. For the month of January, let's say Rate Period 1 is applied every day from 12am-12pm, and Rate Period 2 is applied every day from 12pm - 12am. Within each rate period, the hourly kW in January from the [Demand Curve](#demand-curve) is multiplied by the demand rate for that rate period (e.g. at 1am on Jan 1 if the kW is 2.4 kW, then the demand charge dollar amount is equal to $2.4 \rm{kW} \times \$0.01/\rm{kW} = \$0.024$). The highest dollar amount in the Period 1 window on Jan 1 is added to the [Demand Charge](#demand-charge), and the highest kW in that window is added to the [Total Peak Demand (kW)](#total-peak-demand-kw). The same is done for Period 2 on Jan 1, Period 1 on Jan 2, Period 2 on Jan 2, and so on. Every rate period window is included, so the value is a sum of many window peaks when the demand schedule changes during the day. With the default JSON tariff there is a single demand period, so each month is one window and the value is the monthly peak.
 
-If the CSV option is used (the checkbox is not selected), the Total Peak Demand is simply the highest hourly kW of the [Demand Curve](#demand-curve) in each month.
+If the CSV option is used (the checkbox is not selected), the Total Peak Demand is simply the highest hourly kW of the [Demand Curve](#demand-curve) in each month. The member's residential tariff is always a JSON tariff (the uploaded file or the URDB response), so its Total Peak Demand is the per-window sum, or 0 if the tariff has no demand rate structure.
 
 ### Total Adjusted Peak Demand (kW): 
 This is similar to the [Total Peak Demand (kW)](#total-peak-demand-kw) but performed e for the demand curve that has been adjusted by the DERs discharging and charging.
@@ -676,7 +809,7 @@ If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesa
 
 If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is NOT selected and the user provides demand rate structure information in the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file, then the demand charge is the monthly peak kW (the highest hourly demand in the month) times that month's $/kW rate from the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file. The per-DER demand savings use the same Fval method, applied once per month at the monthly peak hour.
 
-Note that the per-window method used for the JSON option is not how most demand charges are billed (usually the highest kW in each demand period in the month times that period's rate). For a tariff whose demand periods change during the day, the per-window sum can be many times larger than the conventional charge.
+Note that the per-window method used for the JSON option is not how most demand charges are billed (usually the highest kW in each demand period in the month times that period's rate). For a tariff whose demand periods change during the day, the per-window sum can be many times larger than the conventional charge. For example, with the member example (the residential example tariff, $5/kW in weekday 7-10am and 5-8pm windows, and `example_load_consumer_10kW.csv`), the January Demand Charge is about $2,708 and the Total Peak Demand is about 1,097 kW, while the home's highest hourly demand in January is about 14.5 kW. REopt.jl bills the same tariff in the conventional way when it dispatches the BESS and generator.
 
 ### Adjusted Demand Charge: 
 Similar to the [Demand Charge](#demand-charge) calculation, but performed for the demand curve that has been adjusted by DERs discharging and charging.
@@ -720,11 +853,28 @@ For each month, this is the total costs for the utility given by [Program Startu
 ### Net Utility Savings ($\$$): 
 This is the net savings for the utility given by [Total Utility Savings](#total-utility-savings) - [Total Utility Costs](#total-utility-costs).
 
+### Utility Subsidies Paid ($\$$): 
+This is the sum total dollar amount paid to the member-consumer for all subsidies. The upfront subsidies are added to January and the monthly subsidies to every month. A technology's subsidies are paid only if it is enabled and discharges at some point in the year (for the thermal devices, if the combined thermal discharge is not zero).
+
+### Generator Fuel Cost ($\$$): 
+The cost to the consumer for all fossil fuel consumption used in the program. For this table the monthly fuel is estimated from the generator's monthly kWh: kWh x 3412 BTU/kWh / (Efficiency x fuel energy content), times the Fuel Cost. The fuel energy contents used are 1030 BTU/cu.ft. for natural gas, 92,000 BTU/gal for propane, 138,000 BTU/gal for diesel and 120,214 BTU/gal for gasoline. The yearly fuel cost in the [Plot: Cash Flow Projection](#plot-cash-flow-projection) is calculated differently: REopt's annual fuel consumption times the Fuel Cost. The two values can differ.
+
+### Total Consumer Savings ($\$$): 
+This is the total savings for the consumer given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings) + [Utility Subsidies Paid](#utility-subsidies-paid). The demand part is the sum of the per-DER demand savings from the Fval split (step 5 of [How the model works](#how-the-model-works)). It equals the Demand Cost Savings row except in demand windows where the DERs had no output at the original peak hour; those windows contribute 0.
+
+### Total Consumer Costs ($\$$): 
+For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1. The BESS Retrofit Cost is not included (see [Caveats](#caveats)).
+
+### Net Consumer Savings ($\$$): 
+This is the net savings for the consumer given by [Total Consumer Savings](#total-consumer-savings) - [Total Consumer Costs](#total-consumer-costs).
+
 ## Plot: Cash Flow Projection
 ![Cashflow Projection plot](./images/derUtilityCost_outputs_cashflowprojection.png)
 This plot shows the yearly cash flow projection based only on the results from year 1 (see Monthly Cost Comparison table for year 1 values). The x-axis is labeled Year After Installation and starts at 0; the bar at 0 is the first year, and the projection has [Financial Projection Length](#financial-projection-length) bars (0 to length - 1). The `Utility Savings` are the sum of the monthly [Total Utility Savings](#total-utility-savings) values in the Monthly Cost Comparison chart, repeated every year. The `Utility Costs` are plotted as negative values: in year 0 they equal the sum of the monthly [Total Utility Costs](#total-utility-costs); in later years they are the ongoing operational costs and monthly subsidies only. The `Cumulative Return` series is the cumulative sum of the [Net Utility Savings](#net-utility-savings) cash flow.
 
 For example, with the default financial inputs the year 0 costs include $200,000 startup, $20,000 one-time operational and $12,000 ongoing operational costs plus subsidies, and later years include $12,000 of operational costs plus the monthly subsidies. A positive NPV means the discounted savings over the projection exceed the discounted costs; the SPP is the number of years of net savings needed to recover the initial investment.
+
+In the Member perspective, the bar at 0 holds the first year's savings together with the upfront subsidies and retrofit costs. The `Member Savings` are the yearly bill savings plus subsidies (the upfront subsidies only in year 0), and the `Member Costs` are the yearly costs, plotted as negative values: generator fuel (REopt fuel use x Fuel Cost) every year, retrofit costs in year 0, and generator, battery and inverter replacement costs in each year that is a multiple of the corresponding lifetime (for example years 10 and 20 for a 10-year lifetime). The `Cumulative Return` series is the running total of Member Savings minus Member Costs, year by year. It is based on the yearly values in this plot, not on the monthly [Net Consumer Savings](#net-consumer-savings) row of the table (which uses the efficiency-based fuel estimate).
 
 Simply click on the variable names to toggle them on/off.
 
@@ -744,6 +894,12 @@ Where `rate` is the [Discount Rate](#discount-rate) given in the Financial Input
 
 `Utility Costs` = startup costs ($\$$) + all operational costs ($\$$) + all subsidies ($\$$)
 
+For the member, `values` = (`Member Savings` – `Member Costs`)$_t$, where:
+
+`Member Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$) + all subsidies ($\$$)
+
+`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + generator and thermal device retrofit costs ($\$$, year 0 only)
+
 ### Simple Payback Period
 The SPP is the number of years it takes to recover all initial costs based on the first year’s cash flows. It is represented by the following equation:
 
@@ -754,6 +910,14 @@ Where `Initial Investment` = startup costs ($\$$) + one-time operational costs (
 `Utility Savings` = all DER Demand (kW) Savings in Year 1 + all DER Consumption (kWh) Savings in Year 1
 
 `Utility Costs` = ongoing operational costs in Year 1 + all DER ongoing subsidies in Year 1
+
+For the member, the model computes it as:
+
+$\frac{\rm{Initial \ Investment}}{\rm{Year \ 1 \ Member \ Savings}}$
+
+Where `Initial Investment` = the generator, air conditioner, heat pump and water heater retrofit costs ($\$$). The BESS Retrofit Cost is not included.
+
+`Year 1 Member Savings` = all DER kW Demand Savings ($\$$) in Year 1 + all DER kWh Consumption Savings ($\$$) in Year 1 + all subsidies ($\$$) in Year 1, including the upfront subsidies. Fuel and other recurring costs are not subtracted.
 
 
 ## Plot: Savings Breakdown Per Technology
@@ -767,23 +931,26 @@ This plot is useful for technology-specific insights for evaluating the overall 
 
 The incentives represent the subsidy amounts paid for each technology (per-device amounts times the number of devices), plotted as negative values. If no DER is enabled or none of them dispatches, the plot is replaced by the message "No DER technologies were specified or built by the model." The savings are broken up into a Demand (kW) Savings and a Consumption (kWh) savings for each DER.
 
+In the Member perspective the incentives are replaced by each technology's costs, plotted as negative values: BESS Costs are the BESS Retrofit Cost in year 0 plus the battery and inverter replacement costs; TESS Costs are the thermal device retrofit costs in year 0; Generator Costs are the yearly fuel cost (REopt fuel use x Fuel Cost), the generator replacement costs and the generator Retrofit Cost in year 0. Subsidies are not shown in this plot; they are included in the Member Savings of the Cash Flow Projection.
+
 ## Plot: Savings Breakdown of Thermal Technologies
 ![TESS Savings Breakdown Plot](./images/derUtilityCost_outputs_savingsBreakdownTESS.png)
-This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. With the JSON option, the per-device Peak Demand Savings and Consumption Savings series are only produced when the tariff has a `demandratestructure`. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero.
+This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. With the JSON option, the per-device Peak Demand Savings and Consumption Savings series are only produced when the tariff has a `demandratestructure`. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device's retrofit cost in year 0, as negative values.
 
 This is useful for evaluating the individual thermal DER. If no thermal device is enabled, the plot is replaced by the message "No thermal technologies were specified or built by the model."
 
 ## Raw Input and Output Files
 ![Raw Input and Output Files list](./images/derUtilityCost_outputs_rawinputoutput.png)
-At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device type, `demand.csv` and `temperature.csv` when any thermal device is enabled, and `water_heater_random_numbers.csv` when water heaters are enabled. The list can include:
+At the very end of the model outputs is a collection of all raw inputs and outputs for that model run. Some files appear only when the matching technology is enabled: `vbatDispatch_inputs_<device>.json` and `vbatDispatch_results_<device>.json` for each enabled thermal device type, and `water_heater_random_numbers.csv` when water heaters are enabled. The list can include:
 - random_seeds.csv
 - water_heater_random_numbers.csv 
-- demand.csv 
+- vbat_temperature_degC.csv
+- vbat_energy_rate.csv
 - Scenario_test_POST.json 
-- monthly_demand_charges_input_derUtilityCost.csv (CSV option)
+- input_monthlyDemandCharges.csv
 - REoptInputs.json
 - vbatDispatch_inputs_hp.json
-- temperature_input_derUtilityCost.csv
+- input_temperatureCurve.csv
 - reopt_input_scenario.json
 - vbatDispatch_inputs_wh.json
 - results.json
@@ -793,11 +960,14 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 - Plot_NewDemand.html
 - vbatDispatch_inputs_ac.json
 - PPID.txt
-- wholesale_rate_curve_input_derUtilityCost.csv (CSV option)
-- wholesale_rate_structure_input_derUtilityCost.json (JSON option, instead of the two CSV input files)
+- input_wholesaleRateCurve.csv
+- input_wholesaleRateStructure.json
 - vbatDispatch_results_ac.json
-- temperature.csv
-- demand_input_derUtilityCost.csv
+- input_demandCurve.csv
+- input_randomNumbers.csv
+- input_residentialRateStructure.json (Member perspective)
+- vbat_monthly_demand_charges.csv (Member perspective)
+- urdbLabel_responseFile_input_derUtilityCost.json (Member perspective, when [Use URDB Label?](#use-urdb-label) is checked)
 - Plot_ThermalDERServingLoadOverview.html
 - allInputData.json
 - allOutputData.json
@@ -811,8 +981,10 @@ This model is limited in scope. Below are some considerations for users:
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
 - For JSON tariffs, demand charges are calculated per rate period window, which can overstate them for tariffs with daily demand windows (see [Demand Charge](#demand-charge)).
 - With a JSON tariff that has no `demandratestructure`, all demand rows are 0 and the per-device thermal savings are not produced.
-- SPP is not meaningful when year 1 net savings (savings minus ongoing costs) are zero or negative; the model does not check for this.
-- An uploaded Wholesale Energy & Demand Rate Structure JSON file is stored in a hidden field of the page. A standard JSON file (with double quotes) is cut off at its first double quote when the model page is reloaded, so a later re-run with the JSON option fails with "Try re-uploading the JSON file and running the model again" unless the file is uploaded again. Upload the file again before each re-run.
+- SPP is not meaningful when year 1 net savings (savings minus ongoing costs) are zero or negative; the model does not check for this. The member's SPP divides by gross year 1 savings and does not subtract recurring costs.
+- The member's battery and generator have no capital cost, only retrofit and replacement costs. The BESS Retrofit Cost is shown in the BESS Costs series of the Savings Breakdown Per Technology plot, but it is not added to the Initial Investment, the Total Consumer Costs row, the Cash Flow Projection, NPV or SPP.
+- The member's generator fuel cost is computed two ways (see [Generator Fuel Cost](#generator-fuel-cost)). The Efficiency input affects only the monthly table, not REopt's dispatch. For natural gas, the $/cu.ft. price and cu.ft. of available fuel are passed to REopt in its per-gallon fields.
+- When [Use URDB Label?](#use-urdb-label) is checked and the URDB request fails, the model stops with an error.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.
 - In the DER Serving Load Overview, the Grid Serving Load series does not account for the thermal devices.
 - Be mindful of bias among the thermal DER dispatch/charging. The dispatch and charging of thermal DER are prioritized in order of highest to lowest priority as follows: 1. Water heaters 2. Air Conditioners 3. Heat Pump. This prioritization is in place to prevent a new, more expensive peak demand from forming that is the result of the underlying thermal model (vbatDispatch) not currently able to account for a simultaneous mix of technologies in its optimization. 
@@ -831,3 +1003,12 @@ Thermal Efficiency of Gasoline fuel, see [Sustainable Maintenance: How Does Gene
 
 <a id="5">[5]</a> 
 The NPV is calculated using the [NumPy Financial NPV](https://numpy.org/numpy-financial/latest/npv.html) function.
+
+<a id="6">[6]</a> 
+See [Enbrighten 125-Volt-1-Outlet Indoor Smart Plug](https://www.lowes.com/pd/Enbrighten-125-Volt-1-Outlet-Indoor-Smart-Plug/1003202046) About \$13 in April 2025. 
+
+<a id="7">[7]</a> 
+See [Aquanta Smart Electric Water Heater Controller](https://www.nysegsmartsolutions.com/Water-Fixtures/I-AQCAG100E-01-XXXX-XXXX-V1.html?srsltid=AfmBOoo--7Idu156g5c0j01oWowfjP4G50-wJW0ENwo3sZHoE7iQsvuL), about $175.
+
+<a id="8">[8]</a> 
+See [Google Nest Smart Thermostat](https://store.google.com/us/product/nest_thermostat), about $120-$150.

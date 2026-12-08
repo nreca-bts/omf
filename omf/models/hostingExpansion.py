@@ -353,13 +353,9 @@ def work(modelDir, inputDict: dict) -> dict:
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	amiFileName = "input_mackelroy.csv"
-	amiFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', amiFileName)
 	ScadaFileName = "input_ScadaData.csv"
-	ScadaFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', ScadaFileName)
 	derPipelineFileName = "input_derPipelineData.csv"
-	derPipelineFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', derPipelineFileName)
 	newInterconnFileName = "input_newInterconnData.csv"
-	newInterconnFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', newInterconnFileName)
 
 	defaultInputs = {
 		"user": "admin",
@@ -385,16 +381,15 @@ def new(modelDir):
 		"targetHCMW": 1.20
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	# Copy files from the test directory ( or respective places ) and put them in the model for use
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'AmiDataFileName': 'hostingExpansion/' + amiFileName,
+		'ScadaDataFileName': 'hostingExpansion/' + ScadaFileName,
+		'derPipelineDataFileName': 'hostingExpansion/' + derPipelineFileName,
+		'newInterconnDataFileName': 'hostingExpansion/' + newInterconnFileName})
 	try:
 		shutil.copyfile(
 			Path(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'),
 			Path(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( amiFilePath, Path(modelDir, amiFileName) )
-		shutil.copyfile( ScadaFilePath, Path(modelDir, ScadaFileName) )
-		shutil.copyfile( derPipelineFilePath, Path(modelDir, derPipelineFileName))
-		shutil.copyfile( newInterconnFilePath, Path(modelDir, newInterconnFileName))
 	except:
 		return False
 	return creationCode

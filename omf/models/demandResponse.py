@@ -64,7 +64,7 @@ def work(modelDir, inputDict):
 				demandList.append(row) #######demandList.append({'datetime': parse(row['timestamp']), 'power': float(row['power'])})
 			if len(demandList)!=8760: raise Exception
 	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
+		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough"
 		raise Exception(errorMessage)
 
 	demandCurve = [float(x[0]) for x in demandList]
@@ -434,7 +434,6 @@ def _prismTests():
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	demandCurveFileName = "FrankScadaValidCSV_Copy.csv"
-	demandCurveFilePath = Path(__neoMetaModel__._omfDir, "static", "testFiles", demandCurveFileName)
 	defaultInputs = {
 		"modelType": modelName,
 		"retailCost": "0.1",
@@ -462,14 +461,7 @@ def new(modelDir):
 		"ratePTR":"2.65",
 		"rate24hourly": "0.074, 0.041, 0.020, 0.035, 0.100, 0.230, 0.391, 0.550, 0.688, 0.788, 0.859, 0.904, 0.941, 0.962, 0.980, 1.000, 0.999, 0.948, 0.904, 0.880, 0.772, 0.552, 0.341, 0.169"
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile(demandCurveFilePath, Path(modelDir, demandCurveFileName))
-	except Exception as e:
-		print(f"demandRespone | new() | Could not copy file {demandCurveFileName}")
-		print(f"{e}")
-		return False
-	return creationCode
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"demandCurveDataFileName": demandCurveFileName})
 
 @neoMetaModel_test_setup
 def _tests():

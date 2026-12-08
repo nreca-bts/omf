@@ -423,7 +423,7 @@ class SearchModal {
                 parentElement = parentElement.parentElement;
             }
             for (const select of parentElement.getElementsByTagName('select')) {
-                if (select.dataset.role = 'keySelect') {
+                if (select.dataset.role === 'keySelect') {
                     that.#keySelects = that.#keySelects.filter(s => s !== select);
                 }
             }

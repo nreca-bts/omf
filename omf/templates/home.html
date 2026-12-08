@@ -31,7 +31,7 @@
 		.running, .runningInline, .postRunInline, .stoppedInline, .stopped {display: inline;}
 	</style>
 	<script type='text/javascript'>var tabName = 'Models';</script>
-	<script type='text/javascript'>sessionStorage.setItem('user', '{{ current_user }}');</script>
+	<script type='text/javascript'>sessionStorage.setItem('user', {{ current_user|tojson }});</script>
 	<script type='text/javascript' src='/static/omf.js'></script>
 	<script type='text/javascript' src='/static/jquery-1.9.1.js'></script>
 	<script src="/static/sorttable.js"></script>
@@ -70,7 +70,6 @@
 		</div>
 	</div>
 	<!-- Close each menu due to a bug. -->
-	<script>clickCloseEvent("New","newSelector");</script>
 	<script>clickCloseEvent("Account","accountOps");</script>
 	<script>clickCloseEvent("New Model","newModelButton");</script>
 	<div id="placeholder"></div>
@@ -91,7 +90,7 @@
 					{% for model in models %}
 					<tr>
 						<td>{{ model.owner }}</td>
-						<td><a href = "{{'./model/' + model.owner + '/' + model.name}}">{{ model.name }}</a></td>
+						<td><a href="./model/{{ model.owner | urlencode }}/{{ model.name | urlencode }}">{{ model.name }}</a></td>
 						<td>{{ model.modelType }}</td>
 						<td>{{ model.runTime }}</td>
 						<td class="{{ model.status }}Status">{{ model.status }}</td>

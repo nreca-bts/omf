@@ -6,7 +6,7 @@ The Prophet monovariate anomaly detector uses only historical demand and date to
 
 The Peak Forecast T-Test Method uses the daily peak demand forecast from the forecastLoad model (a support vector regression, 3-fold cross-validated over the whole data set) to predict the time and size of the peak demand for each day. The residual (predicted peak minus actual peak) is calculated for each day, and a day is flagged when the size of its residual is larger than |t(alpha/2, n)| x the standard deviation of all residuals, where alpha = 1 - the confidence level and n is the number of days.
 
-The Elliptic Envelope method uses the scikit-learn anomaly detection library to flag anomalies in data that appears to be Gaussian. It uses scikit-learn's default contamination of 0.1, so when it runs about 10% of points are flagged. In the current code this method does not produce results (see Limitations). [Read more here in the scikit-learn user guide.](https://scikit-learn.org/stable/modules/outlier_detection.html#fitting-an-elliptic-envelope)
+The Elliptic Envelope method uses the scikit-learn anomaly detection library to flag anomalies in data that appears to be Gaussian. It uses scikit-learn's default contamination of 0.1, so when it runs about 10% of points are flagged. It runs only on columns that pass a normality test (see Elliptic - Gaussian Level). [Read more here in the scikit-learn user guide.](https://scikit-learn.org/stable/modules/outlier_detection.html#fitting-an-elliptic-envelope)
 
 The Local Outlier Factor method uses the scikit-learn anomaly detection library to flag anomalies in data based on local neighborhood densities; low density neighborhoods imply higher likelyhood of being an outlier. [Read more here in the scikit-learn user guide.](https://scikit-learn.org/stable/modules/outlier_detection.html#local-outlier-factor)
 
@@ -14,13 +14,13 @@ The Isolation Forest method uses the scikit-learn anomaly detection library to f
 
 The SAX-Sequitur method is an adaptation of the work by Dr. Lin et. al. and uses grammars generated on symbolic representations of timeseries data to identify recurrent patterns; patterns that occur least frequently are considered outliers. [Read more here on the GrammarViz website.](http://grammarviz2.github.io/grammarviz2_site/) GrammarViz is a stand-alone tool developed by Lin et. al. that performs the SAX-sequitur analysis.
  
-All six methods run on every model run. The Prophet forecasting package must be installed on the server (it is part of OMF's optional machine-learning dependencies). The estimated run time is about 8.5 minutes.
+Every method runs on each model run, except that Prophet is skipped when its package is not installed on the server (it is part of OMF's optional machine-learning dependencies), the Elliptic Envelope is skipped when no column looks Gaussian, and the Peak Forecast T-test runs only when its checkbox is ticked. The estimated run time is about 8.5 minutes.
 
 ### Walkthrough
 
 ##### Data Format
  
-The input file is chosen with **Data (.csv file)** (`file`). The default is `ERCOT_south_shortened.csv` from `omf/static/testFiles`: 26,280 hourly rows (3 years) with two columns, load (kW) and temperature (degrees C), and no header row.
+The input file is chosen with **Data (.csv file)** (stored as `input_file.csv`, named in `fileDataFileName`; name shown in `fileName`). The default is `ERCOT_south_shortened.csv` from `omf/static/testFiles`: 26,280 hourly rows (3 years) with two columns, load (kW) and temperature (degrees C), and no header row.
 
 The file must contain only numeric columns, one row per hour with no gaps, and no timestamp column. The first row is taken to be at the Prophet Start Date, and each following row is one hour later.
 
@@ -81,11 +81,11 @@ The LOF and Isolation Forest approaches are multi-variate and will consider each
 
 ### Model Results
 
-Prophet (Monovariate) Plot – This plot shows a graph of the actual data from user input in green, and in blue the upper and lower bounds of the Prophet forecast. Anomalous points (outside the bounds) are flagged in red. Prophet is fitted with yearly and daily seasonality turned on; weekly seasonality is left at Prophet's automatic setting.
+Prophet (Monovariate) Plot – This plot shows a graph of the actual data from user input in green, and in blue the upper and lower bounds of the Prophet forecast. Anomalous points (outside the bounds) are flagged in red. Prophet is fitted with yearly and daily seasonality turned on; weekly seasonality is left at Prophet's automatic setting. When Prophet is not installed, a note replaces this plot.
 
-Elliptic Envelope Plot – This plot shows a graph of the actual data from user input in green, and anomalous points are flagged in red. The text "Warning: input data is not Gaussian, so elliptic envelope method is invalid." is always shown above this plot.
+Elliptic Envelope Plot – This plot shows a graph of the actual data from user input in green, and anomalous points are flagged in red. When no column passes the normality test, the text "Warning: input data is not Gaussian, so elliptic envelope method is invalid." replaces this plot.
 
-Peak Forecast T-Test Method – This plot shows the actual data from user input as a red line, and anomalous daily peaks as blue points at the actual peak time and size. The text "Peak forecast t-test method was not run..." is always shown above this plot, even when the method did run.
+Peak Forecast T-Test Method – This plot shows the actual data from user input as a red line, and anomalous daily peaks as blue points at the actual peak time and size. When the T-test checkbox is not ticked, the text "Peak forecast t-test method was not run..." replaces this plot.
 
 Local Outlier Factor Method – This plot shows a graph of the first column of the input data (against row number) in blue, and anomalous points are flagged in orange. Before fitting, every column is divided by its maximum value, and all columns (including temperature, if present) are used as features.
 
@@ -101,13 +101,10 @@ SAX-Sequitur Method – This bar chart of the first column is color-coded by the
 
 ### Output Files
 
-The model folder holds `forecasted_<confidence>.csv` (the Prophet forecast), `input_data_<confidence>.csv` (a fingerprint of the input file used to reuse a saved Prophet forecast), and, when the T-test runs, `indata.csv` and `train_data.csv` (the hourly input and the daily training table).
+The model folder holds `input_data_<confidence>.csv` (a fingerprint of the input file used to reuse a saved Prophet forecast); when Prophet runs, `forecasted_<confidence>.csv` (the Prophet forecast); and, when the T-test runs, `indata.csv` and `train_data.csv` (the hourly input and the daily training table).
 
 ### Limitations
 
-* The Prophet package must be installed for any run to succeed, even though only one of the six methods uses it.
-* Elliptic Envelope: if any column passes the normality test, the run stops with an error, so this method does not produce results in practice. When no column passes, the method is skipped and its chart is left blank.
-* When the T-test checkbox is not ticked, the Peak Forecast T-Test chart is left blank.
 * The saved Prophet forecast is reused when the input file and confidence level are unchanged, even if the Start Date or the Dependent Variable Name was changed.
 * The data is assumed to be hourly. SAX-Sequitur is slow on long series, and its chart omits the last (window size) rows of the data, because one SAX word is built for each row that has a full window after it.
 * LOF and Isolation Forest divide each column by its maximum, so a column whose maximum is zero or negative gives invalid results.

@@ -113,7 +113,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -192,13 +192,13 @@
 				<label class="tooltip">Peak Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
-				{{ file_chooser('peakLoadDataHandler', 'peakLoadFileName', contents_id='peakLoadData') }}
+				{{ file_chooser('peakLoadDataHandler', 'peakLoadFileName', data_file_name_id='peakLoadDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Min Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including expected file format</span>
 				</label>
-				{{ file_chooser('minLoadDataHandler', 'minLoadFileName', contents_id='minLoadData') }}
+				{{ file_chooser('minLoadDataHandler', 'minLoadFileName', data_file_name_id='minLoadDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Display Format<span class="classic">Geospatial shows the circuit the same way it was defined in the feeder editor. Force Directed uses an algorithm to show the circuit elements evenly spaced (useful for circuits without location data).</span></label>
@@ -357,76 +357,76 @@
 				<td>On</td> <td>Peak</td> 
 				<td id="derOnMaxVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltValPeak").innerHTML = allOutputData['maxVoltsPeakDerOn'][1]
+					gebi("derOnMaxVoltValPeak").textContent = allOutputData['maxVoltsPeakDerOn'][1]
 				</script>  
 				<td id="derOnMaxVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltLocPeak").innerHTML = allOutputData['maxVoltsPeakDerOn'][0]
+					gebi("derOnMaxVoltLocPeak").textContent = allOutputData['maxVoltsPeakDerOn'][0]
 				</script> 
 				<td id="derOnMinVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltValPeak").innerHTML = allOutputData['minVoltsPeakDerOn'][1]
+					gebi("derOnMinVoltValPeak").textContent = allOutputData['minVoltsPeakDerOn'][1]
 				</script>  
 				<td id="derOnMinVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltLocPeak").innerHTML = allOutputData['minVoltsPeakDerOn'][0]
+					gebi("derOnMinVoltLocPeak").textContent = allOutputData['minVoltsPeakDerOn'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>On</td> <td>Min</td> 
 				<td id="derOnMaxVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltValMin").innerHTML = allOutputData['maxVoltsMinDerOn'][1]
+					gebi("derOnMaxVoltValMin").textContent = allOutputData['maxVoltsMinDerOn'][1]
 				</script>  
 				<td id="derOnMaxVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltLocMin").innerHTML = allOutputData['maxVoltsMinDerOn'][0]
+					gebi("derOnMaxVoltLocMin").textContent = allOutputData['maxVoltsMinDerOn'][0]
 				</script>  
 				<td id="derOnMinVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltValMin").innerHTML = allOutputData['minVoltsMinDerOn'][1]
+					gebi("derOnMinVoltValMin").textContent = allOutputData['minVoltsMinDerOn'][1]
 				</script>  
 				<td id="derOnMinVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltLocMin").innerHTML = allOutputData['minVoltsMinDerOn'][0]
+					gebi("derOnMinVoltLocMin").textContent = allOutputData['minVoltsMinDerOn'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>Off</td> <td>Peak</td> 
 				<td id="derOffMaxVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltValPeak").innerHTML = allOutputData['maxVoltsPeakDerOff'][1]
+					gebi("derOffMaxVoltValPeak").textContent = allOutputData['maxVoltsPeakDerOff'][1]
 				</script>  
 				<td id="derOffMaxVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltLocPeak").innerHTML = allOutputData['maxVoltsPeakDerOff'][0]
+					gebi("derOffMaxVoltLocPeak").textContent = allOutputData['maxVoltsPeakDerOff'][0]
 				</script>  
 				<td id="derOffMinVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltValPeak").innerHTML = allOutputData['minVoltsPeakDerOff'][1]
+					gebi("derOffMinVoltValPeak").textContent = allOutputData['minVoltsPeakDerOff'][1]
 				</script>  
 				<td id="derOffMinVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltLocPeak").innerHTML = allOutputData['minVoltsPeakDerOff'][0]
+					gebi("derOffMinVoltLocPeak").textContent = allOutputData['minVoltsPeakDerOff'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>Off</td> <td>Min</td> 
 				<td id="derOffMaxVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltValMin").innerHTML = allOutputData['maxVoltsMinDerOff'][1]
+					gebi("derOffMaxVoltValMin").textContent = allOutputData['maxVoltsMinDerOff'][1]
 				</script>  
 				<td id="derOffMaxVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltLocMin").innerHTML = allOutputData['maxVoltsMinDerOff'][0]
+					gebi("derOffMaxVoltLocMin").textContent = allOutputData['maxVoltsMinDerOff'][0]
 				</script>  
 				<td id="derOffMinVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltValMin").innerHTML = allOutputData['minVoltsMinDerOff'][1]
+					gebi("derOffMinVoltValMin").textContent = allOutputData['minVoltsMinDerOff'][1]
 				</script>  
 				<td id="derOffMinVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltLocMin").innerHTML = allOutputData['minVoltsMinDerOff'][0]
+					gebi("derOffMinVoltLocMin").textContent = allOutputData['minVoltsMinDerOff'][0]
 				</script> 
 			</tr>
 			</table>
@@ -440,22 +440,22 @@
 				<td>Peak</td> 
 				<td id="flickerValPeak"></td>
 				<script type="text/javascript">
-					gebi("flickerValPeak").innerHTML = allOutputData['maxFlickerPeak'][1].toFixed(2)
+					gebi("flickerValPeak").textContent = allOutputData['maxFlickerPeak'][1].toFixed(2)
 				</script>
 				<td id="flickerLocPeak"></td> 
 				<script type="text/javascript">
-					gebi("flickerLocPeak").innerHTML = allOutputData['maxFlickerPeak'][0]
+					gebi("flickerLocPeak").textContent = allOutputData['maxFlickerPeak'][0]
 				</script>
 			</tr>
 			<tr> 
 				<td>Min</td> 
 				<td id="flickerValMin"></td> 
 				<script type="text/javascript">
-					gebi("flickerValMin").innerHTML = allOutputData['maxFlickerMin'][1].toFixed(2)
+					gebi("flickerValMin").textContent = allOutputData['maxFlickerMin'][1].toFixed(2)
 				</script>
 				<td id="flickerLocMin"></td> 
 				<script type="text/javascript">
-					gebi("flickerLocMin").innerHTML = allOutputData['maxFlickerMin'][0]
+					gebi("flickerLocMin").textContent = allOutputData['maxFlickerMin'][0]
 				</script>
 			</tr>
 			</table>
@@ -467,21 +467,16 @@
 			<thead><tr> <th>Location</th> <th>Nominal Voltage</th> <th>Voltage Value</th> <th>&percnt; Change</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var voltageViolations = allOutputData['voltageViolations'];
-				var content = ''; var totalContent = '';
-
-				for (var i = 0; i<voltageViolations.length; i++) {
-					content = '<td>' + voltageViolations[i][0] + '</td><td>' + 
-					voltageViolations[i][1].toFixed(2) + '</td><td>' + 
-					voltageViolations[i][2].toFixed(2) + '</td><td>' + 
-					voltageViolations[i][3].toFixed(2) + '&percnt;</td><td>' + 
-					voltageViolations[i][4] + '</td>';
-					if (voltageViolations[i][5] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
+				// Add a row of text cells to the body of the table with this id, in red when flagged.
+				function addRow(tableId, cells, red) {
+					var table = gebi(tableId)
+					var row = (table.tBodies[0] || table.createTBody()).insertRow()
+					if (red) row.style.color = 'red'
+					cells.forEach(function(cell) { row.insertCell().textContent = cell })
 				}
-				gebi("voltageViolations").innerHTML += totalContent;
+				allOutputData['voltageViolations'].forEach(function(v) {
+					addRow('voltageViolations', [v[0], v[1].toFixed(2), v[2].toFixed(2), v[3].toFixed(2) + '%', v[4]], v[5])
+				})
 			</script> 
 			
 			<span style="color: red">Voltage values non-compliant with ANSI C84.1 Range A Service voltages are displayed in red</span>
@@ -493,16 +488,9 @@
 			<thead>	<tr> <th>Location</th> <th>Voltage Flicker</th> <th>Load Condition</th> </tr> </thead>
 			</table>
 			<script type="text/javascript">
-				var flickerViolations = allOutputData['flickerViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<flickerViolations.length; i++) {
-					content = '<td>' + flickerViolations[i][0] + '</td><td>' + flickerViolations[i][1].toFixed(2) + '&percnt;</td><td>' + flickerViolations[i][2] + '</td>';
-					if (flickerViolations[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("flickerViolations").innerHTML += totalContent;
+				allOutputData['flickerViolations'].forEach(function(v) {
+					addRow('flickerViolations', [v[0], v[1].toFixed(2) + '%', v[2]], v[3])
+				})
 			</script> 
 			<span style="color: red">Voltage flicker values greater or equal to the input flicker threshold are displayed in red</span>
 		</div>
@@ -513,16 +501,9 @@
 			<thead><tr> <th>Location</th> <th>Line Load (&percnt; rating)</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var thermalViolations = allOutputData['thermalViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<thermalViolations.length; i++) {
-					content = '<td>' + thermalViolations[i][0] + '</td><td>' + thermalViolations[i][1].toFixed(2) + '&percnt;</td><td>' + thermalViolations[i][2] + '</td>';
-					if (thermalViolations[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("thermalViolations").innerHTML += totalContent;
+				allOutputData['thermalViolations'].forEach(function(v) {
+					addRow('thermalViolations', [v[0], v[1].toFixed(2) + '%', v[2]], v[3])
+				})
 			</script> 
 			<span style="color: red">Line loading values greater or equal to the input threshold are displayed in red</span>
 		</div>
@@ -533,18 +514,9 @@
 			<thead><tr> <th>Location</th> <th>Power</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var reversePowerFlow = allOutputData['reversePowerFlow'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<reversePowerFlow.length; i++) {
-					content = '<td>' + reversePowerFlow[i][0] + '</td><td>' + 
-						reversePowerFlow[i][1].toFixed(2) + '</td><td>' + 
-						reversePowerFlow[i][2] + '</td>';
-					if (reversePowerFlow[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("reversePowerFlow").innerHTML += totalContent;
+				allOutputData['reversePowerFlow'].forEach(function(v) {
+					addRow('reversePowerFlow', [v[0], v[1].toFixed(2), v[2]], v[3])
+				})
 			</script> 
 			<span style="color: red">Reverse power flow violations displayed in red</span>
 		</div>
@@ -555,18 +527,9 @@
 			<thead><tr> <th>Load Condition</th> <th>Location</th> <th>Tap Position DER On</th> <th>Tap Position DER Off</th> <th>Difference</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var tapViolations = allOutputData['tapViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<tapViolations.length; i++) {
-					content = '<td>' + tapViolations[i][0] + '</td><td>' + tapViolations[i][1] + 
-					'</td><td>' + tapViolations[i][2] + '</td><td>' + tapViolations[i][3] + 
-					'</td><td>' + tapViolations[i][4] + '</td>';
-					if (tapViolations[i][5] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("tapChanges").innerHTML += totalContent;
+				allOutputData['tapViolations'].forEach(function(v) {
+					addRow('tapChanges', [v[0], v[1], v[2], v[3], v[4]], v[5])
+				})
 			</script> 
 			<span style="color: red">Tap change differences greater or equal to the input max tap change difference are displayed in red</span>
 		</div>
@@ -585,17 +548,9 @@
 			</tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultBreaker = allOutputData['faultBreaker'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultBreaker.length; i++) {
-					content = '<td>' + faultBreaker[i][0] + '</td><td>' + 
-						faultBreaker[i][1] + '</td><td>' + faultBreaker[i][2].toFixed(2) + 
-						'</td><td>' + faultBreaker[i][3].toFixed(2) + '</td><td>' + 
-						faultBreaker[i][4].toFixed(2) + '</td>';
-					content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultBreaker").innerHTML += totalContent;
+				allOutputData['faultBreaker'].forEach(function(v) {
+					addRow('faultBreaker', [v[0], v[1], v[2].toFixed(2), v[3].toFixed(2), v[4].toFixed(2)])
+				})
 			</script>
 		</div>
 		<div class="content tableContainer">
@@ -610,17 +565,9 @@
 			</tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultStepUp = allOutputData['faultStepUp'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultStepUp.length; i++) {
-					content = '<td>' + faultStepUp[i][0] + '</td><td>' + 
-						faultStepUp[i][1] + '</td><td>' + faultStepUp[i][2].toFixed(2) + 
-						'</td><td>' + faultStepUp[i][3].toFixed(2) + '</td><td>' + 
-						faultStepUp[i][4].toFixed(2) + '</td>';
-					content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultStepUp").innerHTML += totalContent;
+				allOutputData['faultStepUp'].forEach(function(v) {
+					addRow('faultStepUp', [v[0], v[1], v[2].toFixed(2), v[3].toFixed(2), v[4].toFixed(2)])
+				})
 			</script> 
 		</div>
 
@@ -630,22 +577,9 @@
 			<thead><tr> <th>Load Condition</th> <th>Fault Location</th> <th>Fault Type</th> <th>Measurement Location</th> <th>Pre-fault Current</th> <th>Post-fault Current</th> <th>&percnt; Change</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultCurrentViolations=allOutputData['faultCurrentViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultCurrentViolations.length; i++) {
-					content = '<td>' + faultCurrentViolations[i][0] + '</td><td>' +
-						faultCurrentViolations[i][1] + '</td><td>' +
-						faultCurrentViolations[i][2] + '</td><td>' + 
-						faultCurrentViolations[i][3] + '</td><td>' + 
-						faultCurrentViolations[i][4].toFixed(2) + '</td><td>' + 
-						faultCurrentViolations[i][5].toFixed(2) + '</td><td>' + 
-						faultCurrentViolations[i][6].toFixed(2) + '</td>';
-					if (faultCurrentViolations[i][7] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultCurrentViolations").innerHTML += totalContent;
+				allOutputData['faultCurrentViolations'].forEach(function(v) {
+					addRow('faultCurrentViolations', [v[0], v[1], v[2], v[3], v[4].toFixed(2), v[5].toFixed(2), v[6].toFixed(2)], v[7])
+				})
 			</script> 
 			<span style="color: red">Fault current differences as a percent of the pre-fault current that are greater than or equal to the input threshold are displayed in red</span>
 		</div>
@@ -657,21 +591,9 @@
 			<thead><tr> <th>DER Status</th> <th>Fault Location</th> <th>Fault Type</th> <th>Pre-fault Voltage</th> <th>Post-fault Voltage</th> <th>Post-fault Percent</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultPOIVolts=allOutputData['faultPOIVolts'];
-				var content = ''; var totalContent ='';
-				for (var i = 0; i<faultPOIVolts.length; i++) {
-					content = '<td>' + faultPOIVolts[i][0] + '</td><td>' +
-						faultPOIVolts[i][1] + '</td><td>' + 
-						faultPOIVolts[i][2] + '</td><td>' + 
-						faultPOIVolts[i][3].toFixed(2) + '</td><td>' + 
-						faultPOIVolts[i][4].toFixed(2) + '</td><td>' + 
-						faultPOIVolts[i][5].toFixed(2) + '</td>';
-					if (faultPOIVolts[i][6] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultPOIVolts").innerHTML += totalContent;
+				allOutputData['faultPOIVolts'].forEach(function(v) {
+					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5].toFixed(2)], v[6])
+				})
 			</script> 
 			<span style="color: red">Post-fault voltage  values as a percent of the pre-fault voltage that are greater than or equal to the input threshold are displayed in red</span>
 		</div>

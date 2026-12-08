@@ -5,22 +5,20 @@ installing a new technology) and then see how that change impacts feeder power f
 model also performs a simple cost/benefit analysis.
 """
 
-import json, os, sys, tempfile, webbrowser, time, shutil, datetime, subprocess, math, multiprocessing, traceback
+import json, os, sys, time, shutil, datetime, subprocess, math, multiprocessing, traceback
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import reduce
-from jinja2 import Template
 from flask import session
 
 # OMF imports
-import omf
-from omf import feeder, weather, web
+from omf import weather, web
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-fileName = os.path.basename(__file__)
-modelName = fileName[0:fileName.rfind('.')]
+modelName, template = metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
 tooltip = "The gridlabMulti model allows you to run multiple instances of GridLAB-D and compare their output visually."
@@ -28,48 +26,6 @@ tooltip = "The gridlabMulti model allows you to run multiple instances of GridLA
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
 _omfDir = os.path.dirname(_myDir)
-
-# Our HTML template for the interface:
-with open(pJoin(_myDir,modelName+".html"),"r") as tempFile:
-	template = Template(tempFile.read())
-
-def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
-	''' Render the model template to an HTML string.
-	By default render a blank one for new input.
-	If modelDir is valid, render results post-model-run.
-	If absolutePaths, the HTML can be opened without a server. '''
-	try:
-		with open(pJoin(modelDir,"allInputData.json")) as f:
-			inJson = json.load(f)
-		modelPath, modelName = pSplit(modelDir)
-		deepPath, user = pSplit(modelPath)
-		inJson["modelName"] = modelName
-		inJson["user"] = user
-		modelType = inJson["modelType"]
-		template = getattr(omf.models, modelType).template
-		allInputData = json.dumps(inJson)
-	except IOError:
-		allInputData = None
-	try:
-		with open(pJoin(modelDir,"allOutputData.json")) as f:
-			allOutputData = f.read()
-	except IOError:
-		allOutputData = None
-	if absolutePaths:
-		# Parent of current folder.
-		pathPrefix = _omfDir
-	else:
-		pathPrefix = ""
-	return template.render(allInputData=allInputData,
-		allOutputData=allOutputData, modelStatus=getStatus(modelDir), pathPrefix=pathPrefix,
-		datastoreNames=datastoreNames, modelName=modelType)
-
-def renderAndShow(modelDir, datastoreNames={}):
-	''' Render and open a template (blank or with output) in a local browser. '''
-	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False) as temp:
-		temp.write(renderTemplate(modelDir, absolutePaths=True))
-		temp.flush()
-		webbrowser.open("file://" + temp.name)
 
 def getStatus(modelDir):
 	''' Is the model stopped, running or finished? '''
@@ -195,34 +151,29 @@ def runForeground(modelDir, test_mode=False):
 			# Std Err and Std Out
 			cleanOut['stderr'] = rawOut['stderr']
 			cleanOut['stdout'] = rawOut['stdout']
-			# Time Stamps
-			for key in rawOut:
-				if '# timestamp' in rawOut[key]:
-					cleanOut['timeStamps'] = rawOut[key]['# timestamp']
-					break
-				elif '# property.. timestamp' in rawOut[key]:
-					cleanOut['timeStamps'] = rawOut[key]['# property.. timestamp']
-				else:
-					cleanOut['timeStamps'] = []
-			# Day/Month Aggregation Setup:
-			stamps = cleanOut.get('timeStamps',[])
-			level = inputDict.get('simLengthUnits','hours')
+			# Collectors can start one interval later than climate and inverter recorders.
+			stamps = alignRecorders(rawOut)
+			cleanOut['timeStamps'] = stamps
+			level = inputDict.get('simLengthUnits', 'hours')
+			# Tariffs use real watts at the recorder interval, including the hourly peaks of a Days run.
+			watts = vecSum(*(data['sum(power_in.real)'] for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
+			cleanOut['billing'] = {'watts': watts, 'stamps': stamps, 'hours': 1/60 if level == 'minutes' else 1}
 			# Climate
 			for key in rawOut:
 				if key.startswith('Climate_') and key.endswith('.csv'):
 					cleanOut['climate'] = {}
-					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level)
-					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level)
-					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level)
-					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level)
-					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level)
+					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level, stamps)
+					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level, stamps)
+					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
+					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
+					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level, stamps)
 			# Voltage Band
 			if 'VoltageJiggle.csv' in rawOut:
 				cleanOut['allMeterVoltages'] = {}
-				cleanOut['allMeterVoltages']['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level)
-				cleanOut['allMeterVoltages']['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level)
-				cleanOut['allMeterVoltages']['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level)
-				cleanOut['allMeterVoltages']['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level)
+				cleanOut['allMeterVoltages']['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
+				cleanOut['allMeterVoltages']['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
+				cleanOut['allMeterVoltages']['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level, stamps)
+				cleanOut['allMeterVoltages']['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
 			cleanOut['allMeterVoltages']['stdDevPos'] = [(x+y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
 			cleanOut['allMeterVoltages']['stdDevNeg'] = [(x-y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
 			# Total # of meters
@@ -236,12 +187,15 @@ def runForeground(modelDir, test_mode=False):
 			# Power Consumption
 			cleanOut['Consumption'] = {}
 			# Set default value to be 0, avoiding missing value when computing Loads
-			cleanOut['Consumption']['Power'] = [0] * int(inputDict["simLength"])
-			cleanOut['Consumption']['Losses'] = [0] * int(inputDict["simLength"])
-			cleanOut['Consumption']['DG'] = [0] * int(inputDict["simLength"])
+			if level in ('days', 'months'):
+				cleanOut['Consumption']['sampleHours'] = hdmAgg(stamps, len, level, stamps)
+			sampleCount = len(cleanOut['Consumption'].get('sampleHours', stamps))
+			cleanOut['Consumption']['Power'] = [0] * sampleCount
+			cleanOut['Consumption']['Losses'] = [0] * sampleCount
+			cleanOut['Consumption']['DG'] = [0] * sampleCount
 			for key in rawOut:
 				if key.startswith('SwingKids_') and key.endswith('.csv'):
-					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level)
+					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level, stamps)
 					if 'Power' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['Power'] = oneSwingPower
 					else:
@@ -253,7 +207,7 @@ def runForeground(modelDir, test_mode=False):
 					imagA = rawOut[key]['power_A.imag']
 					imagB = rawOut[key]['power_B.imag']
 					imagC = rawOut[key]['power_C.imag']
-					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
+					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
 					if 'DG' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['DG'] = oneDgPower
 					else:
@@ -275,7 +229,7 @@ def runForeground(modelDir, test_mode=False):
 					powerB = vecProd(vecPyth(vrB,viB),vecPyth(crB,ciB))
 					powerC = vecProd(vecPyth(vrC,viC),vecPyth(crC,ciC))
 					# HACK: multiply by negative one because turbine power sign is opposite all other DG:
-					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level)]
+					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level, stamps)]
 					if 'DG' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['DG'] = oneDgPower
 					else:
@@ -287,7 +241,7 @@ def runForeground(modelDir, test_mode=False):
 					imagB = rawOut[key]['sum(power_losses_B.imag)']
 					realC = rawOut[key]['sum(power_losses_C.real)']
 					imagC = rawOut[key]['sum(power_losses_C.imag)']
-					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
+					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
 					if 'Losses' not in cleanOut['Consumption']:
 						cleanOut['Consumption']['Losses'] = oneLoss
 					else:
@@ -333,13 +287,14 @@ def runForeground(modelDir, test_mode=False):
 						output["failures"]["feeder_" + str(os.path.split(root)[-1])] = {"stderr": tempString}
 						continue
 			# dump simulated data into dict
-			if "allOutputData.json" in files:
+			if root != os.fspath(modelDir) and "allOutputData.json" in files:
 				with open(pJoin(root, "allOutputData.json"), "r") as feederOutputData:
 					numOfFeeders += 1
 					feederOutput = json.load(feederOutputData)
 					# TODO: a better feeder name
 					output["feeder_"+str(os.path.split(root)[-1])] = {}
 					output["feeder_"+str(os.path.split(root)[-1])]["Consumption"] = feederOutput["Consumption"]
+					output["feeder_"+str(os.path.split(root)[-1])]["billing"] = feederOutput["billing"]
 					output["feeder_"+str(os.path.split(root)[-1])]["allMeterVoltages"] = feederOutput["allMeterVoltages"]
 					output["feeder_"+str(os.path.split(root)[-1])]["stderr"] = feederOutput["stderr"]
 					output["feeder_"+str(os.path.split(root)[-1])]["stdout"] = feederOutput["stdout"]
@@ -392,11 +347,31 @@ def runForeground(modelDir, test_mode=False):
 		except Exception as e:
 			print("Failed sending model status email to user: ", email, ", with exception: \n", e)
 
+def alignRecorders(raw):
+	"""Align model series to the instants at which the swing collectors measured power."""
+	def stampKey(data):
+		return '# timestamp' if '# timestamp' in data else '# property.. timestamp'
+	swing = next((data for name, data in raw.items() if name.startswith('SwingKids_') and name.endswith('.csv')), {})
+	stamps = swing.get(stampKey(swing), [])
+	if not stamps:
+		raise ValueError('No substation power samples were recorded. Try a longer simulation.')
+	for name, data in raw.items():
+		if not name.endswith('.csv') or not (name.startswith(('Climate_', 'Inverter_', 'Windmill_', 'SwingKids_')) or name.endswith('Losses.csv') or name == 'VoltageJiggle.csv'):
+			continue
+		times = data[stampKey(data)]
+		if times != stamps:
+			index = {stamp: i for i, stamp in enumerate(times)}
+			if any(stamp not in index for stamp in stamps):
+				raise ValueError(f'{name} is missing samples recorded at the substation.')
+			positions = [index[stamp] for stamp in stamps]
+			raw[name] = {key: [values[i] for i in positions] for key, values in data.items()}
+	return stamps
+
 def avg(inList):
 	''' Average a list. Really wish this was built-in. '''
 	return sum(inList)/len(inList)
 
-def hdmAgg(series, func, level):
+def hdmAgg(series, func, level, stamps):
 	''' Simple hour/day/month aggregation for Gridlab. '''
 	if level in ['days','months']:
 		return aggSeries(stamps, series, func, level)
@@ -512,6 +487,15 @@ def _tests():
 	renderAndShow(modelLoc)
 	# Run the model.
 	runForeground(modelLoc, test_mode=True)
+	# Compare the published timestamps and real-power series with the raw collector, including its delayed first record.
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		out = json.load(f)
+	for i in range(1, out['numOfFeeders'] + 1):
+		name = out['feederName' + str(i)]
+		bill = out['feeder_' + name]['billing']
+		raw = gridlabd.anaDataTree(pJoin(modelLoc, name), lambda key: key.startswith('SwingKids_'))
+		assert bill['stamps'] == out['timeStamps'] == next(iter(raw.values()))['# property.. timestamp']
+		assert bill['watts'] == vecSum(*(series['sum(power_in.real)'] for series in raw.values()))
 	## Cancel the model.
 	# time.sleep(2)
 	# cancel(modelLoc)

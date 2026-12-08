@@ -83,10 +83,9 @@ Results appear below the inputs after the run finishes. Charts can be zoomed by 
 
 ## Related Models
 
-- [solarFinancial](Models-~-solarFinancial.md): runs the same PVWatts generation step and adds an owner cash flow with ROI, NPV and IRR.
+- [solarFinancial](Models-~-solarFinancial.md): runs the same PVWatts generation step and adds an owner cash flow with ROI, NPV and IRR, or, for a utility-scale co-op plant, a bottom-up cost build and levelized cost of energy under several financing structures.
 - [solarConsumer](Models-~-solarConsumer.md): uses the same NSRDB and PVWatts generation step to compare a household's lifetime electricity cost with no solar against buying a rooftop system, a PPA/lease or a community-solar subscription.
 - [solarCashflow](Models-~-solarCashflow.md): uses the same generation step to show how member-owned rooftop solar changes a distribution co-op's power purchases, revenue and member bills.
-- [solarSunda](Models-~-solarSunda.md): uses the same generation step for a utility-scale co-op plant, with a bottom-up cost build and levelized cost of energy under several financing structures.
 - [hostingExpansion](Models-~-hostingExpansion.md): uses the same PySAM PVWatts wrapper, with historical NSRDB weather, to build PV profiles for hosting capacity studies.
 - [weatherPull](Models-~-weatherPull.md): downloads a year of hourly weather data from several sources, including NSRDB, without running a PV simulation.
 - [microgridDesign](Models-~-microgridDesign.md): finds the lowest life-cycle-cost mix of PV, wind, storage and fossil generation for a site, estimating PV production internally.

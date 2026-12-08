@@ -36,14 +36,14 @@ The **Max Line loading (% rating)** input (`thermalThreshold`, default 100) is t
 
 **Max Fault Voltage at POI (%)** (`faultVoltsThreshold`, default 138) is the post-fault voltage at the POI as a percentage of the pre-fault voltage, at or above which values are highlighted as violations.
 
-The **Peak Load (.csv file)** (`peakLoadData`) and **Min Load (.csv file)** (`minLoadData`) uploads are optional. Each file has no header, and each row is an object key from the .omd feeder tree (the numeric key of the object, not its name), a comma, and a new load value, for example:
+The **Peak Load (.csv file)** (stored as `input_peakLoad.csv`) and **Min Load (.csv file)** (stored as `input_minLoad.csv`) uploads are optional. Each file has no header, and each row is an object key from the .omd feeder tree (the numeric key of the object, not its name), a comma, and a new load value, for example:
 
 ```
 1234,1500.5
 1235,980.0
 ```
 
-The model writes each value into that object's `power_12` property (the load on a triplex node). The model splits the file text on Windows-style line breaks (CRLF, `\r\n`) only. Browsers normally convert line breaks to CRLF when the input form is submitted, so a file uploaded through the model page is usually read correctly whatever its line endings; text that reaches the model with LF-only line breaks is read as a single row. A key that is not in the tree stops the run with an error. Values from a Peak Load file stay in the feeder for the minimum load runs, so a generated minimum load is based on them. There is no example load file in the repository.
+The model writes each value into that object's `power_12` property (the load on a triplex node). Windows and Unix line breaks both work. A key that is not in the tree stops the run with an error. Values from a Peak Load file stay in the feeder for the minimum load runs, so a generated minimum load is based on them. There is no example load file in the repository.
 
 If no peak load file is provided, the loads already in the feeder are used as the peak load. If no minimum load file is provided, the model computes a minimum load for every `triplex_node` that has a `power_12` value as (peak load / 3) + noise, where the noise is the peak load times 10% times a random number drawn from a triangular distribution between -1 and 1 (centered on 0). Other load objects are not changed. The noise is not seeded, so results for the minimum load case vary slightly from run to run.
 
@@ -108,5 +108,4 @@ The Load Flow Analysis radio buttons determine the scenario for which the load f
 - Links without a `continuous_rating` are given a rating of 10^9 A, so they show about 0% line loading.
 - The Current and Line Loading maps pass link (edge) values to the node coloring. Because link names and node names differ in most feeders, nodes on these maps usually fall back to a single default color and the maps do not show current or loading differences. Use the Line Loading and fault current tables for those values.
 - When no minimum load file is supplied, the generated minimum load needs a plain number in each triplex node's `power_12`. Feeders that store loads as complex numbers (for example `123.4+56.7j`) fail with an error unless a Min Load file is provided. The generated minimum load is random, so results vary between runs.
-- The Peak and Min Load files are split on CRLF line breaks only. If the stored file text has LF-only line breaks (for example after editing `allInputData.json` by hand), it is read as a single row and produces an invalid GridLAB-D model.
 - The **Added System Insolation (W/sf)** value acts as a shading factor (value / 1000), not as an insolation in W/sf (see the input description above).

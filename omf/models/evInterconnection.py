@@ -25,7 +25,7 @@ from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf.models import voltageDrop, faultAnalysis
+from omf.models import voltageDrop
 from omf.solvers import reopt_jl
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -36,13 +36,15 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'GridLAB-D'
 tooltip = "The evInterconnection model simulates EV fleet charging at a site, adds it to the site's load, and shows the effects on feeder voltages, protective devices, and energy costs."
 hidden = False
+# work() saves the feeder with the EV load added under this name, beside the input feeder.
+EV_LOAD_FEEDER = 'Olin Barre Fault - evInterconnection.omd'
 
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
-	# feederName = inputDict["feederName1"]
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
+	# Skip the copy with the EV load added that earlier runs saved in this folder.
+	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER][0][:-4]
 	inputDict["feederName1"] = feederName
 	# Create voltage drop plot.
 	# print "*DEBUG: feederName:", feederName
@@ -143,18 +145,12 @@ def work(modelDir, inputDict):
 	else:
 		yearValue = int(inputDict["year"])
 
-	# Setting up the loadShape file.
-	with open(pJoin(modelDir,"loadShape.csv"),"w") as loadShapeFile:
-		loadShapeFile.write(inputDict['loadShape'])
+	# Read the loadShape file.
 	try:
-		loadShapeList = []
-		with open(pJoin(modelDir,"loadShape.csv"), newline='') as inFile:
-			reader = csv.reader(inFile)
-			for row in reader:
-				loadShapeList.append(row) 
-			if len(loadShapeList)!=8760: raise Exception
+		loadShapeList = list(csv.reader(inputText(modelDir, inputDict, 'loadShapeDataFileName').splitlines()))
+		if len(loadShapeList)!=8760: raise Exception
 	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
+		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough"
 		raise Exception(errorMessage)
 
 	loadShapeValue = [float(x[0]) for x in loadShapeList]
@@ -204,17 +200,12 @@ def work(modelDir, inputDict):
 		customColormap=False,
 		scaleMin=.9,
 		scaleMax=1.1,
-		faultLoc=None,
-		faultType=None,
 		rezSqIn=225,
-		simTime="2000-01-01 0:00:00",
 		workDir=modelDir)
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
-	protDevTable = faultAnalysis.drawTable(
-		pJoin(modelDir, feederName + ".omd"),
-		workDir=modelDir)
+	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"))
 	with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 		tabFile.write(protDevTable)
 	outData['protDevTableHtml'] = protDevTable
@@ -256,7 +247,7 @@ def work(modelDir, inputDict):
 						raise Exception('Specified load name does not correspond to a load object. Make sure the object is of the following types: load, pqload, triplex_node, triplex_meter.')
 					# run gridlab-d simulation with specified load set to max value
 					omd['tree'] = tree
-					feederName2 = "Olin Barre Fault - evInterconnection.omd"
+					feederName2 = EV_LOAD_FEEDER
 					with open(modelDir + '/' + feederName2, "w+") as write_file:
 						json.dump(omd, write_file)
 
@@ -270,10 +261,7 @@ def work(modelDir, inputDict):
 						customColormap=False,
 						scaleMin=.9,
 						scaleMax=1.1,
-						faultLoc=None,
-						faultType=None,
 						rezSqIn=225,
-						simTime="2000-01-01 0:00:00",
 						workDir=modelDir,
 						loadLoc=loadName)
 					# loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
@@ -282,9 +270,7 @@ def work(modelDir, inputDict):
 					# outData['loadProtDevTableHtml'] = loadProtDevTable
 					# with open(pJoin(modelDir, "loadVoltPlot.png"),"rb") as inFile:
 					# 	outData["loadVoltageDrop"] = inFile.read().encode("base64")
-					tempProtDevTable = faultAnalysis.drawTable(
-						pJoin(modelDir, feederName2),
-						workDir=modelDir)
+					tempProtDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName2))
 					return tempVoltPlotChart, tempProtDevTable
 				else:
 					print("Didn't find the gridlab object named " + loadName)
@@ -396,8 +382,6 @@ def work(modelDir, inputDict):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", fName)) as f:
-		load_shape = f.read()
 	defaultInputs = {
 		"feederName1": "Olin Barre Fault",
 		"modelType": modelName,
@@ -416,7 +400,7 @@ def new(modelDir):
 		"maxCharge": "50",
 		"gasCost": "2.70",
 		"workload": "40",
-		"loadShape": load_shape,
+		"loadShapeDataFileName": "input_loadShape.csv",
 		"fileName": fName,
 		"loadName": "62474211556",
 		"rezSqIn": "400",
@@ -426,7 +410,7 @@ def new(modelDir):
 		"year": '2001',
 		"demandCost": '0.1'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
@@ -486,7 +470,7 @@ def plotMaxLoadShape(loadShape=None, combined_load=None, hourly_con=None, REopt_
 
 	def maxLoadShape(load_vec, daily_vec, REopt_vec):
 		maxLoadShapeImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		plt.ylim(0.0, 1.15*max_val)
 		if len(load_vec) != 0:
 			plt.stackplot(list(range(len(load_vec))), load_vec, daily_vec)
@@ -508,7 +492,7 @@ def plotMaxLoadShape(loadShape=None, combined_load=None, hourly_con=None, REopt_
 	def carpet_plot(load_vec, daily_vec):
 		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
 		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		for i in range(1,371):
 			# x = np.random.rand(24)
 			x = list(load_vec[i*24:i*24 + 24])
@@ -601,7 +585,7 @@ def plotEVShape(modelDir, numVehicles=None, chargeRate=None, batterySize=None, s
 	def carpet_plot(load_vec, daily_vec):
 		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
 		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
+		plt.style.use('seaborn-v0_8')
 		for i in range(1,371):
 			# x = np.random.rand(24)
 			x = list(load_vec[i*24:i*24 + 24])

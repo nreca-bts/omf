@@ -16,7 +16,7 @@
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
@@ -35,7 +35,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -86,11 +86,11 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">System Capacity (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
@@ -113,7 +113,7 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Site ID<span class="classic">bus name or site id. ex: "bus3131"</span></label>
-				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.-]*$" required="required">
+				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.\-]*$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Target Hosting Capacity (MW) <span class="classic">Target Hosting Capacity in MW.</span></label>
@@ -201,7 +201,7 @@
 		</table>
 	</div>
 	<script type="text/javascript">
-		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] }};
+		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] | tojson }};
 		var optUpgSortAscending = {{ 'true' if allOutputDataDict["optUpg_defaultSortDirection"] == 'asc' else 'false' }};
 
 		function sortOptUpgTable(columnIndex, keepDirection) {

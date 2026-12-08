@@ -1,0 +1,148 @@
+<head>
+	{% from 'fileChooser.html' import file_chooser with context %}
+	{{ omfHeaders }}
+	<style>
+		th {position:sticky; top:0; background-color:white;}
+		td, th {padding:7 0 5 20; text-align:left; font-size:0.8em; border:1px solid #cccccc;}
+		@media print {.scrollTable {overflow-y:visible !important; max-height:none !important;}}
+	</style>
+	{% macro outputTable(key, scroll=False) -%}
+	<div class="tightContent{% if scroll %} scrollTable{% endif %}"{% if scroll %} style="max-height:340px; overflow-y:auto;"{% endif %}>
+		<table style="margin:5px; width:990px;">
+			<tr>{% for heading in allOutputDataDict[key + 'Headings'] %}<th>{{ heading }}</th>{% endfor %}</tr>
+			{% for row in allOutputDataDict[key + 'Values'] %}
+			<tr>{% for value in row %}<td>{{ value }}</td>{% endfor %}</tr>
+			{% endfor %}
+		</table>
+	</div>
+	{%- endmacro %}
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
+			<div class="shortInput">
+				<label>Model Type <a href="/docs/Models-~-workPlan" target="_blank">Help?</a></label>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>Model Name</label>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
+			</div>
+			<div class="shortInput">
+				<label>User</label>
+				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>Created</label>
+				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>Run Time</label>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
+			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Circuit and Load Forecast</p>
+			</div>
+			<hr>
+			<div class="shortInput">
+				<label class="tooltip">Circuit<span class="classic">OpenDSS circuit whose loads are today's peak. Open the editor to change or import one.</span></label>
+				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
+				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Base Year<span class="classic">Year of the peak the feeder's loads represent. The CWP starts the year after.</span></label>
+				<input type="text" id="baseYear" name="baseYear" value="{{allInputDataDict.baseYear}}" pattern="^\d{4}$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Load Growth (%/yr)<span class="classic">Yearly peak growth from your RUS-approved load forecast (power requirements study). Every load grows by it.</span></label>
+				<input type="text" id="loadGrowth" name="loadGrowth" value="{{allInputDataDict.loadGrowth}}" pattern="^-?\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">CWP Years<span class="classic">Years covered by the construction work plan. RUS: typically 4 (7 CFR 1710.251).</span></label>
+				<input type="text" id="cwpYears" name="cwpYears" value="{{allInputDataDict.cwpYears}}" pattern="^\d+$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Long-Range Years<span class="classic">Last study year. RUS long-range plans cover 10 to 20 years or more.</span></label>
+				<input type="text" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" pattern="^\d+$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">New Loads File<span class="classic">Optional .csv of known new loads with columns year, bus, kw, pf. Each load is added at its stated kW from that year on and does not grow. Clear it for none.</span></label>
+				{{ file_chooser('newLoadsDataFile', 'newLoadsUIDisplay', data_file_name_id='newLoadsDataFileName', accept='.csv') }}
+			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Design Criteria (RUS Bulletin 1724D-101B defaults; agree them with your GFR)</p>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Min Primary Voltage (V)<span class="classic">Lowest primary voltage on a 120 V base. 118 V is an 8 V drop from 126 V.</span></label>
+				<input type="text" id="lowVoltsThreshold" name="lowVoltsThreshold" value="{{allInputDataDict.lowVoltsThreshold}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Max Primary Voltage (V)<span class="classic">Highest primary voltage on a 120 V base. ANSI C84.1 Range A allows 126 V.</span></label>
+				<input type="text" id="highVoltsThreshold" name="highVoltsThreshold" value="{{allInputDataDict.highVoltsThreshold}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Line Limit (%)<span class="classic">Highest conductor loading at peak, in percent of the ampacity (normamps) stated in the feeder.</span></label>
+				<input type="text" id="lineThreshold" name="lineThreshold" value="{{allInputDataDict.lineThreshold}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Transformer Limit (%)<span class="classic">Highest substation (power) transformer loading at peak, in percent of nameplate kVA.</span></label>
+				<input type="text" id="transformerThreshold" name="transformerThreshold" value="{{allInputDataDict.transformerThreshold}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Regulator Limit (%)<span class="classic">Highest voltage regulator loading at peak, in percent of nameplate kVA.</span></label>
+				<input type="text" id="regulatorThreshold" name="regulatorThreshold" value="{{allInputDataDict.regulatorThreshold}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Unit Costs (use your historical averages)</p>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Reconductor ($/mile)<span class="classic">Installed cost per mile of reconductoring, net of contributions.</span></label>
+				<input type="text" id="reconductorCost" name="reconductorCost" value="{{allInputDataDict.reconductorCost}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Transformer ($/kVA)<span class="classic">Installed cost per kVA of a replacement substation transformer.</span></label>
+				<input type="text" id="transformerCost" name="transformerCost" value="{{allInputDataDict.transformerCost}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Regulator ($ each)<span class="classic">Installed cost of a voltage regulator bank.</span></label>
+				<input type="text" id="regulatorCost" name="regulatorCost" value="{{allInputDataDict.regulatorCost}}" pattern="^\d+\.?\d*$" required="required"/>
+			</div>
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% for note in allOutputDataDict['notes'] %}
+	<div class="tightContent"><p style="padding:8px;"><span style="color:cadetblue; font-weight:bold;">NOTE: </span>{{ note }}</p></div>
+	{% endfor %}
+	<p class="reportTitle" style="page-break-before:always">Summary</p>
+	{{ outputTable('summary') }}
+	<p class="reportTitle">First-Pass Projects</p>
+	{{ outputTable('project', scroll=True) }}
+	<p class="reportTitle">Cost by RUS Construction Code</p>
+	{{ outputTable('code') }}
+	{% if allOutputDataDict['violationMap'] %}
+	<p class="reportTitle">Map: Year Each Element First Fails (gray never fails)</p>
+	<div id="violationMap" class="tightContent"></div>
+	<script>
+		var iframe = document.createElement('iframe')
+		iframe.style = 'width:1000px; height:800px; border-radius:8px;'
+		document.getElementById('violationMap').appendChild(iframe)
+		iframe.contentWindow.document.open()
+		iframe.contentWindow.document.write(allOutputData['violationMap'])
+		iframe.contentWindow.document.close()
+	</script>
+	{% endif %}
+	<p class="reportTitle">Substation Transformer and Regulator Loading (% of nameplate)</p>
+	{{ outputTable('equipment') }}
+	<p class="reportTitle">Failed Checks</p>
+	{{ outputTable('violation', scroll=True) }}
+	<p class="reportTitle">Peak Study by Year</p>
+	{{ outputTable('year', scroll=True) }}
+	<div id="output">
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>

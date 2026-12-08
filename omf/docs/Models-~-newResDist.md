@@ -1,14 +1,14 @@
 ## Introduction
 
-`newResDist` (Outage and Mitigation Modeling) is an early-stage, OpenDSS-based restructure of the [resilientDist](Models-~-resilientDist.md) model. It is meant to answer: when a recorded outage takes out a line on a feeder, which loads lose power, which mitigations (undergrounding, vegetation clearance, a recloser or backup generation) fit the outage's cause and component, and what would they cost?
+`newResDist` (Outage and Mitigation Modeling) is an early-stage, OpenDSS-based restructure of the retired resilientDist model. It is meant to answer: when a recorded outage takes out a line on a feeder, which loads lose power, which mitigations (undergrounding, vegetation clearance, a recloser or backup generation) fit the outage's cause and component, and what would they cost?
 
-The model is a prototype. It appears in the New Model menu, but in its current state a run does not complete (see Assumptions and Limitations). This page describes the inputs and the intended workflow as they exist in the code today. It uses OpenDSS through the OMF's `omf.solvers.opendss` package; the mitigation matching is a rule table written in Python.
+The model is a prototype. It is hidden, so it does not appear in the New Model menu, because in its current state a run does not complete (see Assumptions and Limitations). This page describes the inputs and the intended workflow as they exist in the code today. It uses OpenDSS through the OMF's `omf.solvers.opendss` package; the mitigation matching is a rule table written in Python.
 
 ## Walkthrough
 
 ### Running the example
 
-1. From the OMF home page, choose **New Model > newResDist** and name the model.
+1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/newResDist.py` with a new model folder.
 2. The new model is filled with:
    - Feeder: the Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
    - Outage data: `omf/static/testFiles/newResDist/input_previousOutageData.csv`, copied into the model folder.
@@ -64,10 +64,7 @@ The example file does not match the default feeder: its lines (`line_20549`, `li
 
 ### Outputs
 
-When a run finishes, the page is set up to show:
-
-1. **Hosting Capacity Map.** A panel that loads a map file (`geoJson_offline.html`) from the model folder. The model does not create this file yet.
-2. **Raw Input and Output Files.** Download links for files in the model folder, such as `circuit.dss`, `outage_circuit.dss` and `voltages.csv`.
+When a run finishes, the page is set up to show **Raw Input and Output Files**: download links for files in the model folder, such as `circuit.dss`, `outage_circuit.dss` and `voltages.csv`.
 
 The mitigation list and costs are stored in the model's output data (`mitigation_costs`) but are not displayed.
 
@@ -101,7 +98,6 @@ The intended workflow in `work()` is:
   - The power-flow step passes a path object to the OpenDSS helper, which expects a text path and fails on it.
   - `mitigation_circuit.dss` is never created.
   - The cost function is called with fewer arguments than it requires.
-  - The map file for the output panel is never created.
 - A chosen Outage Data Input File is saved in the model folder when you run the model; with no new file, the CSV copied in when the model was created is used.
 - Only the first row of the outage CSV is considered.
 - In the rule table, a mitigation with any excluded causes (undergrounding, recloser) can never match, because the code tests whether the exclusion list is empty rather than whether the cause is in it.
@@ -111,7 +107,6 @@ The intended workflow in `work()` is:
 
 ## Related Models
 
-- [resilientDist](Models-~-resilientDist.md): the working predecessor. It optimizes line hardening, switches, new lines and DG against weather damage scenarios using GFM, GridLAB-D and RDT.
 - [outageCost](Models-~-outageCost.md): computes SAIDI/SAIFI/MAIFI and an outage timeline and map from an outage-history CSV on a feeder.
 - [smartSwitching](Models-~-smartSwitching.md): estimates the reliability benefit of adding a recloser, one of the mitigations listed here.
-- [faultAnalysis](Models-~-faultAnalysis.md): injects faults into a circuit and reports fault currents, voltages and protective device response.
+- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a fault into a circuit and reports the protective device response and the voltages and currents it leaves.

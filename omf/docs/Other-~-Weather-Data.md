@@ -1,7 +1,7 @@
 Many OMF models use weather data. If you don't have a source of your own, we recommend one of the following.
 
 The following models require temperature data:
-[vbatDispatch](./Models-~-vbatDispatch)
+[vbatDispatch](./Models-~-vbatDispatch.md)
 
 ## Iowa State METAR Database
 

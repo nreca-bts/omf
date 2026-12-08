@@ -33,7 +33,7 @@ longDict = {
 
 **/omf/** - Packaging and installation files.
 
-**/omf/omf/** - Libraries used across multiple modules. Weather, geospatial, load modeling, forecasting, circuit conversion, etc.
+**/omf/omf/** - Libraries used across multiple modules. Weather, geospatial, forecasting, transmission network conversion, etc. GridLAB-D's feeder, load modeling, and Milsoft and CYME conversion code is in /omf/omf/solvers/gridlabd/; the old omf.feeder-style imports are deprecated aliases.
 
 **/omf/web.py** - The web server code. Each function maps a url (e.g. omf.coop/listAnalayses) to python code that generates the result.
 

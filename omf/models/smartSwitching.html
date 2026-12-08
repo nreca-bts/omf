@@ -20,8 +20,7 @@
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<!-- onload function ensures plotly is loaded to display graphs -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
@@ -39,7 +38,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -64,7 +63,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
+				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Generate Random Faults?<span class="classic">If yes, generate a random set of faults using a distribution; if no, use the input .csv file to generate faults manually.</span></label>
@@ -172,7 +171,7 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Outage Cost Comparison</p>
 		<div id="outageCostCalc" class="tightContent">
-			{{ allOutputDataDict['costStatsHtml'] }}
+			{{ allOutputDataDict['costStatsHtml'] | safe }}
 		</div>
 		<p class="reportTitle">Change in SAIDI/SAIFI and MAIFI Values</p>
 		<div id="fig1" class="tightContent">

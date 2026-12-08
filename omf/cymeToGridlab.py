@@ -1,9 +1,9 @@
 '''Moved to omf.solvers.gridlabd.cymeToGridlab, alongside the GridLAB-D solver it supports.
 
-This alias keeps old imports working: "import omf.cymeToGridlab", "from omf import cymeToGridlab" and
-"from omf.cymeToGridlab import ..." all give the same module object as the new location.
+This alias keeps old imports such as "import omf.cymeToGridlab" and "from omf.cymeToGridlab import ..." working
+until it is removed. They give the same module object as the new location, with a
+DeprecationWarning that asks callers to import from omf.solvers.gridlabd.cymeToGridlab.
 '''
 import sys
-from omf.solvers.gridlabd import cymeToGridlab as _module
-
-sys.modules[__name__] = _module
+import omf
+sys.modules[__name__] = omf._moved('cymeToGridlab')

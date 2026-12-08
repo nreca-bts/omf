@@ -24,7 +24,8 @@ from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf import feeder, geo
+from omf import geo
+from omf.solvers.gridlabd import feeder
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -1108,9 +1109,7 @@ def work(modelDir, inputDict):
 	inputDict['feederName1'] = feederName
 	feeder.omdToGlm(modelDir + '/' + feederName + '.omd', modelDir)
 	#test the main functions of the program
-	with open(pJoin(modelDir, inputDict['outageFileName']), 'w') as f:
-		pathToData = f.name
-		f.write(inputDict['outageData'])
+	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
 	plotOuts = valueOfAdditionalRecloser(
 		modelDir + '/' + feederName + '.glm', #GLM Path
 		pathToData,
@@ -1157,8 +1156,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','smartswitch_outagesNew5.csv')) as f:
-		outage_data = f.read()
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'ieee37nodeFaultTester',
@@ -1178,15 +1175,15 @@ def new(modelDir):
 		'simTime': '2000-01-01 0:00:00',
 		'faultType': 'TLG',
 		'sustainedOutageThreshold': '60',
-		'outageFileName': 'outagesNew5.csv',
-		'outageData': outage_data
+		'outageFileName': 'smartswitch_outagesNew5.csv',
+		'outageDataFileName': 'input_outage.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew5.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
 @neoMetaModel_test_setup
 def _tests():

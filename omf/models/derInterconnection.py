@@ -12,7 +12,7 @@ import matplotlib
 from matplotlib import pyplot as plt
 from dateutil import parser
 from dateutil.relativedelta import *
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -196,12 +196,13 @@ def work(modelDir, inputDict):
 
 	# run analysis for both load conditions
 	count = 0
+	peakLoadData = inputText(modelDir, inputDict, 'peakLoadDataFileName')
+	minLoadData = inputText(modelDir, inputDict, 'minLoadDataFileName')
 	for loadCondition in ['Peak', 'Min']:
 
 		# if a peak load file is provided, use it to set peak loads in the tree
-		if (loadCondition == 'Peak') and (inputDict['peakLoadData'] != ''):
-			peakLoadData = inputDict['peakLoadData'].split('\r\n')
-			for data in peakLoadData:
+		if (loadCondition == 'Peak') and (peakLoadData != ''):
+			for data in peakLoadData.split('\n'):
 				if str(data) != '':
 					key = data.split(',')[0]
 					val = data.split(',')[1]
@@ -209,9 +210,8 @@ def work(modelDir, inputDict):
 		
 		elif (loadCondition == 'Min'):
 			# if a min load file is provided use is to set the min loads
-			if inputDict['minLoadData'] != '':
-				minLoadData = inputDict['minLoadData'].split('\r\n')
-				for data in minLoadData:
+			if minLoadData != '':
+				for data in minLoadData.split('\n'):
 					if str(data) != '':
 						key = data.split(',')[0]
 						val = data.split(',')[1]
@@ -829,8 +829,8 @@ def new(modelDir):
 		'newGenerationStepUp': 'addedDerStepUp',
 		'newGenerationBreaker': 'addedDerBreaker',
 		'thermalThreshold': '100',
-		'peakLoadData': '',
-		'minLoadData': '',
+		'peakLoadDataFileName': 'input_peakLoad.csv',
+		'minLoadDataFileName': 'input_minLoad.csv',
 		'tapThreshold': '2',
 		'faultCurrentThreshold': '10',
 		'faultVoltsThreshold': '138',

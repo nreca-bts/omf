@@ -6,16 +6,18 @@
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved solarSunda models, an alias of this model, have no mode and ran the utility-scale financing analysis. #}
+	{% set sunda = allInputDataDict.get('mode', 'sunda' if allInputDataDict.modelType == 'solarSunda' else 'cashFlow') == 'sunda' %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm"action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-solarFinancial" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -29,71 +31,179 @@
 				<label>Run Time</label>
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
+			<div class="shortInput">
+				<label class="tooltip">Mode<span class="classic">Owner Cash Flow values the energy at a retail rate and reports the owner's ROI, NPV and IRR. Utility-Scale Financing estimates what a utility-scale plant costs to build and compares its levelized cost of energy under a direct loan, NCREBs financing, a lease buyback, a tax equity flip and a PPA.</span></label>
+				<select id="mode" name="mode" onchange="showMode()">
+					<option value="cashFlow">Owner Cash Flow</option>
+					<option value="sunda" {% if sunda %}selected{% endif %}>Utility-Scale Financing</option>
+				</select>
+			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Solar System Parameters</p>
 			</div>
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">System Size (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
 				<input type="text" id="systemSize" name="systemSize" value="{{allInputDataDict.systemSize}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Inverter Size (kW-AC)<span class="classic">Size of the total inverters in kW-AC for the system. Used to determine energy clipping in the Hourly System Average Power Output graph.</span></label>
+				<label class="tooltip">Inverter Size (kW-AC)<span class="classic">Size of the total inverters in kW-AC for the system. Used to determine energy clipping in the Hourly System Average Power Output graph. Utility-Scale Financing also sizes the inverters, switchgear and balance of system from it.</span></label>
 				<input type="text" id="inverterSize" name="inverterSize" value="{{allInputDataDict.inverterSize}}" required="required" pattern="^\d+\.?\d*?$">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Inverter &amp; Transformer Efficiency (%)<span class="classic">Combined Inverter and Transformer Efficiency in converting DC power to AC power. The Inverter efficiency can be obtained from the Weighted Efficiency (CEC) Method.</span></label>
 				<input type="text" id="inverterEfficiency" name="inverterEfficiency" value="{{allInputDataDict.inverterEfficiency}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
-				<label class="tooltip">Projected Life of System (Years)<span class="classic">Typical industry standard is 30 years.</span></label>
-				<input type="text" id="lifeSpan" name="lifeSpan" value="{{allInputDataDict.lifeSpan}}" pattern="^\d+$" required="required"/>
+			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="shortInput sunda">
+				<label class="tooltip">Non-Inverter Efficiency (%)<span class="classic">This takes into account losses from soiling, shading, wiring, diode losses, etc. Non-Inverter Efficiency cannot be less than 1%.</span></label>
+				<input type="text" id="nonInverterEfficiency" name="nonInverterEfficiency" value="{{allInputDataDict.nonInverterEfficiency|default('87')}}" pattern="^(100|\d{2}|[1-9])(\.\d+)?$" required="required" />
 			</div>
-			<div class="wideInput">
+			<div class="shortInput cashFlow">
+				<label class="tooltip">Projected Life of System (Years)<span class="classic">Typical industry standard is 30 years.</span></label>
+				<input type="text" id="lifeSpan" name="lifeSpan" value="{{allInputDataDict.lifeSpan|default('30')}}" pattern="^\d+$" required="required"/>
+			</div>
+			<div class="wideInput cashFlow">
 				<p class="inputSectionHeader">Financial Variables</p>
 			</div>
-			<hr>
-			<div class="shortInput">
+			<hr class="cashFlow">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Retail Energy Cost ($/kWh)<span class="classic">Residential rate.</span></label>
-				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost}}" pattern="^\d+\.?\d*$" required="required"/>
+				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost|default('0.10')}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in discounted cashflow analysis output.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate|default('7')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">SREC Cashflow<span class="classic">Annual income expcted from Solar Renewable Energy Credits. Input a value for each year separated by commas. For example, income of 100 dollars for 3 years and then 50 dollars on the 4th year would be entered as <em>100,100,100,50.</em></label>
-				<input type="text" id="srecCashFlow" name="srecCashFlow" value="{{allInputDataDict.srecCashFlow}}" pattern="^(\d,)*\d$" required="required"/>
+				<input type="text" id="srecCashFlow" name="srecCashFlow" value="{{allInputDataDict.srecCashFlow|default('5,5,3,3,2')}}" pattern="^(\d,)*\d$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Installation Cost ($)<span class="classic">Full cost of the system.</span></label>
-				<input type="text" id="installCost" name="installCost" value="{{allInputDataDict.installCost}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="text" id="installCost" name="installCost" value="{{allInputDataDict.installCost|default('100000')}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Op. and Maint. Cost ($)<span class="classic">Annual cost to operate and maintain the system.</span></label>
-				<input type="text" id="omCost" name="omCost" value="{{allInputDataDict.omCost}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="text" id="omCost" name="omCost" value="{{allInputDataDict.omCost|default('1000')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="wideInput sunda">
+				<p class="inputSectionHeader">Construction Costs</p>
+			</div>
+			<hr class="sunda">
+			<div class="shortInput sunda">
+				<label>Land (acres)</label>
+				<input type="text" id="landAmount" name="landAmount" value="{{allInputDataDict.landAmount|default('6')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Land Acquisition<span class="classic">If this is equal to owned, land cost will be zero. Otherwise it will be calculated based on the 'Land Cost' input.</span></label>
+				<select id="landOwnership" name="landOwnership" value="{{allInputDataDict.landOwnership}}">
+					<option value="Owned" {% if allInputDataDict.landOwnership == 'Owned' %}selected{% endif %}>Owned</option>
+					<option value="Purchased" {% if allInputDataDict.landOwnership == 'Purchased' %}selected{% endif %}>Purchased</option>
+					<option value="Leased" {% if allInputDataDict.landOwnership == 'Leased' %}selected{% endif %}>Leased</option>
+				</select>
+			</div>
+			<div class="shortInput sunda">
+				<label>Land Cost ($/acre)</label>
+				<input type="text" id="costAcre" name="costAcre" value="{{allInputDataDict.costAcre|default('10000')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label>Module Cost ($/Wp)</label>
+				<input type="text" id="moduleCost" name="moduleCost" value="{{allInputDataDict.moduleCost|default('0.70')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label>Racking Cost ($/Wp)</label>
+				<input type="text" id="rackCost" name="rackCost" value="{{allInputDataDict.rackCost|default('0.137')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Inverter Unit Cost ($)<span class="classic">For each 500 kW-AC inverter, the SUNDA template cost is $107,000. For smaller systems, a 250 kW-AC inverter is available at $61,963.</span></label>
+				<input type="text" id="inverterCost" name="inverterCost" value="{{allInputDataDict.inverterCost|default('107000')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Mechanical Labor ($/hr)<span class="classic">For installation.</span></label>
+				<input type="text" id="mechLabor" name="mechLabor" value="{{allInputDataDict.mechLabor|default('35')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Electrical Labor ($/hr)<span class="classic">For installation.</span></label>
+				<input type="text" id="elecLabor" name="elecLabor" value="{{allInputDataDict.elecLabor|default('50')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Project Management Cost ($)<span class="classic">Covers the cost for co-op time and expense in doing the project.</span></label>
+				<input type="text" id="pmCost" name="pmCost" value="{{allInputDataDict.pmCost|default('15000')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Interconnect Costs ($)<span class="classic">Costs for connecting from the design included medium voltage transformer to the substation.</span></label>
+				<input type="text" id="interCost" name="interCost" value="{{allInputDataDict.interCost|default('25000')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Development Costs (%)<span class="classic">The consulting, legal and banking costs associated with setting up such a system. If doing a Tax Equity flip this may be as much as 5%.</span></label>
+				<input type="text" id="devCost" name="devCost" value="{{allInputDataDict.devCost|default('2')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required">
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">EPC Markup (%)<span class="classic">Costs as a percent of hardware costs. Usually 10% of Hardware Costs, but some EPCs allow the co-op to directly purchase the big ticket items like PV modules, inverters and racking through National Discount program and only charge the 10% on the balance of the system hardware needed to complete, thus an effective 3% in that case.</span></label>
+				<input type="text" id="EPCRate" name="EPCRate" value="{{allInputDataDict.EPCRate|default('3')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+			</div>
+			<div class="wideInput sunda">
+				<p class="inputSectionHeader">Financing Information</p>
+			</div>
+			<hr class="sunda">
+			<div class="shortInput sunda">
+				<label class="tooltip">Discount Rate (%)<span class="classic">The cost of capital to the co-op. The default is close to the 20yr Treasury-bill rate for the project period.</span></label>
+				<input type="text" id="discRate" name="discRate" value="{{allInputDataDict.discRate|default('2.32')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Loan Interest Rate (%)<span class="classic">Loan interest rate, usually from 2.0% for RUS to 8.5% for a commercial lender.</span></label>
+				<input type="text" id="loanRate" name="loanRate" value="{{allInputDataDict.loanRate|default('2.00')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">NCREB Tax Credit Rate (%)<span class="classic">The rate used by the Treasury Department to calculate the 70% interest reimbursement.</span></label>
+				<input type="text" id="NCREBRate" name="NCREBRate" value="{{allInputDataDict.NCREBRate|default('4.06')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Lease Buyback Rate (%)<span class="classic">Lease buyback effective rate. Only available if there is a for-profit subsidiary owned by the co-op.</span></label>
+				<input type="text" id="taxLeaseRate" name="taxLeaseRate" value="{{allInputDataDict.taxLeaseRate|default('-4.63')}}" pattern="^-?(100|\d{2}|[1-9]|0\.\d*[1-9])(\.\d*[1-9])?" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Targeted Tax Equity Return (%)<span class="classic">Tax equity return rate. Typical Tax equity partners in the renewable market are looking for about 8.5%</span></label>
+				<input type="text" id="taxEquityReturn" name="taxEquityReturn" value="{{allInputDataDict.taxEquityReturn|default('8.50')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Distribution Adder ($/kWH)<span class="classic">An adder for the real costs of distributing the electricity from the PV array to the end customers. Used to provide comparison of PV rate to existing retail rate. </span></label>
+				<input type="text" id="distAdder" name="distAdder" value="{{allInputDataDict.distAdder|default('0')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="wideInput sunda">
+				<p class="inputSectionHeader">PPA Information</p>
+			</div>
+			<hr class="sunda">
+			<div class="shortInput sunda">
+				<label class="tooltip">First year energy cost ($/MWh)<span class="classic">Used to compare Utility-owned facilities to 3rd party PPA offerings. Set to 0 if unneeded.</span></label>
+				<input type="text" id="firstYearEnergyCostPPA" name="firstYearEnergyCostPPA" value="{{allInputDataDict.firstYearEnergyCostPPA|default('57.5')}}" pattern="^\d+\.?\d*?$" required="required"/>
+			</div>
+			<div class="shortInput sunda">
+				<label class="tooltip">Annual Escalation Rate (%)<span class="classic">A fixed escalation rate at which the price will increase year to year.</span></label>
+				<input type="text" id="annualEscRatePPA" name="annualEscRatePPA" value="{{allInputDataDict.annualEscRatePPA|default('3')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Advanced Options</p>
 			</div>
 			<hr>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Max Power Temperature Coefficient (%/&deg;C)<span class="classic">Percentage decrease  of the solar module's output power for every degree over 25 degrees centigrade.</span></label>
-				<input type="text" id="gamma" name="gamma" value="{{allInputDataDict.gamma}}" required="required" />
+				<input type="text" id="gamma" name="gamma" value="{{allInputDataDict.gamma|default('-0.45')}}" required="required" />
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Tracker Rotation Limit (degrees)<span class="classic">How far each module in a tracking system is able to rotate if on a tracker, measured from the horizontal.</span></label>
-				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim}}" pattern="^\d+\.?\d*$" required="required" />
+				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim|default('45.0')}}" pattern="^\d+\.?\d*$" required="required" />
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Tracking Mode<span class="classic">Type of tracking system the PV array will use if any.</span></label>
 				<select id="trackingMode" name="trackingMode" value="{{allInputDataDict.trackingMode}}"/>
 					<option value="0" {% if allInputDataDict.trackingMode == '0' %}selected{% endif %}>Fixed</option>
@@ -110,62 +220,71 @@
 				<label class="tooltip">Azimuth (degrees)<span class="classic">Cardinal direction the PV system will face. 180 in the northern hemisphere is due South.</span></label>
 				<input type="text" id="azimuth" name="azimuth" value="{{allInputDataDict.azimuth}}" pattern="^\d+\.?\d*$" required="required" />
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">PV Module Derate (%)<span class="classic">Derate factor accounting for DC to AC conversion losses.</span></label>
-				<input type="text" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Annual Array Degradation (%)<span class="classic">Typical industry standard is 0.5% degradation per year.</span></label>
 				<input type="text" id="degradation" name="degradation" value="{{allInputDataDict.degradation}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Mismatch Derate (%)<span class="classic">The derate factor for PV module mismatch accounts for manufacturing tolerances that yield PV modules with slightly different current-voltage characteristics. Consequently, when connected together electrically they do not operate at their respective peak efficiencies.</span></label>
-				<input type="text" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Diodes/Connection Derate (%)<span class="classic">The derate factor for diodes and connections accounts for losses from voltage drops across diodes used to block the reverse flow of current and from resistive losses in electrical connections.</span></label>
-				<input type="text" id="diodes" name="diodes" value="{{allInputDataDict.diodes}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="diodes" name="diodes" value="{{allInputDataDict.diodes|default('99.5')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">DC Wiring Derate (%)<span class="classic">The derate factor for DC wiring accounts for resistive losses in the wiring between modules and the wiring connecting the PV array to the inverter.</span></label>
-				<input type="text" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">AC Wiring Derate (%)<span class="classic">The derate factor for AC wiring accounts for resistive losses in the wiring between the inverter and the connection to the local utility service.</span></label>
-				<input type="text" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring|default('99')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Soiling Derate (%)<span class="classic">The derate factor for soiling accounts for dirt, snow, or other foreign matter on the front surface of the PV module that reduces the amount of solar radiation reaching the solar cells of the PV module. Dirt accumulation on the PV module surface is location and weather dependent, with greater soiling losses (up to 25% for some California locations) for high-trafffic, high-pollution areas with infrequent rain. For northern locations in winter, snow will reduce the amount of energy produced, with the severity of the reduction a function of the amount of snow received and how long it remains on the PV modules. Snow remains the longest when sub-freezing temperatures prevail, small PV array tilt angles prevent snow from sliding off, the PV array is closely integrated into the roof, and the roof or other structure in the vicinity facilitates snow drifting onto the PV modules. </span></label>
-				<input type="text" id="soiling" name="soiling" value="{{allInputDataDict.soiling}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="soiling" name="soiling" value="{{allInputDataDict.soiling|default('95')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Shading Derate (%)<span class="classic">The derate factor for shading accounts for situations when PV modules are shaded by nearby buildings, objects, or other PV modules and array structure.</span></label>
-				<input type="text" id="shading" name="shading" value="{{allInputDataDict.shading}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="shading" name="shading" value="{{allInputDataDict.shading|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">System Availibility Derate<span class="classic">The derate factor for system availability accounts for times when the system is off due to maintenance and inverter and utility outages.</span></label>
-				<input type="text" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Age Derate<span class="classic">The derate factor for age accounts for losses in performance over time due primarily to weathering of the PV modules. The loss in performance is typically 0.5% per year.</span></label>
-				<input type="text" id="age" name="age" value="{{allInputDataDict.age}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="text" id="age" name="age" value="{{allInputDataDict.age|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Currently we only support a yearlong analysis starting on 1 Jan; the year has no effect on the results.</span></label>
-				<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
+				<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate|default('2013-01-01')}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label class="tooltip">Simulation Length<span class="classic">Currently we only support a yearlong analysis, i.e. 8760 hours.</span></label>
-				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength}}" pattern="^\d+$"/>
+				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength|default('8760')}}" pattern="^\d+$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput cashFlow">
 				<label>Length Units</label>
 				<select id="simLengthUnits" name="simLengthUnits" value="{{allInputDataDict.simLengthUnits}}">
 					<option value="minutes" {% if allInputDataDict.simLengthUnits == 'minutes' %}selected{% endif %}>Minutes</option>
-					<option value="hours" {% if allInputDataDict.simLengthUnits == 'hours' %}selected{% endif %}>Hours</option>
+					<option value="hours" {% if allInputDataDict.simLengthUnits|default('hours') == 'hours' %}selected{% endif %}>Hours</option>
 					<option value="days" {% if allInputDataDict.simLengthUnits == 'days' %}selected{% endif %}>Days</option>
 				</select>
 			</div>
+			<script type="text/javascript">
+				// Show the chosen mode's inputs. The other mode's inputs keep their values.
+				function showMode() {
+					var sunda = gebi('mode').value == 'sunda'
+					showInputs('.cashFlow', !sunda)
+					showInputs('.sunda', sunda)
+				}
+				showMode()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -173,7 +292,7 @@
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<script id="globalOutputScripting">
-			Highcharts.setOptions({global: { useUTC: true }})
+			Highcharts.setOptions({global: { useUTC: true }{% if sunda %}, credits:{enabled:false}{% endif %}})
 			// Clean up the non-ISO date strings we get.
 			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
 			pointStart = dateOb(allOutputData.timeStamps[0])
@@ -189,6 +308,123 @@
 				}
 			}
 		</script>
+		{% if sunda %}
+		<script>
+			// Alert the user if some of the inputs were invalid. The run uses a 750 kW-DC array whatever the System Size.
+			arrayOfMaxes = allOutputData.LevelizedCosts.filter(function(x){return x[1]==200})
+			if (arrayOfMaxes.length > 0) {alert("Warning: a levelized cost was higher than the loan algorithms could calculate. It is being displayed as $200/MWh.")}
+			if (parseFloat(allInputData.landAmount) < allOutputData.minLandSize) {alert("Warning: the minimum amount of land required for this system based on its latitude is " + allOutputData.minLandSize + " acres, but you have specified " + allInputData.landAmount + " acres.")}
+			if (750 > 2.0 * allInputData.inverterSize) {alert("Warning: the inverter appears to be poorly sized to the Array size. Please review your inputs. Array size is: 750kW and your inverter is only " + allInputData.inverterSize + "kW. Most inverts will not tolerate more than 2x nameplate rating")}
+		</script>
+		<p class="reportTitle">Levelized Cost Comparison <font size="2">(based on a 25yr system life)</font></p>
+		<div id="levelizedCostReport" class="tightContent">
+			<div id="levelizedCostDiv" style="display:inline-block"></div>
+			<script>
+				levelizedCostChart = new Highcharts.Chart({
+					plotOptions:{column:{dataLabels:{enabled:true, format: '{point.y:,.2f}'}, pointPadding:0.2, borderWidth:0}},
+					xAxis:{type:'category',tickColor:'gray',lineColor:'gray',crosshair:true},
+					yAxis:{title:{text:'Levelized Cost ($/MWh)'}},
+					title:false,
+					series:[{name:'Levelized Cost ($/MWh)', color:'green', data:allOutputData.LevelizedCosts}],
+					chart:{marginBottom:40,zoomType:'disabled',renderTo:'levelizedCostDiv',type:'column', marginRight:20, marginBottom:60, marginTop:30, height:300, width:490, backgroundColor:null},
+					tooltip:false,
+					legend:false})
+			</script>
+			<div id="levelizedCostTableDiv" style="display:inline-block; width:490px; height:350px">
+				<table style="margin:5px">
+					<style>td, th {padding:5 0 5 20;}</style>
+					<thead>
+						<th></th>
+						<th>Levelized Cost of Energy ($/MWh)</th>
+						<th>Cost per Panel, Community Solar</th>
+						<th>Cost per 10W of Panel, Community Solar</th>
+					</thead>
+					{% for key, name in [('Direct', 'Direct Loan'), ('NCREB', 'NCREBs Financing'), ('TaxLease', 'Lease Buyback'), ('TaxEquity', 'Tax Equity Flip'), ('PPA', 'PPA Comparison')] %}
+					<tr>
+						<th>{{name}}</th>
+						{% for cost in (['levelCost'] if key == 'PPA' else ['levelCost', 'costPanel', 'cost10WPanel']) %}
+						<td id="{{cost ~ key}}"></td>
+						<script>gebi("{{cost ~ key}}").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.{{cost ~ key}}).toFixed(2))</script>
+						{% endfor %}
+						{% if key == 'PPA' %}<td></td><td></td>{% endif %}
+					</tr>
+					{% endfor %}
+				</table>
+			</div>
+		</div>
+		<!-- TODO: Add units to costs and percentages -->
+		<p class="reportTitle">Cost Breakdown</p>
+		<div id="costBreakdownReport" class="tightContent">
+			<div id="breakdownPieChart" style="display:inline-block"></div>
+			<script>
+				costChart = new Highcharts.Chart({
+					title: false,
+					series: [{type: "pie", name:"% of Total Cost", data:allOutputData.costsPieChart}],
+					tooltip: {pointFormat: '{series.name}: <b>{point.percentage:.1f}%</b>'},
+					chart:{"marginBottom":40,"zoomType":"disabled","renderTo":"breakdownPieChart","type":"column","marginRight":20,"marginBottom":70,"height":300,"width":490,"backgroundColor":null},
+					plotOptions: {
+						pie: {dataLabels: {enabled:false, style:{color: (Highcharts.theme && Highcharts.theme.contrastTextColor) || 'black'}, connectorColor: 'silver'}, showInLegend:true}}})
+			</script>
+			<div id="breakdownCostDiv" style="display:inline-block; width:490px; height:350px">
+				<table id="breakdownCostTable" style="margin-top:30px">
+					<style>td, th {padding:5 0 5 20;}</style>
+					<thead>
+						<th>Component Class</th>
+						<th>Cost ($)</th>
+						<th>Percentage of Total (%)</th>
+					</thead>
+				</table>
+				<script>
+					pieRef = allOutputData.costsPieChart
+					for (var chartRow = 0; chartRow < pieRef.length; chartRow++) {
+						thisPerc = pieRef[chartRow].y / allOutputData.totalCost
+						insertMetric("breakdownCostTable", pieRef[chartRow].name, [pieRef[chartRow].y, thisPerc * 100])
+					}
+				</script>
+			</div>
+		</div>
+		<p class="reportTitle">Additional Output</p>
+		<div id="additionalOutputReport" class="content">
+			<div class="shortInput">
+				<strong>Installed System Cost</strong>
+				<p id="totalCost"></p>
+				<script>gebi("totalCost").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.totalCost).toFixed(0))</script>
+			</div>
+			<div class="shortInput">
+				<strong>$/Wp-DC Installed</strong>
+				<p id="costWdc"></p>
+				<script>gebi("costWdc").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.costWdc).toFixed(2))</script>
+			</div>
+			<div class="shortInput">
+				<strong class="tooltip" style="display:inline">Calculated Capacity Factor<span class="classic">Calculated as first year generation (kWh-AC) divided by inverters size (kW-AC).</span></strong>
+				<p id="capFactor"></p>
+				<script>gebi("capFactor").innerHTML = delimitNumbers(parseFloat(allOutputData.capFactor).toFixed(0)) + "%"</script>
+			</div>
+			<div class="shortInput">
+				<strong>Percentage Clipping</strong>
+				<p id="perClip"></p>
+				<script type="text/javascript">gebi("perClip").innerHTML = (parseFloat(allOutputData.percentClipped).toFixed(1)) + "%"</script>
+			</div>
+			<div class="shortInput">
+				<strong>First Year System Output (MWh-AC)</strong>
+				<p id="1yearMWH"></p>
+				<script>gebi("1yearMWH").innerHTML = delimitNumbers((parseFloat(allOutputData.oneYearGenerationWh)/1000000).toFixed(0))</script>
+			</div>
+			<div class="shortInput">
+				<strong>Length of Analysis</strong>
+				<p id="yearsOfAnalysis">25 years</p>
+			</div>
+			<div class="shortInput">
+				<strong>Climate TMY Data Selected</strong>
+				<p id="climSource"></p>
+				<script>gebi("climSource").textContent = allInputData.climateName</script>
+			</div>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Download Full Model</p>
+		<div id="fullModelDownload" class="content" style="margin-top:5px">
+			<p>A more detailed and fully editable Excel version of this model is <a href="https://www.dropbox.com/s/piyh2qc806c7ab2/SUNDA%20Solar%20Costing%20%20Financing%20Screening%20Tool%20-%20released.xlsm?dl=1">available here.</a></p>
+		</div>
+		{% else %}
 		<p class="reportTitle" style="page-break-before:always">Summary of Analysis</p>
 		<div id="analysisSummary" class="content">
 			<div class="shortInput">
@@ -260,8 +496,8 @@
 			</div>
 			<script type="text/javascript">
 				// Set values for this section.
-				gebi("projName").innerHTML = allInputData.modelName
-				gebi("climSource").innerHTML = allInputData.climateName
+				gebi("projName").textContent = allInputData.modelName
+				gebi("climSource").textContent = allInputData.climateName
 				gebi("sysSize").innerHTML = parseFloat(allInputData.systemSize)
 				gebi("invSize").innerHTML = parseFloat(allInputData.inverterSize)
 				gebi("perClip").innerHTML = (parseFloat(allOutputData.percentClipped).toFixed(1)) + "%"
@@ -424,6 +660,7 @@
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 			</script>
 		</div>
+		{% endif %}
 		<p class="reportTitle">Simulation Location</p>
 		<div id="studyDetail" class="tightContent detailsContainer" style="position: relative">
 			<div id="mapHere"></div>
@@ -448,6 +685,7 @@
 						.style('stroke-width', 1)})
 				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
 					climate = allInputData.climateName
+					if (!climate) return
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]
 					NAME = ST_NAME[1].replace("_"," ")

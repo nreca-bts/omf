@@ -1,13 +1,3 @@
-function updateFileNameDisplay(fileInputID, userFileDisplayNameID, dataFileNameID) {
-	// Used with the direct file upload handler.
-	var fileInput = document.getElementById(fileInputID);
-	var displayInput = document.getElementById(userFileDisplayNameID);
-
-	if ( fileInput.files.length > 0 ) {
-			displayInput.value = fileInput.files[0].name;
-	}
-}
-
 function getCsrfToken() {
 	// Read the CSRF token from a same-origin cookie set by the server.
 	if (typeof window !== 'undefined' && window.CSRF_TOKEN) {
@@ -81,18 +71,6 @@ if (document.readyState === 'loading') {
 	initializeCsrfProtection()
 }
 
-function handle_files(files, contentsId, nameId) {
-	// Helper function to pull file contents in to an allInputData data structure.
-	// Read the file
-	reader = new FileReader()
-	reader.readAsText(files[0])
-	// After loading, put the name and content in the right hidden inputs:
-	reader.onload = function loaded(evt) {
-		document.getElementById(nameId).value = files[0].name
-		document.getElementById(contentsId).value = reader.result
-	}
-}
-
 function gebi(id) {
 	// Shorten a much-used method name:
 	return document.getElementById(id)
@@ -100,7 +78,6 @@ function gebi(id) {
 
 function time(func) {
 	// How long does func take to execute?
-	// Todo: move into microgridPlan.html
 	var start = +new Date()
 	func()
 	var end =  +new Date()
@@ -130,12 +107,12 @@ function dropPill(thisButton, name) {
 	document.body.addEventListener('click', clickCloseEvent, true)
 }
 function clickCloseEvent(labelName, buttonName) {
-	// close handler for dropdown menus on home, transEdit, etc.
+	// close handler for dropdown menus on home, transEdit, etc. Pages also call it at load, when there is no event.
 	var thisButton = document.getElementById(buttonName);
 	thisButton.nextSibling.nextSibling.style.display = 'none'
 	thisButton.innerHTML = labelName + ' ▾'
 	this.removeEventListener('click', arguments.callee, true)
-	if (window.event.toElement==thisButton) {event.stopPropagation()}
+	if (window.event && window.event.toElement==thisButton) {event.stopPropagation()}
 }
 
 function delimitNumbers(nStr) {
@@ -185,7 +162,7 @@ function cancelModel() {
 function deleteModel() {
 	// Warn before deleting when user hits delete button on model.
 	if (confirm("Deleting this model cannot be undone. Continue?")){
-		post_to_url("/delete/Model/"+allInputData.user+"/"+allInputData.modelName, {}, "POST")
+		post_to_url("/delete/Model/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName), {}, "POST")
 	} else {
 		return false
 	}
@@ -357,17 +334,30 @@ function duplicateModel() {
 		newName = prompt("Public a copy with new name, only letters, digits and underscore are allowed in the model name.\nPlease rename your new model", allInputData.modelName)
 	}
 	if (newName) {
-		$.ajax({url:"/uniqObjName/Model/" + currentUser + "/" + newName}).done(function(data) {
+		$.ajax({url:"/uniqObjName/Model/" + encodeURIComponent(currentUser) + "/" + encodeURIComponent(newName)}).done(function(data) {
 			if (data.exists) {
 				alert("There is already a model named " + newName)
 				duplicateModel()
 			} else {
-				post_to_url("/duplicateModel/" + allInputData.user + "/" + allInputData.modelName+"/", {"newName":newName})
+				post_to_url("/duplicateModel/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName) + "/", {"newName":newName})
 			}
 		}).fail(function(jqXHR, textStatus, errorThrown) {
 			alert("AJAX request failed to get a successful response from the server.");
 		})
 	}
+}
+
+function showInputs(selector, show) {
+	// Show or hide the elements selector matches; while hidden, their inputs still post their values but park required and pattern in data- attributes, so they cannot block a run.
+	$(selector).toggle(show).find('input, select, textarea').each(function(i, input) {
+		['required', 'pattern'].forEach(function(name) {
+			var from = show ? 'data-' + name : name
+			if (input.hasAttribute(from)) {
+				input.setAttribute(show ? name : 'data-' + name, input.getAttribute(from))
+				input.removeAttribute(from)
+			}
+		})
+	})
 }
 
 function isFormValid() {
@@ -404,13 +394,13 @@ function createModelName(modelType, modelName) {
 	}
 	if (modelName) {
 		$.ajax({
-			url:"/uniqObjName/Model/" + username + "/" + modelName
+			url:"/uniqObjName/Model/" + encodeURIComponent(username) + "/" + encodeURIComponent(modelName)
 		}).done(function(data) {
 			if (data.exists) {
 				alert("There is already a model named " + modelName)
 				createModelName(modelType, modelName)
 			} else {
-				post_to_url("/newModel" + "/"+ modelType + "/" + modelName)
+				post_to_url("/newModel/" + encodeURIComponent(modelType) + "/" + encodeURIComponent(modelName))
 			}
 		}).fail(function(jqXHR, textStatus, errorThrown) {
 			alert("AJAX request failed to get a successful response from the server.");
@@ -422,13 +412,12 @@ function editFeeder(modelName, feederNum) {
 	// TODO: remove, replace with just having the button open a new window with the edit feeder route. But... can buttons be forced to open a new window?
 	console.log("modelName:",modelName)
 	studyUser = allInputData.user
-	window.open('/displayMap/' + studyUser + '/' + modelName + '/' + feederNum, '_blank');
+	window.open('/displayMap/' + encodeURIComponent(studyUser) + '/' + encodeURIComponent(modelName) + '/' + feederNum, '_blank');
 }
 
 // Shared file chooser for model input pages (macro in omf/templates/fileChooser.html).
-// Text mode keeps the file's text in a hidden form field. Upload mode posts the file itself,
-// which the server saves in the model folder. In both modes the user can view, edit or clear
-// the file before Run.
+// The form posts the chosen file itself, which the server saves in the model folder. The user
+// can view, edit or clear the file before Run.
 var omfFileChooser = (function() {
 	// Larger files can be viewed (the first part only) but not edited in the browser.
 	var MAX_VIEW_CHARS = 1000000
@@ -439,9 +428,6 @@ var omfFileChooser = (function() {
 	function findIn(root, attributeName) {
 		// Look up the chooser's own elements inside it, so duplicate ids elsewhere on the page do not matter.
 		var id = root.getAttribute(attributeName)
-		if (!id) {
-			return null
-		}
 		return root.querySelector('[id="' + id.replace(/(["\\])/g, '\\$1') + '"]')
 	}
 
@@ -449,10 +435,8 @@ var omfFileChooser = (function() {
 		var root = element.closest('.omfFileChooser')
 		return {
 			root: root,
-			mode: root.getAttribute('data-mode'),
 			fileInput: findIn(root, 'data-file-input-id'),
 			nameInput: findIn(root, 'data-name-id'),
-			contentsInput: findIn(root, 'data-contents-id'),
 			dataFileNameInput: findIn(root, 'data-data-file-name-id')
 		}
 	}
@@ -461,7 +445,7 @@ var omfFileChooser = (function() {
 		if (p.fileInput.files.length) {
 			return p.fileInput.files[0].name
 		}
-		return p.nameInput.value || (p.dataFileNameInput ? p.dataFileNameInput.value : '')
+		return p.nameInput.value || p.dataFileNameInput.value
 	}
 
 	function isBinaryName(name) {
@@ -504,18 +488,25 @@ var omfFileChooser = (function() {
 		return lines.toLocaleString() + (lines === 1 ? ' line, ' : ' lines, ') + text.length.toLocaleString() + ' characters.'
 	}
 
+	function savedText(p) {
+		// A model saved before this input was an upload keeps the file's text in its inputs (under x or xData for
+		// xDataFileName) until its next Run writes the stored copy.
+		var inputs = typeof allInputData !== 'undefined' && allInputData, id = p.dataFileNameInput.id, x = id.replace(/DataFileName$/, '')
+		var saved = inputs && !inputs[id] ? inputs[x] || inputs[x + 'Data'] : null
+		return saved && typeof saved === 'object' ? JSON.stringify(saved) : saved
+	}
+
 	function loadText(p, done) {
-		// Get the file's text: the hidden field in text mode; in upload mode, the newly chosen file,
-		// or else the copy stored with the model on the server.
-		var name = displayName(p)
+		// Get the file's text: the newly chosen file, a saved model's text, or else the copy stored with the model.
+		var name = displayName(p), saved = savedText(p)
+		if (deleteMarker(p)) {
+			return done('This file will be deleted when you run the model.')
+		}
+		if (!p.nameInput.value && !saved) {
+			return done('No file has been chosen.')
+		}
 		if (isBinaryName(name)) {
 			return done('"' + name + '" is a binary file, so it cannot be shown as text.')
-		}
-		if (p.mode === 'text') {
-			if (!p.contentsInput.value && !p.nameInput.value) {
-				return done('No file has been chosen.')
-			}
-			return done(null, p.contentsInput.value)
 		}
 		if (p.fileInput.files.length) {
 			var reader = new FileReader()
@@ -524,14 +515,10 @@ var omfFileChooser = (function() {
 			reader.readAsText(p.fileInput.files[0])
 			return
 		}
-		if (deleteMarker(p)) {
-			return done('This file will be deleted when you run the model.')
+		if (saved) {
+			return done(null, saved)
 		}
-		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
-		if (!stored) {
-			return done('No file has been uploaded.')
-		}
-		fetch(storedFileUrl(stored), {credentials: 'same-origin'}).then(function(response) {
+		fetch(storedFileUrl(p.dataFileNameInput.value), {credentials: 'same-origin'}).then(function(response) {
 			// A redirect means a login or permission check answered with a page instead of the file.
 			if (!response.ok || response.redirected) {
 				throw new Error('HTTP ' + response.status)
@@ -615,22 +602,6 @@ var omfFileChooser = (function() {
 		if (!file) {
 			return
 		}
-		if (p.mode === 'text') {
-			var reader = new FileReader()
-			reader.onload = function() {
-				p.contentsInput.value = reader.result
-				p.nameInput.value = file.name
-				setEdited(p, false)
-				// The text now lives in the hidden field; reset the picker so choosing the same file again reloads it.
-				fileInput.value = ''
-			}
-			reader.onerror = function() {
-				alert('"' + file.name + '" could not be read.')
-				fileInput.value = ''
-			}
-			reader.readAsText(file)
-			return
-		}
 		p.nameInput.value = file.name
 		setEdited(p, false)
 		unmarkDelete(p)
@@ -652,19 +623,15 @@ var omfFileChooser = (function() {
 	}
 
 	function save(p, text) {
-		if (p.mode === 'text') {
-			p.contentsInput.value = text
-		} else {
-			// Replace the chosen or stored file with the edited text; it is uploaded on Run.
-			var name = displayName(p) || 'edited.csv'
-			var transfer = new DataTransfer()
-			transfer.items.add(new File([text], name, {type: 'text/plain'}))
-			p.fileInput.files = transfer.files
-			if (!p.nameInput.value) {
-				p.nameInput.value = name
-			}
-			unmarkDelete(p)
+		// Replace the chosen or stored file with the edited text; it is uploaded on Run.
+		var name = displayName(p)
+		var transfer = new DataTransfer()
+		transfer.items.add(new File([text], name, {type: 'text/plain'}))
+		p.fileInput.files = transfer.files
+		if (!p.nameInput.value) {
+			p.nameInput.value = name
 		}
+		unmarkDelete(p)
 		setEdited(p, true)
 	}
 
@@ -691,19 +658,6 @@ var omfFileChooser = (function() {
 		if (p.fileInput.disabled) {
 			return alert('This file input is turned off by another setting on this page.')
 		}
-		if (p.mode === 'text') {
-			if (!p.contentsInput.value && !p.nameInput.value) {
-				return
-			}
-			if (!confirm('Clear ' + (p.nameInput.value || 'this file') + '? The model will run without it unless you choose another file.')) {
-				return
-			}
-			p.fileInput.value = ''
-			p.contentsInput.value = ''
-			p.nameInput.value = ''
-			setEdited(p, false)
-			return
-		}
 		if (p.fileInput.files.length) {
 			// Discard the file chosen or edited in this browser; the copy stored with the model stays.
 			p.fileInput.value = ''
@@ -711,11 +665,10 @@ var omfFileChooser = (function() {
 			setEdited(p, false)
 			return
 		}
-		var stored = p.dataFileNameInput ? p.dataFileNameInput.value : ''
-		if (!stored || deleteMarker(p)) {
+		if (!p.nameInput.value || deleteMarker(p)) {
 			return
 		}
-		if (!confirm('Delete the stored copy of ' + (p.nameInput.value || stored) + ' from this model when you next run it? If the model needs this file, choose another one before you run it.')) {
+		if (!confirm('Delete the stored copy of ' + p.nameInput.value + ' from this model when you next run it? If the model needs this file, choose another one before you run it.')) {
 			return
 		}
 		p.nameInput.value = ''
@@ -723,13 +676,13 @@ var omfFileChooser = (function() {
 		var marker = document.createElement('input')
 		marker.type = 'hidden'
 		marker.name = '_omfDeleteFile'
-		marker.value = stored
+		marker.value = p.dataFileNameInput.value
 		p.root.appendChild(marker)
 	}
 
 	function prepareForms() {
-		// Upload mode posts files, which only multipart forms can carry.
-		var choosers = document.querySelectorAll('.omfFileChooser[data-mode="upload"]')
+		// Choosers post files, which only multipart forms can carry.
+		var choosers = document.querySelectorAll('.omfFileChooser')
 		for (var i = 0; i < choosers.length; i++) {
 			var form = choosers[i].closest('form')
 			if (form) {

@@ -26,7 +26,7 @@
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData , graphLayout) {
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} , JSON.parse(graphLayout) || {})
@@ -48,16 +48,18 @@
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved microgridControl models, an alias of this model, showed the Utility Outage Cost table and had no LCI data. #}
+	{% set utilityOutageCost = allInputDataDict.get('utilityOutageCost', 'Yes' if allInputDataDict.modelType == 'microgridControl' else 'No') %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-restoration" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -82,11 +84,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Customer Information (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('customerFile', 'customerFileName', contents_id='customerData') }}
+				{{ file_chooser('customerFile', 'customerFileName', data_file_name_id='customerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Event Information (.json file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('eventFile', 'eventFileName', contents_id='eventData') }}
+				{{ file_chooser('eventFile', 'eventFileName', data_file_name_id='eventDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solution Fidelity<span class="classic">Select an option for the level of fidelity of the results.</span></label>
@@ -98,11 +100,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Load Priorities (.json file)<span class="classic">Please see the documentation at the help link for the required format of custom load priority file input.</span></label>
-				{{ file_chooser('loadPriorityFile', 'loadPriorityFileName', contents_id='loadPriorityData') }}
+				{{ file_chooser('loadPriorityFile', 'loadPriorityFileName', data_file_name_id='loadPriorityDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Microgrid Tagging (.csv file)<span class="classic">Please see the documentation at the help link for the required format custom microgrid tagging file input.</span></label>
-				{{ file_chooser('microgridTaggingFile', 'microgridTaggingFileName', contents_id='microgridTaggingData') }}
+				<label class="tooltip">Microgrid Tagging (.json file)<span class="classic">Please see the documentation at the help link for the required format custom microgrid tagging file input.</span></label>
+				{{ file_chooser('microgridTaggingFile', 'microgridTaggingFileName', data_file_name_id='microgridTaggingDataFileName', accept='.json') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Include Locational Data in Analysis</p>
@@ -110,13 +112,13 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Load LCI Data (.json file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
-				{{ file_chooser('rescomOutputFile', 'rescomOutputFileName', contents_id='rescomOutputData') }}
+				{{ file_chooser('rescomOutputFile', 'rescomOutputFileName', data_file_name_id='rescomOutputDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use LCI<span class="classic">Select an option for whether to use LCI in the analysis.</span></label>
 				<select id="useLci" name="useLci" value="{{allInputDataDict.useLci}}" />
 					<option value='Yes' {% if allInputDataDict.useLci == 'Yes' %}selected{% endif %}>Yes</option>
-					<option value='No' {% if allInputDataDict.useLci == 'No' %}selected{% endif %}>No</option>
+					<option value='No' {% if allInputDataDict.useLci|default('No') == 'No' %}selected{% endif %}>No</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -128,6 +130,64 @@
 					<option value='0.0' {% if allInputDataDict.lciImpact == '0.0' %}selected{% endif %}>None</option>
 				</select>
 			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">PowerModelsONM Settings and Cached Output</p>
+			</div>
+			<hr>
+			<div class="shortInput">
+				<label class="tooltip">Generate Default Settings?<span class="classic">If yes, the PowerModelsONM settings are generated from the feeder, load priorities and microgrid tagging; if no, the Settings file is used.</span></label>
+				<select id="genSettings" name="genSettings" onchange="showOptions()">
+					<option value='True'>Yes</option>
+					<option value='False' {% if allInputDataDict.genSettings == 'False' %}selected{% endif %}>No</option>
+				</select>
+			</div>
+			<div class="shortInput settingsFile">
+				<label class="tooltip">Settings (.json file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
+				{{ file_chooser('settingsFile', 'settingsFileName', data_file_name_id='settingsDataFileName', accept='.json') }}
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Cached Output?<span class="classic">If yes, the Cached Output file is used in place of running PowerModelsONM on the Event Information.</span></label>
+				<select id="useCache" name="useCache" onchange="showOptions()">
+					<option value='False'>No</option>
+					<option value='True' {% if allInputDataDict.useCache == 'True' %}selected{% endif %}>Yes</option>
+				</select>
+			</div>
+			<div class="shortInput outputFile">
+				<label class="tooltip">Cached Output (.json file)<span class="classic">A saved PowerModelsONM output file. Please see the documentation at the help link for the required format.</span></label>
+				{{ file_chooser('outputFile', 'outputFileName', data_file_name_id='outputDataFileName', accept='.json') }}
+			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Utility Outage Cost</p>
+			</div>
+			<hr>
+			<div class="shortInput">
+				<label class="tooltip">Utility Outage Cost<span class="classic">If yes, the results include a table of the utility's outage costs, from the restoration cost, hardware cost and energy sales margin.</span></label>
+				<select id="utilityOutageCost" name="utilityOutageCost" onchange="showOptions()">
+					<option value='Yes' {% if utilityOutageCost == 'Yes' %}selected{% endif %}>Yes</option>
+					<option value='No' {% if utilityOutageCost == 'No' %}selected{% endif %}>No</option>
+				</select>
+			</div>
+			<div class="shortInput utilityOutageCost">
+				<label class="tooltip">Restoration Cost ($/hr)<span class="classic">Restoration cost parameter for calculating outage costs.</span></label>
+				<input type="text" id="restoration_cost" name="restoration_cost" value="{{allInputDataDict.restoration_cost|default('100')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput utilityOutageCost">
+				<label class="tooltip">Hardware Cost ($)<span class="classic">Hardware cost parameter for calculating outage costs.</span></label>
+				<input type="text" id="hardware_cost" name="hardware_cost" value="{{allInputDataDict.hardware_cost|default('550')}}" pattern="^\d+\.?\d*$" required="required">
+			</div>
+			<div class="shortInput utilityOutageCost">
+				<label class="tooltip">Energy Sales Margin<span class="classic">Decimal representing the percentage of profit on energy sales.</span></label>
+				<input type="text" id="profit_on_energy_sales" name="profit_on_energy_sales" value="{{allInputDataDict.profit_on_energy_sales|default('0.03')}}" pattern="^\d{1,3}(\.\d*?)?$" required="required">
+			</div>
+			<script type="text/javascript">
+				// Show the settings and output files only when they are used, and the costs only with their table.
+				function showOptions() {
+					showInputs('.settingsFile', gebi('genSettings').value == 'False')
+					showInputs('.outputFile', gebi('useCache').value == 'True')
+					showInputs('.utilityOutageCost', gebi('utilityOutageCost').value == 'Yes')
+				}
+				showOptions()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -175,7 +235,7 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Customer Outage Cost</p>
 		<div id="customerOutageCostCalc" class="tightContent" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['customerOutageHtml'] }}
+			{{ allOutputDataDict['customerOutageHtml'] | safe }}
 		</div>
 		<p class="reportTitle">Customer Outage Histogram</p>
 		<div id="fig5" class="tightContent">
@@ -184,6 +244,12 @@
 				plotGraph("fig5Chart", allOutputData["fig5Data"], allOutputData["fig5Layout"])
 			</script>
 		</div>
+		{% if allOutputDataDict['utilityOutageHtml'] %}
+		<p class="reportTitle" style="page-break-before:always">Utility Outage Cost</p>
+		<div id="utilityOutageCostCalc" class="tightContent">
+			{{ allOutputDataDict['utilityOutageHtml'] | safe }}
+		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Utility Outage Plot</p>
 		<div id="utilOutFig" class="tightContent">
 			<div id="utilOutFigChart" style="width:1000px"></div>
@@ -243,17 +309,17 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always"><label class="tooltip">Simulation-Constrained Metrics by Microgrid<span class="classic">LCI related metrics only consider loads in each microgrid that have LCI values.</span></label></p>
 		<div id="tradMetricsCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['tradMetricsHtml'] }}
+			{{ allOutputDataDict['tradMetricsHtml'] | safe }}
 		</div>
 		{% if allOutputDataDict['lciQuartTradMetricsHtml'] != "<!-- No LCI Quartile Table -->" %}
 		<p class="reportTitle" style="page-break-before:always"><label class="tooltip">Simulation-Constrained Metrics by LCI Quartiles<span class="classic">All metrics in this table are calculated only considering loads that have LCI values.</span></label></p>
 		<div id="lciQuartTradMetricsCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['lciQuartTradMetricsHtml'] }}
+			{{ allOutputDataDict['lciQuartTradMetricsHtml'] | safe }}
 		</div>
 		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Timeline</p>
 		<div id="outageCostCalc" class="tightContent sorttable" style="max-height:500px; overflow-y:scroll">
-			{{ allOutputDataDict['timelineStatsHtml'] }}
+			{{ allOutputDataDict['timelineStatsHtml'] | safe }}
 		</div>
 		<!-- Leaflet map directly inline with model-->
 		<p class="reportTitle">Outage Map and Time Slider</p>

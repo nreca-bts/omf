@@ -11,13 +11,13 @@ import networkx as nx
 import numpy as np
 from scipy.spatial import ConvexHull
 from sklearn.cluster import KMeans
-from jinja2 import Template
+from jinja2 import Environment
 from flask import Flask, send_file, render_template
 from matplotlib import pyplot as plt
 
 import omf
 from omf.solvers import opendss
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -675,9 +675,7 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd)
 	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
-	featureCollection = json.dumps(feature_collection)
 	components_collection = omf.geo.get_component_featurecollection()
-	componentsCollection = json.dumps(components_collection)
 	# - Load JavaScript
 	main_js_filepath = (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap' / 'v3' / 'main.js').resolve(True)
 	all_js_filepaths = list((pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.js'))
@@ -703,9 +701,11 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	# - Write template
 	with (pathlib.Path(omf.omfDir).resolve(True) / 'templates' / 'geoJson_offline.html').open() as f:
 		template = f.read()
-	rendered = Template(template).render(
-		featureCollection=featureCollection,
-		componentsCollection=componentsCollection,
+	environment = Environment()
+	environment.policies['json.dumps_kwargs'] = {'sort_keys': False}  # Keep feeder key order, as web.py does.
+	rendered = environment.from_string(template).render(
+		featureCollection=feature_collection,
+		componentsCollection=components_collection,
 		thisOwner=None,
 		thisModelName=None,
 		thisFeederName=None,
@@ -713,11 +713,11 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 		publicFeeders=None,
 		userFeeders=None,
 		currentUser=None,
-		showFileMenu=json.dumps(False),
-		isOnline=json.dumps(False),
-		showAddNewObjectsButton=json.dumps(showAddNewObjectsButton),
-		showAttachmentsButton=json.dumps(showAttachmentsButton),
-		showAddGeojsonButton=json.dumps(showAddGeojsonButton),
+		showFileMenu=False,
+		isOnline=False,
+		showAddNewObjectsButton=showAddNewObjectsButton,
+		showAttachmentsButton=showAttachmentsButton,
+		showAddGeojsonButton=showAddGeojsonButton,
 		css=css,
 		js=js)
 	output_dir = pathlib.Path(output_dir)
@@ -757,7 +757,7 @@ def viz(path_to_file, output_path=None, open_browser=True):
 def convert_omd_to_featurecollection(omd):
 	'''
 	Convert an OMD dict into a FeatureCollection dict
-		This is an alternative to using omf.feeder.treeToNxGraph(). This function does not handle missing/duplicate nodes or missing coordinates.
+		This is an alternative to using omf.solvers.gridlabd.feeder.treeToNxGraph(). This function does not handle missing/duplicate nodes or missing coordinates.
 		Missing/duplicate nodes are handled by calling insert_missing_nodes() and missing/corrupt coordinates are handled by calling
 		insert_coordinates()
 
@@ -1401,7 +1401,7 @@ def _tests():
 	Run this module's local smoke tests or debugging workflow.
 	"""
 	prefix = pathlib.Path(__file__).parent
-	map_omd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', './', open_browser=True)
+	map_omd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', tempfile.mkdtemp(), open_browser=True)
 	# viz(str(prefix / 'static/publicFeeders/Olin Barre LatLon.omd'))
 	# viz(str(prefix / 'solvers/opendss/iowa240.clean.dss'))
 	# showOnMap(hullOfOmd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', conversion=False))

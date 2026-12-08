@@ -90,7 +90,7 @@ In Hours mode the totals are in Wh. The screenshot below is from an earlier run.
 
 ![solarEngineering energy balance](images/solarEngineering_EnergyBalance.png)
 
-**Regulator Tap Changes.** Tap position by phase (axis -17 to 17) for a regulator on the feeder. If the feeder has no regulators, a "No Regulators were found on the feeder." message appears. See Limitations about feeders with more than one regulator and about this chart's time axis.
+**Regulator Tap Changes.** One line chart per regulator on the feeder, with the tap position of each phase (axis -17 to 17). If the feeder has no regulators, a "No Regulators were found on the feeder." message appears. See Limitations about this chart's time axis.
 
 ![solarEngineering regulator taps](images/solarEngineering_RegTap.png)
 
@@ -119,8 +119,6 @@ The still below is from an earlier version without line coloring.
 **Study Details.** A US map marking the TMY2 weather city, next to the GridLAB-D console output.
 
 **Gridlab-D Warnings.** GridLAB-D's error and warning output.
-
-**Gridlab-D Violation Summary** and **Gridlab-D Violation Log.** These sections are shown but contain only the word "undefined". See Limitations.
 
 **Raw Input and Output Files.** Links to the generated GLM, every recorder CSV, the climate file, the MP4 and the JSON input and output files.
 
@@ -152,10 +150,8 @@ The still below is from an earlier version without line coloring.
   - A feeder with underground lines but no overhead lines fails.
 - Only the first `.omd` file in the model folder is simulated.
 - Known display issues:
-  - With more than one regulator, only the last one gets a chart.
   - The regulator and capacitor charts space points 18 minutes apart starting at January 1970, so their time axis labels do not match the simulation dates. The order of the points is correct.
   - In Minutes mode the Energy Balance totals are sums of per-minute watts but are still labeled Wh, so they are 60 times the true Wh.
-  - The Violation Summary and Violation Log sections never show violation data (they read "undefined") because violation recording is turned off in the code.
   - The run fails with a division-by-zero error if apparent power at the swing bus is ever exactly zero, because the substation power factor is computed for every step.
 - The map animation always has hourly frames, even in Minutes mode.
 
@@ -167,4 +163,4 @@ The still below is from an earlier version without line coloring.
 - [hostingExpansion](Models-~-hostingExpansion.md): OpenDSS and PySAM PV time series for hosting capacity and upgrade scenarios.
 - [voltageDrop](Models-~-voltageDrop.md): a static voltage map of a feeder at one moment.
 - [cvrDynamic](Models-~-cvrDynamic.md): a GridLAB-D time series focused on regulator and capacitor control for conservation voltage reduction.
-- [solarSunda](Models-~-solarSunda.md): the cost and financing side of a utility-scale solar project.
+- [solarFinancial](Models-~-solarFinancial.md): the cost and financing side of a solar project; its Utility-Scale Financing mode covers a utility-scale plant.

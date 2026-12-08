@@ -39,8 +39,6 @@ post_routes = [
 	'/milsoftToGridlab',
 	'/cymeToGridlab',
 	'/gridlabRun',
-	'/gridlabdToGfm',
-	'/runGfm',
 	'/samRun',
 	'/transmissionMatToOmt',
 	'/transmissionPowerflow',
@@ -370,49 +368,6 @@ class Test_gridlabRun_download:
 	pass
 
 
-class Test_gridlabdToGfm_start:
-
-	def test_phaseVariationAboveMaxBound_returns400_and_returnsCorrectJSON(self, client):
-		data = {
-			"glm": (io.BytesIO(), 'filename'),
-			"phase_variation": "1.01"
-		}
-		response = client.post("/gridlabdToGfm", data=data)
-		assert response.status_code == 400
-		response_data = json.loads(response.data)
-		assert response_data == {
-			'job': {
-				'state': 'failed'
-			},
-			'errors': [{
-				'http code': 400,
-				'source': {'phase_variation': 1.01},
-				'title': 'Invalid Parameter Value',
-				'detail': "The parameter 'phase_variation' was greater than the maximum bound of '1'."
-			}]
-		}
-
-
-class Test_gridlabdToGfm_status():
-	pass
-
-
-class Test_gridlabdToGfm_download():
-	pass
-
-
-class Test_runGfm_start:
-	pass
-
-
-class Test_runGfm_status:
-	pass
-
-
-class Test_runGfm_download:
-	pass
-
-
 class Test_samRun_start:
 	
 	def test_derateBelowMinBound_returns400_and_returnsCorrectJSON(self, client):
@@ -670,92 +625,6 @@ class TestGridlabRun(object):
 		response = client.post("/gridlabRun", data=data)
 		assert response.status_code == 415
 
-class TestGridlabdToGfm(object):
-
-	def test_postRequest_returnsJSON(self, client):
-		filename = "test_ieee123nodeBetter.glm" 
-		glm_path = os.path.join(os.path.dirname(__file__), filename)
-		with open(glm_path) as f:
-			b_io = io.BytesIO(f.read())
-		data = {
-			"glm": (b_io, filename),
-			"phase_variation": "0.15",
-			"chance_constraint": "1.0",
-			"critical_load_met": "0.98",
-			"total_load_met": "0.5",
-			"maxDGPerGenerator": "0.5",
-			"dgUnitCost": "1000000.0",
-			"generatorCandidates": "",
-			"criticalLoads": ""
-		}
-		response = client.post("/gridlabdToGfm", data=data)
-		assert response.status_code == 200
-		assert response.mimetype == "application/json"
-		assert response.content_length >= 37000 and response.content_length <= 38000 # 37228
-
-	def test_postWrongFileType_returns415(self, client):
-		with open(__file__) as f:
-			b_io = io.BytesIO(f.read())
-		data = {
-			"glm": (b_io, "test_grip.py"),
-			"phase_variation": "0.15",
-			"chance_constraint": "1.0",
-			"critical_load_met": "0.98",
-			"total_load_met": "0.5",
-			"maxDGPerGenerator": "0.5",
-			"dgUnitCost": "1000000.0",
-			"generatorCandidates": "",
-			"criticalLoads": ""
-		}
-		response = client.post("/gridlabdToGfm", data=data)
-		assert response.status_code == 415
-
-	def test_missingFormParameters_returns400(self, client):
-		filename = "test_ieee123nodeBetter.glm" 
-		glm_path = os.path.join(os.path.dirname(__file__), filename)
-		with open(glm_path) as f:
-			b_io = io.BytesIO(f.read())
-		data = {
-			"glm": (b_io, filename),
-		}
-		response = client.post("/gridlabdToGfm", data=data)
-		assert response.status_code == 400
-
-# Don't touch this for now
-class xTestRunGfm(object):
-
-	def test_postRequest_returnsJSON(self, client):
-		asc_path = os.path.join(omf.omfDir, "static/testFiles/wf_clip.asc")
-		gfm_path = os.path.join(omf.omfDir, "static/testFiles/test_ieee123nodeBetter.gfm")
-		with open(gfm_path) as f:
-			b_io_gfm = io.BytesIO(f.read())
-		with open(asc_path) as f:
-			b_io_asc = io.BytesIO(f.read())
-		data = {
-			"gfm": (b_io_gfm, "test_ieee123nodeBetter.gfm"),
-			"asc": (b_io_asc, "wf_clip.asc")
-		}
-		response = client.post("/runGfm", data=data)
-		assert response.status_code == 200
-		#assert response.mimetype == "application/json"
-		#assert response.content_length >= 41300 and response.content_length <= 4140
-
-	def test_postWrongFileType_returns415(self, client):
-		asc_path = __file__
-		gfm_path = __file__
-		with open(gfm_path) as f:
-			b_io_gfm = io.BytesIO(f.read())
-		with open(asc_path) as f:
-			b_io_asc = io.BytesIO(f.read())
-		data = {
-			"gfm": (b_io_gfm, "test_grip.py"),
-			"asc": (b_io_asc, "test_grip.py")
-		}
-		response = client.post("/runGfm", data=data)
-		# this is 200!?
-		assert response.status_code == 415
-
-# Don't touch this for now
 class xTestSamRun(object):
 
 	def test_postRequest_returnsJSON(self, client):
@@ -876,21 +745,6 @@ class TestTransmissionViz(object):
 #mdbTestPath = omf.omfDir + '/static/testFiles/IEEE13.mdb'
 #response4 = requests.post('http://localhost:5100/cymeToGridlab', files={'mdb':open(mdbTestPath).read()})
 # print response4.content # it's a glm.
-#response5 = requests.post(
-#	'http://localhost:5100/gridlabdToGfm',
-#	files = {'glm': open(testGlmPath).read()},
-#	data = {
-#		'phase_variation': '0.15',
-#		'chance_constraint': '1.0',
-#		'critical_load_met': '0.98',
-#		'total_load_met': '0.5',
-#		'maxDGPerGenerator': '0.5',
-#		'dgUnitCost': '1000000.0',
-#		'generatorCandidates': '',
-#		'criticalLoads': ''
-#	}
-#)
-# print response5.content # it's a gfm model json.
 #response6 = requests.post('http://localhost:5100/gridlabRun', files={'glm':open(testGlmPath).read()})
 # print response6.content # it's a big json.
 
@@ -912,14 +766,6 @@ class TestTransmissionViz(object):
 #)
 # print response7.content
 
-#response8 = requests.post(
-#	'http://localhost:5100/runGfm',
-#	files = {
-#		'gfm': response5.content,
-#		'asc': open(omf.omfDir + '/static/testFiles/wf_clip.asc').read()
-#	}
-#)
-# print response8.content # it's a json.
 # I SUFFER. KILL ME.
 #p.terminate()
 # Or just join and serve forever. I don't care.

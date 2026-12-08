@@ -1,37 +1,47 @@
 """
 The cvrDynamic model calculates the expected costs and benefits for implementing
-conservation voltage reduction on a given feeder circuit. Compared to the cvrStatic
-model, which gives output at one point in time, the dynamic model gives output over a
-period of time.
+conservation voltage reduction on a given feeder circuit. By default it simulates the
+feeder hour by hour with and without an integrated volt-VAR controller. Its quick estimate,
+which replaces the cvrStatic model, solves single power flows at ten load levels with the
+substation regulator at a baseline and a lowered tap, and interpolates them to each
+month's average and peak load.
 """
 
-import json, os, shutil, math, calendar
+import json, os, shutil, math, calendar, base64, html
 from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
 # OMF feeder
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-tooltip = 'The cvrDynamic model calculates the expected costs and benefits for implementing conservation voltage reduction on a given feeder circuit.'
+tooltip = 'The cvrDynamic model calculates the expected costs and benefits for implementing conservation voltage reduction on a given feeder circuit, hour by hour or as a quick estimate from monthly loads.'
 modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
+MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+	'September', 'October', 'November', 'December']
+SEASONS = {'January':'Winter','February':'Winter','March':'Spring','April':'Spring',
+	'May':'Spring','June':'Summer','July':'Summer','August':'Summer',
+	'September':'Fall','October':'Fall','November':'Fall','December':'Winter'}
 
 def work(modelDir,inputDict):
-	'''This reads a glm file, changes the method of powerflow and reruns'''
+	'''This reads a glm file, changes the method of powerflow and reruns. The quickEstimate mode runs _quickEstimate instead.'''
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
 	feederPath = pJoin(modelDir,feederName+'.omd')
 	# Reads a pre-calibrated feeder.
-	outData = {}
 	with open(feederPath, 'r') as jsonIn:
 		feederJson = json.load(jsonIn)
 		localTree = feederJson.get('tree', {})
 		attachments = feederJson.get('attachments', {})
+	# Saved cvrStatic models, an alias of this model, have no mode and run the quick estimate.
+	if inputDict.get('mode', 'quickEstimate' if inputDict['modelType'] == 'cvrStatic' else 'hourly') == 'quickEstimate':
+		return _quickEstimate(modelDir, inputDict, localTree, attachments)
+	outData = {}
 	for key in localTree:
 		if 'solver_method' in localTree[key].keys():
 			localTree[key]['solver_method'] = 'FBS'
@@ -62,55 +72,10 @@ def work(modelDir,inputDict):
 			if localTree[key].get('control','').lower() == 'manual':
 				localTree[key]['control'] = 'VOLT'
 	capstr = accum_cap[:-1]
-	# Attach recorders relevant to CVR.
-	recorders = [
-			{'object': 'collector',
-			'file': 'ZlossesTransformer.csv',
-			'group': 'class=transformer',
-			'limit': '0',
-			'property': 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'},
-			{'object': 'collector',
-			'file': 'ZlossesUnderground.csv',
-			'group': 'class=underground_line',
-			'limit': '0',
-			'property': 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'},
-			{'object': 'collector',
-			'file': 'ZlossesOverhead.csv',
-			'group': 'class=overhead_line',
-			'limit': '0',
-			'property': 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'},
-			{'object': 'recorder',
-			'file': 'Zregulator.csv',
-			'limit': '0',
-			'parent': localTree[regIndex]['name'],
-			'property': 'tap_A,tap_B,tap_C,power_in.real,power_in.imag'},
-			{'object': 'collector',
-			'file': 'ZvoltageJiggle.csv',
-			'group': 'class=triplex_meter',
-			'limit': '0',
-			'property': 'min(voltage_12.mag),mean(voltage_12.mag),max(voltage_12.mag),std(voltage_12.mag)'},
-			{'object': 'recorder',
-			'file': 'ZsubstationTop.csv',
-			'limit': '0',
-			'parent': localTree[swingIndex]['name'],
-			'property': 'voltage_A,voltage_B,voltage_C'},
-			{'object': 'recorder',
-			'file': 'ZsubstationBottom.csv',
-			'limit': '0',
-			'parent': localTree[regIndex]['to'],
-			'property': 'voltage_A,voltage_B,voltage_C'}]
-	#recorder object for capacitor switching - if capacitors exist
-	if capKeys != []:
-		for key in capKeys:
-			recorders.append({'object': 'recorder',
-			'file': 'ZcapSwitch' + str(key) + '.csv',
-			'limit': '0',
-			'parent': localTree[key]['name'],
-			'property': 'switchA,switchB,switchC'})
-	#attach recorder process
-	biggest = 1 + max([int(k) for k in localTree.keys()])
-	for index, rec in enumerate(recorders):
-		localTree[biggest + index] = rec
+	# Attach recorders relevant to CVR, and one of switch states for each capacitor.
+	capRecorders = [{'object': 'recorder', 'file': 'ZcapSwitch' + str(key) + '.csv', 'limit': '0', 'parent': localTree[key]['name'],
+		'property': 'switchA,switchB,switchC'} for key in capKeys]
+	_attachRecorders(localTree, localTree[swingIndex], localTree[regIndex], capRecorders)
 	#run a reference load flow
 	HOURS = float(inputDict['simLengthHours'])
 	simStartDate = inputDict['simStart']
@@ -331,16 +296,11 @@ def work(modelDir,inputDict):
 	plt.savefig(pJoin(modelDir,'capacitorSwitch.png'))
 	#plt.show()
 	#monetization
-	monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-		'September', 'October', 'November', 'December']
-	monthToSeason = {'January':'Winter','February':'Winter','March':'Spring','April':'Spring',
-		'May':'Spring','June':'Summer','July':'Summer','August':'Summer',
-		'September':'Fall','October':'Fall','November':'Fall','December':'Winter'}
 	#calculate the month and hour of simulation start and month and hour of simulation end
 	simStartTimestamp = simStartDate + ' 00:00:00'
 	simFormattedDate = dt.strptime(simStartTimestamp,'%Y-%m-%d %H:%M:%S')
 	simStartMonthNum = int(simFormattedDate.strftime('%m'))
-	simstartMonth = monthNames[simStartMonthNum-1]
+	simstartMonth = MONTH_NAMES[simStartMonthNum-1]
 	simStartDay = int(simFormattedDate.strftime('%d'))
 	if calendar.isleap(int(simFormattedDate.strftime('%Y'))):
 		febDays = 29
@@ -356,7 +316,7 @@ def work(modelDir,inputDict):
 	for i in range((simStartMonthNum),13):
 		if int(simStartIndex+simRealLength)<=cumulHours[i] and int(simStartIndex+simRealLength)>cumulHours[i-1]:
 			simEndMonthNum = i-1
-			simEndMonth = monthNames[simEndMonthNum]
+			simEndMonth = MONTH_NAMES[simEndMonthNum]
 	#calculate peaks for the number of months in simulation
 	previndex = 0
 	monthPeak = {}
@@ -364,14 +324,14 @@ def work(modelDir,inputDict):
 	peakSaveDollars = {}
 	energyLostDollars = {}
 	lossRedDollars = {}
-	simMonthList = monthNames[monthNames.index(simstartMonth):(monthNames.index(simEndMonth)+1)]
+	simMonthList = MONTH_NAMES[MONTH_NAMES.index(simstartMonth):(MONTH_NAMES.index(simEndMonth)+1)]
 	for monthElement in simMonthList:
-		month = monthNames.index(monthElement)
+		month = MONTH_NAMES.index(monthElement)
 		index1 = int(previndex)
 		index2 = int(min((index1 + int(monthHours[month])), simRealLength))
 		monthPeak[monthElement] = max(p[index1:index2])/1000.0
 		monthPeakNew[monthElement] = max(pnew[index1:index2])/1000.0
-		peakSaveDollars[monthElement] = (monthPeak[monthElement]-monthPeakNew[monthElement])*float(inputDict['peakDemandCost'+str(monthToSeason[monthElement])+'PerKw'])
+		peakSaveDollars[monthElement] = (monthPeak[monthElement]-monthPeakNew[monthElement])*float(inputDict['peakDemandCost'+str(SEASONS[monthElement])+'PerKw'])
 		lossRedDollars[monthElement] = (sum(realLoss[index1:index2])/1000.0 - sum(realLossnew[index1:index2])/1000.0)*(float(inputDict['wholesaleEnergyCostPerKwh']))
 		energyLostDollars[monthElement] = (sum(p[index1:index2])/1000.0  - sum(pnew[index1:index2])/1000.0  - sum(realLoss[index1:index2])/1000.0
 			+ sum(realLossnew[index1:index2])/1000.0 )*(float(inputDict['wholesaleEnergyCostPerKwh']) - float(inputDict['retailEnergyCostPerKwh']))
@@ -395,16 +355,7 @@ def work(modelDir,inputDict):
 	plt.savefig(pJoin(modelDir,'spendChart.png'))
 	#cumulative savings graphs
 	fig = plt.figure('cost benefit barchart',figsize=(10,5))
-	annualSavings = sum(eld) + sum(lrd) + sum(psd)
-	annualSave = lambda x:(annualSavings - float(inputDict['omCost'])) * x - float(inputDict['capitalCost'])
-	simplePayback = float(inputDict['capitalCost'])/(annualSavings - float(inputDict['omCost']))
-	plt.xlabel('Year After Installation')
-	plt.xlim(0,30)
-	plt.ylabel('Cumulative Savings ($)')
-	plt.plot([0 for x in range(31)],c='gray')
-	plt.axvline(x=simplePayback, ymin=0, ymax=1, c='gray', linestyle='--')
-	plt.plot([annualSave(x) for x in range(31)], c='green')
-	plt.savefig(pJoin(modelDir,'savingsChart.png'))
+	outData['annualSave'] = _lifetimeSavings(modelDir, inputDict, sum(eld) + sum(lrd) + sum(psd))
 	#get exact time stamps from the CSV files generated by Gridlab-D
 	timeWithZone =  output['Zregulator.csv']['# timestamp']
 	timestamps = [element[:19] for element in timeWithZone]
@@ -433,7 +384,6 @@ def work(modelDir,inputDict):
 	outData['energyLostDollars'] = energyLostDollars
 	outData['lossRedDollars'] = lossRedDollars
 	outData['peakSaveDollars'] = peakSaveDollars
-	outData['annualSave'] = [annualSave(x) for x in range(31)]
 	# Generate warnings
 	#TODO: Timezone adjustment
 	try:
@@ -459,30 +409,188 @@ def work(modelDir,inputDict):
 		if not voltageNodeExists:
 			if outData.get('warnings','') != '':
 				previousWarning = outData['warnings']
-				outData['warnings'] = previousWarning + ' The voltage node: ' + str(inputDict.get('voltageNodes', 0)) + ' does not exist in the feeder.'
-			else: outData['warnings'] = '<strong>WARNING:</strong> The voltage node <i>' + str(inputDict.get('voltageNodes', 0)) + '</i> does not exist in the feeder.'
+				outData['warnings'] = previousWarning + ' The voltage node: ' + html.escape(str(inputDict.get('voltageNodes', 0))) + ' does not exist in the feeder.'
+			else: outData['warnings'] = '<strong>WARNING:</strong> The voltage node <i>' + html.escape(str(inputDict.get('voltageNodes', 0))) + '</i> does not exist in the feeder.'
 	except:
 		pass
-	# # Update the runTime in the input file.
-	# endTime = dt.now()
-	# with open(pJoin(modelDir,"allInputData.json"),"w") as inFile:
-	# 	json.dump(inputDict, inFile, indent=4)
-	# with open(pJoin(modelDir,"outDataData.json"),"w") as outFile:
-	# 	json.dump(outData, outFile, indent=4)
-	# # For autotest, there won't be such file.
-	# try:
-	# 	os.remove(pJoin(modelDir, "PPID.txt"))
-	# except Exception, e:
-	# 	pass
 	return outData
 
-def new(modelDir):
-	''' Create a new instance of this model. Returns true on success, false on failure. '''
+def _quickEstimate(modelDir, inputDict, tree, attachments):
+	''' Estimate monthly CVR savings from monthly average and peak loads (W). Solve the feeder at ten load levels with the
+	substation regulator at the baseline tap and at a lowered tap, interpolate the reductions to each month's loads, and value them. '''
+	outData = {}
+	rates = {k:float(inputDict[k]) for k in ['wholesaleEnergyCostPerKwh', 'retailEnergyCostPerKwh', 'peakDemandCostSpringPerKw',
+		'peakDemandCostSummerPerKw', 'peakDemandCostFallPerKw', 'peakDemandCostWinterPerKw']}
+	monthData = [{'monthId':i, 'monthName':name, 'histAverage':float(inputDict.get(name[0:3].lower() + 'Avg', 0)),
+		'histPeak':float(inputDict.get(name[0:3].lower() + 'Peak', 0)), 'season':SEASONS[name]} for i, name in enumerate(MONTH_NAMES)]
+	# Graph the monthly loads in kW.
+	fig = plt.figure(figsize=(10,6))
+	outData['histPeak'] = [row['histPeak']/(10**3) for row in monthData]
+	outData['histAverage'] = [row['histAverage']/(10**3) for row in monthData]
+	outData['monthName'] = [name[0:3] for name in MONTH_NAMES]
+	ticks = list(range(12))
+	bar_peak = plt.bar(ticks,outData['histPeak'],color='gray')
+	bar_avg = plt.bar(ticks,outData['histAverage'],color='dimgray')
+	plt.legend([bar_peak[0],bar_avg[0]],['histPeak','histAverage'],bbox_to_anchor=(0., 1.015, 1., .102), loc=3,
+		ncol=2, mode='expand', borderaxespad=0.1)
+	plt.xticks([t+0.5 for t in ticks],MONTH_NAMES)
+	plt.ylabel('Mean and peak historical power consumptions (kW)')
+	fig.autofmt_xdate()
+	plt.savefig(pJoin(modelDir,'scadaChart.png'))
+	# Graph the feeder.
+	plt.figure(figsize=(10,10))
+	feeder.latLonNxGraph(feeder.treeToNxGraph(tree), neatoLayout=False)
+	plt.savefig(pJoin(modelDir,'feederChart.png'))
+	with open(pJoin(modelDir,'feederChart.png'),'rb') as inFile:
+		outData['feederChart'] = base64.standard_b64encode(inFile.read()).decode('ascii')
+	# Ten evenly spaced load levels, from the smallest monthly load rounded down to the largest rounded up, to one significant figure.
+	def roundOne(x, direction):
+		unit = 10.0**math.floor(math.log10(x))
+		return direction(x/unit)*unit
+	allLoads = [row['histPeak'] for row in monthData] + [row['histAverage'] for row in monthData]
+	minLev, maxLev = roundOne(min(allLoads), math.floor), roundOne(max(allLoads), math.ceil)
+	tenLoadLevels = list(range(int(minLev),int(maxLev),int((maxLev-minLev)/10)))
+	# Solve one time step, with the substation regulator (the one fed from the SWING bus) in manual control at the baseline tap.
+	for key in tree:
+		if tree[key].get('clock','') == 'clock':
+			tree[key] = {'timezone':'PST+8PDT', 'stoptime':"'2013-01-01 00:00:00'", 'starttime':"'2013-01-01 00:00:00'", 'clock':'clock'}
+	swing = [obj for obj in tree.values() if obj.get('bustype','').lower() == 'swing'][-1]
+	reg = [obj for obj in tree.values() if obj.get('object','') == 'regulator' and obj.get('from','') == swing.get('name')][-1]
+	regConfIndex = [key for key in tree if tree[key].get('name') == reg['configuration']][-1]
+	baselineTap = float(inputDict.get('baselineTap'))
+	# Regulation 0.10 with 10 taps each way makes each tap 1% of nominal voltage.
+	tree[regConfIndex] = {'name':reg['configuration'], 'object':'regulator_configuration', 'connect_type':'1', 'raise_taps':'10',
+		'lower_taps':'10', 'CT_phase':'ABC', 'PT_phase':'ABC', 'regulation':'0.10', 'Control':'MANUAL', 'control_level':'INDIVIDUAL',
+		'Type':'A', 'tap_pos_A':str(baselineTap), 'tap_pos_B':str(baselineTap), 'tap_pos_C':str(baselineTap)}
+	_attachRecorders(tree, swing, reg)
+	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12, written P+Qj.
+	for key in tree:
+		node = tree[key]
+		if node.get('object','') == 'triplex_node':
+			power = node.get('power_12','')
+			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':power[0:power.find('+')],
+				'power_fraction_12':str(inputDict.get('p_percent')), 'impedance_fraction_12':str(inputDict.get('z_percent')),
+				'current_fraction_12':str(inputDict.get('i_percent')), 'power_pf_12':str(inputDict.get('power_factor')),
+				'impedance_pf_12':str(inputDict.get('power_factor')), 'current_pf_12':str(inputDict.get('power_factor')),
+				'nominal_voltage':'120', 'phases':node.get('phases',''), 'parent':node.get('parent','')}
+	# Solve each load level at the baseline tap, then at the CVR tap.
+	powerflows = []
+	for doingCvr in [False, True]:
+		for desiredLoad in tenLoadLevels:
+			# Scale the triplex loads to total the load level.
+			loads = [obj for obj in tree.values() if obj.get('object','') == 'triplex_load']
+			totalLoad = sum([float(obj.get('base_power_12','')) for obj in loads])
+			for obj in loads:
+				obj['base_power_12'] = str(float(obj['base_power_12'])*(desiredLoad/totalLoad))
+			if doingCvr:
+				# Lower the tap one step per whole percent that the baseline's lowest meter voltage is above 114 V, less one step. Never raise it.
+				lowVoltage = [row for row in powerflows if row['loadLevel'] == desiredLoad][-1]['lowVoltage']
+				lower = int(math.floor((lowVoltage/114.0-1)*100)) - 1
+				for phase in 'ABC':
+					tree[regConfIndex]['tap_pos_' + phase] = str(baselineTap - max(lower, 0))
+			output = gridlabd.runInFilesystem(tree, attachments=attachments, keepFiles=True, workDir=modelDir)
+			os.remove(pJoin(modelDir,'PID.txt'))
+			p = output['Zregulator.csv']['power_in.real'][0]
+			q = output['Zregulator.csv']['power_in.imag'][0]
+			lossTotal = 0.0
+			for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
+				for letter in ['A','B','C']:
+					r = output[device]['sum(power_losses_' + letter + '.real)'][0]
+					i = output[device]['sum(power_losses_' + letter + '.imag)'][0]
+					lossTotal += math.sqrt(r**2 + i**2)
+			subVolts = output['ZsubstationBottom.csv']
+			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
+				'subVoltage':(subVolts['voltage_A'][0] + subVolts['voltage_B'][0] + subVolts['voltage_C'][0])/3/60,
+				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][0]/2,
+				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
+	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
+	flows = {(row['doingCvr'], row['loadLevel']): row for row in powerflows}
+	def getInterpPoints(t):
+		''' The level below t and the second level above it; the first two levels for t at or below the first, the last two above the ninth. '''
+		loc = sorted(tenLoadLevels + [t]).index(t)
+		if loc==0:
+			return (tenLoadLevels[0],tenLoadLevels[1])
+		elif loc>len(tenLoadLevels)-2:
+			return (tenLoadLevels[-2],tenLoadLevels[-1])
+		else:
+			return (tenLoadLevels[loc-1],tenLoadLevels[loc+1])
+	def reduction(load, prop):
+		''' The reduction in prop at load, interpolated linearly. '''
+		x = getInterpPoints(load)
+		y = [flows[False, level][prop] - flows[True, level][prop] for level in x]
+		return y[0] + (y[1] - y[0]) * (load - x[0]) / (x[1] - x[0])
+	for row in monthData:
+		row['peakReduction'] = reduction(row['histPeak'], 'realPower')
+		row['energyReduction'] = reduction(row['histAverage'], 'realPower')
+		row['lossReduction'] = reduction(row['histAverage'], 'losses')
+		row['energyReductionDollars'] = row['energyReduction']/1000 * (rates['wholesaleEnergyCostPerKwh'] - rates['retailEnergyCostPerKwh'])
+		row['peakReductionDollars'] = row['peakReduction']/1000 * rates['peakDemandCost' + row['season'] + 'PerKw']
+		row['lossReductionDollars'] = row['lossReduction']/1000 * rates['wholesaleEnergyCostPerKwh']
+	# Tables of the power flows and of the monthly results, the latter from the season column on.
+	toMatrix = lambda rows: [list(rows[0].keys())] + [list(row.values()) for row in rows]
+	outData['monthDataMat'] = toMatrix(monthData)
+	outData['monthDataPart'] = [row[4:] for row in outData['monthDataMat']]
+	for fileName, matrix in [('powerflowTable.png', toMatrix(powerflows)), ('moneyTable.png', outData['monthDataPart'])]:
+		plt.figure(figsize=(10,5))
+		plt.axis('off')
+		plt.tight_layout()
+		plt.table(cellText=matrix[1:], loc='center', rowLabels=list(range(len(matrix)-1)), colLabels=matrix[0])
+		plt.savefig(pJoin(modelDir,fileName))
+	# Graph the money data.
+	fig = plt.figure(figsize=(10,8))
+	d1, d2, d3 = ([row[key] for row in monthData] for key in ['energyReductionDollars', 'lossReductionDollars', 'peakReductionDollars'])
+	bar_erd = plt.bar(ticks,d1,color='red')
+	bar_lrd = plt.bar(ticks,d2,color='green')
+	bar_prd = plt.bar(ticks,d3,color='blue',yerr=[abs(x) for x in d2])
+	plt.legend([bar_prd[0], bar_lrd[0], bar_erd[0]], ['peakReductionDollars','lossReductionDollars','energyReductionDollars'],bbox_to_anchor=(0., 1.015, 1., .102), loc=3,
+		ncol=2, mode='expand', borderaxespad=0.1)
+	plt.xticks([t+0.5 for t in ticks],MONTH_NAMES)
+	plt.ylabel('Utility Savings ($)')
+	plt.tight_layout()
+	fig.autofmt_xdate()
+	plt.savefig(pJoin(modelDir,'spendChart.png'))
+	outData['energyReductionDollars'], outData['lossReductionDollars'], outData['peakReductionDollars'] = d1, d2, d3
+	plt.figure(figsize=(10,5))
+	outData['annualSave'] = _lifetimeSavings(modelDir, inputDict, sum(d1) + sum(d2) + sum(d3))
+	return outData
+
+def _attachRecorders(tree, swing, reg, extra=[]):
+	''' Add recorders to tree, in files starting with Z, of line and transformer losses, the substation regulator reg's taps and input power,
+	triplex meter voltages, and the voltages at the swing bus and below reg; then the extra recorders. '''
+	losses = 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'
+	recorders = [{'object': 'collector', 'file': 'Zlosses' + name + '.csv', 'group': 'class=' + group, 'limit': '0', 'property': losses}
+		for name, group in [('Transformer', 'transformer'), ('Underground', 'underground_line'), ('Overhead', 'overhead_line')]]
+	recorders += [
+		{'object': 'recorder', 'file': 'Zregulator.csv', 'limit': '0', 'parent': reg['name'], 'property': 'tap_A,tap_B,tap_C,power_in.real,power_in.imag'},
+		{'object': 'collector', 'file': 'ZvoltageJiggle.csv', 'group': 'class=triplex_meter', 'limit': '0',
+			'property': 'min(voltage_12.mag),mean(voltage_12.mag),max(voltage_12.mag),std(voltage_12.mag)'},
+		{'object': 'recorder', 'file': 'ZsubstationTop.csv', 'limit': '0', 'parent': swing['name'], 'property': 'voltage_A,voltage_B,voltage_C'},
+		{'object': 'recorder', 'file': 'ZsubstationBottom.csv', 'limit': '0', 'parent': reg['to'], 'property': 'voltage_A,voltage_B,voltage_C'}] + extra
+	biggest = 1 + max([int(k) for k in tree.keys()])
+	for index, rec in enumerate(recorders):
+		tree[biggest + index] = rec
+
+def _lifetimeSavings(modelDir, inputDict, annualSavings):
+	''' Return the cumulative savings in years 0 to 30 after installation, and plot them on the current figure in savingsChart.png. '''
+	omCost, capitalCost = float(inputDict['omCost']), float(inputDict['capitalCost'])
+	annualSave = [(annualSavings - omCost) * x - capitalCost for x in range(31)]
+	plt.xlabel('Year After Installation')
+	plt.xlim(0,30)
+	plt.ylabel('Cumulative Savings ($)')
+	plt.plot([0 for x in range(31)],c='gray')
+	plt.axvline(x=capitalCost/(annualSavings - omCost), ymin=0, ymax=1, c='gray', linestyle='--')
+	plt.plot(annualSave, c='green')
+	plt.savefig(pJoin(modelDir,'savingsChart.png'))
+	return annualSave
+
+def new(modelDir, **inputs):
+	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
 	defaultInputs = {
 		'modelType': modelName,
 		'user': 'admin',
 		'feederName1': 'ABEC Frank pre calib',
 		'runTime': '',
+		'mode': 'hourly',
 		'capitalCost': 30000,
 		'omCost': 1000,
 		'wholesaleEnergyCostPerKwh': 0.06,
@@ -492,7 +600,26 @@ def new(modelDir):
 		'peakDemandCostFallPerKw': 6.0,
 		'peakDemandCostWinterPerKw': 8.0,
 		'simStart': '2011-01-01',
-		'simLengthHours': 100}
+		'simLengthHours': 100,
+		# Quick estimate inputs. The monthly average and peak loads (W) are those of the Coloma substation, which serves ABEC Columbia.
+		'baselineTap': 3.0,
+		'z_percent': 0.5,
+		'i_percent': 0.0,
+		'p_percent': 0.5,
+		'power_factor': 0.9,
+		'janAvg': 914000.0, 'janPeak': 1290000.0,
+		'febAvg': 897000.0, 'febPeak': 1110000.0,
+		'marAvg': 731000.0, 'marPeak': 1030000.0,
+		'aprAvg': 864000.0, 'aprPeak': 2170000.0,
+		'mayAvg': 1620000.0, 'mayPeak': 4580000.0,
+		'junAvg': 2210000.0, 'junPeak': 5550000.0,
+		'julAvg': 3570000.0, 'julPeak': 6260000.0,
+		'augAvg': 3380000.0, 'augPeak': 5610000.0,
+		'sepAvg': 1370000.0, 'sepPeak': 3740000.0,
+		'octAvg': 1030000.0, 'octPeak': 1940000.0,
+		'novAvg': 1020000.0, 'novPeak': 1340000.0,
+		'decAvg': 1030000.0, 'decPeak': 1280000.0,
+		**inputs}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
@@ -528,25 +655,19 @@ def returnMag(complexStr):
 
 @neoMetaModel_test_setup
 def _tests():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName)
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	__neoMetaModel__.renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
+	''' Run the default hourly simulation, then the quick estimate the retired cvrStatic model ran by default, on ABEC Columbia. '''
+	for suffix, inputs in [('', {}), (' Quick Estimate', {'mode': 'quickEstimate', 'feederName1': 'ABEC Columbia'})]:
+		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
+		# Blow away old test results if necessary.
+		shutil.rmtree(modelLoc, ignore_errors=True)
+		new(modelLoc, **inputs)
+		# Show the inputs, run, and show the outputs.
+		__neoMetaModel__.renderAndShow(modelLoc)
+		__neoMetaModel__.runForeground(modelLoc)
+		__neoMetaModel__.renderAndShow(modelLoc)
+		with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+			outData = json.load(f)
+		assert ('monthDataMat' if inputs else 'timeStamps') in outData, 'Each mode has its own results.'
 
 if __name__ == '__main__':
 	_tests()

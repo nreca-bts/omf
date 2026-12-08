@@ -7,7 +7,6 @@ import os.path
 from pathlib import Path
 import numpy as np
 import networkx as nx
-import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import opendss
@@ -17,7 +16,7 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'OpenDSS'
 tooltip = "Outage and Mitigation Modeling"
-hidden = False
+hidden = True  # A run cannot finish yet; see the model doc.
 
 # Causes that may be included but not currently listed
 # temporary_fault, permanent_break, overload, scheduled_maintenance, unknown
@@ -199,9 +198,6 @@ def work(modelDir, inputDict):
 	costs = mitigationAnalysis(mitigationOptions, Path(modelDir, 'mitigation_circuit.dss'), prices_per_ft)
 	outData['mitigation_costs'] = costs
 
-
-	outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r').read()
-
 	# And we're done.
 	return outData
 
@@ -209,7 +205,6 @@ def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultCircuit = "iowa240.clean.dss"
 	previousOutageData = "input_previousOutageData.csv"
-	previousOutageDataPath = Path(omf.omfDir, 'static', 'testFiles', 'newResDist', previousOutageData)
 	
 	defaultInputs = {
 		"modelType": modelName,
@@ -227,11 +222,10 @@ def new(modelDir):
 		"criticalLoads": "load_001,load_004",
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'newResDist/' + previousOutageData})
 	try:
 		# Copy the feeder from one place to another
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( previousOutageDataPath, Path(modelDir, previousOutageData) )
 	except:
 		return False
 	return creationCode

@@ -33,7 +33,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -58,11 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Voltage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('voltageFile', 'voltageFileName', contents_id='voltageData') }}
+				{{ file_chooser('voltageFile', 'voltageFileName', data_file_name_id='voltageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Training Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('trainingFile', 'trainingFileName', contents_id='trainingData') }}
+				{{ file_chooser('trainingFile', 'trainingFileName', data_file_name_id='trainingDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use Distance?<span class="classic">If yes, use distance data to help determine the accuracy of the feeder's connectivity.</span></label>
@@ -108,11 +108,11 @@
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Connectivity Tests and Accuracy</p>
 		<div id="outageCostCalc" class="tightContent">
-			{{ allOutputDataDict['statsCalc'] }}
+			{{ allOutputDataDict['statsCalc'] | safe }}
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Support Vector Machine Results</p>
 		<div id="outageCostCalc" class="tightContent">
-			{{ allOutputDataDict['svmCalc'] }}
+			{{ allOutputDataDict['svmCalc'] | safe }}
 		</div>
 		<!-- TODO: Remove? -->
 		<!-- <script type="text/javascript">

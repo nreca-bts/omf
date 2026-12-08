@@ -5,16 +5,16 @@ insertion, component extraction, and local visualization launch helpers.
 
 import tempfile, shutil, os, fileinput, json, webbrowser, sys
 import networkx as nx
-from jinja2 import Template
+from jinja2 import Environment
 import omf
-import omf.feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import opendss
 from omf.solvers.opendss import dssConvert
 
 def _tests():
 	'''Render example OMD and GLM feeders with both layout options.'''
-	for feeder in ('static/publicFeeders/Simple Market System.omd', 'static/testFiles/IEEE13.glm'):
-		path = os.path.join(omf.omfDir, feeder)
+	for example in ('static/publicFeeders/Simple Market System.omd', 'static/testFiles/IEEE13.glm'):
+		path = os.path.join(omf.omfDir, example)
 		for force_layout in (True, False):
 			viz(path, forceLayout=force_layout, open_file=False)
 
@@ -23,7 +23,7 @@ def insert_coordinates(tree):
 	"""Insert additional latitude and longitude data into the dictionary."""
 	print("Force laying out the graph...")
 	# Use graphviz to lay out the graph.
-	inGraph = omf.feeder.treeToNxGraph(tree)
+	inGraph = feeder.treeToNxGraph(tree)
 	# HACK: work on a new graph without attributes because graphViz tries to read attrs.
 	cleanG = nx.Graph(inGraph.edges())
 	# HACK2: might miss nodes without edges without the following.
@@ -69,12 +69,12 @@ def get_components():
 				path = os.path.join(dirpath, name)
 				with open(path) as f:
 					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
-	return json.dumps(components) # Turn the dictionary of objects into a string
+	return components
 
 def viz_mem(feederTreeObj, forceLayout=False, outputPath=None, outputName='viewer.html', open_file=True):
 	''' Visualize a distribution system that's already in memory. '''
 	tempdir = tempfile.mkdtemp()
-	omf.feeder.dump(feederTreeObj, tempdir + '/temp.glm')
+	feeder.dump(feederTreeObj, tempdir + '/temp.glm')
 	viz(tempdir + '/temp.glm', forceLayout=forceLayout, outputPath=outputPath, outputName=outputName, open_file=open_file)
 
 def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.html', open_file=True):
@@ -88,7 +88,7 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 			thisFeed = {'tree':omd['tree']} # TODO: later bring back attachments.
 			dss_schema = True if omd.get('syntax','') == 'DSS' else False
 		elif pathToOmdOrGlm.endswith('.glm'):
-			thisFeed = {'tree':omf.feeder.parse(pathToOmdOrGlm, filePath=True)}
+			thisFeed = {'tree':feeder.parse(pathToOmdOrGlm, filePath=True)}
 			dss_schema = False
 		elif pathToOmdOrGlm.endswith('.dss'):
 			thisTree = dssConvert.dssToTree(pathToOmdOrGlm)
@@ -126,12 +126,14 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 	# TEMPLATE HACKING
 	with open(omf.omfDir + '/templates/distNetViz.html') as f:
 		templateString = f.read()
-	template = Template(templateString)
+	environment = Environment(autoescape=True)
+	environment.policies['json.dumps_kwargs'] = {'sort_keys': False} # Keep feeder key order, as web.py does.
+	template = environment.from_string(templateString)
 	def id():
 		return ""
-	component_json = get_components()
-	rend = template.render(thisFeederData=json.dumps(thisFeed), thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
-		thisModelName="Local Filesystem", thisOwner="NONE", components=component_json, jasmine=None, spec=None,
+	components = get_components()
+	rend = template.render(thisFeederData=thisFeed, thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
+		thisModelName="Local Filesystem", thisOwner="NONE", components=components, jasmine=None, spec=None,
 		publicFeeders=[], userFeeders=[], csrf_token=id, showFileMenu=False, currentUser=None, dssSchema=dss_schema
 	)
 	with open(tempDir + '/' + outputName, 'w') as outFile:

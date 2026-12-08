@@ -18,11 +18,10 @@ Because the model is hidden, it does not appear in the New Model menu. The model
 - `ieee37_LBL.omd`: the same feeder in OMF format, copied into the model folder at creation and used only by the Open Editor button.
 - `load_solar_data.csv`: 14,400 one-second rows (4 hours) of load and PV data.
 - `breakpoints.csv`, `misc_inputs.csv`, `device_inputs.txt`: inverter volt-VAR breakpoints, simulation parameters, and battery definitions.
-- `redteam_attack_node_data.csv`, `redteam_attack_switch_data.csv`, `redteam_attack_regulator_data.csv`: attack definitions.
 
-The contents of all the data files except the two feeder files are stored in the model's input data when the model is created.
+The last four files are copied into the model folder when the model is created, as `input_loadSolar.csv`, `input_breakpoints.csv`, `input_miscInputs.csv` and `input_deviceInputs.txt`.
 
-The three `redteam_attack_*.csv` files are not present in the OMF repository, so creating the model currently fails until they are supplied. With all files in place and PyCIGAR installed, the defaults simulate 2,000 seconds after a 50-second warm-up, with batteries included, no defense agent and no training. The time-series file is taken to start at 2019-07-01 00:00:00 UTC, so the charts start at 00:00:50. Click **Run Model** to start.
+The three Attack Agent files have no default, because the OMF repository has no example of them. With PyCIGAR installed and the attack files chosen, the defaults simulate 2,000 seconds after a 50-second warm-up, with batteries included, no defense agent and no training. The time-series file is taken to start at 2019-07-01 00:00:00 UTC, so the charts start at 00:00:50. Click **Run Model** to start.
 
 ### Inputs
 
@@ -36,29 +35,29 @@ The three `redteam_attack_*.csv` files are not present in the OMF repository, so
 | Simulation Entry Point | `start` | 50 | time steps (seconds) | Number of initial rows used to let the power flow settle before the experiment starts (t = 0). Must be at least 50 (maximum 9,999 on the form); smaller values cause the run to fail. |
 | Include Battery? | `batteryStatus` | Yes | none | Whether the batteries defined in the Device File are included in the simulation. |
 | Circuit Editor | (Open Editor button) | | | Opens the OMF feeder map editor in a new tab on `ieee37_LBL.omd` (hidden field `feederName1`, default `ieee37_LBL`). Changes made there are not simulated; see Limitations. |
-| Time-Series Data File Input | `loadSolarFile` (file name in `loadSolarFilename`) | `load_solar_data.csv` | see below | Load and PV power for every load, and battery control schedules, one row per time step. |
-| Breakpoints File Input | `breakpointsFile` (`breakpointsFilename`) | `breakpoints.csv` | per-unit voltage | Volt-VAR curve breakpoints for individual inverters. |
-| Miscellaneous File Input | `miscInputsFile` (`miscInputsFilename`) | `misc_inputs.csv` | various | Simulation and reinforcement-learning parameters. |
-| Device File Input | `deviceInputsFile` (`deviceInputsFilename`) | `device_inputs.txt` | see below | Battery storage devices, switches and their controllers. |
+| Time-Series Data File Input | stored as `input_loadSolar.csv`, named in `loadSolarDataFileName`; name shown in `loadSolarFilename` | `load_solar_data.csv` | see below | Load and PV power for every load, and battery control schedules, one row per time step. |
+| Breakpoints File Input | stored as `input_breakpoints.csv`, named in `breakpointsDataFileName`; name shown in `breakpointsFilename` | `breakpoints.csv` | per-unit voltage | Volt-VAR curve breakpoints for individual inverters. |
+| Miscellaneous File Input | stored as `input_miscInputs.csv`, named in `miscInputsDataFileName`; name shown in `miscInputsFilename` | `misc_inputs.csv` | various | Simulation and reinforcement-learning parameters. |
+| Device File Input | stored as `input_deviceInputs.txt`, named in `deviceInputsDataFileName`; name shown in `deviceInputsFilename` | `device_inputs.txt` | see below | Battery storage devices, switches and their controllers. |
 
 **Cyber Attack Specifications**
 
 | Input | Field | Default | Description |
 | --- | --- | --- | --- |
-| Attack Agent Node Data File | `attackNodeDataFile` (`attackNodeDataFilename`) | `redteam_attack_node_data.csv` | Attack parameters for nodes and inverters. |
-| Attack Agent Switch Data File | `attackSwitchDataFile` (`attackSwitchDataFilename`) | `redteam_attack_switch_data.csv` | Attack parameters for switches. |
-| Attack Agent Regulator Data File | `attackDeviceDataFile` (`attackDeviceDataFilename`) | `redteam_attack_regulator_data.csv` | Attack parameters for capacitors and regulators. |
+| Attack Agent Node Data File | stored as `input_attackNode.csv`, named in `attackNodeDataFileName`; name shown in `attackNodeFilename` | none | Attack parameters for nodes and inverters. |
+| Attack Agent Switch Data File | stored as `input_attackSwitch.csv`, named in `attackSwitchDataFileName`; name shown in `attackSwitchFilename` | none | Attack parameters for switches. |
+| Attack Agent Regulator Data File | stored as `input_attackDevice.csv`, named in `attackDeviceDataFileName`; name shown in `attackDeviceFilename` | none | Attack parameters for capacitors and regulators. |
 | Defense Agent Variable | `defenseAgent` | None | Pre-trained defense policy to apply. The only option besides None is `policy_ieee37_imbalance_sample_feb2023`, a policy trained against voltage imbalance on the IEEE 37-bus feeder. |
 | Train? | `trainAgent` | No | Whether to run PyCIGAR in training mode instead of a test run. |
 | Learning Algorithm | `learningAlgorithm` | None | Placeholder ("Algorithm 1", "Algorithm 2"). The code does not read this value. |
 
-Each file input has a **Choose File** button. The file is read as text in the browser and stored with the model's inputs; the name box shows the file name that will be used. The defense agent list comes from the hidden field `defenseAgentNames`, and the circuit file name passed to PyCIGAR comes from the hidden field `circuitFilename` (default `ieee37_LBL.dss`).
+Each file input has **Choose File**, **View**, **Edit** and **Clear** buttons (see [File Inputs](Other-~-File-Inputs.md)). A chosen file is stored in the model folder when you click **Run Model**, and the name box shows its original name. The attack files are optional: for each one that is not stored, the OMF passes `None` to PyCIGAR in place of its path. The defense agent list comes from the hidden field `defenseAgentNames`, and the circuit file name passed to PyCIGAR comes from the hidden field `circuitFilename` (default `ieee37_LBL.dss`).
 
 The read-only fields Model Type, Created, User and (after a run) Run Time are filled in by the OMF. Model Name accepts only letters, digits, underscores and spaces.
 
 ### Input file formats
 
-All files are written into the model's `pycigar_inputs/` folder and passed to PyCIGAR, which defines their exact formats. The OMF code itself only reads the time-series file (to count its rows). The descriptions below are based on the example files.
+All files are stored in the model folder and passed to PyCIGAR, which defines their exact formats. The OMF code itself only reads the time-series file (to count its rows). The descriptions below are based on the example files.
 
 **Time-Series Data File** (`load_solar_data.csv`). A CSV file with a header row and one row per 1-second time step. The default file has 14,400 rows and 62 columns:
 
@@ -139,13 +138,13 @@ All charts except Energy Balance are time series with one point per simulated se
 11. **Triplex Meter Voltage Detail.** One chart per bus showing voltage by phase, in volts.
 12. **Inverter Outputs.** One chart per PV inverter: terminal voltage (V, left axis) and real and reactive power output (W or VAR, right axis).
 13. **Battery Outputs.** One chart per battery: real power (W), state of charge (%), and control status (discharge, standby or charge; hidden by default).
-14. **Raw Input and Output Files.** Download links for the items at the top level of the model folder, such as `allInputData.json` and `allOutputData.json`.
+14. **Raw Input and Output Files.** Download links for the items at the top level of the model folder, such as the stored input files, `allInputData.json` and `allOutputData.json`.
 
 Although the IEEE 37-bus feeder has no triplex (secondary) meters, sections 8 to 11 keep the "Triplex Meter" titles from the OMF model they were adapted from; they show bus data.
 
 ## Methodology
 
-1. The seven input files are written to `pycigar_inputs/` in the model folder under their file names, and the bundled `ieee37_LBL.dss` is copied there as `<feederName1>.dss`.
+1. PyCIGAR reads the input files where they are stored in the model folder, and the bundled `ieee37_LBL.dss` is copied to `pycigar_inputs/` there as `<feederName1>.dss`.
 2. The Entry Point must be at least 50 and the Simulation Length at least 0. If Entry Point + Length is larger than the number of rows in the time-series file, the length is reduced to fit.
 3. The PyCIGAR mode is chosen:
    - Train? = Yes: `TRAIN`.
@@ -158,15 +157,15 @@ PyCIGAR also returns oscillation and unbalance KPI values (`oscillation_kpi`, `o
 
 ## Assumptions and Limitations
 
-- The model is hidden and is not runnable on a standard OMF installation: PyCIGAR is not installed with the OMF, the model requires a modified PyCIGAR build that is not publicly available, and the three default `redteam_attack_*.csv` files are missing from the repository, so model creation fails.
+- The model is hidden and is not runnable on a standard OMF installation: PyCIGAR is not installed with the OMF, and the model requires a modified PyCIGAR build that is not publicly available. The repository has no example Attack Agent files, and what that build does when an attack file is not given is not documented.
 - The feeder is fixed to the bundled IEEE 37-bus circuit. The Circuit Editor button edits an OMF copy of the feeder that is never simulated, so changes made there have no effect. Renaming the feeder in the editor can cause the run to fail.
 - Only 1-second time steps are supported. Simulation Timestep Units and Learning Algorithm have no effect.
 - Training mode (Train? = Yes) has not been tested. If a defense agent is also selected, PyCIGAR is run in training mode with that policy passed in; the OMF code does not define what this combination should do.
 - The Energy Balance chart is labeled Wh but shows watt-seconds (see Outputs). The Transmission Voltage chart mixes per-unit series with 114/126 V reference lines. The Triplex Meter Oscillation axis is labeled "Imbalance (%)".
 - Chart times are displayed in UTC. A Simulation Start Time with a negative UTC offset (for example `-05:00`) is not parsed correctly by the chart code, so the time axis may be wrong; use `Z`.
-- The default time-series file is about 10 MB. It is stored in the model's input data and embedded in the model page, so the page is slow to load and every run re-submits the whole file.
 - Runs happen on the OMF server; no internet access is needed. Run time depends on the simulation length and on PyCIGAR.
 - There are no automated tests for this model.
+- A model saved before its file inputs were stored as uploads must choose all seven files again: the file text it saved is not carried over.
 
 ## Related Models
 

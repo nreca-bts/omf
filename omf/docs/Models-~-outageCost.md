@@ -2,7 +2,7 @@
 
 The outageCost model analyzes a CSV file of historical outages on a feeder. It answers: what were this feeder's reliability indices (SAIDI, SAIFI, MAIFI, CAIDI, ASAI) for the recorded outages, and how would they change if fault location, isolation and service restoration (FLISR) switching had been used with a given set of tie lines? It also plots an outage timeline and shows the outages on a filterable map.
 
-Despite its name, the model does not compute any dollar cost. It is meant for utility reliability engineers who have outage records with times, locations and affected meters. The indices are computed in Python with pandas. The FLISR adjustment uses the [flisr](Models-~-flisr.md) model's switching algorithm, which also runs a GridLAB-D power flow for each outage. The map uses Leaflet with OpenStreetMap tiles.
+Despite its name, the model does not compute any dollar cost. It is meant for utility reliability engineers who have outage records with times, locations and affected meters. The indices are computed in Python with pandas. The FLISR adjustment uses the OMF's FLISR switching algorithm (`omf/flisr.py`), which also runs a GridLAB-D power flow for each outage. The map uses Leaflet with OpenStreetMap tiles.
 
 The model also has options to generate synthetic faults from the historical data. These options do not currently produce results. See Assumptions and Limitations.
 
@@ -13,7 +13,7 @@ The model also has options to generate synthetic faults from the historical data
 Choose outageCost from the New Model menu and give the model a name. The defaults are:
 
 - **Feeder:** `omf/static/publicFeeders/Olin Barre Fault Test 2.omd`. It has 192 triplex meters, 330 overhead lines, 93 underground lines, 16 reclosers and one swing bus.
-- **Outage data:** `omf/static/testFiles/smartswitch_outagesNew3.csv` (saved in the model as `outagesNew3.csv`). It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
+- **Outage data:** `omf/static/testFiles/smartswitch_outagesNew3.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
 - **Tie lines:** `omf/static/testFiles/testOlinBarreFault.csv`, with 16 normally-open ties.
 
 Click **Run Model**. The FLISR step runs once for every outage row, and each run includes a GridLAB-D power flow call, so the default case takes much longer than the index calculation alone.
@@ -27,8 +27,8 @@ All inputs are under **Model Specifications**. None of the text fields is checke
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `Olin Barre Fault Test 2` | - | The feeder. It is used for the map background and for the FLISR switching topology. |
-| Outage Data (.csv file) (`outageData`, file name in `outageFileName`) | `outagesNew3.csv` | - | One row per outage. See Input file formats. |
-| Tie Line Data (.csv file) (`tieData`, file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `smartswitch_outagesNew3.csv` | - | One row per outage. See Input file formats. |
+| Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
 | Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. Not currently functional. |
 | Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Total customers (meters) on the feeder. This is the denominator of every index. It is not read from the feeder. |
@@ -120,7 +120,7 @@ All values are rounded to 5 decimals.
 1. Open the switching device nearest the fault on the path from each source, repeating until no source can reach the fault (FLISR's non-radial mode).
 2. Close the first tie lines that connect a powered node to an unpowered node.
 
-The [flisr](Models-~-flisr.md) page describes the algorithm. FLISR reports as powered every node that is still connected to a source after switching. If the fault was not isolated, that includes the faulted section. Meters listed in Meters Affected whose names are in this powered set are dropped. The remaining meters are counted as follows:
+FLISR reports as powered every node that is still connected to a source after switching. If the fault was not isolated, that includes the faulted section. Meters listed in Meters Affected whose names are in this powered set are dropped. The remaining meters are counted as follows:
 
 - SAIDI = sum over sustained outages of (d/3600 x m) / N
 - SAIFI = sum over sustained outages of m / N
@@ -150,19 +150,17 @@ The [flisr](Models-~-flisr.md) page describes the algorithm. FLISR reports as po
 - When called from this model, FLISR always uses its non-radial mode.
 - In the FLISR table, a blank Meters Affected cell is counted as one affected meter. The base table skips such rows.
 - Synthetic fault generation does not complete:
-  - The Simple Method uses Python 2 dictionary methods and fails.
+  - The Simple Method fails while counting the input outages by location. A blank Location, Component Type or Meters Affected cell is read as a number, so on the default file (25 blank Meters Affected cells) the run stops with "can only concatenate str (not "float") to str". A file without such blanks stops at the next step, which uses Python 2 dictionary methods.
   - Showing generated faults (Data to be Graphed `0` or `2`) fails when the model computes their indices.
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Dependent Variables for Distribution options other than Cause/time/location fail.
   - The Chi-Squared and Kolmogorov-Smirnov options fit distributions to the rank of each duration, not to the durations in seconds. Both options then select the worst-fitting distribution: the highest chi-square statistic or the lowest p-value.
 - The outage timeline has 365 day bins, so an outage that finishes on December 31 of a leap year (day 366) stops the run.
 - Sustained Outage Threshold must be a whole number of seconds. A decimal value makes the run fail.
-- The CSV file text is stored in the page form without escaping. If a CSV contains a double-quote character, the saved copy is cut off at that character the next time the model page is opened, and a later run without re-uploading the file uses the shortened data.
 - The map needs internet access. Leaflet is loaded from unpkg.com, and map tiles from OpenStreetMap over plain http.
 
 ## Related Models
 
-- [flisr](Models-~-flisr.md): the fault isolation and tie-switch restoration algorithm this model applies to each outage.
 - [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
-- [faultAnalysis](Models-~-faultAnalysis.md): injects a single fault and reports fault currents, voltages and protective device response.
+- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

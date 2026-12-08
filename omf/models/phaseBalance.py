@@ -5,13 +5,13 @@ will enable its users not only to see how distributed generation impacts their f
 overall, but also the financial consequences of the implementation.
 """
 
-import json, os, shutil, math, base64
+import json, os, shutil, math, base64, html
 from os.path import join as pJoin
 import numpy as np
 import pandas as pd
 
 # OMF imports 
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.models import voltageDrop
 from omf.solvers import SteinmetzController
 from omf.models import __neoMetaModel__
@@ -324,7 +324,7 @@ def work(modelDir, ind):
 		"<tr>"
 			"<td>{}</td><td style='border-left: solid black 1px;'>{}</td><td>{}</td><td>{}</td><td style='border-left: solid black 1px;'>{}</td><td>{}</td><td>{}</td>"
 		"</tr>"
-	).format(inverter, v['_solarA'], v['_solarB'], v['_solarC'], v['_controlledA'], v['_controlledB'], v['_controlledC']) for (inverter, v) in inverter_rows.items()])
+	).format(html.escape(inverter), v['_solarA'], v['_solarB'], v['_solarC'], v['_controlledA'], v['_controlledB'], v['_controlledC']) for (inverter, v) in inverter_rows.items()])
 	# ----------------------------------------------------------------------- #
 
 
@@ -357,7 +357,7 @@ def work(modelDir, ind):
 			"<tr>"
 				"<td {9}>{0}</td><td {9}>{1}</td><td {9}>{2}</td><td {9}>{3}</td><td {9}>{4}</td><td {9}>{5}</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td>"
 			"</tr>"
-		).format(r['node_name'], 
+		).format(html.escape(str(r['node_name'])), 
 					n(r2['A_real'] + r2['B_real'] + r2['C_real']),
 					n(r2['A_imag'] + r2['B_imag'] + r2['C_imag']),
 					n(r['voltA']), n(r['voltB']), n(r['voltC']), 

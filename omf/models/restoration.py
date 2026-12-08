@@ -1,8 +1,9 @@
 """
 omf.models.restoration is a new model currently under development. Check back in the
-coming months for updates!
+coming months for updates! It replaces the microgridControl model, whose settings file,
+cached PowerModelsONM output and utility outage cost options it keeps.
 """
-import re, json, os, shutil, csv, math, io
+import re, json, os, shutil, csv, math, io, html
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
@@ -200,7 +201,7 @@ def microgridTimeline(outputTimeline, modelDir):
 				loadBeforeStr = '{0:.3f}'.format(float(loadBeforeStr))+' kW'
 			if str(loadAfterStr) not in loadStringDict:
 				loadAfterStr = '{0:.3f}'.format(float(loadAfterStr))+' kW'
-			new_html_str += '<tr><td>' + str(outputTimeline.loc[row, 'device']) + '</td><td>' + str(outputTimeline.loc[row, 'time']) + '</td><td>' + str(outputTimeline.loc[row, 'action']) + '</td><td>' + loadBeforeStr + '</td><td>' + loadAfterStr + '</td></tr>'
+			new_html_str += '<tr><td>' + html.escape(str(outputTimeline.loc[row, 'device'])) + '</td><td>' + str(outputTimeline.loc[row, 'time']) + '</td><td>' + str(outputTimeline.loc[row, 'action']) + '</td><td>' + loadBeforeStr + '</td><td>' + loadAfterStr + '</td></tr>'
 		new_html_str +="""</tbody></table>"""
 		return new_html_str
 	# print all intermediate and final costs
@@ -229,7 +230,7 @@ def customerOutageTable(customerOutageData, outageCost, modelDir):
 				<tbody>"""
 		row = 0
 		while row < len(customerOutageData):
-			new_html_str += '<tr><td>' + str(customerOutageData.loc[row, 'Customer Name']) + '</td><td>' + str(customerOutageData.loc[row, 'Duration']) + '</td><td>' + str(customerOutageData.loc[row, 'Season']) + '</td><td>' + '{0:.2f}'.format(customerOutageData.loc[row, 'Time Average kW']) + '</td><td>' + str(customerOutageData.loc[row, 'Business Type']) + '</td><td>' + str(customerOutageData.loc[row, 'Load Name']) + '</td><td>' + "${:,.2f}".format(outageCost[row])+ '</td></tr>'
+			new_html_str += '<tr><td>' + html.escape(str(customerOutageData.loc[row, 'Customer Name'])) + '</td><td>' + str(customerOutageData.loc[row, 'Duration']) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Season'])) + '</td><td>' + '{0:.2f}'.format(customerOutageData.loc[row, 'Time Average kW']) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Business Type'])) + '</td><td>' + html.escape(str(customerOutageData.loc[row, 'Load Name'])) + '</td><td>' + "${:,.2f}".format(outageCost[row])+ '</td></tr>'
 			row += 1
 		new_html_str +="""</tbody></table>"""
 		return new_html_str
@@ -321,6 +322,20 @@ def utilityOutageGraph(timeList, kWLost, kWLostCumulative, stepSize):
 		title = 'Output is in kWh. To convert to $, multiply by $/kWh for your co-op at the particular time and day.'
 	)
 	return utilOutFig
+
+def utilityOutageTable(average_lost_kwh, simulationDuration, inputDict):
+	''' Returns the html Utility Outage Cost table, from the retired microgridControl model: the energy sales margin lost on the
+		average kW of the loads that lost power, the restoration labor and hardware costs, and their sum.
+		Known bugs, kept from microgridControl: the lost sales and the labor count the whole simulation (in whole hours), not
+		each load's outage, the lost sales are shown without $ or rounding, and the costs must be whole dollars.
+	'''
+	lostSales = int(sum(average_lost_kwh)) * float(inputDict['profit_on_energy_sales']) * simulationDuration
+	labor = int(inputDict['restoration_cost']) * simulationDuration
+	hardware = int(inputDict['hardware_cost'])
+	cells = [str(lostSales)] + ['${:,.2f}'.format(cost) for cost in (labor, hardware, lostSales + labor + hardware)]
+	return ('<table cellpadding="0" cellspacing="0"><thead><tr><th>Lost kWh Sales</th><th>Restoration Labor Cost</th>'
+		+ '<th>Restoration Hardware Cost</th><th>Utility Outage Cost</th></tr></thead><tbody><tr>'
+		+ ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr></tbody></table>')
 
 def customerCost1(duration, season, averagekWperhr, businessType):
 	''' Function to determine customer outage cost based on season, annual kWh usage, and business type.
@@ -612,7 +627,7 @@ def tradMetricsByMgTable(outputTimeline, loadMgDict, startTime, numTimeSteps, mo
 							<td>{ metrics["Average LCIxPriorities"] }</td>''' if useLci == 'Yes' else ''
 		mg_html_str += f"""
 						<tr>
-							<td>Microgrid ID: {mg}</td>
+							<td>Microgrid ID: {html.escape(str(mg))}</td>
 							<td>{ metrics["SAIDI"] }</td>
 							<td>{ metrics["SAIFI"] }</td>
 							<td>{ metrics["CAIDI"] }</td>
@@ -1047,21 +1062,18 @@ def makeLciTaofiTaodiScatter(loadLciDict, TAOFI, TAODI):
 		# Levels taken from https://www.andrews.edu/~calkins/math/edrm611/edrm05.htm#:~:text=Correlation%20coefficients%20whose%20magnitude%20are%20between%200.7%20and%200.9%20indicate,can%20be%20considered%20moderately%20correlated.
 		return f'R = {corr} ({level}{sign}correlation)'
 	
-	lciTaodiScatter = px.scatter(
-		pd.DataFrame(orderedVals),
-		x='LCI',
-		y='TAODI',
-		trendline='ols',
-		title = makeCorrReport('LCI','TAODI'),
-		color_discrete_sequence=["red"]
-	)
-	lciTaofiScatter = px.scatter(
-		pd.DataFrame(orderedVals),
-		x='LCI',
-		y='TAOFI',
-		trendline='ols',
-		title = makeCorrReport('LCI','TAOFI'),
-	)
+	def scatterWithTrend(yName, **kwargs):
+		''' Scatter of yName against LCI with a least-squares line, fitted with numpy so statsmodels is not needed. '''
+		fig = px.scatter(dfOrderedVals, x='LCI', y=yName, title=makeCorrReport('LCI', yName), **kwargs)
+		points = dfOrderedVals[['LCI', yName]].dropna()
+		if points['LCI'].nunique() > 1:
+			slope, intercept = np.polyfit(points['LCI'], points[yName], 1)
+			lineX = np.array([points['LCI'].min(), points['LCI'].max()])
+			fig.add_scatter(x=lineX, y=slope * lineX + intercept, mode='lines', showlegend=False, line_color=fig.data[0].marker.color,
+				hovertemplate=f'OLS trendline<br>{yName} = {slope:.4g} * LCI + {intercept:.4g}<extra></extra>')
+		return fig
+	lciTaodiScatter = scatterWithTrend('TAODI', color_discrete_sequence=['red'])
+	lciTaofiScatter = scatterWithTrend('TAOFI')
 	return lciTaofiScatter, lciTaodiScatter
 
 def getMicrogridInfo(modelDir, pathToOmd, settingsFile, makeCSV = True):
@@ -1157,7 +1169,7 @@ def getResComInfo(modelDir, pathToOmd, useLci, rescomOutputFilePath):
 def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLciDict, lciImpact):
 	'''	Creates a JSON file called loadWeightsMerged.json containing user-input load priorities combined with LCI values via RMS and weighted by lciImpact.
 
-		If an empty JSON file is provided for loadPriorityFilePath, just returns a JSON file with max(1,lci*lciImpact) for each load.
+		If loadPriorityFilePath is None or an empty JSON file, just returns a JSON file with max(1,lci*lciImpact) for each load.
 
 		Returns a string containing the path to loadWeightsMerged.json
 	'''
@@ -1171,16 +1183,14 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	# 	R&D Manager at Los Alamos National Laboratory (LANL)
 	
 	lciImpact = float(lciImpact)
-	with open(loadPriorityFilePath) as inFile:
-		loadWeights = {}
-		outOfBoundsLW = {}
-		for load,weight in json.load(inFile).items():
-			weight = float(weight)
-			loadWeights[load] = weight
-			if weight < 1.0 or weight > 100.0:
-				outOfBoundsLW[load] = weight
-		if outOfBoundsLW:
-			raise Exception(f"ERROR - Load priorities must be between 1 and 100 inclusive. The uploaded load priorities include: {outOfBoundsLW}")
+	# A model without a Load Priorities file, such as a saved microgridControl model, runs as with a file containing {}.
+	loadWeights = {}
+	if loadPriorityFilePath:
+		with open(loadPriorityFilePath) as inFile:
+			loadWeights = {load:float(weight) for load,weight in json.load(inFile).items()}
+	outOfBoundsLW = {load:weight for load,weight in loadWeights.items() if weight < 1.0 or weight > 100.0}
+	if outOfBoundsLW:
+		raise Exception(f"ERROR - Load priorities must be between 1 and 100 inclusive. The uploaded load priorities include: {outOfBoundsLW}")
 	# If-statement outside of the function definition so it isn't checked every time the function is called
 	if loadWeights:
 		mergeLciAndWeights = lambda lci,weight : ((lciImpact*lci**2 + weight**2)/(1+lciImpact))**0.5
@@ -1206,13 +1216,14 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 		json.dump(loadWeightsMerged, outfile)
 	return mergedLoadWeightsFile
 
-def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFile, microgridTaggingFile):
+def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFile, microgridTaggingFile, settingsFile=None, outputFile=None):
 	''' Runs a microgrid control simulation using PowerModelsONM to determine optimal control actions during a configured outage event.
 		Once the simulation is run, the results are stored in an output file called output.json in the working directory. 
 		Before running the simulation, a settings file for the simulation is generated using the feeder file, a load priorities file, and a microgrid tagging file. 
+		A settingsFile given is used in place of the generated settings, and an outputFile given (a saved PowerModelsONM output) in place of the simulation.
 	'''
-	# Setup ONM if it hasn't been done already.
-	if not PowerModelsONM.check_instantiated():
+	# Uploaded settings and cached output can be replayed without installing Julia or ONM.
+	if (not settingsFile or not outputFile) and not PowerModelsONM.check_instantiated():
 		PowerModelsONM.install_onm()
 
 	# Define file paths for use in function
@@ -1223,12 +1234,18 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 	outputPath = pJoin(modelDir,'output.json')
 	eventsPath = pJoin(modelDir,eventsFilename)
 
-	PowerModelsONM._build_settings_file_toBeTested(
-		circuitPath = circuitPath,
-		settingsPath = settingsPath, 
-		loadPrioritiesFile = lpFile, 
-		microgridTaggingFile = mgFile)
-	
+	if settingsFile:
+		shutil.copyfile(settingsFile, settingsPath)
+	else:
+		PowerModelsONM._build_settings_file_toBeTested(
+			circuitPath = circuitPath,
+			settingsPath = settingsPath,
+			loadPrioritiesFile = lpFile,
+			microgridTaggingFile = mgFile)
+	if outputFile:
+		shutil.copyfile(outputFile, outputPath)
+		return
+
 	# get mip_solver_gap info (solFidelity)
 	solFidelityVal = 0.05 #default to medium fidelity
 	if solFidelity == '0.10':
@@ -1279,8 +1296,8 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	# Intentionally omitted bus, switch, and protection
 	ordDesiredTypes = ['storage','solar','generator','voltage_source']
 	pfTypes = [type for type in ordDesiredTypes if type in powerflow[0]]
-	pfDataAggregated = {mgID:pd.DataFrame(0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
-	pfDataSystemwide = pd.DataFrame(0, index=simTimeSteps, columns=pfTypes)
+	pfDataAggregated = {mgID:pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
+	pfDataSystemwide = pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes)
 	pfTotalsAtEachT = []
 	
 	for timestepIndex in range(len(powerflow)):
@@ -1442,22 +1459,31 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	with open(pJoin(modelDir,'output.json')) as inFile:
 		data = json.load(inFile)
 		genProfiles = data['Generator profiles']
-		simTimeStepsRaw = data['Simulation time steps']
+		# Some ONM outputs, such as output.json in omf/static/testFiles, store the time steps as text.
+		try:
+			simTimeStepsRaw = [float(t) for t in data['Simulation time steps']]
+		except ValueError:
+			raise Exception("ERROR - Simulation timesteps in output.json must be numbers of hours, not datetime strings")
 		numTimeSteps = len(simTimeStepsRaw)
-		stepSize = simTimeStepsRaw[1]-simTimeStepsRaw[0]
+		# The feeder loadshapes, action timeline, and reliability metrics use one record per hour.
+		if numTimeSteps < 2 or not all(math.isclose(b-a, 1.0, rel_tol=0, abs_tol=1e-8) for a, b in zip(simTimeStepsRaw, simTimeStepsRaw[1:])):
+			raise ValueError('Restoration requires at least two consecutive hourly ONM samples matching the feeder loadshapes.')
+		stepSize = 1.0
 		voltages = data['Voltages']
 		simulationDuration = stepSize * numTimeSteps
 		loadServed = data['Load served']
 		storageSOC = data['Storage SOC (%)']
 		deviceActionTimeline = data['Device action timeline']
 		powerflow = data['Powerflow output']
+		if len(deviceActionTimeline) != numTimeSteps or len(powerflow) != numTimeSteps:
+			raise ValueError('ONM must provide one device action and power flow record per hour.')
 	
 	startTime = 1
 	timestep = startTime
 
-	if type(simTimeStepsRaw[0]) == str:
-		raise Exception("ERROR - Simulation timesteps are datetime strings in output.json. They need to be floats representing hours")
-	simTimeSteps = [float(i)+startTime for i in simTimeStepsRaw]
+	# ONM counts its time steps from 0, and older outputs, such as the 2021 one in microgridControl's example, from 1: either way
+	# the first is hour startTime, as in the Timeline.
+	simTimeSteps = [t - simTimeStepsRaw[0] + startTime for t in simTimeStepsRaw]
 	
 	timelineActions = []
 	cumulativeLoadsShed = []
@@ -1586,6 +1612,9 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		('Microgrid load (%)','% Microgrid Demand Served'),
 		('Bonus load via microgrid (%)','% Non-Microgrid Demand Served By Microgrids')]
 	for deviceActions,name in loadsKeysAndNames:
+		# Some ONM outputs, such as the 2021 one that microgridControl's example caches, have no total.
+		if deviceActions not in loadServed:
+			continue
 		loads.add_trace(go.Scatter(
 			x=simTimeSteps,
 			y=loadServed[deviceActions],
@@ -1640,10 +1669,10 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			else:
 				coordStr = f'({rawCoords[0][1]},{rawCoords[0][0]}), ({rawCoords[1][1]},{rawCoords[1][0]})'
 			props['popupContent'] =	f'''Location: <b>{coordStr}</b><br>
-										Device: <b>{name}</b><br>
+										Device: <b>{html.escape(str(name))}</b><br>
 										''' 
 			if mgID: 
-				props['popupContent'] += f'Microgrid ID: <b>{mgID}</b>'
+				props['popupContent'] += f'Microgrid ID: <b>{html.escape(str(mgID))}</b>'
 			if kW:
 				props['popupContent'] += f'<br>kW: <b>{smartRound(kW,3)}</b>'
 				kWPropDict[name] = kW
@@ -1673,7 +1702,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				'loadBefore': loadBefore,
 				'loadAfter': loadAfter,
 				'popupContent': f'''Location: <b>{coordStrFormatter(str(coordStr))}</b><br>
-									Device: <b>{str(device)}</b><br>
+									Device: <b>{html.escape(str(device))}</b><br>
 									{hr4Popup}<br>Latest Action: <b>{str(action)}</b><br>
 									Timestep: <b>{str(time)}</b><br>
 									Before: <b>{str(smartRound(loadBefore,3))}{units}</b><br>
@@ -1687,7 +1716,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				if obMgDict != None:
 					mgID = obMgDict.get(str(device),'no MG ID')
 					dev_dict['properties']['microgrid_id'] = mgID
-					dev_dict['properties']['popupContent'] = dev_dict['properties']['popupContent'].replace(f'{hr4Popup}<br>Latest Action', f'Microgrid ID: <b>{mgID}</b><br>{hr4Popup}<br>Latest Action')
+					dev_dict['properties']['popupContent'] = dev_dict['properties']['popupContent'].replace(f'{hr4Popup}<br>Latest Action', f'Microgrid ID: <b>{html.escape(str(mgID))}</b><br>{hr4Popup}<br>Latest Action')
 				obkW = kWPropDict.get(device)
 				if obkW != None:
 					dev_dict['properties']['kW'] = obkW
@@ -1736,7 +1765,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	loadShapesMult = {}
 	loadShapesPerLoad = {}
 	for dssLine in dssTree:
-		if 'object' in dssLine and dssLine['object'].split('.')[0] == 'loadshape':
+		# OpenDSS saves a loadshape that has no npts, like the PV shape of microgridControl's example feeder, with no points.
+		if 'object' in dssLine and dssLine['object'].split('.')[0] == 'loadshape' and dssLine['mult'] != '[]':
 			loadShape = dssLine['mult'].replace('[','').replace('(','').replace(']','').replace(')','').split(',')
 			loadShape = [float(y) for y in loadShape]
 			if str(dssLine.get('useactual')).lower() in ['yes', 'true', 'y']: 
@@ -1915,7 +1945,9 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			'startTime': 			startTime,
 			'custHist': 			custHist,
 			'taofiHist':			taofiHist,
-			'taodiHist':			taodiHist}
+			'taodiHist':			taodiHist,
+			'average_lost_kwh':		average_lost_kwh,
+			'simulationDuration':	simulationDuration}
 
 def __buildCustomEvents(eventsCSV='', feeder='', customEvents='customEvents.json', defaultDispatchable = 'true'):
 	''' Builds an events json file for use by restoration.py based on an events CSV input.'''
@@ -1970,58 +2002,6 @@ def __buildCustomEvents(eventsCSV='', feeder='', customEvents='customEvents.json
 	customEventList += [eventJson(row.get('dispatchable'),row.get('defaultState',int(row.get('timestep'))),row.get('asset')) for row in outageReader if int(row[2])>0]
 	with open(customEvents,'w') as eventsFile:
 		json.dump(customEventList, eventsFile)
-
-def copyInputFilesToModelDir(modelDir, inputDict):
-	''' Creates local copies of input files in the model directory modelDir.
-		Returns a dictionary of paths to the local copies with the following keys:
-
-		'mgTagging', 'loadPriority', 'customerInfo', 'event', 'rescomOutput'
-	'''
-	# TODO: See if there's any reason it's done this way as opposed to just copying files to the modelDir with shutil.copy(src,dest)
-	pathToLocalFile = {}
-	if inputDict['microgridTaggingFileName'] != '':
-		try:
-			with open(pJoin(modelDir, inputDict['microgridTaggingFileName']), 'w') as mgtFile:
-				pathToLocalFile['mgTagging'] = mgtFile.name
-				mgtFile.write(inputDict['microgridTaggingData'])
-		except:
-			pathToLocalFile['mgTagging'] = None
-			raise Exception("ERROR - Unable to write microgrid tagging file: " + str(inputDict['microgridTaggingFileName']))
-	else:
-		pathToLocalFile['mgTagging'] = None
-
-	if inputDict['loadPriorityFileName'] != '':
-		try:
-			with open(pJoin(modelDir, inputDict['loadPriorityFileName']), 'w') as lpFile:
-				pathToLocalFile['loadPriority'] = lpFile.name
-				lpFile.write(inputDict['loadPriorityData'])
-		except:
-			pathToLocalFile['loadPriority'] = None
-			raise Exception("ERROR - Unable to write load priority file: " + str(inputDict['loadPriorityFileName']))
-	else:
-		pathToLocalFile['loadPriority'] = None
-
-	if inputDict['customerFileName']:
-		with open(pJoin(modelDir, inputDict['customerFileName']), 'w') as ciFile:
-			pathToLocalFile['customerInfo'] = ciFile.name
-			ciFile.write(inputDict['customerData'])
-	else: 
-		with open(pJoin(modelDir, 'customerInfo.csv'), 'w') as ciFile:
-			pathToLocalFile['customerInfo'] = ciFile.name
-			ciFile.write(inputDict['customerData'])
-
-	with open(pJoin(modelDir, inputDict['eventFileName']), 'w') as eFile:
-		pathToLocalFile['event'] = eFile.name
-		eFile.write(inputDict['eventData'])
-
-	if inputDict['rescomOutputFileName'] != '':
-		with open(pJoin(modelDir, inputDict['rescomOutputFileName']), 'w') as eFile:
-			pathToLocalFile['rescomOutput'] = eFile.name
-			eFile.write(inputDict['rescomOutputData'])
-	else:
-		pathToLocalFile['rescomOutput'] = None
-
-	return pathToLocalFile
 
 def simplifyFeeder(inDss, outDss, maxBessCharge=True):
 	''' Simplifies a feeder to put less strain on simulations in which it is used. 
@@ -2164,27 +2144,34 @@ def work(modelDir, inputDict):
 
 	omdFilePath = f'{modelDir}/{feederName}.omd'
 	
-	pathToLocalFile = copyInputFilesToModelDir(modelDir, inputDict)
+	# Options from the retired microgridControl model: a settings file in place of generated settings, and a saved
+	# PowerModelsONM output in place of a run, which then needs no events.
+	settingsFile = inputPath(modelDir, inputDict, 'settingsDataFileName') if inputDict.get('genSettings') == 'False' else None
+	outputFile = inputPath(modelDir, inputDict, 'outputDataFileName') if inputDict.get('useCache') == 'True' else None
+	if not outputFile and not inputPath(modelDir, inputDict, 'eventDataFileName'):
+		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 	
 	loadList, loadLciDict, loadLcsDict, loadBcsDict = getResComInfo(
 		modelDir 				= modelDir, 
 		pathToOmd				= omdFilePath,
 		useLci					= inputDict['useLci'],
-		rescomOutputFilePath	= pathToLocalFile['rescomOutput']
+		rescomOutputFilePath	= inputPath(modelDir, inputDict, 'rescomOutputDataFileName')
 	)
 	pathToMergedPriorities = combineLoadPriorityWithLCI(
 		modelDir				= modelDir,
 		loadList				= loadList,
-		loadPriorityFilePath	= pathToLocalFile['loadPriority'],
+		loadPriorityFilePath	= inputPath(modelDir, inputDict, 'loadPriorityDataFileName'),
 		loadLciDict				= loadLciDict,
 		lciImpact				= inputDict['lciImpact']
 	)
 	runMicrogridControlSim(
 		modelDir				= modelDir, 
 		solFidelity				= inputDict['solFidelity'],
-		eventsFilename			= inputDict['eventFileName'],
+		eventsFilename			= inputDict['eventDataFileName'],
 		loadPriorityFile		= pathToMergedPriorities,
-		microgridTaggingFile	= pathToLocalFile['mgTagging']
+		microgridTaggingFile	= inputPath(modelDir, inputDict, 'microgridTaggingDataFileName'),
+		settingsFile			= settingsFile,
+		outputFile				= outputFile
 	)
 	microgridInfo = getMicrogridInfo(
 		modelDir				= modelDir, 
@@ -2194,8 +2181,8 @@ def work(modelDir, inputDict):
 	plotOuts = graphMicrogrid(
 		modelDir				= modelDir, 
 		pathToOmd				= omdFilePath, 
-		pathToJson				= pathToLocalFile['event'],
-		pathToCsv				= pathToLocalFile['customerInfo'],
+		pathToJson				= inputPath(modelDir, inputDict, 'eventDataFileName'),
+		pathToCsv				= inputPath(modelDir, inputDict, 'customerDataFileName'),
 		loadPriorityFile		= pathToMergedPriorities,
 		loadMgDict				= microgridInfo['loadMgDict'],
 		obMgDict 				= microgridInfo['obMgDict'],
@@ -2252,6 +2239,8 @@ def work(modelDir, inputDict):
 	# Textual outputs of customer cost statistic
 	with open(pJoin(modelDir,'customerOutageTable.html')) as inFile:
 		outData['customerOutageHtml'] = inFile.read()
+	if inputDict.get('utilityOutageCost') == 'Yes':
+		outData['utilityOutageHtml'] = utilityOutageTable(plotOuts['average_lost_kwh'], plotOuts['simulationDuration'], inputDict)
 	# Textual outputs of traditional metrics table
 	with open(pJoin(modelDir,'mgTradMetricsTable.html')) as inFile:
 		outData['tradMetricsHtml'] = inFile.read()
@@ -2303,134 +2292,69 @@ def work(modelDir, inputDict):
 	outData['startTime'] = plotOuts.get('startTime',1)
 	return outData
 
-def new(modelDir):
-	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	# ====== For All Test Cases
-	cust_file_path = ''
-	# ====== Optional inputs for custom load priority and microgrid tagging - set the file path to '' and data to None initially and change their value below if desired
-	loadPriority_file_path = ['']
-	loadPriority_file_data = None
-	microgridTagging_file_path = ['']
-	microgridTagging_file_data = None
-	'''
-	# ====== Iowa240 Variant 3MG DER + Coop Resources @ Top of Feeder
-	dest_folder_path 			= [__neoMetaModel__._omfDir,'static','testFiles','restoration','Testing Demo Files']
-	feeder_file_path 			= dest_folder_path+['iowa240_topOfFeeder+DERs.omd']
-	event_file_path 			= dest_folder_path+['iowa240_topOfFeeder+DERs_events.json']
-	loadPriority_file_path 		= dest_folder_path+['iowa240_loadPriority_EMPTY.json']
-	loadPriority_file_data 		= open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path	= dest_folder_path+['iowa240_topOfFeeder+DERs_mgTagging_3MG.json']
-	microgridTagging_file_data	= open(pJoin(*microgridTagging_file_path)).read()
-	'''
-	
-	# ====== Iowa240 Test Case
-	# feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22_no_show_voltage.dss.omd']
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','iowa240_in_Florida_copy2_no_show_voltage.dss.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.events.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.loadPriority.basic.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.microgridTagging.basic.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	rescomOutput_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','rescomOutputForIowa240.json']
-	rescomOutput_file_data = open(pJoin(*rescomOutput_file_path)).read()
-	'''
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','restoration','ieee37busdata', 'ieee37_LBL_simplified.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration', 'empty event.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','ieee37busdata','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	
-
-	# ====== 1010 bus feeder Test Case
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles', '1010 bus feeder', '1010 bus feeder 100% charged l pv 24hr ADDED INVCONTROL_simplified.omd']
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration', 'empty event.json']
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','empty dict.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','1010 bus feeder','customerInfoExample.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	
-	
-	# ====== 3300 bus feeder with PV & Storage test case
-	feeder_file_path= [__neoMetaModel__._omfDir,'static','testFiles','3300 bus feeder with pv and storage','MasterNewNames5hr_clean.omd']
-	# create bespoke events file
-	event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','iowa240_dwp_22.events.json']
-	# create bespoke priority file
-	loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','Microgrid Tagging','iowa240_dwp_22.microgridTagging.EMPTY.json']
-	loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# create bespoke mg tagging file
-	microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','restoration','Microgrid Tagging','iowa240_dwp_22.microgridTagging.EMPTY.json']
-	microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	customerInfo_file_path = [__neoMetaModel__._omfDir,'static','testFiles','3300 bus feeder with pv and storage','ExampleCustomerInfoFile.csv']
-	customerInfo_file_data = open(pJoin(*customerInfo_file_path)).read()
-	'''
-	# ====== Nreca1824 Test Case
-	# feeder_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.omd']
-	# event_csv_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824events.csv']
-	# event_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.events.json']
-	# loadPriority_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.loadPriority.basic.json']
-	# loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# microgridTagging_file_path = [__neoMetaModel__._omfDir,'static','testFiles','nreca1824_dwp.microgridTagging.basic.json']
-	# microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
-	
-	# ====== Comment this out if no load priority file is specified
-	# loadPriority_file_data = open(pJoin(*loadPriority_file_path)).read()
-	# ====== Comment this out if no load microgrid tagging file is specified
-	# microgridTagging_file_data = open(pJoin(*microgridTagging_file_path)).read()
+def new(modelDir, files=None, **inputs):
+	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default
+	inputs, and files replaces default input files: it maps an input's <x>DataFileName key to a file under
+	omf/static/testFiles, or to '' for none. '''
 	defaultInputs = {
 		'modelType': modelName,
-		'feederName1': feeder_file_path[-1][0:-4],
+		'feederName1': 'iowa240_in_Florida_copy2_no_show_voltage.dss',
 		'outageDuration': '5',
-		'customerFileName': customerInfo_file_path[-1],
-		'customerData': customerInfo_file_data,
-		'eventFileName': event_file_path[-1],
-		'eventData': open(pJoin(*event_file_path)).read(),
+		'customerFileName': 'customerInfoExample.csv',
+		'customerDataFileName': 'input_customer.csv',
+		'eventFileName': 'iowa240_dwp_22.events.json',
+		'eventDataFileName': 'input_event.json',
 		'solFidelity': '0.05',
-		'loadPriorityFileName': loadPriority_file_path[-1],
-		'loadPriorityData': loadPriority_file_data,
-		'microgridTaggingFileName': microgridTagging_file_path[-1],
-		'microgridTaggingData': microgridTagging_file_data,
-		'rescomOutputFileName': rescomOutput_file_path[-1],
-		'rescomOutputData': rescomOutput_file_data,
+		'loadPriorityFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'loadPriorityDataFileName': 'input_loadPriority.json',
+		'microgridTaggingFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'microgridTaggingDataFileName': 'input_microgridTagging.json',
+		'rescomOutputFileName': 'rescomOutputForIowa240.json',
+		'rescomOutputDataFileName': 'input_rescomOutput.json',
 		'useLci': 'Yes',
-		'lciImpact': '1.0'
-	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+		'lciImpact': '1.0',
+		# Options from the retired microgridControl model
+		'genSettings': 'True',
+		'settingsFileName': '',
+		'settingsDataFileName': 'input_settings.json',
+		'useCache': 'False',
+		'outputFileName': '',
+		'outputDataFileName': 'input_output.json',
+		'utilityOutageCost': 'No',
+		'restoration_cost': '100',
+		'hardware_cost': '550',
+		'profit_on_energy_sales': '0.03',
+		**inputs}
+	files = {
+		'customerDataFileName': 'restoration/customerInfoExample.csv',
+		'eventDataFileName': 'iowa240_dwp_22.events.json',
+		'loadPriorityDataFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'microgridTaggingDataFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'rescomOutputDataFileName': 'restoration/rescomOutputForIowa240.json',
+		**(files or {})}
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={key: source for key, source in files.items() if source})
 	try:
-		shutil.copyfile(pJoin(*feeder_file_path), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', defaultInputs['feederName1'] + '.omd'), pJoin(modelDir, defaultInputs['feederName1'] + '.omd'))
 	except Exception as e:
 		print(e)
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
 def _debugging():
-	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/static/testFiles/smartswitch_Outages.csv', None, '60', '1')
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName)
-	# buildCustomSettings(pJoin(omf.omfDir,'static','testFiles','nreca1824events.csv'),pJoin(omf.omfDir,'static','testFiles','nreca1824_dwp.omd'),pJoin(modelLoc,'customSettings.json'))
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
+	''' Run the default model, then the example that the retired microgridControl model ran by default: its feeder, settings
+	file and saved ONM output, customers made from the feeder, no LCI, and the Utility Outage Cost table. runAllTests does not
+	run it: a run needs the opendsscmd binary and PowerModelsONM, which a run tries to install. '''
+	microgridControl = {'feederName1': 'iowa240_dwp_22.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
+		'genSettings': 'False', 'settingsFileName': 'iowa240_dwp_22.settings.json', 'useCache': 'True', 'outputFileName': 'iowa240_dwp_22.output.json',
+		'files': {'customerDataFileName': '', 'settingsDataFileName': 'iowa240_dwp_22.settings.json', 'outputDataFileName': 'iowa240_dwp_22.output.json'}}
+	for suffix, inputs in [('', {}), (' microgridControl', microgridControl)]:
+		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
+		# Blow away old test results if necessary.
+		shutil.rmtree(modelLoc, ignore_errors=True)
+		new(modelLoc, **inputs)
+		# Run the model and show the output.
+		__neoMetaModel__.runForeground(modelLoc)
+		__neoMetaModel__.renderAndShow(modelLoc)
 
 if __name__ == '__main__':
 	#_debugging()
