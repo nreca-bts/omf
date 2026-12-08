@@ -49,6 +49,11 @@ app.config['REMEMBER_COOKIE_DURATION'] = dt.timedelta(days=7)  # Expire remember
 # caps form fields at 500 KB by default, which made saves fail for most feeders. Werkzeug holds a field in memory,
 # and the CSRF check reads the form before any login check, so keep the cap close to what the editor needs.
 app.config['MAX_FORM_MEMORY_SIZE'] = 32 * 1024 * 1024
+# Uploads are spooled to disk before any route runs, so bound the whole body too. The largest real upload, a
+# transformerPairing run that sends its three AMI files, is about 120 MB. Visitors who are not logged in only send
+# small forms (log in, sign up, password reset), so limit_request_size holds them to a much lower limit.
+app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
+ANONYMOUS_MAX_CONTENT_LENGTH = 1024 * 1024
 
 STRICT_TRANSPORT_SECURITY_HEADER = 'max-age=31536000'
 
@@ -558,6 +563,25 @@ def only_same_origin():
 	if request.method in ("POST", "PUT", "PATCH", "DELETE"):
 		if not _is_same_origin():
 			abort(403)
+
+
+@app.before_request
+def limit_request_size():
+	'''Answer 413 to a body over its limit. Hooks run in the order they are defined, so this runs before
+	protect_against_csrf reads the form, which spools uploads to disk. A chunked body declares no length, so a
+	visitor's is refused (browsers never send one), and Werkzeug 2.3 and later read a logged-in user's no further
+	than MAX_CONTENT_LENGTH.'''
+	length = request.content_length or 0
+	chunked = 'chunked' in request.headers.get('Transfer-Encoding', '').lower()
+	if (length > ANONYMOUS_MAX_CONTENT_LENGTH or chunked) and not _current_user_is_authenticated():
+		message = f'Upload too large. The limit is {ANONYMOUS_MAX_CONTENT_LENGTH // (1024 * 1024)} MB when you are not logged in.'
+	elif length > app.config['MAX_CONTENT_LENGTH']:
+		message = f'Upload too large. The limit is {app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)} MB.'
+	else:
+		return
+	if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+		return jsonify(error=message), 413
+	return message, 413, {'Content-Type': 'text/plain'}
 
 
 class PathManager:
