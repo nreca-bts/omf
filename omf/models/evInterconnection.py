@@ -670,27 +670,54 @@ def energyCostCalc(max_bau_load_shape = None, sum_bau_load_shape = None, demand_
 	return html_str
 
 @neoMetaModel_test_setup
-def _debug():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
+def _tests():
+	''' Run the default inputs with REopt replaced by the result it gives this scenario, which has no technologies: the grid serves
+	the whole load. REopt needs Julia and calls NLR's Cambium API, and the suite already runs one long REopt test, microgridDesign's.
+	Then check that every day of the combined load adds the same charging profile, which gives the fleet the charge its vehicles
+	need and is held under the Charge Limit, and that both power flows with EVs put the site's peak on the Load Name object. '''
 	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
 	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass 
+	shutil.rmtree(modelLoc, ignore_errors=True)
 	# Create New.
 	new(modelLoc)
-	# Pre-run.
-	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
+	with open(pJoin(modelLoc, "allInputData.json")) as f:
+		inputs = json.load(f)
+	def reoptWithoutTechnologies(path, inputFile, **kwargs):
+		import pandas as pd
+		with open(pJoin(path, inputFile)) as f:
+			scenario = json.load(f)
+		loads, tariff = scenario["ElectricLoad"]["loads_kw"], scenario["ElectricTariff"]
+		monthlyPeaks = pd.Series(loads, pd.date_range(str(scenario["ElectricLoad"]["year"]), periods=len(loads), freq="h")).resample("MS").max()
+		bill = sum(loads) * tariff["blended_annual_energy_rate"] + monthlyPeaks.sum() * tariff["blended_annual_demand_rate"]
+		with open(pJoin(path, "results.json"), "w") as f:
+			json.dump({"status": "optimal", "ElectricTariff": {"year_one_bill_before_tax_bau": bill, "year_one_bill_before_tax": bill},
+				"ElectricUtility": {"electric_to_load_series_kw": loads}}, f)
+	# Record the Load Name object's power in the feeder of each power flow, since the last one overwrites the feeder with EVs.
+	loadPowers, drawPlot = [], voltageDrop.drawPlot
+	def recordLoadPower(path, **kwargs):
+		with open(path) as f:
+			loadPowers.append(next(ob for ob in json.load(f)["tree"].values() if ob.get("name") == inputs["loadName"]).get("power_12_real"))
+		return drawPlot(path, **kwargs)
+	# Show the inputs, run, and show the outputs.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	from unittest.mock import patch
+	with patch.object(reopt_jl, "run_reopt_jl", side_effect=reoptWithoutTechnologies), patch.object(voltageDrop, "drawPlot", side_effect=recordLoadPower):
+		__neoMetaModel__.runForeground(modelLoc)
+	__neoMetaModel__.renderAndShow(modelLoc)
+	base = [float(x) for x in inputText(modelLoc, inputs, "loadShapeDataFileName").split()]
+	with open(pJoin(modelLoc, "output - evInterconnection combined load shapes.csv")) as f:
+		combined = [float(x) for x in f]
+	charging = [c - b for c, b in zip(combined, base)]
+	assert len(combined) == 8760 and all(abs(x - charging[i % 24]) < 1e-6 for i, x in enumerate(charging)), "Every day adds the same charging profile."
+	# Each vehicle arrives with between the Minimum and Maximum Necessary Charge and charges to full, in whole minutes.
+	vehicles, battery = int(inputs["numVehicles"]), float(inputs["batterySize"])
+	least = vehicles * (battery * (1 - float(inputs["maxCharge"]) / 100) - float(inputs["chargeRate"]) / 60)
+	most = vehicles * battery * (1 - float(inputs["minCharge"]) / 100)
+	assert least <= sum(charging[:24]) <= most, "The fleet gets the charge its vehicles need."
+	assert 0 < max(charging) < float(inputs["chargeLimit"]) + 1e-6, "Charging is held under the Charge Limit."
+	# The flow without EVs comes first. REopt's grid series is the combined load here, so the second and third flows match.
+	assert len(loadPowers) == 3 and np.allclose(loadPowers[1:], max(combined) * 1000), "Both power flows with EVs put the site's peak on the Load Name object."
 
 if __name__ == '__main__':
-	_debug()
+	_tests()
 	# _testingPlot()

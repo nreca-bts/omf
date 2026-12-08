@@ -150,7 +150,7 @@ Fleet totals multiply each by `numVehicles`.
 - If the load shape does not have 8760 rows, the error message links to an old GitHub wiki page.
 - If the Load Name object has an unsupported type, the error message lists the accepted types as load, pqload, triplex_node and triplex_meter. The code actually accepts `triplex_load`, not `triplex_meter`.
 - GridLAB-D and Julia with REopt.jl are required. REopt runs without a precompiled system image, which makes it slower, and the first REopt run on a server may need to install Julia and its packages.
-- The model has no automated test (only a debugging routine), so it is not checked by the OMF test suite.
+- The automated test replaces REopt with the result it gives the default scenario, in which the grid serves the whole load, so the OMF test suite does not check the REopt run itself.
 
 ## Related Models
 
