@@ -1,9 +1,10 @@
 """
 Configure the production OMF web service entrypoint around the shared web application.
 """
-import web, pathlib
+import pathlib
 from subprocess import Popen
 from flask import request, send_from_directory
+from omf import web
 
 # Note: sudo python webProd.py on macOS since this will open low numbered ports.
 # If you need some test certs: openssl req -x509 -newkey rsa:4096 -nodes -out omfDevCert.pem -keyout omfDevKey.pem -days 365 -subj '/CN=localhost/O=NoCompany/C=US'
