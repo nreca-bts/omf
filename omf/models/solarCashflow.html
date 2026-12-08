@@ -22,7 +22,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -42,11 +42,11 @@
 			<hr>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">System Size (kWp-DC)<span class="classic">Average residential PV system size in your service territory, in kilowatts-DC.</span></label>

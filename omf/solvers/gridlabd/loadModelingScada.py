@@ -8,7 +8,7 @@ import numpy as np
 import matplotlib
 from matplotlib import pyplot as plt
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 
 def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver="FBS", calibrateError=(0.05,5), trim=5):

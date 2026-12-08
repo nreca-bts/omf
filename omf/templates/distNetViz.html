@@ -394,17 +394,17 @@
                 }
                 tokenInput.value = csrfToken;
             }
+            $.ajaxSetup({
+                beforeSend: function(xhr, settings) {
+                    const method = String((settings && (settings.type || settings.method)) || 'GET').toUpperCase();
+                    if (!/^(GET|HEAD|OPTIONS|TRACE)$/.test(method) && csrfToken) {
+                        xhr.setRequestHeader('X-CSRFToken', csrfToken);
+                    }
+                }
+            });
             $(function() {
                 $('form').each(function() { ensureCsrfToken(this); });
                 $(document).on('submit', 'form', function() { ensureCsrfToken(this); });
-                $.ajaxSetup({
-                    beforeSend: function(xhr, settings) {
-                        const method = String((settings && (settings.type || settings.method)) || 'GET').toUpperCase();
-                        if (!/^(GET|HEAD|OPTIONS|TRACE)$/.test(method) && csrfToken) {
-                            xhr.setRequestHeader('X-CSRFToken', csrfToken);
-                        }
-                    }
-                });
             });
         </script>
         <script type="text/javascript" src="/static/jquery-ui.js"></script>
@@ -429,7 +429,6 @@
             <div style="top:95px;" class="divButton" onclick="window.panZoom.zoomOut()" title="Zoom Out">-</div>
             <div style="top:135px;" class="divButton" onclick="window.panZoom.reset()" title="Reset Zoom">R</div>
             <div id="scaleButton" class="divButton" title="Scale To">S</div>
-            <!-- <div style='background:navy; top:215px; left:5px' id='saveLink' class='divButton' onclick='saveSvg()' title='Save File' download>S</div> -->
             <!-- Menu Bar -->
             <div id="header">
                 <div id="menuLeft" class="white">
@@ -552,7 +551,7 @@
             <div id="blankFeederModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--{{thisOwner}} is correct because this form is supposed to replace THIS feeder with a new blank one-->
-                    <form onsubmit="submitForm({formId:'blankFeederForm'}); return false;" action="/newBlankFeeder/{{thisOwner}}" id="blankFeederForm">
+                    <form onsubmit="submitForm({formId:'blankFeederForm'}); return false;" action="{{ url_for('newBlankFeeder', owner=thisOwner) }}" id="blankFeederForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <input type="hidden" name="referrer" value="distribution"/>
@@ -578,8 +577,8 @@
             <div id="milsoftModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the milsoft upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'milsoftInput'}); return false;"
-                    action="/milsoftImport/{{thisOwner}}" id="milsoftForm">
+                    <form onsubmit="submitForm({formId:'milsoftForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'milsoftInput'}); return false;"
+                    action="{{ url_for('milsoftImport', owner=thisOwner) }}" id="milsoftForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -612,8 +611,8 @@
             <div id="opendssModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'feederNameOpendss'}); return false;"
-                    action="/opendssImport/{{thisOwner}}" id="opendssForm">
+                    <form onsubmit="submitForm({formId:'opendssForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'feederNameOpendss'}); return false;"
+                    action="{{ url_for('dssImport', owner=thisOwner) }}" id="opendssForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -642,8 +641,8 @@
             <div id="gridlabdModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the gridlabd upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'gridlabdInput'}); return false;"
-                    action="/gridlabdImport/{{thisOwner}}" id="gridlabdForm">
+                    <form onsubmit="submitForm({formId:'gridlabdForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'gridlabdInput'}); return false;"
+                    action="{{ url_for('gridlabdImport', owner=thisOwner) }}" id="gridlabdForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -672,8 +671,8 @@
             <div id="cymeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the cyme upload. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}', inputId:'cymeInput'}); return false;"
-                    action="/cymeImport/{{thisOwner}}" id="cymeForm">
+                    <form onsubmit="submitForm({formId:'cymeForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner), inputId:'cymeInput'}); return false;"
+                    action="{{ url_for('cymeImport', owner=thisOwner) }}" id="cymeForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -702,8 +701,8 @@
             <div id="scadaModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the scada loadshape. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;"
-                    action="/scadaLoadshape/{{thisOwner}}/{{thisFeederName}}" id="scadaForm">
+                    <form onsubmit="submitForm({formId:'scadaForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;"
+                    action="{{ url_for('scadaLoadshape', owner=thisOwner, feederName=thisFeederName) }}" id="scadaForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -729,8 +728,8 @@
             <div id="amiModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to replace THIS feeder with the ami modeling. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;"
-                    action="/loadModelingAmi/{{thisOwner}}/{{thisFeederName}}" id="amiForm">
+                    <form onsubmit="submitForm({formId:'amiForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;"
+                    action="{{ url_for('loadModelingAmi', owner=thisOwner, feederName=thisFeederName) }}" id="amiForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <!--<input type="hidden" name="referrer" value="distribution"/>-->
@@ -760,8 +759,8 @@
             <div id="climateModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to update THIS feeder with the climate data. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}) } return false;"
-                    action="/climateChange/{{thisOwner}}/{{thisFeederName}}" id="climateForm">
+                    <form onsubmit="if (validateClimateModal()) { submitForm({formId:'climateForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}) } return false;"
+                    action="{{ url_for('climateChange', owner=thisOwner, feederName=thisFeederName) }}" id="climateForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -803,7 +802,7 @@
             <div id="anonymizeModal" class="modal" style="display: none">
                 <div class="modalContent">
                     <!--I assume this is supposed to anonymize THIS feeder. Therefore, uniqObjName with {{thisOwner}} is correct.-->
-                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:'/checkConversion/{{thisModelName}}/{{thisOwner}}'}); return false;" action="/anonymize/{{thisOwner}}/{{thisFeederName}}" id="anonymizeForm">
+                    <form onsubmit="submitForm({formId:'anonymizeForm', pollUrl:routeUrl('/checkConversion', gThisModelName, gThisOwner)}); return false;" action="{{ url_for('anonymize', owner=thisOwner, feederName=thisFeederName) }}" id="anonymizeForm">
                         <!--<input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>-->
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
                         <table>
@@ -844,9 +843,9 @@
                                         <label for="translation">Translate</label>
                                     </td>
                                 </tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="translateRight" class="modalInputLine"> [ft] to the right and</td></tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="translateUp" class="modalInputLine"> [ft] up with a</td></tr>
-                                <tr><td><input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="rotate" class="modalInputLine"> [degree] rotation.</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="translateRight" class="modalInputLine"> [ft] to the right and</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="translateUp" class="modalInputLine"> [ft] up with a</td></tr>
+                                <tr><td><input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="rotate" class="modalInputLine"> [degree] rotation.</td></tr>
                                 <tr><th class="leftText">Electrical properties:</th></tr>
                                 <tr>
                                     <td>
@@ -866,7 +865,7 @@
                                         <label for="shuffleLoadGen">Shuffle loads and generators:</label>
                                         <!--<input type="text" name="shufflePerc" class="modalInputLine"> [%]</label>-->
                                         <!--Commented both of these out because I think the server expects a fractional decimal number-->
-                                        <input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="shufflePerc" class="modalInputLine"> [%]</label>
+                                        <input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="shufflePerc" class="modalInputLine"> [%]</label>
                                     </td>
                                 </tr>
                                 <tr>
@@ -874,7 +873,7 @@
                                         <input type="checkbox" id="addNoise" name="addNoise" value="addNoise">
                                         <label for="addNoise">Add noise:</label>
                                         <!--<input type="text" name="noisePerc" class="modalInputLine"> [%]</label>-->
-                                        <input type="text" pattern="^[+-]?\d+(\.\d+)?$" name="noisePerc" class="modalInputLine"> [%]</label>
+                                        <input type="text" pattern="^[+\-]?\d+(\.\d+)?$" name="noisePerc" class="modalInputLine"> [%]</label>
                                     </td>
                                 </tr>
                             </tbody>
@@ -1021,7 +1020,7 @@
         </div>
 	</body>
 </html>
-<script id="feederInsert">let gReadFeeder = {% if thisFeederData %}{{ thisFeederData | safe }}{% else %}null{% endif %}; 
+<script id="feederInsert">let gReadFeeder = {{ thisFeederData | default(none) | tojson }};
 </script>
 <style id="jqueryCssInsert">
 </style>
@@ -1058,13 +1057,13 @@
 //**************************************************
 
 "use strict";
-let gThisFeederName = "{% if thisFeederName %}{{ thisFeederName | safe }}{% else %}null{% endif %}";
-const gThisFeederNum = {% if thisFeederNum %}{{ thisFeederNum | safe }}{% else %}null{% endif %}; 
-let gThisModelName = "{% if thisModelName %}{{ thisModelName | safe }}{% else %}null{% endif %}"; 
-const gThisOwner = "{% if thisOwner %}{{ thisOwner | safe }}{% else %}null{% endif %}"; 
-const gCurrentUser = "{% if currentUser %}{{ currentUser | safe }}{% else %}null{% endif %}"
-const gPublicFeeders = {% if publicFeeders %}{{ publicFeeders | safe }}{% else %}null{% endif %};
-const gUserFeeders = {% if userFeeders %}{{ userFeeders | safe }}{% else %}null{% endif %}; 
+let gThisFeederName = {{ thisFeederName | default(none) | tojson }};
+const gThisFeederNum = {{ thisFeederNum | default(none) | tojson }};
+let gThisModelName = {{ thisModelName | default(none) | tojson }};
+const gThisOwner = {{ thisOwner | default(none) | tojson }};
+const gCurrentUser = {{ currentUser | default(none) | tojson }};
+const gPublicFeeders = {{ publicFeeders | default(none) | tojson }};
+const gUserFeeders = {{ userFeeders | default(none) | tojson }};
 const gWriteFeeder = deepCopy(gReadFeeder);
 let gTree; // A wrapper around the gWriteFeeder.tree data structure. Has methods for accessing and modifying the data.
 let gComponentManager; // A wrapper around all component.json objects.
@@ -1604,7 +1603,7 @@ function createComponentManager() {
 
 // Insert the components into the gComponentManager
 (() => {
-    const components = {% if components %}{{ components | safe }}{% else %}null{% endif %};
+    const components = {{ components | default(none) | tojson }};
     gComponentManager = createComponentManager();
     Object.values(components).forEach(c => {
         gComponentManager.insert(c);
@@ -1905,20 +1904,12 @@ function createSelection() {
     return obj;
 }
 
-function saveSvg() {
-	// Create an SVG that can be saved.
-	alert("We are redirecting you to a static version of the SVG that you can save as a .svg file.")
-	var svg = document.getElementById("svgContainer").outerHTML
-	var win = window.open()
-	win.document.write(svg)
-}
-
 function downloadTextFile() {
 	// WARNING! Performance is very bad because the JSON is enormous! This can hang your browser!
 	alert("We are opening a window with JSON in it that you can save as a .json file.")
 	var modJson = JSON.stringify(gWriteFeeder);
 	var win = window.open();
-	win.document.write(modJson);
+	win.document.body.textContent = modJson;
 }
 
 function scaleGraphForVisualAppearance(objectCount) {
@@ -2485,7 +2476,9 @@ function fillFeederList(ul, feeders, owner, thisModelName, thisFeederName) {
             if (f.model !== thisModelName || f.name !== thisFeederName) {
                 const li = document.createElement("li");
                 li.classList.add("feederItem");
-                li.innerHTML = `<strong>${f.name}</strong> from <br>"${f.model}"`;
+                const strong = document.createElement("strong");
+                strong.textContent = f.name;
+                li.append(strong, " from ", document.createElement("br"), `"${f.model}"`);
                 li.addEventListener("click", function() {
                     // What is the feeder.model for a public feeder? It's "publicFeeders". Do feeders not have their own owner property? No they
                     // don't. That's why I have a separate owner variable 
@@ -2535,7 +2528,7 @@ function addModelViewerHandlers(interfaceIsStatic=true) {
     editMenuNodes.find(li => li.textContent.toLowerCase() === "static loads to houses").addEventListener("click", convertStaticLoadsIntoHouses);
     if (!interfaceIsStatic) {
         fileMenu.querySelector("li[data-web='map']").addEventListener("click", () => {
-            window.open(`/displayMap/${gThisOwner}/${gThisModelName}/${gThisFeederNum}`, '_blank');
+            window.open(routeUrl('/displayMap', gThisOwner, gThisModelName, gThisFeederNum), '_blank');
         });
     } else {
         fileMenu.querySelector("li[data-web='map']").remove()
@@ -2775,7 +2768,7 @@ function updateAttachTargets(id, tree) {
         }
     }
     alphabeticalForEach.bind(attachList)(object => {
-        document.getElementById(id).innerHTML += `<option value=${object}>${object}</option>`;
+        document.getElementById(id).add(new Option(object, object));
     });
 }
 
@@ -3009,14 +3002,14 @@ function loadAttachments() {
     const selectElement = document.getElementById("attachmentSelect");
     selectElement.innerHTML = "";
 	for (let key in gWriteFeeder.attachments) {
-        selectElement.innerHTML += `<option value=${key}>${key}</option>`;
+        selectElement.add(new Option(key, key));
     }
 }
 
 function editAttachment() {
 	toggleDisplay(document.getElementById("editAttachmentModal"));
 	let name =  document.getElementById("attachmentSelect").value; // Get the name of the attachment
-	document.getElementById("attachmentTd").innerHTML = name;  // Set the name of the attachment in the window
+	document.getElementById("attachmentTd").textContent = name;  // Set the name of the attachment in the window
 	document.getElementById("editAttachmentBox").value = gWriteFeeder.attachments[name];
 }
 
@@ -3182,7 +3175,7 @@ function saveFeeder(feeder) {
     formData.set("feederObjectJson", JSON.stringify(feeder));
     const postRequest = $.ajax({
         type: "POST",
-        url: `/saveFeeder/${gThisOwner}/${gThisModelName}/${gThisFeederName}/${gThisFeederNum}`,
+        url: routeUrl('/saveFeeder', gThisOwner, gThisModelName, gThisFeederName, gThisFeederNum),
         data: formData,
         processData: false,
         contentType: false,
@@ -3229,7 +3222,7 @@ async function loadFeeder(serverFeederName, serverModelName, owner) {
     }
     let submitForm = false;
     await $.ajax({ // I need to check if a user's feeder still exists.
-        url: `/uniqObjName/Feeder/${owner}/${serverModelName}/${serverFeederName}`// good
+        url: routeUrl('/uniqObjName/Feeder', owner, serverModelName, serverFeederName) // good
     }).done(function(data) {
         if (data.exists) { 
             submitForm = true;
@@ -3252,7 +3245,7 @@ async function loadFeeder(serverFeederName, serverModelName, owner) {
         // {owner} is correct. {owner} is either "public" to load from public feeders or <current user> to load from the users feeders. {gThisOwner}
         // is correct because I am overwriting THIS feeder file, which is either publicly owned or owned by the current user. {gThisOwner} cannot be
         // {gCurrentUser} because then I can't overwrite public files as the admin.
-        url: `/loadFeeder/${serverFeederName}/${serverModelName}/${gThisModelName}/${gThisFeederNum}/${owner}/${gThisOwner}`,
+        url: routeUrl('/loadFeeder', serverFeederName, serverModelName, gThisModelName, gThisFeederNum, owner, gThisOwner),
         data: formData,
         processData: false,
         contentType: false,
@@ -3341,7 +3334,7 @@ async function submitForm({formId, pollUrl, inputId}) {
         submitForm = false;
         const fileName = document.getElementById(inputId).value;
         await $.ajax({ // Check if the file exists, using the user-provided fileName
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${fileName}` // good
+            url: routeUrl('/uniqObjName/Feeder', gThisOwner, gThisModelName, fileName) // good
         }).done(function(data) {
             if (data.exists === true) {
                 modal.clearAndAddMessage(`You already have a feeder named "${fileName}". Please choose a different name.`);
@@ -3430,6 +3423,7 @@ async function submitForm({formId, pollUrl, inputId}) {
                             modal.finish();
                         } else if (data.exists == null) { // processing ended in error
                             clearInterval(intervalId);
+                            data = data.error;
                             if (data === 'milError') {
                                 modal.clearAndAddMessage('The .std and .seq files used were incorrectly formatted.');
                             } else if (data === 'glmError') {
@@ -3471,7 +3465,7 @@ async function getNewFeederName() {
     }
     if (newName != null) {
         await $.ajax({
-            url: `/uniqObjName/Feeder/${gThisOwner}/${gThisModelName}/${newName}` // good because of course I am renaming THIS feeder file
+            url: routeUrl('/uniqObjName/Feeder', gThisOwner, gThisModelName, newName) // good because of course I am renaming THIS feeder file
         }).done(function(data) {
             if (data.exists) {
                 modal.clearAndAddMessage(`You already have a feeder named "${newName}". Please choose a different name.`);
@@ -3509,7 +3503,7 @@ async function renameFeeder(oldServerName, newName, showModal=true) {
     }
     await $.ajax({
         type: 'POST',
-        url: `/renameFeeder/${gThisOwner}/${gThisModelName}/${oldServerName}/${newName}/${gThisFeederNum}`
+        url: routeUrl('/renameFeeder', gThisOwner, gThisModelName, oldServerName, newName, gThisFeederNum)
     }).done(function(data) {
         if (showModal === true) {
             if (data === 'Failure') {
@@ -3775,6 +3769,14 @@ function isValidForAdd(keys, component) {
  * The line between a parent and child doesn't exist in the data itself, it's merely shown in the svg
  * to demonstrate the relationship between two nodes.
  */
+
+/**
+ * Return the path of a server route with each segment percent-encoded, so that names holding characters such as # or % reach the
+ * server as they are.
+ */
+function routeUrl(route, ...segments) {
+    return [route, ...segments.map(encodeURIComponent)].join('/');
+}
 
 /**
  * Return true if the string is a valid number, otherwise return false. Thanks stackoverflow.
@@ -4291,15 +4293,9 @@ const opacityManagerPrototype = {
                 this.setAlpha({className: key, value: "1"});
             }
         });
-        const opacityModal = document.getElementById("opacityModal");
-        const classInput = opacityModal.querySelector(`input[data-objecttype='${className}']`);
-        Array.from(opacityModal.querySelectorAll("input[data-objecttype]")).forEach(input => {
-            if (input !== classInput) {
-                input.value = 0.1;
-            } else {
-                input.value = 1;
-            }
-        }); 
+        Array.from(document.getElementById("opacityModal").querySelectorAll("input[data-objecttype]")).forEach(input => {
+            input.value = input.dataset.objecttype === className ? 1 : 0.1;
+        });
     },
 
     /**
@@ -4370,8 +4366,6 @@ const colorMapPrototype = {
         masterDiv.classList.add("centered");
         masterDiv.style.border = "1px solid black";
         masterDiv.style.alignContent = "center";
-        masterDiv.setAttribute("data-colorfile", this.parentTitle);
-        masterDiv.setAttribute("data-colormap", this.title);
         let h = document.createElement("h2");
         h.textContent = this.parentTitle;
         masterDiv.append(h);
@@ -4411,11 +4405,7 @@ const colorMapPrototype = {
         masterDiv.append(flexbox);
         div = document.createElement("div");
         div.style.margin = "20px 0px 0px 0px";
-        const button = getTableButton("Close", () => {
-            const legendDiv = document.getElementById("colorLegends");
-            const legend = legendDiv.querySelector(`div[data-colorfile='${this.parentTitle}'],[data-colormap='${this.title}']`);
-            legend.parentElement.removeChild(legend);
-        });
+        const button = getTableButton("Close", () => masterDiv.remove());
         div.append(button);
         masterDiv.append(div);
         document.getElementById("colorLegends").append(masterDiv);
@@ -4473,19 +4463,17 @@ const colorFilePrototype = {
         td = document.createElement("td");
         td.classList.add("fullPadded");
         const select = document.createElement("select");
-        select.setAttribute("data-colorfile", this.title);
         td.append(select);
         tr.append(td);
         table.append(tr);
         this.colorMaps.forEach(cm => {
-            select.innerHTML += `<option value=${cm.title}>${cm.title}</option>`
+            select.add(new Option(cm.title, cm.title));
         });
         tr = document.createElement("tr");
         td = document.createElement("td");
         td.classList.add("fullPadded");
         const button = getTableButton("Color", () => {
-            const colorMapName = document.getElementById("colorModal").querySelector(`select[data-colorfile='${this.title}']`).value;//need quotes around the dataset value because of the '.' in the file name.
-            const colorMap = this.colorMaps.find(cm => cm.title === colorMapName);
+            const colorMap = this.colorMaps[select.selectedIndex];
             //If the graph hasn't been desaturated, then it needs to be. If is has been desaturated, then do nothing
             if (this.parent.graphIsDesaturated === false) {
                 this.parent.desaturateGraph();
@@ -5742,8 +5730,7 @@ function checkServerConversion() {
         modal.clearAndAddMessage('Checking for an in-progress server file conversion...')
         const intervalId = setInterval(function pollServer() {
             $.ajax({
-                type: "POST",
-                url: "/checkConversion/{{thisModelName}}/{{thisOwner}}",
+                url: routeUrl('/checkConversion', gThisModelName, gThisOwner),
             }).done((data) => {
                 if (!cancelled) {
                     if (data.exists === true) {

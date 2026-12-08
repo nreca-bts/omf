@@ -3,11 +3,11 @@ Attach AMI-derived load shapes to OMF distribution models and write the GridLAB-
 files needed to replay those measurements.
 """
 
-import csv, json, os, shutil, datetime
+import csv, json, os, tempfile
 from os.path import join as pJoin
 from os.path import basename
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 
 def amiImport(filepath):
@@ -87,9 +87,7 @@ def _tests():
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	outFolder = os.path.join(omf.omfDir, 'scratch', 'loadModelingAmiOutput')
-	# Delete old output:
-	shutil.rmtree(outFolder, ignore_errors=True)
+	outFolder = os.path.join(tempfile.mkdtemp(), 'amiOutput')
 	# Generate new output:
 	omdPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - IEEE 13 Node.omd')
 	amiPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - AMI measurements 13 node.csv')

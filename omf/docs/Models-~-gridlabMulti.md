@@ -23,7 +23,7 @@ Each feeder in the model is listed with its name and an **Open Editor** button. 
 |---|---|---|---|
 | Feeders (`feederName1`, `feederName2`, ..., each with an Open Editor button) | Simple Market System; Simple Market System Indy Solar | feeder (.omd) | The feeder versions to compare. |
 | Simulation Length (`simLength`) | 24 | whole number of steps | The length of the simulation, in Length Units. |
-| Length Units (`simLengthUnits`) | Hours | Minutes, Hours, Days | Minutes runs at a 60-second step and Hours at a 3600-second step. Days currently fails (see Limitations). |
+| Length Units (`simLengthUnits`) | Hours | Minutes, Hours, Days | Minutes records every minute. Hours and Days record hourly. Days groups displayed power and voltage readings by calendar day. |
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2012-04-01 | date | The simulation start time (midnight on that date). |
 | Enable Email Update (`emailStatus`) | unchecked | checkbox | Meant to send an email when the run finishes. It does not send email, and checking it makes the run end with an error (see Limitations). |
 
@@ -47,7 +47,7 @@ Technical Losses and DG Power are hidden until you click their names in the lege
 
 ![Power Consumption From Transmission System](images/gridlabMulti_PowerConsumption.jpg)
 
-**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total is the sum of the time steps. The axis is labeled Energy (Wh), which is correct for hourly runs. For minute runs the totals are sums of per-minute watt values, so divide by 60 to get Wh.
+**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total weights the plotted power by the hours recorded, including partial days. These chart estimates use the signed apparent-power series described below.
 
 **Triplex Meter Voltages.** One time-series chart per feeder showing the minimum, mean and maximum voltage over all triplex meters, on a 120 V base. Two gray lines, labeled StdDev and −StdDev, are drawn at the mean plus and minus half a standard deviation. Dashed reference lines mark 114 V and 126 V (the ANSI C84.1 Range A limits), and a "Number of Meters" label is shown on the chart. The example below is from a different pair of feeders.
 
@@ -59,20 +59,20 @@ Technical Losses and DG Power are hidden until you click their names in the lege
 |---|---|---|---|
 | Co-op Energy Rate ($/kWh) (`distrEnergyRate`) | 0.08 | $/kWh | Price of energy drawn from the substation. |
 | Capacity Rate ($/kW) (`distrCapacityRate`) | 15 | $/kW per month | Demand charge applied to each calendar month's peak substation power. |
-| Baseline (radio button, one per study) | first study | - | The study that savings are measured against (see Limitations). |
+| Baseline (radio button, one per study) | first study | - | The study that savings are measured against. |
 | Capacity (one per study) | 0 for the first study, 30000 for the others | $ | One-time capital (equipment and installation) cost of the study's technology. |
 | O&M Cost (one per study) | 0 for the first study, 1000 for the others | $/year | Annual operations and maintenance cost. |
 
 Click **Recalculate** after changing values. The section contains:
 
 - **Capacity Cost ($)** chart: for each study, the month's capacity charge spread evenly over that month's time steps.
-- **Energy Cost ($)** chart: for each study, the month's average substation power (kW) × energy rate at each time step.
+- **Energy Cost ($)** chart: for each study, the monthly energy charge spread evenly over its recorded time steps.
 - **Cumulative Savings ($)** chart: savings against the baseline for years 0 to 29 after installation. A thin vertical line marks the fraction of a year that was simulated.
 - **Table** with one row per study, named `feeder_` plus the feeder name (the chart legends use the same names). Its columns are Study, Baseline, Capacity (capital cost input), O&M Cost, Cap. Cost (capacity charges over the simulated period), En. Cost (energy cost over the simulated period), Y1 Save, Annual Save and Payback (Y). The formulas are under Methodology.
 
 ![Cost Benefit Analysis](images/gridlabMulti_CBA.jpg)
 
-The example above is from a different pair of feeders. The baseline row's Payback shows NaN because its savings are 0 / 0.
+The screenshot predates the current calculator. The baseline row now shows zero payback.
 
 **Study Details.** This section has two parts:
 
@@ -81,7 +81,7 @@ The example above is from a different pair of feeders. The baseline row's Paybac
 
 **Climate.** Weather over the simulation, recorded from the climate object of the last feeder processed. One chart is drawn, with these series:
 
-- Wind Speed: labeled m/s, but GridLAB-D records `wind_speed` in mph
+- Wind Speed (m/s), converted from GridLAB-D’s mph
 - Direct Insolation (W/ft^2)
 - Temperature (°F)
 - Snow Depth (in)
@@ -112,34 +112,25 @@ Post-processing for each time step:
 
 Cost/benefit calculations, done in the browser:
 
-- Cap. Cost = Σ over calendar months of (that month's peak Substation Powerflow in kW × Capacity Rate).
-- En. Cost = Σ over time steps of (Substation Powerflow in kW × Co-op Energy Rate). Each step is treated as one hour.
-- Fraction of year simulated f = (step length in seconds × number of time steps) / (365 × 34 × 3600). The divisor uses 34 hours per day; see Limitations.
-- Annual cost = O&M Cost + (Cap. Cost + En. Cost) / f.
-- Year-1 cost = Annual cost + Capacity (capital cost).
-- Y1 Save = baseline year-1 cost − study year-1 cost.
-- Annual Save = baseline annual cost − study annual cost.
-- Payback (Y) = |Y1 Save / Annual Save|.
-- Cumulative savings in year i = Y1 Save + i × Annual Save.
+- Energy cost uses the sum of measured substation real power (kW) times the recorded interval (hours) times the energy rate. Export earns the same energy rate as import. Saved results without real-power samples use their plotted signed apparent power until rerun.
+- Capacity cost sums one charge per represented calendar month, including a partial month. The charge uses the highest recorded import kW in that month times the monthly capacity rate. An export-only month has zero import demand.
+- Projected annual operating cost is annual O&M plus energy cost projected to 8,760 hours plus 12 times the average observed monthly capacity charge. A short run can miss a monthly or seasonal peak.
+- Annual savings are the selected baseline’s annual operating cost minus the study’s. Year-one savings subtract the study’s additional installation cost from annual savings.
+- Simple payback divides additional installation cost by annual savings. A positive premium with zero or negative savings shows **No payback**. With no capital premium, payback is zero.
+- The cumulative savings chart starts with the capital difference at installation and adds operating savings for each elapsed year.
 
 ## Assumptions and Limitations
 
 - Weather is always Kansas City, MO (zip code 64735). There is no location input.
-- Length Units = Days fails. Each feeder's post-processing raises an error and the model run fails. To simulate whole days, use Hours (for example 168 hours for one week).
+- The substation collector can start one recording interval after the simulation begins. Billing uses the samples actually recorded, including hourly readings in Days mode.
 - Every feeder must contain triplex meters. A feeder without them fails during post-processing.
 - A feeder that fails is left out of the results without any message on the page. Its error is written to `stderr.txt` in that feeder's subfolder of the model folder. A feeder is also left out if GridLAB-D's own error output for it contains the word ERROR or FATAL. If every feeder fails, the page shows an error message instead of results.
 - The Number of Meters label shows how many times a legacy entry appears in the feeder file, not how many triplex meters the feeder has. For example, it shows 9 for Simple Market System and 11 for Simple Market System Indy Solar, which each have 3 triplex meters, and 0 for feeders without the legacy entries.
 - Feeders cannot be added or removed on the model page.
 - The feeder numbering (`feederName1`, `feederName2`, ...) follows the order in which files are found in the model folder, so it can change between runs.
 - The Enable Email Update option does not send email. When it is checked, the code fails while looking up the user's email address after all feeders have run; this error deletes the combined results, so the page shows an error message instead of results. Leave it unchecked.
-- The cost/benefit calculator should be read as a rough comparison only:
-  - The fraction-of-year divisor uses 34 hours per day instead of 24, which inflates annualized costs by a factor of about 1.4.
-  - Monthly capacity charges are divided by the simulated fraction of a year, as if the peak charge recurred every simulated period. For short runs this greatly overstates annual capacity cost.
-  - Energy cost treats every time step as one hour, so minute runs overstate energy cost by a factor of 60.
-  - Changing the Baseline radio button has no effect. The first study is always the baseline.
-  - Payback is reported as an absolute value, so a study that never pays back can still show a positive payback.
-  - The calculator inputs are not saved.
-- The climate chart and the time axis come from the last feeder processed. The wind speed series is labeled m/s but holds GridLAB-D's mph values.
+- Calculator inputs return to their defaults when the page is reloaded.
+- The climate chart uses weather from the last successful feeder.
 - GridLAB-D run time grows with feeder size and simulation length. A year-long simulation of a large feeder may take several hours, once per feeder.
 
 ## Related Models

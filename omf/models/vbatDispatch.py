@@ -9,40 +9,37 @@ monthly peak shaving, and power actually dispatched; the second, Monthly Cost
 Comparison, shows a breakdown of demand, energy, energy cost, demand charge, total cost,
 and savings on a monthly basis to compare cost and performance of the system without and
 with VBAT; the third, Cash Flow Projection shows the yearly cashflows as well as the
-overall balance.
+overall balance. The Stacked Services mode, which replaces the vbatStacked model, is a
+linear program developed with the Pacific Northwest National Laboratory (PNNL) that
+stacks the fleet's value across wholesale power cost reduction, frequency regulation and
+upgrade deferral.
 """
 
-import shutil, csv, pulp, os
+import json, shutil, csv, pulp, os
+from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 import numpy as np
+import pandas as pd
 from numpy_financial import npv
-#import platform, subprocess
-#from numpy import arctan as atan, array
 
 from omf.solvers import VB
-from omf import forecast as fc
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Calculate the energy storage capacity for a collection of thermostatically controlled loads."
+tooltip = "Calculate the energy storage capacity for a collection of thermostatically controlled loads, and its value in monthly peak shaving or stacked across wholesale cost reduction, frequency regulation and upgrade deferral."
 
-def pyVbat(modelDir, i):
+def pyVbat(ambient, modelDir, i):
 	"""
-	Perform py vbat processing for the vbat dispatch model.
+	Return the fleet's hourly power and energy limits for the hourly ambient temperatures, and for water heaters the
+	random numbers that set the water draw.
 	"""
 	vbType = i['load_type']
-	with open(pJoin(modelDir, 'temperature.csv'), newline='') as f:
-		ambientList = []
-		for r in csv.reader(f):
-			if r:
-				ambientList.append(float(r[0]))
-		ambient = np.array(ambientList)
 	variables = [i['capacitance'], i['resistance'], i['power'], i['cop'], 
 		i['deadband'], float(i['setpoint']), i['number_devices']]
 	variables = [float(v) for v in variables]
-	variables.insert(0, ambient)
+	variables.insert(0, np.array(ambient))
 
 	if vbType == '1':
 		return VB.AC(*variables).generate() # air conditioning
@@ -59,9 +56,9 @@ def pyVbat(modelDir, i):
 		variables.append(water)
 
 		## Input the water heater random number settings
-		if i['set_random_numbers'] == 'Yes': 
+		if i.get('set_random_numbers') == 'Yes': 
 			## Use the user-provided .csv file to set the water heater random numbers in the VB solver
-			rows = i['randomNumbers'].strip().split('\n') ## Separate the string input data into rows first (there are 3 random numbers per row)
+			rows = inputText(modelDir, i, 'randomNumbersDataFileName').strip().split('\n') ## Separate the string input data into rows first (there are 3 random numbers per row)
 			random_numbers = [[float(num) for num in row.split(',')] for row in rows] ## Convert each string row to a list of floats
 		else: 
 			## If none provided by the user, allow the VB solver to generate and return the water heater random numbers
@@ -121,56 +118,52 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
 def work(modelDir, inputDict):
-	''' Run the model in its directory.'''
+	''' Run the model in its directory. The stacked mode values the fleet across stacked services instead of monthly peak shaving. '''
 
 	out = {}
+	# Saved vbatStacked models, an alias of this model, have no mode and ran the stacked services. derUtilityCost and
+	# derConsumer pass neither key and run the dispatch.
+	stacked = inputDict.get('mode', 'stacked' if inputDict.get('modelType') == 'vbatStacked' else 'dispatch') == 'stacked'
 	
-	## Remove old input files if necessary
-	inputFileNames = ['water_heater_random_numbers.csv']
+	## Remove old input files if necessary, and the input copies (demand.csv, temperature.csv, inputCsv.csv) that older versions saved
+	inputFileNames = ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']
 	for FileName in inputFileNames:
 		try:
 			os.remove(pJoin(modelDir, FileName))
 		except OSError:
 			pass
 
-	## Process the demand and temperature curve data
-	with open(pJoin(modelDir, 'demand.csv'), 'w') as f:
-		f.write(inputDict['demandCurve'].replace('\r', ''))
-	with open(pJoin(modelDir, 'demand.csv'), newline='') as f:
-		demand = [float(r[0]) for r in csv.reader(f)]
+	if stacked:
+		## Get the hourly load and regulation prices and, for the G&T Peak Charge, the G&T system's hourly load
+		input_df = pd.read_csv(pJoin(modelDir, inputDict['inputCsvDataFileName']), index_col=['Hour'])
+		gt_demand = [float(x) for x in inputText(modelDir, inputDict, 'gt_demandCurveDataFileName').split('\n')] if inputDict["payment_structure"] == "gt" else []
+	else:
+		## Process the demand curve data
+		demand = [float(r[0]) for r in csv.reader(inputText(modelDir, inputDict, 'demandCurveDataFileName').splitlines())]
 		assert len(demand) == 8760
 
-	with open(pJoin(modelDir, 'temperature.csv'), 'w') as f:
-		lines = inputDict['temperatureCurve'].split('\n')
-		out["temperatureData"] = [float(x) if x != '999.0' else float(inputDict['setpoint']) for x in lines if x != '']
-		correctData = [x+'\n' if x != '999.0' else inputDict['setpoint']+'\n' for x in lines if x != '']
-		f.write(''.join(correctData))
-	assert len(correctData) == 8760
+		## Get the energy rate curve from the inputs
+		energy_rate_array = np.asarray([float(value) for value in inputText(modelDir, inputDict, 'energyRateCurveDataFileName').split('\n') if value.strip()])
+		out['energyRateCurve'] = energy_rate_array.tolist()
 
-	## Get the energy rate curve from the inputs
-	energy_rate_array = np.asarray([float(value) for value in inputDict['energyRateCurve'].split('\n') if value.strip()])
-	out['energyRateCurve'] = energy_rate_array.tolist()
+		## Get the monthly demand charge array from the inputs
+		monthly_demand_charges = [float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()]
+		out['monthlyDemandCharges'] = monthly_demand_charges
 
-	## Get the monthly demand charge array from the inputs
-	monthly_demand_charges = [float(value) for value in inputDict['monthlyDemandCharges'].split('\n') if value.strip()]
-	out['monthlyDemandCharges'] = monthly_demand_charges
-
-	# # created using calendar = {'1': 31, '2': 28, ..., '12': 31}
-	# m = [calendar[key]*24 for key in calendar]
-	# monthHours = [(sum(m[:i]), sum(m[:i+1])) for i, _ in enumerate(m)]
-	monthHours = [(0, 744), (744, 1416), (1416, 2160), (2160, 2880), 
-					(2880, 3624), (3624, 4344), (4344, 5088), (5088, 5832), 
-					(5832, 6552), (6552, 7296), (7296, 8016), (8016, 8760)]
+	## Process the temperature curve data. A temperature of 999.0 is missing and becomes the setpoint.
+	lines = inputText(modelDir, inputDict, 'tempCurveDataFileName' if stacked else 'temperatureCurveDataFileName').split('\n')
+	temperatures = [float(x) if x != '999.0' else float(inputDict['setpoint']) for x in lines if x != '']
+	assert len(temperatures) == 8760
 
 	if inputDict['load_type'] == '4': ## Water Heater
 		## The water heater code in the VB solver will additionally return an array of random numbers used to describe the water draw rate
-		P_lower, P_upper, E_UL, wh_random_numbers = pyVbat(modelDir, inputDict)
+		P_lower, P_upper, E_UL, wh_random_numbers = pyVbat(temperatures, modelDir, inputDict)
 		
 		## Save the random numbers to the model directory. This allows the user to reuse the same random numbers to reproduce the water heater results, if desired.
 		df_random_numbers = pd.DataFrame(wh_random_numbers)
 		df_random_numbers.to_csv(modelDir+'/water_heater_random_numbers.csv', index=False, header=False)
 	else:
-		P_lower, P_upper, E_UL = pyVbat(modelDir, inputDict)
+		P_lower, P_upper, E_UL = pyVbat(temperatures, modelDir, inputDict)
 
 	P_lower, P_upper, E_UL = list(P_lower), list(P_upper), list(E_UL)
 
@@ -178,54 +171,60 @@ def work(modelDir, inputDict):
 	out["maxPowerSeries"] = P_upper
 	out["minEnergySeries"] = [-1*x for x in E_UL]
 	out["maxEnergySeries"] = E_UL
-	
-	VBpower, out["VBenergy"], out['random_seed_PuLP'] = pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours)
-	
-	## Flip sign of VBpower values (positive value = discharging, negative value = charging)
-	VBpower = [i * -1. for i in VBpower]
-
-	out["VBpower"] = VBpower
-	out["dispatch_number"] = [len([p for p in VBpower[s:f] if p != 0]) for (s, f) in monthHours]
-
-	peakDemand = [max(demand[s:f]) for s, f in monthHours] 
-	energyMonthly = [sum(demand[s:f]) for s, f in monthHours]
-	demandAdj = [d-p for d, p in zip(demand, out["VBpower"])]
-	peakAdjustedDemand = [max(demandAdj[s:f]) for s, f in monthHours]
-	energyAdjustedMonthly = [sum(demandAdj[s:f]) for s, f in monthHours]
-
 	rms = all([x == 0 for x in P_lower]) and all([x == 0 for x in P_upper])
 	out["dataCheck"] = 'VBAT returns no values for your inputs' if rms else ''
-	out["demand"] = demand
-	out["peakDemand"] = peakDemand
-	out["energyMonthly"] = energyMonthly
-	out["demandAdjusted"] = demandAdj
-	out["peakAdjustedDemand"] = peakAdjustedDemand
-	out["energyAdjustedMonthly"] = energyAdjustedMonthly
-	out["VBdispatch"] = [dal-d for dal, d in zip(demandAdj, demand)]
-	out["number_devices"] = inputDict["number_devices"]
+	upkeepCost = float(inputDict["unitUpkeepCost"])*float(inputDict["number_devices"])
 
+	if stacked:
+		annualEarnings = _stacked(inputDict, out, input_df, gt_demand, upkeepCost)
+	else:
+		out["temperatureData"] = temperatures
+		# # created using calendar = {'1': 31, '2': 28, ..., '12': 31}
+		# m = [calendar[key]*24 for key in calendar]
+		# monthHours = [(sum(m[:i]), sum(m[:i+1])) for i, _ in enumerate(m)]
+		monthHours = [(0, 744), (744, 1416), (1416, 2160), (2160, 2880), 
+						(2880, 3624), (3624, 4344), (4344, 5088), (5088, 5832), 
+						(5832, 6552), (6552, 7296), (7296, 8016), (8016, 8760)]
+		VBpower, out["VBenergy"], out['random_seed_PuLP'] = pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours)
+		
+		## Flip sign of VBpower values (positive value = discharging, negative value = charging)
+		VBpower = [i * -1. for i in VBpower]
+
+		out["VBpower"] = VBpower
+		out["dispatch_number"] = [len([p for p in VBpower[s:f] if p != 0]) for (s, f) in monthHours]
+
+		peakDemand = [max(demand[s:f]) for s, f in monthHours] 
+		energyMonthly = [sum(demand[s:f]) for s, f in monthHours]
+		demandAdj = [d-p for d, p in zip(demand, out["VBpower"])]
+		peakAdjustedDemand = [max(demandAdj[s:f]) for s, f in monthHours]
+		energyAdjustedMonthly = [sum(demandAdj[s:f]) for s, f in monthHours]
+
+		out["demand"] = demand
+		out["peakDemand"] = peakDemand
+		out["energyMonthly"] = energyMonthly
+		out["demandAdjusted"] = demandAdj
+		out["peakAdjustedDemand"] = peakAdjustedDemand
+		out["energyAdjustedMonthly"] = energyAdjustedMonthly
+		out["VBdispatch"] = [dal-d for dal, d in zip(demandAdj, demand)]
+		out["number_devices"] = inputDict["number_devices"]
+
+		## Calculate the hourly and monthly energy consumption costs using the hourly $/kWh rates in the input Energy Rate Curve
+		energy_cost_hourly = demand * energy_rate_array
+		energy_cost_monthly = [sum(energy_cost_hourly[s:f]) for s, f in monthHours]
+		adjusted_energy_cost_hourly = demandAdj * energy_rate_array
+		adjusted_energy_cost_monthly = [sum(adjusted_energy_cost_hourly[s:f]) for s, f in monthHours]
+		out["energyCost"] = energy_cost_monthly
+		out["energyCostAdjusted"] = adjusted_energy_cost_monthly
+		out["demandCharge"] = (np.array(peakDemand)*np.array(monthly_demand_charges)).tolist()
+		out["demandChargeAdjusted"] = (np.array(out["peakAdjustedDemand"])*monthly_demand_charges).tolist()
+
+		out["totalCost"] = [ec+dcm for ec, dcm in zip(out["energyCost"], out["demandCharge"])]
+		out["totalCostAdjusted"] = [eca+dca for eca, dca in zip(out["energyCostAdjusted"], out["demandChargeAdjusted"])]
+		out["savings"] = [tot-tota for tot, tota in zip(out["totalCost"], out["totalCostAdjusted"])]
+		annualEarnings = sum(out["savings"]) - upkeepCost
+
+	## Cash flow: the devices' cost in year 0, then the annual savings less upkeep in each year of the projection
 	cellCost = float(inputDict["unitDeviceCost"])*float(inputDict["number_devices"])
-
-	## Calculate the hourly and monthly energy consumption costs using the hourly $/kWh rates in the input Energy Rate Curve
-	energy_cost_hourly = demand * energy_rate_array
-	energy_cost_monthly = [sum(energy_cost_hourly[s:f]) for s, f in monthHours]
-	adjusted_energy_cost_hourly = demandAdj * energy_rate_array
-	adjusted_energy_cost_monthly = [sum(adjusted_energy_cost_hourly[s:f]) for s, f in monthHours]
-	out["energyCost"] = energy_cost_monthly
-	out["energyCostAdjusted"] = adjusted_energy_cost_monthly
-
-	#out["demandCharge"] = [peak*dCharge for peak in peakDemand]
-	
-	out["demandCharge"] = (np.array(peakDemand)*np.array(monthly_demand_charges)).tolist()
-
-	#out["demandChargeAdjusted"] = [pad*dCharge for pad in out["peakAdjustedDemand"]]
-	out["demandChargeAdjusted"] = (np.array(out["peakAdjustedDemand"])*monthly_demand_charges).tolist()
-
-	out["totalCost"] = [ec+dcm for ec, dcm in zip(out["energyCost"], out["demandCharge"])]
-	out["totalCostAdjusted"] = [eca+dca for eca, dca in zip(out["energyCostAdjusted"], out["demandChargeAdjusted"])]
-	out["savings"] = [tot-tota for tot, tota in zip(out["totalCost"], out["totalCostAdjusted"])]
-
-	annualEarnings = sum(out["savings"]) - float(inputDict["unitUpkeepCost"])*float(inputDict["number_devices"])
 	cashFlowList = [annualEarnings] * int(inputDict["projectionLength"])
 	cashFlowList.insert(0, -1*cellCost)
 
@@ -237,21 +236,99 @@ def work(modelDir, inputDict):
 	out["stdout"] = "Success"
 	return out
 
-def new(modelDir):
-	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","Texas_1yr_Load.csv")) as f:
-		demand_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","Texas_1yr_Temp.csv")) as f:
-		temperature_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","TOU_rate_schedule.csv")) as f:
-		energy_rate_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","utility_monthly_demand_charges.csv")) as f:
-		monthly_demand_charges = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles","vbatDispatch","water_heater_random_numbers.csv")) as f:
-		random_numbers = f.read()
+def _stacked(ind, out, input_df, gt_demand, upkeepCost):
+	'''
+	Schedule the fleet across the stacked services with PNNL's linear program, add the schedule, the dispatch days and the
+	annual savings table to out, and return the annual savings less upkeep.
+	'''
+	input_df['VB Power upper (kW)'] = out["maxPowerSeries"]
+	input_df['VB Power lower (kW)'] = out["minPowerSeries"]
+	input_df['VB Energy upper (kWh)'] = out["maxEnergySeries"]
+	input_df['VB Energy lower (kWh)'] = out["minEnergySeries"]
+	
+	if ind["payment_structure"] == "gt":
+		output_df = VB.run_fhec(ind, gt_demand, input_df)
+	else:
+		output_df = VB.run_okec(ind, input_df)
+		
+	out["show_gt"] = "none" if len(gt_demand) == 0 else ""
 
+	if ind["payment_structure"] == "gt":
+		threshold = np.percentile(gt_demand, float(ind["peakPercentile"])*100)
+		indexes = [i for i, l in enumerate(gt_demand) if l >= threshold]
+		
+		mult = float(ind["peakMultiplier"])
+		rate = float(ind["electricityCost"])
+		
+		price_structure_before = sum([l*rate*mult if i in indexes else l*rate for i, l in enumerate(output_df["Load (kW)"])])
+		price_structure_after = sum([l*rate*mult if i in indexes else l*rate for i, l in enumerate(output_df["Net load (kW)"])])
+	if ind["payment_structure"] == "ppm":
+		price_structure_before = (output_df['Load (kW)'].max()*float(ind["annual_peak_charge"]) + 
+			output_df['Load (kW)'].mean()*float(ind["avg_demand_charge"]))
+		price_structure_after = (output_df['Net load (kW)'].max()*float(ind["annual_peak_charge"]) + 
+			output_df['Net load (kW)'].mean()*float(ind["avg_demand_charge"]))
+	
+	## Known bugs: only the reg-up price is paid, and the two tables' indexes pair each hour's regulation with the previous hour's price and drop the first hour.
+	if ind["use_regulation"] == "on":
+		regulation_after = (output_df['Regulation (kW)']*input_df['Reg-up Price ($/MW)']/1000).sum()
+	else:
+		regulation_after = 0
+
+	if ind['use_deferral'] == "on":
+		not_surpassed = all([x <= float(ind['transformerThreshold']) for x in output_df['Net load (kW)'].tolist()])
+		deferral_before = -1*(float(ind['carryingCost'])/100)*float(ind['yearsToReplace'])*float(ind['avoidedCost'])
+		deferral_after = 0 if not_surpassed else deferral_before
+	else:
+		deferral_before = 0
+		deferral_after = 0
+
+	cost_before = price_structure_before - deferral_before
+	cost_after = price_structure_after - regulation_after - deferral_after
+	
+	gross_savings = cost_before - cost_after
+	money_saved = gross_savings - upkeepCost
+
+	n = "${:,.2f}".format
+	styling = "style='border-bottom: 3px solid black;'"
+
+	out['cost_table'] = (
+			"<tr><td style='font-weight: bold;'>Price Structure</td><td>{0}</td><td>{1}</td><td>{2}</td></tr>"
+			"<tr><td style='font-weight: bold;'>Deferral</td><td>{3}</td><td>{4}</td><td>{5}</td></tr>"
+			"<tr {6}><td style='font-weight: bold; border-bottom: 3px solid black;'>Regulation</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td></tr>"
+		).format(n(price_structure_before), n(price_structure_after), n(price_structure_before - price_structure_after),
+				n(deferral_before), n(deferral_after), n(deferral_after - deferral_before),
+				n(0), n(regulation_after), n(regulation_after), 
+				styling) + (
+				"<tr><td colspan='2'>&nbsp;</td><td style='font-weight: bold;'>Gross Savings</td><td>{0}</td></tr>"
+			"<tr><td colspan='2'>&nbsp;</td><td style='font-weight: bold;'>Upkeep Cost</td><td>-{1}</td></tr>"
+			"<tr><td colspan='2'>&nbsp;</td><td style='font-weight: bold;'>Total Savings</td><td>{2}</td></tr>"
+		).format(n(gross_savings), n(upkeepCost), n(money_saved))
+
+	out["gt_demand"] = gt_demand
+	out["demand"] = output_df['Load (kW)'].tolist()
+	out["VBpower"] = output_df['VB power (kW)'].tolist()
+	out["VBenergy"] = [-x for x in output_df['VB energy (kWh)'].tolist()]
+	out["demandAdjusted"] = output_df['Net load (kW)'].tolist()
+	out["regulation"] = output_df['Regulation (kW)'].tolist() if 'Regulation (kW)' in output_df else 0
+
+	out['startDate'] = str(dt(2001, 1, 1))
+	days_dispatched_arbitrage = [not all([x == 0 for x in out["VBpower"][i:i+24]]) for i in range(0, len(out["VBpower"]), 24)]
+	days_dispatched_regulation = ([not all([x == 0 for x in out["regulation"][i:i+24]]) for i in range(0, len(out["regulation"]), 24)] 
+		if 'Regulation (kW)' in output_df else [False]*len(days_dispatched_arbitrage))
+	
+	days_dispatched = [a or b for a, b in zip(days_dispatched_regulation, days_dispatched_arbitrage)]
+
+	out['dispatchDates'] = [[str(dt(2001, 1, 1, 12, 0, 0) + timedelta(days=i)), 0] for i in range(365) if days_dispatched[i]]
+	out['totalDispatches'] = len(out['dispatchDates'])
+
+	out['transformerThreshold'] = float(ind['transformerThreshold']) if ind['use_deferral'] == 'on' else None
+	return money_saved
+
+def new(modelDir, **inputs):
+	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
 	defaultInputs = {
 		"user": "admin",
+		"mode": "dispatch",
 		"load_type": "4",
 		"number_devices": "1000",
 		"power": "4.5",
@@ -260,39 +337,74 @@ def new(modelDir):
 		"cop": "1",
 		"setpoint": "48.5",
 		"deadband": "3",
-		#"demandChargeCost":"25",
 		"projectionLength":"15",
 		"discountRate":"2",
 		"unitDeviceCost":"150",
 		"unitUpkeepCost":"5",
-		"demandCurve": demand_curve,
-		"temperatureCurve": temperature_curve,
+		"demandCurveDataFileName": "input_demandCurve.csv",
+		"temperatureCurveDataFileName": "input_temperatureCurve.csv",
 		"fileName": "Texas_1yr_Load.csv",
 		"temperatureFileName": "Texas_1yr_Temp.csv",
 		"modelType": modelName,
 		'energyRateFileName': 'TOU_rate_schedule.csv',
-		'energyRateCurve': energy_rate_curve,
+		'energyRateCurveDataFileName': 'input_energyRateCurve.csv',
 		'monthlyDemandChargesFileName': 'utility_monthly_demand_charges.csv',
-		'monthlyDemandCharges': monthly_demand_charges,
+		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 		'set_random_numbers': 'No',
 		'random_seed_PuLP': '2147483647',
 		'randomNumbersFileName': 'water_heater_random_numbers.csv',
-		'randomNumbers': random_numbers,
-	}
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+		'randomNumbersDataFileName': 'input_randomNumbers.csv',
+		# Stacked services inputs
+		"use_deferral": "on",
+		"use_arbitrage": "on",
+		"use_regulation": "on",
+		"userHourLimit": "2400",
+		"inputCsvFileName": "fhec_knievel_demand_reduction_input.csv",
+		"inputCsvDataFileName": "input_inputCsv.csv",
+		"tempCurveFileName": "Texas_1yr_Temp.csv",
+		"tempCurveDataFileName": "input_tempCurve.csv",
+		"payment_structure": "ppm",
+		# gt
+		"gt_demandCurveFileName": "fhec_2017_gt.csv",
+		"gt_demandCurveDataFileName": "input_gt_demandCurve.csv",
+		"peakMultiplier": "5",
+		"peakPercentile": "0.99",
+		"electricityCost":"0.041",
+		# ppm
+		"annual_peak_charge": "100",
+		"avg_demand_charge": "120",
+		"fuel_charge": "0.002",
+		# Deferral
+		"transformerThreshold": "3500",
+		"avoidedCost": "2000000",
+		"yearsToReplace": "2",
+		"carryingCost": "7",
+		**inputs}
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'demandCurveDataFileName': 'vbatDispatch/Texas_1yr_Load.csv',
+		'temperatureCurveDataFileName': 'vbatDispatch/Texas_1yr_Temp.csv',
+		'energyRateCurveDataFileName': 'vbatDispatch/TOU_rate_schedule.csv',
+		'monthlyDemandChargesDataFileName': 'vbatDispatch/utility_monthly_demand_charges.csv',
+		'randomNumbersDataFileName': 'vbatDispatch/water_heater_random_numbers.csv',
+		'inputCsvDataFileName': 'fhec_knievel_demand_reduction_input.csv',
+		'tempCurveDataFileName': 'Texas_1yr_Temp.csv',
+		'gt_demandCurveDataFileName': 'fhec_2017_gt.csv'})
 
 @neoMetaModel_test_setup
 def _tests():
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
-	if os.path.isdir(modelLoc):
-		shutil.rmtree(modelLoc)
-	new(modelLoc) # Create New.
-	__neoMetaModel__.renderAndShow(modelLoc) # Pre-run.
-	__neoMetaModel__.runForeground(modelLoc) # Run the model.
-	__neoMetaModel__.renderAndShow(modelLoc) # Show the output.
+	''' Run the default peak shaving, then the stacked services example of 2,000 air conditioners that the retired vbatStacked model ran by default. '''
+	airConditioners = {'mode': 'stacked', 'load_type': '1', 'number_devices': '2000', 'power': '5.6', 'capacitance': '2', 'resistance': '2',
+		'cop': '2.5', 'setpoint': '22.5', 'deadband': '0.625', 'unitDeviceCost': '20', 'unitUpkeepCost': '2'}
+	for suffix, inputs in [('', {}), (' Stacked Services', airConditioners)]:
+		modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName + suffix)
+		shutil.rmtree(modelLoc, ignore_errors=True)
+		new(modelLoc, **inputs) # Create New.
+		__neoMetaModel__.renderAndShow(modelLoc) # Pre-run.
+		__neoMetaModel__.runForeground(modelLoc) # Run the model.
+		__neoMetaModel__.renderAndShow(modelLoc) # Show the output.
+		with open(pJoin(modelLoc, "allOutputData.json")) as f:
+			outData = json.load(f)
+		assert ('cost_table' if inputs else 'savings') in outData, 'Each mode has its own results.'
 
 if __name__ == '__main__':
 	_tests()

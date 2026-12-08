@@ -7,15 +7,17 @@ import json, os, tempfile, webbrowser, math, shutil, datetime, multiprocessing, 
 from os.path import join as pJoin
 from os.path import split as pSplit
 from functools import wraps
-from jinja2 import Template, Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup
 import pandas as pd
 import omf.models
 from omf import web
 
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
-# Model pages can import shared macros, such as the file chooser, from omf/templates.
-_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')))
+# Model pages can import shared macros, such as the file chooser, from omf/templates. Every value a page inserts is
+# HTML-escaped, so a page marks HTML that its model builds on purpose with |safe.
+_modelTemplateEnvironment = Environment(loader=FileSystemLoader(pJoin(_myDir, '..', 'templates')), autoescape=True)
 _omfDir = os.path.dirname(_myDir)
 
 def metadata(fileUnderObject):
@@ -49,10 +51,13 @@ def feederFormat(omd):
 
 def checkFeederEngine(modelDir, modelType):
 	''' Raise a clear error when a feeder in modelDir was built for a different engine than the model runs.
-	Models declare their engine with a module-level feederEngine; feeders of unclear format are allowed. '''
-	engine = getattr(getattr(omf.models, modelType, None), 'feederEngine', None)
+	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
+	it takes in feederFormats; feeders of unclear format are allowed. '''
+	model = getattr(omf.models, modelType, None)
+	engine = getattr(model, 'feederEngine', None)
 	if engine is None:
 		return
+	formats = getattr(model, 'feederFormats', [engine])
 	for fileName in sorted(os.listdir(modelDir)):
 		if not fileName.endswith('.omd'):
 			continue
@@ -62,7 +67,7 @@ def checkFeederEngine(modelDir, modelType):
 		except (OSError, ValueError):
 			continue
 		found = feederFormat(omd)
-		if found is not None and found != engine:
+		if found is not None and found not in formats:
 			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model runs {engine}. Choose a {engine} feeder, or import this circuit in {engine} format.')
 
 def heavyProcessing(modelDir, test_mode=False):
@@ -109,8 +114,8 @@ def heavyProcessing(modelDir, test_mode=False):
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
-		# Write output.
-		modelType = inputDict["modelType"]
+		# Write output. A merged model type is an alias of its host, so use the host's file names.
+		modelType = getattr(omf.models, inputDict["modelType"]).modelName
 		#Get current file hashes and dd to the output
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
@@ -151,6 +156,11 @@ def runForeground(modelDir):
 	print("FOREGROUND RUNNING", modelDir)
 	heavyProcessing(modelDir)
 
+def _renderBlock(source, **context):
+	''' Render a block of HTML that renderTemplate passes to every model page, escaping its values, and mark the result safe
+	so the page inserts it as HTML. '''
+	return Markup(_modelTemplateEnvironment.from_string(source).render(**context))
+
 def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	''' Render the model template to an HTML string.
 	By default render a blank one for new input.
@@ -163,7 +173,8 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		deepPath, modelOwner = pSplit(modelPath)
 		inJson["modelName"] = modelName
 		inJson["user"] = modelOwner
-		modelType = inJson["modelType"]
+		# A merged model type is an alias of its host, so render with the host's template and files.
+		modelType = getattr(omf.models, inJson["modelType"]).modelName
 		template = getattr(omf.models, modelType).template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
@@ -209,11 +220,11 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		<p class="reportTitle">Raw Input and Output Files</p>
 		<div id="rawOutput" class="content" style="margin-top:0px">
 			{% for name in allOutputDataDict['fileNames'] %}
-				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']}}/{{allInputDataDict['modelName']}}/{{name}}">{{name}}</a>
+				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']|urlencode}}/{{allInputDataDict['modelName']|urlencode}}/{{name|urlencode}}">{{name}}</a>
 			{% endfor %}
 		</div>
 	'''
-	rawOutputFiles = Template(rawFilesTemplate).render(allOutputDataDict=outJson, allInputDataDict=inJson)
+	rawOutputFiles = _renderBlock(rawFilesTemplate, allOutputDataDict=outJson, allInputDataDict=inJson)
 	# Generate standard model buttons.
 	omfModelButtonsTemplate = '''
 		<div class="wideInput" style="text-align:right">
@@ -245,9 +256,9 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
 		<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
-		<script>currentUser="{{loggedInUser}}"</script>
+		<script>currentUser={{loggedInUser | tojson}}</script>
 		<script>modelStatus="{{modelStatus}}"</script>'''
-	omfHeaders = Template(omfHeadersTemplate).render(modelStatus=modelStatus, loggedInUser=loggedInUser, allInputDataDict=inJson, allOutputDataDict=outJson, pathPrefix=pathPrefix)
+	omfHeaders = _renderBlock(omfHeadersTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, allInputDataDict=inJson, allOutputDataDict=outJson, pathPrefix=pathPrefix)
 	# Generate standard OMF model title.
 	omfModelTitleTemplate = '''
 		<div id="header">
@@ -265,10 +276,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		</div>
 		{% endif %}
 		'''
-	omfModelTitle = Template(omfModelTitleTemplate).render(
+	omfModelTitle = _renderBlock(omfModelTitleTemplate,
 		allInputDataDict=inJson, showVersionWarning=bool(outJson and outJson.get("oldVersion")))
 	# Generate standard status content.
-	omfModelButtons = Template(omfModelButtonsTemplate).render(modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)
+	omfModelButtons = _renderBlock(omfModelButtonsTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)
 	now = datetime.datetime.now()
 	try:
 		mod_start = datetime.datetime.fromisoformat(inJson.get('runStartTime'))
@@ -290,7 +301,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		</div>
 		{% endif %}
 		'''
-	omfRunDebugBlock = Template(runDebugTemplate).render(modelStatus=modelStatus, stderr=inJson.get('stderr', ''), elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
+	omfRunDebugBlock = _renderBlock(runDebugTemplate, modelStatus=modelStatus, stderr=inJson.get('stderr', ''), elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
 	# Raw input output include.
 	return template.render(allInputData=allInputData, allOutputData=allOutputData, modelStatus=modelStatus, pathPrefix=pathPrefix,
 		datastoreNames=datastoreNames, modelName=modelType, allInputDataDict=inJson, allOutputDataDict=outJson, rawOutputFiles=rawOutputFiles, omfModelButtons=omfModelButtons, omfRunDebugBlock=omfRunDebugBlock, omfHeaders=omfHeaders, omfModelTitle=omfModelTitle)
@@ -343,23 +354,36 @@ def getStatus(modelDir):
 	else:
 		return 'stopped'
 
-def new(modelDir, defaultInputs):
-	''' Create a new instance of a model. Returns true on success, false on failure. '''
+def new(modelDir, defaultInputs, files=None):
+	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
+	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
+	the name defaultInputs gives that key; a missing file or key raises. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
 		if not alreadyThere:
 			os.makedirs(modelDir)
-		else:
-			defaultInputs["created"] = str(datetime.datetime.now())
-			with web.locked_open(pJoin(modelDir, "allInputData.json"),"w") as inputFile:
-				json.dump(defaultInputs, inputFile, indent = 4)
-			return False
 		defaultInputs["created"] = str(datetime.datetime.now())
 		with web.locked_open(pJoin(modelDir, "allInputData.json"),"w") as inputFile:
 			json.dump(defaultInputs, inputFile, indent = 4)
-		return True
 	except:
 		return False
+	for key, source in (files or {}).items():
+		shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+	return not alreadyThere
+
+def inputPath(modelDir, inputDict, key):
+	''' Return the path of the input file that inputDict[key] names in modelDir, or None when there is none. '''
+	path = pJoin(modelDir, inputDict.get(key) or '')
+	return path if os.path.isfile(path) else None
+
+def inputText(modelDir, inputDict, key):
+	''' Return the text of the input file that inputDict[key] names in modelDir, or '' when there is none, without a
+	byte order mark, with bytes that are not UTF-8 replaced and lines ending in '\n'. '''
+	path = inputPath(modelDir, inputDict, key)
+	if not path:
+		return ''
+	with open(path, encoding='utf-8-sig', errors='replace') as f:
+		return f.read()
 
 def cancel(modelDir):
 	''' Try to cancel a currently running model. '''
@@ -407,13 +431,12 @@ def safe_assert(bool_statement, error_str, keep_running):
 		assert bool_statement, error_str
 
 
-def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtypes=[], return_type='list_by_col', ignore_nans=False, save_file=None, ignore_errors=False):
+def csvValidateAndLoad(path, header=0, nrows=8760, ncols=1, dtypes=[], return_type='list_by_col', ignore_nans=False, ignore_errors=False):
 	"""
-		Safely validates, loads, and saves user's file input for model's use.
+		Safely validates and loads a CSV input file for model's use.
 
 		Parameters:
-		file_input: stream from input_dict to be read
-		modelDir: a temporary or permanent file saved to given location
+		path: the file, read as UTF-8 without a byte order mark and with bytes that are not UTF-8 replaced
 		header: row of header, enter "None" if no header provided.
 		nrows: skip confirmation if None
 		ncols: skip confirmation if None
@@ -422,18 +445,12 @@ def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtyp
 					 	This can be used as any mapping function.
 		return_type: options: 'dict', 'df', 'list_by_col', 'list_by_row'
 		ignore_nans: Ignore NaN values
-		save_file: if not None, save file with given *relative* pathname. It will be appended to modelDir
 		ignore_errors (bool): if True, allow program to keep running when errors found and print
 
 		Returns:
 		Datatype as dictated by input parameters
 	"""
-
-	# save temporary file
-	temp_path = os.path.join(modelDir, 'csv_temp.csv') if save_file == None else os.path.join(modelDir, save_file)
-	with open(temp_path, 'w') as f:
-		f.write(file_input)
-	df = pd.read_csv(temp_path, header=header)
+	df = pd.read_csv(path, header=header, encoding='utf-8-sig', encoding_errors='replace')
 	
 	if nrows != None:
 		safe_assert( df.shape[0] == nrows, (
@@ -464,10 +481,6 @@ def csvValidateAndLoad(file_input, modelDir, header=0, nrows=8760, ncols=1, dtyp
 	for t, x in zip(dtypes, df.columns):
 		if t != False:
 			df[x] = df[x].map(lambda x: t(x))
-	
-	# delete file if requested
-	if save_file == None:
-		os.remove(temp_path)
 
 	# return proper type
 	OPTIONS = ['dict', 'df', 'list_by_col', 'list_by_row']

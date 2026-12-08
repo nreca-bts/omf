@@ -11,7 +11,8 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 import omf
-from omf import feeder, geo
+from omf import geo
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 
 def _csvToArray(csvString):
@@ -1268,7 +1269,7 @@ def stdSeqToGlm(seqPath, stdPath, glmPath):
 		elif 'module' in obj and obj['module']=='powerflow':
 			obj['solver_method'] = 'FBS'
 	with open(glmPath, 'w') as outFile:
-		outFile.write(omf.feeder.sortedWrite(tree))
+		outFile.write(feeder.sortedWrite(tree))
 
 def missingConductorsFix(tree):
 	'''Fixes the missing conductors issue in the tree'''
@@ -1732,7 +1733,7 @@ def voltDistribution(pathToGlm, pathToVoltdumpCsv):
 	Perform volt distribution processing for OMF helper-library workflows.
 	"""
 	with open(pathToGlm, 'r') as f:
-		tree = omf.feeder.parse(pathToGlm)
+		tree = feeder.parse(pathToGlm)
 	ntk = getNamesToKeys(tree)
 
 	pu_voltage, na_count = [], 0
@@ -1829,7 +1830,7 @@ def _tests(
 	keepFiles=True,
 	wipeBefore=False,
 	openPrefix=omf.omfDir + '/static/testFiles/',
-	outPrefix=omf.omfDir + '/scratch/milToGridlabTests/',
+	outPrefix=None,
 	testFiles=[('Olin-Barre.std', 'Olin.seq'), ('Olin-Brown.std', 'Olin.seq')],
 	testAttachments={'schedules.glm': '','climate.tmy2': None},
 	voltdumpCsvName='{}_VD.csv',
@@ -1843,6 +1844,7 @@ def _tests(
 			testAttachments['climate.tmy2'] = f.read()
 
 	from tempfile import mkdtemp
+	outPrefix = outPrefix or mkdtemp()
 	''' Test convert every windmil feeder we have (in static/testFiles). '''
 	# testFiles = [('INEC-RENOIR.std','INEC.seq'), ('INEC-GRAHAM.std','INEC.seq'),
 	#   ('Olin-Barre.std','Olin.seq'), ('Olin-Brown.std','Olin.seq'),

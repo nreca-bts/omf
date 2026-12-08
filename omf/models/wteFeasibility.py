@@ -151,69 +151,12 @@ def work(modelDir, inputDict):
 	outData = {}
 
 	########################################################################################################################
-	## Handle and save user input files
-	########################################################################################################################
-	## Remove old input files if necessary
-	inputFileNames = ['demand_input_wteFeasibility.csv', 
-					'wholesale_rate_structure_input_wteFeasibility.json', 
-					'wholesale_rate_curve_input_wteFeasibility.csv',
-					'monthly_demand_charges_input_wteFeasibility.csv',
-					'gas_production_curve_input_wteFeasibility.csv'
-					'random_seeds.csv']
-	for FileName in inputFileNames:
-		try:
-			os.remove(pJoin(modelDir, FileName))
-		except OSError:
-			pass
-
-	## Save all input files
-	with open(pJoin(modelDir, 'demand_input_wteFeasibility.csv'), 'w') as f:
-		f.write(inputDict['demandCurve'].replace('\r', ''))
-
-	"""Very basic implementation of consumer demand info
-	with open(pJoin(modelDir, 'consumer_demand_input_wteFeasibility.csv'), 'w') as f:
-			f.write(inputDict['consumerDemandCurve'].replace('\r', ''))
-	"""
-	
-	"""
-	with open(pJoin(modelDir, 'temperature_input_wteFeasibility.csv'), 'w') as f:
-		f.write(inputDict['temperatureCurve'].replace('\r', ''))
-	"""
-	if inputDict.get('useWholesaleJSONBool'): 
-		with open(pJoin(modelDir, 'wholesale_rate_structure_input_wteFeasibility.json'), 'w') as jsonFile:
-			json.dump(inputDict['wholesaleRateStructure'], jsonFile)
-	else:
-		with open(pJoin(modelDir, 'wholesale_rate_curve_input_wteFeasibility.csv'), 'w') as f:
-			f.write(inputDict['wholesaleRateCurve'].replace('\r', ''))
-		with open(pJoin(modelDir, 'monthly_demand_charges_input_wteFeasibility.csv'), 'w') as f:
-			f.write(inputDict['monthlyDemandCharges'].replace('\r', ''))
-	with open(pJoin(modelDir, 'gas_production_curve_input_wteFeasibility.csv'), 'w') as f:
-			f.write(inputDict['gasProductionCurve'].replace('\r', ''))
-
-	########################################################################################################################
 	## Process input demand, temperature, and other input variables
 	########################################################################################################################
-	## Convert user provided demand and temperature data from str to float
-	# Keeping in case we want to integrate temperature data later
-	"""## NOTE: assumes the input temperature curve is in degrees Fahrenheit. The degrees Celsius conversion is used later for vbatDispatch, which expects deg C. 
-	temperatures_degF = [float(value) for value in inputDict['temperatureCurve'].split('\n') if value.strip()]
-	temperatures_degC = [(float(value)-32.0)*(5/9) for value in inputDict['temperatureCurve'].split('\n') if value.strip()]
-	
-	## Check if the demand and temperature curves are the correct length and account for leap years by removing Dec 31 data.
-	if len(temperatures_degF) != 8760:
-		raise Exception(f'Temperature Curve must have exactly 8760 elements, but got {len(temperatures_degF)}. If this is a leap year, remove December 31 and ensure that there are 8760 elements.')
-	"""
-	demand = [float(value) for value in inputDict['demandCurve'].split('\n') if value.strip()]
+	## Convert user provided demand data from str to float
+	demand = [float(value) for value in inputText(modelDir, inputDict, 'demandCurveDataFileName').split('\n') if value.strip()]
 	if len(demand) != 8760:
 		raise Exception(f'Demand Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
-
-	"""Very basic implementation of consumer demand info
-	consumerDemand = [float(value) for value in inputDict['demandCurve'].split('\n') if value.strip()]
-	
-	## Check if the demand and temperature curves are the correct length and account for leap years by removing Dec 31 data.
-	if len(consumerDemand) != 8760:
-		raise Exception(f'Consumer Demand Curve must have exactly 8760 elements, but got {len(consumerDemand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
-	"""
 
 	## Gather input variables to pass to the omf.solvers.reopt_jl model
 	latitude = float(inputDict['latitude'])
@@ -251,20 +194,17 @@ def work(modelDir, inputDict):
 	########################################################################################################################################################
 	if inputDict.get('useWholesaleJSONBool'): ## Checkbox to use the .json file is True by default
 		## Load the Wholesale Energy Rate Structure JSON file
+		wholesaleRateStructure = inputText(modelDir, inputDict, 'wholesaleRateStructureDataFileName')
 		try:
 			## Try to normally parse the JSON file and use it as a Python dictionary
-			response_file = json.loads(inputDict['wholesaleRateStructure'])
+			response_file = json.loads(wholesaleRateStructure)
 		except json.JSONDecodeError:
 			## Convert single quotes to double quotes for proper JSON formatting, then parse the JSON and use it as a Python dictionary
 			try: 
-				fixed = inputDict['wholesaleRateStructure'].replace("'", '"')
+				fixed = wholesaleRateStructure.replace("'", '"')
 				response_file = json.loads(fixed)
 			except json.JSONDecodeError:
 				raise Exception('Try re-uploading the JSON file and running the model again.')
-		except TypeError:
-			## If the wholesale_rate_curve is already a Python dictionary, use it directly
-			if isinstance(inputDict['wholesaleRateStructure'], dict):
-				response_file = inputDict['wholesaleRateStructure']
 		
 		## --- Energy Rate Construction ---
 		## Construct the energy rate array from the REopt JSON response file
@@ -320,12 +260,12 @@ def work(modelDir, inputDict):
 			raise Exception('No energy rate structure information was found in the Wholesale Energy & Demand Rate Structure (.json) file. Please include this information when creating the JSON or select a different method for input.')
 
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
-		energy_rate_array = np.array([float(value) for value in inputDict['wholesaleRateCurve'].split('\n') if value.strip()])
+		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
 		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
 		if len(energy_rate_array) != 8760:
 			raise ValueError(f'Energy Rate Curve must have exactly 8760 values, but got {len(energy_rate_array)}.')
 		
-		peakDemandCharge = np.array([float(value) for value in inputDict['monthlyDemandCharges'].split('\n') if value.strip()])
+		peakDemandCharge = np.array([float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()])
 		if np.sum(peakDemandCharge) == 0.0:
 			warnings.warn('The Monthly Demand Charges CSV file contains all zeros. This will cause the DER demand charge savings to be zero as well.')
 		if len(peakDemandCharge) != 12:
@@ -364,7 +304,7 @@ def work(modelDir, inputDict):
 
 	## Calculate Gas production to GEN inputs
 	# TODO: Replace this with a timeseries implementation rather than just summing everything
-	gasProduction = [float(value) for value in inputDict['gasProductionCurve'].split('\n') if value.strip()]
+	gasProduction = [float(value) for value in inputText(modelDir, inputDict, 'gasProductionCurveDataFileName').split('\n') if value.strip()]
 	if len(demand) != 8760:
 		raise Exception(f'Gas Production Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
 	availableFuel = 22180 #Value from paper for rough size in cubic ft #sum(gasProduction)
@@ -833,24 +773,8 @@ def work(modelDir, inputDict):
 			stackgroup='withgrid'  ## Stack all the discharging DERs together
 		))
 
-	# Commenting out instead of removing in case we want to reuse for other temperature based things later
-	"""
-	## Temperature line on a secondary y-axis (defined in the plot layout)
-	fig.add_trace(go.Scatter(x=timestamps,
-						y=temperatures_degF,
-						yaxis='y2',
-						#mode='lines',
-						line=dict(color='red',width=1),
-						name='Average Air Temperature',
-						showlegend=showlegend 
-						))
-	
-	## Make temperature and its legend name hidden in the plot by default
-	fig.update_traces(legendgroup='Average Air Temperature', visible='legendonly', selector=dict(name='Average Air Temperature')) 
-	"""
 	fig.update_layout(
 		xaxis_title='Timestamp',yaxis_title='Power (W)',
-		yaxis2=dict(title='degrees Fahrenheit',overlaying='y',side='right'),
     	legend=dict(orientation='h',yanchor='bottom', xanchor='right',y=1.02,x=1,)
 	)
 
@@ -863,125 +787,6 @@ def work(modelDir, inputDict):
 	outData['derOverviewData'] = json.dumps(fig.data, cls=plotly.utils.PlotlyJSONEncoder)
 	outData['derOverviewLayout'] = json.dumps(fig.layout, cls=plotly.utils.PlotlyJSONEncoder)
 
-	""" Very basic implementation of consumer demand info
-	########################################################################################################################
-	## Inputs for REopt.jl solver
-	########################################################################################################################
-
-	## Create a REopt input dictionary called 'scenario' (required input for omf.solvers.reopt_jl)
-	consumerScenario = {
-		'Site': {
-			'latitude': latitude,
-			'longitude': longitude
-		},
-		'ElectricTariff': {
-			'add_tou_energy_rates_to_urdb_rate': True
-		},
-		'ElectricLoad': {
-			'loads_kw': consumerDemand,
-			'year': year
-		},
-		'Financial': {
-			'analysis_years': projectionLength
-		}
-	}
-
-	## Add fossil fuel (diesel) generator to input scenario (if enabled)
-	consumerScenario['Generator'] = {
-		'existing_kw': float(inputDict['existing_gen_kw']), ## Existing generator
-		'max_kw': 0.0, ## New generator minumum
-		'min_kw': 0.0, ## New generator maximum
-		'only_runs_during_grid_outage': False,
-		#'replacement_year': int(inputDict['generator_replacement_year']),
-		#'replace_cost_per_kw': float(inputDict['replace_cost_generator_per_kw']),
-		'fuel_avail_gal': availableFuel,
-		'fuel_cost_per_gallon': gasProductionCost,
-		#'can_curtail': True,
-	}
-
-	## Save the scenario file
-	## NOTE: reopt_jl currently requires a path for the input file, so the file must be saved to a location - preferrably in the modelDir directory
-	with open(pJoin(modelDir, 'reopt_consumer_input_scenario.json'), 'w') as jsonFile:
-		json.dump(consumerScenario, jsonFile)
-	
-	########################################################################################################################
-	## Run REopt.jl to model the BESS and GEN technologies
-	########################################################################################################################
-	## Set the random seed for the HiGHS solver https://ergo-code.github.io/HiGHS/dev/options/definitions/#option-random-seed
-	if inputDict['set_random_numbers'] == 'Yes':
-		random_seed_HiGHS = int(inputDict['random_seed_HiGHS_REopt'])
-	else:
-		random_seed_HiGHS = np.random.randint(0,2147483647)
-
-	## Save HiGHS random seed to the output with the rest of the random seeds (e.g. CBC MILP solver seeds for the thermal DERs)
-	with open(pJoin(modelDir, 'random_seeds.csv'), 'a') as f:
-		f.write('GEN: ' + str(random_seed_HiGHS) + '\n')
-		
-	## Run REopt
-	reopt_jl.run_reopt_jl(modelDir, 'reopt_consumer_input_scenario.json', run_with_sysimage=True,  tolerance=0.0001, random_seed=random_seed_HiGHS)
-
-	## Load the REopt consumer results
-	try: 
-		with open(pJoin(modelDir, 'results.json')) as jsonFile:
-			reoptConsumerResults = json.load(jsonFile)
-		outData.update(reoptConsumerResults) ## Update output file with reopt results
-		reoptConsumerErrorMsgs = reoptConsumerResults['Messages']['errors']
-	except FileNotFoundError:
-		raise Exception(f'REopt did not produce any consumer results. An error may have occurred.')
-
-	try:
-		consumerGenerator = np.array(reoptConsumerResults['Generator']['electric_to_load_series_kw'])
-	except KeyError:
-		raise Exception(f'No fossil fuel generator found in REopt results. An error may have occurred, see REopts warning list: {reoptErrorMsgs}.')
-	
-	consumer_demand_W = np.array(consumerDemand) * 1000.
-	consumer_generator_W = consumerGenerator * 1000.
-
-	###################################################################################################################################
-	## Impact to Consumer Demand plot 
-	###################################################################################################################################
-	fig = go.Figure()
-	new_consumer_demand = consumer_demand_W + consumer_generator_W
-
-	## Original load piece (minus any vbat or BESS charging aka 'new/additional loads')
-	fig.add_trace(go.Scatter(x=timestamps,
-						y = consumer_demand_W,
-						yaxis='y1',
-						mode='none',
-						name='Original Demand',
-						fill='tozeroy',
-						fillcolor='rgba(81,40,136,1)',
-						showlegend=showlegend))
-	## Make original load and its legend name hidden in the plot by default
-	#fig.update_traces(legendgroup='Original Demand', visible='legendonly', selector=dict(name='Original Demand')) 
-
-	## New demand piece (minus any vbat or BESS charging aka 'new/additional loads')
-	fig.add_trace(go.Scatter(x=timestamps,
-						y = new_consumer_demand,
-						yaxis='y1',
-						mode='none',
-						name='New Demand',
-						fill='tozeroy',
-						fillcolor='rgba(235,97,35,0.5)',
-						showlegend=showlegend))
-	
-	## Plot layout
-	fig.update_layout(
-		xaxis=dict(title='Timestamp'),
-		#yaxis=dict(title='Power (W)',type='log'),
-		yaxis=dict(title='Power (W)'),
-		legend=dict(orientation='h',yanchor='bottom',y=1.02,xanchor='right',x=1)
-	)
-	
-		## NOTE: This opens a window that displays the correct figure with the appropriate patterns. For some reason, the slash-mark patterns are not showing up on the HTML output page otherwise. Eventually we will delete this part.
-		#fig.show()
-		#outData['derOverviewHtml'] = fig.to_html(full_html=False)
-	fig.write_html(pJoin(modelDir, 'Plot_NewConsumerDemand.html'))
-	
-		## Encode plot data as JSON for showing in the HTML 
-	outData['newConsumerDemandData'] = json.dumps(fig.data, cls=plotly.utils.PlotlyJSONEncoder)
-	outData['newConsumerDemandLayout'] = json.dumps(fig.layout, cls=plotly.utils.PlotlyJSONEncoder)
-	"""
 	
 	"""
 	########################################################################################################################################################
@@ -1015,22 +820,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_load_utility_kW_2018.csv')) as f:
-		demand_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_TODrate66a13566e90ecdb7d40581d2.csv')) as f:
-		wholesale_rate_curve = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_TODrate66a13566e90ecdb7d40581d2.json')) as jsonFile:
-		wholesale_rate_structure = json.load(jsonFile)
-	#responseFilename = 'TODrate66a13566e90ecdb7d40581d2.json' ## TOD rate JSON file (created using instructions from https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates
-	#responseFilename = 'TOUrate5b311c595457a3496d8367be.json' ## TOU rate JSON file (created using instructions from https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_utility_monthly_demand_charges.csv')) as f:
-		monthly_demand_charges = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_water_heater_random_numbers.csv')) as f:
-		random_numbers = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','wteFeasibility','example_gas_production.csv')) as f:
-		gas_production_curve = f.read()
-
 	defaultInputs = {
 		## TODO: maybe incorporate float, int, bool types on the html side instead of only strings
 		
@@ -1041,8 +830,6 @@ def new(modelDir):
 
 		## General Model Inputs:
 		'set_random_numbers': 'No',
-		'randomNumbersFileName': 'example_water_heater_random_numbers.csv',
-		'randomNumbers': random_numbers,
 		'random_seed_HiGHS_REopt': '2147483647', #max=2147483647
 
 		## REopt inputs:
@@ -1050,16 +837,16 @@ def new(modelDir):
 		'longitude': '-104.812599', ## Brighton, CO
 		'year': '2018',
 		'fileName': 'example_load_utility_kW_2018.csv',
-		'demandCurve': demand_curve,
+		'demandCurveDataFileName': 'input_demandCurve.csv',
 		'useWholesaleJSONBool': False,
 		'wholesaleRateCurveFileName': 'example_TODrate66a13566e90ecdb7d40581d2.csv',
-		'wholesaleRateCurve': wholesale_rate_curve,
+		'wholesaleRateCurveDataFileName': 'input_wholesaleRateCurve.csv',
 		'wholesaleRateStructureFileName': 'example_TODrate66a13566e90ecdb7d40581d2.json',
-		'wholesaleRateStructure': wholesale_rate_structure,
+		'wholesaleRateStructureDataFileName': 'input_wholesaleRateStructure.json',
 		'monthlyDemandChargesFileName': 'example_utility_monthly_demand_charges.csv',
-		'monthlyDemandCharges': monthly_demand_charges,
+		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 		'gasProductionFileName': 'example_gas_production.csv',
-		'gasProductionCurve': gas_production_curve,
+		'gasProductionCurveDataFileName': 'input_gasProductionCurve.csv',
 
 		'gasProductionCost': 0.50,
 		## Generator Inputs (for REopt)
@@ -1074,7 +861,8 @@ def new(modelDir):
 
 		## Financial Inputs
 		'projectionLength': '25',
-		#'rateCompensation': '0.02', ## unit: $/kWh
+		'compensation_perEvent': '0',
+		'compensation_rateEnergy': '0.02', ## unit: $/kWh
 		'discountRate': '1',
 		'startupCosts': '200000',
 		'GEN_subsidy_onetime': '0.0',
@@ -1083,7 +871,12 @@ def new(modelDir):
 		'operationalCosts_onetime': '20000',
 	}
 
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'demandCurveDataFileName': 'wteFeasibility/example_load_utility_kW_2018.csv',
+		'wholesaleRateCurveDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv',
+		'wholesaleRateStructureDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json',
+		'monthlyDemandChargesDataFileName': 'wteFeasibility/example_utility_monthly_demand_charges.csv',
+		'gasProductionCurveDataFileName': 'wteFeasibility/example_gas_production.csv'})
 
 @neoMetaModel_test_setup
 def _debugging():

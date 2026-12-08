@@ -14,7 +14,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -44,7 +44,7 @@
 			</div>
 			 <div class="shortInput">
 				<label class="tooltip">Critical Loads<span class="classic">Load IDs that indicate which loads are deemed as critical.</span></label>
-				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads}}" pattern="^(|([\w\d_-]+)(,[\w\d_-]+)*)$">
+				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads}}" pattern="^(|([\w\d_\-]+)(,[\w\d_\-]+)*)$">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Specs</p>
@@ -76,18 +76,6 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div>
-			<p class="reportTitle" style="page-break-before:always">Hosting Capacity Map</p>
-		<div id="hostingCapacityMap" class="tightContent"></div>
-		<script>
-			var mapContent = allOutputData["hostingCapacityMap"]
-			var iframe = document.createElement('iframe');
-			iframe.style = 'width:1000px; height:800px; border-radius:8px;'
-			document.getElementById('hostingCapacityMap').appendChild(iframe);
-			iframe.contentWindow.document.open();
-			iframe.contentWindow.document.write(mapContent);
-			iframe.contentWindow.document.close();
-		</script>
-	</div>
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

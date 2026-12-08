@@ -12,7 +12,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>Feeder</label>
@@ -82,7 +82,7 @@
 		<script>
 		function commsMap(modelName, feederNum) {
 			studyUser = allInputData.user;
-			window.open("/commsMap/" + studyUser + "/" + modelName + "/" + feederNum);
+			window.open("/commsMap/" + encodeURIComponent(studyUser) + "/" + encodeURIComponent(modelName) + "/" + feederNum);
 		}
 
 		//function to convert value to currency with dollar sign, commas and 2 decimal places

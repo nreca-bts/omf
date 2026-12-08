@@ -1,16 +1,21 @@
 ## Introduction
 
-The vbatDispatch model estimates how much a utility could save by using a fleet of thermostatically controlled loads (air conditioners, heat pumps, refrigerators or water heaters) as a "virtual battery" (VBAT) to lower its monthly peak demand. Each device can shift its consumption a little within its temperature deadband; added across a fleet, that flexibility behaves like a battery with hourly power and energy limits.
+The vbatDispatch model estimates the value of a fleet of thermostatically controlled loads (air conditioners, heat pumps, refrigerators or water heaters) used as a "virtual battery" (VBAT). Each device can shift its consumption a little within its temperature deadband; added across a fleet, that flexibility behaves like a battery with hourly power and energy limits. The model is intended for utility planners evaluating a direct load control program. It has two modes:
 
-The model is intended for utility planners evaluating a direct load control program. It uses PNNL's virtual-battery device models (`omf/solvers/VB.py`) to compute the fleet's hourly power and energy limits, then solves a linear program with PuLP and the CBC solver to schedule the fleet over one year. It reports the hourly dispatch, a monthly bill comparison with and without the program, and a cash-flow projection with net present value (NPV) and simple payback period (SPP).
+- **Monthly Peak Shaving** (the default) answers the question: how much could the utility save by using the fleet to lower its monthly peak demand? The model schedules the fleet over one year to minimize the sum of the 12 monthly peaks, and reports the hourly dispatch and a monthly bill comparison with and without the program.
+- **Stacked Services** answers the question: what could the fleet earn if its flexibility is shared ("stacked") across up to three services? The services are **Arbitrage** (lowering the utility's wholesale power cost under one of two cost structures), **Regulation** (selling frequency regulation capacity at hourly regulation prices) and **Deferral** (keeping load below a capacity threshold to postpone a hardware upgrade, for example of a transformer). This optimization was developed with the Pacific Northwest National Laboratory (PNNL).
 
-The thermal-device parts of the [derUtilityCost](Models-~-derUtilityCost.md) and [derConsumer](Models-~-derConsumer.md) models call this model's calculation directly.
+Stacked Services replaces the former vbatStacked model: saved vbatStacked models open as vbatDispatch models in Stacked Services mode, with their inputs and results.
+
+In both modes, the fleet's hourly power and energy limits come from PNNL's virtual-battery device models (`omf/solvers/VB.py`), and the schedule comes from a one-year linear program built with PuLP and solved with the CBC solver. Both modes end with a cash-flow projection with net present value (NPV) and simple payback period (SPP).
+
+The thermal-device parts of the [derUtilityCost](Models-~-derUtilityCost.md) model, in both its Utility and Member perspectives, call this model's Monthly Peak Shaving calculation directly.
 
 ## Walkthrough
 
 ### Running the example
 
-Create a new vbatDispatch model from the New Model menu on the OMF home page. The default inputs describe a fleet of 1,000 electric water heaters serving one year of hourly system load. The example files are in `omf/static/testFiles/vbatDispatch/`:
+Create a new vbatDispatch model from the New Model menu on the OMF home page. The model opens in Monthly Peak Shaving mode. The default inputs describe a fleet of 1,000 electric water heaters serving one year of hourly system load. The example files are in `omf/static/testFiles/vbatDispatch/`:
 
 - `Texas_1yr_Load.csv`: 8760 hourly demand values, about 7,850 to 26,500 kW.
 - `Texas_1yr_Temp.csv`: 8760 hourly outdoor temperatures, -10.6 to 42.2 °C.
@@ -20,9 +25,26 @@ Create a new vbatDispatch model from the New Model menu on the OMF home page. Th
 
 Click Run Model. With the default Water Heater load type, a run can take several minutes, because the water heaters are simulated at 1-minute resolution for a full year. The other load types run much faster.
 
+### Running a stacked services analysis
+
+1. Set **Mode** to Stacked Services. The form then shows the stacked services inputs in place of the peak-shaving files. A new model has all three services on and the Peak Percentile Multiplier power cost. Its example files are in `omf/static/testFiles/`:
+   - Input CSV: `fhec_knievel_demand_reduction_input.csv`, one year of hourly load (about 1,480 to 3,560 kW) with hourly regulation-up and regulation-down prices.
+   - Temperature Curve: `Texas_1yr_Temp.csv`, the same 8760 hourly temperatures as the peak-shaving example.
+   - G&T Curve: `fhec_2017_gt.csv`, 8760 hourly G&T system loads in kW (about 4,390 to 10,890 kW). Used only with the "G&T Peak Charge" power cost.
+2. The device and cost inputs that both modes share keep their values when you switch. The former vbatStacked example used 2,000 air conditioners. To reproduce it, set Load Type to Air Conditioner (which fills in the air-conditioner presets), Number of Devices to 2000, Unit Cost to 20 and Upkeep Cost to 2. With the water-heater defaults left in place, the run takes several minutes.
+3. Click Run Model.
+
 ### Inputs
 
-All inputs are in the "Simulation Specs" section of the form.
+The form shows the inputs that both modes share and the chosen mode's inputs; the other mode's inputs keep their values. The tables below group the inputs by mode, so their order differs from the form's.
+
+**Mode**
+
+| Input | Default | Options | Description |
+|---|---|---|---|
+| Mode (`mode`) | Monthly Peak Shaving (`dispatch`) | Monthly Peak Shaving (`dispatch`), Stacked Services (`stacked`) | The analysis to run. The form shows only the chosen mode's inputs; the other mode's inputs keep their values. |
+
+**Both modes**
 
 | Input | Default | Units | Description |
 |---|---|---|---|
@@ -36,15 +58,10 @@ All inputs are in the "Simulation Specs" section of the form.
 | Temperature Deadband (°C) (`deadband`) | 3 | °C | Width of the band around the setpoint within which the device may float. A wider band gives more flexibility. |
 | Unit Cost ($/unit) (`unitDeviceCost`) | 150 | $ per device | One-time cost to equip each device for load control (for example, a load control switch). |
 | Upkeep Cost ($/unit/year) (`unitUpkeepCost`) | 5 | $ per device per year | Annual maintenance cost per device. |
-| Monthly Demand Charges (.csv file) (`monthlyDemandCharges`, file name in `monthlyDemandChargesFileName`) | `utility_monthly_demand_charges.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
 | Financial Projection Length (years) (`projectionLength`) | 15 | years | Number of years of savings in the cash-flow projection. Enter a whole number; a decimal value causes an error. |
-| Discount Rate (%) (`discountRate`) | 2 | % | Discount rate for the NPV. |
-| Demand Curve (.csv file) (`demandCurve`, file name in `fileName`) | `Texas_1yr_Load.csv` | kW | Hourly load to be reduced. |
-| Temperature Curve in °C (.csv file) (`temperatureCurve`, file name in `temperatureFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
-| Energy Rate Curve (.csv file) (`energyRateCurve`, file name in `energyRateFileName`) | `TOU_rate_schedule.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
-| PuLP Random Seed (`random_seed_PuLP`) | 2147483647 | integer, 0 to 2147483647 | Random seed passed to the CBC solver. Used only when the next input is Yes. |
-| Use the user-provided random numbers? (`set_random_numbers`) | No | Yes / No | Yes: use the PuLP Random Seed above and, for water heaters, the uploaded random-numbers file, so a run can be repeated exactly. No: the model draws a new solver seed and new water-heater random numbers on each run. |
-| Random Numbers for Water Heater (.csv file) (`randomNumbers`, file name in `randomNumbersFileName`) | `water_heater_random_numbers.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
+| Discount Rate (%) (`discountRate`) | 2 | % | Discount rate for the NPV. The field accepts whole numbers from 1 to 999. |
+| Use the user-provided random numbers? (`set_random_numbers`) | No | Yes / No | Yes: for water heaters, use the uploaded random-numbers file and, in Monthly Peak Shaving, the PuLP Random Seed, so a run can be repeated exactly. No: the model draws new water-heater random numbers and a new solver seed on each run. |
+| Random Numbers for Water Heater (.csv file) (stored as `input_randomNumbers.csv`, named in `randomNumbersDataFileName`; name shown in `randomNumbersFileName`) | `water_heater_random_numbers.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
 
 Device presets filled in when Load Type changes:
 
@@ -57,11 +74,63 @@ Device presets filled in when Load Type changes:
 
 Note that the Water Heater preset sets the resistance to 120 °C/kW, while a new model starts with 230 °C/kW.
 
+**Monthly Peak Shaving inputs**
+
+| Input | Default | Units | Description |
+|---|---|---|---|
+| Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `utility_monthly_demand_charges.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `Texas_1yr_Load.csv` | kW | Hourly load to be reduced. |
+| Temperature Curve in °C (.csv file) (stored as `input_temperatureCurve.csv`, named in `temperatureCurveDataFileName`; name shown in `temperatureFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
+| Energy Rate Curve (.csv file) (stored as `input_energyRateCurve.csv`, named in `energyRateCurveDataFileName`; name shown in `energyRateFileName`) | `TOU_rate_schedule.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
+| PuLP Random Seed (`random_seed_PuLP`) | 2147483647 | integer, 0 to 2147483647 | Random seed passed to the CBC solver. Used only when "Use the user-provided random numbers?" is Yes. |
+
+**Stacked Services inputs**
+
+| Input | Default | Units | Description |
+|---|---|---|---|
+| Deferral (`use_deferral`) | On | On / Off | Include the deferral service. |
+| Arbitrage (`use_arbitrage`) | On | On / Off | Include power-cost reduction. |
+| Regulation (`use_regulation`) | On | On / Off | Include frequency regulation. |
+| Dispatch Limit (`userHourLimit`) | 2400 | hours per year | Maximum number of hours in the year in which the fleet may be dispatched or offer regulation. Must not exceed 8760. |
+| Input CSV (.csv file) (stored as `input_inputCsv.csv`, named in `inputCsvDataFileName`; name shown in `inputCsvFileName`) | `fhec_knievel_demand_reduction_input.csv` | - | Hourly load and regulation prices. See the file format below. |
+| Temperature Curve in °C (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempCurveFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
+| Power Cost (`payment_structure`) | Peak Percentile Multiplier (`ppm`) | - | Wholesale cost structure used for Arbitrage: G&T Peak Charge (`gt`) or Peak Percentile Multiplier (`ppm`). See the note after the next two tables. |
+
+*G&T Peak Charge* (used only when Power Cost is G&T Peak Charge)
+
+| Input | Default | Units | Description |
+|---|---|---|---|
+| G&T Curve (.csv file) (G&T Peak Charge) (stored as `input_gt_demandCurve.csv`, named in `gt_demandCurveDataFileName`; name shown in `gt_demandCurveFileName`) | `fhec_2017_gt.csv` | kW | Hourly load of the G&T (wholesale supplier) system, used to decide which hours are peak hours. |
+| Peak Multiplier (`peakMultiplier`) | 5 | multiplier | The energy price is multiplied by this factor in peak hours. |
+| Peak Percentile (`peakPercentile`) | 0.99 | fraction, 0 to less than 1 | Hours in which the G&T load is above this percentile of the year are peak hours (with 0.99, roughly the top 1% of hours). A value of 1 causes the run to fail. |
+| Energy Cost ($/kWh) (`electricityCost`) | 0.041 | $/kWh | Wholesale energy price outside peak hours. |
+
+*Peak Percentile Multiplier* (used only when Power Cost is Peak Percentile Multiplier)
+
+| Input | Default | Units | Description |
+|---|---|---|---|
+| Annual Peak Charge ($/kW) (`annual_peak_charge`) | 100 | $/kW per year | Charge on the year's highest hourly load. |
+| Avg Demand Charge ($/kW) (`avg_demand_charge`) | 120 | $/kW per year | Charge on the year's average load. |
+| Fuel Charge ($/kWh) (`fuel_charge`) | 0.002 | $/kWh | Energy charge. Used by the optimizer only; see Limitations. |
+
+Despite their names, the two Power Cost options compute the following: "Peak Percentile Multiplier" is an annual peak charge plus an average-demand charge (plus the fuel charge inside the optimizer); "G&T Peak Charge" is an energy charge that is multiplied in the G&T system's percentile peak hours.
+
+*Transformer Deferral* (used only when Deferral is On)
+
+| Input | Default | Units | Description |
+|---|---|---|---|
+| Capacity Threshold (`transformerThreshold`) | 3500 | kW | Load level that must not be exceeded to defer the upgrade. |
+| Hardware Replacement Cost ($) (`avoidedCost`) | 2,000,000 | $ | Cost of the upgrade being deferred. |
+| Time to Replacement (yrs) (`yearsToReplace`) | 2 | years | Years of deferral credited. |
+| Carrying Cost Per Year (%) (`carryingCost`) | 7 | % per year | Annual carrying cost of the hardware investment. |
+
+Models saved before the two modes were merged have no inputs for the other mode. When such a model opens, the other mode's inputs show the defaults above, but its file inputs have no stored files: choose them before running the model in the other mode. A saved vbatStacked model also has no water-heater random-numbers file, so upload one before setting "Use the user-provided random numbers?" to Yes.
+
 ### Input file formats
 
-All five files are plain text with one value (or one row) per line and no header row.
+All files are plain text. The one-column files have one value per line and no header row.
 
-**Demand Curve.** 8760 hourly values in kW, one per line, in the first column. The run stops with an error if there are not exactly 8760 rows. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Load.csv`:
+**Demand Curve** (Monthly Peak Shaving). 8760 hourly values in kW, one per line, in the first column. The run stops with an error if there are not exactly 8760 rows. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Load.csv`:
 
 ```csv
 18584.343617
@@ -70,7 +139,7 @@ All five files are plain text with one value (or one row) per line and no header
 ...
 ```
 
-**Temperature Curve.** 8760 hourly outdoor temperatures in °C, one per line. A line containing exactly `999.0` is treated as missing and replaced by the Temperature Setpoint. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Temp.csv`:
+**Temperature Curve** (both modes). 8760 hourly outdoor temperatures in °C, one per line. Blank lines are skipped, and the run stops with an error if there are not exactly 8760 values. A line containing exactly `999.0` is treated as missing and replaced by the Temperature Setpoint. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Temp.csv` (the stacked services example, `omf/static/testFiles/Texas_1yr_Temp.csv`, is the same file):
 
 ```csv
 -3.28
@@ -79,7 +148,7 @@ All five files are plain text with one value (or one row) per line and no header
 ...
 ```
 
-**Energy Rate Curve.** 8760 hourly prices in $/kWh, one per line. Example from `omf/static/testFiles/vbatDispatch/TOU_rate_schedule.csv` (the first day is $0.02369 from midnight to 6 am, $0.13758 from 6 am to 7 pm, then $0.02369 again):
+**Energy Rate Curve** (Monthly Peak Shaving). 8760 hourly prices in $/kWh, one per line. Example from `omf/static/testFiles/vbatDispatch/TOU_rate_schedule.csv` (the first day is $0.02369 from midnight to 6 am, $0.13758 from 6 am to 7 pm, then $0.02369 again):
 
 ```csv
 0.02369
@@ -88,7 +157,7 @@ All five files are plain text with one value (or one row) per line and no header
 ...
 ```
 
-**Monthly Demand Charges.** 12 values in $/kW, one per line, January first. Example from `omf/static/testFiles/vbatDispatch/utility_monthly_demand_charges.csv`:
+**Monthly Demand Charges** (Monthly Peak Shaving). 12 values in $/kW, one per line, January first. Example from `omf/static/testFiles/vbatDispatch/utility_monthly_demand_charges.csv`:
 
 ```csv
 25
@@ -97,7 +166,7 @@ All five files are plain text with one value (or one row) per line and no header
 ...
 ```
 
-**Random Numbers for Water Heater.** 50 rows (one per simulated water heater) of three comma-separated numbers: the column of the hot-water draw profile file to use (an integer from 0 to 18), a time-shift value (an integer from -14 to 0; the profile is shifted by this value plus 1 minute), and a noise factor (0 to 1) that adds up to plus or minus 5% of the profile. When "Use the user-provided random numbers?" is No and Load Type is Water Heater, the model writes the numbers it drew to `water_heater_random_numbers.csv` in the model's output files; you can download that file and upload it here to repeat the run. Example from `omf/static/testFiles/vbatDispatch/water_heater_random_numbers.csv`:
+**Random Numbers for Water Heater** (both modes). 50 rows (one per simulated water heater) of three comma-separated numbers: the column of the hot-water draw profile file to use (an integer from 0 to 18), a time-shift value (an integer from -14 to 0; the profile is shifted by this value plus 1 minute), and a noise factor (0 to 1) that adds up to plus or minus 5% of the profile. When "Use the user-provided random numbers?" is No and Load Type is Water Heater, the model writes the numbers it drew to `water_heater_random_numbers.csv` in the model's output files; you can download that file and upload it here to repeat the run. Example from `omf/static/testFiles/vbatDispatch/water_heater_random_numbers.csv`:
 
 ```csv
 16.0,-5.0,0.2092334309280378
@@ -106,7 +175,36 @@ All five files are plain text with one value (or one row) per line and no header
 ...
 ```
 
+**Input CSV** (Stacked Services). A CSV with a header row and exactly 8760 data rows. These columns are required, with these exact (case-sensitive) names (the two price columns are read only when Regulation is On):
+
+- `Hour`: hour of the year, 1 to 8760, in order.
+- `Load (kW)`: hourly load to be managed, kW.
+- `Reg-dn Price ($/MW)`: hourly regulation-down price, $/MW.
+- `Reg-up Price ($/MW)`: hourly regulation-up price, $/MW.
+
+Other columns are ignored; the example file also has `Date/Time` and four virtual-battery limit columns, which the model overwrites with its own calculation. Example from `omf/static/testFiles/fhec_knievel_demand_reduction_input.csv`:
+
+```csv
+Date/Time,Hour,Load (kW),Reg-dn Price ($/MW),Reg-up Price ($/MW),VB Power upper (kW),VB Power lower (kW),VB Energy upper (kWh),VB Energy lower (kWh)
+1/1/17 0:00,1,2296,25.15645413,21.88319024,0,0,0,0
+1/1/17 1:00,2,2215,3.909569975,26.35868515,0,0,0,0
+...
+```
+
+**G&T Curve** (Stacked Services). 8760 hourly G&T loads in kW, one per line, with no blank lines (including at the end of the file; see Limitations). Example from `omf/static/testFiles/fhec_2017_gt.csv`:
+
+```csv
+7009.0
+6916.0
+6832.0
+...
+```
+
 ### Outputs
+
+Each mode shows its own results, in the order below. Both end with the Cash Flow Projection and the raw files. If the fleet has no flexibility for the given inputs (all power limits are zero), the hourly charts show the message "VBAT returns no values for your inputs".
+
+#### Monthly Peak Shaving
 
 **VBAT Energy Available & Demand Impact.** An hourly line chart for the year. Drag across the chart to zoom in; hold Shift and drag to pan. Click a series name in the legend to hide or show it. The series are:
 
@@ -115,8 +213,6 @@ All five files are plain text with one value (or one row) per line and no header
 - Demand (kW), gray: the input demand curve.
 - Demand after VBAT (kW), blue: demand minus the optimal dispatch.
 - Temperature (°C), red, on the right-hand axis: the input temperature curve.
-
-If the fleet has no flexibility for the given inputs (all power limits are zero), the chart shows the message "VBAT returns no values for your inputs".
 
 **Monthly Cost Comparison.** A table with one column per month and these rows:
 
@@ -131,43 +227,112 @@ The screenshot below is from an earlier example run; the rows are the same as to
 
 ![Monthly Cost Comparison table](images/VBATMonthlyCostComparison.JPG)
 
-**Cash Flow Projection.** Columns show Net Benefits for each year after installation: year 0 is the negative equipment cost (Unit Cost times Number of Devices); each later year is the annual savings (sum of the monthly Savings) minus the annual upkeep (Upkeep Cost times Number of Devices). The Cumulative Return line is the running total. The caption at the lower right gives the NPV and the SPP in years.
+#### Stacked Services
 
-Below the charts, the raw output files can be downloaded, including `allOutputData.json` (which also holds the solver seed used, as `random_seed_PuLP`, and the fleet's hourly power and energy limits) and, for water heaters, `water_heater_random_numbers.csv`.
+**Demand before and after VBAT.** Hourly Demand (gray) and Demand after VBAT (blue) in kW. Small black markers along the bottom ("Days dispatched") mark each day in which the fleet was dispatched or offered regulation in at least one hour. When Deferral is On, a green dash-dot line is drawn at the Capacity Threshold.
+
+![Demand before and after VBAT](images/vbatDispatch_StackedDemand.png)
+
+**VBAT Energy and Power Limits and Breakdown.** Hourly series:
+
+- VBAT energy: the fleet's stored-energy state (kWh), shown with its sign reversed.
+- VB Power upper, VB Power lower, VB Energy upper, VB Energy lower: the fleet's hourly limits (kW and kWh). Hidden by default; click the names in the legend to show them.
+- Regulation: regulation capacity offered each hour (kW).
+- Arbitrage: the fleet's scheduled power (kW). Negative values reduce load; positive values add load. The series has this name whatever service the power serves, so it also shows power scheduled for Deferral.
+
+The y-axis is labeled kW, but the energy series are in kWh. This chart's x-axis has no start date, so its dates begin at 1 January 1970.
+
+![VBAT Energy and Power Limits and Breakdown](images/vbatDispatch_StackedLimits.png)
+
+**G&T demand.** Shown only with the G&T Peak Charge option: the input G&T Curve in kW.
+
+**Annual Savings Breakdown.** A table with Before, After and Savings columns:
+
+- Price Structure: annual power cost under the chosen Power Cost option, before and after VBAT.
+- Deferral: Before is the negative of the deferral value (Carrying Cost × Time to Replacement × Hardware Replacement Cost; -$280,000 with the defaults). After is $0 if the load after VBAT never exceeds the Capacity Threshold, and otherwise equals Before. Savings is After minus Before.
+- Regulation: regulation revenue (Before is always $0).
+- Gross Savings: the sum of the three savings.
+- Upkeep Cost: Upkeep Cost × Number of Devices.
+- Total Savings: Gross Savings minus Upkeep Cost.
+
+Below the table, a line reports the number of days with any dispatch or regulation ("There were N daily dispatches.").
+
+![Annual Savings Breakdown, daily dispatches and Cash Flow Projection](images/vbatDispatch_StackedSavings.png)
+
+#### Both modes
+
+**Cash Flow Projection.** Columns show Net Benefits for each year after installation: year 0 is the negative equipment cost (Unit Cost times Number of Devices); each later year is the annual savings minus the annual upkeep (Upkeep Cost times Number of Devices). The annual savings are the sum of the monthly Savings in Monthly Peak Shaving and the Gross Savings in Stacked Services, so each later year is the Total Savings there. The Cumulative Return line is the running total. The caption at the lower right gives the NPV and the SPP in years.
+
+Below the charts, the raw output files can be downloaded, including `allOutputData.json` (which holds the fleet's hourly power and energy limits and, in Monthly Peak Shaving, the solver seed used, as `random_seed_PuLP`) and, for water heaters, `water_heater_random_numbers.csv`.
 
 ## Methodology
 
-1. **Fleet power and energy limits.** For each hour, the PNNL virtual-battery model gives a lower power limit (how much load the fleet can shed, equal to its baseline consumption), an upper power limit (how much extra load it can add, up to rated power) and an energy limit (plus or minus).
-   - Air conditioners: participation rises with outdoor temperature along an arctangent curve centered at 27 °C (0 at or below 20 °C, 1 at or above 45 °C). Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
-   - Heat pumps: participation falls with outdoor temperature along an arctangent curve centered at 10 °C (1 at or below 0 °C, 0 at or above 25 °C). Baseline power per device is (setpoint - outdoor temperature) / (R × COP), floored at 0.
-   - Refrigerators: participation is always 1. Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
-   - For these three types, fleet limits are: shed = N × participation × baseline; add = N × participation × (rated power - baseline), floored at 0; energy = N × participation × C × deadband / (2 × COP).
-   - Water heaters: the model simulates 50 representative tanks at 1-minute steps for a full year. Hot-water use comes from measured 1-minute draw profiles in `omf/static/testFiles/Flow_raw_1minute_BPA.csv` (19 profiles), with each tank assigned a profile, time shift and noise factor from the random numbers. The outdoor temperature is used as the tank's surroundings and to estimate the inlet water temperature. The simulated on/off states and tank temperatures give the fleet's baseline power and energy limits, which are scaled from 50 tanks to Number of Devices. Power limits are hourly averages of the 1-minute values; the energy limit is the value at the last minute of each hour.
-2. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Months use fixed hour ranges for a 365-day year. The problem is built with PuLP and solved by CBC using 8 threads.
-3. **Monthly costs.** Adjusted demand = demand - dispatch. Energy costs use the hourly Energy Rate Curve; demand charges use each month's peak and that month's demand charge.
-4. **Cash flow.** Capital cost = Unit Cost × Number of Devices, in year 0. Annual net savings = total annual savings - Upkeep Cost × Number of Devices, repeated for each projection year. NPV is computed with `numpy_financial.npv` at the Discount Rate, with year 0 undiscounted. SPP = capital cost / annual net savings.
+### Fleet power and energy limits (both modes)
+
+For each hour, the PNNL virtual-battery model gives a lower power limit (how much load the fleet can shed, equal to its baseline consumption), an upper power limit (how much extra load it can add, up to rated power) and an energy limit (plus or minus).
+
+- Air conditioners: participation rises with outdoor temperature along an arctangent curve centered at 27 °C (0 at or below 20 °C, 1 at or above 45 °C). Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
+- Heat pumps: participation falls with outdoor temperature along an arctangent curve centered at 10 °C (1 at or below 0 °C, 0 at or above 25 °C). Baseline power per device is (setpoint - outdoor temperature) / (R × COP), floored at 0.
+- Refrigerators: participation is always 1. Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
+- For these three types, fleet limits are: shed = N × participation × baseline; add = N × participation × (rated power - baseline), floored at 0; energy = N × participation × C × deadband / (2 × COP).
+- Water heaters: the model simulates 50 representative tanks at 1-minute steps for a full year. Hot-water use comes from measured 1-minute draw profiles in `omf/static/testFiles/Flow_raw_1minute_BPA.csv` (19 profiles), with each tank assigned a profile, time shift and noise factor from the random numbers. The outdoor temperature is used as the tank's surroundings and to estimate the inlet water temperature. The simulated on/off states and tank temperatures give the fleet's baseline power and energy limits, which are scaled from 50 tanks to Number of Devices. Power limits are hourly averages of the 1-minute values; the energy limit is the value at the last minute of each hour.
+
+### Monthly Peak Shaving
+
+1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Months use fixed hour ranges for a 365-day year. The problem is built with PuLP and solved by CBC using 8 threads.
+2. **Monthly costs.** Adjusted demand = demand - dispatch. Energy costs use the hourly Energy Rate Curve; demand charges use each month's peak and that month's demand charge.
+3. **Cash flow.** Capital cost = Unit Cost × Number of Devices, in year 0. Annual net savings = total annual savings - Upkeep Cost × Number of Devices, repeated for each projection year. NPV is computed with `numpy_financial.npv` at the Discount Rate, with year 0 undiscounted. SPP = capital cost / annual net savings.
+
+### Stacked Services
+
+1. **Choosing usable hours.** Each hour gets a rough value score from the width of its energy band (upper minus lower energy limit): with Arbitrage or Deferral on, times the average-demand charge / 8760 (Peak Percentile Multiplier) or the hourly energy price, multiplied in peak hours (G&T Peak Charge); with Regulation on, plus (reg-up + reg-down price) / 1000 times the band. Only the top-scoring hours, up to the Dispatch Limit, may have non-zero fleet power or regulation.
+2. **Optimization.** A linear program over 8760 hours (PuLP with the CBC solver) chooses the fleet's hourly power and regulation capacity. Stored energy follows energy(t) = exp(-1/(C × R)) × energy(t-1) + power(t), starting at 0, within the energy limits. Regulation up and down are equal each hour, and the stored energy must have room for one hour of regulation in either direction. The objective adds the terms for the services that are on:
+   - Arbitrage, Peak Percentile Multiplier: Annual Peak Charge × annual peak + Avg Demand Charge × average load + Fuel Charge × annual energy, all of net load.
+   - Arbitrage, G&T Peak Charge: Energy Cost × net load in each hour, times Peak Multiplier in peak hours (hours whose G&T load exceeds the Peak Percentile).
+   - Regulation: minus the sum over hours of (reg-up price × regulation-up + reg-down price × regulation-down) / 1000.
+   - Deferral: 1000 × the annual peak of net load. The Capacity Threshold is not a constraint; the optimizer simply pushes the annual peak down.
+3. **Accounting.** Price Structure costs are recomputed from the load before and after VBAT (for Peak Percentile Multiplier, annual peak × Annual Peak Charge + average load × Avg Demand Charge; for G&T Peak Charge, the hourly energy charge with peak hours defined as G&T load at or above the percentile). Regulation revenue is the sum of regulation capacity (kW) × Reg-up Price / 1000. The deferral credit is counted only if the net load never exceeds the Capacity Threshold.
+4. **Cash flow.** Total Savings is repeated for each projection year after a year-0 capital cost of Unit Cost × Number of Devices. NPV uses `numpy_financial.npv` at the Discount Rate (year 0 undiscounted). SPP = capital cost / Total Savings.
 
 ## Assumptions and Limitations
 
+### Both modes
+
 - One device type per run, with identical device parameters across the fleet.
-- The year is 365 days (8760 hours); leap-year data must be trimmed. The model assumes perfect knowledge of the year's load and temperature.
-- The dispatch minimizes the sum of monthly peaks in kW. The monthly demand charges and the energy prices are applied only after the schedule is chosen, so the schedule is not cost-optimal when monthly charges differ or energy prices vary by hour. Energy cost using VBAT can be higher than without it.
+- The year is 365 days (8760 hours); leap-year data must be trimmed. The model assumes perfect knowledge of the year's load, temperature and prices.
 - Comfort, rebound and customer opt-out are not modeled beyond the deadband energy limits.
-- The dispatch LP's self-discharge factor is 1 - 1/(C × R). It becomes negative if C × R is less than 1.
-- Water-heater runs are slow (several minutes). Without the "Yes" setting, results vary slightly from run to run because the solver seed and water-heater random numbers are drawn fresh. The PuLP Random Seed is ignored when "Use the user-provided random numbers?" is No.
+- Water-heater runs are slow (several minutes). Without the "Yes" setting, results vary slightly from run to run because the water-heater random numbers (and, in Monthly Peak Shaving, the solver seed) are drawn fresh.
 - The water-heater inlet-water temperature is derived from monthly temperature averages, but the code reads those averages from the wrong slices of the 1-minute temperature series, so the seasonal variation of inlet temperature does not follow the input temperature curve.
-- Input lengths are checked only for the demand and temperature files (8760 rows). An Energy Rate Curve that is not 8760 rows, a Monthly Demand Charges file that is not 12 rows, or a random-numbers file that is not 50 rows of 3 values causes an error rather than a clear message.
-- The missing-temperature marker must be exactly `999.0`; `999` or a value followed by a Windows line ending is not recognized.
-- If annual savings equal annual upkeep the run fails (division by zero in the payback period); if savings are less than upkeep, SPP is negative.
+- The missing-temperature marker must be exactly `999.0`; `999` is not recognized.
+- If the annual net savings are zero the run fails (division by zero in the payback period); if they are negative, SPP is negative.
 - The form tooltips give ranges (for example, resistance 1.5 to 140, deadband 0.125 to 2) that the water-heater defaults exceed; the model does not enforce them.
 - The Discount Rate field accepts only whole numbers from 1 to 999, so 0% or fractional rates cannot be entered.
 - Financial Projection Length is read as a whole number; the form accepts a decimal such as 15.5, but the run then fails.
+- **Saved vbatStacked models.** A saved vbatStacked model keeps its inputs and results. Running it again from its page saves it as a vbatDispatch model in Stacked Services mode, with the same results.
+
+### Monthly Peak Shaving
+
+- The dispatch minimizes the sum of monthly peaks in kW. The monthly demand charges and the energy prices are applied only after the schedule is chosen, so the schedule is not cost-optimal when monthly charges differ or energy prices vary by hour. Energy cost using VBAT can be higher than without it.
+- The dispatch LP's self-discharge factor is 1 - 1/(C × R). It becomes negative if C × R is less than 1.
+- The PuLP Random Seed is ignored when "Use the user-provided random numbers?" is No.
+- Input lengths are checked only for the demand and temperature files (8760 rows). An Energy Rate Curve that is not 8760 rows, a Monthly Demand Charges file that is not 12 rows, or a random-numbers file that is not 50 rows of 3 values causes an error rather than a clear message.
 - The dates on the hourly chart's x-axis are nominal (the chart does not use a data year).
+
+### Stacked Services
+
+- The demand chart's dates start on 2001-01-01; the dates are nominal.
+- Changing the Power Cost selection also resets Rated Power, Thermal Capacitance, Thermal Resistance, COP, Temperature Setpoint and Temperature Deadband to the presets of the selected Load Type. Re-enter any custom device values after changing Power Cost.
+- The deferral credit (Carrying Cost × Time to Replacement × Hardware Replacement Cost) is a multi-year amount, but it is added to the savings of every year in the cash flow, which raises the NPV and shortens the payback. It is all-or-nothing: a single hour above the threshold removes the whole credit.
+- The reported regulation revenue uses only the regulation-up price, although the optimizer is paid both the up and down prices. In addition, each hour's regulation capacity is paired with the previous hour's price, and the first hour is dropped.
+- The Fuel Charge is part of the optimization but is not included in the Price Structure costs in the savings table.
+- Peak hours for G&T Peak Charge are defined slightly differently in the optimizer (above the percentile value) and in the savings table (at or above it).
+- The energy reserve for regulation is fixed at one full hour.
+- A G&T Curve file that ends with a blank line causes the run to fail. Remove trailing blank lines before uploading.
+- A Dispatch Limit larger than 8760 causes the run to fail.
+- With G&T Peak Charge, a Peak Percentile of 1 causes the run to fail.
 
 ## Related Models
 
-- [vbatStacked](Models-~-vbatStacked.md): uses the same virtual-battery device model but values the fleet across wholesale cost reduction, frequency regulation and upgrade deferral.
-- [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side value of a mix of DERs; uses this model for air conditioners, heat pumps and water heaters.
-- [derConsumer](Models-~-derConsumer.md) (experimental, hidden from the New Model menu): consumer-side value of DERs; uses this model for thermal devices.
-- [storagePeakShave](Models-~-storagePeakShave.md): monthly peak shaving with a physical battery instead of a virtual one.
+- [derUtilityCost](Models-~-derUtilityCost.md) (experimental, hidden from the New Model menu): utility-side value of a mix of DERs or, in its Member perspective, one member's value; uses this model's Monthly Peak Shaving for air conditioners, heat pumps and water heaters, without regulation revenue.
+- [storagePeakShave](Models-~-storagePeakShave.md): monthly peak shaving with a physical battery instead of a virtual one or, in its Arbitrage and Upgrade Deferral modes, energy-price arbitrage and upgrade deferral, the latter with the same deferral inputs (carrying cost, years to replacement, replacement cost).
 - [demandResponse](Models-~-demandResponse.md): estimates load change from price-based programs (CPP, PTR, time-of-use) instead of direct load control.

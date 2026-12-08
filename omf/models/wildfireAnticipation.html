@@ -45,7 +45,7 @@
 			</div>
             <div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required" readonly>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
             <div class="shortInput ">
 				<label>Created</label>
@@ -69,7 +69,7 @@
             {% if modelStatus == 'finished' %}
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value={{allInputDataDict.runTime}} readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			{% endif %}
             <div class="wideInput">
@@ -90,7 +90,7 @@
             <div class="wideInput">
                 <label>Draw areas of interest on the map</label>
                 <div id="inputMap" style="width: 100%; height: 800px; border-radius: 8px;"></div>
-                <input type="hidden" id="geojsonInput" name="geojsonInput" value='{{ allInputDataDict.geojsonInput | safe }}'>
+                <input type="hidden" id="geojsonInput" name="geojsonInput" value='{{ allInputDataDict.geojsonInput }}'>
                 <script>
                     // Initialize the map in the "inputMap" container.
                     const map = L.map('inputMap', { renderer: L.canvas() });
@@ -281,14 +281,16 @@
                     // Load risk data into popups if available. 
                     drawnItems.on("click", function(e) {
                         const shapeId = e.layer.feature && e.layer.feature.properties && e.layer.feature.properties.shape_id;
-                        if (typeof allOutputData != "undefined" && shapeId) {
+                        if (allOutputData && shapeId) {
                             const fireRisk = allOutputData.fire_risk_from_map[shapeId] || "Not available"; 
                             const thunderstormRisk = allOutputData.thunderstorm_risk_from_map[shapeId] || "Not available";
-                            e.layer.bindPopup(
-                                `<strong>Shape ID:</strong> ${shapeId}<br/>
+                            // The shape ID comes from the user's GeoJSON, so it goes in as text.
+                            const popup = document.createElement("div");
+                            popup.innerHTML = `<strong>Shape ID:</strong> <span></span><br/>
                                 <strong>Risk From Temperature, Wind, and Relative Humidity:</strong> ${fireRisk}<br/>
-                                <strong>Risk From Dry Thunderstorms:</strong> ${thunderstormRisk}`
-                            ).openPopup();
+                                <strong>Risk From Dry Thunderstorms:</strong> ${thunderstormRisk}`;
+                            popup.querySelector("span").textContent = shapeId;
+                            e.layer.bindPopup(popup).openPopup();
                         }
                     })
 

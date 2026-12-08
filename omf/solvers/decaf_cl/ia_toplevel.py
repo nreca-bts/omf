@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -157,21 +158,23 @@ def feeder_situation_awareness(
         
 
         try:
-            result = run_dsse_snapshot(
-                voltage_file=Voltage_file,
-                load_file=Load_file,
-                y_matrix_file=Y_matrix_file,
-                db_fp=db_fp,
-                remove_indices_1based=remove_indices_1based,
-                feeder_head_voltage_pu=feeder_head_voltage,
-                snapshot_time=snapshot_time,
-                cleaned_cap_name=cleaned_cap_name,
-                cleaned_scada_name=cleaned_scada_name,
-                cleaned_scada_from_name=cleaned_scada_from_name,
-                cleaned_scada_to_name=cleaned_scada_to_name,
-                tol_stop=tol_stop,
-                max_iters=max_iters,
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')  # The DSSE solve is noisy; keep its warnings out of the rest of the process.
+                result = run_dsse_snapshot(
+                    voltage_file=Voltage_file,
+                    load_file=Load_file,
+                    y_matrix_file=Y_matrix_file,
+                    db_fp=db_fp,
+                    remove_indices_1based=remove_indices_1based,
+                    feeder_head_voltage_pu=feeder_head_voltage,
+                    snapshot_time=snapshot_time,
+                    cleaned_cap_name=cleaned_cap_name,
+                    cleaned_scada_name=cleaned_scada_name,
+                    cleaned_scada_from_name=cleaned_scada_from_name,
+                    cleaned_scada_to_name=cleaned_scada_to_name,
+                    tol_stop=tol_stop,
+                    max_iters=max_iters,
+                )
         
         
             V_est = result['DSSE_results']["V"].flatten()

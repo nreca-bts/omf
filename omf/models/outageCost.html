@@ -3,7 +3,7 @@
 	{{ omfHeaders }}
 	<!-- Library Imports -->
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ), JSON.parse( graphLayout ) || {} )
@@ -33,7 +33,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -58,11 +58,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('outageFile', 'outageFileName', contents_id='outageData') }}
+				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tie Line Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				{{ file_chooser('tieFile', 'tieFileName', contents_id='tieData') }}
+				{{ file_chooser('tieFile', 'tieFileName', data_file_name_id='tieDataFileName', accept='.csv') }}
 			</div>
 
 			<div class="shortInput">
@@ -195,11 +195,11 @@
 	<div id="output">
 		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data</p>
 		<div id="statsCalc" class="tightContent">
-			{{ allOutputDataDict['statsHtml'] }}
+			{{ allOutputDataDict['statsHtml'] | safe }}
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data (with FLISR Implemented)</p>
 		<div id="flisrStatsCalc" class="tightContent">
-			{{ allOutputDataDict['flisrStatsHtml'] }}
+			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
 		<p class="reportTitle">Outage Timeline for Input Data</p>
 		<div id="timeline" class="tightContent">

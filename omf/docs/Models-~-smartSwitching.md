@@ -13,7 +13,7 @@ Choose smartSwitching from the New Model menu and give the model a name. The def
 - **Feeder:** the IEEE 37-node fault test feeder, `omf/static/publicFeeders/ieee37nodeFaultTester.omd`. It has 35 underground lines, one transformer and 26 loads. It has no meters, so the model adds one meter to each of the 25 loads that have no parent, and GridLAB-D reports 25 customers.
 - **Candidate recloser:** the line `node709-708`.
 - **Faults:** random three-phase-to-ground (`TLG`) faults on the underground lines over one simulated year starting 2000-01-01.
-- **Outage file:** `omf/static/testFiles/smartswitch_outagesNew5.csv` (saved in the model as `outagesNew5.csv`). It is used only when Generate Random Faults? is set to No.
+- **Outage file:** `omf/static/testFiles/smartswitch_outagesNew5.csv`, stored in the model as `input_outage.csv`. It is used only when Generate Random Faults? is set to No.
 
 Click **Run Model**. On the default feeder the run takes a few seconds. Each run draws a new random seed, so results change from run to run.
 
@@ -24,7 +24,7 @@ All inputs are under **Model Specifications**.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `ieee37nodeFaultTester` | - | The feeder, edited in the OMF feeder editor. The model converts it to GridLAB-D format. It must contain meters, triplex meters or parent-less loads, which become the customers. |
-| Outage Data (.csv file) (`outageData`, file name in `outageFileName`) | `outagesNew5.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; name shown in `outageFileName`) | `smartswitch_outagesNew5.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
 | Generate Random Faults? (`generateRandomFaults`) | Yes (`True`) | - | Yes: generate random faults from the distributions below. No: replay the outages in the CSV file. In that case the distribution inputs, Line for Faults and Maximum Fault Length are not used for the simulation. |
 | Line for Faults (`lineTypeForFaults`) | Underground Lines (`underground_line`) | - | The class of line that random faults can hit: Underground Lines, Overhead Lines or Triplex Lines. Random mode only. |
 | Recloser Location (`recloserLocation`) | `node709-708` | - | Exact name of an existing line in the feeder. In the with-recloser run, that line is removed and replaced by a recloser with the same from node, to node and phases. |
@@ -127,12 +127,11 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 - CSV mode limitations:
   - Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. A row that matches no line is passed to GridLAB-D with the line name `None`.
   - Node coordinates are looked up by partial name match, which can pick the wrong node when one node name contains another.
-  - The file text is stored in the page form without escaping. If the CSV contains a double-quote character, the saved copy is cut off at that character the next time the model page is opened, and a later run without re-uploading the file uses the shortened data.
 - The feeder must work with GridLAB-D's radial `fault_check` and must contain meters or parent-less loads. Otherwise the run stops with "No meters detected on the circuit".
 
 ## Related Models
 
 - [outageCost](Models-~-outageCost.md): computes the same reliability indices from historical outage records rather than simulated faults. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
-- [faultAnalysis](Models-~-faultAnalysis.md): injects a single GridLAB-D fault and reports fault currents, voltages and protective device response.
+- [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [derInterconnection](Models-~-derInterconnection.md): also induces GridLAB-D reliability-module faults (SLG and TLG) to check fault currents and voltages with and without a new DER.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

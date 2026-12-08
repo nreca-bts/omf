@@ -269,14 +269,10 @@ def _strClean(x):
 	# Look for strings of the type '+32.0+68.32d':
 	elif x == '-1.#IND':
 		return 0.0
-	if x.endswith('d'):
-		matches = re.findall('^([+-]?\d+\.?\d*e?[+-]?\d+)[+-](\d+\.?\d*e?[+-]?\d*)d$',x)
-		if len(matches)==0:
-			return 0.0
-		else:
-			floatConv = map(float, matches[0])
-			squares = [x**2 for x in floatConv]
-			return math.sqrt(sum(squares))
+	# GridLAB-D's d suffix denotes magnitude and angle in degrees.
+	polar = re.fullmatch(r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?d', x)
+	if polar:
+		return abs(float(polar.group(1)))
 	elif re.findall('^([+-]?\d+\.?\d*e?[+-]?\d*)$',x) != []:
 		matches = re.findall('([+-]?\d+\.?\d*e?[+-]?\d*)',x)
 		if len(matches)==0:
@@ -355,7 +351,7 @@ def _tests():
 	# Add climate in.
 	feederJson["attachments"]["climate.tmy2"] = tmyStr
 	dump_name = 'voltDump.csv'
-	omf.feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
+	feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
 	with tempfile.TemporaryDirectory(prefix='omf-gridlabd-') as work_dir:
 		testStudy = runInFilesystem(feederJson['tree'], feederJson['attachments'], workDir=work_dir)
 		voltage_dump = pJoin(work_dir, dump_name)

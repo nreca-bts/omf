@@ -27,7 +27,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Hourly Load Shape (.csv file) (`loadShape`, file name in `fileName`) | `input - 200 Employee Office, Springfield Illinois, 2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
+| Hourly Load Shape (.csv file) (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | `input - 200 Employee Office, Springfield Illinois, 2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
 | Latitude (`latitude`) | 39.7817 | decimal degrees | Site latitude, used to fetch solar and wind resource data. |
 | Longitude (`longitude`) | -89.6501 | decimal degrees | Site longitude. |
 | Year (`year`) | 2017 | year | Calendar year of the load data. Sets the dates on the hourly charts. |
@@ -48,8 +48,8 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Solar (`solar`) | Yes | Yes/No | No sets the maximum new PV size to 0. |
-| Wind (`wind`) | No | Yes/No | Currently has no effect; see Limitations. |
-| Battery (`battery`) | Yes | Yes/No | Currently has no effect; see Limitations. |
+| Wind (`wind`) | No | Yes/No | Whether REopt may add new wind. No allows only existing wind (`windExisting`, set by MicrogridUP). |
+| Battery (`battery`) | Yes | Yes/No | Whether REopt may add new storage. No allows only existing storage (`batteryKwExisting`, `batteryKwhExisting`, set by MicrogridUP). |
 | Solar Cost ($/kW) (`solarCost`) | 1600 | $/kW | Installed cost of new PV. |
 | Solar Minimum Power (kW) (`solarMin`) | 0 | kW | Smallest PV size REopt may choose. |
 | Solar Maximum Power (kW) (`solarMax`) | 10000000 | kW | Largest PV size REopt may choose. |
@@ -86,7 +86,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 | Outage Start Hour (`outage_start_hour`) | 500 | hour of year (0-8760) | A value above 0 adds one grid outage starting at this hour to the optimization and turns on the outage simulation and resilience outputs. 0 means no outage. |
 | Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8759. |
 | User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | not set in new(); the select shows Yes | Yes/No | Not read by the model; see Limitations. |
-| Optional Critical Load Shape (.csv) (`criticalLoadShape`, file name in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Despite the label, it is always used and must be valid. See Input file formats. |
+| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Despite the label, it is always used and must be valid. See Input file formats. |
 | Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Not read by the model; see Limitations. |
 | Pre-existing Fossil Generator Size (kW) (`genExisting`) | 0 | kW | Existing generator capacity, included in the business-as-usual case. |
 | Available Generator Fuel (gallons) (`fuelAvailable`) | 20000 | gallons | Fuel available to all new and existing generators. |
@@ -153,7 +153,7 @@ The rest of the page is repeated in each tab.
 
 **Solar Generation.** Stacked hourly PV output (kW): Solar used to meet Load, Solar exported to Grid, Solar power curtailed, and Solar used to charge Battery.
 
-**Wind Generation.** Stacked hourly wind output (kW) to load and to the battery. Because the Wind select is ignored, wind is offered to REopt whenever Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero. With Wind Maximum Power = 0 the chart is empty.
+**Wind Generation.** Stacked hourly wind output (kW) to load and to the battery. Wind is offered to REopt when Wind is Yes and Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero.
 
 **Fossil Generation.** Stacked hourly generator output (kW) to load and to the battery. Empty when no generator is sized.
 
@@ -180,7 +180,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 - ANALYSIS PARAMETERS: analysis period, O&M escalation, electricity cost escalation (REopt default) and discount rate, in % per year.
 - TAX AND INSURANCE PARAMETERS: federal income tax rate (REopt default).
 
-**Raw Input and Output Files.** Links to the files in the model folder, including `ProForma.xlsx` (the ProForma tables plus tax credits, incentives, depreciation, MACRS schedules, annual energy and annual and cumulative free cash flow), `Scenario_test_POST.json` (the REopt input), `REoptInputs.json`, `results.json`, `resultsResilience.json`, `loadShape.csv` and `criticalLoadShape.csv`.
+**Raw Input and Output Files.** Links to the files in the model folder, including `ProForma.xlsx` (the ProForma tables plus tax credits, incentives, depreciation, MACRS schedules, annual energy and annual and cumulative free cash flow), `Scenario_test_POST.json` (the REopt input), `REoptInputs.json`, `results.json`, `resultsResilience.json`, `input_loadShape.csv` and `input_criticalLoadShape.csv`.
 
 ## Methodology
 
@@ -202,11 +202,11 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 
 - Requires internet access: REopt fetches PVWatts solar data, Wind Toolkit wind data and URDB tariffs from NREL web services.
 - The first run on a server installs Julia 1.9.4 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
-- The **Wind** and **Battery** Yes/No inputs are ignored. Wind and storage are always offered to the optimizer, limited only by their minimum and maximum sizes. To exclude a technology, set its maximum size (Wind Maximum Power, or Battery Maximum Power and Capacity) to 0.
 - **Critical Load Factor** and **User-supplied Critical Load Shape (.csv)?** are ignored. The critical load always comes from the critical load CSV, which is required even though its label says "Optional". If it has fewer columns than the load file, the run fails.
+- MicrogridUP still passes its load shapes as text in `loadShape` and `criticalLoadShape`. While it does, that text is used in place of the stored files. Once MicrogridUP names its files in `loadShapeDataFileName` and `criticalLoadShapeDataFileName`, this fallback can go.
 - The curtail and export settings for solar also apply to wind.
 - The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.
-- With Outage Start Hour = 0, no resilience results are produced. The overview's survived-outage cell shows "undefined", and the resilience charts (and charts on later tabs) may not draw.
+- With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
 - Labels that do not match their values: Average Load is in kW, not kWh. "Fossil Fuel consumed during specified Outage" is annual fuel use. The "Present value of annual ... bill" rows are year-one bills. "PV degradation rate (%/year)" shows a fraction. Battery Charge Percentage shows a 0-1 fraction.
 - "Percent electricity from on-site renewable resources" comes from REopt's on-site-and-grid renewable fraction, so it may include renewable energy in grid purchases.
 - In a multi-site run, `ProForma.xlsx`, `results.json` and the other raw REopt files are overwritten for each scenario, so the files left in the model folder belong to the last (Single-site) scenario. The on-page tables cover every scenario.
@@ -215,8 +215,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 
 ## Related Models
 
-- [derConsumer](Models-~-derConsumer.md): cost-benefit analysis for a residential member enrolling behind-the-meter DERs in a utility program; uses REopt.jl for the battery and generator. Hidden from the New Model menu.
-- [derUtilityCost](Models-~-derUtilityCost.md): cost-benefit analysis for a utility enrolling and controlling a fleet of member-owned behind-the-meter DERs; uses REopt.jl for the battery and generator. Hidden from the New Model menu.
+- [derUtilityCost](Models-~-derUtilityCost.md): cost-benefit analysis for a utility enrolling and controlling a fleet of member-owned behind-the-meter DERs or, in its Member perspective, for a residential member enrolling its DERs; uses REopt.jl for the battery and generator. Hidden from the New Model menu.
 - [solarFinancial](Models-~-solarFinancial.md): detailed financial analysis of a single PV system, without optimization.
 - [storagePeakShave](Models-~-storagePeakShave.md): demand-charge savings, NPV and payback of a given battery fleet used for peak shaving, without REopt.
-- [microgridControl](Models-~-microgridControl.md): operational switching and dispatch of networked microgrids on a feeder during an outage. Hidden, and currently fails on every run.
+- [restoration](Models-~-restoration.md): operational switching and dispatch of networked microgrids on a feeder during an outage, with PowerModelsONM. Hidden.

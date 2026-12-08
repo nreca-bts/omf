@@ -174,7 +174,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -378,11 +378,11 @@
 			</div>	
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Enter in Latitude of location</span></label>
-				<input type="text" id="LatInput" name="LatInput" value="{{allInputDataDict.LatInput}}" value=90 pattern="[-+]?[0-9]*\.?[0-9]+"/>
+				<input type="text" id="LatInput" name="LatInput" value="{{allInputDataDict.LatInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Enter in Longitude of location</span></label>
-				<input type="text" id="LonInput" name="LonInput" value="{{allInputDataDict.LonInput}}" value=-30 pattern="[-+]?[0-9]*\.?[0-9]+"/>
+				<input type="text" id="LonInput" name="LonInput" value="{{allInputDataDict.LonInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Weather Parameter - ASOS<span class="classic">Data that should be pulled</span></label>
@@ -793,9 +793,10 @@
 	<p class="reportTitle" style="page-break-before:always">Download Output Data</p>	
 	<div style="text-align:left" class="content">
 		<a id="dTest" download>Output Download</a><br>
-		<script>gebi('dTest').href = "/downloadModelData/" + allInputData.user + "/" + allInputData.modelName + "/weather.csv"</script>
+		<script>gebi('dTest').href = "/downloadModelData/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName) + "/weather.csv"</script>
 		<p id="errorDisplay"></p>
 		<script type="text/javascript">
+		var station = allInputData.source
 		if(allInputData.source == "ASOS"){
 			station = allInputData.stationASOS
 		}else if (allInputData.source == "USCRN"){
@@ -804,9 +805,9 @@
 		else if (allInputData.source == "PirateWeather"){
 			station = "Dark Sky Entry"
 		}
-		if(allOutputData.errorCount !== 0){gebi('errorDisplay').innerHTML = "Your search for " + allInputData.year + " " + station + 
+		if(allOutputData.errorCount !== 0){gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
 			" is completed. There were " + allOutputData.errorCount + " out of 8760, missing or corrupt values found in this set"}
-		else{gebi('errorDisplay').innerHTML = "Your search for " + allInputData.year + " " + station + 
+		else{gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
 			" is completed. There were no errors found in this data pull"}
 		</script>
 	</div>

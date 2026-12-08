@@ -2,15 +2,12 @@
 Coordinate GridLAB-D co-simulation runs by stepping simulators, exchanging values, and
 letting agents inspect or perturb the running grid model.
 """
-import subprocess, time, warnings
-try:
-	from urllib.request import urlopen
-except ImportError:
-    from urllib2 import urlopen
+import json, subprocess, time, warnings
+from urllib import request
 from datetime import datetime, timedelta
 from http.client import BadStatusLine
 import omf
-import omf.feeder
+from omf.solvers.gridlabd import feeder
 
 def parseDt(dtString):
 	'Parse GridLAB-D date time strings'
@@ -213,17 +210,18 @@ class GridLabWorld(object):
 
 	def doRequests(self, reqList):
 		'Do multiple requests.'
-		# E.g. reqList = [{'cmd':'readClock|findByType|read|write', 'obName':'', 'propName':'', 'value':''}]
+		# E.g. reqList = [{'cmd':'readClock|findByType|read|write', 'obType':'', 'obName':'', 'propName':'', 'value':''}]
 		results = []
 		for req in reqList:
 			reqType = req.get('cmd','')
+			obType = req.get('obType', '')
 			obName = req.get('obName', '')
 			propName = req.get('propName', '')
 			value = req.get('value', '')
 			if reqType == 'readClock':
 				results.append(self.readClock())
 			elif reqType == 'findByType':
-				reuslts.append({'obType':obType, 'obNameList':self.findByType(obType)})
+				results.append({'obType':obType, 'obNameList':self.findByType(obType)})
 			elif reqType == 'read':
 				results.append({'obName':obName, 'propName':propName, 'value':self.read(obName, propName)})
 			elif reqType == 'write':
@@ -251,7 +249,7 @@ class GridLabWorld(object):
 		path = self.GLM_PATH
 		try:
 			if path.endswith('.glm'):
-				tree = omf.feeder.parse(path)
+				tree = feeder.parse(path)
 				attachments = []
 			elif path.endswith('.omd'):
 				with open(path) as f:
@@ -390,7 +388,7 @@ def _test2():
 	"""
 	Internal helper for cosim test2 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 12:00:00', 'stepSizeSeconds':3600} #error with having 
 	agents = [cyberAttack.AlertAgent('AlertAgent', '2000-01-03 12:00:00')] 
 	print('Starting co-sim with 1 agent.')
@@ -402,7 +400,7 @@ def _test3():
 	"""
 	Internal helper for cosim test3 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = [
 		cyberAttack.AlertAgent('AlertAgent', '2000-01-03 12:00:00'),
@@ -417,7 +415,7 @@ def _test4():
 	"""
 	Internal helper for cosim test4 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = [
 		cyberAttack.AlertAgent('2000-01-03 04:00:00'),
@@ -434,7 +432,7 @@ def _test5():
 	"""
 	Internal helper for cosim test5 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = []
 	agents.append(cyberAttack.AlertAgent('Joe', '2000-01-03 04:00:00'))
@@ -454,7 +452,7 @@ def _test6():
 	"""
 	Internal helper for cosim test6 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = []
 	agents.append(cyberAttack.DefendByValueAgent('defendAreaAgent', 'solar_2', 'area', '+323 sf'))
@@ -469,7 +467,7 @@ def _test7():
 	"""
 	Internal helper for cosim test7 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = [cyberAttack.ReadMultAttackAgent('ReadMult', '2000-01-01 01:00:00', 'tm_1', ['measured_power','measured_real_energy'])]
 	print('Starting co-sim with 1 ReadMultAttackAgent.')
@@ -481,7 +479,7 @@ def _test8():
 	"""
 	Internal helper for cosim test8 processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm', 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	agents = []
 	agents.append(cyberAttack.ReadMultAttackAgent('ReadMultAttackAgent_1', '2000-01-01 01:00:00', 'tm_1', ['measured_power','measured_real_energy']))
@@ -496,10 +494,10 @@ def _test9():
 	Internal helper for cosim test9 processing.
 	"""
 	glmPath = omf.omfDir + '/scratch/CIGAR/test_smsSingle.glm'
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':glmPath, 'startTime':'2000-01-01 00:00:00','endTime':'2000-01-05 00:00:00', 'stepSizeSeconds':3600}
 	# Gather the things to attack
-	from omf import feeder
+	from omf.solvers.gridlabd import feeder
 	tree = feeder.parse(glmPath)
 	namesOfInverters = []
 	for key in tree:
@@ -517,7 +515,7 @@ def _testfault():
 	"""
 	Internal helper for cosim testfault processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_Exercise_4_2_1.glm', 'startTime':'2000-01-01 05:00:00','endTime':'2000-01-01 05:30:00', 'stepSizeSeconds':60}
 	agents = []
 	agents.append(cyberAttack.ReadIntervalAttackAgent('FaultChecker', '2000-01-01 05:02:00', '2000-01-01 05:12:00', 'node711-741', 'conductor_resistance'))
@@ -528,7 +526,7 @@ def _testInverterAttack():
 	"""
 	Internal helper for cosim test inverter attack processing.
 	"""
-	from omf import cyberAttack
+	from omf.solvers.gridlabd import cyberAttack
 	cosimProps = {'port':'6267', 'hostname':'localhost', 'glmPath':omf.omfDir + '/scratch/CIGAR/test_R1-12.47-1-AddSolar-Wye.glm', 'startTime':'2000-01-01 05:00:00','endTime':'2000-01-01 05:30:00', 'stepSizeSeconds':60}
 	agents = []
 	agents.append(cyberAttack.AttackAllObTypeAgent('InverterAttacker1', '2000-01-01 05:02:00', 'inverter', [{"obPropToAttack":"power_factor", "value":"0.5"}]))

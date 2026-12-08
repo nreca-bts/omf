@@ -2,9 +2,7 @@
 
 The evInterconnection (Electric Vehicle Interconnection Analysis) model answers the question: if a fleet of electric vehicles charges at one site, what does the charging load look like, what does it do to the site's annual load and electricity bill, and how does the feeder respond when the combined peak is placed at that site? It is aimed at utility engineers and fleet planners doing a first screening of a fleet charging installation.
 
-The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the same code used by the [voltageDrop](Models-~-voltageDrop.md) and [faultAnalysis](Models-~-faultAnalysis.md) models), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
-
-With the matplotlib version in the OMF's Python 3.11 environment (3.11.2), a run currently stops with an error before any results are produced; see Assumptions and Limitations.
+The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D power-flow and mapping code and its protective device table), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
 
 ## Walkthrough
 
@@ -40,7 +38,7 @@ Site and tariff (used by REopt and the cost tables):
 | Longitude (`longitude`) | -89.6501 | degrees | Site longitude passed to REopt. |
 | Cost of Energy (`energyCost`) | 0.12 | $/kWh | Flat energy rate. Used for the EV fuel cost, the business-as-usual bill and the REopt blended energy rate. |
 | Cost of Demand (`demandCost`) | 0.1 | $/kW | Flat demand rate. REopt treats it as $/kW per month; the business-as-usual line applies it once to the annual peak (see Methodology). |
-| Hourly Load Shape (`loadShape`, file name in `fileName`) | input - 200 Employee Office, Springfield Illinois, 2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
+| Hourly Load Shape (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | input - 200 Employee Office, Springfield Illinois, 2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
 | Year (`year`) | 2001 | - | Calendar year of the load shape, passed to REopt. Four digits. |
 
 Fleet and charging:
@@ -131,7 +129,7 @@ The energy needed is (1 - state of charge) x `batterySize` kWh. The vehicle char
 
 Fleet totals multiply each by `numVehicles`.
 
-**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `faultAnalysis.drawTable` for the protective devices: once unchanged, once with the Load Name object set to max(combined load) kW, and once with it set to the maximum of REopt's grid-to-load series. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` one third is written to each phase. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
+**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `voltageDrop.drawTable` for the protective devices: once unchanged, once with the Load Name object set to max(combined load) kW, and once with it set to the maximum of REopt's grid-to-load series. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` one third is written to each phase. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
 
 **REopt.** The combined 8760-hour load, the year, the site latitude and longitude, and the blended energy and demand rates are written to `Scenario_test_POST.json` and solved with REopt.jl through `omf.solvers.reopt_jl`. No PV, storage or generator technologies are included. The model reads `ElectricTariff.year_one_bill_before_tax_bau`, `ElectricTariff.year_one_bill_before_tax` and `ElectricUtility.electric_to_load_series_kw`. If REopt does not return an optimal status, the run stops with "Error: REopt results generated are invalid".
 
@@ -139,7 +137,6 @@ Fleet totals multiply each by `numVehicles`.
 
 ## Assumptions and Limitations
 
-- With current matplotlib releases (the OMF Python 3.11 environment has 3.11.2; the OMF does not pin a matplotlib version), the run stops with an `OSError` when the carpet plot is drawn, because the code requests the plot style named `seaborn`, which these matplotlib versions no longer provide (they name it `seaborn-v0_8`). No outputs are produced. The screenshots on this page come from an earlier working run.
 - The simulation is random and not seeded, so the charging chart and all values derived from it change from run to run.
 - The same weekday charging pattern is applied to every day of the year, including weekends and holidays. There is one charging site.
 - Charging that runs past midnight (minutes 1440-1799 of the 30-hour window) is shown in the EV Charging Demand chart but is not included in the 24-hour profile, so that energy is missing from the combined load and the bills.
@@ -148,7 +145,7 @@ Fleet totals multiply each by `numVehicles`.
 - The business-as-usual line charges demand once on the annual peak, while REopt applies the demand rate to each month's peak. The "no EVs" and "with EVs" lines are therefore not computed on the same basis, and the difference between them is not only the cost of the EV load.
 - The REopt scenario contains no technologies, so the "with EVs and microgrid" bill equals the "with EVs" bill, and the "With Load and REopt" power flow and table repeat the "With Load" case.
 - The entire site peak (building plus EVs) is placed on a single feeder object. The default object is a 120 V triplex node, which is not sized for a load of this size. Each power flow is a single snapshot, not a time series.
-- At run time the model uses the first `.omd` file found in the model folder, not the `feederName1` value. Because each run also writes `Olin Barre Fault - evInterconnection.omd` (with the raised load) into the same folder, a later run can pick up that modified copy as its feeder.
+- At run time the model uses the first `.omd` file found in the model folder, not the `feederName1` value. It skips `Olin Barre Fault - evInterconnection.omd`, the copy with the raised load that each run writes into the same folder.
 - The arrival window must have the end hour at or after the start hour; otherwise the run stops with an error.
 - If the load shape does not have 8760 rows, the error message links to an old GitHub wiki page.
 - If the Load Name object has an unsupported type, the error message lists the accepted types as load, pqload, triplex_node and triplex_meter. The code actually accepts `triplex_load`, not `triplex_meter`.
@@ -157,8 +154,7 @@ Fleet totals multiply each by `numVehicles`.
 
 ## Related Models
 
-- [voltageDrop](Models-~-voltageDrop.md): the feeder voltage map used for the three Voltage Drop Diagram tabs.
-- [faultAnalysis](Models-~-faultAnalysis.md): the protective-device status table used for the three Protective Device Status tabs.
+- [voltageDrop](Models-~-voltageDrop.md): the feeder voltage map used for the three Voltage Drop Diagram tabs, and the protective-device status table of its fault option used for the three Protective Device Status tabs.
 - [derInterconnection](Models-~-derInterconnection.md): a feeder impact study for a new generator connection rather than a new load.
 - [hostingCapacity](Models-~-hostingCapacity.md): bus-by-bus capacity for new load or generation, a broader way to ask how much load a location can take.
 - [microgridDesign](Models-~-microgridDesign.md): REopt with PV, storage and generators, for sites where on-site technologies would change the bill.

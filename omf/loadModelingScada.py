@@ -1,9 +1,9 @@
 '''Moved to omf.solvers.gridlabd.loadModelingScada, alongside the GridLAB-D solver it supports.
 
-This alias keeps old imports working: "import omf.loadModelingScada", "from omf import loadModelingScada" and
-"from omf.loadModelingScada import ..." all give the same module object as the new location.
+This alias keeps old imports such as "import omf.loadModelingScada" and "from omf.loadModelingScada import ..." working
+until it is removed. They give the same module object as the new location, with a
+DeprecationWarning that asks callers to import from omf.solvers.gridlabd.loadModelingScada.
 '''
 import sys
-from omf.solvers.gridlabd import loadModelingScada as _module
-
-sys.modules[__name__] = _module
+import omf
+sys.modules[__name__] = omf._moved('loadModelingScada')

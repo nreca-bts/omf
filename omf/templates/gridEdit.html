@@ -208,7 +208,7 @@
 	<div id="menuLeft">
 		&nbsp;<span contenteditable="false" id='feederName' name='feederName' style="font-weight:bold;">{{ feederName }}</span>
 		<br>
-		&nbsp;from&#8220;<span id = 'modelNameHeader'>{{ modelName }}</span>&#8221;
+		&nbsp;from&#8220;<span>{{ modelName }}</span>&#8221;
 	</div>
 	<div id="menuRight">
 		<div id="fileDiv">
@@ -307,7 +307,7 @@
 <div id='scadaLoadshapes' class='modal'>
 <!-- Turn below into a modal -->
 	<div class='modalContent' style='width:350px'>
-		<form onsubmit='scadaLoadshape();' action='/scadaLoadshape/{{owner}}/{{feederName}}' id='scadaLoadshape' enctype='multipart/form-data' method='post'>
+		<form onsubmit='scadaLoadshape();' action='/scadaLoadshape/{{ owner | urlencode }}/{{ feederName | urlencode }}' id='scadaLoadshape' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -332,7 +332,7 @@
 <div id='amiLoadshapes' class='modal'>
 <!-- Turn below into a modal -->
 	<div class='modalContent' style='width:350px'>
-		<form onsubmit='loadModelingAmi();' action='/loadModelingAmi/{{owner}}/{{feederName}}' id='amiLoadshape' enctype='multipart/form-data' method='post'>
+		<form onsubmit='loadModelingAmi();' action='/loadModelingAmi/{{ owner | urlencode }}/{{ feederName | urlencode }}' id='amiLoadshape' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -356,7 +356,7 @@
 </div>
 <div id='blankFeederModal' class='modal'>
 	<div class='modalContent' id='blankModal'>
-		<form onsubmit='event.preventDefault();return startConversion("feederNameNew",1);' action='/newBlankFeeder/{{owner}}' id='newfeeder' enctype='multipart/form-data' method='post'>
+		<form onsubmit='event.preventDefault();return startConversion("feederNameNew",1);' action='/newBlankFeeder/{{ owner | urlencode }}' id='newfeeder' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -376,7 +376,7 @@
 </div>
 <div id='milSoftModal' class='modal'>
 	<div class='modalContent' id='milModal' style='width:350px'>
-		<form onsubmit='event.preventDefault();return startConversion("feederNameM",2);' action='/milsoftImport/{{owner}}' id='milsoft' enctype='multipart/form-data' method='post'>
+		<form onsubmit='event.preventDefault();return startConversion("feederNameM",2);' action='/milsoftImport/{{ owner | urlencode }}' id='milsoft' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -405,7 +405,7 @@
 </div>
 <div id='gridlabModal' class='modal'>
 	<div class='modalContent' id='gridlabModal' style='width:350px'>
-		<form onsubmit='event.preventDefault();return startConversion("feederNameG",3);' action='/gridlabdImport/{{owner}}' id='gridlabd' enctype='multipart/form-data' method='post'>
+		<form onsubmit='event.preventDefault();return startConversion("feederNameG",3);' action='/gridlabdImport/{{ owner | urlencode }}' id='gridlabd' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -430,7 +430,7 @@
 </div>
 <div id='cymeModal' class='modal'>
 	<div class='modalContent' id='cymeModalContent' style='width:350px'>
-		<form onsubmit='event.preventDefault();return startConversion("feederNameC",4);' action='/cymeImport/{{owner}}' id='cyme' enctype='multipart/form-data' method='post'>
+		<form onsubmit='event.preventDefault();return startConversion("feederNameC",4);' action='/cymeImport/{{ owner | urlencode }}' id='cyme' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='feederNum' name='feederNum' value='{{feederNum}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
@@ -469,7 +469,7 @@
 								{% for feeder in publicFeeders %}
 									{% if feeder.name != feederName %}
 										<li>
-										<a href='#' onclick='loadFeeder("{{feeder.name}}","{{feeder.model}}","public")'>
+										<a href='#' onclick='loadFeeder({{ feeder.name | tojson }},{{ feeder.model | tojson }},"public")'>
 										&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
 										<strong>{{feeder.name}}</strong> from
 										<br>
@@ -490,7 +490,7 @@
 								{% for feeder in feeders %}
 									{% if feeder.name != feederName %}
 										<li>
-										<a href='#' onclick='loadFeeder("{{feeder.name}}","{{feeder.model}}","{{owner}}")'>
+										<a href='#' onclick='loadFeeder({{ feeder.name | tojson }},{{ feeder.model | tojson }},{{ owner | tojson }})'>
 										&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
 										Model &nbsp; &#8220;{{feeder.model}}&#8221;
 										<br>
@@ -704,7 +704,7 @@
 <div id='climateModal' class='modal'>
 	<div class='modalContent' id='climateModalContent' style='width:300px'>
 		<div style='font-weight:bold; font-size:14pt'>Climate Change</div>
-			<form onsubmit='climateChange();' action='/climateChange/{{owner}}/{{feederName}}' id='climateChange' enctype='multipart/form-data' method='post'>
+			<form onsubmit='climateChange();' action='/climateChange/{{ owner | urlencode }}/{{ feederName | urlencode }}' id='climateChange' enctype='multipart/form-data' method='post'>
 				<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 				<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
 				<table class='importOptions'>
@@ -765,7 +765,7 @@
 	<div class='modalContent' id='anonymizeModalContent' style='width:475px'>
 		<div style='font-weight:bold; font-size:14pt'>Anonymization</div>
 		<br>
-		<form onsubmit='anonymize();' action='/anonymize/{{owner}}/{{feederName}}' id='anonymize' enctype='multipart/form-data' method='post'>
+		<form onsubmit='anonymize();' action='/anonymize/{{ owner | urlencode }}/{{ feederName | urlencode }}' id='anonymize' enctype='multipart/form-data' method='post'>
 			<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 			<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
 			<div id='anonymizeInputs' align='left'>
@@ -818,8 +818,6 @@
 <script>clickCloseEvent("Edit","editOps");</script>
 <script>clickCloseEvent("Pinning","pinningOps");</script>
 <script>clickCloseEvent("Folding","foldingOps");</script>
-<script>clickCloseEvent("Find","findOps");</script>
-<script>clickCloseEvent("Layout","layoutSelector");</script>
 <script>clickCloseEvent("File","fileOps");</script>
 <!-- Reposition the editor table based on window size.
 Run it once then on all windoe resize events. -->
@@ -832,14 +830,15 @@ if (width > 1000 ){$("#selected").css("marginLeft", width-370+"px");}
 }
 
 var unsavedChanges = false;
-var lastFeederName = "{{ feederName }}";
+var owner = {{ owner | tojson }};
+var modelName = {{ modelName | tojson }};
+var lastFeederName = {{ feederName | tojson }};
 var isChrome = navigator.userAgent.toLowerCase().indexOf('chrome') > -1;
 if(!isChrome){alert("This editing interface is only supported in the Chrome browser. Proceed at your own risk.")}
 
 
 // GLOBAL VARIABLES:
 
-feeder = '{{ feederName }}'
 var w = 1000
 var h = 1000
 var tree
@@ -921,7 +920,7 @@ var oldSearchTerm;
 
 // INIT FUNCTIONS FOLLOW:
 d3.json('/getComponents/', function (json){components=json;fillComponentMenu()})
-var apiAddress = "/feederData/{{ owner }}/{{ modelName }}/{{ feederName }}/"
+var apiAddress = "/feederData/" + [owner, modelName, lastFeederName].map(encodeURIComponent).join("/") + "/"
 d3.json(apiAddress, function (json) {
 	tree = json['tree']
 	attachments = json['attachments']
@@ -989,7 +988,7 @@ function showProgress(){
 
 function checkConv(){
 	$.ajax({
-		url: '/checkConversion/{{modelName}}/{{owner}}'
+		url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 	}).done(function (data) {
 		if (data.exists == true) {
 			showProgressDialog('spinner', 'Converting Feeder', 'conversion');
@@ -1003,7 +1002,7 @@ function checkConversion() {
 	// Check every 5 seconds for a feeder & refresh.
 	var setInterval = window.setInterval(function pingAPI() {
 		$.ajax({
-			url: '/checkConversion/{{modelName}}/{{owner}}'
+			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.error) {
 				var messages = {
@@ -1032,59 +1031,20 @@ function checkConversion() {
 	}, 5000);
 }
 
-function startProcess(startUrl) {
-	// Start a long running process using startUrl.
-	$.ajax({
-		url: startUrl
-	}).done(function (data) {
-		console.log(data)
-	})
-}
-function startCheck(checkUrl) {
-	// Do get requests to checkUrl for long running process monitoring.
-	window.setInterval(function checkAPI() {
-		$.ajax({
-			url: checkUrl
-		}).done(function (data) {
-			console.log(data)
-			if (data.exists == true) {
-				// Still processing.
-			} else if (data.exists == false) {
-				// Success processing.
-				removeProgressDialog()
-				window.location.reload();
-			} else {
-				// Error processing.
-				alert(data)
-				removeProgressDialog()
-				window.location.reload();
-			}
-		})
-	}, 5000)
-}
-
 function scadaLoadshape() {
-	showProgressDialog('spinner', 'Calibrating Feeder', 'calibrating')
-	startProcess('/scadaLoadshape/{{owner}}/{{feederName}}')
-	startCheck('/checkScadaLoadshape/{{modelName}}')
+	showProgressDialog('spinner', 'Calibrating Feeder')
 }
 
 function loadModelingAmi() {
-	showProgressDialog('spinner', 'Loading Ami Data', 'calibrating')
-	startProcess('/loadModelingAmi/{{owner}}/{{feederName}}')
-	startCheck('/checkLoadModelingAmi/{{modelName}}')
+	showProgressDialog('spinner', 'Loading Ami Data')
 }
 
 function climateChange() {
 	showProgressDialog('spinner', 'Adding climate data to model')
-	startProcess('/climateChange/{{owner}}/{{feederName}}')
-	startCheck('/checkClimateChange/{{owner}}/{{modelName}}')
 }
 
 function anonymize() {
 	showProgressDialog('spinner', 'Anonymizing Feeder')
-	startProcess('/anonymize/{{owner}}/{{feederName}}')
-	startCheck('/checkAnonymize/{{owner}}/{{modelName}}')
 }
 
 function showProgressDialog(progressType, dialogMessage, cancelType) {
@@ -1123,24 +1083,13 @@ function showProgressDialog(progressType, dialogMessage, cancelType) {
 		progContent.appendChild(progBar)
 		progContent.appendChild(progressText)
 	}
-	// If cancelType is not none, add an onclick even to the cancel button to cancel the calibration or conversion
+	// If cancelType is not none, add an onclick even to the cancel button to cancel the conversion
 	if (cancelType != 'none') {
 		cancelType = (typeof cancelType === 'undefined') ? 'no' : cancelType;
 		cancelBtn.onclick = function() {
 			if (cancelType == 'conversion'){
 				if (confirm('Are you sure you want to cancel the conversion?')) {
 					newfeeder.submit();
-				}
-			}
-			else if(cancelType == 'calibrating'){
-				if (confirm('Are you sure you want to cancel the calibration?')){
-					var modelName = gebi("modelNameHeader").innerHTML
-					$.ajax({
-							url: "/cancelScadaLoadshape/" + modelName
-						}).done(function (data) {
-							
-						})
-					removeProgressDialog()
 				}
 			}
 			else if(cancelType == 'none'){
@@ -1196,11 +1145,10 @@ function savePoster(name, modelName, user) {
 	payload = {
 		'name': name,
 		'feederObjectJson': JSON.stringify(feederObject),
-		"_csrf_token": "{{ csrf_token() }}",
-		ref: "{{ ref }}"
+		"_csrf_token": "{{ csrf_token() }}"
 	}
 	unsavedChanges=false
-	post_to_url("/saveFeeder/" + user + "/" + modelName + "/" + name, payload)
+	post_to_url("/saveFeeder/" + [user, modelName, name].map(encodeURIComponent).join("/"), payload)
 }
 
 /**
@@ -1208,7 +1156,7 @@ function savePoster(name, modelName, user) {
  */
 function saveFeeder() {
 	gebi("fileOps").click();
-	savePoster("{{ feederName }}", "{{ modelName }}", "{{ owner }}")
+	savePoster({{ feederName | tojson }}, modelName, owner)
 	alert("Data saved.")
 }
 
@@ -1222,7 +1170,7 @@ function renameFeeder() {
 	else{
 		var newName = prompt("Rename the feeder to",lastFeederName)
 		while (! /^[\w\s]+$/.test(newName) || /^\s+$/.test(newName)){
-			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", "{{ feederName }}")
+			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", {{ feederName | tojson }})
 		}
 		if (newName){
 			checkFeederName(newName)
@@ -1233,9 +1181,8 @@ function renameFeeder() {
 function checkFeederName(newName) {
 	// Additional check, required for Safari browsers
 	if (true) {
-		var modelName = "{{ modelName }}"
 		$.ajax({
-			url: "/uniqObjName/Feeder/" + "{{ owner }}" + "/" + modelName + "/" + newName
+			url: "/uniqObjName/Feeder/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists) {
 				alert("You already have a Feeder named '" + newName + "', please choose a different name.")
@@ -1243,11 +1190,11 @@ function checkFeederName(newName) {
 			}
 			else{
 				gebi("fileOps").click();
-				post_to_url("/renameFeeder/" + "{{ owner }}" + "/" + "{{ modelName }}" + "/" + lastFeederName + "/" + newName + "/" + "{{ feederNum }}")
+				post_to_url("/renameFeeder/" + [owner, modelName, lastFeederName, newName, {{ feederNum }}].map(encodeURIComponent).join("/"))
 				document.getElementById('feederName').innerHTML = newName;
 				lastFeederName = newName; //permits multiple name changes without forcing page refresh.
 				// Send updated name to model.
-				window.opener.$(window.opener.document).trigger('mainWindow', "{{ modelName }};"+"feederName{{feederNum}};"+lastFeederName);			
+				window.opener.$(window.opener.document).trigger('mainWindow', modelName + ";feederName{{ feederNum }};" + lastFeederName);
 			}
 		})
 	}
@@ -1257,9 +1204,8 @@ function startConversion(elementName, nextAction) {
 	// Additional check, required for Safari browsers
 	var newName = document.getElementById(elementName).value;
 	if (true) {
-		var modelName = "{{ modelName }}"
 		$.ajax({
-			url: "/uniqObjName/Feeder/" + "{{ owner }}" + "/" + modelName + "/" + newName
+			url: "/uniqObjName/Feeder/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists) {
 				alert("You already have a Feeder named '" + newName + "', please choose a different name.")
@@ -1296,12 +1242,11 @@ function closeDiv(element){
 }
 
 function loadFeeder(fromfeederName, frommodelName, fromuser){
-	var modelName = "{{ modelName }}"
 	$.ajax({
-		url: "/uniqObjName/Feeder/" + fromuser + "/" + frommodelName + "/" + fromfeederName
+		url: "/uniqObjName/Feeder/" + [fromuser, frommodelName, fromfeederName].map(encodeURIComponent).join("/")
 	}).done(function (data) {
 		if (data.exists) {
-			post_to_url("/loadFeeder/" + fromfeederName + "/" + frommodelName + "/" + "{{ modelName }}" + "/" + "{{ feederNum }}" + "/" + fromuser + "/" + "{{ owner }}")
+			post_to_url("/loadFeeder/" + [fromfeederName, frommodelName, modelName, {{ feederNum }}, fromuser, owner].map(encodeURIComponent).join("/"))
 		}
 		else{
 			alert('This feeder no longer exists. Please refresh the page, or select another one.')
@@ -1336,7 +1281,7 @@ function getComponentsList(type) {
 function getAttachmentsList() {
 	document.getElementById('attachmentsList').innerHTML = ''
 	for (var attachment in attachments) {
-		document.getElementById('attachmentsList').innerHTML += '<option value="'+attachment+'">'+attachment+'</option>'
+		document.getElementById('attachmentsList').add(new Option(attachment, attachment))
 	}
 }
 
@@ -1345,14 +1290,14 @@ function editAttachment(attachment) {
 	setTimeout(function(){
 		showModal('editAttachmentModal')
 		var attachment = document.getElementById('attachmentsList').value
-		document.getElementById('attachmentSelect').innerHTML = attachment 
-		document.getElementById('editAttachmentBox').innerHTML = attachments[attachment]
+		document.getElementById('attachmentSelect').textContent = attachment
+		document.getElementById('editAttachmentBox').value = attachments[attachment]
 		document.body.style.cursor = 'auto'
 	}, 100);
 }
 
 function saveAttachment(attachment) {
-	var attachName = document.getElementById('attachmentSelect').innerHTML
+	var attachName = document.getElementById('attachmentSelect').textContent
 	attachments[attachName] = document.getElementById('editAttachmentBox').value
 }
 // Mass Edit functions
@@ -2904,12 +2849,12 @@ function create_table() {
 	for (prop in treeData) {
 		if (prop == "object" || prop == "module") {
 			$("#objmod").html(prop)
-			$("#value").html(treeData[prop])
+			$("#value").text(treeData[prop])
 		} else if (prop != 'from' && prop != 'to' && prop != 'parent' && prop != 'file') { // Avoid editing machine-written properties!
 			var valueEl;
 			if (prop == "configuration") {
-				valueEl = $("<a>").html(treeData[prop]).attr("href", "#").click(function (e) {
-					var myname = $(this).html()
+				valueEl = $("<a>").text(treeData[prop]).attr("href", "#").click(function (e) {
+					var myname = $(this).text()
 					$("#searchTerm").val("\"name\":\"" + myname + "\"")
 					findNext()
 					var theButton = $.makeArray($("button")).filter(function (b) {
@@ -2922,10 +2867,10 @@ function create_table() {
 					return false
 				})
 			} else
-				valueEl = treeData[prop]
+				valueEl = document.createTextNode(treeData[prop])
 			$("#body").append($("<tr>")
-				.append($("<td>").html(prop))
-				.append($("<td>").html(valueEl)))
+				.append($("<td>").text(prop))
+				.append($("<td>").append(valueEl)))
 		}
 	}
 }
@@ -3018,7 +2963,7 @@ $(function () {
 		for (prop in treeData) {
 			if (prop != "object" && prop != "module") {
 				var tr = $("<tr>")
-					.append($("<td>").addClass("propertyName").html(prop))
+					.append($("<td>").addClass("propertyName").text(prop))
 					.append($("<td>")
 						.append($("<input>")
 							.val(treeData[prop])
@@ -3059,8 +3004,8 @@ $(function () {
 		}
 		var propNames = $("#body td.propertyName");
 		for (i = 0; i < propNames.length; i++) {
-			var key = propNames[i].innerHTML;
-			var newValue = $("#body input[name=" + key + "]").val();
+			var key = propNames[i].textContent;
+			var newValue = $("#body input").filter(function () { return this.name === key }).val();
 			var oldValue = treeData[key];
 			if (key == 'name') {
 				// 1. If the name is already the name of something else, skip the renaming.
@@ -3094,7 +3039,7 @@ $(function () {
 		}
 		Object.keys(treeData).filter(function (e) {
 			return $.makeArray(propNames).map(function (x) {
-				return x.innerHTML;
+				return x.textContent;
 			}).indexOf(e) == -1;
 		}).forEach(function (e) {
 			if (e != "object" && e != "module")

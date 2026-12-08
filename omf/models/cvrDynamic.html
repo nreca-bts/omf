@@ -7,6 +7,8 @@
 </head>
 <body>
 	{{ omfModelTitle }}
+	{# Saved cvrStatic models, an alias of this model, have no mode and ran the quick estimate. #}
+	{% set quick = allInputDataDict.get('mode', 'quickEstimate' if allInputDataDict.modelType == 'cvrStatic' else 'hourly') == 'quickEstimate' %}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
 		<form name= "inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
@@ -16,7 +18,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required"/></td>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required"/></td>
 			</div>
 			<div class="shortInput">
 				<label>Feeder</label>
@@ -37,6 +39,13 @@
 			</div>
 			<hr>
 			<div class="shortInput">
+				<label class="tooltip">Mode<span class="classic">Hourly Simulation runs the feeder hour by hour with and without an integrated volt-VAR controller. Quick Estimate solves single power flows at ten load levels with the substation regulator at a baseline and a lowered tap, and interpolates the savings to each month's average and peak load.</span></label>
+				<select id="mode" name="mode" onchange="showMode()">
+					<option value="hourly">Hourly Simulation</option>
+					<option value="quickEstimate" {% if quick %}selected{% endif %}>Quick Estimate</option>
+				</select>
+			</div>
+			<div class="shortInput hourly">
 				<label class="tooltip">Voltage Node Name<span class="classic">The name of end-node obtained from the feeder, where the Integrated Volt Var Controller will be connected.<br><br>The IVVC measures voltage across multiple nodes in an attempt to properly scale the voltage down from the substation to the end-node.</span></label>
 				<input type="text" id="voltageNodes" name="voltageNodes" value="{{allInputDataDict.voltageNodes}}"/></td>
 			</div>
@@ -72,45 +81,125 @@
 				<label class="tooltip">Winter Demand Charge ($/kW)<span class="classic">Winter Demand Charge<br><em>Type: float</em></span></label>
 				<input type="text" id="peakDemandCostWinterPerKw" name="peakDemandCostWinterPerKw" value="{{allInputDataDict.peakDemandCostWinterPerKw}}" pattern="^\d+\.?\d*$" required="required"/></td>
 			</div>
-			<div class="shortInput">
+			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="shortInput hourly">
 				<label class="tooltip">Simulation start date (YYYY-MM-DD)<span class="classic">Simulation start date</span></label>
-				<input type="text" id="simStart" name="simStart" value="{{allInputDataDict.simStart}}" pattern="^\d\d\d\d-\d\d-\d\d$" required="required"/></td>
+				<input type="text" id="simStart" name="simStart" value="{{allInputDataDict.simStart|default('2011-01-01')}}" pattern="^\d\d\d\d-\d\d-\d\d$" required="required"/></td>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput hourly">
 				<label class="tooltip">Simulation length (HOURS)<span class="classic">Simulation length</span></label>
-				<input type="text" id="simLengthHours" name="simLengthHours" value="{{allInputDataDict.simLengthHours}}" pattern="^\d+$" required="required"/></td>
+				<input type="text" id="simLengthHours" name="simLengthHours" value="{{allInputDataDict.simLengthHours|default(100)}}" pattern="^\d+$" required="required"/></td>
 			</div>
+			<div class="shortInput quickEstimate">
+				<label class="tooltip">Baseline Tap<span class="classic">Substation regulator tap position without CVR, on all phases. Each step is 1% of nominal voltage, from -10 to 10.</span></label>
+				<input type="text" id="baselineTap" name="baselineTap" value="{{allInputDataDict.baselineTap|default(3.0)}}"/>
+			</div>
+			<div class="shortInput quickEstimate">
+				<label class="tooltip">Z (%)<span class="classic">Constant-impedance fraction of each load, from 0 to 1</span></label>
+				<input type="text" id="z_percent" name="z_percent" value="{{allInputDataDict.z_percent|default(0.5)}}"/>
+			</div>
+			<div class="shortInput quickEstimate">
+				<label class="tooltip">I (%)<span class="classic">Constant-current fraction of each load, from 0 to 1</span></label>
+				<input type="text" id="i_percent" name="i_percent" value="{{allInputDataDict.i_percent|default(0.0)}}"/>
+			</div>
+			<div class="shortInput quickEstimate">
+				<label class="tooltip">P (%)<span class="classic">Constant-power fraction of each load, from 0 to 1. Z, I and P should add up to 1.</span></label>
+				<input type="text" id="p_percent" name="p_percent" value="{{allInputDataDict.p_percent|default(0.5)}}"/>
+			</div>
+			<div class="shortInput quickEstimate">
+				<label class="tooltip">Power factor<span class="classic">Power factor of every load</span></label>
+				<input type="text" id="power_factor" name="power_factor" value="{{allInputDataDict.power_factor|default(0.9)}}"/>
+			</div>
+			<div class="wideInput quickEstimate">
+				<table>
+					<tr>
+						<th></th>
+						{% for month in ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] %}<th>{{month}}</th>{% endfor %}
+					</tr>
+					{% for row, loads in [('Avg', [914000.0, 897000.0, 731000.0, 864000.0, 1620000.0, 2210000.0, 3570000.0, 3380000.0, 1370000.0, 1030000.0, 1020000.0, 1030000.0]),
+						('Peak', [1290000.0, 1110000.0, 1030000.0, 2170000.0, 4580000.0, 5550000.0, 6260000.0, 5610000.0, 3740000.0, 1940000.0, 1340000.0, 1280000.0])] %}
+					<tr>
+						<th>{{row}} Load</th>
+						{% for month in ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] %}
+						<td><input type="text" id="{{month ~ row}}" name="{{month ~ row}}" value="{{allInputDataDict[month ~ row]|default(loads[loop.index0])}}" pattern="^\d+\.?\d*$" required="required"></td>
+						{% endfor %}
+					</tr>
+					{% endfor %}
+				</table>
+			</div>
+			<script type="text/javascript">
+				// Show the chosen mode's inputs. The other mode's inputs keep their values.
+				function showMode() {
+					var quick = gebi('mode').value == 'quickEstimate'
+					showInputs('.hourly', !quick)
+					showInputs('.quickEstimate', quick)
+				}
+				showMode()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
-	<script type="text/javascript">
-		/*
-		 * Global setting of Highcharts
-		 */
-		Highcharts.setOptions({
-			global: {
-				useUTC: false
-			}
-		});
-		// Clean up the non-ISO date strings we get.
-		function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-		pointStart = dateOb(allOutputData.timeStamps[0])
-		pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
-		highChartsTemplate = {
-			"chart":{"renderTo":"", "marginRight":20, "marginBottom":30, "zoomType":"x"},
-			"title":{"text":null},
-			"legend":{"layout":"horizontal", "align":"top", "verticalAlign":"top", "x":50, "y":-10, "borderWidth":0},
-			"credits":{"enabled":false},
-			"xAxis":{"type":"datetime","maxZoom":108000000, "tickColor":"gray","lineColor":"gray"},
-			"yAxis":{"title":{"text":null, "style":{"color":"gray"}}},
-			"plotOptions":{"line":{"marker":{"enabled":false}}, "series":{"shadow":false, "pointInterval":pointInterval, "pointStart":pointStart}},
-			"tooltip":{"valueDecimals":1},
-			"series":[]
-		}
-	</script>
 	<div id="output">
+		<script type="text/javascript">
+			// A column chart 1000 pixels wide and 200 high, with its legend at the top.
+			function columnChart(renderTo, categories, yTitle, column, series) {
+				new Highcharts.Chart({"chart":{"height":200, "width":1000, "renderTo":renderTo, "type":"column"}, "title":{"text":null},
+					"legend":{"layout":"horizontal", "align":"top", "verticalAlign":"top", "x":50, "y":-10, "borderWidth":0},
+					"credits":{"enabled":false}, "tooltip":{"valueDecimals":1}, "xAxis":{"categories":categories},
+					"yAxis":{"title":{"text":yTitle, "style":{"color":"gray"}}}, "plotOptions":{"column":column}, "series":series})
+			}
+		</script>
+		{% if quick %}
+		<p class="reportTitle">Historical Loads</p>
+		<div id="scadaReport" class="tightContent">
+			<script type="text/javascript">
+				columnChart("scadaReport", allOutputData["monthName"], "Historical Power Con(KW)", {"pointPadding":0.2, "borderWidth":0}, [
+					{"data":allOutputData["histPeak"], "type":"column", "color":"darkgrey", "name":"histPeak"},
+					{"data":allOutputData["histAverage"], "type":"column", "color":"grey", "name":"histAverage"}])
+			</script>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">One Line Diagram</p>
+		<div id="feederReport" class="tightContent">
+			<img id="feederChart" />
+			<script type="text/javascript">gebi("feederChart").src = "data:image/png;base64," + allOutputData.feederChart</script>
+		</div>
+		<p class="reportTitle" style="page-break-before:always">Projected Savings by Month</p>
+		<div id="spendReport" class="tightContent">
+			<script type="text/javascript">
+				columnChart("spendReport", allOutputData["monthName"], "Utility Savings ($)", {"pointPadding":0.2, "borderWidth":0, "stacking":"normal"}, [
+					{"data":allOutputData["energyReductionDollars"], "type":"column", "color":"blue", "name":"Energy Reduction"},
+					{"data":allOutputData["lossReductionDollars"], "type":"column", "color":"green", "name":"Loss Reduction"},
+					{"data":allOutputData["peakReductionDollars"], "type":"column", "color":"red", "name":"Peak Reduction"}])
+			</script>
+		</div>
+		{% else %}
+		<script type="text/javascript">
+			/*
+			 * Global setting of Highcharts
+			 */
+			Highcharts.setOptions({
+				global: {
+					useUTC: false
+				}
+			});
+			// Clean up the non-ISO date strings we get.
+			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
+			pointStart = dateOb(allOutputData.timeStamps[0])
+			pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+			highChartsTemplate = {
+				"chart":{"renderTo":"", "marginRight":20, "marginBottom":30, "zoomType":"x"},
+				"title":{"text":null},
+				"legend":{"layout":"horizontal", "align":"top", "verticalAlign":"top", "x":50, "y":-10, "borderWidth":0},
+				"credits":{"enabled":false},
+				"xAxis":{"type":"datetime","maxZoom":108000000, "tickColor":"gray","lineColor":"gray"},
+				"yAxis":{"title":{"text":null, "style":{"color":"gray"}}},
+				"plotOptions":{"line":{"marker":{"enabled":false}}, "series":{"shadow":false, "pointInterval":pointInterval, "pointStart":pointStart}},
+				"tooltip":{"valueDecimals":1},
+				"series":[]
+			}
+		</script>
 		<div id="warnings" class="tightContent" style="display:none">
 			<pre id='warningText'></pre>
 			<script type="text/javascript">
@@ -122,56 +211,9 @@
 		<p class="reportTitle">Total loads and Losses</p>
 		<div id="totalEnergyReport" class="tightContent">
 			<script type="text/javascript">
-				new Highcharts.Chart({
-					"chart":{
-						"height": 200,
-						"width": 1000,
-						"renderTo": "totalEnergyReport",
-						"type": "column"
-					},
-					"plotOptions":{"column":{"stacking":'normal'}},
-					"title":{
-						"text":null
-					},
-					"legend":{
-						"layout":"horizontal",
-						"align":"top",
-						"verticalAlign":"top",
-						"x":50,
-						"y":-10,
-						"borderWidth":0
-					},
-					"credits":{
-						"enabled":false
-					},
-					"tooltip":{
-						"valueDecimals":1
-					},
-					"xAxis": {
-						"categories": ["With CVR", "No CVR"]
-					},
-					"yAxis": {
-						"title": {
-							"text": "Energy (MWh)",
-							"style":{
-								"color":"gray"
-							}
-						}
-					},
-					"series":[{
-						"pointWidth": 30,
-						"data": [allOutputData["withCVRLoad"],allOutputData["noCVRLoad"]],
-						"type": "column",
-						"color": "darkorange",
-						"name": "Load"
-					},{
-						"pointWidth": 30,
-						"data": [allOutputData["withCVRLosses"],allOutputData["noCVRLosses"]],
-						"type": "column",
-						"color": "orangered",
-						"name": "Losses"
-					}]
-				})
+				columnChart("totalEnergyReport", ["With CVR", "No CVR"], "Energy (MWh)", {"stacking":"normal"}, [
+					{"pointWidth":30, "data":[allOutputData["withCVRLoad"],allOutputData["noCVRLoad"]], "type":"column", "color":"darkorange", "name":"Load"},
+					{"pointWidth":30, "data":[allOutputData["withCVRLosses"],allOutputData["noCVRLosses"]], "type":"column", "color":"orangered", "name":"Losses"}])
 			</script>
 		</div>
 
@@ -668,57 +710,41 @@
 				</tr>
 			</table>
 		</div>
+		{% endif %}
 		<p class="reportTitle">Projected Savings From CVR Over System Lifetime</p>
 		<div id="savingsReport" class="tightContent">
 			<script type="text/javascript">
+				// Mark the first year in which cumulative savings reach zero, unless they are an hourly run's savings over less than a year.
+				paybackYear = ({{quick|tojson}} || allOutputData.timeStamps.length >= 8760) ? allOutputData["annualSave"].findIndex(function(saved) {return saved >= 0}) : -1
 				new Highcharts.Chart({
-					"chart":{
-						"height": 200,
-						"width": 1000,
-						"renderTo": "savingsReport",
-						"type": "line"
-					},
-					"title":{
-						"text":null
-					},
-					"legend":{
-						"layout":"horizontal",
-						"align":"top",
-						"verticalAlign":"top",
-						"x":50,
-						"y":-10,
-						"borderWidth":0
-					},
-					"credits":{
-						"enabled":false
-					},
-					"tooltip":{
-						"valueDecimals":1
-					},
-					"xAxis": {
-						"tickInterval":1,
-						"minorTickColor":"gray",
-						"minorTickInterval":5
-					},
-					"yAxis": {
-						"title": {
-							"text": "Cumulative Savings ($)",
-							"style":{
-								"color":"gray"
-							}
-						}
-					},
-					"plotOptions": {
-					},
-					"series":[{
-						"data": allOutputData["annualSave"],
-						"color": "blue",
-						"name": "Annual Savings"
-					}]
+					"chart":{"height":200, "width":1000, "renderTo":"savingsReport", "type":"line"},
+					"title":{"text":null},
+					"legend":false,
+					"credits":{"enabled":false},
+					"tooltip":{"valuePrefix":"$", "valueDecimals":1, formatter: function () {return 'Net return after <b>' + this.x + '</b> years is <b>$' + this.y.toFixed(2) + '</b>'}},
+					"xAxis":{"plotLines":paybackYear < 0 ? [] : [{"color":"green", "value":paybackYear, "width":1, "label":{"text":"Simple Payback"}}],
+						"tickInterval":1, "minorTickColor":"gray", "minorTickInterval":5},
+					"yAxis":{"title":{"text":"Cumulative Savings ($)", "style":{"color":"gray"}}},
+					"series":[{"data":allOutputData["annualSave"], "color":"blue", "name":"Cumulative Savings ($)"}]
 				})
-
 			</script>
 		</div>
+		{% if quick %}
+		{% for title, matrix in [('Power Flows at Various Loads', 'monthDataMat'), ('Savings at Various Loads', 'monthDataPart')] %}
+		<p class="reportTitle">{{title}}</p>
+		<div class="tightContent tableReport">
+			<table id="{{matrix}}"></table>
+			<script type="text/javascript">
+				// A row for each row of the matrix, after an empty first cell.
+				allOutputData["{{matrix}}"].forEach(function(values) {
+					var row = gebi("{{matrix}}").insertRow()
+					row.insertCell()
+					values.forEach(function(value) {row.insertCell().innerHTML = value})
+				})
+			</script>
+		</div>
+		{% endfor %}
+		{% endif %}
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

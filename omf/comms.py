@@ -532,7 +532,7 @@ def graphValidator(pathToOmdFile, inGraph):
 	try:
 		node_positions = {nodewithPosition: inGraph.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')}
 		for edge in nx.edges(inGraph):
-			validator = (node_positions[edge[0]] or nxG.nodes[edge[1]])
+			validator = (node_positions[edge[0]], node_positions[edge[1]])
 	except KeyError:
 		raise Exception('Network coordinates are not in the .omd tree. Use the anonymize menu in the circuit editor to generate a circuit with valid coordinates.')
 		'''
@@ -660,7 +660,7 @@ def alpha_shape(points, alpha, only_outer=True):
 	edges = set()
 	# Loop over triangles:
 	# ia, ib, ic = indices of corner points of the triangle
-	for ia, ib, ic in tri.vertices:
+	for ia, ib, ic in tri.simplices:
 		pa = points[ia]
 		pb = points[ib]
 		pc = points[ic]
@@ -732,10 +732,11 @@ def _tests():
 	print('cost of rf rfCollector equipment: ' + str(getrfCollectorsCost(nxG, 10000)))
 	print('cost of rf smartMeter equipment: ' + str(getsmartMetersCost(nxG, 100)))
 	print('cost of fiber: ' + str(getFiberCost(nxG, 4)))
-	saveOmc(graphGeoJson(nxG), 'output')
+	outDir = tempfile.mkdtemp()
+	saveOmc(graphGeoJson(nxG), outDir)
 	showOnMap(graphGeoJson(nxG))
 	#load an omc, recalculate (as if refresh), redisplay
-	newNxg = omcToNxg('output/commsGeoJson.omc', fromFile=True)
+	newNxg = omcToNxg(pJoin(outDir, 'commsGeoJson.omc'), fromFile=True)
 	clearFiber(newNxg)
 	clearRFEdges(newNxg)
 	setFiber(newNxg)
@@ -747,10 +748,7 @@ def _tests():
 	#Display mesh network levels on a leaflet map
 	nxG = createGraph(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd')
 	setSmartMeters(nxG)
-	try:
-		meshMap(nxG)
-	except Exception as e:
-		print('Ignored exception: ' + str(e))
-	
+	meshMap(nxG)
+
 if __name__ == '__main__':
 	_tests()

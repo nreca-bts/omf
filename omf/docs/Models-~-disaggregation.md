@@ -2,13 +2,13 @@
 
 The Disaggregation model does non-intrusive load monitoring (NILM). Given the power readings of one whole-building (site) meter, it estimates how much of that power each appliance is using. It learns what each appliance looks like from a training dataset that has both site-meter readings and per-appliance submeter readings. It then applies what it learned to a test dataset that has site-meter readings only.
 
-The model is for analysts who want an appliance-level breakdown of a building's load. It uses the legacy disaggregation algorithms of the open-source NILMTK toolkit: Combinatorial Optimisation and an exact Factorial Hidden Markov Model. It uses matplotlib for the charts. NILMTK is not bundled with the OMF. On a standard OMF install the model cannot run; see [Assumptions and Limitations](#assumptions-and-limitations).
+The model is for analysts who want an appliance-level breakdown of a building's load. It uses the legacy disaggregation algorithms of the open-source NILMTK toolkit: Combinatorial Optimisation and an exact Factorial Hidden Markov Model. It uses matplotlib for the charts. NILMTK is not bundled with the OMF. On a standard OMF install the model cannot run, so it is hidden and does not appear in the New Model menu; see [Assumptions and Limitations](#assumptions-and-limitations).
 
 ## Walkthrough
 
 ### Running the example
 
-1. On the OMF home page, choose `disaggregation` from the New Model menu and give the model a name.
+1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/disaggregation.py` with a new model folder.
 2. The default inputs train on building 1 of the REDD low-frequency dataset and test on building 1 of the same dataset, using Combinatorial Optimization.
 3. Click Run Model.
 
@@ -27,8 +27,8 @@ All inputs are under "Disaggregation Parameters".
 | Training Dataset (`trainSet`) | `REDD` (shown as "REDD Low Freq") | The data used to train the model. The choices are `REDD` (REDD Low Freq) or `CSV` (Upload CSV). The appliances in this data are the appliances the test meter is split into. |
 | Testing Dataset (`testSet`) | `REDD` | The site-meter data to disaggregate. The choices are `REDD` or `CSV`. |
 | Dissagregation Algorithm (`disaggAlgo`) | `combOpt` | `combOpt` (Combinatorial Optimization) or `fhmm` (Hidden Markov Model, the exact factorial HMM). |
-| Training Data (.csv file) (`trainingData`, file name in `trainFileName`) | empty | Appears only when Training Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
-| Testing Data (.csv file) (`testingData`, file name in `testFileName`) | empty | Appears only when Testing Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
+| Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainFileName`) | empty | Appears only when Training Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
+| Testing Data (.csv file) (stored as `input_testing.csv`, named in `testingDataFileName`; name shown in `testFileName`) | empty | Appears only when Testing Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
 | Training Building (`trainBuilding`) | `1` | The building in the training dataset. REDD offers building 1 to building 6. It is hidden when Upload CSV is selected, because uploaded data is always stored as building 1. |
 | Testing Building (`testBuilding`) | `1` | The building in the testing dataset, with the same choices and behaviour as Training Building. |
 
@@ -41,7 +41,6 @@ Both uploads are plain-text CSV files with no header row.
 - **Line 1** holds a single number: the sample period in seconds (the time between readings).
 - **Each later line** starts with a timestamp in `YYYY-MM-DD HH:MM:SS` format, followed by a power reading in watts. The model stores this reading as apparent power.
 - Timestamps are read as UTC and converted to US/Eastern time.
-- Lines must be separated by CRLF (`\r\n`). Files uploaded through the browser form arrive this way.
 
 **Testing Data:** each data line has two fields, `timestamp,watts`. All lines are readings from the site meter. Example (illustrative values):
 
@@ -85,7 +84,7 @@ Every output is a static PNG image produced by matplotlib. The example images be
 
 **Disaggregation:** the predicted power of each appliance over the test period. Summing these series gives the total shown on the Test Data chart.
 
-**Raw output files:** every file in the model folder: the four PNG images (`disaggPie.png`, `trainPlot.png`, `testPlot.png`, `disaggPlot.png`), `allInputData.json` and `allOutputData.json`. When CSVs are uploaded, the list also includes the converted NILMTK files `trainData.h5` and `testData.h5` and the YAML metadata folders `train/` and `test/`.
+**Raw output files:** every file in the model folder: the four PNG images (`disaggPie.png`, `trainPlot.png`, `testPlot.png`, `disaggPlot.png`), `allInputData.json` and `allOutputData.json`. When CSVs are uploaded, the list also includes the uploaded files `input_training.csv` and `input_testing.csv`, the converted NILMTK files `trainData.h5` and `testData.h5` and the YAML metadata folders `train/` and `test/`.
 
 ## Methodology
 
@@ -100,16 +99,14 @@ Every output is a static PNG image produced by matplotlib. The example images be
 ## Assumptions and Limitations
 
 - **The model cannot run on a standard OMF install.**
-  - The NILMTK and nilm_metadata packages are not bundled: `omf/solvers/nilmtk` contains only the install notes `nilmtkUbuntuInstall.txt`. The model imports them from `omf.solvers.nilmtk`. If the imports fail at startup the error is hidden, and a run then fails with a Python `NameError`.
+  - The NILMTK and nilm_metadata packages are not bundled: `omf/solvers/nilmtk` contains only the install notes `nilmtkUbuntuInstall.txt`. The model imports them from `omf.solvers.nilmtk`. Without them, a run stops with a message that points to the install notes.
   - These legacy packages need old versions of their dependencies, including scipy 0.19.1, scikit-learn 0.19.2 and a pinned hmmlearn commit. Those versions conflict with the OMF's current dependencies.
-- **A run can try to install software.** If the folder `./solvers/nilmtk/nilmtk` does not exist under the server's working directory, the run first tries to install NILMTK from inside the model run. It uses `sudo apt-get`, `sudo pip3` and `git clone` from GitHub, so it needs internet access and administrator rights. This happens only when both datasets are REDD. If either dataset is an uploaded CSV, the run fails earlier, while converting the file.
 - **The REDD data is not included.** You must download REDD separately, convert it to `redd.h5` and place it at `./solvers/nilmtk/nilmtk/data/redd.h5`, relative to the server's working directory.
 - **The model can only find appliances that are in the training data.** It labels them with the training names.
 - **Fixed settings:**
   - The time zone is fixed at US/Eastern, and timestamps in uploaded files are read as UTC.
   - Power is always treated as apparent power in watts.
 - **Uploaded CSVs:**
-  - Lines must be separated by CRLF. A file with LF-only line endings, for example one sent through the API, is not parsed correctly.
   - The training file must contain `meter` rows.
 - **Saved choices are not restored.** When you reopen a model, the dropdowns show their first options again: REDD Low Freq, Combinatorial Optimization and building 1. Running it again then uses those values, not the ones saved earlier. Check every dropdown before each run.
 - **Output size.** The charts are saved at 600 dpi and embedded in the page, so output pages can be large.

@@ -39,10 +39,8 @@ def work(modelDir, inputDict):
 	#read measured load from csv file
 	meterNames = []
 	netload_csv = []
-	with open(pJoin(modelDir, inputDict['meterFileName']),'w') as loadTempFile:
-		loadTempFile.write(inputDict['meterData'])
 	try:
-		with open(pJoin(modelDir, inputDict['meterFileName']), newline='') as csvfile:
+		with StringIO(inputText(modelDir, inputDict, 'meterDataFileName')) as csvfile:
 			csvreader = csv.reader(csvfile, delimiter=',')
 			meterNames = next(csvreader)
 			csvreader = csv.reader(csvfile, delimiter=',',quoting=csv.QUOTE_NONNUMERIC)
@@ -55,10 +53,8 @@ def work(modelDir, inputDict):
 
 	#read the solar proxy from csv file
 	solarproxy_csv = []
-	with open(pJoin(modelDir, inputDict['solarFileName']),'w') as loadTempFile:
-		loadTempFile.write(inputDict['solarData'])
 	try:
-		with open(pJoin(modelDir, inputDict['solarFileName']), newline='') as csvfile:
+		with StringIO(inputText(modelDir, inputDict, 'solarDataFileName')) as csvfile:
 			csvreader = csv.reader(csvfile, delimiter=',',quoting=csv.QUOTE_NONNUMERIC)
 			for row in csvreader:
 				solarproxy_csv.append(row)
@@ -70,22 +66,18 @@ def work(modelDir, inputDict):
 	#Gather weather data from asos and interpolate for 15 minute intervals
 	timeTemp = OrderedDict()
 
-	#Uses default weather data for testing
-	#with open(pJoin(modelDir,'weather_data_uploaded.csv'),'w') as loadTempFile:
-	#	loadTempFile.write(inputDict['weatherData'])
-
 	#Pulling data from ASOS
 	startDate = datetime.datetime.strptime(inputDict.get("year"), "%Y-%m-%d")
 	#Use 90 day interval for now
 	endDate = datetime.datetime.strftime(startDate + datetime.timedelta(days=90), "%Y-%m-%d")
 	flike = StringIO(pullAsosRevised(inputDict.get("year"),inputDict.get("asosStation"), 'tmpf', end=endDate))
-	with open(pJoin(modelDir,inputDict['weatherFileName']),'w', newline='') as loadTempFile:
+	with open(pJoin(modelDir, 'weather.csv'),'w', newline='') as loadTempFile:
 		csvwriter = csv.writer(loadTempFile, delimiter=',')
 		next(csv.reader(flike))
 		for row in csv.reader(flike):
 			csvwriter.writerow(row)
 	try:
-		with open(pJoin(modelDir,inputDict['weatherFileName']), newline='') as csvfile:
+		with open(pJoin(modelDir, 'weather.csv'), newline='') as csvfile:
 			#next(csv.reader(flike))
 			for row in csv.reader(csvfile):
 				if row[2] != 'M':
@@ -112,13 +104,13 @@ def work(modelDir, inputDict):
 	#endDate = endYear + '-' + endMonth + '-' + endDay
 	
 	#end date is manually set for time being before addressing year issue
-	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, closed='left', freq='15T', tz='UTC')
-	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature']).fillna(np.nan)
+	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, inclusive='left', freq='15min', tz='UTC')
+	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature'], dtype=float)
 	fifteenMinuteTimestamps.index.rename('date', inplace=True)
 	#fifteenMinuteTimestamps.to_csv("true.csv")
 
 	#combine asos with 15 minute intervals and interpolate
-	pdTemps = realTemps.append(fifteenMinuteTimestamps)
+	pdTemps = pd.concat([realTemps, fifteenMinuteTimestamps])
 	pdTemps = pdTemps.sort_index()
 	pdTemps = pdTemps[~pdTemps.index.duplicated(keep='first')]
 	pdTemps.interpolate(inplace=True, limit_direction='both')
@@ -210,9 +202,7 @@ def work(modelDir, inputDict):
 
 	#Read latlons of loads for map 
 	loadLocations=[]
-	with open(pJoin(modelDir, inputDict['latLonFileName']),'w') as loadTempFile:
-		loadTempFile.write(inputDict['latLonData'])
-	with open(pJoin(modelDir, inputDict['latLonFileName']), newline='') as csvfile:
+	with StringIO(inputText(modelDir, inputDict, 'latLonDataFileName')) as csvfile:
 		csvreader = csv.DictReader(csvfile, fieldnames=('netLoadName', 'netLoadLat', 'netLoadLon') , delimiter=',')
 		for row in csvreader:
 			loadLocations.append({'netLoadName': row['netLoadName'], 'netLoadLat': row['netLoadLat'], 'netLoadLon': row['netLoadLon']})
@@ -237,31 +227,20 @@ def new(modelDir):
 	meterDataFile = "load_data_three_month.csv"
 	solarDataFile = "solar_proxy_three_month.csv"
 	latLonDataFile = "lat_lon_data_plus.csv"
-	weatherDataFile = "asos_three_month.csv"
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles",meterDataFile)) as f:
-		meter_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles",solarDataFile)) as f:
-		solar_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles",weatherDataFile)) as f:
-		weather_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,"static","testFiles",latLonDataFile)) as f:
-		lat_lon_data = f.read()
 	defaultInputs = {
 		"user" : "admin",
 		"modelType": modelName,
-		"meterData": meter_data,
+		"meterDataFileName": "input_meter.csv",
 		"meterFileName": meterDataFile,
-		"solarData": solar_data,
+		"solarDataFileName": "input_solar.csv",
 		"solarFileName": solarDataFile,
-		"weatherData": weather_data,
-		"weatherFileName": weatherDataFile,
-		"latLonData": lat_lon_data,
+		"latLonDataFileName": "input_latLon.csv",
 		"latLonFileName": latLonDataFile,
 		"asosStation": "CHO",
 		"year": "2017-01-01",
 		"created":str(datetime.datetime.now())
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"meterDataFileName": meterDataFile, "solarDataFileName": solarDataFile, "latLonDataFileName": latLonDataFile})
 
 #Revised asos pulling function to allow entering specific dates
 def pullAsosRevised(start, station, datatype, end=None):

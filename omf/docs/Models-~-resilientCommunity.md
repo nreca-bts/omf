@@ -35,12 +35,12 @@ _System Parameters_
     * Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a copy of the IEEE/Iowa 240-bus feeder with coordinates moved to Florida.
     * A feeder can be converted from DSS format in the feeder editor by clicking File &rarr; OpenDSS conversion 
     * Feeder requirements: every load needs `latitude` and `longitude` (used to find its census blockgroup) and enough power data to compute kVA (`kw` and `kvar`, `kw` and `pf`, or `kva` and `pf`). The feeder must contain a bus named `source`, which is used to compute each element's distance from the source. The default feeder is an OpenDSS feeder converted to OMD.
-3. A **Customer Information (.csv file)** (`customerData`, file name in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `restorationLoads.csv`.
+3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `restorationLoads.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * The primary use of this file in Resilient Community is to determine which loads are labeled `residential` (not case-sensitive) under the `Business Type` column. The format was chosen to match the format of the same input in the [Restoration model.](Models-~-restoration.md)
     * This file is required and must contain exactly one entry for every load on the feeder (matched on `Load Name`). A load with no entry or with more than one entry stops the run with an error.
-4. An **Equipment Lifetime (.csv file)** (`equipLifeData`, file name in `equipLifeFileName`), specifying the percentage of the way through the planned usable lifetime and the average restoration time for each piece of equipment listed. 
+4. An **Equipment Lifetime (.csv file)** (stored as `input_equipLife.csv`, named in `equipLifeDataFileName`; name shown in `equipLifeFileName`), specifying the percentage of the way through the planned usable lifetime and the average restoration time for each piece of equipment listed. 
     * This is a CSV with the header: \
     `equipment name,% through planned usable lifetime,avg hrs to restore`
     * This file is required but does not need to contain entries for every piece of equipment on the feeder. Values in `equipment name` must be unique. To exclude equipment lifetime data, a CSV containing just a header and no values can be uploaded. Default: `equipLifeExample.csv`.
@@ -232,4 +232,4 @@ Blockgroup outlines come from the Census TIGERweb service (`tigerWMS_ACS2021`). 
 * No power flow is run. Scores depend only on load size, household size, blockgroup statistics and feeder topology.
 * At least one variable that is not removed for missing data must have a weight above 0. If all remaining weights are 0, the OIP calculation divides by zero and the run fails.
 * If the Census data has no household size (`avg_Tot_Prns_in_HHD_ACS_16_20`) or land area (`LAND_AREA`) for a blockgroup, the run stops with an error instead of dropping a variable.
-* With pandas 3.x installed, the OIP calculation raises `KeyError: 0` and the run fails. The Sections table also uses `DataFrame.map`, which needs pandas 2.1 or later, so the model currently needs a pandas 2.x release from 2.1 on.
+* The Sections table uses `DataFrame.map`, so the model needs pandas 2.1 or later.

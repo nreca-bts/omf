@@ -4,7 +4,7 @@ then computes the SAIDI/SAIFI/MAIFI metrics of the system and graphs an outage t
 to better illustrate the fault data. It then can create a set of random faults from this
 outage data and graph a leaflet map of the original data, the new data, or both.
 """
-import random, re, datetime, json, os, tempfile, shutil, csv, math
+import random, re, datetime, json, os, tempfile, shutil, csv, math, html
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
@@ -18,7 +18,7 @@ import plotly.graph_objs as go
 # OMF imports
 import omf
 from omf import geo
-from omf.models import flisr
+from omf import flisr
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -901,8 +901,9 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		with open(pJoin(workDir, 'flisrStatsCalc.html'), 'w') as statsFile:
 			statsFile.write(flisrMetrics)
 	else:
-		with open(pJoin(workDir, 'statsCalc.html'), 'w') as statsFile:
-			statsFile.write('No outage stats are available given the input data provided by the user.')
+		for fileName in ['statsCalc.html', 'flisrStatsCalc.html']:
+			with open(pJoin(workDir, fileName), 'w') as statsFile:
+				statsFile.write('No outage stats are available given the input data provided by the user.')
 
 	# Draw a leaflet graph of the feeder with outages
 	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
@@ -977,9 +978,9 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'duration': int(duration), 
 								  'durationMinFilter': int(durationMinFilter), 
 								  'durationMaxFilter': int(durationMaxFilter), 
-								  'meters': str(lis), 
+								  'meters': lis,
 								  'pointColor': 'blue', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + str(cause) + '</b><br>Meters Affected: <b><br>' + str(mc.loc[row, 'Meters Affected']) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + str(componentType) + '</b><br>Fault Type: <b>' + str(faultType) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
@@ -1020,7 +1021,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 								  'durationMaxFilter': int(durationMaxFilter), 
 								  'meters': lis, 
 								  'pointColor': 'red', 
-								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + str(cause) + '</b><br>Meters Affected: <b><br>' + str(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + str(componentType) + '</b><br>Fault Type: <b>' + str(faultType) + '</b>.'}
+								  'popupContent': '<br><br>Fault start time: <b>' + str(start) + '</b><br> Fault duration: <b>' + str(duration) + ' seconds</b><br>Location: <b>' + str(coords) + '</b><br>Cause: <b>' + html.escape(str(cause)) + '</b><br>Meters Affected: <b><br>' + html.escape(lis) + '</b><br>Count of Meters Affected: <b>' + str(len(meters)) + '</b><br>Line Type: <b>' + html.escape(str(componentType)) + '</b><br>Fault Type: <b>' + html.escape(str(faultType)) + '</b>.'}
 			outageMap['features'].append(Dict)
 			row += 1
 
@@ -1132,12 +1133,8 @@ def work(modelDir, inputDict):
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
 	# Run the main functions of the program
-	with open(pJoin(modelDir, inputDict['outageFileName']), 'w') as f:
-		pathToData = f.name
-		f.write(inputDict['outageData'])
-	with open(pJoin(modelDir, inputDict['tieFileName']), 'w') as f:
-		pathToData1 = f.name
-		f.write(inputDict['tieData'])
+	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
+	pathToData1 = pJoin(modelDir, inputDict['tieDataFileName'])
 	plotOuts = outageCostAnalysis(
 		modelDir + '/' + feederName + '.omd', #OMD Path
 		pathToData,
@@ -1185,10 +1182,6 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','smartswitch_outagesNew3.csv')) as f:
-		outage_data = f.read()
-	with open(pJoin(__neoMetaModel__._omfDir,'static','testFiles','testOlinBarreFault.csv')) as f:
-		tie_data = f.read()
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'Olin Barre Fault Test 2',
@@ -1205,23 +1198,24 @@ def new(modelDir):
 		'meterMaxFilter': '100',
 		'durationMinFilter': '120',
 		'durationMaxFilter': '1000000',
-		'outageFileName': 'outagesNew3.csv',
+		'outageFileName': 'smartswitch_outagesNew3.csv',
 		'gridLinesStr': '100',
 		'faultsGeneratedStr': '1000',
 		'test': 'dependent',
 		'depDist': '0',
-		'outageData': outage_data,
+		'outageDataFileName': 'input_outage.csv',
 		'tieFileName': 'testOlinBarreFault.csv',
-		'tieData': tie_data
+		'tieDataFileName': 'input_tie.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew3.csv', 'tieDataFileName': 'testOlinBarreFault.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
 		return False
-	return __neoMetaModel__.new(modelDir, defaultInputs)
+	return creationCode
 
-def _debugging():
+@neoMetaModel_test_setup
+def _tests():
 	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/public/testFiles/smartswitch_Outages.csv', None, '60', '1')
 	# Location
 	"""
@@ -1244,4 +1238,4 @@ def _debugging():
 	__neoMetaModel__.renderAndShow(modelLoc)
 
 if __name__ == '__main__':
-	_debugging()
+	_tests()

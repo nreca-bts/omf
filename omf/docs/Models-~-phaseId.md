@@ -18,7 +18,7 @@ The inputs are under "Simulation Specs".
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| AMI Meter Data (.csv file) (`amiMeterData`, file name in `amiMeterDataName`) | `sandia_test_data_2k_readings.csv` | volts | Meter IDs, recorded phases and voltage time series. See [Input file formats](#input-file-formats). |
+| AMI Meter Data (.csv file) (stored as `input_amiMeter.csv`, named in `amiMeterDataFileName`; name shown in `amiMeterDataName`) | `sandia_test_data_2k_readings.csv` | volts | Meter IDs, recorded phases and voltage time series. See [Input file formats](#input-file-formats). |
 | Clusters (`kFinal`) | `7` | count | The number of final groups the meters are sorted into. Each group is assigned one phase. Seven is a good starting point. On feeders with voltage regulators, try 3 × (number of regulators) + 2. Values from 3 to 25 are recommended. Enter a whole number. |
 | Window Size (`windowSize`) | `default` | number of readings | The number of consecutive readings in each window of the ensemble. `default` means 384 readings, which is 4 days of 15-minute data. You can also enter a whole number; the page tooltip suggests about 5 days of readings. |
 
@@ -81,7 +81,7 @@ Meters that could not be analysed because of missing data appear at the end of t
 - `outputs_PI_CAEns.csv`, which holds the table data with the raw confidence scores.
 - `output-conf-matrix.png`, the confusion matrix.
 - `ModifiedSC_HIST.png`, the confidence histogram.
-- A copy of the input CSV, saved under its uploaded file name.
+- `input_amiMeter.csv`, the input CSV.
 - `allInputData.json` and `allOutputData.json`, the saved inputs and outputs.
 
 ## Methodology

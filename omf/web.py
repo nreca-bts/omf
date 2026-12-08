@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections, codecs
 from contextlib import contextmanager
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -16,7 +16,7 @@ import markdown
 import dateutil
 from subprocess import Popen
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from werkzeug.exceptions import BadRequest, HTTPException
 from werkzeug.local import LocalProxy
 from werkzeug.utils import secure_filename
@@ -31,8 +31,9 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
-from omf import (models, feeder, transmission, milToGridlab, cymeToGridlab, weather, anonymization, distNetViz, loadModelingScada, omfStats, loadModeling,
-	loadModelingAmi, geo, comms)
+from omf import models, transmission, weather, anonymization, distNetViz, omfStats, geo, comms
+from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling
+from omf.solvers.gridlabd.loadModelingAmi import writeNewGlmAndPlayers
 from omf.solvers.opendss import dssConvert
 
 _omfDir = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +45,10 @@ URL = "http://www.omf.coop"
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['REMEMBER_COOKIE_HTTPONLY'] = True
 app.config['REMEMBER_COOKIE_DURATION'] = dt.timedelta(days=7)  # Expire remember_token after 1 week
+# The map editor saves a whole feeder as one form field, about 20 MB for the largest public feeder. Flask 3.1
+# caps form fields at 500 KB by default, which made saves fail for most feeders. Werkzeug holds a field in memory,
+# and the CSRF check reads the form before any login check, so keep the cap close to what the editor needs.
+app.config['MAX_FORM_MEMORY_SIZE'] = 32 * 1024 * 1024
 
 STRICT_TRANSPORT_SECURITY_HEADER = 'max-age=31536000'
 
@@ -543,8 +548,37 @@ def _handle_pathtraversalerror(e):
 
 path_manager = PathManager(_omfDir)
 docs_path_manager = PathManager(os.path.join(_omfDir, "docs"))
+
+
+def _is_storable_username(name):
+	'''Return True only when the file layer keeps this name exactly as given.
+
+	The user file and model folder for a name are built with path_manager, which
+	drops characters it cannot store (<>:"|?* , non-ASCII, NUL) and trims
+	surrounding whitespace. When it does, a name an identity or collision check
+	reads as new or distinct is written and read back under some other, existing
+	name. Accepting a name only when it survives that step unchanged keeps the
+	name the app checks and the name on disk the same, so one account's files
+	cannot be reached or overwritten through a different spelling of its name.'''
+	if not isinstance(name, str) or name == '':
+		return False
+	try:
+		return path_manager._sanitize_component(name) == name
+	except PathManager.PathTraversalError:
+		return False
+
+
 DOC_PATH_ALIASES = {
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
+	"Models-~-faultAnalysis": "Models-~-voltageDrop",
+	"Models-~-cvrStatic": "Models-~-cvrDynamic",
+	"Models-~-solarSunda": "Models-~-solarFinancial",
+	"Models-~-storageArbitrage": "Models-~-storagePeakShave",
+	"Models-~-storageDeferral": "Models-~-storagePeakShave",
+	"Models-~-forecastTool": "Models-~-forecastLoad",
+	"Models-~-microgridControl": "Models-~-restoration",
+	"Models-~-derConsumer": "Models-~-derUtilityCost",
+	"Models-~-vbatStacked": "Models-~-vbatDispatch",
 }
 
 
@@ -558,8 +592,10 @@ def _normalize_doc_path(doc_path):
 	doc_path = doc_path.replace("Tools-~-", "Other-~-")
 	if doc_path == "Home":
 		return "README"
-	if doc_path in DOC_PATH_ALIASES:
-		return DOC_PATH_ALIASES[doc_path]
+	# Doc links end in .md, so look old names up without their extension and keep it on the new name.
+	root, ext = os.path.splitext(doc_path)
+	if root in DOC_PATH_ALIASES:
+		return DOC_PATH_ALIASES[root] + ext
 	return doc_path
 
 
@@ -901,6 +937,8 @@ def csrf_token():
 
 
 app.jinja_env.globals['csrf_token'] = csrf_token
+# Keep key order in tojson output. The map editor saves feeders back in the order it receives them, and OpenDSS property order can matter.
+app.jinja_env.policies['json.dumps_kwargs'] = {'sort_keys': False}
 
 
 @app.before_request
@@ -951,7 +989,7 @@ def _send_link(email, message, u=None):
 		u = {}
 	try:
 		reg_key = secrets.token_hex(32)
-		_send_email(email, 'OMF Registration Link', message.replace('reg_link', URL + '/register/' + email + '/' + reg_key))
+		_send_email(email, 'OMF Registration Link', message.replace('reg_link', URL + '/register/' + quote(email, safe='') + '/' + reg_key))
 		u["reg_key"] = reg_key
 		u["timestamp"] = dt.datetime.strftime(dt.datetime.now(), format="%c")
 		u["registered"] = False
@@ -966,6 +1004,10 @@ def _send_link(email, message, u=None):
 @login_manager.user_loader
 def load_user(username):
 	'''Return the current user instance, or None if the account no longer exists.'''
+	# A session identity must be a name the file layer keeps verbatim, so a cookie
+	# carrying some other spelling cannot resolve onto another account's user file.
+	if not _is_storable_username(username):
+		return None
 	try:
 		with locked_open(path_manager.join('data', 'User', username + '.json')) as f:
 			data = json.load(f)
@@ -1077,6 +1119,8 @@ def new_user():
 	"""
 	email = request.form.get("email")
 	if email == "": return "EMPTY"
+	if not _is_storable_username(email):
+		return "Invalid email address."
 	path_manager.join('data', 'User', email + '.json')
 	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
@@ -1092,6 +1136,8 @@ def forgotpwd(email):
 	"""
 	Perform forgotpwd processing for OMF helper-library workflows.
 	"""
+	if not _is_storable_username(email):
+		return "We do not have a record of a user with that email address. Please click back and create an account."
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			user = json.load(f)
@@ -1109,6 +1155,8 @@ def forgotpwd(email):
 @app.route("/fastNewUser/<email>", methods=["POST"])
 def fastNewUser(email):
 	''' Create a new user, email them their password, and immediately create a new model for them.'''
+	if not _is_storable_username(email):
+		return "Please enter a valid email address, then go back and try again.", 200, {'Content-Type': 'text/plain'}
 	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
 		return "User with email {} already exists. Please log in or go back and use the 'Forgot Password' link. Or use a different email address.".format(email), 200, {'Content-Type': 'text/plain'}
 	else:
@@ -1131,6 +1179,8 @@ def register(email, reg_key):
 	"""
 	if current_user.is_authenticated:
 		return redirect("/")
+	if not _is_storable_username(email):
+		return "This page either expired, or you are not supposed to access it. It might not even exist"
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			user = json.load(f)
@@ -1367,21 +1417,39 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
+	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
+	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
+	with locked_open(os.path.join(modelDir, 'allInputData.json')) as f:
+		savedInputs = json.load(f)
+	for key in [k for k in pData if k.endswith('DataFileName')]:
+		pData[key] = name = _modelFileName(pData[key])
+		legacy = savedInputs.get(key[:-12], savedInputs.get(key[:-8]))
+		if legacy is not None and legacy != '' and name and not os.path.exists(os.path.join(modelDir, name)):
+			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
+			try:
+				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
+			except ValueError:
+				continue  # A binary file that the browser read as text cannot be recovered.
+			with open(os.path.join(modelDir, name), 'wb') as f:
+				f.write(data)
 	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
 	for clearedFile in request.form.getlist("_omfDeleteFile"):
-		safeFileName = secure_filename(clearedFile)
-		if not safeFileName or safeFileName.casefold() in _RESERVED_FILENAMES_FOLDED:
+		safeFileName = _modelFileName(clearedFile)
+		if not safeFileName:
 			continue
 		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
 		if os.path.isfile(clearedPath):
 			os.remove(clearedPath)
-	# File upload handling
+	# File upload handling. The field's name, not the user's file name, says where the file goes.
 	for file_field, file in request.files.items():
-		if secure_filename(file.filename):
-			safeFileField = secure_filename(file_field)
-			if safeFileField.casefold() in _RESERVED_FILENAMES_FOLDED:
-				continue
-			file.save(path_manager.join('data', 'Model', user, modelName, safeFileField))
+		safeFileField = _modelFileName(file_field)
+		if file.filename and safeFileField:
+			path = path_manager.join('data', 'Model', user, modelName, safeFileField)
+			if safeFileField.lower().endswith(('.csv', '.json', '.txt')):
+				_saveTextUpload(file, path)
+			else:
+				file.save(path)
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
 	filepath = os.path.join(modelDir, "allInputData.json")
 	with locked_open(filepath, 'r+') as f:
@@ -1449,7 +1517,7 @@ def shareModel():
 	emails = list(set(raw_emails)) if raw_emails else None
 	# Validate all emails before proceeding — use a single generic error to prevent user enumeration
 	if emails is not None:
-		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
+		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not _is_storable_username(e) or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
 		if invalid_emails:
 			return 'One or more emails are invalid or not registered', 400
 	# Reject sharing while the model is running
@@ -1597,7 +1665,7 @@ def feederGet(owner, modelName, feederNum):
 	feederName = _get_model_metadata(owner, modelName).get('feederName' + str(feederNum))
 	return render_template(
 		"gridEdit.html", feeders=yourFeeders, publicFeeders=publicFeeders, modelName=modelName, feederName=feederName,
-		feederNum=feederNum, ref=request.referrer, is_admin=User.cu()=="admin",
+		feederNum=feederNum, is_admin=User.cu()=="admin",
 		public=owner=="public", currUser=User.cu(), owner=owner)
 
 
@@ -1613,10 +1681,9 @@ def networkGet(owner, modelName, networkNum):
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	with locked_open(network_filepath) as f:
 		data = json.load(f)
-	networkData = json.dumps(data)
 	#Currently unused template variables: networks, publicNetworks, currUser, 
-	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=networkData,
-		networkName=networkName, networkNum=networkNum, ref=request.referrer, is_admin=User.cu()=="admin", public=owner=="public",
+	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=data,
+		networkName=networkName, networkNum=networkNum, is_admin=User.cu()=="admin", public=owner=="public",
 		currUser=User.cu(), owner=owner)
 
 
@@ -1631,7 +1698,6 @@ def distribution_get(owner, modelName, feeder_num):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		data = json.load(f)
-	feeder = json.dumps(data)
 	jasmine = spec = None
 	if request.path.endswith('/test') and User.cu() == 'admin':
 		from omf.static.testFiles.test_distNetVizInterface import helper
@@ -1648,12 +1714,12 @@ def distribution_get(owner, modelName, feeder_num):
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
 	dssSchema = True if data.get('syntax','') == 'DSS' else False
 	if dssSchema:
-		component_json = get_components(schema='dss')
+		components = get_components(schema='dss')
 	else:
-		component_json = get_components()
+		components = get_components()
 	return render_template(
-		'distNetViz.html', thisFeederData=feeder, thisFeederName=feeder_name, thisFeederNum=feeder_num,
-		thisModelName=modelName, thisOwner=owner, components=component_json, jasmine=jasmine, spec=spec,
+		'distNetViz.html', thisFeederData=data, thisFeederName=feeder_name, thisFeederNum=feeder_num,
+		thisModelName=modelName, thisOwner=owner, components=components, jasmine=jasmine, spec=spec,
 		publicFeeders=public_feeders, userFeeders=user_feeders, showFileMenu=show_file_menu, currentUser=User.cu(), dssSchema=dssSchema)
 
 
@@ -1664,12 +1730,15 @@ def distribution_get(owner, modelName, feeder_num):
 def distribution_text_get(owner, modelName, fileName):
 	'''Render the raw text editing interface for distribution networks.'''
 	file_filepath = path_manager.join('data', 'Model', owner, modelName, fileName)
+	if not os.path.isfile(file_filepath):
+		file_filepath = path_manager.join('solvers', 'opendss', fileName)
+	if not os.path.isfile(file_filepath):
+		return 'File not found', 404
 	try:
 		with locked_open(file_filepath) as f:
 			data = f.read()
-	except FileNotFoundError:
-		with locked_open(path_manager.join('solvers', 'opendss', fileName)) as f:
-			data = f.read()
+	except UnicodeDecodeError:
+		return 'Not a UTF-8 text file', 400
 	file = data
 	jasmine = spec = None
 	if request.path.endswith('/test') and User.cu() == 'admin':
@@ -1677,18 +1746,10 @@ def distribution_text_get(owner, modelName, fileName):
 		tests = helper.load_test_files(['spec_distNetVizInterface.js'])
 		jasmine = tests['jasmine']
 		spec = tests['spec']
-	all_data = _get_data_names()
-	user_files = all_data['feeders']
-	# Must get rid of the 'u' for unicode strings before passing the strings to JavaScript
-	for dictionary in user_files:
-		dictionary['model'] = str(dictionary['model'])
-		dictionary['name'] = str(dictionary['name'])
-	public_files = all_data['publicFeeders']
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
 	return render_template(
 		'distText.html', thisFileData=file, thisFileName=fileName,
-		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec,
-		publicFiles=public_files, userFiles=user_files, showFileMenu=show_file_menu, currentUser=User.cu())
+		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec, showFileMenu=show_file_menu)
 
 
 @app.route("/getComponents/")
@@ -1709,7 +1770,7 @@ def get_components(schema='gld'):
 				path = os.path.join(dirpath, name)
 				with locked_open(path) as f:
 					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
-	return json.dumps(components) # Turn the dictionary of objects into a string
+	return components
 
 
 @app.route("/checkConversion/<modelName>/<owner>", methods=["GET"])
@@ -1773,12 +1834,12 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 				feederName + '.omd',
 				'', 'gridError.txt']
 		]
+		with locked_open(pid_filepath, 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		with open(std_filepath) as f:
 			stdString = f.read()
 		with open(seq_filepath) as f:
 			seqString = f.read()
-		with locked_open(pid_filepath, 'w') as pid_file:
-			pid_file.write(str(os.getpid()))
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = milToGridlab.convert(stdString, seqString)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
@@ -1789,12 +1850,12 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 		if len(feederTree['tree']) < 12:
 			with locked_open(error_filepath, 'w') as errorFile:
 				errorFile.write('milError')
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write("milError")
+	os.remove(pid_filepath)
 
 
 @app.route("/matpowerImport/<owner>", methods=["POST"])
@@ -1812,14 +1873,14 @@ def matpowerImport(owner):
 	for error_path in error_paths:
 		if os.path.isfile(error_path):
 			os.remove(error_path)
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
 	networkName = secure_filename(str(request.form.get('networkNameM', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')):
 		return 'Name already exists', 409
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	request.files['matFile'].save(network_filepath)
+	with locked_open(con_file_path, 'w') as conFile:
+		conFile.write("WORKING")
 	importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
 	importProc.start()
 	return 'Success'
@@ -1985,13 +2046,13 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			newFeeder["attachments"] = {"schedules.glm":schedFile.read()}
 		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
 			errorFile.write('glmError')
+	os.remove(pid_filepath)
 
 
 @app.route("/opendssImport/<owner>", methods=["POST"])
@@ -2035,13 +2096,13 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
 			errorFile.write('dssError')
+	os.remove(pid_filepath)
 
 
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
@@ -2109,12 +2170,12 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 			os.rename(feederPath, feederPath + '.backup')
 		os.rename(os.path.join(workDir, 'calibratedFeeder.omd'), feederPath)
 		# shutil.move(workDir+"/"+feederFileName, modelDirec)
-		os.remove(pid_filepath)
 	except Exception as error:
 		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
 		 	errorFile.write('The CSV used is incorrectly formatted. Please refer to the OMF Wiki for CSV formatting information. '
 				'The Wiki can be access by clicking the Help button on the toolbar.')
+	os.remove(pid_filepath)
 
 
 @app.route("/loadModelingAmi/<owner>/<feederName>", methods=["POST"])
@@ -2127,10 +2188,7 @@ def loadModelingAmi(owner, feederName):
 	"""
 	loadName = 'ami'
 	modelName = request.form.get('modelName', '')
-	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('amiError.txt', 'amiLoad.csv')]
-	for fp in filepaths:
-		if os.path.isfile(fp):
-			os.remove(fp)
+	_cleanup_error_files(path_manager.join('data', 'Model', owner, modelName))
 	ami_filepath = path_manager.join('data', 'Model', owner, modelName, loadName + '.csv')
 	request.files['amiFile'].save(ami_filepath)
 	importProc = Process(target=_background_load_modeling_ami, args=[owner, modelName, feederName, loadName])
@@ -2148,11 +2206,11 @@ def _background_load_modeling_ami(owner, modelName, feederName, loadName):
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		loadModelingAmi.writeNewGlmAndPlayers(omdPath, ami_filepath, outDir)
-		os.remove(pid_filepath)
+		writeNewGlmAndPlayers(omdPath, ami_filepath, outDir)
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('amiError')
+	os.remove(pid_filepath)
 
 
 # TODO: Check if rename mdb files worked
@@ -2193,12 +2251,12 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 		# Use 'w' mode becuase the feederName is the name of a completely NEW feeder file
 		with locked_open(feeder_filepath, 'w') as f: 
 			json.dump(newFeeder, f, indent=4)
-		os.remove(pid_filepath)
 		_remove_feeder(owner, modelName, feederNum) # remove the old feeder file that had the same feeder number
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('cymeError')
+	os.remove(pid_filepath)
 
 
 def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
@@ -2275,31 +2333,6 @@ def newBlankFeeder(owner):
 	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
 
 
-# @app.route("/newBlankFile/<owner>", methods=["POST"])
-# @login_required
-# @write_permission_function
-# def newBlankFile(owner):
-# 	'''This function is used for creating a new blank feeder.'''
-# 	modelName = request.form.get("modelName","")
-# 	fileName = str(request.form.get("fileNameNew"))
-# 	fileNum = request.form.get("fileNum",1)
-# 	if fileName == '': fileName = 'feeder'
-# 	modelDir = path_manager.join("data","Model", owner, modelName)
-# 	try:
-# 		os.remove("data/Model/"+owner+"/"+modelName+'/' + "ZPID.txt")
-# 		print("removed, ", ("data/Model/"+owner+"/"+modelName+'/' + "ZPID.txt"))
-# 	except: pass
-# 	_remove_feeder(owner, modelName, feederNum)
-# 	removeFile(owner, modelName, fileNum)
-# 	newSimpleFeeder(owner, modelName, feederNum, False, feederName)
-# 	newSimpleFile(owner, modelName, fileNum, False, fileName)
-# 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
-# 	_write_to_input(modelDir, fileName, 'feederName'+str(fileNum))
-# 	if request.form.get("referrer") == "distribution":
-# 		return redirect(url_for("distribution_text_get", owner=owner, modelName=modelName, file_num=fileNum))
-# 	return redirect(url_for('fileGet', owner=owner, modelName=modelName, feederNum=feederNum))
-
-
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
@@ -2355,12 +2388,35 @@ def _cleanup_error_files(model_dir):
 
 
 _RESERVED_FILENAMES = frozenset([
-	'ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt',
-	'allInputData.json', 'gridError.txt', 'error.txt', 'weatherError.txt',
+	'ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
+	'allInputData.json', 'allOutputData.json', 'stderr.txt', 'gridError.txt', 'error.txt', 'weatherError.txt',
 	'matError.txt', 'cimError.txt',
 ])
 # Some filesystems ignore case, so compare reserved names without it.
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
+
+
+def _saveTextUpload(file, path):
+	''' Store an uploaded .csv, .json or .txt file as UTF-8 without a byte order mark (a UTF-16 file, known by its byte
+	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. Stream it, and replace the
+	old file only once the new one is complete. '''
+	head = file.read(3)
+	utf16 = head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+	decoder = codecs.getincrementaldecoder('utf-16' if utf16 else 'utf-8')('replace')
+	with open(path + '.uploading', 'w', encoding='utf-8', newline='') as f:
+		f.write(decoder.decode(b'' if head == codecs.BOM_UTF8 else head))
+		for chunk in iter(lambda: file.read(1 << 20), b''):
+			f.write(decoder.decode(chunk))
+		f.write(decoder.decode(b'', final=True))
+	os.replace(path + '.uploading', path)
+
+
+def _modelFileName(name):
+	''' Return name as a plain file name that a model's form may write or delete in its folder, or '' when it may not.
+	Feeders (.omd) are managed by the editor routes, never by model forms. '''
+	name = secure_filename(name)
+	folded = name.casefold()
+	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith('.omd') else name
 
 
 def _cancel_pid_processes(model_dir):
@@ -2393,6 +2449,10 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 	serialized = json.dumps(payload, indent=4)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
+		# The editor saves every time it opens; leave an unchanged feeder file alone.
+		if mode == 'r+' and f.read() == serialized:
+			return 'Success'
+		f.seek(0)
 		f.truncate(0)
 		f.write(serialized)
 	return 'Success'
@@ -2403,19 +2463,23 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @write_permission_function
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
-	# Strip before checking: PathManager strips whitespace, so "ZPID.txt " would
-	# bypass an exact-match blocklist but resolve to the reserved name.
-	if fileName.strip() in _RESERVED_FILENAMES:
+	# Validate the file path BEFORE writing metadata to prevent second-order injection. Check the name PathManager
+	# writes, not the posted one: it drops characters such as '<' and NUL, so "PID.txt<" would be stored as PID.txt.
+	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
+	if not _modelFileName(os.path.basename(file_file)):
 		return 'Reserved filename', 400
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	# Validate the file path BEFORE writing metadata to prevent second-order injection
-	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
-	_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
+	if fileName.lower().endswith('.dss'):
+		_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
 	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode) as f:
+		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
+		if mode == 'w' or b'\r\n' not in f.buffer.read():
+			payload = payload.replace('\r\n', '\n')
+		f.seek(0)
 		f.truncate(0)
 		f.write(payload)
 	return 'Success'
@@ -2667,14 +2731,11 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 			with locked_open(omdPath, 'r+') as f:
 				f.truncate(0)
 				json.dump(feederJson, f, indent=4)
-		try:
-			os.remove(pid_filepath)
-		except:
-			pass
 	except Exception as e:
 		with locked_open(error_filepath, 'w') as errorFile:
 			message = 'climateError' if len(e.args) == 0 else e.args[0]
 			errorFile.write(message)
+	os.remove(pid_filepath)
 
 
 @app.route("/anonymize/<owner>/<feederName>", methods=["POST"])
@@ -2719,9 +2780,8 @@ def _background_anonymize(owner, modelName, feederName, options):
 		with locked_open(omdPath, 'r') as inFile:
 			inFeeder = json.load(inFile)
 		# Name option
-		newNameKey = None
 		if options['nameOption'] == 'pseudonymize':
-			newNameKey = anonymization.distPseudomizeNames(inFeeder)
+			anonymization.distPseudomizeNames(inFeeder)
 		elif options['nameOption'] == 'randomize':
 			anonymization.distRandomizeNames(inFeeder)
 		# Location option
@@ -2747,13 +2807,11 @@ def _background_anonymize(owner, modelName, feederName, options):
 		with locked_open(omdPath, 'r+') as f:
 			f.truncate(0)
 			json.dump(inFeeder, f, indent=4)
-		os.remove(pid_filepath)
-		if newNameKey:
-			return newNameKey
 	except Exception:
 		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(error_path, 'w') as errorFile:
 			errorFile.write('anonymizeError')
+	os.remove(pid_filepath)
 
 
 @app.route("/zillowHouses", methods=["POST"])
@@ -2766,6 +2824,7 @@ def zillow_houses():
 	owner = request.form.get("user")
 	model_name = request.form.get("modelName")
 	model_dir = path_manager.join("data", "Model", owner, model_name)
+	triplex_objects = json.loads(request.form.get("triplexObjects"))
 	error_filepath = os.path.join(model_dir, "error.txt")
 	if os.path.isfile(error_filepath):
 		os.remove(error_filepath)
@@ -2776,7 +2835,6 @@ def zillow_houses():
 	zpid_filepath = os.path.join(model_dir, "ZPID.txt")
 	with locked_open(zpid_filepath, 'w'):
 		pass
-	triplex_objects = json.loads(request.form.get("triplexObjects"))
 	importProc = Process(target=_background_zillow_houses, args=[model_dir, triplex_objects])
 	importProc.start()
 	return ""
@@ -2796,11 +2854,11 @@ def _background_zillow_houses(model_dir, triplex_objects):
 		payload_filepath = os.path.join(model_dir, "zillow_houses.json")
 		with locked_open(payload_filepath, 'w') as f:
 			json.dump(zillow_houses, f)
-		os.remove(pid_filepath)
 	except Exception as e:
 		with locked_open(os.path.join(model_dir, "error.txt"), 'w') as error_file:
 			message = 'zillowError' if len(e.args) == 0 else e.args[0]
 			error_file.write(message)
+	os.remove(pid_filepath)
 
 
 @app.route("/checkZillowHouses", methods=["POST"])
@@ -2912,42 +2970,35 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	with locked_open(feeder_filepath) as f:
 		omd = json.load(f)
-	# Show which simulation engine the model runs, and the engine this feeder was built for.
-	model_engine = getattr(getattr(models, feeder_dict.get('modelType', ''), None), 'feederEngine', None)
+	# Show which simulation engine the model runs, the feeder formats it takes, and the engine this feeder was built for.
+	model = getattr(models, feeder_dict.get('modelType', ''), None)
+	model_engine = getattr(model, 'feederEngine', None)
+	model_formats = getattr(model, 'feederFormats', None)
 	feeder_format = models.__neoMetaModel__.feederFormat(omd)
 	omf.geo.insert_missing_nodes(omd)
 	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
-	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
-	featureCollection = json.dumps(feature_collection)
-	components_collection = omf.geo.get_component_featurecollection()
-	componentsCollection = json.dumps(components_collection)
 	# - The csrf token is automatically passed to all template
 	all_data = _get_data_names()
-	user_feeders = all_data['feeders']
-	# - Must get rid of the 'u' for unicode strings before passing the strings to JavaScript
-	for dictionary in user_feeders:
-		dictionary['model'] = str(dictionary['model'])
-		dictionary['name'] = str(dictionary['name'])
-	public_feeders = all_data['publicFeeders']
-	show_file_menu = User.cu() == owner or User.cu() == 'admin'
+	# - The template writes each value into its script with tojson, which escapes quotes and HTML.
 	return render_template(
 		'geoJson.html',
-		featureCollection=featureCollection,
-		componentsCollection=componentsCollection,
+		featureCollection=omf.geo.convert_omd_to_featurecollection(omd),
+		componentsCollection=omf.geo.get_component_featurecollection(),
 		thisOwner=owner,
 		thisModelName=modelName,
 		thisFeederName=feeder_name,
 		thisFeederNum=feederNum,
-		publicFeeders=public_feeders,
-		userFeeders=user_feeders,
+		publicFeeders=all_data['publicFeeders'],
+		userFeeders=all_data['feeders'],
 		currentUser=User.cu(),
-		showFileMenu=json.dumps(show_file_menu),
-		isOnline=json.dumps(True),
-		showAddNewObjectsButton=json.dumps(True),
-		showAttachmentsButton=json.dumps(True),
-		showAddGeojsonButton=json.dumps(True),
-		modelEngine=json.dumps(model_engine),
-		feederFormat=json.dumps(feeder_format))
+		showFileMenu=User.cu() == owner or User.cu() == 'admin',
+		isOnline=True,
+		showAddNewObjectsButton=True,
+		showAttachmentsButton=True,
+		showAddGeojsonButton=True,
+		modelEngine=model_engine,
+		modelFormats=model_formats,
+		feederFormat=feeder_format)
 
 
 # - (2026-04-13): This function currently isn't called from anywhere
@@ -3006,6 +3057,8 @@ def saveCommsMap(owner, modelName, feederName, feederNum):
 	Save comms map data produced by this workflow.
 	"""
 	path_manager.join('data', 'Model', owner, modelName, feederName + '.omc')
+	if not os.path.isfile(path_manager.join('data', 'Model', owner, modelName, 'allInputData.json')):
+		return jsonify(savemessage='Error saving communications network'), 404
 	try:
 		geoDict = request.get_json()
 		model_dir = path_manager.join('data', 'Model', owner, modelName)
@@ -3156,7 +3209,9 @@ def root():
 		hideFlag = thisModel.__dict__.get('hidden', False)
 		#HACK: support for old underscore hiding.
 		hideChar = modelName.startswith('_')
-		if not(hideFlag or hideChar):
+		# A merged model type stays importable under its old name so saved models open; list only the host.
+		isAlias = getattr(thisModel, 'modelName', modelName) != modelName
+		if not(hideFlag or hideChar or isAlias):
 			modelNames.append(modelName)
 	modelNames.sort()
 	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips)

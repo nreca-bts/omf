@@ -13,7 +13,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required" readonly>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
 			<div class="shortInput ">
 				<label>Created</label>
@@ -35,11 +35,11 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">System Size (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
@@ -115,8 +115,8 @@
 			Highcharts.setOptions({global:{useUTC:true}})
 			// Clean up the non-ISO date strings we get.
 			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb("{{allOutputDataDict.timeStamps[0]}}")
-			pointInterval = dateOb("{{allOutputDataDict.timeStamps[1]}}") - pointStart
+			pointStart = dateOb({{allOutputDataDict.timeStamps[0]|tojson}})
+			pointInterval = dateOb({{allOutputDataDict.timeStamps[1]|tojson}}) - pointStart
 		</script>
 		<p class="reportTitle">Hourly Solar Generation</p>
 		<div id="powerGenerationReport" class="tightContent">
@@ -125,11 +125,10 @@
 			<script>
 				// Handle special case for inverter sizing:
 				console.log("Inside Script")
-				var jinjaInverterSizekW = parseFloat("{{ allInputDataDict.inverterSize | default(0) }}");
-				var jinjaSystemSizekW = parseFloat("{{ allInputDataDict.systemSize | default(0) }}");
+				var jinjaInverterSizekW = parseFloat({{ allInputDataDict.inverterSize | default(0) | tojson }});
+				var jinjaSystemSizekW = parseFloat({{ allInputDataDict.systemSize | default(0) | tojson }});
 				var chartInverterkW = (jinjaInverterSizekW === 0) ? jinjaSystemSizekW : jinjaInverterSizekW;
-				parseFloat({{allInputDataDict.systemSize}})*1000
-				power = {{allOutputDataDict.Consumption['Power']}}
+				power = {{allOutputDataDict.Consumption['Power']|tojson}}
 				powerSeries = [{"marker":{"enabled":false},"dataLabels":{"enabled":false}, "color":"red","data":power,"name":"Power Generated"}]
 				new Highcharts.Chart({ "credits":{"enabled":false},
 					"plotOptions":{ "series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval, "animation": false}, "line":{"marker":{"enabled":false}}},
@@ -157,9 +156,9 @@
 		<div id="irradianceReport" class="tightContent">
 			<div id="irradianceChartDiv"></div>
 			<script>
-				poai = {{allOutputDataDict["climate"]["Plane of Array Irradiance (W/m^2)"]}}
-				bni = {{allOutputDataDict["climate"]["Beam Normal Irradiance (W/m^2)"]}}
-				di = {{allOutputDataDict["climate"]["Diffuse Irradiance (W/m^2)"]}}
+				poai = {{allOutputDataDict["climate"]["Plane of Array Irradiance (W/m^2)"]|tojson}}
+				bni = {{allOutputDataDict["climate"]["Beam Normal Irradiance (W/m^2)"]|tojson}}
+				di = {{allOutputDataDict["climate"]["Diffuse Irradiance (W/m^2)"]|tojson}}
 				irradianceSeriesData = [
 					{"name":"Plane of Array Irradiance (W/m^2)","marker":{"enabled":false},"color":"yellow","data":poai},
 					{"name":"Beam Normal Irradiance (W/m^2)","marker":{"enabled":false},"color":"gold","data":bni},
@@ -180,9 +179,9 @@
 		<div id="climateReport" class="tightContent">
 			<div id="climateChartDiv"></div>
 			<script>
-				amt = {{allOutputDataDict["climate"]["Ambient Temperature (F)"]}}
-				ct = {{allOutputDataDict["climate"]["Cell Temperature (F)"]}}
-				ws = {{allOutputDataDict["climate"]["Wind Speed (m/s)"]}}
+				amt = {{allOutputDataDict["climate"]["Ambient Temperature (F)"]|tojson}}
+				ct = {{allOutputDataDict["climate"]["Cell Temperature (F)"]|tojson}}
+				ws = {{allOutputDataDict["climate"]["Wind Speed (m/s)"]|tojson}}
 				climateSeriesData = [
 					{"name":"Ambient Temperature (F)","marker":{"enabled":false},"color":"dimgray","data":amt},
 					{"name":"Cell Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":ct},

@@ -1001,14 +1001,12 @@ def minmaxNorm(nums, doInvert):
 	return mmnList
 
 def arithMean(nums, weights):
-	''' Returns the weighted arithmetic mean of numbers in the input list'''
-	weightedNums = [nums[i]*weights[i] for i in range(len(nums))]
-	return sum(weightedNums)/sum(weights)
+	''' Returns the weighted arithmetic mean of numbers in the input list or row, in order. '''
+	return sum(num*weight for num, weight in zip(nums, weights))/sum(weights)
 
 def rms(nums, weights):
-	''' Returns the weighted rms of numbers in the input list'''
-	weightedSquaredNums = [(nums[i]**2)*weights[i] for i in range(len(nums))]
-	return (sum(weightedSquaredNums)/sum(weights))**0.5
+	''' Returns the weighted rms of numbers in the input list or row, in order. '''
+	return (sum((num**2)*weight for num, weight in zip(nums, weights))/sum(weights))**0.5
 
 def buildOIPRating(row):
 	''' Computes OIP rating for the OIP Index column row entries'''
@@ -1427,35 +1425,6 @@ def createColorCSVBlockGroup(modelDir, loadsDict, objectsDict):
 	new_df = new_df.fillna(-1)
 	new_df[['base crit score','locational crit score','base crit index','locational crit index','section']].to_csv(pJoin(modelDir, 'color_by.csv'), index=True)
 
-def copyInputFilesToModelDir(modelDir, inputDict):
-	''' Creates local copies of input files in the model directory modelDir.
-		
-		Returns a list of paths in the order: 
-		
-		custInfoPath, equipLifePath
-	'''	
-	inDictKeys = [
-		{	
-			'fname':'customerFileName',
-			'data':'customerData'
-		},
-		{
-			'fname':'equipLifeFileName',
-			'data':'equipLifeData'
-		}
-	]
-	localPaths = []
-	for dk in inDictKeys:
-		localPath = pJoin(modelDir, inputDict[dk['fname']])
-		data = inputDict[dk['data']]
-		if data != '':
-			with open(localPath, 'w') as file:
-				file.write(data)
-		else:
-			localPath = None
-		localPaths.append(localPath)	
-	return localPaths
-
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
@@ -1466,7 +1435,8 @@ def work(modelDir, inputDict):
 	census_nri_path = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
 	geoJson_shapes_file = pJoin(modelDir, 'geoshapes.geojson')
 	oipDF_file = pJoin(modelDir, 'oipDF.csv')
-	custInfoPath, equipLifePath = copyInputFilesToModelDir(modelDir, inputDict)
+	custInfoPath = pJoin(modelDir, inputDict['customerDataFileName'])
+	equipLifePath = pJoin(modelDir, inputDict['equipLifeDataFileName'])
 	zillowPricesPath = pJoin(omf.omfDir,'static','testFiles','resilientCommunity','zillowPrices.json')
 	# check if census data json is downloaded
 	# if not download
@@ -1613,19 +1583,13 @@ def new(modelDir):
 	"""
 	omdfileName = 'iowa240_in_Florida_copy2_no_show_voltage.dss'
 
-	# Establish Default Files
-	customerFileName = 	[omf.omfDir,'static','testFiles','resilientCommunity','restorationLoads.csv']
-	customerData = open(pJoin(*customerFileName)).read()
-	equipLifeFileName = [omf.omfDir,'static','testFiles','resilientCommunity','equipLifeExample.csv']
-	equipLifeData = open(pJoin(*equipLifeFileName)).read()
-
 	defaultInputs = {
 		"modelType": modelName,
 		"feederName1": omdfileName,
-		"customerFileName": customerFileName[-1],
-		"customerData": customerData,
-		"equipLifeFileName": equipLifeFileName[-1],
-		"equipLifeData": equipLifeData,
+		"customerFileName": "restorationLoads.csv",
+		"customerDataFileName": "input_customer.csv",
+		"equipLifeFileName": "equipLifeExample.csv",
+		"equipLifeDataFileName": "input_equipLife.csv",
 		"averageDemand": 2.0,
 		"lines":'Yes',
 		"transformers":'Yes',
@@ -1649,7 +1613,6 @@ def new(modelDir):
 		"oip_no_vehicle":1,
 		"oip_nongrad":1,
 		"oip_below19":1,
-		"oip_single_par":1,
 		"oip_income":1,
 		"oip_af_avln":1,
 		"oip_af_cwav":1,
@@ -1665,13 +1628,13 @@ def new(modelDir):
 		"oip_af_wfir":1,
 		"oip_af_wntw":1
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		"customerDataFileName": "resilientCommunity/restorationLoads.csv",
+		"equipLifeDataFileName": "resilientCommunity/equipLifeExample.csv"})
 	try:
 		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles","resilientCommunity", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile(pJoin(*customerFileName), pJoin(modelDir, defaultInputs["customerFileName"]))
-		shutil.copyfile(pJoin(*equipLifeFileName), pJoin(modelDir, defaultInputs["equipLifeFileName"]))
 	except:
 		return False
 	return creationCode

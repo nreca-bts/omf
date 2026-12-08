@@ -2,7 +2,7 @@
 Convert feeder models between OpenDSS, GridLAB-D, and OMF tree representations.
 """
 
-# Prereq: `pip install 'git+https://github.com/NREL/ditto.git@master#egg=ditto[all]'`
+# cyme_to_dss and dss_to_gld need NREL's ditto: `pip install 'git+https://github.com/NREL/ditto.git@master#egg=ditto[all]'`
 import os
 import json
 import warnings
@@ -37,16 +37,11 @@ def cyme_to_dss(cyme_dir, out_path, inter_dir=None):
 	dss_to_clean_via_save(f'{tdir}/Master.dss', out_path)
 
 def gld_to_dss(glm_path, out_path, inter_dir=None):
-	''' Converts GridLAB-D files to opendss with nrel/ditto'''
-	if inter_dir:
-		tdir = inter_dir
-	else:
-		tdir = tempfile.mkdtemp()
-	print('Ditto Conversion Dir:', tdir)
-	root = os.path.abspath(glm_path)
-	cmd = f'ditto-cli convert --from glm --input "{root}" --to opendss --output {tdir}'
-	os.system(cmd)
-	dss_to_clean_via_save(f'{tdir}/Master.dss', out_path)
+	''' Convert a GridLAB-D .glm to an OpenDSS file with gldToDss.gldTreeToDss and return its {gridlabdNodeName:
+	dssBusName} map. inter_dir is unused. '''
+	from omf.solvers.gridlabd import feeder # Imported here because feeder imports this module.
+	from omf.solvers.opendss.gldToDss import gldTreeToDss
+	return gldTreeToDss(feeder.load(glm_path)['tree'], out_path)
 
 def dss_to_gld(opendss_path, out_path, inter_dir=None):
 	''' Converts opendss files to GridLAB-D with nrel/ditto'''

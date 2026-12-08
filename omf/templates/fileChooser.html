@@ -4,40 +4,30 @@ Shared file chooser for model input pages.
 Import it with the page's context so the macro can read allInputDataDict:
 	{% from 'fileChooser.html' import file_chooser with context %}
 
-Model pages use this one macro for their file inputs (only microgridPlan and cyberInverters,
-which cannot be created today, keep the old markup). It keeps each model's existing form
-fields, so no model's work() code changes. It works in one of two modes:
+Every model file input uses it:
+	{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 
-- Text mode (pass contents_id): the browser reads the chosen file as text and posts it in
-  the hidden field contents_id, with the file's name in name_id. work() reads
-  inputDict[contents_id].
-	{{ file_chooser('demandCurveFile', 'fileName', contents_id='demandCurve', accept='.csv') }}
-
-- Upload mode (pass data_file_name_id): the file itself is posted and saved in the model
-  folder under the name held in data_file_name_id. work() opens that file. omf.js makes the
-  form multipart when the page loads, which this mode needs.
-	{{ file_chooser('demandCurveDataFile', 'demandCurveUserDisplayName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
-
-Both modes add View, Edit and Clear buttons so the user can check, change or remove a file
-before Run. The behavior lives in omfFileChooser in omf.js; styles are in omf.css.
+The chosen file is posted with the form and saved in the model folder under the name held in the input
+<x>DataFileName, which new() writes (normally input_<x> plus the accept extension, input_demandCurve.csv),
+copying the default file there if there is one; work() opens it. name_id shows the name of the user's own file.
+A model saved before x became an upload has no such key, so the page uses input_<x> plus the accept extension,
+shows it in name_id when the model kept the file's text (under x or xData) but no name, and runModel writes that
+text there on the next Run. View, Edit and Clear let the user check, change or remove the file before Run
+(omfFileChooser in omf.js; styles in omf.css).
 #}
-{% macro file_chooser(file_input_id, name_id, contents_id=None, data_file_name_id=None, accept='') -%}
-{%- if contents_id -%}
-<div class="omfFileChooser" data-mode="text" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-contents-id="{{ contents_id }}">
-	<input id="{{ file_input_id }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %} style="display:none" onchange="omfFileChooser.choose(this)">
-	<input id="{{ contents_id }}" name="{{ contents_id }}" value="{{ allInputDataDict[contents_id] | default('', true) | e }}" type="hidden">
-{%- else -%}
-<div class="omfFileChooser" data-mode="upload" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
-	<input id="{{ file_input_id }}" name="{{ allInputDataDict[data_file_name_id] | default('', true) | e }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %} style="display:none" onchange="omfFileChooser.choose(this)">
-{%- endif %}
+{% macro file_chooser(file_input_id, name_id, data_file_name_id, accept='.csv') -%}
+{%- set stored = allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept) -%}
+{%- set x = data_file_name_id[:-12] -%}
+{%- set legacy = allInputDataDict.get(x, allInputDataDict.get(x ~ 'Data')) -%}
+{%- set name = allInputDataDict[name_id] or (not allInputDataDict[data_file_name_id] and legacy is not none and legacy != '' and stored) or '' -%}
+<div class="omfFileChooser" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
+	<input id="{{ file_input_id }}" name="{{ stored }}" type="file" accept="{{ accept }}" style="display:none" onchange="omfFileChooser.choose(this)">
 	<div class="omfFileChooserRow">
 		<label for="{{ file_input_id }}" class="fileButton">Choose File</label>
-		<input id="{{ name_id }}" name="{{ name_id }}" value="{{ allInputDataDict[name_id] | default('', true) | e }}" readonly class="uploadFileName">
+		<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name }}" readonly class="uploadFileName">
 		<span class="omfFileChooserEdited" hidden>edited</span>
 	</div>
-{%- if data_file_name_id and not contents_id %}
-	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ allInputDataDict[data_file_name_id] | default('', true) | e }}" type="hidden">
-{%- endif %}
+	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ stored }}" type="hidden">
 	<div class="omfFileChooserActions">
 		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.view(this)">View</button>
 		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.edit(this)">Edit</button>

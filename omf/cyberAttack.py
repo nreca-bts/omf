@@ -1,9 +1,9 @@
 '''Moved to omf.solvers.gridlabd.cyberAttack, alongside the GridLAB-D solver it supports.
 
-This alias keeps old imports working: "import omf.cyberAttack", "from omf import cyberAttack" and
-"from omf.cyberAttack import ..." all give the same module object as the new location.
+This alias keeps old imports such as "import omf.cyberAttack" and "from omf.cyberAttack import ..." working
+until it is removed. They give the same module object as the new location, with a
+DeprecationWarning that asks callers to import from omf.solvers.gridlabd.cyberAttack.
 '''
 import sys
-from omf.solvers.gridlabd import cyberAttack as _module
-
-sys.modules[__name__] = _module
+import omf
+sys.modules[__name__] = omf._moved('cyberAttack')

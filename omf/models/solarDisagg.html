@@ -3,8 +3,7 @@
 	{{ omfHeaders }}
 	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
 	<!-- Plotly  Import -->
-	<!-- onload function ensures plotly is loaded to display graphs -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
 			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
@@ -42,7 +41,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -63,19 +62,15 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Aggregate Net Loads (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('meterDataHandler', 'meterFileName', contents_id='meterData') }}
+				{{ file_chooser('meterDataHandler', 'meterFileName', data_file_name_id='meterDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar Load (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('solarDataHandler', 'solarFileName', contents_id='solarData') }}
+				{{ file_chooser('solarDataHandler', 'solarFileName', data_file_name_id='solarDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">LatLon Coordinates Dynamic (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('latLonDataHandler', 'latLonFileName', contents_id='latLonData') }}
-			</div>
-			<div style="display:none" class="shortInput">
-				<label class="tooltip">Weather Coordinates (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ file_chooser('weatherDataHandler', 'weatherFileName', contents_id='weatherData') }}
+				{{ file_chooser('latLonDataHandler', 'latLonFileName', data_file_name_id='latLonDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Start Date<span class="classic">Enter start date of the period you are uploading.</span></label>
@@ -207,7 +202,7 @@
 					}).addTo(marker_cluster);
 					
 					circle_marker.bindTooltip(
-						'<div>' + allOutputData.loadLocations[meter]['netLoadName'] + '</div>',
+						document.createTextNode(allOutputData.loadLocations[meter]['netLoadName']),
 						{"sticky": true}
 					);
 				}

@@ -60,13 +60,18 @@ function main() {
  */
 /**
  * - Describe the simulation engine for the top bar: the engine the model runs, or the engine the feeder was built for, and a warning
- *   when the two differ. gModelEngine and gFeederFormat are set by the /displayMap route; other pages that load this script lack them.
+ *   when the two differ, unless the model converts feeders of that format. gModelEngine, gModelFormats and gFeederFormat are set by the
+ *   /displayMap route; other pages that load this script lack them.
  * @returns {string}
  */
 function getEngineLabel() {
     const modelEngine = typeof gModelEngine === 'undefined' ? null : gModelEngine;
+    const modelFormats = typeof gModelFormats === 'undefined' || gModelFormats === null ? [] : gModelFormats;
     const feederFormat = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
     if (modelEngine && feederFormat && modelEngine !== feederFormat) {
+        if (modelFormats.includes(feederFormat)) {
+            return ` (model runs ${modelEngine} and converts this ${feederFormat} feeder)`;
+        }
         return ` (model runs ${modelEngine}, but this feeder is in ${feederFormat} format)`;
     }
     if (modelEngine) {
@@ -112,14 +117,14 @@ function setupMap(controller, nav) {
     var esri_satellite_layer = L.esri.basemapLayer('Imagery', {
         maxZoom: maxZoom
     });
-    const mapbox_layer = L.mapboxGL({
-        attribution: "",
-        // - Odd behavior: maxboxGL will let the user keep zooming in past maxZoom, but the tiles won't change. No other layers do this
+    // - Esri street and topographic tiles stop at zoom 19; past that, Leaflet enlarges them instead of showing blank tiles
+    const esri_streets_layer = L.esri.basemapLayer('Streets', {
         maxZoom: maxZoom,
-        style: 'https://api.maptiler.com/maps/basic/style.json?key=WOwRKyy0L6AwPBuM4Ggj'
+        maxNativeZoom: 19
     });
-    const esri_topography_layer = L.esri.basemapLayer('Streets', {
-        maxZoom: maxZoom
+    const esri_topography_layer = L.esri.basemapLayer('Topographic', {
+        maxZoom: maxZoom,
+        maxNativeZoom: 19
     });
     const blank_layer = L.tileLayer('', {
         maxZoom: maxZoom
@@ -156,7 +161,7 @@ function setupMap(controller, nav) {
     });
     const baseMaps = {
         'Satellite': esri_satellite_layer,
-        'Streets': mapbox_layer,
+        'Streets': esri_streets_layer,
         'Topo': esri_topography_layer,
         'Blank': blank_layer
     };

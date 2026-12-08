@@ -4,13 +4,12 @@ representations.
 """
 
 
-import csv, random, math, copy, subprocess, locale, warnings, os, json, traceback, shutil
-#import tempfile
+import csv, random, math, copy, subprocess, locale, warnings, os, json, traceback, shutil, tempfile
 from os.path import join as pJoin
 import numpy as np
 from numpy.linalg import inv
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 
 m2ft = 1.0 / 0.3048  # Conversion factor for meters to feet
@@ -3537,29 +3536,22 @@ def _tests(keepFiles=True):
 	"""
 	testFile = ["IEEE13.mdb"]
 	inputDir = os.path.join(omf.omfDir, 'static/testFiles/')
-	# outputDir = tempfile.mkdtemp()
-	outputDir = os.path.join(omf.omfDir, 'scratch/cymeToGridlabTests/')
+	outputDir = tempfile.mkdtemp() + '/'
 	exceptionCount = 0
-	try:
-		shutil.rmtree(outputDir)
-	except:
-		pass  # no test directory yet.
-	finally:
-		os.mkdir(outputDir)
 	locale.setlocale(locale.LC_ALL, "")
 	for db_network in testFile:
 		try:
 			# Main conversion of CYME model.
-			cyme_base = convertCymeModel(inputDir + db_network, inputDir)
+			cyme_base = convertCymeModel(inputDir + db_network, outputDir)
 			glmString = feeder.sortedWrite(cyme_base)
 			testFilename = db_network[:-4]
-			with open(inputDir + testFilename + ".glm", 'w') as f:
+			with open(outputDir + testFilename + ".glm", 'w') as f:
 				f.write(glmString)
 			inFileStats = os.stat(pJoin(inputDir, db_network))
-			outFileStats = os.stat(pJoin(inputDir, testFilename + ".glm"))
+			outFileStats = os.stat(pJoin(outputDir, testFilename + ".glm"))
 			inFileSize = inFileStats.st_size
 			outFileSize = outFileStats.st_size
-			treeObj = feeder.parse(inputDir + testFilename + ".glm")
+			treeObj = feeder.parse(outputDir + testFilename + ".glm")
 			print("WROTE GLM FOR " + db_network)
 			with open(pJoin(outputDir, "convResults.txt"), "a") as resultsFile:
 				resultsFile.write("WROTE GLM FOR " + testFilename + "\n")

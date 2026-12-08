@@ -6,44 +6,12 @@
 		th {padding:2px; text-align: center}
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript">
-		var outputIDs = [];
-		for (outputID in allOutputData.tableData){
-			outputIDs.push(String(outputID));
-		}
-	</script>
 	<!-- Global Functions -->
 	<script type="text/javascript">
 		function editNetwork(modelName, networkNum) {
 			console.log("modelName:",modelName)
 			studyUser = allInputData.user
-			window.open("/network/" + studyUser + "/" + modelName + "/" + networkNum,  "_blank")
-		}
-		function insertMetric(tableId, vector) {
-			// Add a vector to a table as a row.
-			table = gebi(tableId)
-			newRow = table.insertRow()
-			if (vector.length > 0){
-				newRow.insertCell().innerHTML = vector[0]
-				cell = newRow.insertCell()
-				if (isNaN()){
-					cell.innerHTML = vector[1]
-				}else{
-					cell.innerHTML = delimitNumbers(vector[1].toFixed(2))
-				}
-			}
-		}
-		function showOutput(){
-			// Show specific image/table and hide others.
-			var sel = document.getElementById('outputSel').value;
-			gebi(sel).style.display = 'inline';
-			for (var i=0; i < outputIDs.length; i++){
-				console.log(outputIDs[i], sel)
-				if (outputIDs[i] != sel) {
-					gebi(outputIDs[i]).style.display = 'none';
-				}
-			}
-			document.getElementById("windowLoc").scrollIntoView()
+			window.open("/network/" + [studyUser, modelName, networkNum].map(encodeURIComponent).join("/"), "_blank")
 		}
 		function parseEqualDict(volt, real, react) {
 			htmlCollector = ""
@@ -60,14 +28,10 @@
 		}
 		// // Update network name from editor.
 		$(document).ready(function(){
-			$(document).bind('mainWindow', function(e, message){
-				var modelName = message.split(";")[0]
-				var networkNum = message.split(";")[1]
-				var networkName = message.split(";")[2]
+			$(document).bind('mainWindow', function(e, modelName, networkNum, networkName){
 				if (allInputData.modelName == modelName){
 					gebi('networkName1').value = networkName;
-					gebi('networkName1Label').innerHTML = networkName;
-					console.log('got network name', networkName)
+					gebi('networkName1Label').textContent = networkName;
 				}
 			});
 		});		
@@ -85,7 +49,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Network<span class="classic">A link to the transmission editor, which offers features such as interactive component editing, search, creation, MATPOWER (.mat) file import, and more.</span></label>
@@ -95,7 +59,7 @@
 				<label id="networkName1Label" style="display:inline;font-size:12pt;overflow-x:auto;"></label>
 				<script>
 					gebi('networkName1').value = allInputData.networkName1;
-					gebi('networkName1Label').innerHTML = allInputData.networkName1;</script>
+					gebi('networkName1Label').textContent = allInputData.networkName1;</script>
 			</div>
 			<div class="shortInput">
 				<label>User</label>

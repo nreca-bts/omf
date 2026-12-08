@@ -60,11 +60,10 @@ def elliptic_envelope(df, modelDir, norm_confidence=0.95):
 	model = EllipticEnvelope()
 	test_stats, p_vals = normaltest(df.values, axis=0)
 	normal_cols = p_vals >= (1 - norm_confidence)
-	df = df.loc[:, normal_cols]
+	df = df.loc[:, normal_cols].copy()
 	if df.shape[1] == 0:
 		return None
-	df.outlier = model.fit_predict(df.values)
-	df.outlier = df.outlier < 0  # 1 if inlier, -1 if outlier
+	df["outlier"] = model.fit_predict(df.values) < 0  # fit_predict gives 1 for inliers and -1 for outliers
 	return df
 
 def t_test(df, modelDir, start_date, confidence=0.99, model="neuralNet"):

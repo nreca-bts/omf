@@ -17,10 +17,11 @@
 	<script type="text/javascript" src="{{pathPrefix}}/static/omf.js"></script>
 	<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script>allInputData={% if allInputData %}{{allInputData | safe}}{% else %}null{% endif %}</script>
-	<script>allOutputData={% if allOutputData %}{{allOutputData | safe}}{% else %}null{% endif %}</script>
+	<script src="{{pathPrefix}}/static/gridlabMultiCosts.js"></script>
+	<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
+	<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
 	<script>modelStatus="{{modelStatus}}"</script>
-	<script>currentUser="{{datastoreNames.get('currentUser','test')}}"</script>
+	<script>currentUser={{datastoreNames.get('currentUser','test') | tojson}}</script>
 	<!-- Global Functions -->
 	<script type="text/javascript">
 		$(document).ready(function(){
@@ -38,8 +39,9 @@
 		});
 		// Clean up the non-ISO date strings we get.
 		function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-		pointStart = dateOb(allOutputData.timeStamps[0])
-		pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+		pointStart = allOutputData && dateOb(allOutputData.timeStamps[0])
+		const hoursPerSample = allInputData && {minutes: 1/60, hours: 1, days: 24}[allInputData.simLengthUnits]
+		pointInterval = hoursPerSample * 3600000
 		highChartsTemplate = {
 			"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 			"title":{"text":null},
@@ -124,7 +126,7 @@
 
 		function restoreInputs() {
 			// Restore all the input values that were used and stored in allInputData.json
-			gebi("titleText").innerHTML = allInputData.modelName
+			gebi("titleText").textContent = allInputData.modelName
 			for (index in allInputData) {
 				try {document.querySelector("#" + index).value = allInputData[index]}
 				catch(err){}
@@ -150,7 +152,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput runningInline postRunInline">
 				<label>User</label>
@@ -181,11 +183,11 @@
 				// Put the feeders in:
 				firstFeeder = true
 				for (key in allInputData) {
-					if (key.substring(0,6) == "feeder") {
+					if (/^feederName\d+$/.test(key)) {
 						var feederNum = key.substring(10,key.length)
 						// alert(feederNum)
 						var container = gebi("feederContainer")
-						var feederBlockText = '<div class="feederList shortInput"><label for="FEEDERNUM"><span class="feeder-number">FEEDERNAME</span></label>PLUSMINUS<br><input type="hidden" id="feederNameFEEDERNUM" name="feederNameFEEDERNUM" value="FEEDERNAME"><button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,FEEDERNUM);" style="display:inline-block" class="stoppedInline postRunInline">Open Editor</button></div>'
+						var feederBlockText = '<div class="feederList shortInput"><label for="FEEDERNUM"><span class="feeder-number"></span></label>PLUSMINUS<br><input type="hidden" id="feederNameFEEDERNUM" name="feederNameFEEDERNUM"><button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,FEEDERNUM);" style="display:inline-block" class="stoppedInline postRunInline">Open Editor</button></div>'
 						// First feeder has add button, the rest have minus:
 						var addButton = '<a class="add-feeder postRunInline stoppedInline" onclick="addFeeder()" title="Add feeder">&#x2295;</a>'
 						var remButton = '<a class="remove-feeder postRunInline stoppedInline" onclick="remFeeder()" title="Remove feeder">&#8854;</a>'
@@ -197,11 +199,13 @@
 						// 	var feederBlockText = feederBlockText.replace(/PLUSMINUS/g,remButton)
 						// }
 						var feederBlockText = feederBlockText.replace(/PLUSMINUS/g,"")//TODO: remove me when buttons work.
-						var feederBlockText = feederBlockText.replace(/FEEDERNAME/g, allInputData[key])
 						var feederBlockText = feederBlockText.replace(/FEEDERNUM/g, feederNum)
 						// alert(feederBlockText)
 						// alert(allInputData[key])
 						container.innerHTML += feederBlockText
+						// The feeder name is text, so set it after the markup.
+						var feederBlock = container.lastChild
+						feederBlock.querySelector("span").textContent = feederBlock.querySelector("input").value = allInputData[key]
 					}
 				}
 			</script>
@@ -209,7 +213,7 @@
 			<hr>
 			<!-- <div class="shortInput">
 				<label class="tooltip">Zip Code<span class="classic">Zip code of the planned array's geographical location.</span></label>
-				<input type="text" id="zipCode" name="zipCode" pattern="^\d{5}(?:[-\s]\d{4})?$" required="required">
+				<input type="text" id="zipCode" name="zipCode" pattern="^\d{5}(?:[\-\s]\d{4})?$" required="required">
 			</div> -->
 			<input type='hidden' id='zipCode' name='zipCode' value='64735'>
 			<div class="shortInput">
@@ -250,9 +254,31 @@
 		<script type="text/javascript">
 		if (typeof(allInputData.stderr) !== 'undefined') {
 			gebi('stopIndicator').style.visibility = 'visible'
-			gebi('errorText').innerHTML = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
+			gebi('errorText').textContent = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
 		</script>
 	</div>
+	<script type="text/javascript">
+		/* Highlight failed feeders */
+		$(window).bind("load", function(){
+			if (allOutputData != null) {
+				$("select[id*='feederName']").each(function() {
+					study = $(this).val().split("___")[1]
+					name = "feeder_" + study
+					if (allOutputData[name] == undefined) {
+						// highlight feeders in input form
+						$(this).parent("div").css("background-color", "#FFF000");
+						// render stderr to runtimeStatsReport
+						$("<pre/>").appendTo("#runtimeStatsReport")
+							.attr("id", "stderr_" + study)
+							.attr("class", "stdoutBlock")
+						gebi("stderr_" + study).textContent = study + "\n\n" + allOutputData["failures"][name]["stderr"]
+					}
+				})
+			}
+		})
+
+	</script>
+	{% if modelStatus == "finished" %}
 	<div id="output" class="postRun">
 		<p class="reportTitle postRun" style="page-break-before:always">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="powerConsumptionReport" class="tightContent postRun">
@@ -265,7 +291,7 @@
 					$("<div/>").appendTo("#powerConsumptionReport")
 						.attr("class", "studyContainer")
 						.attr("id", study)
-						.append("<div class='studyTitleBox'><p class='studyTitle'>"+study.substring(7)+"</p></div>")
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
 					// Create div of power timeseries appending to powerConsumption
 					$("<div/>").appendTo("#powerConsumptionReport .studyContainer:last")
 						.attr("id", "powerTimeSeries_" + study)
@@ -337,10 +363,12 @@
 				var cateList = []
 				for (index in studyList) {
 					study = studyList[index]
-					// energy balance bar
-					var tPower = eval(allOutputData[study].Consumption.Power.join("+"));
-					var tLosses = eval(allOutputData[study].Consumption.Losses.join("+"));
-					var tDG = eval(allOutputData[study].Consumption.DG.join("+"));
+					// Daily averages may cover only part of the first or last day.
+					const durations = allOutputData[study].Consumption.sampleHours
+					const wattHours = (sum, watts, i) => sum + watts * (durations ? durations[i] : hoursPerSample)
+					var tPower = allOutputData[study].Consumption.Power.reduce(wattHours, 0);
+					var tLosses = allOutputData[study].Consumption.Losses.reduce(wattHours, 0);
+					var tDG = allOutputData[study].Consumption.DG.reduce(wattHours, 0);
 					var tLoads = tPower + tDG - tLosses;
 					tLossesSeries["data"].push(tLosses)
 					tLoadsSeries["data"].push(tLoads)
@@ -386,7 +414,7 @@
 					$("<div/>").appendTo("#triplexMeterVoltageReport")
 						.attr("class", "studyContainer")
 						.attr("id", study)
-						.append("<div class='studyTitleBox'><p class='studyTitle'>"+study.substring(7)+"</p></div>")
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
 					$("<div/>").appendTo("#triplexMeterVoltageReport .studyContainer:last")
 						.attr("id", "triplexMeterVoltageChart_"+study)
 					triplexSeriesData = [{
@@ -460,6 +488,9 @@
 		</div>
 
 		<p class="reportTitle postRun" style="page-break-before:always">Cost Benefit Analysis <a target="_self" class="toggle">Hide / Show</a></p>
+		{% if allOutputDataDict and allOutputDataDict.values() | selectattr('Consumption', 'defined') | rejectattr('billing', 'defined') | list %}
+		<p>These saved results estimate charges from apparent power. Run the model again to bill measured real power.</p>
+		{% endif %}
 		<div id="monetizationReport" class="tightContent postRun">
 			<div class="studyContainer" style="position:relative; height: 200px">
 				<div id="monetizedPowerTimeSeries" style="position:absolute;top:0px;left:0px;width:500px;height:200px">
@@ -508,8 +539,9 @@
 					/*
 					 * HighChart template for culumative savings, data renders at recalculateCostBenefit func.
 					 */
-					intervalMap = {"minutes": 60, "hours": 3600, "days": 86400}
-					yearPercentage = intervalMap[allInputData.simLengthUnits]*(allOutputData.timeStamps.length)/(365*34*60*60.0)
+					const firstStudy = allOutputData[studyList[0]]
+					const hoursRecorded = firstStudy && firstStudy.billing ? firstStudy.billing.watts.length * firstStudy.billing.hours : hoursPerSample * allOutputData.timeStamps.length
+					const yearPercentage = hoursRecorded / (365 * 24)
 					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
 					localHighChart["chart"]["height"] = 200
 					localHighChart["chart"]["width"] = 1000
@@ -570,15 +602,19 @@
 										cap = (allInputData['equipAndInstallCost'] || 30000);
 										om = (allInputData['opAndMaintCost'] || 1000)
 									}
-									newRow.innerHTML = '<td class="studyName">' + study + '</td>' +
+									newRow.innerHTML = '<td class="studyName"></td>' +
 									'<td><input type="radio" name="baseline" class="baseline" ' + checked + '/></td>' +
-									'<td><input class="capCost" value="' + cap + '"/></td>' +
-									'<td><input class="omCost" value="' + om + '"/></td>' +
+									'<td><input class="capCost"/></td>' +
+									'<td><input class="omCost"/></td>' +
 									'<td class="capacityCost">calcMe</td>' +
 									'<td class="energyCost">calcMe</td>' +
 									'<td class="y1save">calcMe</td>' +
 									'<td class="annualSave">calcMe</td>' +
 									'<td class="payback">calcMe</td>'
+									// The study name is text, and the cost cells hold saved input values, so set them after the markup.
+									newRow.querySelector('.studyName').textContent = study
+									newRow.querySelector('.capCost').value = cap
+									newRow.querySelector('.omCost').value = om
 								}
 							}
 						</script>
@@ -588,70 +624,49 @@
 			<script type="text/javascript">
 				// render data for monetization charts
 				recalculateCostBenefit()
+				// A browser that brings the page back can restore the baseline and costs chosen before, after the line above ran.
+				window.addEventListener('pageshow', recalculateCostBenefit)
 				function recalculateCostBenefit() {
 					/*
 					 * Calculate the cost of power and energy
 					 */
-					energyRate = (parseFloat(gebi('distrEnergyRate').value) || 0.08)
-					capRate = (parseFloat(gebi('distrCapacityRate').value) || 15)
-					// Update everything not depending on baseline diff.
-					for (index in studyList) {
-						study = studyList[index]
-						if (undefined != study) {
-							// Update the capacity graph.
-							capStudyIndex = indexFind(monCapCostGraph['series'], function (x) {return x.name == study})
-							function maxAvg(arr) {max=arrMax(arr.filter(function(n){return n!=undefined})); len=arr.length; return arr.map(function(x){return max/len})}
-							powerAgged = monthAgg(allOutputData.timeStamps, allOutputData[study].Consumption.Power, maxAvg)
-							monthlyPower = powerAgged.map(function(x){return round(x*capRate/1000,4)})
-							monCapCostGraph['series'][capStudyIndex].setData(monthlyPower)
-							// Update the energy graph.
-							enStudyIndex = indexFind(monEnergyCostGraph['series'], function (x) {return x.name == study})
-							function avg(arr) {total=arrSum(arr.filter(function(n){return n!=undefined})); len=arr.length; return arr.map(function(x){return total/len})}
-							energyAgged = monthAgg(allOutputData.timeStamps, allOutputData[study].Consumption.Power, avg)
-							monthlyEnergy = energyAgged.map(function(x){return round(x*energyRate/1000,4)})
-							monEnergyCostGraph['series'][enStudyIndex].setData(monthlyEnergy)
-							// update the table:
-							thisRow = gebi('row' + study)
-							thisRow.querySelector('.capacityCost').innerHTML = round(arrSum(monthlyPower),4)
-							thisRow.querySelector('.energyCost').innerHTML = round(arrSum(monthlyEnergy),4)
-						}
+					// As before, but a box whose text is a number equal to 0 gives 0, not the default.
+					function rate(box, dflt) { return box.value.trim() && Number(box.value) === 0 ? 0 : parseFloat(box.value) || dflt }
+					const energyRate = rate(gebi('distrEnergyRate'), 0.08)
+					const capacityRate = rate(gebi('distrCapacityRate'), 15)
+					const table = gebi('additionalMetricsTable')
+					const baseline = table.querySelector('.baseline:checked') || table.querySelector('.baseline')
+					if (!baseline) return
+					baseline.checked = true
+					const costs = new Map()
+					function setSeries(chart, study, values) {
+						chart.series.find(series => series.name === study).setData(values)
 					}
-					// Calculate baseline.
-					baseRow = gebi('additionalMetricsTable').querySelector('[checked]').parentElement.parentElement
-					baseAnnual = parseFloat(baseRow.querySelector('.omCost').value) + parseFloat(baseRow.querySelector('.capacityCost').innerHTML)/yearPercentage + parseFloat(baseRow.querySelector('.energyCost').innerHTML)/yearPercentage
-					baseCost = baseAnnual + parseFloat(baseRow.querySelector('.capCost').value)
-					baseRow.querySelector('.y1save').innerHTML = '0'
-					baseRow.querySelector('.annualSave').innerHTML = '0'
-					baseRow.querySelector('.payback').innerHTML = '0'
-					// Update things that depend on the baseline diff.
-					for (index in studyList) {
-						study = studyList[index]
-						if (undefined != study) {
-							// Update the table:
-							thisRow = gebi('row' + study)
-							annualCost = parseFloat(thisRow.querySelector('.omCost').value) + parseFloat(thisRow.querySelector('.capacityCost').innerHTML)/yearPercentage + parseFloat(thisRow.querySelector('.energyCost').innerHTML)/yearPercentage
-							y1cost = annualCost + parseFloat(thisRow.querySelector('.capCost').value)
-							y1save = baseCost - y1cost
-							thisRow.querySelector('.y1save').innerHTML = round(y1save,4)
-							annualSave = baseAnnual - annualCost
-							thisRow.querySelector('.annualSave').innerHTML = round(annualSave,4)
-							thisRow.querySelector('.payback').innerHTML = round(Math.abs(y1save/annualSave),2)
-							// update the costBen graph.
-							costGrowthIndex = indexFind(costGrowthGraph['series'], function (x) {return x.name == study})
-							costSeries = []
-							for (i=0;i<30;i++) {costSeries.push(round(baseCost-y1cost+i*(baseAnnual-annualCost),4))}
-							costGrowthGraph['series'][costGrowthIndex].setData(costSeries)
-						}
+					for (const study of studyList) {
+						const row = gebi('row' + study)
+						const feeder = allOutputData[study]
+						// Older results kept only the plotted signed apparent power.
+						const billing = feeder.billing || {stamps: allOutputData.timeStamps, watts: feeder.Consumption.Power, hours: hoursPerSample}
+						const bill = gridlabMultiBill(billing.stamps, billing.watts, billing.hours, energyRate, capacityRate)
+						const points = values => values.map((cost, i) => [dateOb(billing.stamps[i]), cost])
+						setSeries(monCapCostGraph, study, points(bill.capacitySeries))
+						setSeries(monEnergyCostGraph, study, points(bill.energySeries))
+						row.querySelector('.capacityCost').textContent = round(bill.capacity, 4)
+						row.querySelector('.energyCost').textContent = round(bill.energy, 4)
+						costs.set(row, {
+							capital: parseFloat(row.querySelector('.capCost').value),
+							annual: bill.annual + parseFloat(row.querySelector('.omCost').value)
+						})
 					}
-				}
-				function monthAgg(stamps, power, func) {
-					// Aggregate a month's worth of power.
-					combo = zip([stamps,power])
-					grouped = partition(combo, function(x,y){return x[0].substring(5,7)==y[0].substring(5,7)})
-					function dropStamp(pairArr) {return pairArr.map(function(x){return x[1]})}
-					noStamps = grouped.map(dropStamp)
-					applied = noStamps.map(func)
-					return flatten1(applied)
+					const base = costs.get(baseline.closest('tr'))
+					for (const study of studyList) {
+						const row = gebi('row' + study)
+						const savings = gridlabMultiSavings(base, costs.get(row))
+						row.querySelector('.y1save').textContent = round(savings.firstYear, 4)
+						row.querySelector('.annualSave').textContent = round(savings.annual, 4)
+						row.querySelector('.payback').textContent = savings.payback === null ? 'No payback' : round(savings.payback, 2)
+						setSeries(costGrowthGraph, study, savings.cumulative)
+					}
 				}
 			</script>
 		</div>
@@ -776,102 +791,11 @@
 						.attr("id", "stdout_" + study)
 						.attr("class", "stdoutBlock")
 						.attr("style", "margin:5 0 5 0")
-					gebi("stdout_"+study).innerHTML = study + "\n"+allOutputData[study].stdout
+					gebi("stdout_"+study).textContent = study + "\n"+allOutputData[study].stdout
 				}
 				// TODO: add stderr if some failed feeders exist.
 			</script>
 		</div>
 	</div>
-	<script type="text/javascript">
-		/* Highlight failed feeders */
-		$(window).bind("load", function(){
-			if (allOutputData != null) {
-				$("select[id*='feederName']").each(function() {
-					study = $(this).val().split("___")[1]
-					name = "feeder_" + study
-					if (allOutputData[name] == undefined) {
-						// highlight feeders in input form
-						$(this).parent("div").css("background-color", "#FFF000");
-						// render stderr to runtimeStatsReport
-						$("<pre/>").appendTo("#runtimeStatsReport")
-							.attr("id", "stderr_" + study)
-							.attr("class", "stdoutBlock")
-						gebi("stderr_" + study).innerHTML = study + "\n\n" + allOutputData["failures"][name]["stderr"]
-					}
-				})
-			}
-		})
-
-	/**
-	 * Take in two arrays as [A,B], return [[a1,b1],[a2,b2,],...]
-	 */
-	function zip(arrays) {
-		return arrays[0].map(function(_,i){
-			return arrays.map(function(array){return array[i]})
-		})
-	}
-
-	/**
-	 * Group inL as compared by eqRel. Make sure the eqRel is an equivalence relation, or your brain will hurt.
-	 */
-	function partition(inL, eqRel) {
-		if (inL.length == 0) {return inL}
-		if (inL.length == 1) {return [inL]}
-		accum = []
-		work = [inL[0]]
-		for (i=1;i<inL.length;i++) {
-			if (eqRel(inL[i], work[0])) {
-				work.push(inL[i])
-			}
-			else {
-				accum.push(work)
-				work = [inL[i]]
-			}
-		}
-		accum.push(work)
-		return accum
-	}
-
-	/**
-	 * Take [A1,A2,...An] and return an in-order list of the items in each Ai.
-	 */
-	function flatten1(matrix) {
-		accum = []
-		for (i=0;i<matrix.length;i++) {
-			if (typeof matrix[i] == 'object') {
-				for (j=0;j<matrix[i].length;j++) {
-					accum.push(matrix[i][j])
-				}
-			} else {
-				accum.push(matrix[i])
-			}
-		}
-		return accum
-	}
-
-	/**
-	 * Get max of an array 
-	 */
-	function arrMax(arr) {
-		return Math.max.apply(null,arr)
-	}
-
-	/**
-	 * Sum an array.
-	 */
-	function arrSum(arr) {
-		return arr.reduce(function(x,y){return x+y})
-	}
-
-	/**
-	 * Given an array of objects, return the first one where fun(arr[i]) is true.
-	 */
-	function indexFind(arr, fun) {
-		for (i=0;i<arr.length;i++) {
-			if (fun(arr[i])) {return i}
-		}
-		return -1
-	}
-
-	</script>
+	{% endif %}
 </body>
