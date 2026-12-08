@@ -26,3 +26,32 @@ python -m omf.runAllTests omf.models.modelSkeleton
 ```
 
 The repository also provides an [OMF Dockerfile](https://github.com/nreca-bts/omf/blob/master/omf.dockerfile). The hosted version is available at [omf.coop](https://omf.coop/).
+
+## Updating a production server
+
+```bash
+sudo python3 -m omf prod_update
+```
+
+The updater stops OMF and preserves the complete `omf/data/User`, `Model`, `Feeder`, and `Network` directories before changing the checkout or reinstalling the package. This includes account hashes, sharing metadata, saved models, uploads, results, hidden files, and symlinks. Existing public models are preserved too. Git's bundled account and model files cannot replace deployed data or recreate accounts you deleted. Climate and component reference files update normally.
+
+The preserved directories are temporarily stored in a private `omf-user-data-*` directory inside `/omf/.git`, where Git checkout operations and package builds cannot replace them. They are restored before the service starts. Failed Git, installation, or restoration steps return an error without starting OMF. Any data that could not be restored remains at the recovery path printed by the updater. Resolve the error and restore that data before restarting OMF. The temporary directory is removed only after a successful update. Directory moves are atomic; separately mounted data directories fail safely before Git runs, while symlinked data directories are supported.
+
+The updater rejects overlapping updates and refuses to proceed if a previous run left unrestored data. Restore that data first rather than treating Git's temporary fixture files as the live accounts and models.
+
+### First update from an older updater
+
+Older versions run `git reset --hard` without preserving user data. Adding a file to `.gitignore` does not protect an already tracked file. Downloading the fix during an old updater run does not change the Python code already executing.
+
+Once the fix is on the server's upstream branch, run the corrected script directly for this first update. The following assumes `/omf` tracks `origin/master`; use the deployed upstream branch if different. Run these commands in a root shell:
+
+```bash
+set -eu
+git -C /omf fetch origin
+omf_update_script=$(mktemp /tmp/omf-update.XXXXXX.py)
+git -C /omf show origin/master:omf/__main__.py > "$omf_update_script"
+python3 "$omf_update_script" prod_update
+rm "$omf_update_script"
+```
+
+Subsequent updates can use `sudo python3 -m omf prod_update` normally. The updater preserves the current password; it cannot recover a password an earlier update already overwrote.
