@@ -4,7 +4,7 @@ The outageCost model analyzes a CSV file of historical outages on a feeder. It a
 
 Despite its name, the model does not compute any dollar cost. It is meant for utility reliability engineers who have outage records with times, locations and affected meters. The indices are computed in Python with pandas. The FLISR adjustment uses the OMF's FLISR switching algorithm (`omf/flisr.py`), which also runs a GridLAB-D power flow for each outage. The map uses Leaflet with OpenStreetMap tiles.
 
-The model also has options to generate synthetic faults from the historical data. These options do not currently produce results. See Assumptions and Limitations.
+The model can also generate synthetic faults from the historical data and show them on the map and on their own timeline. See Synthetic fault generation under Methodology.
 
 ## Walkthrough
 
@@ -29,12 +29,12 @@ All inputs are under **Model Specifications**. None of the text fields is checke
 | Feeder (Open Editor button; `feederName1`) | `Olin Barre Fault Test 2` | - | The feeder. It is used for the map background and for the FLISR switching topology. |
 | Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `smartswitch_outagesNew3.csv` | - | One row per outage. See Input file formats. |
 | Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
-| Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. Not currently functional. |
-| Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). |
+| Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. See Methodology. |
+| Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). Generated faults get their timeline only with `0` or `2`. |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Total customers (meters) on the feeder. This is the denominator of every index. It is not read from the feeder. |
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 200 | seconds (integer) | Outages longer than this are sustained (SAIDI, SAIFI, CAIDI, ASAI). Outages at or below it are momentary (MAIFI). |
 | Cause Filter (`causeFilter`) | 0 | - | Map only. `0` shows all causes. Any other value shows only outages whose Cause matches it exactly, for example `bird`. |
-| Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | Map only. All Components (`All`), Overhead Line, Underground Line or Triplex Line. The default hides underground-line outages. |
+| Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also gives every generated fault this component type. |
 | Fault Type Filter (`faultTypeFilter`) | All Faults (`All`) | - | Map only. Shows only outages with this GridLAB-D fault code, for example `SLG-A`, `DLG-BC`, `LL-AB`, `TLG`, `OC-A`, `OC2-AB` or `OC3`. |
 | Minimum Time Filter (`timeMinFilter`) | `2000-01-01 00:00:01` | `YYYY-MM-DD HH:MM:SS` | Map only. Earliest outage Finish time shown. |
 | Maximum Time Filter (`timeMaxFilter`) | `2000-12-15 00:00:30` | `YYYY-MM-DD HH:MM:SS` | Map only. Latest outage Finish time shown. |
@@ -47,7 +47,7 @@ All inputs are under **Model Specifications**. None of the text fields is checke
 | Duration Distribution Generator (`test`) | Dependent Normal Distributions (`dependent`) | - | How synthetic durations are drawn: Input Durations (`0`), Chi-Squared Test (`chi_square`), Kolmogorov-Smirnov Test (`p_value`) or Dependent Normal Distributions (`dependent`). |
 | Dependent Variables for Distribution (`depDist`) | Cause/time/location (`0`) | - | For Dependent Normal Distributions: the variables that durations depend on. Options are Cause/time/location, Cause/time, Cause/location, Time/location, Cause, Time or Location (`0` to `6`). |
 
-The filters affect only which outages are drawn on the map. They do not change the indices or the timelines. With the default filters some outages are hidden: all underground-line outages, outages that finish after 2000-12-15 00:00:30, outages shorter than 120 seconds, and outages that affect more than 100 meters (18 rows in the default file). For the meter filters, a blank Meters Affected cell counts as one meter.
+Apart from the Lattice Method's use of the Component Type Filter, the filters affect only which outages are drawn on the map. They do not change the indices or the timelines. With the default filters some outages are hidden: all underground-line outages, outages that finish after 2000-12-15 00:00:30, outages shorter than 120 seconds, and outages that affect more than 100 meters (18 rows in the default file). For the meter filters, a blank Meters Affected cell counts as one meter.
 
 ### Input file formats
 
@@ -92,7 +92,7 @@ tie2,ABCN,node2044520881,nodeT6246302228919964,overhead_line
 
 **Outage Timeline for Input Data.** A stacked bar chart. The x axis is the day of the year (0 to 364) of each outage's Finish time. The y axis is outage duration in seconds, with one stacked segment per outage.
 
-**Outage Timeline for Randomly Generated Faults.** The same chart for synthetic faults. It is empty unless fault generation runs, which it currently does not complete.
+**Outage Timeline for Randomly Generated Faults.** The same chart for the generated faults. It is empty unless Generate Faults? is `1` or `2` and Data to be Graphed is `0` or `2`. In that case the model also computes SAIDI, SAIFI, CAIDI, ASAI and MAIFI for the generated faults with the base formulas, but it only prints them to the server log.
 
 **Outage Map (Original Faults Marked in Blue, New Faults Marked in Red).** A Leaflet map with OpenStreetMap tiles:
 
@@ -101,7 +101,7 @@ tie2,ABCN,node2044520881,nodeT6246302228919964,overhead_line
 - Click an outage to see its start time, duration in seconds, location, cause, the meters affected and their count, line type and fault type.
 - Only outages that pass all of the map filters are drawn.
 
-**Raw output files.** These include `statsCalc.html`, `flisrStatsCalc.html`, `geoDict.js`, `geoJsonFeatures.js`, `geoJsonMap.html`, copies of the two input CSV files, and the files written by the FLISR runs (`switchStats.html` from the last row, plus the GridLAB-D `.glm` input files and the `stdout.txt` and `stderr.txt` logs).
+**Raw output files.** These include `statsCalc.html`, `flisrStatsCalc.html`, `geoDict.js`, `geoJsonFeatures.js`, `geoJsonMap.html`, copies of the two input CSV files, the feeder line coordinates the Lattice Method writes (`lines.csv` and `faultLines.csv`), and the files written by the FLISR runs (`switchStats.html` from the last row, plus the GridLAB-D `.glm` input files and the `stdout.txt` and `stderr.txt` logs).
 
 ## Methodology
 
@@ -128,18 +128,25 @@ FLISR reports as powered every node that is still connected to a source after sw
 - CAIDI = SAIDI / SAIFI, rounded to an integer
 - ASAI = 1 - (customer-hours) / (N x 8760)
 
-**Synthetic fault generation (not currently functional).** The Simple Method samples locations, start times, durations and causes from frequency tables built from the input rows. The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and moves it to the nearest feeder line. Durations are drawn in one of these ways, depending on Duration Distribution Generator:
+**Synthetic fault generation.** Both methods build frequency tables from the input rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
+
+- The Simple Method copies the Location, Component Type and Meters Affected of one input row, choosing each combination as often as it occurs in the input. Its faults therefore sit exactly on input outage locations.
+- The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and moves it onto the feeder near that point (see Assumptions and Limitations). Meters Affected is copied from the first input outage on the nearest line that had an outage, and Component Type is the Component Type Filter.
+
+Durations are drawn in one of these ways, depending on Duration Distribution Generator:
 
 - resampled from the input (Input Durations);
 - from one of ten scipy distributions fitted to the data (Chi-Squared or Kolmogorov-Smirnov);
-- from a normal distribution whose mean is the average of the median durations conditioned on cause, time and location (Dependent Normal Distributions).
+- from a normal distribution whose mean is the average of the median durations conditioned on cause, time and location (Dependent Normal Distributions). Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+
+The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 
 ## Assumptions and Limitations
 
 - No cost is calculated, despite the model name.
 - Number of Customers is entered by hand. It is not counted from the feeder.
 - No major-event-day exclusion or other IEEE 1366 adjustments are applied.
-- The map filters change only the map.
+- The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.
 - The FLISR table uses different units from the base table: hours instead of minutes, and no division by years.
 - On the default data, the FLISR adjustment removes nearly every affected meter, so the FLISR table does not estimate a FLISR benefit:
   - Numeric `Object Name` values (as in the default file) are read as numbers and never match the feeder's line names, which are text. No fault is located, so nothing is isolated and no tie is closed.
@@ -149,11 +156,15 @@ FLISR reports as powered every node that is still connected to a source after sw
 - FLISR runs once per outage row, and each run includes a GridLAB-D power flow whose results are not used. On the default feeder that GridLAB-D run fails, because the feeder includes a `schedules.glm` file that is not supplied, and the failure is not reported. Large outage files make the model slow.
 - When called from this model, FLISR always uses its non-radial mode.
 - In the FLISR table, a blank Meters Affected cell is counted as one affected meter. The base table skips such rows.
-- Synthetic fault generation does not complete:
-  - The Simple Method fails while counting the input outages by location. A blank Location, Component Type or Meters Affected cell is read as a number, so on the default file (25 blank Meters Affected cells) the run stops with "can only concatenate str (not "float") to str". A file without such blanks stops at the next step, which uses Python 2 dictionary methods.
-  - Showing generated faults (Data to be Graphed `0` or `2`) fails when the model computes their indices.
+- Synthetic fault generation:
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
-  - Dependent Variables for Distribution options other than Cause/time/location fail.
+  - Their indices are only printed to the server log.
+  - The Lattice Method places each fault next to the starting node of the feeder line whose starting node is nearest the sampled grid point, not at the nearest point on a line, because its projection onto each line divides by the line's length only once.
+  - The Lattice Method needs a Component Type Filter that names a component type found in the outage file. With All Components, or with Triplex Line on the default file, the run stops with a KeyError. On the default data it takes about 45 seconds for 1,000 faults. The Simple Method takes a few seconds.
+  - The Simple Method is meant to skip rows whose Fault Type is `None`, but pandas 2 and later reads `None` as a blank cell, so those rows (29 in the default file) are used.
+  - A blank Location or Component Type cell stops the Simple Method with a KeyError.
+  - Dependent Variables for Distribution options other than Cause/time/location stop the run.
+  - On the default file the Chi-Squared Test option stops the run: it selects the gamma distribution and then passes it one parameter too many.
   - The Chi-Squared and Kolmogorov-Smirnov options fit distributions to the rank of each duration, not to the durations in seconds. Both options then select the worst-fitting distribution: the highest chi-square statistic or the lowest p-value.
 - The outage timeline has 365 day bins, so an outage that finishes on December 31 of a leap year (day 366) stops the run.
 - Sustained Outage Threshold must be a whole number of seconds. A decimal value makes the run fail.
