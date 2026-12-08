@@ -6,7 +6,7 @@ The OMF is a tool for simulating power systems behavior in order to provide a co
 
 This tutorial will lead the user through an ad hoc solar analysis model, and showcase the other solar models that are available on the OMF.
 
-**Please note that there have been some interface changes since this tutorial was written, so some of the menu options and button locations will look different.**
+**Please note that there have been some interface changes since this tutorial was written, so some of the menu options and button locations will look different. The Feeders page and Grid Editor in section 3 are gone: each feeder now belongs to a model and is edited in the [GIS feeder editor](Other-~-gridEdit.md). The [gridlabMulti guide](Models-~-gridlabMulti.md) describes the current page for the model in section 4.**
 
 **System Requirements**: The OMF is compatible with Chrome. There are no hardware requirements as the model is run in the cloud.
 
@@ -71,6 +71,8 @@ In the top middle of the homepage are the links **Models** (selected by default)
 
 
 ## 3. Feeder Editing
+
+*This section shows the retired Feeders page and Grid Editor. To edit a feeder now, open its model and click **Open Editor** next to the feeder; the [GIS feeder editor guide](Other-~-gridEdit.md) explains the editor.*
 
 ![Picture 4](images/solarAnalysisWalk_Picture_4.jpg)
 

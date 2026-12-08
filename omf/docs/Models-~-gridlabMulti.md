@@ -15,7 +15,7 @@ Choose **gridlabMulti** from the New Model menu on the OMF home page, give the m
 
 The default run simulates 24 hours starting 2012-04-01 at a one-hour step, using Kansas City, MO weather (`omf/data/Climate/MO-KANSAS_CITY.tmy2`). Click **Run Model**. The page refreshes every 5 seconds until the run finishes. Large feeders or year-long simulations can take hours.
 
-Each feeder in the model is listed with its name and an **Open Editor** button. Use it to edit that feeder in the OMF feeder editor before running. For an introduction to feeder editing, see the [OMF tutorial](Other-~-Walkthrough-of-a-Solar-Analysis.md). Feeders cannot be added to or removed from the model page. The model simulates every `.omd` feeder file in the model's folder, which is the two default feeders unless they are changed outside the page.
+Each feeder in the model is listed with its name and an **Open Editor** button. Use it to edit that feeder before running; see the [GIS feeder editor guide](Other-~-gridEdit.md). Feeders cannot be added to or removed from the model page. The model simulates every `.omd` feeder file in the model's folder, which is the two default feeders unless they are changed outside the page.
 
 ### Inputs
 
