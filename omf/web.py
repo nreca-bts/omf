@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections, codecs
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs
 from contextlib import contextmanager
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -106,6 +106,30 @@ def _bounded_log_line_count():
 	return max(1, min(line_count, OMF_STATS_MAX_LOG_LINES))
 
 
+def _read_last_lines(path, line_count):
+	'''
+	Return the last line_count lines of a file as reading it in text mode would give them (lines end at LF, CRLF or CR;
+	UTF-8 with bad bytes replaced), but read backward from the end, so a large log costs no more than its tail.
+	'''
+	with open(path, 'rb') as f:
+		end = f.seek(0, os.SEEK_END)
+		block = 64 * 1024
+		while True:
+			start = max(0, end - block)
+			f.seek(start)
+			data = f.read(end - start)
+			# More line breaks than lines wanted: the first, possibly partial, line can be dropped.
+			if start == 0 or data.count(b'\n') + data.count(b'\r') - data.count(b'\r\n') > line_count:
+				break
+			block *= 2
+	lines = data.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+	if lines[-1] == '':
+		lines.pop()
+	if start > 0:
+		lines.pop(0)
+	return lines[-line_count:]
+
+
 def _tail_log_file(log_name, line_count):
 	"""
 	Internal helper for web tail log file processing.
@@ -127,8 +151,7 @@ def _tail_log_file(log_name, line_count):
 		stat = os.stat(log_path)
 		log_info['size'] = stat.st_size
 		log_info['modified'] = dt.datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
-		with open(log_path, 'r', encoding='utf-8', errors='replace') as log_file:
-			log_info['lines'] = [line.rstrip('\n') for line in collections.deque(log_file, maxlen=line_count)]
+		log_info['lines'] = _read_last_lines(log_path, line_count)
 	except OSError as e:
 		log_info['error'] = str(e)
 	return log_info
