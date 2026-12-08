@@ -1,8 +1,10 @@
 import collections
+import datetime
 import json
 import os
 import re
 import tempfile
+import threading
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -140,7 +142,6 @@ class OmfStatsTests(unittest.TestCase):
 
     def test_gen_all_images_needs_no_scratch_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.makedirs(os.path.join(tmp, 'static'))
             model = os.path.join(tmp, 'data', 'Model', 'admin', 'test')
             os.makedirs(model)
             with open(os.path.join(model, 'allInputData.json'), 'w') as f:
@@ -149,8 +150,107 @@ class OmfStatsTests(unittest.TestCase):
                 f.write(log_line('1.0.0.1', 'curl/8.5.0'))
             with patch.object(omf, 'omfDir', tmp), patch.object(omfStats, '__file__', os.path.join(tmp, 'omfStats.py')):
                 omfStats.genAllImages()
-            self.assertEqual(sorted(os.listdir(tmp)), ['data', 'omf.access.log', 'static'])
-            self.assertEqual(sorted(os.listdir(os.path.join(tmp, 'static'))), ['ipLoc.html', 'model_db_stats.png', 'traffic_log_stats.png'])
+            self.assertEqual(sorted(os.listdir(tmp)), ['data', 'ipLoc.html', 'model_db_stats.png', 'omf.access.log', 'traffic_log_stats.png'])
+
+
+@unittest.skipIf(os.name == 'nt', 'Without fcntl locks the page cannot tell that a regeneration is running.')
+class OmfStatsPageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = temp.name
+        os.makedirs(os.path.join(self.root, 'data', 'User'))
+        for name in ('admin', 'someone'):
+            with open(os.path.join(self.root, 'data', 'User', name + '.json'), 'w') as f:
+                json.dump({'username': name}, f)
+        for patcher in (
+            patch.object(web, '_omfDir', self.root),
+            patch.object(web, 'path_manager', web.PathManager(self.root)),
+            patch.object(web, '_send_email', side_effect=AssertionError('no email')),
+            patch.object(web, 'Process'),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        web.Process.return_value.is_alive.return_value = False
+        self.client = web.app.test_client()
+        self.log_in('admin')
+
+    def log_in(self, name):
+        with self.client.session_transaction() as session:
+            session['_user_id'] = name
+            session['_csrf_token'] = 'test-token'
+
+    def page(self):
+        return self.client.get('/omfStats').get_data(as_text=True)
+
+    def regenerate(self, data={'_csrf_token': 'test-token'}):
+        return self.client.post('/regenOmfStats', data=data, headers={'Origin': 'http://localhost:5001'})
+
+    def test_page_shows_when_the_stats_were_generated(self):
+        self.assertIn('Stats have not been generated yet.', self.page())
+        for name in web.OMF_STATS_FILES:
+            path = os.path.join(self.root, name)
+            open(path, 'w').close()
+            os.utime(path, (1700000000, 1700000000))
+        page = self.page()
+        for name in web.OMF_STATS_FILES:
+            self.assertIn('src="/omfStats/{}?v=1700000000"'.format(name), page)
+        self.assertIn('Stats generated {}.'.format(datetime.datetime.fromtimestamp(1700000000).strftime('%Y-%m-%d %H:%M:%S')), page)
+
+    def test_regenerate_starts_a_background_process(self):
+        response = self.regenerate()
+        self.assertEqual((response.status_code, response.location), (302, '/omfStats'))
+        web.Process.assert_called_once_with(target=web._regen_omf_stats, args=[])
+        web.Process.return_value.start.assert_called_once_with()
+
+    def test_page_shows_a_running_regeneration_and_regenerate_waits_for_it(self):
+        with open(os.path.join(self.root, web.OMF_STATS_LOCK_NAME), 'a') as lock_file:
+            web.fcntl.flock(lock_file, web.fcntl.LOCK_EX)
+            page = self.page()
+            self.assertIn('Regenerating stats since', page)
+            self.assertIn('Reload the page to see when it finishes.', page)
+            self.assertNotIn('http-equiv="refresh"', page)
+            self.assertIn('disabled>Regenerate Stats', page)
+            self.assertEqual(self.regenerate().location, '/omfStats')
+            web.Process.assert_not_called()
+            with patch.object(omfStats, 'genAllImages') as gen_all_images:
+                web._regen_omf_stats()
+            gen_all_images.assert_not_called()
+        self.assertNotIn('Regenerating stats since', self.page())
+
+    def test_regeneration_holds_the_lock_until_it_finishes(self):
+        started = []
+        with patch.object(omfStats, 'genAllImages', side_effect=lambda: started.append(web._omf_stats_regen_started())):
+            web._regen_omf_stats()
+        self.assertIsNotNone(started[0])
+        self.assertIsNone(web._omf_stats_regen_started())
+
+    def test_a_page_load_does_not_stop_a_regeneration(self):
+        # A page load holds a shared lock for a moment to see whether a regeneration is running.
+        with open(os.path.join(self.root, web.OMF_STATS_LOCK_NAME), 'a') as lock_file:
+            web.fcntl.flock(lock_file, web.fcntl.LOCK_SH)
+            threading.Timer(0.1, web.fcntl.flock, (lock_file, web.fcntl.LOCK_UN)).start()
+            with patch.object(omfStats, 'genAllImages') as gen_all_images:
+                web._regen_omf_stats()
+        gen_all_images.assert_called_once_with()
+
+    def test_only_admin_can_see_the_stats_files(self):
+        for name in ('ipLoc.html', 'omf.access.log'):
+            with open(os.path.join(self.root, name), 'w') as f:
+                f.write('visitor locations')
+        with self.client.get('/omfStats/ipLoc.html') as response:
+            self.assertEqual((response.status_code, response.get_data(as_text=True)), (200, 'visitor locations'))
+        self.assertEqual(self.client.get('/omfStats/omf.access.log').status_code, 404)
+        self.assertIn('/login_page', web.app.test_client().get('/omfStats/ipLoc.html').location)
+        self.log_in('someone')
+        self.assertEqual(self.client.get('/omfStats/ipLoc.html').location, '/')
+
+    def test_only_admin_can_see_or_regenerate_and_only_with_the_csrf_token(self):
+        self.assertEqual(self.regenerate(data={}).status_code, 403)
+        self.log_in('someone')
+        self.assertEqual(self.client.get('/omfStats').location, '/')
+        self.assertEqual(self.regenerate().location, '/')
+        web.Process.assert_not_called()
 
 
 if __name__ == '__main__':

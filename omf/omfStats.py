@@ -68,15 +68,16 @@ def genModelDatabase(outPath):
 
 def genAllImages():
 	'''Regenerate the stats images and the map of visitor locations from the models and the access log.'''
+	# Beside the logs, not in the public omf/static: web.py serves these files to the admin only.
 	path_prefix = os.path.dirname(__file__)
 	# A temporary folder, since omf/scratch is not part of an installed package.
 	with tempfile.TemporaryDirectory() as tempDir:
 		model_db_path = os.path.join(tempDir, 'modelDatabase.tsv')
 		genModelDatabase(model_db_path)
-		modelDatabaseStats(model_db_path, os.path.join(path_prefix, 'static/model_db_stats.png'))
+		modelDatabaseStats(model_db_path, os.path.join(path_prefix, 'model_db_stats.png'))
 	log_path = os.path.join(path_prefix, 'omf.access.log')
 	if os.path.exists(log_path): # Only gunicorn writes this log.
-		trafficLogStats(log_path, os.path.join(path_prefix, 'static/traffic_log_stats.png'))
+		trafficLogStats(log_path, os.path.join(path_prefix, 'traffic_log_stats.png'))
 
 def modelDatabaseStats(dataFilePath, outFilePath):
 	# Last run:

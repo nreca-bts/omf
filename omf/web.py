@@ -69,6 +69,8 @@ COMPRESS_MIMETYPES = {
 OMF_STATS_LOG_NAMES = ('omf.access.log', 'omf.error.log')
 OMF_STATS_DEFAULT_LOG_LINES = 250
 OMF_STATS_MAX_LOG_LINES = 1000
+OMF_STATS_FILES = ('model_db_stats.png', 'traffic_log_stats.png', 'ipLoc.html')
+OMF_STATS_LOCK_NAME = 'omfStats.lock'
 
 
 def _add_vary_header(response, value):
@@ -166,6 +168,60 @@ def _get_omf_stats_logs():
 		'line_count': line_count,
 		'max_line_count': OMF_STATS_MAX_LOG_LINES,
 		'logs': [_tail_log_file(log_name, line_count) for log_name in OMF_STATS_LOG_NAMES]
+	}
+
+
+def _omf_stats_regen_started():
+	'''
+	Return when the running stats regeneration started, or None when none is running. The regeneration holds a lock on
+	OMF_STATS_LOCK_NAME, which every gunicorn worker can test and which goes away with the process, even if it dies.
+	'''
+	lock_path = os.path.join(_omfDir, OMF_STATS_LOCK_NAME)
+	try:
+		with open(lock_path) as lock_file:
+			fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+	except BlockingIOError:
+		return dt.datetime.fromtimestamp(os.path.getmtime(lock_path)).strftime('%Y-%m-%d %H:%M:%S')
+	except OSError:
+		pass
+	return None
+
+
+def _regen_omf_stats():
+	'''Regenerate the stats files while holding the lock that shows every worker a regeneration is running.'''
+	lock_path = os.path.join(_omfDir, OMF_STATS_LOCK_NAME)
+	with open(lock_path, 'a') as lock_file:
+		# A page load holds a shared lock for an instant to see whether a regeneration is running, so only a lock that
+		# stays taken for a second means another regeneration holds it.
+		for _ in range(100):
+			try:
+				fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+				break
+			except BlockingIOError:
+				time.sleep(0.01)
+		else:
+			return # Another worker started one first.
+		os.utime(lock_path) # Record when it started.
+		omfStats.genAllImages()
+
+
+def _get_omf_stats_images():
+	'''
+	Return URLs for the generated stats files that exist, cache-busted by modification time, when the newest was
+	written, and when a regeneration that is still running started.
+	'''
+	urls, generated = {}, None
+	for name in OMF_STATS_FILES:
+		try:
+			mtime = os.path.getmtime(os.path.join(_omfDir, name))
+		except OSError:
+			continue
+		urls[name] = url_for('omfStatsFile', name=name, v=int(mtime))
+		generated = max(generated or mtime, mtime)
+	return {
+		'stats_urls': urls,
+		'stats_generated': dt.datetime.fromtimestamp(generated).strftime('%Y-%m-%d %H:%M:%S') if generated else None,
+		'stats_regen_started': _omf_stats_regen_started()
 	}
 
 
@@ -1280,18 +1336,33 @@ def omfStatsView():
 	'''Render log visualizations.'''
 	if User.cu() != "admin":
 		return redirect("/")
-	log_context = _get_omf_stats_logs()
-	return render_template("omfStats.html", **log_context)
+	return render_template("omfStats.html", **_get_omf_stats_logs(), **_get_omf_stats_images())
+
+
+@app.route("/omfStats/<name>")
+@login_required
+def omfStatsFile(name):
+	'''Serve a generated stats file. They are for the admin only: the map shows where visitors are.'''
+	if User.cu() != "admin":
+		return redirect("/")
+	if name not in OMF_STATS_FILES:
+		abort(404)
+	return send_from_directory(_omfDir, name)
 
 
 @app.route("/regenOmfStats", methods=["POST"])
 @login_required
 def regenOmfStats():
-	'''Regenarate stats images.'''
+	'''Regenerate the stats images in the background, unless that is already running.'''
 	if User.cu() != "admin":
 		return redirect("/")
-	genImagesProc = Process(target=omfStats.genAllImages, args=[])
-	genImagesProc.start()
+	if not _omf_stats_regen_started():
+		genImagesProc = Process(target=_regen_omf_stats, args=[])
+		genImagesProc.start()
+		# Give it a moment to take the lock, so the page we redirect to shows it running.
+		deadline = time.time() + 5
+		while genImagesProc.is_alive() and not _omf_stats_regen_started() and time.time() < deadline:
+			time.sleep(0.05)
 	return redirect("/omfStats")
 
 

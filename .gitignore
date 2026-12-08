@@ -43,9 +43,10 @@ omf/static/testFiles/bavarian_solar.omd
 omf/static/testFiles/turkey_solar.omd
 .idea/
 omf/scratch/modelDatabase.tsv
-omf/static/ipLoc.html
-omf/static/model_db_stats.png
-omf/static/traffic_log_stats.png
+omf/ipLoc.html
+omf/model_db_stats.png
+omf/traffic_log_stats.png
+omf/omfStats.lock
 omf/solvers/nilmtk/*
 omf/scratch/faultLabeledMeterData/*
 !omf/scratch/faultLabeledMeterData/code/
