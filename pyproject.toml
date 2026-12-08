@@ -46,7 +46,7 @@ dependencies = [
   "OpenDSSDirect.py[extras]",
   "seaborn",
   "pandapower>=3.1.2,<3.2",
-  "matpowercaseframes",
+  "PYPOWER>=5.1.18",
   "openpyxl",
   "shapely",
   "nrel-pysam>=7.0.0",
