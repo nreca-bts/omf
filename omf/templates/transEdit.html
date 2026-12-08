@@ -1272,6 +1272,8 @@ async function startConversion(elementName, formId, nextAction) {
 		removeProgressDialog();
 		if (jqXHR.status === 409) {
 			alert('A network with that name already exists. Please choose a different name.');
+		} else if (jqXHR.status === 423) {
+			alert('Another import into this model is still running. Try again when it finishes.');
 		} else {
 			alert('The server raised an error during the import.');
 		}

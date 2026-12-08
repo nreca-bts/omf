@@ -1846,6 +1846,9 @@ def matpowerImport(owner):
 	''' API for importing a MATPOWER network. '''
 	modelName = request.form.get('modelName', '')
 	model_dir, con_file_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'ZPID.txt')]
+	# Refuse a second import while one runs: it would delete the running import's file, and whichever finished first would remove the other's ZPID.txt.
+	if os.path.isfile(con_file_path):
+		return 'Another import into this model is still running', 423
 	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	# Delete existing .m files to not clutter model.
 	for filename in _safe_list_dir(model_dir):
@@ -1898,6 +1901,9 @@ def cimImport(owner):
 	modelName = request.form.get('modelName', '')
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	con_file_path = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
+	# Refuse a second import while one runs, as matpowerImport does.
+	if os.path.isfile(con_file_path):
+		return 'Another import into this model is still running', 423
 	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	for filename in _safe_list_dir(model_dir):
 		if filename.startswith('cim_import_'):
