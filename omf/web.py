@@ -1488,7 +1488,7 @@ def duplicateModel(owner, modelName):
 	shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
 	# Remove transient PID and error files so the duplicate doesn't appear
 	# "running" and cancelling it won't kill the original model's process.
-	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt',
+	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
 			'gridError.txt', 'error.txt', 'weatherError.txt', 'matError.txt', 'cimError.txt']:
 		p = os.path.join(destination_path, name)
 		if os.path.isfile(p):
