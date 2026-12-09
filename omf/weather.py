@@ -631,8 +631,8 @@ def _merge_hourly_subhourly(hourly, subhourly, insert_idx):
 	start_date = dt.datetime(2000, 1, 1, 0, 0, 0) # arbitrary datetime, this could be any year
 	hour = dt.timedelta(hours=1)
 	for i in range(len(hourly)):
-		dt = start_date + hour * i
-		gridlabd_date = '{}:{}:{}:{}:{}'.format(dt.month, dt.day, dt.hour, dt.minute, dt.second)
+		date = start_date + hour * i
+		gridlabd_date = '{}:{}:{}:{}:{}'.format(date.month, date.day, date.hour, date.minute, date.second)
 		row = [gridlabd_date]
 		for j in range(len(hourly[i])):
 			if insert_idx == j:
