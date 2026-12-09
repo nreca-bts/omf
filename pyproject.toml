@@ -59,6 +59,10 @@ ml = [
   "tensorflow",
   "prophet",
 ]
+geoip = [
+  "maxminddb",
+  "maxminddb-geolite2",
+]
 
 [project.urls]
 Homepage = "https://omf.coop/"

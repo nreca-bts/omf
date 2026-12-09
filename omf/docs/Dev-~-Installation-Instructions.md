@@ -6,6 +6,8 @@ Install OMF from GitHub in a Python environment with Git available. CI uses Pyth
 python -m pip install 'git+https://github.com/nreca-bts/omf'
 ```
 
+The admin's OMF Stats page needs the optional `geoip` extra for its visitor map and country chart: `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`.
+
 Check the installed model and OpenDSS on Linux, macOS, or Windows.
 
 ```bash

@@ -3,8 +3,10 @@ import datetime
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
+import types
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -101,7 +103,7 @@ class OmfStatsTests(unittest.TestCase):
             with zipfile.ZipFile(path + '.zip', 'w') as z:
                 z.write(path, 'omf.access.log')
             for log_path in (path, path + '.zip'):
-                with self.subTest(log=os.path.basename(log_path)), patch.object(omfStats, 'geolite2', FakeGeolite2()):
+                with self.subTest(log=os.path.basename(log_path)), patch.dict(sys.modules, geolite2=types.SimpleNamespace(geolite2=FakeGeolite2())):
                     axes = plotted_axes(omfStats.trafficLogStats, log_path, os.path.join(tmp, 'traffic_log_stats.png'))
                     hits_by_month, countries, browsers = axes[1], axes[3], axes[4]
                     self.assertEqual([t.get_text() for t in hits_by_month.get_xticklabels()], ['19-01', '24-03'])
@@ -119,12 +121,12 @@ class OmfStatsTests(unittest.TestCase):
                     self.assertEqual(locations, [[i, -i] for i in range(1, 16)])
 
     def test_traffic_stats_without_geolite2(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(omfStats, 'geolite2', None):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, geolite2=None):
             path = os.path.join(tmp, 'omf.access.log')
             with open(path, 'w') as f:
                 f.write(log_line('1.0.0.1', 'curl/8.5.0'))
             countries = plotted_axes(omfStats.trafficLogStats, path, os.path.join(tmp, 'traffic_log_stats.png'))[3]
-            self.assertEqual(countries.get_title(), 'Hits by Country: GeoIP database not installed')
+            self.assertEqual(countries.get_title(), 'Hits by Country: GeoIP database not installed\n(install the omf[geoip] extra)')
             with open(os.path.join(tmp, 'ipLoc.html')) as f:
                 self.assertIn('[].forEach', f.read())
 

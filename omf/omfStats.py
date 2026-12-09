@@ -7,10 +7,6 @@ import os, csv, json, collections, zipfile, io, tempfile
 from datetime import datetime
 import matplotlib
 from matplotlib import pyplot as plt
-try:
-	from geolite2 import geolite2
-except ImportError:
-	geolite2 = None # The optional maxminddb-geolite2 package. Without it there are no country stats or IP locations.
 #from iso3166 import countries
 from omf.solvers import iso3166
 from jinja2 import Template
@@ -205,6 +201,10 @@ def trafficLogStats(logsPath, outFilePath):
 		# No matter what, we update the monthly count.
 		monthCount[accessDt] += 1
 		userCount[ipStr] += 1
+	try:
+		from geolite2 import geolite2
+	except ImportError:
+		geolite2 = None # The optional geoip extra. Without it there are no country stats or IP locations.
 	# Look up the country and location of each IP once, not on every hit.
 	if geolite2:
 		reader = geolite2.reader()
@@ -265,7 +265,7 @@ def trafficLogStats(logsPath, outFilePath):
 	log = collections.OrderedDict(IPCount.most_common(10))
 	plt.subplot(3, 3, 8)
 	ax = plt.gca()
-	title = 'Hits by Country. Total Countries: ' + countryTotal if geolite2 else 'Hits by Country: GeoIP database not installed'
+	title = 'Hits by Country. Total Countries: ' + countryTotal if geolite2 else 'Hits by Country: GeoIP database not installed\n(install the omf[geoip] extra)'
 	ax.set_title(title)
 	people = [x[0:14] for x in log.keys()]
 	y_pos = list(range(len(people)))
