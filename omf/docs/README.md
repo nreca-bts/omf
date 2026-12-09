@@ -7,7 +7,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 ### Getting Started
 
 * [**Create an account on omf.coop and look at the example models**](https://omf.coop/)
-* [**Walkthrough of a solar analysis**](./Other-~-Walkthrough-of-a-Solar-Analysis.md)
 * [**Using model file inputs**](./Other-~-File-Inputs.md): choose, view, edit and clear the data files a model reads.
 * A [**video overview**](https://drive.google.com/file/d/1vBv2nmYjUtIiBgowrpg0An68QHd0p3GL/view) of the OMF.
 
@@ -60,7 +59,6 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [Forecast Based Dispatch](./Other-~-Forecast-Based-Dispatch.md)
 * [GIS Feeder Editor](./Other-~-gridEdit.md)
 * [Load Profile Effect on CVR](./Other-~-Load-Profile-effect-on-CVR.md)
-* [Walkthrough of a Solar Analysis](./Other-~-Walkthrough-of-a-Solar-Analysis.md)
 * [Weather Data](./Other-~-Weather-Data.md)
 
 ### Developer Documentation
