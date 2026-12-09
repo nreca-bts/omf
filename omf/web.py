@@ -2679,10 +2679,10 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 			# Old calibration logic. Preserve for the sake of the 'tmyImport' option
 			with locked_open(omdPath) as inFile:
 				feederJson = json.load(inFile)
-			for key in feederJson['tree'].keys():
+			for key in list(feederJson['tree'].keys()):
 				if (feederJson['tree'][key].get('object') == 'climate') or (feederJson['tree'][key].get('name') == 'weatherReader'):
 					del feederJson['tree'][key]
-			for key in feederJson['attachments'].keys():
+			for key in list(feederJson['attachments'].keys()):
 				if (key.endswith('.tmy2')) or (key == 'weatherAirport.csv'):
 					del feederJson['attachments'][key]
 			# Old tmy2 weather operation
