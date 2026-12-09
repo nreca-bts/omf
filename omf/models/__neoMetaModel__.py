@@ -385,6 +385,16 @@ def inputText(modelDir, inputDict, key):
 	with open(path, encoding='utf-8-sig', errors='replace') as f:
 		return f.read()
 
+def plotlyJson(ob):
+	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists. Model pages load
+	plotly.js 1.50.1, which reads the base64 typed arrays that plotly.py 6 and later write as missing data. '''
+	from plotly.basedatatypes import BaseFigure
+	from plotly.utils import PlotlyJSONEncoder
+	if isinstance(ob, BaseFigure):
+		# plotly.py writes base64 only for a whole figure, not for its traces and layout.
+		ob = {'data': ob.data, 'layout': ob.layout}
+	return json.dumps(ob, cls=PlotlyJSONEncoder)
+
 def cancel(modelDir):
 	''' Try to cancel a currently running model. '''
 	# Kill the GridLAB-D process if it has already been created. If GridLAB-D hasn't created a PID.txt file, or GridLAB-D never ran, keep going

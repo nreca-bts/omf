@@ -1172,9 +1172,9 @@ def work(modelDir, inputDict):
 
 	# Plotly outputs
 	layoutOb = go.Layout()
-	outData['timelineData'] = json.dumps(plotOuts.get('timeline',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['timelineData'] = plotlyJson(plotOuts.get('timeline',{}))
 	outData['timelineLayout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['timeline1Data'] = json.dumps(plotOuts.get('timeline1',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['timeline1Data'] = plotlyJson(plotOuts.get('timeline1',{}))
 	outData['timeline1Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
 
 	# Stdout/stderr.
