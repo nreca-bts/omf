@@ -166,7 +166,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Max Voltage Flicker(&percnt;)
-					<span class="classic">Higher voltage flickers will be considered violations</span>
+					<span class="classic">Larger voltage flickers, up or down, will be considered violations</span>
 				</label>
 				<input type="text" id="flickerThreshold" name="flickerThreshold" value="{{allInputDataDict.flickerThreshold}}" required="required"/>
 			</div>
@@ -495,7 +495,7 @@
 					addRow('flickerViolations', [v[0], v[1].toFixed(2) + '%', v[2]], v[3])
 				})
 			</script> 
-			<span style="color: red">Voltage flicker values greater or equal to the input flicker threshold are displayed in red</span>
+			<span style="color: red">Voltage flicker values, positive or negative, whose size is greater than or equal to the input flicker threshold are displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Line Loading</p>

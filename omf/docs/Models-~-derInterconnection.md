@@ -28,7 +28,7 @@ The **Added System Insolation Setting** input (`newGenerationInsolation`, defaul
 
 The **Max Line loading (% rating)** input (`thermalThreshold`, default 100) is the line loading, as a percentage of the link's continuous rating, at or above which values are highlighted as violations in the results.
 
-**Max Voltage Flicker (%)** (`flickerThreshold`, default 2) is the difference between the DER on and DER off voltages as a percentage of the DER on voltage, at or above which values are highlighted as violations in the results.
+**Max Voltage Flicker (%)** (`flickerThreshold`, default 2) is the difference between the DER on and DER off voltages as a percentage of the DER on voltage, up or down, at or above which values are highlighted as violations in the results.
 
 **Max Tap Position Difference** (`tapThreshold`, default 2) is the difference in regulator tap position between the DER on and DER off scenarios at or above which values are highlighted as violations.
 
@@ -63,7 +63,7 @@ The Load Flow Analysis radio buttons determine the scenario for which the load f
 
 ![max flicker](./images/derInterconnection_maxFlicker.png)
 
-**Maximum Voltage Flicker when DER is turned off:** Max flicker (%) and flicker location under the 2 different loads. Flicker is computed as 100*(1-(DER off volts/DER on volts)). The search for the maximum starts at 0, so if no node has a positive flicker value the table shows 0.00 with an empty location.
+**Maximum Voltage Flicker when DER is turned off:** Max flicker (%) and flicker location under the 2 different loads. Flicker is computed as 100*(1-(DER off volts/DER on volts)). The table shows the flicker of the largest size, with its sign, which is negative where the voltage rises when the DER turns off. The GridLAB-D version showed the largest positive flicker, or 0.00 with an empty location if no node had one.
 
 ![volt table](./images/derInterconnection_volts.png)
 
@@ -71,7 +71,7 @@ The Load Flow Analysis radio buttons determine the scenario for which the load f
 
 ![flicker table](./images/derInterconnection_flicker.png)
 
-**Voltage Flicker when DER is turned off:** Voltage flicker at every node in the feeder under the two load conditions. Flicker is computed as 100*(1-(DER off volts/DER on volts)). Negative values mean the voltage when the DER was turned off were higher than when the DER was on. Flicker values greater than or equal to the input **Max Voltage Flicker** are displayed in red.
+**Voltage Flicker when DER is turned off:** Voltage flicker at every node in the feeder under the two load conditions. Flicker is computed as 100*(1-(DER off volts/DER on volts)). Negative values mean the voltage when the DER was turned off were higher than when the DER was on. Flicker values whose size is greater than or equal to the input **Max Voltage Flicker**, positive or negative, are displayed in red; the GridLAB-D version flagged positive values only. A node with no voltage with the DER on shows 0.
 
 ![thermal loading table](./images/derInterconnection_thermal.png)
 

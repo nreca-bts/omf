@@ -278,18 +278,17 @@ def work(modelDir, inputDict):
 				flicker = copy.deepcopy(data['nodeVolts'])
 			else: # der off
 				for key in flicker.keys():
-					# calculate flicker
+					# calculate flicker, which is 0 at a node with no voltage
 					derOn = float(flicker[key])
 					derOff = float(data['nodeVolts'][key])
-					flickerVal = 100*(1-(derOff/derOn))
+					flickerVal = 100*(1-(derOff/derOn)) if derOn else 0
 					flicker[key] = flickerVal
-					# check for max
-					if maxFlickerVal <= flickerVal:
+					# check for max and violations by size, as the voltage can rise or fall when the DER turns off
+					if abs(maxFlickerVal) <= abs(flickerVal):
 						maxFlickerVal = flickerVal
 						maxFlickerLocation = key
-					# check for violations
 					content = [key, flickerVal,loadCondition+' Load',\
-					(flickerVal>=flickerThreshold)]
+					(abs(flickerVal)>=flickerThreshold)]
 					flickerViolations.append(content)
 
 		# plot flicker
