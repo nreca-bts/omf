@@ -1,12 +1,14 @@
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import omfDir, web
+from omf import omfDir, weather, web
+from omf.solvers.gridlabd import loadModelingAmi
 
 
 class InlineProcess:
@@ -92,6 +94,40 @@ class BackgroundJobTests(unittest.TestCase):
         copy = self.root / 'data/Model/owner/copy'
         self.assertEqual(sorted(p.name for p in copy.iterdir()), ['allInputData.json', 'case9.omt'])
         self.assertTrue((self.model / 'PID.txt').exists())
+
+    def test_tmy_import_replaces_existing_weather(self):
+        feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
+                '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
+            'attachments': {'old.tmy2': 'x', 'weatherAirport.csv': 'x', 'schedules.glm': 'x'}}
+        (self.model / 'f.omd').write_text(json.dumps(feeder))
+        # The import reads data/Climate/<city>.tmy2 from the working folder, which is omf/ on a server.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(omfDir)
+        response = self.post('/climateChange/owner/f', {'modelName': 'tx', 'climateImportOption': 'tmyImport', 'zipCode': '64735'})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse((self.model / 'error.txt').exists())
+        tree = json.loads((self.model / 'f.omd').read_text())['tree']
+        attachments = json.loads((self.model / 'f.omd').read_text())['attachments']
+        self.assertEqual(sorted(o['name'] for o in tree.values()), ['Climate', 'n1'])
+        self.assertEqual(sorted(attachments), ['climate.tmy2', 'schedules.glm'])
+        self.assertTrue(attachments['climate.tmy2'].strip())
+
+
+class FeederImportTests(unittest.TestCase):
+    def test_uscrn_rows_get_gridlabd_times(self):
+        rows = weather._merge_hourly_subhourly([[1, 2], [3, 4]], [[5], [6]], 1)
+        self.assertEqual(rows[1:], [['1:1:0:0:0', 1, 5, 2], ['1:1:1:0:0', 3, 6, 4]])
+
+    def test_ami_players_read_attachments_that_exist(self):
+        testFiles = Path(omfDir) / 'static/testFiles'
+        with tempfile.TemporaryDirectory() as folder:
+            omd = Path(folder) / 'feeder.omd'
+            shutil.copy(testFiles / 'Input - IEEE 13 Node.omd', omd)
+            loadModelingAmi.writeNewGlmAndPlayers(str(omd), str(testFiles / 'Input - AMI measurements 13 node.csv'), str(Path(folder) / 'amiOutput'))
+            feeder = json.loads(omd.read_text())
+        players = [o['file'] for o in feeder['tree'].values() if o.get('object') == 'player']
+        self.assertTrue(players)
+        self.assertEqual([p for p in players if p not in feeder['attachments']], [])
 
 
 class ProductionAppTests(unittest.TestCase):
