@@ -344,9 +344,9 @@ def _powerFlow(circuit, values, modelDir):
 	''' Solve circuit, a GridLAB-D feeder tree, in OpenDSS with the snapshot values gldToDss.gldTreeToDss takes, at the regulator taps that
 	GridLAB-D 4.0 has at the end of its first time step (_taps), and sum up the results as the model shows them, by name: each node's
 	average phase voltage (leaving out phases at 0 V), to 0.01 V, its nominal voltage, and that average as a share of 120 V on it; each
-	link's summed phase currents and its highest phase current per unit of its continuous rating; and each regulator's taps, whether real
-	power flows backward through any of its phases, and its summed current times the average voltage of its ends (kVA). Also return the
-	values with those taps and the notes of the solve. '''
+	link's summed phase currents and its highest phase current per unit of its continuous rating (a transformer's in amps per phase at its
+	from end); and each regulator's taps, whether real power flows backward through any of its phases, and its summed current times the
+	average voltage of its ends (kVA). Also return the values with those taps and the notes of the solve. '''
 	with warnings.catch_warnings():
 		warnings.simplefilter('ignore') # The notes of the solve give the converter's warnings.
 		obs = gldToDss._prepare(circuit, values)
@@ -359,6 +359,12 @@ def _powerFlow(circuit, values, modelDir):
 	if moved:
 		values = {**values, **{f'{name}.tap_{phase}': tap for name, phaseTaps in taps.items() for phase, tap in phaseTaps.items()}}
 		(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir, values=values, after=after)
+	for name, ob in obs.items(): # A transformer is rated in kVA: give it in amps per phase at its from end, where its current is read.
+		phases = gldToDss._phases(ob) if ob['object'] == 'transformer' else ''
+		if phases and bases.get(ob['from']):
+			config = obs.get(ob.get('configuration'), {}) # The ratings of its own phases, as a configuration can rate phases it lacks, else the total.
+			kva = sum(gldToDss._num(config, f'power{phase}_rating', 'kVA') for phase in phases) or ratings.get(name, 0)
+			ratings[name] = kva * 1000 / len(phases) / bases[ob['from']]
 	nodeVolts = {}
 	for name, phaseVolts in volts.items():
 		live = [volt for volt in phaseVolts if volt != 0.0]
@@ -548,11 +554,13 @@ def _tests():
 		regulator['sense_node'] = 'node1790318206'
 		config.update(Control='REMOTE_NODE', control_level='INDIVIDUAL', band_center='7300', band_width='60', dwell_time='5')
 		named['addedDer']['area'] = '10000 sf'
-	# GridLAB-D 4.0 moved those taps at its first time step at peak load, and gave these voltages at the sense node.
-	for status, taps, volts in (('ONLINE', (3, 2, 2), 7332.7), ('OFFLINE', (2, 2, 3), 7315.31)):
+	# GridLAB-D 4.0 moved those taps at its first time step at peak load, and gave these voltages at the sense node. With the DER on, it gave
+	# the DER's 110 kVA, 7200 V step-up transformer 22.01 A, which is 144% of its rating in amps.
+	for status, taps, volts, loading in (('ONLINE', (3, 2, 2), 7332.7, 1.4407), ('OFFLINE', (2, 2, 3), 7315.31, 0)):
 		data = powerFlow('Olin Barre Geo Modified DER', remote, status)
 		assert tuple(data['tapPositions']['tap' + phase]['regulator171929'] for phase in 'ABC') == taps, data['tapPositions']
 		assert abs(data['nodeVolts']['node1790318206'] / volts - 1) < 2e-4, 'The circuit is solved again at the new taps.'
+		assert abs(data['edgeValsPU']['addedDerStepUp'] - loading) < 0.01, data['edgeValsPU']['addedDerStepUp']
 	__neoMetaModel__.runForeground(modelLoc)
 	__neoMetaModel__.renderAndShow(modelLoc)
 	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
