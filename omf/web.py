@@ -1287,7 +1287,6 @@ def static_from_root():
 	return send_from_directory(app.static_folder, request.path[1:])
 
 
-@app.route("/docs")
 @app.route("/docs/")
 @app.route("/docs/<path:doc_path>")
 def docs(doc_path=""):
