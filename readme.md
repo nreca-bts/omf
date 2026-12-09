@@ -7,9 +7,9 @@ OMF helps electric utilities model their grids and evaluate changes such as addi
 
 #### GIS feeder editor
 
-Inspect a feeder layout and edit circuit components in the browser. [GIS editor guide](./omf/docs/Other-~-gridEdit.md)
+View a feeder on a satellite, street, or topographic map and edit its equipment in the browser. [GIS feeder editor guide](./omf/docs/Other-~-gridEdit.md)
 
-[![OMF feeder editor with a network diagram and editing menus](./omf/docs/images/gridEdit_fullPage.png)](./omf/docs/images/gridEdit_fullPage.png)
+[![GIS feeder editor showing a feeder on a satellite map with an overhead line's properties open](./omf/docs/images/mapEditor_overview.png)](./omf/docs/images/mapEditor_overview.png)
 
 #### DER interconnection
 
@@ -84,8 +84,8 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 OMF's Python libraries let you build custom studies from the same circuit, mapping, and simulation tools used by the models above.
 
 - **Reuse circuit models across tools.** Import Milsoft WindMil and CYME feeder exports. Convert GridLAB-D and compatible OpenDSS circuits to OMF's JSON feeder format (`.omd`), which stores equipment, connectivity, coordinates, and attachments. [WindMil import](./omf/docs/Other-~-Windmil-Data-Import.md) · [OpenDSS import requirements](./omf/docs/Other-~-OpenDSS-Syntax-Requirements.md)
-- **Map and edit feeder topology.** Add or move equipment and edit its electrical parameters in the browser. From Python, export a feeder as GeoJSON for GIS work, generate a standalone HTML map, or trace the shortest path between two devices. [GIS editor guide](./omf/docs/Other-~-gridEdit.md) · [Geospatial library](./omf/geo.py)
-- **Drive simulations with measured load and weather.** Apply interval meter readings as load shapes at individual feeder objects or calibrate a feeder against substation SCADA data. Pull historical temperature, wind, and irradiance series for load and generation studies. [Load modeling](./omf/docs/Other-~-gridEdit.md#scada-loadshapes) · [Weather tools](./omf/docs/Models-~-weatherPull.md)
+- **Map and edit feeder topology.** Add or move equipment and edit its electrical parameters in the browser. From Python, export a feeder as GeoJSON for GIS work, generate a standalone HTML map, or trace the shortest path between two devices. [GIS feeder editor guide](./omf/docs/Other-~-gridEdit.md) · [Geospatial library](./omf/geo.py)
+- **Drive simulations with measured load and weather.** Apply interval meter readings as load shapes at individual feeder objects or calibrate a feeder against substation SCADA data. Pull historical temperature, wind, and irradiance series for load and generation studies. [Load modeling](./omf/docs/Other-~-gridEdit.md#ami-load-modeling) · [Weather tools](./omf/docs/Models-~-weatherPull.md)
 - **Script power flow, generation, and optimization.** Run distribution studies with GridLAB-D or OpenDSS, solve MATPOWER-format transmission cases with PYPOWER, estimate solar output with PySAM, and size and dispatch microgrid resources with REopt. [Solver interfaces](./omf/solvers) · [Transmission library](./omf/transmission.py)
 - **Simplify OpenDSS feeders for larger studies.** Merge compatible line segments and aggregate secondary loads and service transformers to reduce the number of elements a simulation has to solve. [Feeder reduction guide](./omf/docs/Other-~-modelReduction.md)
 - **Prepare circuit data for sharing.** Replace equipment and bus names, move or randomize coordinates, and perturb selected electrical values on a copy of a distribution or transmission model. [Anonymization library](./omf/anonymization.py)
