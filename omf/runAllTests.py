@@ -3,7 +3,7 @@ Discover OMF modules with test entrypoints and run their module-level smoke test
 repeatable order.
 """
 
-import os, subprocess, sys, platform, pkgutil, importlib, omf, traceback, shutil
+import os, subprocess, sys, platform, pkgutil, importlib.machinery, omf, traceback, shutil
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -21,10 +21,12 @@ if platform.system()=='Windows':
 def get_all_testable_modules():
 	''' Find all modules in the OMF with ._tests() functions defined, minus the ignored modules, in name order.
 	Also return the models that have no _tests() and the modules that failed to import, so the report can list them. '''
-	# get all module names recursively
+	# get all module names recursively, leaving out binaries such as REopt's Julia system image, solvers/reopt_jl/reopt_jl.so
 	mod_names = []
-	for _, modname, _ in pkgutil.walk_packages(path=omf.__path__, prefix=omf.__name__+'.'):
-		mod_names.append(modname)
+	for finder, modname, _ in pkgutil.walk_packages(path=omf.__path__, prefix=omf.__name__+'.'):
+		spec = finder.find_spec(modname)
+		if spec is None or not isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+			mod_names.append(modname)
 	# filter out broken tests.
 	good_mod_names = sorted(set(mod_names) - set(IGNORE_FILES))
 	# get all test funcs
