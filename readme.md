@@ -13,19 +13,19 @@ View a feeder on a satellite, street, or topographic map and edit its equipment 
 
 #### DER interconnection
 
-Compare feeder voltages for scenarios with and without the proposed generator. [DER Interconnection guide](./omf/docs/Models-~-derInterconnection.md)
+Compare feeder voltages for scenarios with and without the proposed generator. [DER interconnection guide](./omf/docs/Models-~-derInterconnection.md)
 
-[![DER Interconnection load-flow results with scenario controls and a color-coded voltage map](./omf/docs/images/derInterconnection_loadFlowPlots.png)](./omf/docs/images/derInterconnection_loadFlowPlots.png)
+[![DER interconnection load-flow results with scenario controls and a color-coded voltage map](./omf/docs/images/derInterconnection_loadFlowPlots.png)](./omf/docs/images/derInterconnection_loadFlowPlots.png)
 
 #### Solar hosting capacity
 
-See how much additional solar the example feeder can host by location. [Hosting Capacity guide](./omf/docs/Models-~-hostingCapacity.md)
+See how much additional solar the example feeder can host by location. [Hosting capacity guide](./omf/docs/Models-~-hostingCapacity.md)
 
 [![Hosting capacity results mapped across an example feeder](./omf/docs/images/hostingCapacity_resultsMap.png)](./omf/docs/images/hostingCapacity_resultsMap.png)
 
 #### Microgrid resilience
 
-See how outage start time and duration affect the modeled microgrid’s ability to serve load. [Microgrid Design guide](./omf/docs/Models-~-microgridDesign.md)
+See how outage start time and duration affect the modeled microgrid's ability to serve load. [Microgrid design guide](./omf/docs/Models-~-microgridDesign.md)
 
 [![Microgrid resilience results showing hours of load served and outage survival probability](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)
 
@@ -66,7 +66,7 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | [solarFinancial](./omf/docs/Models-~-solarFinancial.md) | What is the financial return of a PV project, and how does financing affect a co-op solar plant's cost? | Site and PV specs, and installation and operating costs and energy value or, for a utility-scale plant, construction costs and financing assumptions | Generation estimates, annual and cumulative cash flow, and project returns, or a cost breakdown and levelized cost by financing structure |
 | [storagePeakShave](./omf/docs/Models-~-storagePeakShave.md) | How much could a battery save in demand charges or earn by charging at low prices and discharging at high prices, and how much storage would keep a transformer or line below its limit? | Load profile, battery specs and costs, and demand charges and dispatch strategy, hourly prices, or an equipment loading limit and upgrade costs | Monthly peak reductions, arbitrage value, or required batteries and deferral economics, with battery dispatch and cash flow or avoided cost |
 
-## Load flexibility, forecasting, and meter data
+## Load flexibility, forecasting, and meter data features
 
 | Model | Question it answers | Inputs | Outputs |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ See how outage start time and duration affect the modeled microgrid’s ability 
 | [weatherPull](./omf/docs/Models-~-weatherPull.md) | What historical weather data can I use for a model? | Data source, location or station, year, and parameter | Weather time series and downloadable CSV |
 <!-- omf-catalog:end -->
 
-## General Platform Functionality
+## General platform functionality
 
 OMF's Python libraries let you build custom studies from the same circuit, mapping, and simulation tools used by the models above.
 
