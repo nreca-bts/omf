@@ -131,8 +131,6 @@ trip,S,2001-01-01 01:00:00 EST,1169,83
 645,B,2001-01-01 01:00:00 EST,202036,107395
 ```
 
-GridLAB-D cannot open the players this tool adds at present; see [Known problems](#known-problems).
-
 ## SCADA loadshapes
 
 **Edit > SCADA loadshapes...** calibrates the loads of a GridLAB-D feeder to measured substation power. Choose a CSV file and click **Import**. On the server, the editor:
@@ -154,7 +152,6 @@ This tool does not work at present; see [Known problems](#known-problems).
 
 ## Known problems
 
-- **Add AMI profiles** adds players that GridLAB-D cannot open. Each player names the file `player_<meter>_<phase>.csv`, but the editor stores the data as the attachment `player_<meter>_<phase>.csv.player`, so a GridLAB-D run stops with "Unable to open player file".
 - **Anonymization** fails with "The anonymization process failed" when **Smooth AMI Loadshapes** is checked, unless the feeder has a `subScadaCalibrated1.player` attachment with readings on the hour. None of the chosen options are then applied.
 - **SCADA loadshapes** fails for every file with "The CSV used is incorrectly formatted": the upload step reads the file as comma-separated and the calibration reads it as tab-separated. A comma-separated file such as `FrankScadaValidCSV.csv` fails in the calibration, and a tab-separated one such as the test file `FrankScada.csv` fails on upload.
 - **Color circuit** does not color lines: coloring a line fails, so a line named in the file stays gray like the rest of the circuit.
