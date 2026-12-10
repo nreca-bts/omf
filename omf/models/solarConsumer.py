@@ -6,11 +6,9 @@ buying a rooftop system.
 
 # Python Imports
 from pathlib import Path
-import requests
-import numpy as np
+import math
 import shutil, datetime
 from os.path import join as pJoin
-from matplotlib import pyplot as plt
 
 # OMF Imports
 from omf import weather
@@ -26,62 +24,38 @@ hidden = False
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 
-	### Get inputs for system design parameters
-	lat = float( inputDict['latitude'] )
-	long = float( inputDict['longitude'] )
+	# Older runs saved the parsed demand list in place of the editable CSV field.
+	demand = inputDict["monthlyDemand"]
+	if isinstance(demand, list):
+		demand = inputDict["monthlyDemand"] = ",".join(map(str, demand))
+	monthly = [float(x) for x in demand.split(",")]
+	if len(monthly) != 12 or not all(math.isfinite(x) and x >= 0 for x in monthly) or not sum(monthly):
+		raise ValueError("Enter twelve nonnegative monthly demands with positive annual consumption.")
+	years = float(inputDict["years"])
+	if not years.is_integer() or not 1 <= years <= 100:
+		raise ValueError("Projected system life must be 1 to 100 whole years.")
+	lat, long = float(inputDict["latitude"]), float(inputDict["longitude"])
+	design = dict(inputDict, systemSize=inputDict["SystemSize"], tilt=45, azimuth=180,
+		trackingMode=0, losses=15.53)
+	sys_design = pysam._pysam_sysDesignSetup(design, lat, long)
+	response = weather.nlr_get_nsrdb_data(data_set="goes_tmy", longitude=long, latitude=lat,
+		year="tmy", api_key=pysam.NLR_KEY, attributes=['dni,dhi,ghi,wind_speed,air_temperature'],
+		filename=Path(modelDir, "output_tmy_data.csv"))
+	if response.status_code != 200:
+		raise RuntimeError("solarConsumer.py: API request failed")
+	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	if len(results_df) != 8760:
+		raise ValueError("PVWatts must return a full typical year of hourly AC output.")
 
-	inputDict["tilt"] = 45
-	inputDict["azimuth"] = 180
-	inputDict["trackingMode"] = 0
-	inputDict["inv_eff"] = 97.5
-	inputDict["losses"] = 15.53
-	inputDict["sys_cap"] = 750
-	# lat/long get checked in nlr_get_nsrdb_data
-	lat = float( inputDict['latitude'] )
-	long = float( inputDict['longitude'] )
-	# parameter validation
-	sys_design = pysam._pysam_sysDesignSetup(inputDict, lat, long)
-	# We need DNI, DHI, GHI, windspeed, and temp
-	attributes = ['dni,dhi,ghi,wind_speed,air_temperature']
-	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_tmy", longitude=long, latitude=lat, year="tmy", api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes, filename=Path(modelDir,"output_tmy_data.csv"))
-	requestSuccess = True if nrlAPIResponse.status_code == 200 else False
-	# If getting the data was successful:
-	# - Combine data + system parameters into pvwatts model and execute
-	if requestSuccess:
-		pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
-	else:
-		raise Exception("solarConsumer.py: API request failed")
-
-	# Set the timezone to be UTC, it won't affect calculation and display, relative offset handled in pvWatts.html
-	startDateTime = "2013-01-01 00:00:00 UTC"
-
-	# Timestamp output.
-	outData = {}
-	outData['timeStamps'] = [
-		(datetime.datetime.strptime(startDateTime[0:19], '%Y-%m-%d %H:%M:%S') + datetime.timedelta(**{'hours':x})).strftime('%Y-%m-%d %H:%M:%S') + ' UTC'
-		for x in range(8760)
-	]
-	# HACK: makes it easier to calculate some things later.
-	outData["pythonTimeStamps"] = [datetime.datetime(2012,1,1,0) + x * datetime.timedelta(hours=1) for x in range(8760)]
-
-	# Geodata output.
-	outData['lat'] = lat
-	outData['lon'] = long
-	# Weather output.
-	outData["climate"] = {}
-	outData['climate']['Global Horizontal Radiation (W/m^2)'] = results_df["gh"].tolist() if "gh" in results_df else []
-	outData['climate']['Plane of Array Irradiance (W/m^2)'] = results_df["poa"].tolist() if "poa" in results_df else []
-	outData['climate']['Ambient Temperature (F)'] = results_df["tamb"].tolist() if "tamb" in results_df else []
-	outData['climate']['Cell Temperature (F)'] = results_df["tcell"].tolist() if "tcell" in results_df else []
-	outData['climate']['Wind Speed (m/s)'] = results_df["wspd"].tolist() if "wspd" in results_df else []
-	# Power generation.
-	outData['powerOutputAc'] = results_df["ac"].tolist() if "ac" in results_df else []
-
-	# TODO: INSERT TJ CODE BELOW
-	tjCode(inputDict, outData)
+	# The 8,760-hour TMY uses a non-leap calendar for both reporting and billing.
+	stamps = [datetime.datetime(2013, 1, 1) + datetime.timedelta(hours=i) for i in range(8760)]
+	outData = {
+		'lat': lat, 'lon': long, 'climate': pysam.pvwatts_climate(results_df),
+		'timeStamps': [t.strftime('%Y-%m-%d %H:%M:%S UTC') for t in stamps],
+		'pythonTimeStamps': stamps, 'powerOutputAc': results_df['ac'].tolist(),
+	}
+	tjCode(dict(inputDict, monthlyDemand=monthly), outData)
 	del outData["pythonTimeStamps"]
-	# TODO: INSERT TJ CODE ABOVE
-
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""
@@ -95,10 +69,11 @@ def tjCode(inputs, outData):
 	for k in inputs.keys():
 		try:
 			inputs[k] = float(inputs[k])
-		except:
+		except (ValueError, TypeError):
 			pass
 	inputs['years'] = int(inputs['years'])
-	inputs['monthlyDemand'] = [float(x) for x in inputs['monthlyDemand'].split(',')]
+	if isinstance(inputs['monthlyDemand'], str):
+		inputs['monthlyDemand'] = [float(x) for x in inputs['monthlyDemand'].split(',')]
 	# Associate solar output with time
 	monthlySolarOutput = list(zip(outData["powerOutputAc"],outData["pythonTimeStamps"]))
 	outData["monthlySolarGen"] = []
@@ -107,64 +82,46 @@ def tjCode(inputs, outData):
 		#convert to kWh
 		monthSum = monthSum / 1000
 		outData["monthlySolarGen"].append(monthSum)
-	# Calculate monthly energy use for all cases.
-	totalEnergyUse=[]
-	totalSolarGen=[]
-	for z in range(inputs['years']):
-		totalEnergyUse.extend([x-y for x,y in zip(inputs["monthlyDemand"],outData["monthlySolarGen"])])
-		totalSolarGen.extend(outData["monthlySolarGen"])
-		outData["monthlySolarGen"] = [.995*x for x in outData["monthlySolarGen"]]
-	# Calculating monthly bills for all cases.
-	monthlyBillsBaseCase = []
-	monthlyBillsComS = []
-	monthlyBillsRoof = []
-	monthlyBillsGrid3rdParty = []
-	monthlyBillsSolar3rdParty = []
-	monthlyBills3rdParty = []
-	# Variables for goal seeking on.
-	retailRate = inputs["retailCost"]
-	PartyRate = inputs["ThirdPartyRate"]
-	comRate = inputs["comRate"]
-	#Calculate Net Energy Metering Scenario:
-	if inputs["meteringType"]=='netEnergyMetering':
-		for x in range(inputs['years']):
-			for y in range(1,13):
-				monthlyBillsBaseCase.append(retailRate * inputs['monthlyDemand'][y-1])
-				monthlyBillsComS.append(comRate * totalEnergyUse[x*12+y-1]+inputs["comMonthlyCharge"])
-				monthlyBillsRoof.append(retailRate * totalEnergyUse[x*12+y-1]+inputs["utilitySolarMonthlyCharge"])
-				monthlyBills3rdParty.append(retailRate * totalEnergyUse[x*12+y-1]+PartyRate * totalSolarGen[x*12+y-1]+inputs["utilitySolarMonthlyCharge"])
-			retailRate = retailRate*(1+inputs["rateIncrease"]/100)
-			comRate = comRate*(1+inputs["comRateIncrease"]/100)
-			PartyRate = PartyRate*(1+inputs["ThirdPartyRateIncrease"]/100)
-	#Calculate Production Metering Scenario
-	elif inputs["meteringType"]=='production':
-		for x in range(inputs['years']):
-			for y in range(1,13):
-				monthlyBillsBaseCase.append(retailRate * inputs['monthlyDemand'][y-1])
-				monthlyBillsComS.append(comRate * inputs['monthlyDemand'][y-1]+inputs["comMonthlyCharge"] - inputs['valueOfSolarRate']*totalSolarGen[x*12+y-1])
-				monthlyBillsRoof.append(retailRate * inputs['monthlyDemand'][y-1]+inputs["utilitySolarMonthlyCharge"] - inputs['valueOfSolarRate']*totalSolarGen[x*12+y-1])
-				monthlyBills3rdParty.append(retailRate * totalEnergyUse[x*12+y-1]+PartyRate * totalSolarGen[x*12+y-1]+inputs["utilitySolarMonthlyCharge"])
-			retailRate = retailRate*(1+inputs["rateIncrease"]/100)
-			comRate = comRate*(1+inputs["comRateIncrease"]/100)
-			PartyRate = PartyRate*(1+inputs["ThirdPartyRateIncrease"]/100)
-	#Calculate Excess Metering Scenario
-	elif inputs["meteringType"]=='excessEnergyMetering':
-		for x in range(inputs['years']):
-			for y in range(1,13):
-				if totalEnergyUse[x*12+y-1]>0:
-					monthlyBillsBaseCase.append(retailRate * inputs['monthlyDemand'][y-1])
-					monthlyBillsComS.append(comRate * inputs['monthlyDemand'][y-1]+inputs["comMonthlyCharge"] - inputs['valueOfSolarRate']*totalSolarGen[x*12+y-1])
-					monthlyBillsRoof.append(retailRate * inputs['monthlyDemand'][y-1]+inputs["utilitySolarMonthlyCharge"] - inputs['valueOfSolarRate']*totalSolarGen[x*12+y-1])
-					monthlyBills3rdParty.append(retailRate * totalEnergyUse[x*12+y-1]+PartyRate * totalSolarGen[x*12+y-1]+inputs["utilitySolarMonthlyCharge"])
-				else:
-					excessSolar=abs(totalEnergyUse[x*12+y-1])
-					monthlyBillsBaseCase.append(retailRate * inputs['monthlyDemand'][y-1])
-					monthlyBillsComS.append(comRate * inputs['monthlyDemand'][y-1]+inputs["comMonthlyCharge"] - inputs['valueOfSolarRate']*excessSolar)
-					monthlyBillsRoof.append(retailRate * inputs['monthlyDemand'][y-1]+inputs["utilitySolarMonthlyCharge"] - inputs['valueOfSolarRate']*excessSolar)
-					monthlyBills3rdParty.append(retailRate * totalEnergyUse[x*12+y-1]+PartyRate * totalSolarGen[x*12+y-1]+inputs["utilitySolarMonthlyCharge"])
-			retailRate = retailRate*(1+inputs["rateIncrease"]/100)
-			comRate = comRate*(1+inputs["comRateIncrease"]/100)
-			PartyRate = PartyRate*(1+inputs["ThirdPartyRateIncrease"]/100)
+	# Keep first-year output for the report. Apply degradation only to later bills.
+	totalSolarGen = []
+	monthlyBillsBaseCase, monthlyBillsComS, monthlyBillsRoof, monthlyBills3rdParty = [], [], [], []
+
+	def gridBill(rate, demand, generation):
+		if inputs['meteringType'] == 'netEnergyMetering':
+			return rate * (demand - generation)
+		if inputs['meteringType'] == 'production':
+			return rate * demand - inputs['valueOfSolarRate'] * generation
+		if inputs['meteringType'] == 'excessEnergyMetering':
+			net = demand - generation
+			return rate * max(0, net) - inputs['valueOfSolarRate'] * max(0, -net)
+		raise ValueError("Select a supported metering type.")
+
+	for year in range(inputs['years']):
+		retail = inputs['retailCost'] * (1 + inputs['rateIncrease'] / 100) ** year
+		community = inputs['comRate'] * (1 + inputs['comRateIncrease'] / 100) ** year
+		ppa = inputs['ThirdPartyRate'] * (1 + inputs['ThirdPartyRateIncrease'] / 100) ** year
+		for demand, initial in zip(inputs['monthlyDemand'], outData['monthlySolarGen']):
+			pv = initial * 0.995 ** year
+			totalSolarGen.append(pv)
+			monthlyBillsBaseCase.append(retail * demand)
+			monthlyBillsComS.append(gridBill(community, demand, pv) + inputs["comMonthlyCharge"])
+			roof = gridBill(retail, demand, pv) + inputs["utilitySolarMonthlyCharge"]
+			monthlyBillsRoof.append(roof)
+			monthlyBills3rdParty.append(roof + ppa * pv)
+
+	# Interpolate only the remaining upfront balance in the recovery month.
+	def payback(bills, upfront):
+		balance = upfront
+		for i, (base, bill) in enumerate(zip(monthlyBillsBaseCase, bills)):
+			savings = base - bill
+			if savings >= balance:
+				return (i + (balance / savings if balance else 0)) / 12
+			balance -= savings
+		return None
+
+	outData["sppComS"] = payback(monthlyBillsComS, inputs["comUpfrontCosts"])
+	outData["spp3rdParty"] = payback(monthlyBills3rdParty, 0)
+	outData["sppRoof"] = payback(monthlyBillsRoof, inputs["roofUpfrontCosts"])
 	# Add upfront costs to the first month.
 	monthlyBillsComS[0]+= inputs["comUpfrontCosts"]
 	monthlyBillsRoof[0]+= inputs["roofUpfrontCosts"]
@@ -192,18 +149,6 @@ def tjCode(inputs, outData):
 	outData['cumulativeComS'] = cumulativeComS = [sum(monthlyBillsComS[0:i+1]) for i,d in enumerate(monthlyBillsComS)]
 	outData['cumulative3rdParty'] = cumulative3rdParty = [sum(monthlyBills3rdParty[0:i+1]) for i,d in enumerate(monthlyBills3rdParty)]
 	outData['cumulativeRoof'] = cumulativeRoof = [sum(monthlyBillsRoof[0:i+1]) for i,d in enumerate(monthlyBillsRoof)]
-	#When does communtiy solar and others beat the base case?
-	#Calculate Simple Payback of solar options
-	def spp(cashflow):
-		''' Years to pay back the initial investment. Or -1 if it never pays back. '''
-		for i, val in enumerate(cashflow):
-				net = sum(cashflow[0:i+1])
-				if net >= 0:
-						return i + (abs(float(cashflow[i-1]))/val)
-		return -1
-	outData["sppComS"] = spp([x-y for x,y in zip(monthlyBillsBaseCase, monthlyBillsComS)])/12
-	outData["spp3rdParty"] = spp([x-y for x,y in zip(monthlyBillsBaseCase, monthlyBills3rdParty)])/12
-	outData["sppRoof"] = spp([x-y for x,y in zip(monthlyBillsBaseCase, monthlyBillsRoof)])/12
 	# Green electron calculations:
 	sumDemand = sum(inputs["monthlyDemand"])*inputs['years']
 	sumSolarGen = sum(totalSolarGen)
@@ -212,41 +157,6 @@ def tjCode(inputs, outData):
 		outData["greenElectrons"]=100
 	else:
 		outData["greenElectrons"]=(sumSolarDemandDif/sumDemand)*inputs["greenFuelMix"]+(sumSolarGen/sumDemand)*100
-	# Lifetime costs to the consumer graph:
-	plt.figure()
-	plt.title('Lifetime Energy Costs')
-	plt.bar([1,2,3,4],[outData["totalCostBaseCase"],outData["totalCostComS"],outData["totalCost3rdParty"],outData["totalCostRoof"]])
-	plt.ylabel('Cost ($)')
-	plt.xticks([1.4,2.4,3.4,4.4], ['No Solar','Community Solar','Leased Rooftop','Purchased Rooftop'])
-	# # Monthly bills graph:
-	# plt.figure()
-	# plt.title('Monthly Bills')
-	# plt.plot(monthlyBillsBaseCase, color ="black")
-	# plt.plot(monthlyBillsComS, color ="blue")
-	# plt.plot(monthlyBills3rdParty, color ="red")
-	# plt.plot(monthlyBillsRoof, color ="yellow")
-	# Cumulative consumer costs over time graph:
-	plt.figure()
-	plt.title('Cumulative Costs')
-	plt.plot(cumulativeBaseCase, color='black', label='No Solar')
-	plt.plot(cumulativeComS, color='blue', label='Community Solar')
-	plt.plot(cumulative3rdParty, color='red', label='Leased Rooftop')
-	plt.plot(cumulativeRoof, color='orange', label='Purchased Rooftop')
-	plt.legend(loc='upper left')
-	# All other outputs in data table:
-	plt.figure()
-	plt.title('Costs By Purchase Type')
-	plt.axis('off')
-	plt.table(
-		loc='center',
-		rowLabels=["Base Case", "Community Solar", "Rooftop Solar", "3rd Party Solar"],
-		colLabels=["Total Cost","Total Saved", "Average Monthly Cost", "$/kWh", "Simple Payback Period", "Green Electrons"],
-		cellText=[
-			[outData["totalCostBaseCase"],"Not Available", outData["avgMonthlyBillBaseCase"],outData["kWhCostBaseCase"], "Not Available",inputs["greenFuelMix"]],
-			[outData["totalCostComS"],outData["totalSavedByComS"], outData["avgMonthlyBillComS"],outData["kWhCostComS"], outData["sppComS"], outData["greenElectrons"]],
-			[outData["totalCostRoof"],outData["totalSavedByRoof"], outData["avgMonthlyBillRoof"],outData["kWhCostRoof"], outData["sppRoof"], outData["greenElectrons"]],
-			[outData["totalCost3rdParty"],outData["totalSavedBy3rdParty"], outData["avgMonthlyBill3rdParty"],outData["kWhCost3rdParty"], outData["spp3rdParty"], outData["greenElectrons"]]])
-	# plt.show()
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
@@ -255,10 +165,7 @@ def new(modelDir):
 		"latitude": "33.2164",
 		"longitude": "-97.1292",
 		'SystemSize': 9,
-		'meteringType':
-			'netEnergyMetering', # Total cost reduced by total solar gen * retail rate.
-			#'production', # Total cost reduced by total solar gen * wholesale rate.
-			#'excessEnergyMetering', # Total cost reduced by total solar gen * retail rate; but, if generation exceeds demand (over the life of the system), only get paid wholesale rate for the excess.
+		'meteringType': 'netEnergyMetering',
 		'years':25,
 		'retailCost':0.11,
 		'valueOfSolarRate':.07,

@@ -47,7 +47,7 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Projected System Life (years)<span class="classic">How many years you expect the system to last. Up to 100 years.</span></label>
-				<input type="text" id="years" name="years" value="{{allInputDataDict.years}}" pattern="^(100|\d{1,2})(\.\d+)?$" required="required">
+				<input type="number" min="1" max="100" step="1" id="years" name="years" value="{{allInputDataDict.years}}" required="required">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Variables</p>
@@ -66,9 +66,7 @@
 				<input type="text" id="valueOfSolarRate" name="valueOfSolarRate" value="{{allInputDataDict.valueOfSolarRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Metering Type<span class="classic">netEnergyMetering: total cost reduced by total solar gen * retail rate.<br><br>
-				production: total cost reduced by total solar gen * wholesale rate.<br><br>
-				excessEnergyMetering: total cost reduced by total solar gen * retail rate; but, if generation exceeds demand (over the life of the system), only get paid wholesale rate for the excess.</span></label>
+				<label class="tooltip">Metering Type<span class="classic">Net metering credits all generation at the applicable energy rate. Production credits all generation at the Value of Solar rate. Excess metering credits only monthly surplus at that rate.</span></label>
 				<select id="meteringType" name="meteringType" value="{{allInputDataDict.meteringType}}" required="required"/>
 					<option value="netEnergyMetering" {% if allInputDataDict.meteringType == 'netEnergyMetering' %}selected{% endif %}>Net Energy Metering</option>
 					<option value="production" {% if allInputDataDict.meteringType == 'production' %}selected{% endif %}>Production</option>
@@ -113,7 +111,7 @@
 			</div>
 			<div class="shortInput" style="width:66.5%">
 				<label class="tooltip">Monthly Demand (kWh CSV)<span class="classic">12 comma-separated demand values for each month of a typical year.</span></label>
-				<input type="text" id="monthlyDemand" name="monthlyDemand" value="{{allInputDataDict.monthlyDemand}}" pattern="^(\d*)(,\d*){11}$" required="required">
+				<input type="text" id="monthlyDemand" name="monthlyDemand" value="{{allInputDataDict.monthlyDemand if allInputDataDict.monthlyDemand is string else allInputDataDict.monthlyDemand|join(',')}}" pattern="^\s*\d+(?:\.\d+)?\s*(?:,\s*\d+(?:\.\d+)?\s*){11}$" required="required">
 			</div>
 			{{ omfModelButtons }}
 		</form>
@@ -122,7 +120,7 @@
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<script id="globalOutputScripting">
-			Highcharts.setOptions({global: { useUTC: false }, credits:{enabled:false} })
+			Highcharts.setOptions({global: { useUTC: true }, credits:{enabled:false} })
 			// Clean up the non-ISO date strings we get.
 			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
 			pointStart = dateOb(allOutputData.timeStamps[0])
@@ -142,7 +140,7 @@
 					xAxis:{type:'category',tickColor:'gray',lineColor:'gray',crosshair:true},
 					yAxis:{title:{text:'Cost ($)'}},
 					title:false,
-					series:[{name:'Levelized Cost ($/MWh)', color:'green', data:levelCostData}],
+					series:[{name:'Lifetime Cost ($)', color:'green', data:levelCostData}],
 					chart:{marginBottom:40,zoomType:'disabled',renderTo:'lifetimeCostsChartDiv',type:'column', marginRight:20, marginBottom:60, marginTop:30, height:300, width:1000, backgroundColor:null},
 					tooltip:false,
 					legend:false})
@@ -152,18 +150,19 @@
 		<div id="cumulativeCostsReport" class="tightContent">
 			<div id="cumulativeCostsChartDiv"></div>
 			<script>
+				const byMonth = series => series.map((value, i) => [Date.UTC(2013, i, 1), value])
 				cumulCostChart = new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"series":{"animation":false,"pointStart":pointStart,"shadow":false,"pointInterval":Date.parse('2012-02-01')-Date.parse('2012-01-01')},"line":{"enableMouseTracking":false, "marker":{"enabled":false}}},
+					"plotOptions":{"series":{"animation":false,"shadow":false},"line":{"enableMouseTracking":false, "marker":{"enabled":false}}},
 					"xAxis":{"maxZoom":108000000, "tickColor":"gray","type":"datetime","lineColor":"gray"},
 					"rangeSelector":{"selected":1,"enabled":true,"inputDateFormat":'%Y-%m-%d'},
 					"title":{"text":null},
 					"series": [
-						{"color":"black","data":allOutputData['cumulativeBaseCase'],"name":"Base Case"},
-						{"color":"red","data":allOutputData['cumulativeComS'],"name":"Community Solar"},
-						{"color":"blue","data":allOutputData['cumulative3rdParty'],"name":"3rd Party PPA"},
-						{"color":"orange","data":allOutputData['cumulativeRoof'],"name":"Rooftop Solar"}
+						{"color":"black","data":byMonth(allOutputData['cumulativeBaseCase']),"name":"Base Case"},
+						{"color":"red","data":byMonth(allOutputData['cumulativeComS']),"name":"Community Solar"},
+						{"color":"blue","data":byMonth(allOutputData['cumulative3rdParty']),"name":"3rd Party PPA"},
+						{"color":"orange","data":byMonth(allOutputData['cumulativeRoof']),"name":"Rooftop Solar"}
 						],
-					"yAxis":{"title":{"text":"Cost ($)","style":{"color":"gray"}},"min":0},
+					"yAxis":{"title":{"text":"Cost ($)","style":{"color":"gray"}}},
 					"chart":{"zoomType":"x","marginBottom":40,"width":1000,"height":250,"marginRight":20,"renderTo":"cumulativeCostsChartDiv","type":"line"},
 					"tooltip":{"enabled":false, "valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -194,13 +193,13 @@
 					newRow = table.insertRow()
 					newRow.insertCell().innerHTML = name
 					for (i=0; i<vector.length; i++) {
-						if (vector[i] == -1) {
+						if (i === 5 && (vector[i] == null || vector[i] < 0)) {
 							cell = newRow.insertCell()
 							cell.innerHTML = "None"
 						}
 						else{
 							cell = newRow.insertCell()
-							cell.innerHTML = delimitNumbers(vector[i].toFixed(2))
+							cell.innerHTML = delimitNumbers(Number(vector[i]).toFixed(2))
 						}
 					}
 				}
@@ -225,7 +224,8 @@
 						"dashStyle": "ShortDash",
 						"width": 2,
 						"label":{"text":"Nameplate","align":"right","y":12,"x":0},
-						"value": parseFloat(allInputData.systemSize)*1000,"zIndex": 0}],"min":0},
+						"value": Number(allInputData.SystemSize)*1000,"zIndex": 0}],"min":0,
+						"max":allOutputData.powerOutputAc.reduce((a, b) => Math.max(a, b), Number(allInputData.SystemSize) * 1000) * 1.05},
 					"chart":{"zoomType":"x","marginBottom":40,"width":1000,"height":250,"marginRight":20,"renderTo":"powerTimeSeries","type":"line"},
 					"tooltip":{"enabled":false, "valueDecimals":1},
 					"legend":false})
@@ -264,7 +264,7 @@
 						"dateTimeLabelFormats":{ month: '%b', year: ''}},
 					"title":{"text":null},
 					"series":climateSeriesData,
-					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}, "min":0},
+					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
