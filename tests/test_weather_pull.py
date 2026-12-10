@@ -40,6 +40,15 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
 
+    def test_uscrn_interpolation_uses_each_instruments_valid_range(self):
+        rows = [[-1, 50], [10, -1], [20, 10], [-1, 30], [40, -1]]
+        fields = [weather.USCRNDataType(i, -1) for i in (0, 1)]
+        result = weather._extract_data(rows, fields)
+        self.assertEqual(result, [[10, 50], [10, 30], [20, 10], [30, 30], [40, 30]])
+        self.assertEqual(weather._extract_data([[-1, 50], [10, -1]], fields), [[10, 50], [10, 50]])
+        with self.assertRaisesRegex(ValueError, 'column 2'):
+            weather._extract_data([[10, -1], [20, -1]], fields)
+
     def test_uscrn_preserves_utc_hour_endings_and_gaps(self):
         payload = """12345 20200229 0100 20200228 1900 2.2 -98.08 30.62 1 2 3 4 5 500 0
 12345 20200229 0300 20200228 2100 2.2 -98.08 30.62 1 2 3 4 5 600 1

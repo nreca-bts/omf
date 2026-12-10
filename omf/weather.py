@@ -424,11 +424,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 	if hourly_rows is None:
 		raise Exception("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
 	if hourly_data_types is not None:
-		first_valid_row = _get_first_valid_row(hourly_rows, hourly_data_types)
-		last_valid_row = _get_first_valid_row(hourly_rows, hourly_data_types, reverse=True)
-		if first_valid_row is None or last_valid_row is None:
-			raise ValueError("Relevant hourly data values are missing from the USCRN data for year: \"{}\" and station: \"{}\"".format(year, station))
-		hourly_processed_data = _extract_data(first_valid_row, last_valid_row, hourly_rows, hourly_data_types, is_subhourly_data=False)
+		hourly_processed_data = _extract_data(hourly_rows, hourly_data_types, is_subhourly_data=False)
 	else:
 		hourly_processed_data = None
 	# Get subhourly data and process it
@@ -436,11 +432,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 	if subhourly_rows is None:
 		raise ValueError("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
 	if subhourly_data_types is not None:
-		first_valid_row = _get_first_valid_row(subhourly_rows, subhourly_data_types)
-		last_valid_row = _get_first_valid_row(subhourly_rows, subhourly_data_types, reverse=True)
-		if first_valid_row is None or last_valid_row is None:
-			raise ValueError("Relevant subhourly data values are missing from the USCRN data for year: \"{}\" and station: \"{}\"".format(year, station))
-		subhourly_processed_data = _extract_data(first_valid_row, last_valid_row, subhourly_rows, subhourly_data_types, is_subhourly_data=True)
+		subhourly_processed_data = _extract_data(subhourly_rows, subhourly_data_types, is_subhourly_data=True)
 	else:
 		subhourly_processed_data = None
 	# Merge the hourly and subhourly data
@@ -532,50 +524,10 @@ def _add_row_to_hourly_avg(row, hourly_avg):
 			hourly_avg[j] = val
 
 
-def _get_first_valid_row(rows, data_types, reverse=False):
-	"""
-	Iterate over the USCRN .txt file represented as a list of lists and return the first row that has all valid data for the given USCRNDataTypes.
-
-	:param rows: a list of lists that represents the USCRN .txt file
-	:type rows: list
-	:param data_types: the USCRNDataTypes to use to validate each row
-	:type data_types: list
-	:param reverse: determines whether to parse from the beginning to end of the .txt file or from the end to beginning
-	:type reverse: bool
-	:return: a row of data that has all valid values for the given USCRNDataTypes
-	:rtype: list
-	"""
-	#  Don't return a composite row because it's possible that a composite row would have values that don't make any sense together (e.g. 0 relative
-	#  humidity and 12 inches of precipitation, each pulled from different datetimes and merged into a single row)
-	if reverse:
-		rows = reversed(rows)
-	for row in rows:
-		valid = True
-		for d_type in data_types:
-			if not d_type._is_valid(row):
-				valid = False	
-		if valid:
-			return row
-
-
-def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourly_data=False):
-	"""
-	Extract the desired columns of data from the USCRN .txt file that is represented as a list of lists.
-
-	:param first_valid_row: a row of that contains all valid data values. May or may not be a row from the .txt file that is being parsed
-	:type first_valid_row: list
-	:param last_valid_row: a row that contains all valid data values. May or may not be a row from the .txt file that is being parsed
-	:type last_valid_row: list
-	:param rows: the USCRN .txt file represented as a list of lists
-	:type rows: list
-	:param data_types: a list of USCRNDataTypes that will be used to parse the the USCRN .txt file
-	:type data_types: list
-	:param is_subhourly_data: whether or not the .txt file that is being parsed is hourly or subhourly data.
-	:type is_subhourly_data: bool
-	:return: a subset of the data from the original USCRN .txt file that has had erronous data values corrected
-	:rtype: list
-	"""
-	most_recent_valid_row = first_valid_row
+def _extract_data(rows, data_types, is_subhourly_data=False):
+	"""Interpolate each USCRN measurement and optionally average five-minute readings by hour."""
+	if not rows:
+		raise ValueError("The USCRN dataset is empty.")
 	processed_data = []
 	if is_subhourly_data:
 		hourly_avg = [0] * len(rows[0])
@@ -584,12 +536,16 @@ def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourl
 		for d_type in data_types:
 			if not d_type._is_valid(row):
 				end_row_index, next_valid_value = d_type._get_next_valid_value(rows, i)
+				if i == 0 and end_row_index is None:
+					raise ValueError(f"No valid USCRN data in column {d_type.data_index + 1}.")
+				# Fill each boundary from this column's nearest observation.
+				# Other instruments may be missing on different dates.
+				previous = _str_to_num(rows[i-1][d_type.data_index]) if i else next_valid_value
 				if end_row_index is None:
 					# The correction below stops just before the next valid row.
 					end_row_index = len(rows)
-					next_valid_value = _str_to_num(last_valid_row[d_type.data_index])
-				d_type._correct_data(rows, i, end_row_index - 1, _str_to_num(most_recent_valid_row[d_type.data_index]), next_valid_value)
-		most_recent_valid_row = row
+					next_valid_value = previous
+				d_type._correct_data(rows, i, end_row_index - 1, previous, next_valid_value)
 		if is_subhourly_data:
 			_add_row_to_hourly_avg(row, hourly_avg)
 			if (i + 1) % 12 == 0:
