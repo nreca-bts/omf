@@ -139,37 +139,31 @@ def distTranslateLocations(inFeeder, translationRight, translationUp, rotation):
 	translationUp = float(translationUp)
 	#convert from degreeas to radians
 	rotation = math.radians(float(rotation))
-	biggestLat, biggestLon, smallestLat, smallestLon = 0, 0, 0, 0
+	biggestLat = biggestLon = -math.inf
+	smallestLat = smallestLon = math.inf
 	inFeeder['nodes'] = []
 	inFeeder['links'] = []
 	inFeeder['hiddenNodes'] = []
 	inFeeder['hiddenLinks'] = []
 	
 	for key in inFeeder['tree']:
-		if ('longitude' in inFeeder['tree'][key]) or ('latitude' in inFeeder['tree'][key]):
+		if ('longitude' in inFeeder['tree'][key]) and ('latitude' in inFeeder['tree'][key]):
 			longitude = float(inFeeder['tree'][key]['longitude'])
 			latitude = float(inFeeder['tree'][key]['latitude'])
 			#Translate Feeder
 			inFeeder['tree'][key]['longitude']=longitude+translationRight
 			inFeeder['tree'][key]['latitude']=latitude+translationUp
-	#Find composite midpoint to rotate around. It is the average point of the feeder's extrema
-	#Find greatest Lat, least lat, great lon, least lon, then midpoint
-	for key, value1 in inFeeder['tree'].items():
-		if 'latitude' in value1:
-			if value1['latitude']>biggestLat:
-				biggestLat = value1['latitude']
-			if value1['latitude'] < smallestLat:
-				smallestLat = value1['latitude']
-		if 'longitude' in value1:
-			if value1['longitude']>biggestLon:
-				biggestLon = value1['longitude']
-			if value1['longitude'] < smallestLon:
-				smallestLat = value1['longitude']
+			biggestLat = max(biggestLat, latitude + translationUp)
+			smallestLat = min(smallestLat, latitude + translationUp)
+			biggestLon = max(biggestLon, longitude + translationRight)
+			smallestLon = min(smallestLon, longitude + translationRight)
+	if not rotation or smallestLat == math.inf:
+		return
 	midLon = (biggestLon + smallestLon) / 2
 	midLat = (biggestLat + smallestLat) / 2
 	#Rotate
 	for key in inFeeder['tree']:
-		if ('longitude' in inFeeder['tree'][key]) or ('latitude' in inFeeder['tree'][key]):
+		if ('longitude' in inFeeder['tree'][key]) and ('latitude' in inFeeder['tree'][key]):
 			#Rotate about composite origin (midpoint)
 			#qx = ox + math.cos(angle) * (px - ox) - math.sin(angle) * (py - oy)
     		#qy = oy + math.sin(angle) * (px - ox) + math.cos(angle) * (py - oy)
@@ -527,34 +521,28 @@ def tranTranslateLocations(inNetwork, translationRight, translationUp, rotation)
 	translationUp = float(translationUp)
 	#convert from degreeas to radians
 	rotation = math.radians(float(rotation))
-	biggestLat, biggestLon, smallestLat, smallestLon = 0, 0, 0, 0
+	biggestLat = biggestLon = -math.inf
+	smallestLat = smallestLon = math.inf
 
 	#Translate First
 	for i in inNetwork['bus']:
-		if ('longitude' in inNetwork['bus'][i]) or ('latitude' in inNetwork['bus'][i]):
+		if ('longitude' in inNetwork['bus'][i]) and ('latitude' in inNetwork['bus'][i]):
 			longitude = float(inNetwork['bus'][i]['longitude'])
 			latitude = float(inNetwork['bus'][i]['latitude'])
 			#Translate Feeder
 			inNetwork['bus'][i]['longitude']=longitude+translationRight
 			inNetwork['bus'][i]['latitude']=latitude+translationUp
-	#Find composite midpoint to rotate around. It is the average point of the feeder's extrema
-	#Find greatest Lat, least lat, great lon, least lon, then midpoint
-	for key, value1 in inNetwork['bus'].items():
-		if 'latitude' in value1:
-			if value1['latitude']>biggestLat:
-				biggestLat = value1['latitude']
-			if value1['latitude'] < smallestLat:
-				smallestLat = value1['latitude']
-		if 'longitude' in value1:
-			if value1['longitude']>biggestLon:
-				biggestLon = value1['longitude']
-			if value1['longitude'] < smallestLon:
-				smallestLat = value1['longitude']
+			biggestLat = max(biggestLat, latitude + translationUp)
+			smallestLat = min(smallestLat, latitude + translationUp)
+			biggestLon = max(biggestLon, longitude + translationRight)
+			smallestLon = min(smallestLon, longitude + translationRight)
+	if not rotation or smallestLat == math.inf:
+		return
 	midLon = (biggestLon + smallestLon) / 2
 	midLat = (biggestLat + smallestLat) / 2
 	#Rotate
 	for i in inNetwork['bus']:
-		if ('longitude' in inNetwork['bus'][i]) or ('latitude' in inNetwork['bus'][i]):
+		if ('longitude' in inNetwork['bus'][i]) and ('latitude' in inNetwork['bus'][i]):
 			#Rotate about composite origin (midpoint)
 			#qx = ox + math.cos(angle) * (px - ox) - math.sin(angle) * (py - oy)
     		#qy = oy + math.sin(angle) * (px - ox) + math.cos(angle) * (py - oy)
