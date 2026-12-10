@@ -74,8 +74,9 @@ def pullAsosStations(filePath):
 	for state in states.split():
 		networks.append("%s_ASOS" % (state,))
 	with open(filePath, 'w',  newline='') as csvfile:
-		fieldnames = ['Station Id', 'Station Name', 'County', 'State', 'Latitude', 'Longitude', 'Elevation', 'Time Zone']
+		fieldnames = ['Station Id', 'Station Name', 'County', 'State', 'Longitude', 'Latitude', 'Elevation', 'Time Zone']
 		csvwriter = csv.DictWriter(csvfile, delimiter=',', fieldnames=fieldnames)
+		csvwriter.writeheader()
 		for network in networks:
 			current = []
 			current.append(network)
@@ -84,15 +85,14 @@ def pullAsosStations(filePath):
 			with urlopen(uri) as f:
 				jdict = json.load(f)
 			#map attribute to entry in csv
-			csvwriter.writeheader()
 			for site in jdict['features']:
 				currentSite = {}
 				currentSite['Station Id'] = site['properties']['sid']
 				currentSite['Station Name'] = site['properties']['sname']
 				currentSite['County'] = site['properties']['county']
 				currentSite['State'] = site['properties']['state']
-				currentSite['Latitude'] = site['geometry']['coordinates'][0]
-				currentSite['Longitude'] = site['geometry']['coordinates'][1]
+				currentSite['Longitude'] = site['geometry']['coordinates'][0]
+				currentSite['Latitude'] = site['geometry']['coordinates'][1]
 				currentSite['Elevation'] = site['properties']['elevation']
 				currentSite['Time Zone'] = site['properties']['tzname']
 				csvwriter.writerow(currentSite)
