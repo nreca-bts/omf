@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,3 +60,24 @@ class OutageGenerationTests(unittest.TestCase):
             same = pd.concat([rows.iloc[:1]] * count, ignore_index=True)
             weights, *_ = outageCost.locationMap(same, 2, pd.DataFrame(), '0')
             self.assertEqual(weights, [.25] * 4)
+
+    def test_lattice_assigns_the_type_of_the_eligible_feeder_line(self):
+        self.records((10, 'overhead_line,-103 35,bird,TLG,001'),
+                     (30, 'underground_line,-103 35,cable,SLG-A,002'))
+        feeder = Path(self.folder, 'feeder.omd')
+        tree = {'1': {'name': 'u', 'from': 'a', 'to': 'b', 'object': 'underground_line'},
+                '2': {'name': 'o', 'from': 'c', 'to': 'd', 'object': 'overhead_line'}}
+        feeder.write_text(json.dumps({'tree': tree}))
+        features = [dict(geometry=dict(type='Point', coordinates=[lon, lat]), properties=dict(name=name))
+                    for name, lon, lat in [('a', -104, 35), ('b', -102, 35), ('c', -104, 36), ('d', -102, 36)]]
+
+        def sample(component):
+            with patch.object(outageCost.geo, 'omdGeoJson', return_value={'features': features}):
+                return outageCost.randomFaultsRefined(self.csv, feeder, self.folder, 3, 1, '0', component, '0').iloc[0]
+
+        row = sample('All')
+        self.assertEqual((row['Component Type'], row['Cause']), ('underground_line', 'cable'))
+        row = sample('overhead_line')
+        self.assertEqual((row['Location'], row['Cause']), ('-103.0 36.0', 'bird'))
+        with self.assertRaisesRegex(ValueError, 'triplex_line'):
+            sample('triplex_line')

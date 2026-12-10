@@ -507,6 +507,11 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
 	outageMap = geo.omdGeoJson(pathToOmd, conversion = False)
+	# All Components permits any feeder line with matching outage history.
+	observed = set(mc['Component Type'])
+	if component != 'All' and component not in observed:
+		raise ValueError(f'No recorded outages for component type {component}.')
+	lineTypes = {}
 	with open(workDir + '/lines.csv', mode='w', newline='') as lines:
 
 		fieldnames = ['line_name', 'coords1', 'coords2']
@@ -516,11 +521,15 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 		for key in tree.keys():
 			obtype = tree[key].get('object','')
-			if obtype == 'underground_line' or obtype == 'overhead_line' or obtype == 'triplex_line':
+			if (obtype in ('underground_line', 'overhead_line', 'triplex_line') and
+					obtype in observed and component in ('All', obtype)):
+				lineTypes[str(tree[key]['name'])] = obtype
 				writer.writerow({'line_name': str(tree[key]['name']), 'coords1': nodeToCoords(outageMap, str(tree[key]['from'])), 'coords2': nodeToCoords(outageMap, str(tree[key]['to']))})
 
 	lines.close()
-	lines = pd.read_csv(workDir + '/lines.csv', dtype={'line_name': str})
+	if not lineTypes:
+		raise ValueError('No feeder lines match the selected component type and outage history.')
+	lines = pd.read_csv(workDir + '/lines.csv', dtype=str, keep_default_na=False)
 
 	nth_distance, xv, yv, lineNameMeters, durLocation = locationMap(mc, gridLines, lines, test)
 
@@ -539,7 +548,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 	faultLines.close()
 
-	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype={'line_name': str})
+	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype=str, keep_default_na=False)
 	heatMap, durCause, durTime = heatMapRefined(mc, test)
 	# Create lists to store the new outage data.
 	component_types = []
@@ -567,12 +576,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 					finish = str(datetime.datetime.strptime(start, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=duration))
 
 		# Randomly select a lattice location based on location heatmap data.
-		locRandom = random.uniform(0, 1)
-		total = nth_distance[0]
-		entry = 0
-		while total < locRandom:
-			entry += 1
-			total += nth_distance[entry]
+		entry = random.choices(range(len(nth_distance)), weights=nth_distance)[0]
 		# Get latitude and longitude by converting the 1D index to a 2D index.
 		latitudeChosen = xv[entry % gridLines]
 		longitudeChosen = yv[entry // gridLines]
@@ -580,7 +584,9 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 		# get a location that lies on a line, based on the location heat map generated, then estimate the meters affected based on nearby lines
 		# Note: if the line in question has meters affected data, just use that. Otherwise, approximation is necessary
-		trueLocation = nearestLine(location, lines, component)
+		lineName, (x, y), _ = _nearestSegment(location, lines)
+		lineType = lineTypes[lineName]
+		trueLocation = f'{x} {y}'
 		# Keep the line identity. Projecting again can select the wrong line at a shared endpoint.
 		nearest = _nearestSegment(location, faultLines)
 		metersAffected = lineNameMeters[str(nearest[0])] if nearest else ''
@@ -594,7 +600,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 				if rand <= total:
 					chooseCause = k
 					break
-			if chooseCause in heatMap['compType'][component]['causes']:
+			if chooseCause in heatMap['compType'][lineType]['causes']:
 				causefault = chooseCause
 				causeChosen = True
 		
@@ -604,7 +610,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 		
 		# Add this fault to the set of faults.
 		locations.append(trueLocation)
-		component_types.append(component)
+		component_types.append(lineType)
 		causes.append(causefault[0])
 		metersData.append(metersAffected)
 		starts.append(start)
