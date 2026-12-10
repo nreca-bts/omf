@@ -302,7 +302,8 @@ function _getAnonymizationTable(observable, controller) {
             saveFeature.setProperty('feederObjectJson', JSON.stringify(controller.observableGraph.getObservableExportData()), 'formProps');
             const saveLoadingSpan = _getSaveLoadingSpan(controller);
             modalInsert.replaceChildren(saveLoadingSpan.span);
-            await controller.submitFeature(saveFeature, saveLoadingSpan, null, false);
+            const saved = await controller.submitFeature(saveFeature, saveLoadingSpan, null, false);
+            if (!saved) return;
             modalInsert.removeEventListener('click', hideModalInsert);
             document.getElementById('modalInsert').classList.add('visible');
             modalInsert.replaceChildren(propTable.div);
@@ -572,7 +573,8 @@ function _getRenameTable(observable, controller) {
             saveFeature.setProperty('feederObjectJson', JSON.stringify(controller.observableGraph.getObservableExportData()), 'formProps')
             const saveLoadingSpan = _getSaveLoadingSpan(controller);
             modalInsert.replaceChildren(saveLoadingSpan.span);
-            await controller.submitFeature(saveFeature, saveLoadingSpan, null, false);
+            const saved = await controller.submitFeature(saveFeature, saveLoadingSpan, null, false);
+            if (!saved) return;
             document.getElementById('modalInsert').classList.add('visible');
             loadingSpan.update({text: 'Renaming feeder...'});
             modalInsert.replaceChildren(propTable.div);

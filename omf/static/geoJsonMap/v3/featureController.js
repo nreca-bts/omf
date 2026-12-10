@@ -185,7 +185,7 @@ class FeatureController { // implements ControllerInterface
      * @param {HTMLButtonElement} submitButton - a button to enable/disable depending on the state of the operation
      * @param {boolean} reload - whether or not to reload the page. This is necessary when chaining multiple operations together (e.g. every rename
      * operation must be preceeded by a save operation)
-     * @returns {undefined}
+     * @returns {Promise<boolean|undefined>} true for a successful non-polling submission
      */
     async submitFeature(observable, loadingSpan, submitButton=null, reload=true) {
         if (!(observable instanceof Feature)) {
@@ -277,7 +277,8 @@ class FeatureController { // implements ControllerInterface
         const that = this;
         // - We don't want to poll the server. Just reload the page.
         if (!observable.hasProperty('pollUrl', 'urlProps')) {
-            if (data === 'Failure') {
+            const isSave = observable.getProperty('treeKey', 'meta') === 'modal:save';
+            if (data === 'Failure' || (isSave && data !== 'Success')) {
                 loadingSpan.update({text: 'The server operation failed.', showGif: false});
                 if (submitButton !== null) {
                     submitButton.disabled = false;
@@ -294,6 +295,7 @@ class FeatureController { // implements ControllerInterface
                     }
                     modalInsert.addEventListener('click', hideModalInsert);
                 }
+                return true;
             }
         } else {
             const intervalId = setInterval(async function() {
