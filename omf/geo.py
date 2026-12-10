@@ -160,7 +160,9 @@ def simplifiedOmdShape(pathToOmdFile, conversion=False):
 	numpyGraph = np.array([[node,
 		float(nxG.nodes[node]['pos'][0]), float(nxG.nodes[node]['pos'][1])]
 		for node in nx.get_node_attributes(nxG, 'pos')], dtype=object)
-	Kmean = KMeans(n_clusters=20)
+	# Co-located objects share a centroid. KMeans needs one distinct site per cluster.
+	site_count = len({(lat, lon) for _, lat, lon in numpyGraph})
+	Kmean = KMeans(n_clusters=min(20, site_count))
 	Kmean.fit(numpyGraph[:,1:3])
 
 	#Set up new graph with cluster centers as nodes to use in output
