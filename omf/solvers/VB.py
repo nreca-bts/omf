@@ -336,6 +336,21 @@ def gt_hourly_rates(ind, gt_demand):
     return float(ind["electricityCost"]) * np.where(loads >= threshold, float(ind["peakMultiplier"]), 1.0)
 
 
+def _eligible_hours(ind, data, profits, limit):
+    """Reserve hours needed for deferral before ranking optional hours by value."""
+    if not 0 <= limit <= len(profits):
+        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
+    if not any(ind[key] == "on" for key in ("use_deferral", "use_arbitrage", "use_regulation")):
+        return set()
+    overloads = set()
+    if ind["use_deferral"] == "on":
+        above = data["Load (kW)"] > float(ind["transformerThreshold"])
+        can_shed = data["VB Power lower (kW)"] < 0
+        overloads = set(data.index[above & can_shed])
+    ranked = sorted(profits, key=lambda row: (row["Hour"] in overloads, row["Profit"]), reverse=True)
+    return {row["Hour"] for row in ranked[:limit]}
+
+
 def run_fhec(ind, gt_demand, Input):
     
     """
@@ -369,13 +384,7 @@ def run_fhec(ind, gt_demand, Input):
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
     
-    # sort the predicted profits from the highest to the lowest
-    use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
-    
-    # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    if not 0 <= use_hour <= len(use_prft):
-        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
-    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
+    use_list = _eligible_hours(ind, Input, use_prft, use_hour)
     
     ###############################################################################
 
@@ -517,13 +526,7 @@ def run_okec(ind, Input):
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
     
-    # sort the predicted profits from the highest to the lowest
-    use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
-    
-    # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    if not 0 <= use_hour <= len(use_prft):
-        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
-    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
+    use_list = _eligible_hours(ind, Input, use_prft, use_hour)
     # start demand charge reduction LP problem
     model = pulp.LpProblem("Demand charge minimization problem OKEC-Buffett", pulp.LpMinimize)
 

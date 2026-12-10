@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import pandas as pd
 import pulp
 
 from omf.models import vbatDispatch as vbat
@@ -46,3 +47,19 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(out['energyMonthly'][0], -1488)
         self.assertEqual(out['demandCharge'][:2], [0, 15])
         self.assertEqual(out['demandChargeAdjusted'][:2], [0, 15])
+
+
+class StackedDispatchTests(unittest.TestCase):
+    def test_hour_limit_does_not_screen_out_the_only_overload(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',
+                      use_deferral='on', use_regulation='off', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=0,
+                      peakPercentile=0.9, peakMultiplier=5, electricityCost=0.1)
+        data = pd.DataFrame({'Load (kW)': [90., 105.], 'VB Power lower (kW)': -5.,
+                             'VB Power upper (kW)': 5., 'VB Energy lower (kWh)': -5.,
+                             'VB Energy upper (kWh)': 5.}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([5, 1],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['Net load (kW)']), [90, 100])
+                self.assertEqual(list(result['Hour used']), [0, 1])
