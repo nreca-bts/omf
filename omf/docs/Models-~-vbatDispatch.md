@@ -218,7 +218,7 @@ Each mode shows its own results, in the order below. Both end with the Cash Flow
 - Peak Demand (kW) and Adjusted Peak Demand (kW): the month's highest hourly demand before and after VBAT.
 - Energy (kWh) and Adjusted Energy (kWh): the month's total energy before and after VBAT.
 - Energy Cost ($) and Energy Cost using VBAT ($): the sum over the month of hourly demand times the hourly Energy Rate Curve price.
-- Demand Charge ($) and Demand Charge using VBAT ($): the monthly peak times that month's demand charge.
+- Demand Charge ($) and Demand Charge using VBAT ($): the monthly peak import times that month's demand charge. A month of net exports incurs zero demand charges.
 - Total Cost ($) and Total Cost using VBAT ($): energy cost plus demand charge.
 - Savings ($): Total Cost minus Total Cost using VBAT.
 

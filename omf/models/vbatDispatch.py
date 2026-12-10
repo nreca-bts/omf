@@ -225,8 +225,8 @@ def work(modelDir, inputDict):
 		adjusted_energy_cost_monthly = [sum(adjusted_energy_cost_hourly[s:f]) for s, f in monthHours]
 		out["energyCost"] = energy_cost_monthly
 		out["energyCostAdjusted"] = adjusted_energy_cost_monthly
-		out["demandCharge"] = (np.array(peakDemand)*np.array(monthly_demand_charges)).tolist()
-		out["demandChargeAdjusted"] = (np.array(out["peakAdjustedDemand"])*monthly_demand_charges).tolist()
+		out["demandCharge"] = (np.maximum(peakDemand, 0)*monthly_demand_charges).tolist()
+		out["demandChargeAdjusted"] = (np.maximum(peakAdjustedDemand, 0)*monthly_demand_charges).tolist()
 
 		out["totalCost"] = [ec+dcm for ec, dcm in zip(out["energyCost"], out["demandCharge"])]
 		out["totalCostAdjusted"] = [eca+dca for eca, dca in zip(out["energyCostAdjusted"], out["demandChargeAdjusted"])]
@@ -283,7 +283,7 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 		price_structure_after = float(np.dot(net, rates))
 	else:
 		def annual_cost(kw):
-			return (kw.max() * float(ind["annual_peak_charge"])
+			return (max(0, kw.max()) * float(ind["annual_peak_charge"])
 				+ kw.mean() * float(ind["avg_demand_charge"])
 				+ kw.sum() * float(ind["fuel_charge"]))
 		price_structure_before = annual_cost(load)

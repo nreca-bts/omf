@@ -38,3 +38,11 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(months[-1], (8040, 8760))
         self.assertEqual(out['savings'][1:3], [10, 0])
         self.assertEqual(out['dispatch_number'][1:3], [1, 0])
+
+    def test_no_negative_demand_charge_for_net_exports(self):
+        load = [-2] * 8760
+        load[744] = 3
+        out, _ = self.dispatch(load, [1] + [0] * 8759)
+        self.assertEqual(out['energyMonthly'][0], -1488)
+        self.assertEqual(out['demandCharge'][:2], [0, 15])
+        self.assertEqual(out['demandChargeAdjusted'][:2], [0, 15])
