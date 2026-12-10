@@ -319,7 +319,7 @@ def anaDataTree(studyPath, fileNameTest):
 	csvFiles = os.listdir(studyPath)
 	for cName in csvFiles:
 		if fileNameTest(cName) and cName.endswith('.csv'):
-			arr = csvToArray(studyPath + '/' + cName)
+			arr = csvToArray(pJoin(studyPath, cName))
 			data[cName] = _seriesTranspose(arr)
 	return data
 

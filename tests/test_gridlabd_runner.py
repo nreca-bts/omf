@@ -65,3 +65,14 @@ class GridlabRunnerTests(unittest.TestCase):
             self.assertFalse(Path(launch.call_args.kwargs['cwd']).exists())
             gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
             self.assertTrue((self.run_dir / 'stderr.txt').exists())
+
+    def test_collect_recorders_in_pathlib_model_folder(self):
+        def finish():
+            (self.run_dir / 'meter.csv').write_text('\n' * 8 + '# timestamp,W\nnoon,125.5\n')
+            return 0
+
+        with patch.object(gridlabd.subprocess, 'Popen') as launch:
+            launch.return_value.wait.side_effect = finish
+            result = gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
+        self.assertEqual(result['stderr'], '')
+        self.assertEqual(result['meter.csv']['W'], [125.5])
