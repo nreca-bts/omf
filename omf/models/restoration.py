@@ -129,14 +129,13 @@ def locationToName(location, lines):
 
 def nodeToCoords(feederMap, nodeName):
 	'get the latitude and longitude of a given entry in string format'
-	coordStr = ''
-	coordLis = []
-	for key in feederMap['features']:
-		if (nodeName.casefold() == key['properties'].get('name','').casefold()):
-			current = key['geometry']['coordinates']
-			coordLis = coordsFromString(current)
-			coordStr = str(coordLis[1]) + ' ' + str(coordLis[0])
-	return coordLis, coordStr
+	for feature in feederMap['features']:
+		geometry = feature['geometry']
+		if (geometry['type'] == 'Point' and
+				str(feature['properties'].get('name', '')).casefold() == str(nodeName).casefold()):
+			lon, lat = geometry['coordinates'][:2]
+			return [lon, lat], f'{lat} {lon}'
+	return [], ''
 
 def lineToCoords(tree, feederMap, lineName):
 	'get the latitude and longitude of a given entry in string format'
@@ -1652,7 +1651,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			rawCoords = feederMap['features'][i]['geometry']['coordinates']
 			mgID = None
 			kW = None
-			if isinstance(rawCoords[0], float):
+			if feederMap['features'][i]['geometry']['type'] == 'Point':
 				coordStr = f'({rawCoords[1]},{rawCoords[0]})'
 				mgID = obMgDict.get(str(name).lower(), busMgDict.get(str(name).lower(),'no MG ID'))
 				kW = props.get('kw')

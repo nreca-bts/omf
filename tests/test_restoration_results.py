@@ -100,3 +100,12 @@ class RestorationResultsTests(unittest.TestCase):
         self.assertEqual(result['lostKWh'], [0, 7.5, 0])
         self.assertEqual(list(result['outageIncidenceFig'].data[0].y), [0, 0, 100, 0])
         self.assertIn('<td>Generator Control</td>', result['timelineStatsHtml'])
+
+    def test_restore_map_uses_geojson_point_coordinates_without_string_parsing(self):
+        self.features[0]['geometry']['coordinates'] = [-103, 1e-6]
+        self.features.append({'geometry': {'type': 'LineString', 'coordinates': [[-104, 1], [-105, 2]]},
+                              'properties': {'name': 'house'}})
+        self.replay()
+        features = json.loads((self.root / 'geoDict.js').read_text())['features']
+        actions = [f['geometry'] for f in features if f['properties'].get('action')]
+        self.assertEqual(actions, [{'type': 'Point', 'coordinates': [-103, 1e-6]}] * 2)
