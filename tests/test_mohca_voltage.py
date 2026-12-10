@@ -70,3 +70,14 @@ class VoltageCapacityTests(unittest.TestCase):
         # interpolate to 118.5 V at the first daytime hour.
         frame.loc[9, 'v_reading'] = 181
         self.assertAlmostEqual(self.solve(frame)['a'], 126 - 118.5)
+
+    def test_no_fit_or_daytime_rows_skips_only_the_affected_meter(self):
+        unfit = self.meter('unfit', np.nan)
+        unfit['kw_reading'] = np.tile([2., 3.], 50)
+        unfit['v_reading'] = 120 - unfit.kw_reading
+        night = self.meter('night', np.nan).iloc[:8]
+        good = self.meter('good', np.nan)
+        result = self.solve(pd.concat([unfit, night, good]))
+        self.assertEqual(result['unfit'], 'E03')
+        self.assertEqual(result['night'], 'E03')
+        self.assertAlmostEqual(result['good'], 126 - good.v_reading[self.day].max())
