@@ -842,25 +842,25 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 		if 'name' in item.keys():
 			obType = item.get('object')
 			reclDevices = dict.fromkeys(['recloser'], False)
-			if (obType in reclDevices.keys() and 'addedRecloser' in item.get('name', '')):
+			if (obType in reclDevices.keys() and item['name'] == lineNameForRecloser + '_addedRecloser'):
 				# HACK: set the recloser as a swingNode in order to make it hot pink
-				outGraph.add_edge(item['from'],item['to'], attr_dict={'type':'swingNode'})
-			elif (obType in reclDevices.keys() and 'addedRecloser' not in item.get('name','')):
+				outGraph.add_edge(item['from'],item['to'], type='swingNode')
+			elif obType in reclDevices:
 				outGraph.add_edge(item['from'],item['to'])
 			elif 'parent' in item.keys() and obType not in reclDevices:
-				outGraph.add_edge(item['name'],item['parent'], attr_dict={'type':'parentChild','phases':1})
+				outGraph.add_edge(item['name'],item['parent'], type='parentChild', phases=1)
 				outGraph.nodes[item['name']]['type']=item['object']
 				# Note that houses attached without coordinates won't have lat/lon values, so this try is a workaround.
 				try: outGraph.nodes[item['name']]['pos']=(float(item.get('latitude',0)),float(item.get('longitude',0)))
 				except: outGraph.nodes[item['name']]['pos']=(0.0,0.0)
 			elif 'from' in item.keys():
 				myPhase = feeder._phaseCount(item.get('phases','AN'))
-				outGraph.add_edge(item['from'],item['to'],attr_dict={'name':item.get('name',''),'type':item['object'],'phases':myPhase})
+				outGraph.add_edge(item['from'],item['to'],name=item.get('name', ''), type=item['object'], phases=myPhase)
 			elif item['name'] in outGraph:
 				# Edge already led to node's addition, so just set the attributes:
 				outGraph.nodes[item['name']]['type']=item['object']
 			else:
-				outGraph.add_node(item['name'],attr_dict={'type':item['object']})
+				outGraph.add_node(item['name'],type=item['object'])
 			if 'latitude' in item.keys() and 'longitude' in item.keys():
 				try: outGraph.nodes.get(item['name'],{})['pos']=(float(item['latitude']),float(item['longitude']))
 				except: outGraph.nodes.get(item['name'],{})['pos']=(0.0,0.0)
