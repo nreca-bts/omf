@@ -58,27 +58,33 @@ def heat(l, alpha=.10):
 	else:
 		return r
 
-def pulp24hrBattery(day_load, RATING, CAPACITY, battEff):
-	"""Minimize the forecast peak with a full, lossless battery and no intraday recharge."""
+def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=None):
+	"""Limit forecast peaks using the energy carried in and actual grid recharge."""
+	initial = CAPACITY if initial is None else initial
 	model = pulp.LpProblem("Daily_peak", pulp.LpMinimize)
-	discharge = pulp.LpVariable.dicts("Discharge", range(24), lowBound=0, upBound=RATING)
 	peak = pulp.LpVariable("Peak", lowBound=0)
 	model += peak
-	# With no charging, one energy budget covers every hour, including midnight.
-	model += pulp.lpSum(discharge.values()) <= CAPACITY
-	for i in range(24):
-		model += peak >= day_load[i] - discharge[i]
+	stored = initial
+	for i, load in enumerate(day_load):
+		charge = pulp.LpVariable(f"Charge_{i}", 0, chargeRate)
+		discharge = pulp.LpVariable(f"Discharge_{i}", 0, RATING)
+		end = pulp.LpVariable(f"Energy_{i}", 0, CAPACITY)
+		model += end == stored + battEff * charge - discharge
+		model += peak >= load + charge - discharge
+		stored = end
 	if model.solve(pulp.PULP_CBC_CMD(msg=False)) != pulp.LpStatusOptimal:
 		raise ValueError('Could not solve the daily storage dispatch.')
 
-	# Several schedules can tie. Discharge only what's necessary to hit the target.
+	# Among tied schedules keep as much energy as possible for the next peak.
+	# A single signed flow prevents simultaneous charge and discharge.
 	power, energy = [], []
-	remaining = CAPACITY
+	stored = initial
 	for load in day_load:
-		used = min(max(0, load - peak.varValue), RATING, remaining)
-		remaining -= used
-		power.append(-used)
-		energy.append(remaining)
+		headroom = peak.varValue - load
+		change = min(headroom, chargeRate, (CAPACITY - stored) / battEff) if headroom > 0 else max(headroom, -RATING, -stored)
+		stored += change * battEff if change > 0 else change
+		power.append(change)
+		energy.append(stored)
 	return power, energy
 
 def work(modelDir, inputDict):
@@ -94,7 +100,7 @@ def work(modelDir, inputDict):
 	batteryCycleLife = int(inputDict['batteryCycleLife'])
 	dodFactor = float(inputDict.get('dodFactor')) / 100.0
 
-	# Peak Shaving does not use the efficiencies. Saved storageDeferral models that lack them used 92%.
+	# Prediction applies AC round-trip losses on charge. Saved storageDeferral models that lack them used 92%.
 	inverterEfficiency = float(inputDict.get('inverterEfficiency', 92)) / 100.0
 	# Note: inverterEfficiency is squared to get round trip efficiency.
 	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
@@ -102,7 +108,7 @@ def work(modelDir, inputDict):
 		raise ValueError('Use positive unit capacity and cycle life, and a depth of discharge above 0% and at most 100%.')
 	if not (0 <= chargeRate < inf and 0 <= dischargeRate < inf):
 		raise ValueError('Charge and discharge ratings must be finite and nonnegative.')
-	if mode in ('arbitrage', 'deferral') and not 0 < battEff <= 1:
+	if dispatch in ('prediction', 'arbitrage', 'deferral') and not 0 < battEff <= 1:
 		raise ValueError('AC round-trip efficiency must be above 0% and at most 100%.')
 
 	if dispatch == 'prediction':
@@ -133,8 +139,10 @@ def work(modelDir, inputDict):
 	battCharge = cellQuantity * chargeRate
 
 	if dispatch == 'prediction':
+		stored = battCapacity
 		for start in range(0, len(dc), 24):
-			power, energy = pulp24hrBattery(predictions[start:start+24], battDischarge, battCapacity, battEff)
+			power, energy = pulp24hrBattery(predictions[start:start+24], battDischarge, battCapacity, battEff, battCharge, stored)
+			stored = energy[-1]
 			for row, change, stored in zip(dc[start:start+24], power, energy):
 				row['netpower'] = row['power'] + change
 				row['battSoC'] = stored
