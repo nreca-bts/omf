@@ -305,17 +305,16 @@ def work(modelDir, inputDict):
 			'limit': 500,
 			'api_key': api_key
 			}
-		response = requests.get(api_url, params=params)
-		if response.status_code == 200:
-			try:
-				response.raise_for_status() ## Raise an exception for HTTP errors
-				data = response.json() ## Gather relevant info from the API response
-				response_file = data['items'][0] ## This response_file is a dictionary containing the utility rate structure information
-			except requests.exceptions.RequestException as e:
-				print('Error:', e)
-				return None
-		else:
-			print(f'Request failed with status code: {response.status_code}')
+		try:
+			response = requests.get(api_url, params=params, timeout=30)
+			response.raise_for_status()
+			data = response.json()
+		except (requests.exceptions.RequestException, ValueError):
+			raise RuntimeError("Could not retrieve the URDB tariff. Retry or upload a residential rate file.") from None
+		items = data.get('items') if isinstance(data, dict) else None
+		if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+			raise ValueError("No tariff found for this URDB label. Check the label or upload a residential rate file.")
+		response_file = items[0]
 
 		## Save response file to the model directory
 		with open(pJoin(modelDir, 'urdbLabel_responseFile_input_derUtilityCost.json'), 'w') as jsonFile:
