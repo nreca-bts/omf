@@ -28,3 +28,12 @@ class MicrogridScenarioTests(unittest.TestCase):
                 grid = self.scenario(outage_start_hour=start, outageDuration=duration)['ElectricUtility']
                 self.assertEqual(grid['outage_start_time_step'], start)
                 self.assertEqual(grid['outage_end_time_step'], end)
+
+    def test_missing_solver_output_cannot_reuse_a_previous_scenario(self):
+        for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
+            (self.path / filename).write_text('{}')
+        with patch.object(microgrid.reopt_jl, 'run_reopt_jl', return_value='solver exited'):
+            with self.assertRaisesRegex(RuntimeError, 'solver exited'):
+                microgrid.work(self.path, self.options)
+        for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
+            self.assertFalse((self.path / filename).exists())

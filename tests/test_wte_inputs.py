@@ -21,3 +21,9 @@ class WasteToEnergyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Gas Production Curve.*8759'):
                 wte.work(self.path, self.options)
             solve.assert_not_called()
+
+    def test_failed_rerun_cannot_use_old_dispatch(self):
+        (self.path / 'results.json').write_text('{}')
+        with patch.object(wte.reopt_jl, 'run_reopt_jl', return_value='failed'):
+            with self.assertRaisesRegex(RuntimeError, 'REopt.*failed'):
+                wte.work(self.path, self.options)

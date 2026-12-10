@@ -8,6 +8,7 @@ import warnings
 #warnings.filterwarnings("ignore")
 import shutil, datetime, csv, json
 from os.path import join as pJoin
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.graph_objs as go
@@ -250,6 +251,8 @@ def work(modelDir, inputDict):
 		f.write('GEN: ' + str(random_seed_HiGHS) + '\n')
 
 	## Run REopt
+	# The Julia wrapper can return without writing a result after a failed solve.
+	Path(modelDir, 'results.json').unlink(missing_ok=True)
 	reopt_jl.run_reopt_jl(modelDir, 'reopt_input_scenario.json', run_with_sysimage=True, tolerance=0.0001, random_seed=random_seed_HiGHS)
 
 	## Load the REopt results 
@@ -259,7 +262,7 @@ def work(modelDir, inputDict):
 		outData.update(reoptResults) ## Update output file with reopt results
 		reoptErrorMsgs = reoptResults['Messages']['errors']
 	except FileNotFoundError:
-		raise Exception('REopt did not produce any results. An error may have occurred.')
+		raise RuntimeError('REopt failed to produce results.json for this run.')
 
 	if GENcheck == 'enabled':
 		try:

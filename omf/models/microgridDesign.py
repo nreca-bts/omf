@@ -11,6 +11,7 @@ import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Border, Font, PatternFill, Side
 import time
+from pathlib import Path
 import plotly
 import plotly.graph_objs as go
 import omf.solvers.reopt_jl as reopt_jl
@@ -324,8 +325,11 @@ def work(modelDir, inputDict):
 			json.dump(scenario, jsonFile)
 
 		# Run REopt API script *** => switched to REopt.jl
+		# Never combine inputs or outage results from different buildings or runs.
+		for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
+			Path(modelDir, filename).unlink(missing_ok=True)
+		output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 		try:
-			output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 			with open(pJoin(modelDir, 'results.json')) as jsonFile:
 				results = json.load(jsonFile)
 		except FileNotFoundError:
