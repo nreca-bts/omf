@@ -1284,7 +1284,7 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	# We want these specific types of powerflow (IFF they're in the output.json) in this order for the sake of the order that they're drawn on the stacked area chart later.
 	# Intentionally omitted bus, switch, and protection
 	ordDesiredTypes = ['storage','solar','generator','voltage_source']
-	pfTypes = [type for type in ordDesiredTypes if type in powerflow[0]]
+	pfTypes = [kind for kind in ordDesiredTypes if any(kind in step for step in powerflow)]
 	pfDataAggregated = {mgID:pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
 	pfDataSystemwide = pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes)
 	pfTotalsAtEachT = []
@@ -1292,7 +1292,7 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	for timestepIndex in range(len(powerflow)):
 		pfTotalAtT = 0
 		for pfType in pfTypes:
-			for obName, obData in powerflow[timestepIndex][pfType].items():
+			for obName, obData in powerflow[timestepIndex].get(pfType, {}).items():
 				obPf = sum(obData.get('real power setpoint (kW)',[0]))
 				obPf *= -1 if pfType == "storage" else 1
 				obMg = obMgDict.get(obName, 'no MG')

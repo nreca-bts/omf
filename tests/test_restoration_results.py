@@ -109,3 +109,14 @@ class RestorationResultsTests(unittest.TestCase):
         features = json.loads((self.root / 'geoDict.js').read_text())['features']
         actions = [f['geometry'] for f in features if f['properties'].get('action')]
         self.assertEqual(actions, [{'type': 'Point', 'coordinates': [-103, 1e-6]}] * 2)
+
+    def test_generation_profile_retains_resource_types_present_for_part_of_a_run(self):
+        self.flow[0]['solar'] = {'pv': {'real power setpoint (kW)': [5]}}
+        self.flow[1]['solar'] = {'pv': {'real power setpoint (kW)': [2]}}
+        self.flow[2]['generator'] = {'house': {'real power setpoint (kW)': [2, 3, 5]}}
+        result = self.replay()
+        profiles = {trace.name: list(trace.y) for trace in result['gens'].data}
+        self.assertEqual(profiles['Solar DG'], [5, 2, 0])
+        self.assertEqual(profiles['Diesel DG'], [0, 0, 10])
+        local = {trace.name: list(trace.y) for trace in result['mgGensFigs']['1'].data}
+        self.assertEqual(local['Diesel DG'], [0, 0, 10])
