@@ -565,17 +565,11 @@ def _tokenizeGlm(inputStr, filePath=True):
 			data = glmFile.read()
 	else:
 		data = inputStr
-	# Get rid of http for stylesheets because we don't need it and it conflicts with comment syntax.
-	data = re.sub(r'http:\/\/', '', data)  
-	# Strip comments.
-	data = re.sub(r'\/\/.*\n', '', data)
-	# Also strip non-single whitespace because it's only for humans:
-	data = data.replace('\n','').replace('\r','').replace('\t',' ')
-	# Tokenize around semicolons, braces and whitespace.
-	tokenized = re.split(r'(;|\}|\{|\s)',data)
-	# Get rid of whitespace strings.
-	basicList = [x for x in tokenized if x != '' and x != ' ']
-	return basicList
+
+	# A delimiter or comment marker inside a quoted GLM value is literal.
+	# Keep quoted values intact, including whitespace and escaped quotes.
+	pattern = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/(?!/)|[^\s;{}"'/])+|//[^\r\n]*|[;{}]'''
+	return [t for t in re.findall(pattern, data) if not t.startswith('//')]
 
 
 def _parseTokenList(tokenList):
