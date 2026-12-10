@@ -632,19 +632,16 @@ def createFixedLatLonOmd(pathToOmdFile, fixedLatLonDict, outfilePath, fixUndefin
 		tree = fullFile['tree']
 	badCoordObs = []
 	exceptNodes = []
-	for objectKey in tree:
-		objectName = tree[objectKey]['name']
-		if objectName in fixedLatLonDict.keys():
-			origLat = tree[objectKey].get('latitude', "N/A")
-			origLon = tree[objectKey].get('longitude', "N/A")
-			tree[objectKey]['latitude'] = str(fixedLatLonDict[objectName][0])
-			tree[objectKey]['longitude'] = str(fixedLatLonDict[objectName][1])
-			print("Changed " + objectName + " coordinates from (" + origLat + ", " + origLon + ") to (" + tree[objectKey]['latitude'] + ", " + tree[objectKey]['longitude'] + ")" )
-		else:
-			origLat = tree[objectKey].get('latitude', "N/A")
-			origLon = tree[objectKey].get('longitude', "N/A")
-			if origLat != "N/A" and origLon != "N/A":
-				badCoordObs.append(objectName)
+	for obj in tree.values():
+		name = obj.get('name')
+		if name is None:
+			continue
+		if name in fixedLatLonDict:
+			lat, lon = fixedLatLonDict[name]
+			obj['latitude'] = str(lat)
+			obj['longitude'] = str(lon)
+		elif 'from' not in obj and ('latitude' not in obj or 'longitude' not in obj):
+			badCoordObs.append(name)
 	fullFile['tree'] = tree
 	with open(outfilePath, 'w') as outFile:
 		json.dump(fullFile, outFile)
