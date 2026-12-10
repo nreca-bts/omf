@@ -815,6 +815,30 @@ def addIdtoThreephaseload(inputFileName,outputFileName):
 
 		outputFile.write(tempString)
 
+def _dispatchReactivePower(inverters, downstreamNodes, requested):
+	"""Allocate each phase request among eligible inverters and return the delivered correction."""
+	downstream = set(downstreamNodes)
+	totals = dict.fromkeys(requested, 0.0)
+	units = []
+	for unit in inverters:
+		phases = [phase for phase in requested if phase in unit.Phase]
+		if unit.Parent not in downstream or unit.Rating <= 0 or not phases:
+			continue
+		# Each inverter has one Q_Out setpoint across its connected phases.
+		rating = unit.Rating / len(phases)
+		units.append((unit, phases, rating))
+		for phase in phases:
+			totals[phase] += rating
+	applied = dict.fromkeys(requested, 0.0)
+	for unit, phases, rating in units:
+		share = sum(requested[phase] * rating / totals[phase] for phase in phases)
+		unit.Q_Out = -max(-unit.Q_Max, min(share, unit.Q_Max))
+		# GridLAB-D records generation. The controller uses load sign.
+		for phase in phases:
+			applied[phase] -= unit.Q_Out / len(phases)
+	return applied
+
+
 def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objective,destDir):
 	
 
@@ -860,20 +884,6 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 		AddPVWyeRecorder(inputStartFileName,'_base')
 		PV,PV_index = GetWyePVdata(outputFileName)
 		
-		PV_A_total_rating = 0
-		PV_B_total_rating = 0
-		PV_C_total_rating = 0
-		
-		for m in range(0,len(PV)):
-			if PV[m].Parent in downstreamNodes	:
-				if 'A' in PV[m].Phase:
-					PV_A_total_rating = PV_A_total_rating + PV[m].Rating
-				if 'B' in PV[m].Phase :
-					PV_B_total_rating = PV_B_total_rating + PV[m].Rating
-				if 'C' in PV[m].Phase:
-					PV_C_total_rating = PV_C_total_rating + PV[m].Rating
-		
-		#print PV_A_total_rating/10000, PV_B_total_rating/10000, PV_C_total_rating/10000
 		cmdString = 'gridlabd ' + '"' + outputFileName + '"'
 		for i in range(6):
 			outCode = os.system(cmdString)
@@ -896,7 +906,6 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 		max_delta = 100.0
 		for iter in range(0,iterNum,1):
 			if max_delta > 1E-5:
-				PV_at_QMAX = 0
 				inputFileName = sourceFileName.strip('.glm') + '_Step_' + str(iter) + '.glm'
 				outputFileName = sourceFileName.strip('.glm') + '_Step_' + str(iter + 1) + '.glm'
 			
@@ -908,50 +917,7 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 					Q_steinmetz = SteinmetzWyeQ_V0(voltage,current,Q_pre)
 
 			
-				Q_pre = Q_steinmetz
-				
-				#print Q_steinmetz
-				PV_at_QMAX = 0
-				for m in range(0,len(PV)):
-		
-					if 'A' in PV[m].Phase :
-						
-						if PV[m].Parent in downstreamNodes	:
-							Q_A_each = Q_steinmetz['A'] * PV[m].Rating / PV_A_total_rating
-							if (Q_A_each > 0.0) and (Q_A_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_A_each < 0.0) and (Q_A_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_A_each
-
-					if 'B' in PV[m].Phase:
-						Q_B_each = Q_steinmetz['B'] * PV[m].Rating / PV_B_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_B_each > 0.0) and (Q_B_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							
-							elif (Q_B_each < 0.0) and (Q_B_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_B_each
-						
-					if  'C' in PV[m].Phase:
-						Q_C_each = Q_steinmetz['C'] * PV[m].Rating / PV_C_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_C_each > 0.0) and (Q_C_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_C_each < 0.0) and (Q_C_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_C_each
-
+				Q_pre = _dispatchReactivePower(PV, downstreamNodes, Q_steinmetz)
 				ChangeGlmFileWye(inputFileName,outputFileName,PV,PV_index)
 				cmdString = 'gridlabd ' + '"' + outputFileName + '"'
 				for i in range(6):
@@ -993,19 +959,6 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 		copyfile(deltaPVfile,outputFileName)
 
 
-		PV_A_total_rating = 0
-		PV_B_total_rating = 0
-		PV_C_total_rating = 0
-
-		for m in range(0,len(PV)):
-			if PV[m].Parent in downstreamNodes	:
-				if 'AB' in PV[m].Phase:
-					PV_A_total_rating = PV_A_total_rating + PV[m].Rating
-				if 'BC' in PV[m].Phase :
-					PV_B_total_rating = PV_B_total_rating + PV[m].Rating
-				if 'AC' in PV[m].Phase:
-					PV_C_total_rating = PV_C_total_rating + PV[m].Rating
-		
 		cmdString = 'gridlabd ' + '"' + outputFileName + '"'
 		for i in range(6):
 			outCode = os.system(cmdString)
@@ -1029,7 +982,6 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 		max_delta = 100.0
 		for iter in range(0,iterNum,1):
 			if max_delta > 1E-5:
-				PV_at_QMAX = 0
 				inputFileName = deltaPVfile.strip('.glm') + '_Step_' + str(iter) + '.glm'
 				outputFileName = deltaPVfile.strip('.glm') + '_Step_' + str(iter + 1) + '.glm'
 			
@@ -1042,48 +994,7 @@ def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objecti
 					break
 
 			
-				Q_pre = Q_steinmetz
-				
-				#print Q_steinmetz
-				PV_at_QMAX = 0
-				for m in range(0,len(PV)):
-					if 'AB' in PV[m].Phase :
-						
-						if PV[m].Parent in downstreamNodes	:
-							Q_A_each = Q_steinmetz['AB'] * PV[m].Rating / PV_A_total_rating
-							if (Q_A_each > 0.0) and (Q_A_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_A_each < 0.0) and (Q_A_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_A_each
-
-					elif 'BC' in PV[m].Phase:
-						Q_B_each = Q_steinmetz['BC'] * PV[m].Rating / PV_B_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_B_each > 0.0) and (Q_B_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							
-							elif (Q_B_each < 0.0) and (Q_B_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_B_each
-						
-					elif  'AC' in PV[m].Phase:
-						Q_C_each = Q_steinmetz['AC'] * PV[m].Rating / PV_C_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_C_each > 0.0) and (Q_C_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_C_each < 0.0) and (Q_C_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_C_each
+				Q_pre = _dispatchReactivePower(PV, downstreamNodes, Q_steinmetz)
 				ChangeGlmFileDelta(inputFileName,outputFileName,PV,PV_index)
 				cmdString = 'gridlabd ' + '"' + outputFileName + '"'
 				for i in range(6):
