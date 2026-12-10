@@ -1112,22 +1112,16 @@ def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station
     return input_array, ghiData, cosArray
 
 def predictNeuralNet(input_array, model_path):
-    """
-    Perform predict neural net processing for OMF helper-library workflows.
-    """
-    import tensorflow.keras as keras #type: ignore
-    model = keras.models.load_model(model_path)
-    #Takes in numpy array of proper shape
-    """
-    Ghi
-    Cloud Cover 
-    Hours
-    Minutes
-    Solar Zenith
-    Pressure
-    DHI"""
-    preds = model.predict(input_array)
-    return preds
+    """Run the bundled TensorFlow SavedModel's serving graph without restoring the training optimizer."""
+    import tensorflow as tf
+    # Keras 3 cannot open a SavedModel directory. Loading the inference graph also
+    # avoids recreating the legacy optimizer's unsupported slot variables.
+    with tf.compat.v1.Session(graph=tf.Graph()) as session:
+        metadata = tf.compat.v1.saved_model.loader.load(session, [tf.saved_model.SERVING], model_path)
+        signature = metadata.signature_def['serving_default']
+        inputs = signature.inputs['input_1'].name
+        output = signature.outputs['output_1'].name
+        return session.run(output, {inputs: np.asarray(input_array, dtype=np.float32)}).reshape(-1)
 
 def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     """
