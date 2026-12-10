@@ -2607,15 +2607,15 @@ def saveFile(owner, modelName, fileName):
 	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
 	if not _modelFileName(os.path.basename(file_file)):
 		return 'Reserved filename', 400
+	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
-	with locked_open(file_file, mode) as f:
+	with locked_open(file_file, mode, newline='') as f:
 		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
-		if mode == 'w' or b'\r\n' not in f.buffer.read():
-			payload = payload.replace('\r\n', '\n')
+		newline = '\r\n' if mode == 'r+' and b'\r\n' in f.buffer.read() else '\n'
+		payload = payload.replace('\r\n', '\n').replace('\n', newline)
 		f.seek(0)
 		f.truncate(0)
 		f.write(payload)

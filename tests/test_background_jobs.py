@@ -119,6 +119,18 @@ class BackgroundJobTests(unittest.TestCase):
                     self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
                     self.assertEqual(feeder.read_text(), '{"tree": {}}')
 
+    def test_text_editor_preserves_line_endings_and_requires_explicit_content(self):
+        path = self.model / 'case.dss'
+        url = '/saveFile/owner/tx/case.dss'
+        for newline in ('\r\n', '\n'):
+            path.write_bytes(('old' + newline).encode())
+            self.assertEqual(self.post(url, {}).status_code, 400)
+            self.assertEqual(path.read_bytes(), ('old' + newline).encode())
+            self.assertEqual(self.post(url, {'fileContents': 'a\nb\r\n'}).status_code, 200)
+            self.assertEqual(path.read_bytes(), ('a' + newline + 'b' + newline).encode())
+        self.assertEqual(self.post(url, {'fileContents': ''}).status_code, 200)
+        self.assertEqual(path.read_bytes(), b'')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
