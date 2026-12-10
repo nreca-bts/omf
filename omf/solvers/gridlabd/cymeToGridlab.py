@@ -2845,17 +2845,17 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				continue
 
 			ref_dict = cymcustomerload[dev_key]
-			if dev_key not in loads.keys() and ref_dict["load_class"] == "commercial":
+			if dev_key not in loads.keys() and ref_dict["load_class"] in ("C", 6, 7, 8):
 				loads[dev_key] = {
 					"object": "load",
 					"name": dev_key,
 					"phases": dev_dict["phases"],
 					"parent": dev_dict["parent"],
-					"nominal_votlage": str(feeder_VLN),
+					"nominal_voltage": str(feeder_VLN),
 					"load_class": "C",
 				}
-				for phase in loads[dev_key]["phases"]:
-					if phase not in ["N", "D"]:
+				for phase in ref_dict["phases"]:
+					if phase in dev_dict["phases"]:
 						loads[dev_key]["constant_power_" + phase] = ref_dict[
 							"constant_power_" + phase
 						]
