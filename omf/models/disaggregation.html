@@ -2,35 +2,19 @@
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script type="text/javascript">
-		function showHideUpload(callingElementID) {
-			optionName = "#" + callingElementID;
-			divName = optionName.replace("Set","File");
-			buildingName = optionName.replace("Set","Build");
-			console.log($(optionName).val())
-			if ($(optionName).val() == "CSV") {
-				$(divName).show();
-				$(buildingName).hide();
-				document.getElementById(callingElementID).selectedIndex = 1;
+		function showHideUpload(prefix) {
+			const csv = document.getElementById(prefix + "Set").value === "CSV"
+			const building = document.getElementById(prefix + "Building")
+			document.getElementById(prefix + "File").style.display = csv ? "" : "none"
+			document.getElementById(prefix + "Build").style.display = csv ? "none" : ""
+			// Each CSV is converted to a single building. Keep the user's REDD
+			// selection available if they switch back before submitting the form.
+			if (csv) {
+				building.dataset.redd = building.value
+				building.value = "1"
+			} else if (building.dataset.redd) {
+				building.value = building.dataset.redd
 			}
-			else {
-				$(divName).hide();
-				populateBuildings(optionName);
-				$(buildingName).show();
-				document.getElementById(callingElementID).selectedIndex = 0;
-			}
-		}
-
-		function populateBuildings(datasetDropdownId) {
-			buildingDropdownId = datasetDropdownId.replace("Set","Building");
-			dataSet = $(datasetDropdownId).val()
-			numBuildings = 1;
-			if (dataSet == "REDD") { numBuildings = 6; }
-			content = ""
-			for (var i = 1; i <= numBuildings; i++) {
-				content += "<option value=" + i + ">" + 
-					"building " + i + "</option>";
-			}
-			$(buildingDropdownId).html(content);
 		}
 	</script>
 </head>
@@ -38,7 +22,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-disaggregation" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
@@ -65,23 +49,23 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Training Dataset<span class="classic">Select the dataset that will be used to train the model.</span></label>
-				<select id="trainSet" name="trainSet" value="{{allInputDataDict.trainSet}}" onchange="showHideUpload('trainSet')">
+				<select id="trainSet" name="trainSet" onchange="showHideUpload('train')">
 					<option value="REDD">REDD Low Freq</option>
-					<option value="CSV">Upload CSV</option>
+					<option value="CSV" {% if allInputDataDict.trainSet == 'CSV' %}selected{% endif %}>Upload CSV</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Testing Dataset<span class="classic">Select the dataset that will be used to test the model.</span></label>
-				<select id="testSet" name="testSet" value="{{allInputDataDict.testSet}}" onchange="showHideUpload('testSet')">
+				<select id="testSet" name="testSet" onchange="showHideUpload('test')">
 					<option value="REDD">REDD Low Freq</option>
-					<option value="CSV">Upload CSV</option>
+					<option value="CSV" {% if allInputDataDict.testSet == 'CSV' %}selected{% endif %}>Upload CSV</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Dissagregation Algorithm<span class="classic">Select the algorithm that will be used to perform the disaggregation. For more information on the algrothims click on the help link above to visit the wiki.</span></label>
-				<select id="disaggAlgo" name="disaggAlgo" value="{{allInputDataDict.disaggAlgo}}">
+				<select id="disaggAlgo" name="disaggAlgo">
 					<option value="combOpt">Combinatorial Optimization</option>
-					<option value="fhmm">Hidden Markov Model</option>
+					<option value="fhmm" {% if allInputDataDict.disaggAlgo == 'fhmm' %}selected{% endif %}>Hidden Markov Model</option>
 				</select>
 			</div>
 			<div class="shortInput" id="trainFile" style="display: none;">
@@ -98,17 +82,21 @@
 			</div>			
 			<div class="shortInput" id="trainBuild">
 				<label class="tooltip">Training Building<span class="classic">Select the building to use for training</span></label>
-				<select id="trainBuilding" name="trainBuilding" value="{{allInputDataDict.trainBuilding}}"> </select>
-				<script type="text/javascript">
-					populateBuildings("#trainSet");
-				</script>
+				<select id="trainBuilding" name="trainBuilding">
+					{% for number in range(1, 7) %}
+					<option value="{{ number }}" {% if allInputDataDict.trainBuilding | default(1) | int == number %}selected{% endif %}>building {{ number }}</option>
+					{% endfor %}
+				</select>
+				<script>showHideUpload('train')</script>
 			</div>
 			<div class="shortInput" id="testBuild">
 				<label class="tooltip">Testing Building<span class="classic">Select the building to use for testing</span></label>
-				<select id="testBuilding" name="testBuilding" value="{{allInputDataDict.testBuilding}}"> </select>
-				<script type="text/javascript">
-					populateBuildings("#testSet");
-				</script>
+				<select id="testBuilding" name="testBuilding">
+					{% for number in range(1, 7) %}
+					<option value="{{ number }}" {% if allInputDataDict.testBuilding | default(1) | int == number %}selected{% endif %}>building {{ number }}</option>
+					{% endfor %}
+				</select>
+				<script>showHideUpload('test')</script>
 			</div>
 			{{ omfModelButtons }}
 		</form>

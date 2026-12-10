@@ -108,7 +108,6 @@ Every output is a static PNG image produced by matplotlib. The example images be
   - Power is always treated as apparent power in watts.
 - **Uploaded CSVs:**
   - The training file must contain `meter` rows.
-- **Saved choices are not restored.** When you reopen a model, the dropdowns show their first options again: REDD Low Freq, Combinatorial Optimization and building 1. Running it again then uses those values, not the ones saved earlier. Check every dropdown before each run.
 - **Output size.** The charts are saved at 600 dpi and embedded in the page, so output pages can be large.
 - **Labels.** The on-page labels "Dissagregation Algorithm" and "Dissaggregation Overview" are misspelled in the interface.
 - The model has no automated tests.

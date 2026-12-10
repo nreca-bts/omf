@@ -39,8 +39,8 @@ def work(modelDir, inputDict):
 	
 	# initialize variables
 	outData = {}
-	trainBuilding =  int(inputDict['trainBuilding'])
-	testBuilding = int(inputDict['testBuilding'])
+	trainBuilding = 1 if inputDict['trainSet'] == 'CSV' else int(inputDict['trainBuilding'])
+	testBuilding = 1 if inputDict['testSet'] == 'CSV' else int(inputDict['testBuilding'])
 	algorithm = str(inputDict['disaggAlgo'])
 
 	# convert train data csv into nilmtk format or load nilmtk data
