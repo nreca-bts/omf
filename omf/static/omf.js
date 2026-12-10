@@ -361,24 +361,10 @@ function showInputs(selector, show) {
 }
 
 function isFormValid() {
-	// Form Validation for Safari browsers
-	var inputForm = document.getElementsByTagName('form')[0]
-	var inputs = document.getElementsByTagName('input')
-	var errors = 0
-	for (var i = 0; i < inputs.length; i++) {
-		var patt = new RegExp(inputs[i].pattern)
-		if (!patt.test(inputs[i].value)) {
-			inputs[i].style.backgroundColor = 'red'
-			inputs[i].focus()
-			errors++
-		} else {
-			inputs[i].style.backgroundColor = 'gainsboro'
-		}
-	}
-	console.log(errors)
-	if (errors) {
-		alert("Found [" + errors + "] errors, Please fix inputs in red.")
-	} else {
+	// Model forms prevent the default submit. Check this form's native constraints
+	// so empty optional controls and disabled settings cannot block a run.
+	var inputForm = document.forms.namedItem('inputForm') || document.forms[0]
+	if (inputForm.reportValidity()) {
 		inputForm.submit()
 	}
 }
