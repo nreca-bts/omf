@@ -17,7 +17,7 @@ Choose **microgridDesign** from the New Model menu and give the model a name. Th
 
 Click **Run Model**. A run takes at least several minutes. The first REopt run on a server also installs Julia and builds the REopt system image, which can take much longer.
 
-To study several sites at once, upload a load file with one column per site (for example `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`, which has two columns) together with a critical load file that has the same number of columns. The repository does not include a two-column critical load example, so you need to supply one.
+To study several sites at once, upload a load file with one column per site (for example `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`, which has two columns) and either supply a matching critical load file or choose No for User-supplied Critical Load Shape and enter a Critical Load Factor.
 
 ### Inputs
 
@@ -85,9 +85,9 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 |---|---|---|---|
 | Outage Start Hour (`outage_start_hour`) | 500 | hour of year (0-8760) | A value above 0 adds one grid outage starting at this hour to the optimization and turns on the outage simulation and resilience outputs. 0 means no outage. |
 | Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8759. |
-| User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | not set in new(); the select shows Yes | Yes/No | Not read by the model; see Limitations. |
-| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Despite the label, it is always used and must be valid. See Input file formats. |
-| Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Not read by the model; see Limitations. |
+| User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | Yes | Yes/No | Choose Yes to use the critical load file. Choose No to scale hourly site loads by the Critical Load Factor. |
+| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
+| Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Fraction of each site's hourly load to serve during outages when User-supplied Critical Load Shape is No. Enter 0 to 1. |
 | Pre-existing Fossil Generator Size (kW) (`genExisting`) | 0 | kW | Existing generator capacity, included in the business-as-usual case. |
 | Available Generator Fuel (gallons) (`fuelAvailable`) | 20000 | gallons | Fuel available to all new and existing generators. |
 | Minimum Generator Loading (`minGenLoading`) | 0.3 | fraction of rated capacity | Minimum turn-down: when running, the generator must produce at least this fraction of its capacity. 0 is easiest to solve. |
@@ -103,7 +103,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 
 ### Input file formats
 
-Both files are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are average kW for each hour (equal to kWh in that hour). Each column is one site. The model stops with an error if either file does not have 8760 rows.
+The load file and optional critical load file are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are average kW for each hour (equal to kWh in that hour). Each column is one site. The model stops with an error if a selected file does not have 8760 rows.
 
 Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`:
 
@@ -129,7 +129,7 @@ Critical Load Shape, first rows of `omf/static/testFiles/critical_load_test.csv`
 22.11192607
 ```
 
-The critical load file must have at least as many columns as the load file, in the same site order. Column N of the critical file is the critical load for column N of the load file.
+When selected, the critical load file must have at least as many columns as the load file, in the same site order. Column N of the critical file is the critical load for column N of the load file.
 
 ### Outputs
 
@@ -184,7 +184,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 ## Methodology
 
-1. The load and critical load CSVs are read and checked for 8760 rows.
+1. The model checks each selected CSV for 8760 rows. If the critical load file is disabled, it multiplies each hourly site load by the Critical Load Factor.
 2. For each load column, and then for the summed load when there is more than one column, the model builds a REopt scenario with these sections:
    - Site: latitude and longitude.
    - ElectricLoad: the hourly load, the year and the hourly critical load.
@@ -202,7 +202,6 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 
 - Requires internet access: REopt fetches PVWatts solar data, Wind Toolkit wind data and URDB tariffs from NREL web services.
 - The first run on a server installs Julia 1.9.4 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
-- **Critical Load Factor** and **User-supplied Critical Load Shape (.csv)?** are ignored. The critical load always comes from the critical load CSV, which is required even though its label says "Optional". If it has fewer columns than the load file, the run fails.
 - MicrogridUP still passes its load shapes as text in `loadShape` and `criticalLoadShape`. While it does, that text is used in place of the stored files. Once MicrogridUP names its files in `loadShapeDataFileName` and `criticalLoadShapeDataFileName`, this fallback can go.
 - The curtail and export settings for solar also apply to wind.
 - The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.
