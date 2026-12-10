@@ -928,8 +928,54 @@ def ConvertCSVtoNPY( csv_file ):
 
 ##############################################################################
 #
-#       ImprovementAnalysis
+#       ReadPairingInputs
 #
+def ReadPairingInputs(voltagePath, powerPath, idPath, labelPath, verifiedPath, *, reactivePath=None, coordinatePath=None):
+    """Read aligned AMI columns before computing any pairwise correlations."""
+    import csv
+    with open(idPath, encoding='utf-8-sig', newline='') as source:
+        rows = list(csv.reader(source))
+    if len(rows) < 2 or any(len(row) != 1 or not row[0].strip() for row in rows):
+        raise ValueError("Provide at least two customer IDs, one per row.")
+    ids = [row[0].strip() for row in rows]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Customer IDs must be unique.")
+
+    def labels(path):
+        table = pd.read_csv(path, header=None, skip_blank_lines=False)
+        if table.shape != (1, len(ids)) or not all(pd.api.types.is_integer_dtype(dtype) for dtype in table.dtypes):
+            raise ValueError("Each transformer label file needs one row with one integer per customer.")
+        values = table.to_numpy(dtype=np.int64)
+        if (values < 0).any():
+            raise ValueError("Negative labels are reserved for new transformer groups.")
+        return values
+
+    current = labels(labelPath)
+    verified = labels(verifiedPath) if verifiedPath is not None else None
+
+    def measurements(path):
+        values = pd.read_csv(path, header=None, dtype=float, skip_blank_lines=False).to_numpy()
+        if np.isinf(values).any():
+            raise ValueError(f"Measurements in {Path(path).name} cannot be infinite.")
+        return values
+
+    voltage = measurements(voltagePath)
+    if voltage.shape[1] != len(ids) or len(voltage) < 385:
+        raise ValueError("Voltage data needs one column per customer and at least 385 rows for 384 voltage differences.")
+    power = measurements(powerPath)
+    if power.shape != voltage.shape:
+        raise ValueError("Real power and voltage files must have the same dimensions.")
+    if reactivePath is not None:
+        extra = measurements(reactivePath)
+        if extra.shape != voltage.shape:
+            raise ValueError("Reactive power and voltage files must have the same dimensions.")
+    else:
+        extra = measurements(coordinatePath)
+        if extra.shape != (len(ids), 2) or not np.isfinite(extra).all():
+            raise ValueError("Provide one pair of finite coordinates per customer.")
+    return voltage, power, extra, ids, current, verified
+
+
 def ImprovementAnalysis(saveResultsPath, predictedTransLabels, transLabelsErrors, transLabelsTrue, custIDInput):
     """
     Perform improvement analysis processing for the wrapped solver workflow.
@@ -937,7 +983,7 @@ def ImprovementAnalysis(saveResultsPath, predictedTransLabels, transLabelsErrors
     incorrectTrans, incorrectPairedIndices, incorrectPairedIDs = CalcTransPredErrors(predictedTransLabels,transLabelsTrue,custIDInput,singleCustMarker=-999)
     incorrectTransOrg, incorrectPairedIndicesOrg, incorrectPairedIDsOrg = CalcTransPredErrors(transLabelsErrors,transLabelsTrue,custIDInput, singleCustMarker=-999)
     improvementNum = (len(incorrectTransOrg) - len(incorrectTrans))
-    improvementPercent = np.round(((improvementNum  / len(incorrectTransOrg)) * 100),decimals=2)
+    improvementPercent = round(100 * improvementNum / len(incorrectTransOrg), 2) if incorrectTransOrg else "N/A"
 
     stats = {
         'Num of incorrect transformers before': len(incorrectTransOrg),
