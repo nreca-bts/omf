@@ -258,15 +258,13 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float):
 	'''
 	- Return the maximum hosting capacity at a single bus that is possible before a thermal violation or voltage violation is reached
-		- E.g. if a violation occurs at 4 kW, then this function will return 3.5 kW with thermally_limited == False and voltage_limited == False
+		- Report the limiting flags at the smallest tested size that violated either constraint.
 	- Special case: if a single bus experiences a violation at 1 kW, then this function will return 1 kW with thermally_limited == True and/or
 		voltage_limited == True. In this case, the hosting capacity isn't known. We only know it's < 1 kW
 	'''
 	# - Get lower and upper bounds for the hosting capacity of a single bus
 	thermally_limited = False
 	voltage_limited = False
-	thermally_limited_precise = False
-	voltage_limited_precise = False
 	lower_kw_bound = 1
 	upper_kw_bound = 1
 	while True:
@@ -291,23 +289,16 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 	#   - E.g. a reported hosting capacity of 139.5 kW means that a violation probably occurred at 140 kW
 	while not kw_step < .1:
 		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, kw)
-		thermally_limited_precise = results['thermally_limited']
-		voltage_limited_precise = results['voltage_limited']
-		if not thermally_limited_precise and not voltage_limited_precise:
-			lower_kw_bound = kw
-		else:
+		if results['thermally_limited'] or results['voltage_limited']:
 			upper_kw_bound = kw
+			# Keep the flags from the tightest violating upper bound.
+			thermally_limited = results['thermally_limited']
+			voltage_limited = results['voltage_limited']
+		else:
+			lower_kw_bound = kw
 		kw_step = (upper_kw_bound - lower_kw_bound) / 2
 		kw = lower_kw_bound + kw_step
 
-	# This should catch if both were true in the first check and we need to narrow it down to the right one.
-	if thermally_limited and voltage_limited:
-		# If in the second stage, it was a thermal violation, then make sure voltage violation is false and its not both.
-		if thermally_limited_precise:
-			voltage_limited = False
-		# Else, the opposite
-		else:
-			thermally_limited = False
 	return {'bus': BUS_NAME, 'max_kw': lower_kw_bound, 'reached_max': True, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited}
 
 def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float):
@@ -345,9 +336,12 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	# Calc max voltages.
 	runDssCommand(f'export voltages "{filedir}/volts.csv"', logToFile=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')
-	v_max_pu1, v_max_pu2, v_max_pu3 =  volt_df[' pu1'].max(), volt_df[' pu2'].max(), volt_df[' pu2'].max()
-	v_max_pu_all = float(max(v_max_pu1, v_max_pu2, v_max_pu3))
-	volt_violation = True if np.greater(v_max_pu_all, ansi_a_max_pu) else False
+	# OpenDSS exports one pu column per node position. Some buses lack a phase.
+	phaseColumns = [column for column in volt_df if column.strip().lower() in ('pu1', 'pu2', 'pu3')]
+	v_max_pu_all = volt_df[phaseColumns].max().max()
+	if not np.isfinite(v_max_pu_all):
+		raise ValueError('OpenDSS did not return any usable phase voltages.')
+	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
 	# Calc number of thermal violations.
 	runDssCommand(f'export overloads "overloads.csv"', logToFile=True)
 	over_df = pd.read_csv(f'overloads.csv')
