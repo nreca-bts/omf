@@ -106,7 +106,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 ## Assumptions and Limitations
 
 - One candidate recloser per run. The recloser replaces the whole named line, so that line's impedance is removed from the with-recloser case. Only `retry_time` and `max_number_of_tries` are set. There are no other coordination settings.
-- If Recloser Location does not match a line name exactly, no recloser is added and no warning is shown. The two runs are then the same circuit.
+- Recloser Location must identify an overhead, underground or triplex line by its exact name. A missing line or a bus name stops the comparison before simulation.
 - In random-fault mode, results are stochastic. A new random seed is drawn each run, there is no seed input, and there is no averaging over multiple runs.
 - With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser. Runs with only momentary interruptions have zero SAIDI and SAIFI.
 - Only events in the first GridLAB-D annual report interval are analyzed. That interval is 365 days long (with the default start it ends at 2000-12-31 00:00:00), so the extra week of simulation is not used.
