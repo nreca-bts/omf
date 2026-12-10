@@ -93,31 +93,26 @@ def rollingDylanForecast(rawData, upBound, lowBound, rolling_window=5, hist_wind
 	The second column rawData[:][1] holds the hourly temperature for one year
 	upBound is the upper limit for forecasted data to not exceed as sometimes the forecasting is wonky
 	lowBound is the lower limit for forecasted data to not exceed as sometimes the forecasting is wonky
-	when values exceed upBound or go below lowBound they are set to None
+	Predictions are clamped to the scaled range of historical loads. Warm-up hours are None.
 	"""
-	forecasted = np.repeat(np.nan, 168 * rolling_window)
-	rawData = np.asarray(rawData)
+	rawData = np.asarray(rawData, dtype=float)
 	actual = rawData[:, 0]
 	temps = rawData[:, 1]
-	for w in range(168 * rolling_window, len(rawData)):
-		# need to start at 4 weeks+1 hour to get enough data to train so 4*7*24 = 672, the +1 is not necessary due to indexing starting at 0
-		training_indices = [w - 168 * (i + 1) for i in range(rolling_window)]
-		x = temps[training_indices]
-		y = actual[training_indices]
-		z = np.polyfit(x, y, 1)
-		p = np.poly1d(z)
-		# goodbye out of bounds
-		hist_indices = [w - 168 * (i + 1) for i in range(rolling_window)]
-		hist_data = actual[hist_indices]
-		hist_min = np.min(hist_data)
-		hist_max = np.max(hist_data)
-		floor = lowBound * hist_min
-		ceiling = upBound * hist_max
-		# make our prediction
-		pred = float(p(temps[w]))
-		pred = pred if pred > floor else floor
-		pred = pred if pred < ceiling else ceiling
-		forecasted = np.append(forecasted, pred)
+	first = 168 * rolling_window
+	if rolling_window < 1 or len(actual) <= first:
+		raise ValueError("The rolling forecast needs a positive window and at least one later reading.")
+	forecasted = np.full(len(actual), np.nan)
+	offsets = 168 * np.arange(1, rolling_window + 1)
+	for w in range(first, len(actual)):
+		x = temps[w - offsets]
+		y = actual[w - offsets]
+		# With no temperature variation the intercept is identifiable but the slope is not.
+		if np.ptp(x) == 0:
+			pred = y.mean()
+		else:
+			slope, intercept = np.polyfit(x, y, 1)
+			pred = slope * temps[w] + intercept
+		forecasted[w] = np.clip(pred, lowBound * y.min(), upBound * y.max())
 	MAPE = np.nanmean(np.abs(forecasted - actual)/actual)
 	nan_indices = np.where(np.isnan(forecasted))
 	forecasted = forecasted.tolist()
