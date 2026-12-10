@@ -897,20 +897,18 @@ def work(modelDir, inputDict):
 		]
 
 		def get_macrs(i, macrs):
-			if i > macrs or i == 0:
-				return "0"
-			elif macrs == 5:
-				return macrs_proforma[1][i]
-			elif macrs == 7:
-				return macrs_proforma[2][i]
-			else:
-				return "0"
-			
-		def get_energy_produced(energy_type, degradation_type, i):
-			return str(outData.get(energy_type + indexString,0) * pow(1 - outData.get(degradation_type + indexString,0),i))
+			# The 5- and 7-year schedules include a final partial year.
+			schedule = {5: macrs_proforma[1], 7: macrs_proforma[2]}.get(macrs, [])
+			return schedule[i] if 0 < i < len(schedule) else 0
 
-		for i in range(analysisYears):
-			annual_values_proforma[0].append(str(i))
+		def get_energy_produced(energy_type, degradation_type, i):
+			if i == 0:
+				return 0
+			return outData.get(energy_type + indexString, 0) * (1 - outData.get(degradation_type + indexString, 0)) ** (i - 1)
+
+		# Year zero records the investment. Include every operating year through the final cash flow.
+		for i in range(analysisYears + 1):
+			annual_values_proforma[0].append(i)
 			annual_values_proforma[1].append(get_energy_produced('pvYearOneEnergyProduced','degradationRatePVFraction',i))
 			annual_values_proforma[2].append(get_energy_produced('pvYearOneEnergyProducedBAU','degradationRatePVFraction',i))
 			annual_values_proforma[3].append(get_energy_produced('windAnnualEnergyProduced','degradationRateWindFraction',i))
