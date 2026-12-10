@@ -1225,7 +1225,6 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 	circuitPath = pJoin(modelDir,'circuit_simplified.dss')
 	settingsPath = pJoin(modelDir,'settings.json')
 	outputPath = pJoin(modelDir,'output.json')
-	eventsPath = pJoin(modelDir,eventsFilename)
 
 	if settingsFile:
 		shutil.copyfile(settingsFile, settingsPath)
@@ -1254,7 +1253,7 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 		circuitPath = circuitPath,
 		settingsPath = settingsPath,
 		outputPath = outputPath,
-		eventsPath = eventsPath,
+		eventsPath = pJoin(modelDir,eventsFilename),
 		mip_solver_gap = solFidelityVal
 	)	
 
@@ -2123,6 +2122,17 @@ def work(modelDir, inputDict):
 	interface.
 	"""
 	outData = {}
+	# Options from the retired microgridControl model: a settings file in place of generated settings, and a saved
+	# PowerModelsONM output in place of a run, which then needs no events.
+	settingsFile = inputPath(modelDir, inputDict, 'settingsDataFileName') if inputDict.get('genSettings') == 'False' else None
+	outputFile = inputPath(modelDir, inputDict, 'outputDataFileName') if inputDict.get('useCache') == 'True' else None
+	if inputDict.get('genSettings') == 'False' and not settingsFile:
+		raise ValueError('Upload the requested ONM settings file or enable settings generation.')
+	if inputDict.get('useCache') == 'True' and not outputFile:
+		raise ValueError('Upload the requested cached ONM output file or disable cached output.')
+	if not outputFile and not inputPath(modelDir, inputDict, 'eventDataFileName'):
+		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
+
 	# Write in the feeder
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
@@ -2136,13 +2146,6 @@ def work(modelDir, inputDict):
 	simplifyFeeder(pJoin(modelDir,'circuit.dss'),pJoin(modelDir,'circuit_simplified.dss'), maxBessCharge=False)
 
 	omdFilePath = f'{modelDir}/{feederName}.omd'
-	
-	# Options from the retired microgridControl model: a settings file in place of generated settings, and a saved
-	# PowerModelsONM output in place of a run, which then needs no events.
-	settingsFile = inputPath(modelDir, inputDict, 'settingsDataFileName') if inputDict.get('genSettings') == 'False' else None
-	outputFile = inputPath(modelDir, inputDict, 'outputDataFileName') if inputDict.get('useCache') == 'True' else None
-	if not outputFile and not inputPath(modelDir, inputDict, 'eventDataFileName'):
-		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 	
 	loadList, loadLciDict, loadLcsDict, loadBcsDict = getResComInfo(
 		modelDir 				= modelDir, 
@@ -2160,7 +2163,7 @@ def work(modelDir, inputDict):
 	runMicrogridControlSim(
 		modelDir				= modelDir, 
 		solFidelity				= inputDict['solFidelity'],
-		eventsFilename			= inputDict['eventDataFileName'],
+		eventsFilename			= inputDict.get('eventDataFileName'),
 		loadPriorityFile		= pathToMergedPriorities,
 		microgridTaggingFile	= inputPath(modelDir, inputDict, 'microgridTaggingDataFileName'),
 		settingsFile			= settingsFile,
