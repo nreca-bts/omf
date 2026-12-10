@@ -26,14 +26,14 @@ The available sources are:
 
 ### Inputs
 
-The inputs are under "Simulation Specs". When you change Source, the page enables only the fields that source uses and greys out the rest. Greyed-out fields are not sent with the run.
+Under **Simulation Specs**, select a source to enable its inputs. Turning on Copernicus also enables Year, Latitude and Longitude, even when the primary source uses a station code or a live forecast.
 
 | Input | Default | Used by | Description |
 |---|---|---|---|
 | Source (`source`) | `ASOS` | all | The data source; see the table above. The option values are `ASOS`, `USCRN`, `PirateWeather`, `NSRDB`, `tmy3`, `easySolarGhi`, `easySolarDhi`, `easySolarDni` and `ndfd`. |
 | Station - ASOS (`stationASOS`) | `LWD` | ASOS | A 3- or 4-letter ASOS/METAR station code. For US stations, leave off the leading `K` (for example, `LWD` rather than `KLWD`). For stations outside the US, keep the first letter. |
 | Station - USCRN (`stationUSCRN`) | `KY_Versailles_3_NNW` (shown as "KY_Versailles") | USCRN | A dropdown of 156 USCRN stations. The dropdown shows a short name; the full station name is what is sent. |
-| Year (`year`) | `2013` | all except NDFD | A four-digit calendar year. The tooltip notes that tmy3 needs 2005 or earlier and the GHI/DHI/DNI estimators need a year after 2008. The field is disabled when NDFD is selected. |
+| Year (`year`) | `2013` | historical sources and Copernicus | Four-digit calendar year. The GHI/DHI/DNI estimators need a year after 2008. NDFD always uses the current forecast. If Copernicus is also on, Year controls the ERA5 download only. |
 | Latitude (`LatInput`) | `39.828362` | PirateWeather, NSRDB, tmy3, NDFD, Copernicus | Decimal degrees, north positive. |
 | Longitude (`LonInput`) | `-98.579490` | PirateWeather, NSRDB, tmy3, NDFD, Copernicus | Decimal degrees, east positive (US longitudes are negative). |
 | Weather Parameter - ASOS (`weatherParameterASOS`) | `tmpc` | ASOS | The variable to pull; see the parameter lists below. |
@@ -59,8 +59,9 @@ Under "Climate Data Store Copernicus Weather Pulling":
 - Pressure: `alti` (altimeter, inches), `mslp` (sea-level pressure, mb).
 - Precipitation: `p01m` (1-hour precipitation, mm), `p01i` (1-hour precipitation, inches).
 - Visibility: `vsby` (miles).
-- Clouds: `skyc1`, `skyc2`, `skyc3` (cloud coverage codes), `skyl1`, `skyl2`, `skyl3` (cloud height, ft).
-- Other: `presentwx` (weather codes), `asos` (raw ASOS report).
+- Cloud heights in feet (`skyl1`, `skyl2`, `skyl3`).
+
+The model accepts numeric measurements. Cloud coverage codes (`skyc1`–`skyc3`), weather codes (`presentwx`) and raw reports (`asos`) are unavailable.
 
 **USCRN parameters:**
 
@@ -76,52 +77,47 @@ Under "Climate Data Store Copernicus Weather Pulling":
 
 - Precipitation: `precipIntensity` (mm/hour), `precipProbability`.
 - Temperature: `temperature`, `apparentTemperature`, `dewPoint` (°C).
-- Humidity and pressure: `humidity`, `pressure` (hPa).
-- Wind: `windSpeed`, `windGust`, `windBearing` (degrees).
-- Sky: `cloudCover`, `uvIndex`, `visibility` (km), `ozone` (Dobson units).
+- Humidity and pressure: `humidity` (fraction), `pressure` (hPa).
+- Wind: `windSpeed` and `windGust` (m/s), `windBearing` (degrees).
+- Sky: `cloudCover` (fraction), `uvIndex`, `visibility` (km), `ozone` (Dobson units).
 
 **NSRDB parameters:**
 
 - Irradiance (W/m²): `GHI`, `DHI`, `DNI`, and the clear-sky values `Clearsky GHI`, `Clearsky DHI`, `Clearsky DNI`.
 - Temperature and moisture: `Temperature` (°C), `Dew Point` (°C), `Relative Humidity` (%), `Precipitable Water` (cm).
 - Wind: `Wind Speed` (m/s), `Wind Direction` (degrees).
-- Other: `Pressure` (mbar), `Solar Zenith Angle` (degrees), `Cloud Type`, `Fill Flag`, and Surface Albedo (does not work; see Limitations).
+- Other: `Pressure` (mbar), `Solar Zenith Angle` (degrees), `Cloud Type`, `Fill Flag`, and `Surface Albedo`.
 
-**NDFD elements:** the dropdown offers 55 NDFD element codes. They include:
+**NDFD elements** include the following numeric forecasts in metric units.
 
 - Temperature: `maxt`, `mint`, `temp`, `dew`, `appt`, `maxrh`, `minrh`.
 - Precipitation and sky: `pop12`, `qpf`, `snow`, `iceaccum`, `sky`, `rh`.
 - Wind: `wspd`, `wdir`, `wgust`.
-- Fire weather, severe-weather and tropical-cyclone probabilities.
+- Severe-weather and tropical-cyclone probabilities.
 - 8–14-day, 30-day and 90-day outlook probabilities.
 - Real-time mesoscale analysis fields.
-- Text and code products: `wx`, `icons`, `wwa`.
 
-The model requests metric units.
+Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `conhazo`) are unavailable.
 
 ### Outputs
 
-**Download Output Data:**
+**Output Download** saves `weather.csv` with one value per hour and no header, timestamps or units. ASOS and NSRDB use 8,760 hours in an ordinary year and 8,784 in a leap year. NDFD covers the forecast window only. Check the required length before using the file in another model.
 
-- *Output Download* is a link to `weather.csv`. The file has one value per line and nothing else: no header, timestamps or units. For a year of hourly data it has 8,760 lines, or 8,784 in a leap year where the source supports it. Missing values are written as the source reports them: `-9999` for ASOS and USCRN, an empty line for Pirate Weather.
-- A status line follows the link: "Your search for [year] [station] is completed. There were N out of 8760, missing or corrupt values found in this set". N is the number of values equal to -9999, -99999, -999 or -99. If N is 0, the line says no errors were found. The station name appears only for ASOS and USCRN; for Pirate Weather it reads "Dark Sky Entry". For the other sources (NSRDB, the GHI/DHI/DNI estimators and NDFD) the page script stops with an error before writing the line, so no status line is shown.
-
-**Data Pulled Plot:** a zoomable line chart of the downloaded values, one point per hour. Drag across the chart to zoom in on part of the series. The chart has no y-axis units. Missing-value codes such as -9999 are plotted as real values and appear as deep downward spikes.
+**Data Pulled Plot** shows the dates of the hourly values. Drag across the chart to zoom. The status line gives the number of missing values and the actual number of samples returned. The chart shows gaps for missing values. The CSV uses `-9999` for missing ASOS, Pirate Weather, NSRDB and NDFD values. USCRN retains its own missing-value codes. Check for these codes before using the data in a model that expects a continuous series.
 
 ## Methodology
 
 - **ASOS:**
   - The model requests every report for the station from 1 January of the chosen year to 1 January of the next year (UTC) from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml?network=MD_ASOS).
-  - Each report is placed in the hour slot in which it falls. If an hour has several reports, the last one is kept.
-  - Hours without a report, or with a missing (`M`) value, are set to -9999. The series always has 8,760 values.
-- **USCRN:** the model downloads the station's hourly file for the year from NOAA's [USCRN hourly dataset](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/) and returns the selected column. The [README](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) describes the columns. Missing values are -9999.
+  - The model keeps the last valid numeric report in each UTC hour and ignores reports outside the requested year. An hour with no valid report gets `-9999`. This preserves the positions of February 29 and December 31 in leap years.
+- **USCRN:** the model downloads the station's hourly file for the year from NOAA's [USCRN hourly dataset](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/) and returns the selected column. The [README](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) lists the columns and missing-value codes for each variable.
 - **PirateWeather:**
   - The model makes one request per day of the year to the Pirate Weather historical API, with latitude and longitude rounded to 0.01°.
   - It returns the selected variable for every hour.
   - The service uses a built-in API key. See the [Pirate Weather API documentation](https://docs.pirateweather.net/en/latest/API/) for variable definitions.
 - **NSRDB:**
-  - The model downloads the full GOES aggregated v4 file for the point and year, with timestamps in UTC and the leap day removed.
-  - It returns the selected column as numbers.
+  - The model requests GOES aggregated v4 data at 60-minute intervals in UTC, including February 29 in leap years.
+  - It extracts the selected numeric column. Saved requests for `Surface Albedo Pressure` use the corrected `Surface Albedo` column.
   - The service uses a built-in API key.
 - **GHI/DHI/DNI Estimation:**
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year.
@@ -131,10 +127,9 @@ The model requests metric units.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).
   6. The model returns the GHI, DHI or DNI series, depending on the source chosen.
 - **NDFD:**
-  - The model requests the selected element from the NWS NDFD XML service, in metric units, for a period of 10 weeks. The start and end of that period are set when `omf/weather.py` is first loaded by the server process, not at each run (see Limitations). The forecast actually returned is typically about a week long.
-  - The values are placed on an hourly grid for the current calendar year, starting 1 January at 00:00 (8,761 slots).
-  - Hours between the first and last forecast value that have no value take the previous forecast value. All other hours are 0.
-  - Each value is converted with Python `int()`, so only whole-number values can be used.
+  - Each run requests the selected element from the NWS XML service over HTTPS. The request starts at run time and covers ten weeks. The service typically returns a shorter forecast.
+  - The first hour starts at the first forecast time in UTC. A forecast can cross December 31. Each value applies until its specified end time, or until the next forecast starts if no end time is supplied. A final value without an end time occupies one hour.
+  - A gap between periods or an explicit missing value in the forecast produces `-9999`. Zero and decimal values are valid. For example, forecasts of 2.5, 0 and 3 at three-hour intervals with no end times produce `2.5, 2.5, 2.5, 0, 0, 0, 3` across seven hourly rows.
 - **Copernicus:** when switched on, the model writes a Climate Data Store API key to `~/.cdsapirc` and downloads ERA5 single-level reanalysis data with the `cdsapi` package.
 
 ## Assumptions and Limitations
@@ -144,38 +139,16 @@ The model requests metric units.
   - The Pirate Weather, NSRDB and Copernicus API keys are built into the code and shared by every user of the OMF instance.
   - Heavy use can hit the providers' rate limits. Pirate Weather and the estimators make 365 or more requests per run.
 - **One variable per run.** Each run pulls one variable for one location.
-- **ASOS:**
-  - ASOS data is stored in 8,760 hourly slots, so a leap year fails when it reaches the last day of the year.
-  - The non-numeric parameters (`skyc1`–`skyc3`, `presentwx` and `asos`) cannot be converted to numbers, and the run fails.
 - **tmy3 does not work.** Selecting it raises an error, because the helper functions it calls are missing from `omf/weather.py`.
-- **NSRDB:**
-  - The "Surface Albedo" option sends a column name the NSRDB file does not contain (`Surface Albedo Pressure`), and the run fails.
-  - The model asks for a 60-minute interval, but the NSRDB helper in `omf/weather.py` does not pass it on to the API, so the API's default time step is used and the series may not be exactly 8,760 hourly values.
-- **PirateWeather:** the page labels wind speed and wind gust as kph. The model requests SI units, in which Pirate Weather reports wind in m/s. The page labels humidity and cloud cover as percentages.
 - **GHI/DHI/DNI Estimation:**
   - These sources need the optional TensorFlow dependency (the `ml` extra), which a standard install does not include.
   - DNI is not clipped, so values at hours when the sun is low or below the horizon can be unrealistic.
-- **NDFD:**
-  - The forecast always goes into the current calendar year, starting today. Most of the year is zero.
-  - Non-numeric elements such as `wx`, `icons` and `wwa` cannot be converted, and the run fails. The same happens when an element's values are reported with a decimal point, or when the forecast contains a missing (nil) value.
-  - The request period is fixed when the server process first loads `omf/weather.py`, typically at server start. On a server that has been running for a long time, the period can lie mostly or entirely in the past, and the forecast returned can be short or empty.
-  - The request uses plain HTTP.
-- **Year field after NDFD.** Choosing NDFD disables the Year field, and nothing on the page enables it again.
-  - If you choose NDFD and then switch to another source without reloading the page, the run fails because no year is sent. Reload the page before running.
-  - NDFD cannot be combined with Copernicus, because Copernicus needs the year.
-  - After a run with NDFD, the saved inputs have no year. When you reopen the model the Year field is empty and disabled, and the Run Model button reports it as an error in red, whatever source you choose. Create a new weatherPull model instead.
-- **Disabled fields are blank after a run.** Fields that were greyed out for a run are not saved. When you reopen the model they are empty. Empty Latitude, Longitude or Station - ASOS fields fail the page's input check even while greyed out, and the run does not start ("Please fix inputs in red"). For example, after an ASOS run, choose PirateWeather or NSRDB to enable Latitude and Longitude, fill them in, then switch back to your source. After a run with any source other than ASOS, do the same for Station - ASOS.
+- **Forecast data.** Check the reporting period for variables such as multi-hour precipitation. Repeated hourly entries for an accumulation describe the same forecast amount. Summing them would overstate precipitation.
 - **Copernicus:**
   - It requires the `cdsapi` Python package, which is not installed by default.
   - It overwrites the server user's `~/.cdsapirc` file.
   - It creates `copernicusData/` in the model folder, and a second Copernicus run of the same model fails because that folder already exists.
   - The downloaded data is not shown on the page.
-  - Copernicus uses the Latitude and Longitude fields. With a source that does not use them (ASOS, USCRN or the estimators), those fields are enabled only when you change the Copernicus dropdown to On. If the dropdown already shows On when the page opens, the fields are still greyed out and are not sent, and the run fails. Switch the dropdown to Off and back to On before you run.
-- **Display issues.**
-  - The chart's time axis starts on 1 January 1970, not on the chosen year. Read positions along the axis as hours from the start of the series.
-  - The status line always says "out of 8760", whatever the series length.
-  - The list of raw input and output files is not shown on the results page.
-- The model has no fixed example data file and no automated check of the downloaded values.
 
 ## Related Models
 

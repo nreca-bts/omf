@@ -26,28 +26,42 @@ omfDir = os.path.dirname(os.path.abspath(__file__))
 #pirateweather key
 _key_pirateweather = "xclxUibBDfg2pVwjHkfDBVVyMrFTTfc0"
 
+def hourlyWeatherYear(year, observations):
+	"""Place (UTC timestamp, value) observations on the requested calendar, retaining the latest valid reading per hour."""
+	start = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)
+	end = start.replace(year=start.year + 1)
+	values = [-9999.0] * ((end - start).days * 24)
+	latest = {}
+	for timestamp, value in observations:
+		if timestamp.tzinfo is None:
+			timestamp = timestamp.replace(tzinfo=dt.timezone.utc)
+		if not start <= timestamp < end:
+			continue
+		hour = (timestamp - start) // dt.timedelta(hours=1)
+		try:
+			number = float(value)
+		except (TypeError, ValueError):
+			continue
+		if np.isfinite(number) and number != -9999 and timestamp >= latest.get(hour, start):
+			values[hour] = number
+			latest[hour] = timestamp
+	return values
+
+
 def pullAsos(year, station, datatype):
-	'''This model pulls hourly data for a specified year and ASOS station. 
-	* ASOS is the Automated Surface Observing System, a network of about 900 
-		weater stations, they collect data at hourly intervals, they're run by 
-		NWS, FAA, and DOD, and there is data going back to 1901 in some sites.
-	* AKA METAR data, which is the name of the format its stored in.
-	* For ASOS station code see https://www.faa.gov/air_traffic/weather/asos/
-	* For datatypes see bottom of https://mesonet.agron.iastate.edu/request/download.phtml
-	* Note for USA stations (beginning with a K) you must NOT include the 'K' 
-	'''
+	"""Fetch numeric hourly ASOS observations from the Iowa Environmental Mesonet in UTC."""
+	if datatype in ('skyc1', 'skyc2', 'skyc3', 'presentwx', 'asos'):
+		raise ValueError("Choose a numeric ASOS variable for hourly output.")
 	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
 		'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
 		'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
-	assert r.status_code != 404, "Dataset URL does not exist. " + r.url
-	data = [x.split(',') for x in r.text.splitlines()[1:]]
-	verifiedData = [-9999.0] * 8760
-	firstDT = dt.datetime(int(year), 1, 1)
-	for r in data:
-		if 'M' not in r:
-			deltatime = parse_dt(r[1]) - firstDT
-			verifiedData[int(deltatime.total_seconds()/3600)] = float(r[2])	
-	return verifiedData
+	if r.status_code != 200:
+		raise RuntimeError(f"ASOS request failed with status {r.status_code}.")
+	rows = csv.DictReader(line for line in r.text.splitlines() if line and not line.startswith('#'))
+	if not {'valid', datatype}.issubset(rows.fieldnames or []):
+		raise ValueError(f"ASOS response is missing timestamps or the requested {datatype} column.")
+	return hourlyWeatherYear(year, ((parse_dt(row['valid']), row[datatype]) for row in rows))
+
 
 #is this used?
 def pullAsosStations(filePath):
@@ -1226,7 +1240,7 @@ def _ndfd_url(path=''):
     """
     Internal helper for weather ndfd url processing.
     """
-    return 'http://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php?' + path
+    return 'https://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php?' + path
 
 
 #This function acts as a general xml parser
@@ -1285,24 +1299,25 @@ def _run_ndfd_request(q):
 	return resp
 
 
-#Gets predictions from current moment to 10 weeks in future. Data not avaliable for past dates, not avaliable for too long in future
-def get_ndfd_data(lat1, lon1, optional_params=['wspd'], begin=str(dt.datetime.now().isoformat()), end=(dt.datetime.now()+dt.timedelta(weeks=+10)).isoformat(), product='time-series', unit='m'):
-	"""
-	Return the ndfd data needed by this workflow.
-	"""
-	query = _singlePointDataQuery(lat1, lon1, product, begin, end, unit, optional_params)
-	res = _run_ndfd_request(query)
-	data = _generalParseXml(res)
-	return data
+def _ndfd_window(begin, end):
+	"""Compute defaults when making the request, including on long-running servers."""
+	now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+	return begin or now.strftime('%Y-%m-%dT%H:%M:%SZ'), end or (now + dt.timedelta(weeks=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
 
-#Wrapper to call _subGrid, return parsed dict
-def getSubGridData(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product='time-series', begin=str(dt.datetime.now().isoformat()), end=(dt.datetime.now()+dt.timedelta(weeks=+10)).isoformat(), Unit='m', optional_params=['critfireo', 'dryfireo']):
-	"""
-	Return the sub grid data needed by this workflow.
-	"""
-	data = _run_ndfd_request(_subGrid(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product, begin, end, Unit, optional_params))
-	outData = _generalParseXml(data)
-	return outData
+
+def get_ndfd_data(lat1, lon1, optional_params=['wspd'], begin=None, end=None, product='time-series', unit='m'):
+	"""Retrieve NDFD point data for a specified window or the next ten weeks."""
+	begin, end = _ndfd_window(begin, end)
+	query = _singlePointDataQuery(lat1, lon1, product, begin, end, unit, optional_params)
+	return _generalParseXml(_run_ndfd_request(query))
+
+
+def getSubGridData(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product='time-series', begin=None, end=None, Unit='m', optional_params=['critfireo', 'dryfireo']):
+	"""Retrieve NDFD grid data for a specified window or the next ten weeks."""
+	begin, end = _ndfd_window(begin, end)
+	query = _subGrid(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product, begin, end, Unit, optional_params)
+	return _generalParseXml(_run_ndfd_request(query))
+
 
 def lat_lon_diff(lat1, lat2, lon1, lon2):
 	'''Get the euclidean distance between two sets of latlon coordinates'''
@@ -1520,6 +1535,8 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 	params['utc'] = utc
 	params['leap_day'] = leap_day
 	params['email'] = email
+	if interval is not None:
+		params['interval'] = interval
 	if len(attributes) > 0:
 		params['attributes'] = ",".join(attributes)
 
@@ -1540,7 +1557,6 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 	
 	if data.status_code != 200:
 		# This means something went wrong.
-		print(f"URL: {data.url}")
 		raise Exception(f'nlr_get_nsrdb_data() :: API Request Failed :: status code: {data.status_code} ' + data.text)
 	csv_lines = [line.decode() for line in data.iter_lines()]
 	reader = csv.reader(csv_lines, delimiter=',')
@@ -1554,7 +1570,6 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 		#Transform data, and resubmit in friendly format for frontend
 		data = pd.DataFrame(reader)
 		colNames = (data.iloc[2][:].values)
-		print(data)
 		data.rename(columns={key:val for key, val in enumerate(colNames)}, inplace=True)
 		#Maybe change depending on what's easy/flexible but this gives good display
 		return data
