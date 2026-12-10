@@ -32,74 +32,44 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	playerKey = maxKey + 2
 	tree[maxKey+1] = classOb
 	tree[playerKey] = playerOb
-	# Make loads reference player.
-	loadTemplate = {"object": "triplex_load",
-		"power_pf_12": "0.95",
-		"impedance_pf_12": "0.98",
-		"power_pf_12": "0.90",
-		"impedance_fraction_12": "0.7",
-		"power_fraction_12": "0.3"}
-	loadTemplateR = {"object": "load",
-		"impedance_pf_A": "0.98",
-		"impedance_pf_B": "0.98",
-		"impedance_pf_C": "0.98",
-		"power_pf_A": "0.90",
-		"power_pf_B": "0.90",
-		"power_pf_C": "0.90",
-		"impedance_fraction_A": "0.7",
-		"impedance_fraction_B": "0.7",
-		"impedance_fraction_C": "0.7",
-		"power_fraction_A": "0.3",
-		"power_fraction_B": "0.3",
-		"power_fraction_C": "0.3"}		
-	for key in tree:
-		ob = tree[key]
-		if ob.get("object","") in ("triplex_node", "triplex_load") and (ob.get("power_12") or ob.get("base_power_12")):
-			# Add to triplex_nodes.
-			newOb = dict(loadTemplate)
-			newOb["name"] = ob.get("name", "")
-			newOb["parent"] = ob.get("parent", "")
-			newOb["phases"] = ob.get("phases", "")
-			newOb["nominal_voltage"] = ob.get("nominal_voltage","")
-			newOb["latitude"] = ob.get("latitude","0")
-			newOb["longitude"] = ob.get("longitude","0")
-			oldPow = ob.get("power_12","").replace("j","d")
-			if not oldPow:
-				oldPow = ob.get("base_power_12")
-				if "scadaloads.value*" in oldPow:
-					oldPow = oldPow[17:]
-			pythagPower = gridlabd._strClean(oldPow)
-			newOb["base_power_12"] = "scadaLoads.value*" + str(pythagPower)
-			tree[key] = newOb
-		elif ob.get("object","") == "load":
-			# Add to residential_loads too.
-			newOb = dict(loadTemplateR)
-			newOb["name"] = ob.get("name", "")
-			newOb["parent"] = ob.get("parent", "")
-			newOb["phases"] = ob.get("phases", "")
-			newOb["load_class"] = ob.get("load_class", "")
-			newOb["nominal_voltage"] = ob.get("nominal_voltage","")
-			newOb["latitude"] = ob.get("latitude","0")
-			newOb["longitude"] = ob.get("longitude","0")
-			try:
-				oldPow = ob.get("constant_power_A","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_A"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			try:
-				oldPow = ob.get("constant_power_B","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_B"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			try:
-				oldPow = ob.get("constant_power_C","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_C"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			tree[key] = newOb
+	def player_power(value):
+		# Rectangular power is P+jQ. A GridLAB-D value ending in d is
+		# already in magnitude/angle form and _strClean returns its magnitude.
+		text = str(value).strip()
+		if text.lower().startswith('scadaloads.value*'):
+			text = text.split('*', 1)[1]
+		magnitude = abs(complex(text)) if text.endswith('j') else gridlabd._strClean(text)
+		return f'scadaLoads.value*{magnitude}'
+
+	for key, ob in tree.items():
+		if ob.get("object") in ("triplex_node", "triplex_load"):
+			phases = ("12",)
+			source = "power_"
+		elif ob.get("object") == "load":
+			phases = ("A", "B", "C")
+			source = "constant_power_"
+		else:
+			continue
+		# Only build a ZIP model for phases with an actual load. Keep
+		# junctions and loads without power measurements intact.
+		converted = {}
+		for phase in phases:
+			value = ob.get(source + phase)
+			if value in (None, ""):
+				value = ob.get("base_power_" + phase)
+			if value in (None, ""):
+				continue
+			converted["base_power_" + phase] = player_power(value)
+			converted["impedance_pf_" + phase] = "0.98"
+			converted["power_pf_" + phase] = "0.90"
+			converted["impedance_fraction_" + phase] = "0.7"
+			converted["power_fraction_" + phase] = "0.3"
+		if converted:
+			for field in ("name", "parent", "phases", "load_class", "nominal_voltage", "latitude", "longitude"):
+				if field in ob:
+					converted[field] = ob[field]
+			converted["object"] = "triplex_load" if source == "power_" else "load"
+			tree[key] = converted
 	# Convert swing bus to a meter.
 	for key in tree:
 		if tree[key].get('bustype','').lower() == 'swing' and tree[key].get('object','') != 'meter':
