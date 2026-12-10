@@ -1445,7 +1445,7 @@ def _readEqGeometricalArrangement(feederId, modelDir):
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
 				for phase_pair in ("AB", "AC", "AN", "BC", "BN", "CN"):
-					data_dict[eq_id]["distance_" + phase_pair] = _dist(phase_pair)
+					data_dict[eq_id]["distance_" + phase_pair] = _dist(phase_pair) * m2ft
 	return data_dict
 
 
