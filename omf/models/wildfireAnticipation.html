@@ -56,6 +56,7 @@
 				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
 			</div>
             <div class="shortInput">
+                <label for="forecastTimeSelect">Forecast day</label>
                 <select id="forecastTimeSelect" name="forecastTimeSelect">
                     <option value="0" {% if allInputDataDict.forecastTimeSelect == '0' %} selected {% endif %}>Day 1 Fire Weather Outlook</option>
                     <option value="1" {% if allInputDataDict.forecastTimeSelect == '1' %} selected {% endif %}>Day 2 Fire Weather Outlook</option>
@@ -121,12 +122,7 @@
                                     reader.onload = function(evt) {
                                         try {
                                             const geojsonData = JSON.parse(evt.target.result);
-                                            // Create a Leaflet GeoJSON layer for the uploaded data.
-                                            const uploadedLayer = L.geoJSON(geojsonData);
-                                            // Add the uploaded layer drawnItems layer group.
-                                            uploadedLayer.eachLayer(function(layer) {
-                                                drawnItems.addLayer(layer);
-                                            });
+                                            addGeoJSON(geojsonData);
                                             updateGeoJSONInput();
                                         } catch (error) {
                                             console.error("Error parsing uploaded file:", error);
@@ -217,6 +213,12 @@
                         return URL.createObjectURL(blob);
                     }
 
+                    const forecastDay = document.getElementById("forecastTimeSelect");
+                    const savedDay = forecastDay.value;
+                    const dayChanged = () => forecastDay.value !== savedDay;
+                    const editedShapeIds = new Set();
+                    const needsRun = id => dayChanged() || editedShapeIds.has(String(id));
+
                     if (allOutputData && allOutputData.kmz_base64) {
                         // Get the Blob URL for the KMZ file.
                         const kmzBlobUrl = getKMZBlobUrl(allOutputData.kmz_base64);
@@ -225,9 +227,23 @@
                             map.removeLayer(window.currentKMZLayer);
                         }
                         // Create a new KMZ layer.
-                        window.currentKMZLayer = L.kmzLayer();
-                        window.currentKMZLayer.on("load", function(e) {
-                            layerControl.addOverlay(window.currentKMZLayer, "Fire Weather Outlook");
+                        const outlook = window.currentKMZLayer = L.kmzLayer();
+                        let loaded = false;
+                        let wasVisible = null;
+                        outlook.on("load", function() {
+                            loaded = true;
+                            if (!dayChanged()) layerControl.addOverlay(outlook, "Fire Weather Outlook");
+                        });
+                        forecastDay.addEventListener("change", () => {
+                            if (dayChanged() && wasVisible === null) {
+                                wasVisible = map.hasLayer(outlook);
+                                map.removeLayer(outlook);
+                                layerControl.removeLayer(outlook);
+                            } else if (!dayChanged() && wasVisible !== null) {
+                                if (wasVisible) outlook.addTo(map);
+                                if (loaded) layerControl.addOverlay(outlook, "Fire Weather Outlook");
+                                wasVisible = null;
+                            }
                         });
                         // Load the KMZ file from the blob URL.
                         window.currentKMZLayer.load(kmzBlobUrl);
@@ -254,14 +270,45 @@
                         document.getElementById("geojsonInput").value = JSON.stringify(geojson);
                     };
 
+                    // Reserve IDs for the page lifetime to avoid reusing a deleted shape's results.
+                    const usedIds = new Set();
+                    let nextId = 1;
+                    function addGeoJSON(data) {
+                        const layers = L.geoJSON(data).getLayers();
+                        const reserved = new Set(layers.map(layer => String(layer.feature?.properties?.shape_id)));
+                        layers.forEach(layer => addArea(layer, reserved));
+                    }
+                    function addArea(layer, reserved = new Set()) {
+                        const feature = layer.feature || {type: 'Feature'};
+                        const props = feature.properties || {};
+                        let id = props.shape_id;
+                        if (!(typeof id === 'string' || Number.isSafeInteger(id)) || !String(id).trim() || usedIds.has(String(id))) {
+                            do { id = 'shape-' + nextId++; } while (usedIds.has(id) || reserved.has(id));
+                        }
+                        props.shape_id = id;
+                        usedIds.add(String(id));
+                        feature.properties = props;
+                        layer.feature = feature;
+                        drawnItems.addLayer(layer);
+                    }
+
                     // Set up event listeners for draw events.
                     map.on(L.Draw.Event.CREATED, (e) => {
-                        e.layer.feature = e.layer.feature || { type: "Feature", properties: {} };
-                        e.layer.feature.properties.shape_id = L.Util.stamp(e.layer); // Get _leaflet_id of shape.
-                        drawnItems.addLayer(e.layer);
+                        addArea(e.layer);
                         updateGeoJSONInput();
                     });
-                    map.on(L.Draw.Event.EDITED, updateGeoJSONInput);
+                    // Leaflet can reopen a bound popup before the group's click handler runs.
+                    function clearRiskPopup(layer) {
+                        layer.closePopup().unbindPopup();
+                    }
+                    map.on(L.Draw.Event.EDITED, e => {
+                        e.layers.eachLayer(layer => {
+                            editedShapeIds.add(String(layer.feature.properties.shape_id));
+                            clearRiskPopup(layer);
+                        });
+                        updateGeoJSONInput();
+                    });
+                    forecastDay.addEventListener("change", () => drawnItems.eachLayer(clearRiskPopup));
                     map.on(L.Draw.Event.DELETED, updateGeoJSONInput);
 
                     // Retrieve stored GeoJSON string from hidden input and display it in map.
@@ -269,10 +316,8 @@
                     if (storedGeojsonString) {
                         try {
                             const geojsonData = JSON.parse(storedGeojsonString);
-                            const storedLayer = L.geoJSON(geojsonData);
-                            storedLayer.eachLayer(function(layer) {
-                                drawnItems.addLayer(layer);
-                            });
+                            addGeoJSON(geojsonData);
+                            updateGeoJSONInput();
                         } catch (error) {
                             console.error("Error parsing stored GeoJSON: ", error);
                         }
@@ -281,7 +326,11 @@
                     // Load risk data into popups if available. 
                     drawnItems.on("click", function(e) {
                         const shapeId = e.layer.feature && e.layer.feature.properties && e.layer.feature.properties.shape_id;
-                        if (allOutputData && shapeId) {
+                        if (allOutputData && shapeId != null && Object.prototype.hasOwnProperty.call(allOutputData.fire_risk_from_map, shapeId)) {
+                            if (needsRun(shapeId)) {
+                                e.layer.bindPopup("Rerun the model for the updated area and forecast day.").openPopup();
+                                return;
+                            }
                             const fireRisk = allOutputData.fire_risk_from_map[shapeId] || "Not available"; 
                             const thunderstormRisk = allOutputData.thunderstorm_risk_from_map[shapeId] || "Not available";
                             // The shape ID comes from the user's GeoJSON, so it goes in as text.
@@ -307,8 +356,7 @@
                             coords.push([lat, lon]);
                         }
                         if (coords.length < 3) {
-                            alert("Please provide at least three coordinate pairs to form a polygon.");
-                            return;
+                            throw new Error("Please provide at least three coordinate pairs to form a polygon.");
                         }
                         return coords;
                     }
@@ -316,11 +364,7 @@
                     function createManualPolygon(latlngs) {
                         // Create a Leaflet polygon from the array of [lat, lon].
                         const poly = L.polygon(latlngs);
-                        // Attach a feature property with shape_id.
-                        poly.feature = poly.feature || { type: "Feature", properties: {} };
-                        poly.feature.properties.shape_id = L.Util.stamp(poly);
-                        // Add it to the drawnItems layer group.
-                        drawnItems.addLayer(poly);
+                        addArea(poly);
                         updateGeoJSONInput();
                     }
                     
@@ -356,20 +400,22 @@
     <div id="output">
         <p class="reportTitle">Shape and Risk Chart</p>
         <div class="tightContent">
+            {% if allOutputDataDict.overlay_warning %}<p>{{ allOutputDataDict.overlay_warning }}</p>{% endif %}
+            <p>Unknown means no recognized forecast was available at a grid point in this shape for that day.</p>
 			<div id="riskTableDiv"></div>
             <script>
                 if (allOutputData && allOutputData.fire_risk_from_map && allOutputData.thunderstorm_risk_from_map) {
                     // Extract the shape IDs (keys)
                     const shapeIds = Object.keys(allOutputData.fire_risk_from_map);
                     // [ shape id, fire risk, thunderstorm risk ]
-                    const gridData = shapeIds.map(id => [
+                    const gridData = () => shapeIds.map(id => needsRun(id) ? [id, "Rerun required", "Rerun required"] : [
                         id,
                         allOutputData.fire_risk_from_map[id] || "Not available",
                         allOutputData.thunderstorm_risk_from_map[id] || "Not available"
                     ]);
-                    new gridjs.Grid({
+                    const riskGrid = new gridjs.Grid({
                         columns: ["Shape ID", "Fire Risk", "Thunderstorm Risk"],
-                        data: gridData,
+                        data: gridData(),
                         style: {
                             table: {
                                 "margin": "5px",
@@ -387,7 +433,11 @@
                                 "font-size": "0.8em"
                             }
                         },
-                    }).render(document.getElementById("riskTableDiv"));
+                    });
+                    riskGrid.render(document.getElementById("riskTableDiv"));
+                    const refreshRiskTable = () => riskGrid.updateConfig({data: gridData()}).forceRender();
+                    map.on(L.Draw.Event.EDITED, refreshRiskTable);
+                    forecastDay.addEventListener("change", refreshRiskTable);
                 }
             </script>                
 		</div>
