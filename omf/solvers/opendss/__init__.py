@@ -71,7 +71,8 @@ def _getByName(tree, name):
 
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
-	dssFileLoc = os.path.dirname(os.path.abspath(filePath))
+	filePath = os.path.abspath(filePath)
+	dssFileLoc = os.path.dirname(filePath)
 	dss_run_file = ''
 	dss_run_file += f'redirect "{filePath}"\n'
 	dss_run_file += f'set datapath="{dssFileLoc}"\n'
@@ -136,7 +137,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	with open(f'{dssFileLoc}/dss_run_file.dss', 'w') as run_file:
 		run_file.write(dss_run_file)
 	# Run in the right directory and suppress the output
-	runDSS('dss_run_file.dss')
+	runDSS(os.path.join(dssFileLoc, 'dss_run_file.dss'))
 	# Aggregate monitors
 	all_gen_df = pd.DataFrame()
 	all_load_df = pd.DataFrame()
@@ -144,7 +145,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	all_control_df = pd.DataFrame()
 	for name in mon_names:
 		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
-		df = pd.read_csv(f'{circ_name}_Mon_{name}_1.csv')
+		df = pd.read_csv(csv_path)
 		if name.startswith('monload-'):
 			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
 			# three phase print out should work fine as is
