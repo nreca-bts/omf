@@ -5,6 +5,7 @@ and show the circuit they leave.
 """
 import json, os, tempfile, shutil, csv, math, base64, glob, warnings, io, contextlib, collections, copy, re, html
 from os.path import join as pJoin
+from pathlib import Path
 import networkx as nx
 import matplotlib
 from matplotlib import pyplot as plt
@@ -378,13 +379,20 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 			tree[key].update(starttime="'2000-01-01 0:00:00'", stoptime="'2000-01-01 00:00:20'")
 	tree[feeder.getMaxKey(tree) + 1] = {'object': 'voltdump', 'filename': 'voltDump.csv'}
 	tree[feeder.getMaxKey(tree) + 1] = {'object': 'currdump', 'filename': 'currDump.csv'}
-	workDir = workDir or tempfile.mkdtemp()
-	gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
-	try:
-		volts = _readDump(pJoin(workDir, 'voltDump.csv'))
-	except:
-		raise Exception('GridLAB-D failed to run with the following errors:\n' + gridlabOut['stderr'])
-	return drawMap(tree, volts, _nominalVolts(tree, volts), _readDump(pJoin(workDir, 'currDump.csv')), _ratings(tree), _protDevStates(tree)[2], neatoLayout=neatoLayout,
+	# EV studies reuse the same directory across scenarios. Require both
+	# measurements from this solve, even if an earlier one succeeded.
+	folder = contextlib.nullcontext(workDir) if workDir else tempfile.TemporaryDirectory()
+	with folder as directory:
+		voltageFile = Path(directory, 'voltDump.csv')
+		currentFile = Path(directory, 'currDump.csv')
+		voltageFile.unlink(missing_ok=True)
+		currentFile.unlink(missing_ok=True)
+		gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=directory)
+		errors = gridlabOut.get('stderr', '')
+		if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not (voltageFile.is_file() and currentFile.is_file()):
+			raise RuntimeError('GridLAB-D failed to produce voltage and current dumps. ' + errors)
+		volts, currents = _readDump(voltageFile), _readDump(currentFile)
+	return drawMap(tree, volts, _nominalVolts(tree, volts), currents, _ratings(tree), _protDevStates(tree)[2], neatoLayout=neatoLayout,
 		edgeLabs=edgeLabs, nodeLabs=nodeLabs, edgeCol=edgeCol, nodeCol=nodeCol, customColormap=customColormap, scaleMin=scaleMin, scaleMax=scaleMax, rezSqIn=rezSqIn, loadLoc=loadLoc)
 
 def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None):

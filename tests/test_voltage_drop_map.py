@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unittest
 
@@ -91,3 +94,17 @@ class VoltageMapTests(unittest.TestCase):
         self.assertIn('sw', states)
         self.assertEqual(model._mapTree(omd)['3']['to'], 'node_7')
         self.assertEqual(self.tree['3']['to'], 'node:7')
+
+    def test_failed_repeat_does_not_draw_the_previous_load_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'circuit.omd'
+            source.write_text(json.dumps({'tree': self.tree}))
+            for dump in ('voltDump.csv', 'currDump.csv'):
+                (Path(tmp) / dump).write_text('# header\n# columns\na,120,0,0,0,0,0\n')
+            with patch.object(model.gridlabd, 'runInFilesystem', return_value={'stderr': 'FATAL solve failed'}), \
+                    patch.object(model, 'drawMap') as draw:
+                with self.assertRaisesRegex(RuntimeError, 'FATAL solve failed'):
+                    model.drawPlot(str(source), workDir=tmp)
+                draw.assert_not_called()
+            self.assertFalse((Path(tmp) / 'voltDump.csv').exists())
+            self.assertFalse((Path(tmp) / 'currDump.csv').exists())
