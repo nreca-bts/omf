@@ -2476,11 +2476,8 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	try:
-		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
-		os.remove(zpid_path)
-		print("removed, ", zpid_path)
-	except: pass
+	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+		return 'Another import into this model is still running', 423
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
 	_remove_feeder(owner, modelName, feederNum)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
@@ -2498,11 +2495,8 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	try:
-		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
-		os.remove(zpid_path)
-		print("removed, ", zpid_path)
-	except: pass
+	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+		return 'Another import into this model is still running', 423
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
 	_remove_network(owner, modelName, networkNum)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))

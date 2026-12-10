@@ -290,6 +290,16 @@ class BackgroundJobTests(unittest.TestCase):
         visible.append(path.read_text())
         self.assertEqual(set(visible), {'new'})
 
+    def test_blank_circuit_does_not_discard_a_running_import(self):
+        marker = self.model / 'ZPID.txt'
+        marker.write_text('123456')
+        for route in ('newBlankNetwork', 'newBlankFeeder'):
+            with self.subTest(route=route):
+                response = self.post('/' + route + '/owner', {'modelName': 'tx'})
+                self.assertEqual(response.status_code, 423)
+                self.assertEqual(marker.read_text(), '123456')
+                self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
