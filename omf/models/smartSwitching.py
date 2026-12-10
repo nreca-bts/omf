@@ -622,11 +622,19 @@ def protectionOutage(tree):
 def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold):
 	'function that returns a .csv of the random faults generated and the SAIDI/SAIFI values for a given glm, line for recloser, and distribution data'
 	
+	def checkRecloserLine(tree):
+		if not lineNameForRecloser or not any(
+			obj.get('name') == lineNameForRecloser and obj.get('object') in ('overhead_line', 'underground_line', 'triplex_line')
+			for obj in tree.values()
+		):
+			raise ValueError(f'Recloser Location must name a feeder line. No line named {lineNameForRecloser!r} was found.')
+
 	seed = np.random.randint(1,1000)
 
 	if generateRandomFaults == 'True':
 	
 		tree1, workDir, biggestKey = setupSystemSmart(seed, pathToGlm, workDir)
+		checkRecloserLine(tree1)
 
 		# Add Reliability module
 		tree1[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
@@ -702,6 +710,7 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 
 	else:
 		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
+		checkRecloserLine(tree)
 
 		tree = protectionOutage(tree)
 
