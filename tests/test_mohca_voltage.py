@@ -44,3 +44,9 @@ class VoltageCapacityTests(unittest.TestCase):
                 self.solve(self.meter('test', np.nan))
                 log = (self.folder / 'mohca_sandia.log').read_text()
                 self.assertEqual(log.count('HC calculated for: 1'), 1)
+
+    def test_der_reactive_output_affects_voltage_without_meter_kvar(self):
+        frame = self.meter('a', np.nan)
+        headroom = 126 - frame.v_reading[self.day].max()
+        for pf, kvar_per_kw in ((.8, .75), (-.8, -.75)):
+            self.assertAlmostEqual(self.solve(frame, pf)['a'], headroom / (1 + .5 * kvar_per_kw))

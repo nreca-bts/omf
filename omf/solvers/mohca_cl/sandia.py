@@ -323,11 +323,6 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             sigma_p = f_pq.coef_[0]
             sigma_q = f_pq.coef_[1]
 
-            # Calculate kW_max
-            clean_df['kw_max'] = (
-                1.05 * clean_df['v_base'] - clean_df['V']) \
-                / (sigma_p + (sigma_q*np.tan(np.arccos(der_pf))))
-
         # Modifications for missing Q
         if not has_input_q or has_static_pf:
 
@@ -378,12 +373,13 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             f_p_no_q = linear_model.LinearRegression(fit_intercept=False)
             f_p_no_q.fit(filtered_p_noq_offset.to_frame(), filtered_v_dif_noq)
 
-            sigma_p_noq = f_p_no_q.coef_[0]
+            sigma_p = f_p_no_q.coef_[0]
+            # The same X/R estimate used to separate P and Q sensitivity
+            # in the fit also applies to the inverter's reactive injection.
+            sigma_q = xr_est * sigma_p
 
-            # Calculate kW_max
-            clean_df['kw_max'] = (
-                1.05 * clean_df['v_base'] - clean_df['V']) \
-                / (sigma_p_noq)
+        rise_per_kw = sigma_p + sigma_q * np.tan(np.arccos(der_pf))
+        clean_df['kw_max'] = (vpu_upperbound * clean_df['v_base'] - clean_df['V']) / rise_per_kw
 
         after_sunrise = clean_df['datetime'].dt.hour >= 9
         before_sunset = clean_df['datetime'].dt.hour < 15
