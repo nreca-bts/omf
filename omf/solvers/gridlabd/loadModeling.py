@@ -5,6 +5,7 @@ characteristics, and feeder context.
 import json, xml.etree.ElementTree as ET, random, os
 from functools import lru_cache
 import requests
+import math
 import omf
 from omf.solvers.gridlabd import feeder
 
@@ -189,19 +190,38 @@ def _get_by_key_val(tree, key, value, getAll=False):
 
 def addScaledRandomHouses(inFeed):
 	''' Take a feeder, translate each triplex_node under a meter in to a scaled, semi-randomized house object. '''
+	# Only replace leaf loads. A triplex junction may have a parent but no
+	# power, or another object may still depend on it for connectivity.
+	meters = {v['name']: v for v in inFeed.values()
+		if v.get('object') in ('meter', 'triplex_meter') and 'name' in v}
+	referenced = {v[key] for v in inFeed.values() for key in ('from', 'to', 'parent') if key in v}
+	loads = {}
+	for key, node in inFeed.items():
+		if node.get('object') != 'triplex_node' or node.get('parent') not in meters:
+			continue
+		if node.get('name') in referenced or 'power_12' not in node:
+			continue
+		try:
+			watts = complex(node['power_12']).real
+		except (ValueError, TypeError) as exc:
+			raise ValueError(f"Invalid power_12 on triplex node {key}.") from exc
+		if not math.isfinite(watts):
+			raise ValueError(f"Invalid power_12 on triplex node {key}.")
+		if watts > 0:
+			loads[key] = (meters[node['parent']], watts)
+	if not loads:
+		return
+
+	# Validate every candidate before changing the caller's feeder in place.
 	houseArchetypes = _get_house_archetypes()
 	childrenPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'houseChildren.glm')
 	childrenArchetypes = feeder.parse(childrenPath)
-	tripNodeKeys = _get_by_key_val(inFeed, 'object', 'triplex_node', getAll=True)
-	tripLoadKeys = [k for k in tripNodeKeys if 'parent' in inFeed[k]]
 	maxKey = feeder.getMaxKey(inFeed) + 1
 	inFeed[maxKey] = {'omftype': 'module', 'argument': 'residential'}
 	maxKey += 1
 	inFeed[maxKey] = {'omftype': '#include','argument': '\"schedulesResponsiveLoads.glm\"'}
 	maxKey += 1
-	for tripKey in tripLoadKeys:
-		tMeter = inFeed[_get_by_key_val(inFeed, 'name', inFeed[tripKey]['parent'])]
-		tPower = complex(inFeed[tripKey]['power_12']).real
+	for tripKey, (tMeter, tPower) in loads.items():
 		newHouse = dict(random.choice(list(houseArchetypes.values())))
 		newHouse['name'] += '_' + str(tripKey)
 		newHouse['parent'] = tMeter['name']
