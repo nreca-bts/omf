@@ -184,7 +184,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
     - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
     - Every `triplex_node` is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
     - Recorders capture: real and reactive losses summed over overhead lines, underground lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
-2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. Ten evenly spaced levels are taken from that range. With the defaults the range is 700,000 W to 7,000,000 W in steps of 630,000 W (700,000 W to 6,370,000 W).
+2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.
 3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their total base power equals the level, and GridLAB-D solves the feeder at `baselineTap`.
 4. **CVR runs.** For each load level, the CVR tap is chosen from that level's baseline minimum meter voltage Vmin (120 V base):
     - lower = floor((Vmin / 114 - 1) x 100) - 1
@@ -223,12 +223,12 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 - Each load level is a single static power flow; time-of-day load shape and controller dynamics are not modeled.
 - The 114 V minimum-voltage target and the regulator settings (10 taps each way, 10% regulation, all phases moved together) are fixed. The CVR tap is not limited to the -10 to +10 range.
 - Only `triplex_node` loads are converted and scaled. Three-phase `load` objects stay at their original values at every load level.
-- Known calculation defects that affect the monthly and payback results:
+- Earlier quick estimates used different interpolation rules. Rerunning a saved model can change its reductions. Older versions used the following method.
     - For a value between two load levels, the bracketing levels are the level below and the second level above, skipping the nearest level above. Values below the lowest level use the first two levels, and values above the ninth level use the last two levels.
     - Energy and loss dollars multiply a kW reduction by a $/kWh rate without multiplying by the hours in the month, so they amount to roughly one hour of savings per month. This is why energy and loss bars are very small compared with peak savings, and why annual savings and payback are dominated by peak reduction.
     - Losses are summed as apparent-power magnitudes (VA) and valued at an energy rate. The energy reduction is measured at the substation and already includes the loss reduction, so loss savings are counted in both terms.
 - The ZIP, power factor and Baseline Tap fields are not validated. Z + I + P is not checked to equal 1.
-- The run fails if any `triplex_node` lacks `power_12`, if a `power_12` value has a negative reactive part (for example `100-50j`), if any monthly value is 0, or if the rounded minimum and maximum monthly values are equal (the load-level step becomes zero). A `power_12` value with no reactive part (for example `100`) does not fail, but its last character is dropped.
+- The load levels require positive monthly averages and peaks.
 
 ## Related Models
 
