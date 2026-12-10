@@ -93,7 +93,7 @@ Meters that could not be analysed appear at the end of the table. Their predicti
 5. **Build the co-association matrix.** The model counts how often each pair of meters lands in the same cluster, across all windows and all four clusterings.
 6. **Find the final clusters.** Spectral clustering of the co-association matrix gives Clusters (`kFinal`) final groups.
 7. **Assign phases.** Each final group is assigned the most common original phase label among its meters. Every meter in the group gets that phase as its predicted phase.
-8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The comparison cluster is the nearest cluster assigned a different phase, not simply the nearest cluster.
+8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The within-cluster mean excludes the meter itself. The comparison uses the nearest cluster assigned a different phase. A singleton cluster, no alternative phase or two zero distances give a score of zero.
 9. **Omit meters with no data.** Meters that were left out of every window because of missing data get the value -99.
 
 ## Assumptions and Limitations
