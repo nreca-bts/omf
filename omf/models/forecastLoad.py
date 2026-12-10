@@ -45,10 +45,18 @@ def work(modelDir, inputDict):
 
 	# Validate the selected window before training the separate neural network.
 	df = _history(modelDir, inputDict, 'nnDataFileName', "Neural Net CSV file is incorrect format.")
+	df = df.sort_values('dates').reset_index(drop=True)
+	if df['dates'].duplicated().any():
+		raise ValueError("The neural network history must contain one load per timestamp.")
 	all_X, all_y = loadForecast.makeUsefulDf(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
-	outData["startDate_nn"] = df['dates'].iloc[-8760].strftime('%Y-%m-%dT%H:%M:%SZ')
+	test_dates = df['dates'].iloc[-8760:]
+	outData["startDate_nn"] = test_dates.iloc[0].strftime('%Y-%m-%dT%H:%M:%SZ')
+	# Some histories omit whole days in leap years. An hourly pointInterval
+	# would date every later observation and prediction one day too early.
+	if test_dates.diff().iloc[1:].ne(pd.Timedelta(hours=1)).any():
+		outData["timestamps_nn"] = ((test_dates - pd.Timestamp('1970-01-01')) // pd.Timedelta(milliseconds=1)).tolist()
 
 	(forecasted, MAPE) = loadForecast.rollingDylanForecast(
 		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"]), rolling_window=weeks

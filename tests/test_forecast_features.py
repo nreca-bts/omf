@@ -1,5 +1,6 @@
 """Forecast feature and holdout checks without TensorFlow."""
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
@@ -22,6 +23,20 @@ class HistoryTests(unittest.TestCase):
                 read.return_value.loc[0, key] = value
                 with self.assertRaisesRegex(ValueError, 'bad history'):
                     forecastLoad._history('.', {'file': 'history.csv'}, 'file', 'bad history')
+
+    def test_backtest_chart_respects_a_missing_day_and_upload_order(self):
+        history = self.history.copy()
+        history['dates'] = pd.to_datetime(history[['year', 'month', 'day', 'hour']])
+        history.loc[20000:, 'dates'] += pd.Timedelta(days=1)
+        inputs = dict(demandTempDataFileName='demand.csv', simStartDate='2020-01-01',
+                      rollingWindow=2, upBound=1.05, lowBound=0.95, alpha=.95, beta=.05)
+        with TemporaryDirectory() as folder, patch.object(pd, 'read_csv', return_value=pd.DataFrame([[5, 2]] * 337)), \
+                patch.object(forecastLoad, '_history', return_value=history.iloc[::-1]), \
+                patch.object(forecast, 'neural_net_predictions', return_value=([5.] * 8760, {'test': 1})):
+            result = forecastLoad.work(folder, inputs)
+        self.assertEqual(result['actual_nn'], history.load.iloc[-8760:].tolist())
+        chart = pd.to_datetime(result['timestamps_nn'], unit='ms')
+        self.assertEqual(list(chart), history.dates.iloc[-8760:].tolist())
 
 
 class ForecastFeatureTests(unittest.TestCase):

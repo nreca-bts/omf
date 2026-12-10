@@ -182,7 +182,7 @@ Each mode shows its own results. Both end with **Raw input and output files**, l
 
 All charts are zoomable line charts (click and drag across the chart to zoom in on a time range) of hourly load in kW. The x-axis starts at the Simulation Start Date except on the Neural Network chart. Blue is the forecast and red is the actual load.
 
-1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis starts at the first of those 8,760 rows. With the defaults this is 2018-01-01.
+1. **Neural Network Forecast.** The model sorts the history by timestamp and rejects duplicate timestamps. It plots predictions and actual loads for the last 8,760 rows at their recorded hours and reports test-year MAPE. With the defaults the chart starts on 2018-01-01. Keep the history contiguous because the network counts lagged observations by row.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 168 × Rolling Window hours have no forecast (672 by default).
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.

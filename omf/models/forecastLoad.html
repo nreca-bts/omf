@@ -231,7 +231,15 @@
 	<p class="reportTitle" style="page-break-before:always">Neural Network Forecast</p>
 	<div class="tightContent">
 		<div id="kevinChart"></div>
-		<script>hourlyChart("kevinChart", forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn), "MAPE = " + allOutputData.MAPE_nn, allOutputData.startDate_nn)</script>
+		<script>
+			const neuralSeries = forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn)
+			if (allOutputData.timestamps_nn) {
+				for (const series of neuralSeries) {
+					series.data = series.data.map((value, i) => [allOutputData.timestamps_nn[i], value])
+				}
+			}
+			hourlyChart("kevinChart", neuralSeries, "MAPE = " + allOutputData.MAPE_nn, allOutputData.startDate_nn)
+		</script>
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Doubly Exponentially Smoothed Forecast Plot</p>
 	<div class="tightContent">
