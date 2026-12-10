@@ -66,10 +66,8 @@ def dd2dms(dd):
 
 def dms2dd(degrees, minutes, seconds, direction):
 	'Degree/minute/second to decimal degrees'
-	dd = float(degrees) + float(minutes)/60 + float(seconds)/(60*60);
-	if direction == 'E' or direction == 'N':
-		dd *= -1
-	return dd
+	dd = abs(float(degrees)) + float(minutes)/60 + float(seconds)/3600
+	return -dd if direction.upper() in ('W', 'S') else dd
 
 def openInGoogleMaps(lat, lon):
 	"Open a browser to the (lat, lon) in Google Maps"
