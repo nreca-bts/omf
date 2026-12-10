@@ -48,6 +48,7 @@ def work(modelDir, inputDict):
 	all_X, all_y = loadForecast.makeUsefulDf(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
+	outData["startDate_nn"] = df['dates'].iloc[-8760].strftime('%Y-%m-%dT%H:%M:%SZ')
 
 	(forecasted, MAPE) = loadForecast.rollingDylanForecast(
 		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"]), rolling_window=weeks

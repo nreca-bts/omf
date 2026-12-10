@@ -209,11 +209,10 @@
 	{{ rawOutputFiles }}
 	{% elif modelStatus == 'finished' %}
 	<script>
-		// An hourly chart from the simulation start. Its title, if any, is a method's MAPE, at the bottom right.
-		function hourlyChart(renderTo, series, title) {
+		function hourlyChart(renderTo, series, title, startDate = allOutputData.startDate) {
 			new Highcharts.Chart({"credits":{"enabled":false},
 				"plotOptions":{
-					"series":{"animation":false, "pointStart":Date.parse(allOutputData.startDate), "shadow":false, "pointInterval":3600000},
+					"series":{"animation":false, "pointStart":Date.parse(startDate), "shadow":false, "pointInterval":3600000},
 					"line":{"marker":{"enabled":false}}},
 				"xAxis":{"maxZoom":108000000, "tickColor":"gray", "dateTimeLabelFormats":{"month":'%b %e'}, "type":"datetime", "lineColor":"gray"},
 				"yAxis":{"title":{"enabled":false}},
@@ -232,7 +231,7 @@
 	<p class="reportTitle" style="page-break-before:always">Neural Network Forecast</p>
 	<div class="tightContent">
 		<div id="kevinChart"></div>
-		<script>hourlyChart("kevinChart", forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn), "MAPE = " + allOutputData.MAPE_nn)</script>
+		<script>hourlyChart("kevinChart", forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn), "MAPE = " + allOutputData.MAPE_nn, allOutputData.startDate_nn)</script>
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Doubly Exponentially Smoothed Forecast Plot</p>
 	<div class="tightContent">

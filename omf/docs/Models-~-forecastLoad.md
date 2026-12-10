@@ -51,7 +51,7 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 | Demand and Temp Curve (.csv file) (stored as `input_demandTemp.csv`, named in `demandTempDataFileName`; name shown in `fileName`) | `ERCOT_south_shortened.csv` | kW, °C | Hourly load and temperature history for the Holt, rolling regression, daily peak and Prophet methods. See [Input file formats](#input-file-formats). |
 | Neural Net Long-Term Curve (.csv file) (stored as `input_nn.csv`, named in `nnDataFileName`; name shown in `nnFileName`) | `d_Texas_17yr_TempAndLoad.csv` | kW, temperature | Separate multi-year history used only by the neural network. It needs at least 26,280 rows. |
 | Number of partitions for Prophet training (`prophet`) | 0 | integer, 0 to 24 | A value of 0 or 1 skips Prophet. A value N greater than 1 splits the demand file into N equal blocks and forecasts blocks 2 through N with Prophet cross-validation. The help text on the page says this is "the number of hours ahead". That text does not match what the code does. |
-| Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2002-01-01 | date | The date and time of the first row of the Demand and Temp Curve, starting at midnight. Each later row is one hour later. All chart x-axes start at this date. |
+| Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2002-01-01 | date | The date and time of the first row of the Demand and Temp Curve, starting at midnight. Each later row is one hour later. The Neural Network chart uses the dates in its own file. |
 | ML Specifications (.json file, optional) (stored as `input_katSpec.json`, named in `katSpecDataFileName`; name shown in `katSpecFileName`) | none | JSON | Optional hyper-parameters for the daily peak SVM models. See [Input file formats](#input-file-formats). |
 
 **Exponential Forecast Specs** (Backtest)
@@ -180,9 +180,9 @@ Each mode shows its own results. Both end with **Raw input and output files**, l
 
 #### Backtest
 
-All charts are zoomable line charts (click and drag across the chart to zoom in on a time range) of hourly load in kW. The x-axis starts at the Simulation Start Date. Blue is the forecast and red is the actual load.
+All charts are zoomable line charts (click and drag across the chart to zoom in on a time range) of hourly load in kW. The x-axis starts at the Simulation Start Date except on the Neural Network chart. Blue is the forecast and red is the actual load.
 
-1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis dates come from the Simulation Start Date, not from the neural-net file. With the defaults, the 2018 test year is labeled as starting on 2002-01-01.
+1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis starts at the first of those 8,760 rows. With the defaults this is 2018-01-01.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 168 × Rolling Window hours have no forecast (672 by default).
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.
@@ -319,6 +319,9 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 - **Backtests only.** Results are backtests. No forecast is produced past the last uploaded hour.
 - **Demand file timing.** The demand file has no timestamps. It must be contiguous hourly data starting at midnight on the Simulation Start Date.
 - **Prophet help text.** The on-page help for the Prophet partitions input describes it as hours ahead. The code treats it as a number of cross-validation blocks.
+
+The following limitation applies to older saved results until you rerun the model.
+
 - **Neural Network chart dates.** The chart takes its x-axis dates from the Simulation Start Date, not from the neural-net file, so the dates shown are wrong when the two files cover different periods.
 
 ### Peak Likelihood
