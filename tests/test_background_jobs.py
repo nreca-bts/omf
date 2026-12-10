@@ -222,6 +222,17 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(inputs.read_bytes(), before)
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
+        inputs = self.model / 'allInputData.json'
+        (self.model / 'source.dss').write_text('new circuit')
+        for name in ('allInputData.json', 'case9.omt', 'data.omd', 'comm.omc'):
+            metadata = json.dumps({'fileName1': name})
+            inputs.write_text(metadata)
+            response = self.post('/loadFile/source.dss/tx/tx/1/owner/owner', {})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(inputs.read_text(), metadata)
+            self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

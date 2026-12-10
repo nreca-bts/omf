@@ -2548,10 +2548,10 @@ def _saveTextUpload(file, path):
 
 def _modelFileName(name):
 	''' Return name as a plain file name that a model's form may write or delete in its folder, or '' when it may not.
-	Feeders (.omd) are managed by the editor routes, never by model forms. '''
+	Feeder and network files are managed by the editor routes, never by model forms. '''
 	name = secure_filename(name)
 	folded = name.casefold()
-	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith('.omd') else name
+	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith(('.omd', '.omt', '.omc')) else name
 
 
 def _cancel_pid_processes(model_dir):
@@ -2748,7 +2748,11 @@ def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 	with locked_open(frFilePath) as inFile:
 		file_string = inFile.read()
 	fileName = _get_model_metadata(owner, modelName).get('fileName' + str(fileNum))
+	if not fileName:
+		return 'No file in this slot', 404
 	destPath = path_manager.join('data', 'Model', owner, modelName, fileName)
+	if not _modelFileName(os.path.basename(destPath)):
+		return 'Reserved filename', 400
 	mode = 'r+' if os.path.isfile(destPath) else 'w'
 	with locked_open(destPath, mode) as outFile:
 		outFile.truncate(0)
