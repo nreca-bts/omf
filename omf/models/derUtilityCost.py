@@ -1297,7 +1297,8 @@ def work(modelDir, inputDict):
 	vbat_discharge_component_W = vbat_discharge_component * 1000.
 	vbat_charge_component_W = vbat_charge_component * 1000.
 	demand_W = np.array(demand) * 1000.
-	grid_serving_new_load_W = grid_to_load_W + grid_charging_BESS_W + vbat_charge_component_W - vbat_discharge_component_W
+	# REopt's grid-to-load series precedes thermal dispatch. Charging has separate traces.
+	grid_serving_new_load_W = grid_to_load_W - vbat_discharge_component_W
 	generator_W = generator * 1000.
 
 	showlegend = True ## either enable or disable the legend toggle in the plot
@@ -1372,7 +1373,7 @@ def work(modelDir, inputDict):
 		'timestamp': timestamps,
 		'Home BESS Serving Load': BESS_W,
 		'Home TESS Serving Load': vbat_discharge_component_W,
-		'Grid Serving Load': grid_to_load_W, #grid_serving_new_load_W,
+		'Grid Serving Load': grid_serving_new_load_W,
 		'Home Generator Serving Load': generator_W,
 		'Grid Charging Home BESS': grid_charging_BESS_W,
 		'Grid Charging Home TESS': vbat_charge_component_W
@@ -1436,7 +1437,8 @@ def work(modelDir, inputDict):
 	
 	df = pd.DataFrame({
 		'timestamp': timestamps,
-		'Grid Serving Load': grid_to_load_W,
+		# This chart shows gross device discharges, even if another device is charging.
+		'Grid Serving Load': grid_to_load_W - sum(device['vbat_discharge_component_W'] for device in thermal_device_savings.values()),
 	})
 
 	## Grid Serving Load series

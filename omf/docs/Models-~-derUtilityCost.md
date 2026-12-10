@@ -739,7 +739,7 @@ This plot shows the breakdown of all DER serving the load and charging from the 
 ![DER Serving Load Overview Plot zoomed into a two-day window](./images/derUtilityCost_outputs_derServingLoadOverview_dayscale.png)
 This shows a zoom-in on a two-day window.
 
-Note that the Grid Serving Load series is REopt's grid-to-load result, which is calculated before the thermal devices are added. The Home TESS Serving Load series is stacked on top of it, so the stacked total can be higher than the actual load by the amount of thermal discharge.
+Grid Serving Load subtracts thermal discharge from the grid supply calculated before thermal dispatch. Charging appears in separate traces. The overview uses net thermal dispatch, while the detailed chart subtracts the discharge of each device it displays.
 
 ## Plot: Thermal DER Serving Load Overview
 ![Thermal DER Serving Load Overview plot](./images/derUtilityCost_outputs_thermalServingLoadOverview.png)
@@ -983,7 +983,6 @@ This model is limited in scope. Below are some considerations for users:
 - The member's generator fuel cost is computed two ways (see [Generator Fuel Cost](#generator-fuel-cost)). The Efficiency input affects only the monthly table, not REopt's dispatch. For natural gas, the $/cu.ft. price and cu.ft. of available fuel are passed to REopt in its per-gallon fields.
 - When [Use URDB Label?](#use-urdb-label) is checked and the URDB request fails, the model stops with an error.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.
-- In the DER Serving Load Overview, the Grid Serving Load series does not account for the thermal devices.
 - Be mindful of bias among the thermal DER dispatch/charging. The dispatch and charging of thermal DER are prioritized in order of highest to lowest priority as follows: 1. Water heaters 2. Air Conditioners 3. Heat Pump. This prioritization is in place to prevent a new, more expensive peak demand from forming that is the result of the underlying thermal model (vbatDispatch) not currently able to account for a simultaneous mix of technologies in its optimization. 
 
 # References
