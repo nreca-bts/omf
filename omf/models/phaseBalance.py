@@ -289,11 +289,8 @@ def work(modelDir, ind):
 		'solar': _readCSV('substation_power' + solar_suffix + '.csv', voltage=False),
 		'controlled': _readCSV('substation_power' + controlled_suffix + '.csv', voltage=False),
 	}
-	o['service_cost']['power_factor'] = {
-		'base': n(pf(sub_df['base']['real'].sum(), sub_df['base']['imag'].sum())),
-		'solar': n(pf(sub_df['solar']['real'].sum(), sub_df['solar']['imag'].sum())),
-		'controlled': n(pf(sub_df['controlled']['real'].sum(), sub_df['controlled']['imag'].sum()))
-	}
+	power_factors = {case: pf(df['real'].sum(), df['imag'].sum()) for case, df in sub_df.items()}
+	o['service_cost']['power_factor'] = {case: f'{factor:.4f}' for case, factor in power_factors.items()}
 	# ----------------------------------------------------------------------- #
 	
 	# -------------------------- INVERTER TABLE ----------------------------- #
@@ -391,9 +388,7 @@ def work(modelDir, ind):
 			'controlled': '$' + n(revenue*floats(o['service_cost']['load']['controlled']) - cost*floats(o['service_cost']['distributed_gen']['controlled'])),
 		},
 		'pf_penalty': {
-			'base': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['base']) <= pf_t else 0),
-			'solar': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['solar']) <= pf_t else 0),
-			'controlled': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['controlled']) <= pf_t else 0),
+			case: '-$' + n(pf_p if factor <= pf_t else 0) for case, factor in power_factors.items()
 		},
 		'motor_inefficiency': {
 			'base': '-$' + n(motor_v*len([m for m in all_motor_unbalance['_base']])),
