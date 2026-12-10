@@ -30,37 +30,27 @@ def work(modelDir, inputDict):
 	if inputDict.get('mode', 'peakLikelihood' if inputDict.get('modelType') == 'forecastTool' else 'backtest') == 'peakLikelihood':
 		return _peakLikelihood(modelDir, inputDict)
 	outData = {}
-	rawData = []
-	actual = []
+	# A regression needs two weekly observations and at least one hour to predict.
+	try:
+		weeks = int(str(inputDict.get("rollingWindow", 4)))
+	except ValueError as exc:
+		raise ValueError("Rolling Window must be a whole number of weeks.") from exc
+	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
+	if demand.shape[1] != 2:
+		raise ValueError("The demand and temperature CSV needs two columns.")
+	if weeks < 2 or len(demand) <= 168 * weeks:
+		raise ValueError("Use at least two weeks for Rolling Window and provide more hourly rows than the window covers.")
+	rawData = demand.fillna(0).to_numpy(dtype=float).tolist()
+	actual = [row[0] for row in rawData]
 
-	# neural net time
+	# Validate the selected window before training the separate neural network.
 	df = _history(modelDir, inputDict, 'nnDataFileName', "Neural Net CSV file is incorrect format.")
 	all_X, all_y = loadForecast.makeUsefulDf(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
 
-	# read it in as a list of lists
-	try:
-		df = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
-		df.columns = ["load", "tempc"]
-		df["dates"] = pd.date_range(
-			start=inputDict["simStartDate"], freq="h", periods=df.shape[0]
-		)
-		print(df.shape[0])
-	except ZeroDivisionError:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-storagePeakShave#demand-file-csv-format"
-		raise Exception(errorMessage)
-
-
-	rawData = df[["load", "tempc"]].fillna(0).values.tolist()
-	del df
-
-	# populate actual list
-	for x in range(len(rawData)):
-		actual.append(float(rawData[x][0]))
-
 	(forecasted, MAPE) = loadForecast.rollingDylanForecast(
-		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"])
+		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"]), rolling_window=weeks
 	)
 
 	(exp, exp_MAPE) = loadForecast.exponentiallySmoothedForecast(

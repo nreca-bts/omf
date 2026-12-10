@@ -67,7 +67,7 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 |---|---|---|---|
 | Lower Bound (`lowBound`) | 0.95 | multiplier | Forecast floor. It equals Lower Bound × the lowest of the past loads used in the regression. |
 | Upper Bound (`upBound`) | 1.05 | multiplier | Forecast ceiling. It equals Upper Bound × the highest of those past loads. |
-| Rolling Window (number of weeks) (`rollingWindow`) | 4 | weeks | Not used. The rolling forecast always uses 5 weeks. See [Assumptions and Limitations](#assumptions-and-limitations). |
+| Rolling Window (number of weeks) (`rollingWindow`) | 4 | weeks | Whole weeks of history for each regression. Use at least two. |
 
 **Peak Likelihood Specs**
 
@@ -91,7 +91,7 @@ Models saved before the two modes were merged have no inputs for the other mode.
   - load in kW
   - temperature in °C
 - One row per hour, with no gaps and no timestamps. The first row is midnight on the Simulation Start Date.
-- The file must have more than 840 rows (5 weeks), because the rolling regression needs 5 weeks of history. The default file has 26,280 rows.
+- Include more than 168 × Rolling Window hourly rows. The default four-week window needs at least 673 rows. The default file has 26,280 rows.
 - Example from `omf/static/testFiles/ERCOT_south_shortened.csv`:
 
 ```csv
@@ -184,7 +184,7 @@ All charts are zoomable line charts (click and drag across the chart to zoom in 
 
 1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis dates come from the Simulation Start Date, not from the neural-net file. With the defaults, the 2018 test year is labeled as starting on 2002-01-01.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
-3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 840 hours (5 weeks) have no forecast.
+3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 168 × Rolling Window hours have no forecast (672 by default).
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.
 5. **Prophet Forecasted Plot.** Shown only when partitions is greater than 1. The Prophet forecast (`yhat`) and the actual load. The first block has no forecast. This chart shows no MAPE.
 6. **Raw input and output files.** These include `input_demandTemp.csv`, `input_nn.csv` (the neural-net file), `input_katSpec.json` (when given), `indata.csv` and `train_data.csv` (daily peak model data), `prophetin.csv` and `prophetout.csv` (when Prophet runs), `allInputData.json` and `allOutputData.json`.
@@ -244,10 +244,10 @@ Here S is the previous smoothed value and T is the previous trend. Each is initi
 
 **Hour-of-week rolling regression** (`rollingDylanForecast`):
 
-1. For each hour *w* from hour 840 onward, take the same hour of the week in each of the previous 5 weeks (*w* − 168, *w* − 336, … *w* − 840).
-2. Fit a straight line of load against temperature to those 5 points.
+1. After the selected window, take the same hour of the week in each preceding week of the window. For four weeks, hour *w* uses hours *w* − 168, *w* − 336, *w* − 504 and *w* − 672.
+2. Fit a straight line of load against temperature to those points.
 3. Predict hour *w*'s load from hour *w*'s temperature.
-4. Clamp the prediction between Lower Bound × the minimum and Upper Bound × the maximum of the same 5 past loads.
+4. Clamp the prediction between Lower Bound × the minimum and Upper Bound × the maximum of the same past loads.
 
 The method uses the actual temperature for hour *w*, not a forecast.
 
@@ -318,7 +318,6 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 
 - **Backtests only.** Results are backtests. No forecast is produced past the last uploaded hour.
 - **Demand file timing.** The demand file has no timestamps. It must be contiguous hourly data starting at midnight on the Simulation Start Date. A load of 0, or a blank cell (read as 0), breaks the MAPE calculation.
-- **Rolling Window ignored.** The Rolling Window (number of weeks) input has no effect. The rolling regression always uses 5 weeks.
 - **Prophet help text.** The on-page help for the Prophet partitions input describes it as hours ahead. The code treats it as a number of cross-validation blocks.
 - **Neural Network chart dates.** The chart takes its x-axis dates from the Simulation Start Date, not from the neural-net file, so the dates shown are wrong when the two files cover different periods.
 - **`peakTimeRegressor` with grid search.** When the ML Specifications file contains any list value (grid search), every value under the `peakTimeRegressor` key must also be a list. A single value there causes an error.
