@@ -54,7 +54,7 @@ class SolarRecorderTests(unittest.TestCase):
 
 
 class SolarReportTests(unittest.TestCase):
-    def report(self, **recorders):
+    def report(self, stale=(), **recorders):
         """Use the actual recorder setup and report code with a small synthetic GridLAB-D run."""
         import json
         import tempfile
@@ -64,18 +64,23 @@ class SolarReportTests(unittest.TestCase):
         stamps = ['2023-01-01 00:00:00 UTC', '2023-01-01 01:00:00 UTC']
         records = {'aVoltDump.csv': {'# timestamp': stamps},
                    'SwingKids_switch.csv': {'# timestamp': stamps, 'sum(power_in.real)': [5, 6]},
-                   'stderr': '', 'stdout': '', **recorders}
+                   'subVoltsA.csv': {}, 'stderr': '', 'stdout': '', **recorders}
         tree = {'1': dict(object='node', name='swing', bustype='SWING'),
                 '2': {'object': 'switch', 'from': 'swing', 'to': 'node2'}}
         options = dict(simLengthUnits='hours', zipCode='59001', simLength='2', simStartDate='2023-01-01')
+        def simulate(tree, attachments, keepFiles, workDir):
+            Path(workDir, 'aVoltDump.csv').touch()
+            Path(workDir, 'subVoltsA.csv').write_text(''.join(f'{t},120,1,1\n' for t in stamps))
+            return records
+
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(model.weather, 'zipCodeToClimateName', return_value='station'), \
                 patch.object(model.shutil, 'copy'), \
-                patch.object(model.gridlabd, 'runInFilesystem', return_value=records), \
+                patch.object(model.gridlabd, 'runInFilesystem', side_effect=simulate), \
                 patch.object(model, 'generateVoltChart', return_value=('', '')):
+            for filename in stale:
+                Path(folder, filename).touch()
             Path(folder, 'network.omd').write_text(json.dumps(dict(tree=tree, attachments={})))
-            Path(folder, 'aVoltDump.csv').touch()
-            Path(folder, 'subVoltsA.csv').write_text(''.join(f'{t},120,1,1\n' for t in stamps))
             return model.work(folder, options)
 
     def test_wind_speed_in_metres_per_second(self):
@@ -111,3 +116,13 @@ class SolarReportTests(unittest.TestCase):
                    '1mVoltDump.csv': {'home': ['118+0i']}, '2mVoltDump.csv': {'home': [122]}}
         self.assertEqual(model._mapVoltages(tree, records),
                          [{'grid': 120, 'secondary': 117, 'lv': 120, 'home': 120}])
+
+    def test_removed_inverter_does_not_carry_generation_into_a_rerun(self):
+        # GridLAB-D's output loader reads every CSV left in the study folder.
+        stamps = ['2023-01-01 00:00:00 UTC', '2023-01-01 01:00:00 UTC']
+        def inverter(watts):
+            return {'# timestamp': stamps, 'power_A.real': [watts] * 2,
+                    'power_B.real': [0] * 2, 'power_C.real': [0] * 2}
+        result = self.report(stale=['Inverter_old.csv'],
+                             **{'Inverter_old.csv': inverter(4000), 'Inverter_new.csv': inverter(1500)})
+        self.assertEqual(result['Consumption']['DG'], [1500, 1500])

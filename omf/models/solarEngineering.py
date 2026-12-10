@@ -191,20 +191,17 @@ def work(modelDir, inputDict):
 		tree[feeder.getMaxKey(tree) + 1] = downNodeRecord
 	feeder.adjustTime(tree=tree, simLength=float(inputDict["simLength"]),
 		simLengthUnits=inputDict["simLengthUnits"], simStartDate=inputDict["simStartDate"])
+	# The solver reads every CSV in the folder, including output from removed devices.
+	previous = {entry.name: entry.stat().st_mtime_ns for entry in os.scandir(modelDir)
+		if entry.name.endswith('.csv') and entry.is_file()}
 	# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
 	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"], 
 		keepFiles=True, workDir=pJoin(modelDir))
-		# voltDumps have no values when gridlabD fails or the files dont exist
-	if not os.path.isfile(pJoin(modelDir,'aVoltDump.csv')):
-		with open (pJoin(modelDir,'stderr.txt')) as inFile:
-			stdErrText = inFile.read()
-		message = 'GridLAB-D crashed. Error log:\n' + stdErrText
-		raise Exception(message)
-	elif len(rawOut['aVoltDump.csv']['# timestamp']) == 0:
-		with open (pJoin(modelDir,'stderr.txt')) as inFile:
-			stdErrText = inFile.read()
-		message = 'GridLAB-D crashed. Error log:\n' + stdErrText
-		raise Exception(message)
+	for name, modified in previous.items():
+		if name in rawOut and os.stat(pJoin(modelDir, name)).st_mtime_ns == modified:
+			del rawOut[name]
+	if not _timestamps(rawOut.get('aVoltDump.csv', {})):
+		raise RuntimeError("GridLAB-D returned no new voltage samples. Error log:\n" + rawOut.get('stderr', ''))
 	outData = {}
 	# Std Err and Std Out
 	outData['stderr'] = rawOut['stderr']
@@ -254,6 +251,8 @@ def work(modelDir, inputDict):
 	# The swing recorder follows the simulation step, including minute runs. Ignore
 	# optional blank lines and comments, retaining the last recorded measurement.
 	def rows(filename):
+		if filename not in rawOut:
+			raise RuntimeError(f"GridLAB-D did not update {filename}.")
 		with open(pJoin(modelDir, filename), newline='') as f:
 			return [row for row in csv.reader(f) if row and row[0].strip() and not row[0].startswith('#')]
 
