@@ -5,11 +5,6 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also run the macOS smoke tests
-        type: boolean
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -95,19 +90,11 @@ jobs:
           mv "$HOME/.julia" "$CACHE_DIR/depot"
           cp -a "$REOPT_DIR/instantiated.txt" "$REOPT_DIR/reopt_jl.so" "$CACHE_DIR/"
 
-  smoke:
-    name: OMF smoke tests on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: OMF smoke tests on windows-latest
+    runs-on: windows-latest
     timeout-minutes: 20
-    # A failing smoke job does not fail the run; the summary job warns about it.
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        # When GitHub has no macOS runner, it marks the whole run failed, so macOS
-        # runs only when the workflow is started by hand with macos checked.
-        os: ${{ fromJSON(inputs.macos && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
-    steps:
+    steps: &smoke_steps
       - name: Check out tested revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -122,51 +109,31 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke
 
-  # The check to require for merging: it fails only when the Linux job did not
-  # succeed. A smoke job that was skipped, never got a runner (it has no steps),
-  # failed or was cancelled gets a warning instead. The run summary lists every job.
+  macos:
+    name: OMF smoke tests on macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps: *smoke_steps
+
+  # Keep the merge check independent of macOS runner availability.
   summary:
     name: OMF test summary
-    needs: [integration, smoke]
+    needs: [integration, windows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: read
     steps:
-      - name: Summarize the jobs
+      - name: Check Linux and Windows results
         env:
-          GH_TOKEN: ${{ github.token }}
-          INTEGRATION_RESULT: ${{ needs.integration.result }}
-          MACOS: ${{ inputs.macos }}
+          LINUX: ${{ needs.integration.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          set -eu
-          # Each job's latest attempt, so a partial re-run still counts the jobs it did not repeat.
-          if ! rows=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" --jq '.jobs
-            | map(select(.name != "OMF test summary")) | group_by(.name) | map(max_by(.run_attempt))[]
-            | "\(.name)\t\(if .conclusion == "success" then "passed"
-                elif .status != "completed" then "did not finish (\(.status))"
-                elif (.steps | length) == 0 then "never got a runner (\(.conclusion))"
-                else "ran and did not pass (\(.conclusion))" end)"') || [ -z "$rows" ]; then
-            rows=$'OMF smoke tests\tunknown, as the jobs could not be listed'
-          fi
-          if [ "${MACOS:-}" != true ]; then
-            rows+=$'\nOMF smoke tests on macos-latest\tskipped; to run it, start the workflow by hand (Actions, OMF Tests, Run workflow)'
-          fi
-          printf '| Job | Result |\n| --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          while IFS=$'\t' read -r job result; do
-            printf '| %s | %s |\n' "$job" "$result" >> "$GITHUB_STEP_SUMMARY"
-            if [[ $job == 'OMF smoke tests'* && $result != passed ]]; then
-              echo "::warning::$job: $result"
-            fi
-          done <<< "$rows"
-          if grep -q 'never got a runner' <<< "$rows"; then
-            {
-              printf '\nA job that never got a runner ran no tests. GitHub gives up on such a job after about 15 minutes and\n'
-              printf 'marks the run failed, but only the Linux job decides this check. Re-run the job to test its platform.\n'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ "$INTEGRATION_RESULT" != success ]; then
-            echo "::error::The Linux integration job did not succeed ($INTEGRATION_RESULT)."
-            exit 1
-          fi
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          | Platform | Result |
+          | --- | --- |
+          | Linux integration | $LINUX |
+          | Windows smoke | $WINDOWS |
+          | macOS smoke | Optional, see the macOS job |
+          EOF
+          [[ "$LINUX" == success && "$WINDOWS" == success ]]
