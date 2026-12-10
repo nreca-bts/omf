@@ -119,8 +119,8 @@ _Utility Outage Cost_
 | Input | Default | Description |
 |---|---|---|
 | **Utility Outage Cost** (`utilityOutageCost`) | No | Yes adds the Utility Outage Cost table to the results (after 17.). The three cost inputs are shown only then. |
-| **Restoration Cost ($/hr)** (`restoration_cost`) | 100 | The utility's restoration labor cost per hour of the simulation. Must be a whole number. |
-| **Hardware Cost ($)** (`hardware_cost`) | 550 | A one-time restoration hardware cost. Must be a whole number. |
+| **Restoration Cost ($/hr)** (`restoration_cost`) | 100 | The utility's restoration labor cost per hour of the simulation. Decimal amounts are accepted. |
+| **Hardware Cost ($)** (`hardware_cost`) | 550 | A one-time restoration hardware cost. Decimal amounts are accepted. |
 | **Energy Sales Margin** (`profit_on_energy_sales`) | 0.03 | The utility's margin on energy sales, in $ per kWh not sold. |
 
 
@@ -159,7 +159,7 @@ _Utility Outage Cost_
 17. A customer outage cost histogram color-coded by business type to illustrate how many loads incurred different degrees of estimated cost. A dashed line marks the mean outage cost. 
 
 With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, with one row. The simulation length is the time step size x the number of time steps, in whole hours.
-* Lost kWh Sales: the sum of the Time Average kW of the loads in 16., rounded down, x Energy Sales Margin x the simulation length. It is shown without a $ sign or rounding.
+* Lost kWh Sales: the cumulative kWh lost in 18. multiplied by the Energy Sales Margin.
 * Restoration Labor Cost: Restoration Cost x the simulation length.
 * Restoration Hardware Cost: Hardware Cost.
 * Utility Outage Cost: the sum of the three.
@@ -262,8 +262,7 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * Lost kWh and Demand Not Served only include loads listed in the Customer Information file.
 * Every load in the Customer Information file must have a `daily` loadshape in the feeder.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
-* Restoration Cost and Hardware Cost must be whole numbers; the form accepts decimals, but a decimal stops the run with an error.
-* Lost kWh Sales and Restoration Labor Cost count the whole simulation for every load, not each load's own outage hours.
+* Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
 * Load names should be lowercase. The simplified circuit and ONM results use lowercase names, so Customer Information rows for names with uppercase letters get no outage cost, and Load LCI Data for such loads can stop the run when the LCI plots are built.
 * The feeder simplification step drops any line of the converted OpenDSS file that contains the text `default`, `solve`, `show`, `calcv`, `voltagebases`, `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss` or `object=growthshape`, which can also remove objects whose names or properties contain those words.
 * LCI values are relative to the feeder analyzed in resilientCommunity.

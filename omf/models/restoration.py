@@ -323,16 +323,12 @@ def utilityOutageGraph(timeList, kWLost, kWLostCumulative, stepSize):
 	)
 	return utilOutFig
 
-def utilityOutageTable(average_lost_kwh, simulationDuration, inputDict):
-	''' Returns the html Utility Outage Cost table, from the retired microgridControl model: the energy sales margin lost on the
-		average kW of the loads that lost power, the restoration labor and hardware costs, and their sum.
-		Known bugs, kept from microgridControl: the lost sales and the labor count the whole simulation (in whole hours), not
-		each load's outage, the lost sales are shown without $ or rounding, and the costs must be whole dollars.
-	'''
-	lostSales = int(sum(average_lost_kwh)) * float(inputDict['profit_on_energy_sales']) * simulationDuration
-	labor = int(inputDict['restoration_cost']) * simulationDuration
-	hardware = int(inputDict['hardware_cost'])
-	cells = [str(lostSales)] + ['${:,.2f}'.format(cost) for cost in (labor, hardware, lostSales + labor + hardware)]
+def utilityOutageTable(lostKWh, simulationDuration, inputDict):
+	"""Price the hourly unserved energy plotted in the outage graph and the restoration work."""
+	lostSales = math.fsum(lostKWh) * float(inputDict['profit_on_energy_sales'])
+	labor = float(inputDict['restoration_cost']) * simulationDuration
+	hardware = float(inputDict['hardware_cost'])
+	cells = ['${:,.2f}'.format(cost) for cost in (lostSales, labor, hardware, lostSales + labor + hardware)]
 	return ('<table cellpadding="0" cellspacing="0"><thead><tr><th>Lost kWh Sales</th><th>Restoration Labor Cost</th>'
 		+ '<th>Restoration Hardware Cost</th><th>Utility Outage Cost</th></tr></thead><tbody><tr>'
 		+ ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr></tbody></table>')
@@ -1743,7 +1739,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				busType = 'residential'*(avgLoad<=10) + 'retail'*(avgLoad>10)*(avgLoad<=20) + 'agriculture'*(avgLoad>20)*(avgLoad<=39) + 'public'*(avgLoad>39)*(avgLoad<=50) + 'services'*(avgLoad>50)*(avgLoad<=100) + 'manufacturing'*(avgLoad>100)
 				customerOutageData.loc[len(customerOutageData.index)] =[loadName,'summer',busType,loadName]
 	row = 0
-	average_lost_kwh = []
 	outageCost = []
 	fig = go.Figure()
 	businessTypes = set(customerOutageData['Business Type'])
@@ -1796,7 +1791,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			avgkWColumn.append(float(averagekWperhr))
 			season = str(customerOutageData.loc[row, 'Season'])
 			customerOutageCost, kWperhrEstimate = customerCost1(durationFloatCapAt25, season, averagekWperhr, businessType)
-			average_lost_kwh.append(float(averagekWperhr))
 			outageCost.append(customerOutageCost)
 			outageCostsByType[businessType].append(customerOutageCost)
 			trace = go.Scatter(
@@ -1938,7 +1932,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			'custHist': 			custHist,
 			'taofiHist':			taofiHist,
 			'taodiHist':			taodiHist,
-			'average_lost_kwh':		average_lost_kwh,
+			'lostKWh':				kWLost,
 			'simulationDuration':	simulationDuration}
 
 def __buildCustomEvents(eventsCSV='', feeder='', customEvents='customEvents.json', defaultDispatchable = 'true'):
@@ -2236,7 +2230,7 @@ def work(modelDir, inputDict):
 	with open(pJoin(modelDir,'customerOutageTable.html')) as inFile:
 		outData['customerOutageHtml'] = inFile.read()
 	if inputDict.get('utilityOutageCost') == 'Yes':
-		outData['utilityOutageHtml'] = utilityOutageTable(plotOuts['average_lost_kwh'], plotOuts['simulationDuration'], inputDict)
+		outData['utilityOutageHtml'] = utilityOutageTable(plotOuts['lostKWh'], plotOuts['simulationDuration'], inputDict)
 	# Textual outputs of traditional metrics table
 	with open(pJoin(modelDir,'mgTradMetricsTable.html')) as inFile:
 		outData['tradMetricsHtml'] = inFile.read()

@@ -1,0 +1,49 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from omf.models import restoration
+
+
+class RestorationResultsTests(unittest.TestCase):
+    """Replay small hourly ONM outputs through the same reports as the model."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.feeder = self.root / 'feeder.omd'
+        self.tree = {'1': dict(name='house', object='load', parent='bus', kw='10')}
+        self.customers = self.root / 'customers.csv'
+        self.customers.write_text('Customer Name,Season,Business Type,Load Name\nA,summer,residential,house\n')
+        self.priorities = self.root / 'priorities.json'
+        self.priorities.write_text('{}')
+        self.dss = self.root / 'circuit_simplified.dss'
+        self.dss.write_text('new object=loadshape.day npts=3 interval=1 mult=[0.5,0.75,1]\n'
+                            'new object=load.house kw=10 daily=day\n')
+        self.flow = [{} for _ in range(3)]
+        self.features = [{'geometry': {'type': 'Point', 'coordinates': [-103.5, 35.5]},
+                          'properties': {'name': 'house'}}]
+
+    def replay(self):
+        self.feeder.write_text(json.dumps({'tree': self.tree}))
+        output = {
+            'Simulation time steps': [0, 1, 2], 'Generator profiles': {}, 'Storage SOC (%)': {},
+            'Voltages': {f'{name} voltage (p.u.)': [1, 1, 1] for name in ('Min', 'Mean', 'Max')},
+            'Load served': {'Total load (%)': [100, 0, 100]}, 'Powerflow output': self.flow,
+            'Device action timeline': [{'Switch configurations': {}, 'Shedded loads': shed}
+                                       for shed in ([], ['house'], [])],
+        }
+        (self.root / 'output.json').write_text(json.dumps(output))
+        with patch.object(restoration.geo, 'omdGeoJson', return_value={'features': self.features}):
+            return restoration.graphMicrogrid(str(self.root), self.feeder, None, self.customers, self.priorities,
+                                              {'house': '1'}, {'house': '1'}, {'bus': '1'}, {'1'}, {}, {}, {}, 'No')
+
+    def test_utility_pricing_uses_hourly_unserved_energy_and_decimal_costs(self):
+        result = self.replay()
+        self.assertEqual(list(result['utilOutFig'].data[0].y), [0, 7.5, 0])
+        prices = dict(profit_on_energy_sales='0.20', restoration_cost='12.25', hardware_cost='0.50')
+        table = restoration.utilityOutageTable(result['lostKWh'], result['simulationDuration'], prices)
+        self.assertIn('<td>$1.50</td><td>$36.75</td><td>$0.50</td><td>$38.75</td>', table)
