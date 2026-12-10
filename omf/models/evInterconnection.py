@@ -10,6 +10,7 @@ import csv
 import calendar
 import base64
 from os.path import join as pJoin
+from pathlib import Path
 from random import randint, uniform
 import numpy as np
 
@@ -48,6 +49,24 @@ def _setPeakLoad(load, watts):
 			load[f'constant_power_{phase}_real'] = watts / len(active)
 	else:
 		raise ValueError('Select a load, pqload, triplex_node or triplex_load for EV charging.')
+
+
+def _runReopt(modelDir, scenario):
+	"""Accept only a new optimal result for the current site and charging profile."""
+	with open(pJoin(modelDir, "Scenario_test_POST.json"), "w") as jsonFile:
+		json.dump(scenario, jsonFile)
+	# The Julia wrapper can return a solver error as text without updating results.
+	for filename in ('results.json', 'REoptInputs.json'):
+		Path(modelDir, filename).unlink(missing_ok=True)
+	reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", run_with_sysimage=False)
+	try:
+		with open(pJoin(modelDir, "results.json")) as resultFile:
+			result = json.load(resultFile)
+	except (FileNotFoundError, json.JSONDecodeError) as exc:
+		raise RuntimeError("REopt did not return a new results.json for this EV scenario.") from exc
+	if result.get("status") != "optimal":
+		raise RuntimeError("Error: REopt results generated are invalid")
+	return result
 
 
 def work(modelDir, inputDict):
@@ -302,27 +321,7 @@ def work(modelDir, inputDict):
 			"blended_annual_demand_rate": demandCostValue  # "blended_annual_demand_charges_us_dollars_per_kw" $/kW/month
 		}
 	}
-	with open(pJoin(modelDir, "Scenario_test_POST.json"), "w") as jsonFile:
-		json.dump(scenario, jsonFile)
-	# Run REopt API script
-	reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", run_with_sysimage=False)
-
-	# read results from json generated from REopt
-	with open(pJoin(modelDir, "results.json"), "r") as REoptFile:
-		REopt_output = json.load(REoptFile)
-		# print REopt_output
-	print(pJoin(modelDir, "results.json"))
-	# ********* If testing, set test_results_on_fail to True **********
-	test_results_on_fail = False
-	# check to see if REopt worked correctly. If not, use a cached results file for testing or raise exception.
-	if REopt_output["status"] != "optimal":
-		if test_results_on_fail:
-			print("Continuing simulation with cached results in dummyResults.json...")
-			with open(pJoin(omf.omfDir, "static", "testFiles", "REoptDummyResults.json"), "r") as dummyResults:
-				REopt_output = json.load(dummyResults)
-		else:
-			raise Exception("Error: REopt results generated are invalid")
-		
+	REopt_output = _runReopt(modelDir, scenario)
 
 	# find the values for energy cost with and without microgrid
 	# REopt_ev_energy_cost = REopt_output["outputs"]["Scenario"]["Site"]["ElectricTariff"]["year_one_bill_bau_us_dollars"] # 2026-03 commented
