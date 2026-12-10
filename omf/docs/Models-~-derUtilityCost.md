@@ -795,7 +795,7 @@ In the Member perspective the title says Consumer Portion and 100% is the member
 This table shows a detailed monthly overview of all the energy, demand, and financial variables. Below is a detailed explanation of each row in this table. The Utility perspective ends with the rows from [Total Consumer Compensation](#total-consumer-compensation) to [Net Utility Savings](#net-utility-savings); the Member perspective ends with the rows from [Utility Subsidies Paid](#utility-subsidies-paid) to [Net Consumer Savings](#net-consumer-savings) instead.
 
 ### Total Peak Demand (kW)
-This is the highest hourly demand in each month for both CSV and JSON demand tariffs. A JSON tariff with no demand charges reports zero.
+This is the highest hourly demand in each month for both CSV and JSON demand tariffs. Energy-only tariffs still show the measured peaks, with zero demand charges.
 
 ### Total Adjusted Peak Demand (kW): 
 This is similar to the [Total Peak Demand (kW)](#total-peak-demand-kw) but performed e for the demand curve that has been adjusted by the DERs discharging and charging.

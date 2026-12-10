@@ -21,3 +21,9 @@ class DemandTariffTests(unittest.TestCase):
         costs, peaks, _ = wte.construct_monthly_demand_charge_array(tariff, self.times, self.load, self.months)
         self.assertEqual(list(costs[:2]), [10 * 2 + 15 * 4 + 15 * 3, 20 * 2 + 10 * 4 + 20])
         self.assertEqual(list(peaks[:2]), [15, 20])
+
+    def test_energy_only_tariff_still_has_monthly_load_peaks(self):
+        costs, peaks, billed = der.construct_monthly_demand_charge_array({}, self.times, self.load, self.months)
+        self.assertEqual(list(peaks[:2]), [15, 20])
+        self.assertEqual(costs.sum(), 0)
+        self.assertFalse(billed)

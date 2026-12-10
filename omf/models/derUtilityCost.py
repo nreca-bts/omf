@@ -78,8 +78,7 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 			charges.append((hour, flat[period][0]['rate']))
 
 		# Report the physical monthly peak once, even when both types of demand charge apply.
-		if charges:
-			peaks[month] = np.max(demand[start:stop])
+		peaks[month] = np.max(demand[start:stop])
 		for hour, rate in charges:
 			cost = demand[hour] * rate
 			billed.append([hour, cost, rate])
