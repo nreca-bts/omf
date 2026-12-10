@@ -136,11 +136,11 @@ def work(modelDir, inputDict):
 			for key in rawOut:
 				if key.startswith('Climate_') and key.endswith('.csv'):
 					cleanOut['climate'] = {}
-					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level, stamps)
+					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), avg, level, stamps)
 					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level, stamps)
 					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
 					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
-					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level, stamps)
+					cleanOut['climate']['Direct Insolation (W/ft^2)'] = hdmAgg(rawOut[key].get('solar_direct'), avg, level, stamps)
 			# A feeder can have power readings without a triplex voltage collector.
 			voltage = cleanOut['allMeterVoltages'] = {'triplexMeterCount': meterCount}
 			if 'VoltageJiggle.csv' in rawOut:
