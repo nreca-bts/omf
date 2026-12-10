@@ -79,6 +79,7 @@ def convert(stdString, seqString, rescale=True):
 		return x_a, x_b, y_a, y_b
 	if rescale:
 		[x_scale, x_b, y_scale, y_b] = _convertToPixel()
+	node_loads = []
 	def obConvert(objectList):
 		''' take a row in the milsoft .std and turn it into a gridlab-type dict'''
 		def _convertGenericObject(objectList):
@@ -215,12 +216,18 @@ def convert(stdString, seqString, rescale=True):
 				node['phases'] = nodeList[2] + 'N'
 			#MAYBEFIX: can we get nominal voltage from the windmil file?
 			node['nominal_voltage'] = nominal_voltage
-			if nodeList[15] != '0' or nodeList[16] != '0' or nodeList[17] != '0' or nodeList[18] != '0' or nodeList[19] != '0' or nodeList[20] != '0': # this node is actually a load
-				node['object'] = 'load'
-				node['constant_power_A'] = str(float(nodeList[15])*1000) + ('+' if float(nodeList[18]) >= 0.0 else '-') + str(abs(float(nodeList[18])*1000)) + 'j'
-				node['constant_power_B'] = str(float(nodeList[16])*1000) + ('+' if float(nodeList[19]) >= 0.0 else '-') + str(abs(float(nodeList[19])*1000)) + 'j'
-				node['constant_power_C'] = str(float(nodeList[17])*1000) + ('+' if float(nodeList[20]) >= 0.0 else '-') + str(abs(float(nodeList[20])*1000)) + 'j'
-				node['load_class'] = 'C' #setting all nodes with loads on them as commercial loads as we can't know the load classification. If they want the load to be residential then they need to classify the node as a consumer object in the windmil model.
+			# A WindMil node with demand is still a junction. Converting it to
+			# a consumer before connecting lines discards its outgoing links.
+			powers = [complex(float(nodeList[i] or 0), float(nodeList[i + 3] or 0)) * 1000
+				for i in (15, 16, 17)]
+			if any(powers):
+				load = {key: node[key] for key in ('phases', 'nominal_voltage', 'latitude', 'longitude') if key in node}
+				load.update(object='load', load_class='C', parent=node['name'], name=node['name'] + '_load')
+				while load['name'] in allNames:
+					load['name'] += '_load'
+				for phase, power in zip('ABC', powers):
+					load['constant_power_' + phase] = f'{power.real}{power.imag:+}j'
+				node_loads.append(load)
 			return node
 
 		def convertSource(sourceList):
@@ -767,6 +774,7 @@ def convert(stdString, seqString, rescale=True):
 
 	# Convert to a list of dicts:
 	convertedComponents = [obConvert(x) for x in components]
+	convertedComponents.extend(node_loads)
 
 	# First, make an index to massively speed up lookups.
 	nameToIndex = {convertedComponents[index].get('name',''):index for index in range(len(convertedComponents))}

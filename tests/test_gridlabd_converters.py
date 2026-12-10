@@ -1,4 +1,8 @@
 """Check equipment conversions with small WindMil trees and CYME export tables."""
+import csv
+import io
+from pathlib import Path
+import warnings
 import unittest
 
 from omf.solvers.gridlabd import milToGridlab as mil
@@ -23,3 +27,26 @@ class WindMilTests(unittest.TestCase):
         self.assertEqual(tree['6']['name'], tree['4']['configuration'])
         self.assertEqual(tree['6']['powerB_rating'], '25')
         self.assertNotIn('powerA_rating', tree['6'])
+
+    def ieee13(self, edit):
+        folder = Path(__file__).resolve().parents[1] / 'omf/static/testFiles'
+        rows = list(csv.reader((folder / 'IEEE13.std').read_text().splitlines()))
+        edit(rows)
+        std = io.StringIO()
+        csv.writer(std).writerows(rows)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            tree = mil.convert(std.getvalue(), (folder / 'IEEE13.seq').read_text())
+        return {obj['name']: obj for obj in tree.values() if 'name' in obj}
+
+    def test_demand_on_junction_keeps_all_downstream_lines(self):
+        def add_demand(rows):
+            node = next(row for row in rows if row[0] == 'node632')
+            node[15], node[18] = '10', '-2'
+
+        objects = self.ieee13(add_demand)
+        self.assertEqual(objects['node632']['object'], 'node')
+        self.assertEqual({obj['name'] for obj in objects.values() if obj.get('from') == 'node632'},
+                         {'ohline645', 'ohline632-633', 'oh632-671'})
+        loads = [obj for obj in objects.values() if obj.get('parent') == 'node632']
+        self.assertEqual([complex(obj['constant_power_A']) for obj in loads], [10000-2000j])
