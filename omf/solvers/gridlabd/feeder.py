@@ -432,7 +432,10 @@ def treeToNxGraph(inTree, digraph=False):
 	defaultCoords = calcDefaultCoords(inTree)
 	for key in inTree:
 		item = inTree[key]
-		# This check is why configuration objects never get coordinates. Or maybe this is intentional because configuration objects are added later?
+		# Unnamed links still connect their endpoints. Use the same name as
+		# the OpenDSS converter without changing the source feeder.
+		if 'from' in item and 'to' in item and 'name' not in item:
+			item = dict(item, name=f"{item['object']}_{key}")
 		if 'name' in item.keys():
 			item_name = item['name']
 			if 'parent' in item.keys():

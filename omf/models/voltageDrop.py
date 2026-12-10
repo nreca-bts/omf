@@ -195,9 +195,10 @@ def _linkElements(tree, busOf):
 	draws, by link name, matching the buses they join: a regulator, which the converter writes as one transformer per phase, gets all of
 	them, and so do parallel links, which the map draws as one line. busOf is the OpenDSS bus of each node, by name. '''
 	linkByBuses, elements = {}, {}
-	for ob in tree.values():
-		if 'from' in ob and 'to' in ob and 'name' in ob:
-			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = ob['name'].replace('"', '')
+	for key, ob in tree.items():
+		if 'from' in ob and 'to' in ob:
+			linkName = ob.get('name', f"{ob['object']}_{key}")
+			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = linkName.replace('"', '')
 	for element in opendss.dss.Circuit.AllElementNames():
 		if element.split('.')[0].lower() not in ('line', 'transformer'):
 			continue
@@ -563,12 +564,10 @@ def _ratings(tree):
 	''' Return the continuous rating that GridLAB-D 4.0 gives each line (amps), transformer (kVA), regulator, fuse and switch in the GridLAB-D tree,
 	by name: the smaller of a line configuration's summer and winter ratings, up to 10000; a transformer configuration's power rating; or the
 	object's own continuous_rating. Ratings left unset are 1000. Reclosers and sectionalizers get none, as they had none when GridLAB-D recorded them,
-	and nor do unnamed links, which the map does not draw. '''
+	and unnamed links use the names from the converter. '''
 	nameToObject = {ob.get('name','').strip('\'"'): ob for ob in tree.values()}
 	ratings = {}
-	for ob in tree.values():
-		if 'name' not in ob:
-			continue
+	for key, ob in tree.items():
 		# The configuration written inside the object, as the GridLAB-D parser keeps it, or else the one it names.
 		config = next((value for value in ob.values() if isinstance(value, dict) and value.get('omfEmbeddedConfigObject', '').startswith('configuration ')),
 			nameToObject.get(str(ob.get('configuration','')).strip('\'"'), {}))
@@ -580,7 +579,8 @@ def _ratings(tree):
 			rating = gldToDss._num(ob, 'continuous_rating', 'A', 1000)
 		else:
 			continue
-		ratings[ob['name'].replace('"','')] = rating
+		name = ob.get('name', f"{ob['object']}_{key}")
+		ratings[name.replace('"','')] = rating
 	return ratings
 
 def drawTable(path, final=None):

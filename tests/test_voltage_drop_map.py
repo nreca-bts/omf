@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 
 from matplotlib import pyplot as plt
@@ -53,3 +54,19 @@ class VoltageMapTests(unittest.TestCase):
         self.assertEqual(labels, ['27.78'])  # 10 kVA / (3 x 120 V)
         _, labels = self.draw(edgeCol='PercentOfRating')
         self.assertEqual(labels, ['28.80'])
+
+    def test_unnamed_switch_matches_solver_currents_and_map(self):
+        self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        del self.tree['3']['name']
+        self.tree['3'].update(object='switch', continuous_rating='250 A')
+        self.tree['4'].update(phases='ABCN', constant_power_A='7200')
+        with tempfile.TemporaryDirectory() as folder:
+            (volts, bases, currents, ratings, states), _ = model.solveOpenDss({'tree': self.tree}, folder)
+        self.assertAlmostEqual(currents['switch_3'][0], 1, places=4)
+        self.assertEqual(ratings['switch_3'], 250)
+        chart = model.drawMap(self.tree, volts, bases, currents, ratings, states,
+                              edgeCol='PercentOfRating', edgeLabs='Value', rezSqIn=36)
+        self.addCleanup(plt.close, chart)
+        self.assertEqual([t.get_text() for t in chart.axes[0].texts], ['0.40'])
+        self.assertNotIn('name', self.tree['3'])
