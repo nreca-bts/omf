@@ -488,7 +488,7 @@ def _get_data_names():
 		currUser = User.cu()
 	except:
 		currUser = "public"
-	climates = [x[:-5] for x in _safe_list_dir("./data/Climate/")]
+	climates = [x[:-5] for x in _safe_list_dir(os.path.join(_omfDir, 'data', 'Climate')) if x.endswith('.tmy2')]
 	feeders = []
 	circuitFiles = []
 	for (dirpath, dirnames, filenames) in os.walk(os.path.join(_omfDir, "data", "Model", currUser)):
@@ -2862,7 +2862,7 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 					del feederJson['attachments'][key]
 			# Old tmy2 weather operation
 			climateName = weather.zipCodeToClimateName(zipCode)
-			tmyFilePath = 'data/Climate/' + climateName + '.tmy2'
+			tmyFilePath = os.path.join(_omfDir, 'data', 'Climate', climateName + '.tmy2')
 			feederJson['tree'][feeder.getMaxKey(feederJson['tree'])+1] = {'object':'climate','name':'Climate','interpolate':'QUADRATIC', 'tmyfile':'climate.tmy2'}
 			with locked_open(tmyFilePath) as tmyFile:
 				feederJson['attachments']['climate.tmy2'] = tmyFile.read()

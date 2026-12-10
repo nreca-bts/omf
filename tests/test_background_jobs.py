@@ -141,9 +141,8 @@ class BackgroundJobTests(unittest.TestCase):
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
             'attachments': {'old.tmy2': 'x', 'weatherAirport.csv': 'x', 'schedules.glm': 'x'}}
         (self.model / 'f.omd').write_text(json.dumps(feeder))
-        # The import reads data/Climate/<city>.tmy2 from the working folder, which is omf/ on a server.
         self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(omfDir)
+        os.chdir(self.root)
         response = self.post('/climateChange/owner/f', {'modelName': 'tx', 'climateImportOption': 'tmyImport', 'zipCode': '64735'})
         self.assertEqual(response.status_code, 200)
         self.assertFalse((self.model / 'error.txt').exists())
