@@ -300,46 +300,42 @@ def airportCodeToLatLon(airport):
 
 
 def zipCodeToClimateName(zipCode):
-	''' Given a zipcode, return the closest city for which there's weather data. 
-	* This will give nearest data within state. If zip code is in NJ on
-		border of NYC, Hoboken (07030) for example, it will return Newark
-		instead of NYC.
-	* Zip code lat/lon/city/state data taken from https://www.gaslampmedia.com
-		/download-zip-code-latitude-longitude-city-state-county-csv/ '''
-	assert isinstance(zipCode, str), "To prevent leading zero errors, input zipcode as string"
-	zipCsvPath = pJoin(omfDir, "static", "zip_codes_altered.csv")
-	# Find the state, city, lat, lon for given zipcode
-	with open(zipCsvPath, 'r', newline='') as f:
+	"""Find the closest in-state TMY2 station by great-circle distance from a US ZIP code."""
+	if not isinstance(zipCode, str) or not re.fullmatch(r'[0-9]{1,5}', zipCode):
+		raise ValueError(f'Invalid ZIP code: {zipCode}')
+	# Some rows in the bundled CSV omit the leading zeros.
+	target = zipCode.zfill(5)
+	with open(pJoin(omfDir, 'static', 'zip_codes_altered.csv'), newline='') as f:
+		row = next((r for r in csv.DictReader(f) if r['zip_code'].zfill(5) == target), None)
+	if row is None:
+		raise ValueError(f'Data not available: {target}')
+	lat, lon = radians(float(row['latitude'])), radians(float(row['longitude']))
+	state = row['state']
+	climate_dir = pJoin(omfDir, 'data', 'Climate')
+	nearest = None
+	best = float('inf')
+	for name in sorted(os.listdir(climate_dir)):
+		if not name.startswith(state + '-') or not name.endswith('.tmy2'):
+			continue
+		# The station header gives latitude and longitude in degrees and minutes.
+		# City names can differ between datasets and can span many ZIP codes.
+		with open(pJoin(climate_dir, name)) as station:
+			fields = station.readline().split()
 		try:
-			'''All zipcodes are unique. len(row) will be either 1 or 0. Error 
-				would be raised by calling the zero index on an empty array.'''
-			row = [r for r in list(csv.reader(f))[1:] if r[0] == zipCode][0]
-		except:
-			raise Exception("Data not available: " + zipCode)
-		zipState = row[4]
-		ziplatlon = row[1], row[2]
-	# Collect data from every zipcode in state
-	with open(zipCsvPath, 'r', newline='') as f:
-		cityData = [r for r in csv.reader(f) if r[4] == zipState]
-	# Collect all names of cities with data from state. Remove the state abbr. from beginning and '.tmy2' from end.
-	citiesInState = [cn[3:-5] for cn in os.listdir(pJoin(omfDir, 'data', 'Climate')) if zipState == cn[:2]]
-	# Approximate closest city with data to given zipcode
-	foundCity, lowestDistance = None, float('inf')
-	for cCity in citiesInState:
-		for row in cityData:
-			city = row[3].replace(' ', '_')
-			if row[4].lower() == zipState.lower() and city.lower() == cCity.lower():
-				# Using pyth on globe is not accurate. Consider updating w spherical distance function
-				# E.g. Brick, NJ (08724) is closer to Newark, but this function recommends AC.
-				climatelatlon = row[1], row[2]
-				differenceLat = float(climatelatlon[0]) - float(ziplatlon[0])
-				differenceLon = float(climatelatlon[1]) - float(ziplatlon[1])
-				distance = differenceLat ** 2 + differenceLon ** 2
-				if distance < lowestDistance: 
-					lowestDistance = distance
-					foundCity = cCity
-	assert foundCity != None, "A city is spelled differently between two datasets. Please notify the OMF team."
-	return '{}-{}'.format(zipState, foundCity)
+			ns, lat_d, lat_m, ew, lon_d, lon_m = fields[-7:-1]
+			station_lat = radians(int(lat_d) + int(lat_m) / 60) * {'N': 1, 'S': -1}[ns]
+			station_lon = radians(int(lon_d) + int(lon_m) / 60) * {'E': 1, 'W': -1}[ew]
+		except (ValueError, KeyError):
+			continue
+		# The haversine is monotonic with great-circle distance.
+		distance = sin((station_lat - lat) / 2)**2 + cos(lat) * cos(station_lat) * sin((station_lon - lon) / 2)**2
+		if distance < best:
+			best = distance
+			nearest = name[:-5]
+	if nearest is None:
+		raise ValueError(f'No usable TMY2 stations for {state} (ZIP {target}).')
+	return nearest
+
 
 ########################
 ### aGosedWeather.py ###
