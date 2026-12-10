@@ -479,10 +479,34 @@ def get_bus_phasing_map(path_to_dss):
 			if getattr(row, f'pu{i}') > 0 and getattr(row, f'Node{i}') in (1, 2, 3)]
 		for row in volt_df.itertuples()}
 
+def _activeDevices(tree):
+	"""Apply edits and whole-terminal switching before building a bus-level graph."""
+	devices = {}
+	openTerminals = {}
+	for row in tree:
+		name = row.get('object')
+		if not name:
+			continue
+		command = row.get('!CMD', 'new')
+		if command == 'new':
+			devices[name] = row.copy()
+		elif command == 'edit' and name in devices:
+			devices[name].update({k: v for k, v in row.items() if k != '!CMD'})
+		elif command in ('open', 'close') and str(row.get('cond', 0)) == '0':
+			terminal = str(row.get('term', row.get('terminal', 1)))
+			opened = openTerminals.setdefault(name, set())
+			if command == 'open':
+				opened.add(terminal)
+			else:
+				opened.discard(terminal)
+	return [device for name, device in devices.items() if not openTerminals.get(name)
+		and str(device.get('enabled', 'yes')).lower() not in ('no', 'false', 'n', 'f', '0')]
+
+
 def get_meter_buses(dss_file):
 	''' return all bus names which have loads attached (i.e. meter buses.)'''
 	tree = dssConvert.dssToTree(dss_file)
-	meters = [x for x in tree if x.get('object','N/A').startswith('load.')]
+	meters = [x for x in _activeDevices(tree) if x['object'].startswith('load.')]
 	bus_names = [x['bus1'] for x in meters if 'bus1' in x]
 	just_name_no_conn = [x.split('.')[0] for x in bus_names]
 	return just_name_no_conn
@@ -619,6 +643,7 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 		pos[bus] = (float_x, float_y)
 
 	# Add edges from lines
+	tree = _activeDevices(tree)
 	lines = [x for x in tree if x.get('object', 'N/A').startswith('line.')]
 	lines_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in lines if 'bus1' in x]]
 	lines_bus2 = [x.split('.')[0] for x in [x['bus2'] for x in lines if 'bus2' in x]]

@@ -30,3 +30,16 @@ new object=load.b bus1=b kw=5
 new object=generator.b bus1=b kw=2
 """)
         self.assertEqual(result, {'source': 3, 'b': 3})
+
+    def test_disabled_equipment_and_open_ties_do_not_add_load(self):
+        result = downline("""new object=line.l bus1=source bus2=b
+new object=line.tie bus1=source bus2=c
+new object=load.x bus1=b kw=5
+new object=load.disabled bus1=b kw=25 enabled=no
+new object=load.y bus1=c kw=30
+edit object=load.x kw=7
+open object=line.l term=1
+close object=line.l term=1
+open object=line.tie term=1
+""")
+        self.assertEqual(result, {'source': 7, 'b': 7, 'c': 30})
