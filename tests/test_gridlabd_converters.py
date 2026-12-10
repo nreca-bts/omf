@@ -50,3 +50,13 @@ class WindMilTests(unittest.TestCase):
                          {'ohline645', 'ohline632-633', 'oh632-671'})
         loads = [obj for obj in objects.values() if obj.get('parent') == 'node632']
         self.assertEqual([complex(obj['constant_power_A']) for obj in loads], [10000-2000j])
+
+    def test_regulator_keeps_voltage_setpoint_regardless_of_source_row_order(self):
+        def reverse_devices(rows):
+            rows[1:] = reversed(rows[1:])
+
+        for edit in (lambda rows: None, reverse_devices):
+            reg = self.ieee13(edit)['reg650-CONFIG']
+            self.assertAlmostEqual(reg['band_center'], 2401.78 * 1.01667)
+            self.assertAlmostEqual(reg['band_width'], 2401.78 * 0.0166667)
+            self.assertAlmostEqual(float(reg['power_transducer_ratio']), 2401.78 / 120)

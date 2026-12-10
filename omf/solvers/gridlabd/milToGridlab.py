@@ -53,7 +53,7 @@ def convert(stdString, seqString, rescale=True):
 	# Use a default for nominal voltage, but try to set it to the source voltage if possible.
 	nominal_voltage = 14400
 	for ob in components:
-		if ob[1] == 9:
+		if ob[1] == '9':
 			nominal_voltage = str(float(ob[14])*1000)
 	# The number of allowable sub objects:
 	subObCount = 100
@@ -973,20 +973,6 @@ def convert(stdString, seqString, rescale=True):
 				if y is not None:
 					glm_dict[y]['nominal_voltage'] = glm_dict[x]['nominal_voltage']
 					volt_dict[glm_dict[y]['name']] = glm_dict[y]['nominal_voltage']
-			# Regulator_Configuration set to Swing
-			try:
-				if 'SWING' in glm_dict[x].values():
-					nominalVoltageSwing = float(glm_dict[x]['nominal_voltage'])
-				if 'regulator' in glm_dict[x].values():
-					for key, value in glm_dict[x].items():
-						if 'band_center' in glm_dict[x][key]:
-							bandWidthRegulator = float(glm_dict[x][key]['band_width'])
-							if (glm_dict[x][key]['band_center'] != nominalVoltageSwing):
-								glm_dict[x][key]['band_center'] = nominalVoltageSwing
-								glm_dict[x][key]['band_width'] =  (bandWidthRegulator * nominalVoltageSwing) / 120
-			except:
-				pass
-				warnings.warn("\n   Couldn't set regulator_configuration to the swing bus nominal_voltage.")
 
 	parent_voltage = {}
 	current_parents = len(parent_voltage)
@@ -1002,12 +988,16 @@ def convert(stdString, seqString, rescale=True):
 		previous_parents = current_parents
 		current_parents = len(parent_voltage)
 
-	# figure out the PT rating for regulators
-	for x in glmTree.keys():
-		if 'object' in glmTree[x].keys() and glmTree[x]['object'] == 'regulator':
-			for y in glmTree[x].keys():
-				if type(glmTree[x][y]) is dict:
-					glmTree[x][y]['power_transducer_ratio'] = str(float(glmTree[x].get('nominal_voltage', 14400)) / 120)
+	# The regulator settings use a 120 V base. Scale both settings once,
+	# after tracing the actual input voltage through upstream transformers.
+	for regulator in glmTree.values():
+		if regulator.get('object') == 'regulator':
+			ratio = float(regulator.get('nominal_voltage', nominal_voltage)) / 120
+			for config in regulator.values():
+				if isinstance(config, dict) and 'band_center' in config:
+					config['power_transducer_ratio'] = str(ratio)
+					config['band_center'] = float(config['band_center']) * ratio
+					config['band_width'] = float(config['band_width']) * ratio
 
 	# Delete nominal_voltage from link objects
 	del_nom_volt_list = ['overhead_line', 'underground_line', 'regulator', 'transformer', 'switch', 'fuse', 'ZIPload', 'diesel_dg']
