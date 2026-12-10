@@ -21,14 +21,21 @@ def amiImport(filepath):
 
 def createPlayerFile(amiData, meterName, phase, outFileName):
 	''' Put a subsection of an amiData object in to a format ready for writing to a csv.'''
-	lines = []
+	readings = []
 	for row in amiData:
-		if row.get('meterName','')==meterName and row.get('phase','')==phase:
-			newLine = row.get('readDateTime','') + ',' + row.get('wh','') + '+' + row.get('var','') + 'j'
-			lines.append(newLine)
-	lines.sort(key=lambda x: x[0]) # Sort by datetime.
-	with open(outFileName,'w') as outFile:
-		outFile.write('\n'.join(lines))
+		if row.get('meterName') != meterName or row.get('phase') != phase:
+			continue
+		timestamp = row['readDateTime'].strip()
+		real = row['wh'].strip()
+		reactive = row['var'].strip()
+		# Preserve the input precision and any explicit sign on reactive power.
+		if not reactive.startswith(('+', '-')):
+			reactive = '+' + reactive
+		readings.append((timestamp, f'{real}{reactive}j'))
+	# GridLAB-D timestamps use year-month-day order. Preserve input order for ties.
+	readings.sort(key=lambda reading: reading[0])
+	with open(outFileName, 'w') as outFile:
+		outFile.write('\n'.join(f'{stamp},{power}' for stamp, power in readings))
 
 def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 	''' Take a glm and an AMI data set, and create a new GLM and set of players that combine them. '''
