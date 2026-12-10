@@ -53,7 +53,7 @@ The form shows the inputs that both modes share and the chosen mode's inputs; th
 | Rated Power (kW) (`power`) | 4.5 | kW per device | Maximum power draw of one device. |
 | Thermal Capacitance (kWh/°C) (`capacitance`) | 0.4 | kWh/°C | Thermal capacitance C of one device. |
 | Thermal Resistance (°C/kW) (`resistance`) | 230 | °C/kW | Thermal resistance R of one device. |
-| COP (`cop`) | 1 | - | Coefficient of performance of one device. |
+| COP (`cop`) | 1 | - | Coefficient of performance of one device. For water heaters this multiplies the electrical input to give delivered heat and converts thermal storage to equivalent electrical kWh by division. |
 | Temperature Setpoint (°C) (`setpoint`) | 48.5 | °C | Thermostat setpoint. |
 | Temperature Deadband (°C) (`deadband`) | 3 | °C | Width of the band around the setpoint within which the device may float. A wider band gives more flexibility. |
 | Unit Cost ($/unit) (`unitDeviceCost`) | 150 | $ per device | One-time cost to equip each device for load control (for example, a load control switch). |
