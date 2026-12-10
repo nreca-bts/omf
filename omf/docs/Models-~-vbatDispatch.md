@@ -276,9 +276,9 @@ Below the charts, the raw output files can be downloaded, including `allOutputDa
 
 For each hour, the PNNL virtual-battery model gives a lower power limit (how much load the fleet can shed, equal to its baseline consumption), an upper power limit (how much extra load it can add, up to rated power) and an energy limit (plus or minus).
 
-- Air conditioners: participation rises with outdoor temperature along an arctangent curve centered at 27 °C (0 at or below 20 °C, 1 at or above 45 °C). Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
-- Heat pumps: participation falls with outdoor temperature along an arctangent curve centered at 10 °C (1 at or below 0 °C, 0 at or above 25 °C). Baseline power per device is (setpoint - outdoor temperature) / (R × COP), floored at 0.
-- Refrigerators: participation is always 1. Baseline power per device is (outdoor temperature - setpoint) / (R × COP), floored at 0.
+- Air conditioners: participation rises with outdoor temperature along an arctangent curve centered at 27 °C (0 at or below 20 °C, 1 at or above 45 °C). Baseline power per device is (outdoor temperature - setpoint) / (R × COP), limited to the range from 0 to rated power.
+- Heat pumps: participation falls with outdoor temperature along an arctangent curve centered at 10 °C (1 at or below 0 °C, 0 at or above 25 °C). Baseline power per device is (setpoint - outdoor temperature) / (R × COP), limited to the range from 0 to rated power.
+- Refrigerators: participation is always 1. Baseline power per device is (outdoor temperature - setpoint) / (R × COP), limited to the range from 0 to rated power.
 - For these three types, fleet limits are: shed = N × participation × baseline; add = N × participation × (rated power - baseline), floored at 0; energy = N × participation × C × deadband / (2 × COP).
 - Water heaters: the model simulates 50 representative tanks at 1-minute steps for a full year. Hot-water use comes from measured 1-minute draw profiles in `omf/static/testFiles/Flow_raw_1minute_BPA.csv` (19 profiles), with each tank assigned a profile, time shift and noise factor from the random numbers. The outdoor temperature is used as the tank's surroundings and to estimate the inlet water temperature. The simulated on/off states and tank temperatures give the fleet's baseline power and energy limits, which are scaled from 50 tanks to Number of Devices. Power limits are hourly averages of the 1-minute values; the energy limit is the value at the last minute of each hour.
 
