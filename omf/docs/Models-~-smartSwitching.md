@@ -80,7 +80,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 *An earlier screenshot of this chart. The current chart has no legend, and the values change on every run.*
 
-**Outage Distribution Data.** Two curves drawn from the distribution inputs, not from the simulation results. The left curve is the failure distribution against "Time to failure (seconds)". The right curve is the restoration distribution against "Time to restoration (seconds)". The chart is drawn even when faults come from the CSV file. Only the Pareto, Exponential and Gamma choices produce a curve. See Limitations.
+**Outage Distribution Data.** Two curves drawn from the distribution inputs, not from the simulation results. The left curve is the failure distribution against "Time to failure (seconds)". The right curve is the restoration distribution against "Time to restoration (seconds)". The chart is drawn even when faults come from the CSV file. Bernoulli shows the probability of each outcome. Continuous curves show density from the 0.1st through 99.9th percentile, except Pareto which stops at the 95th percentile to keep the peak visible. Each plot has a separate vertical scale.
 
 ![Failure and restoration distribution charts for the default inputs](images/smartSwitching.image2.png)
 
@@ -103,6 +103,8 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
    - Sustained means duration > Sustained Outage Threshold. Momentary means duration <= threshold.
 6. **Costs.** Both runs exclude the replaced line. Labor and hardware include momentary events. Sales count only sustained events. For example, five customers interrupted for two hours at 1.5 kW each and $0.25/kWh yield $3.75 in lost sales. With Customer Load blank, the table shows N/A for lost sales and total cost unless sustained customer-hours or the price are zero.
 
+Distribution inputs follow [GridLAB-D random variates](https://github.com/gridlab-d/gridlab-d/blob/master/gldcore/random.cpp). Uniform and Triangle take lower and upper bounds. Normal takes mean and standard deviation. Lognormal takes those values in log space. Bernoulli takes a probability, and Exponential takes a rate. Pareto takes minimum then shape, Weibull scale then shape, Gamma shape then scale, and Beta its two shape parameters.
+
 ## Assumptions and Limitations
 
 - One candidate recloser per run. The recloser replaces the whole named line, so that line's impedance is removed from the with-recloser case. Only `retry_time` and `max_number_of_tries` are set. There are no other coordination settings.
@@ -110,12 +112,6 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 - In random-fault mode, results are stochastic. A new random seed is drawn each run, there is no seed input, and there is no averaging over multiple runs.
 - With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser. Runs with only momentary interruptions have zero SAIDI and SAIFI.
 - Only events in the first GridLAB-D annual report interval are analyzed. That interval is 365 days long (with the default start it ends at 2000-12-31 00:00:00), so the extra week of simulation is not used.
-- Outage Distribution Data chart defects:
-  - Choosing Bernoulli or Beta for either distribution makes the run fail.
-  - Uniform, Normal, Lognormal, Weibull and Triangle produce no usable curve.
-  - The Exponential curve uses Param. 1 as a location shift with a fixed scale of 1 s, not as a rate. It does not reflect the failure rate that GridLAB-D uses.
-  - The Pareto curve treats Param. 1 as the shape and Param. 2 as the scale.
-  - The Gamma curve uses 1/Param. 2 as its location, so Param. 2 = 0 makes the run fail.
 - CSV mode limitations:
   - The model uses exact node names for line endpoints. Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. An unmatched location stops the run and appears in the error message.
 - The feeder must work with GridLAB-D's radial `fault_check` and must contain meters or parent-less loads. Otherwise the run stops with "No meters detected on the circuit".
