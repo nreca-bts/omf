@@ -250,7 +250,8 @@ def nodeToCoords(outageMap, nodeName):
 	return coords
 
 def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
-	'run the FLISR algorithm to isolate the fault and restore power'
+	'''Run the FLISR algorithm to isolate the fault and restore power.
+	radial and drawMap are the strings 'True' or 'False'. Any other value, including the boolean True, means 'False'.'''
 	if not workDir:
 		workDir = tempfile.mkdtemp()
 		print('@@@@@@', workDir)

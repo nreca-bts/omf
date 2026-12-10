@@ -371,9 +371,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                     if (!path.options.hasOwnProperty('originalColor')) {
                         path.options.originalColor = path.options.color;
                     }
-                    if (!path.options.hasOwnProperty('colorModalColor')) {
-                        path.options.colorModalColor = 'gray';
-                    }
+                    path.options.colorModalColor = 'gray';
                     // - The line is highlighted
                     if (path.options.color === '#7FFF00') {
                         // - pass
@@ -387,7 +385,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         }
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
-        // - Actually apply colors from color map (only nodes supported right now, I don't have a CSV with lines to color)
+        // - Actually apply colors from color map
         for (const [name, obj] of Object.entries(colorMap.getColorMapping())) {
             try {
                 const key = this.#controller.observableGraph.getKeyForComponent(name);
@@ -401,10 +399,15 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                         });
                     }
                     if (observable.isLine()) {
-                        observable.options.colorModalColor = hex;
-                        path.setStyle({
-                            color: hex
-                        });
+                        path.options.colorModalColor = hex;
+                        // - The line is highlighted
+                        if (path.options.color === '#7FFF00') {
+                            // - pass
+                        } else {
+                            path.setStyle({
+                                color: hex
+                            });
+                        }
                     }
                 });
             } catch (e) {

@@ -26,7 +26,7 @@ def inputDictFor(modelDir):
 		"simStepUnits": "seconds",
 		"simEntryStep": "100",
 		"feederName1": dss_fn[-4], # this is the .omd file (used by distnetviz.html and web.saveFeeder)
-		"circuitFileNameDSS": dss_fn, # this is the .dss file (used by distText.html and web.saveFile)
+		"circuitFileNameDSS": dss_fn, # this is the .dss file
 		"loadPVFileName": pv_fn,
 		"loadPVFileContent": contentOf(modelDir, pv_fn),
 		"breakpointsFileName":bp_fn,

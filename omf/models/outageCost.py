@@ -447,12 +447,13 @@ def heatMap(mc, test):
 			duration, durTime, compType, durCause, thisDuration, causefault = faultData(mc, start, test, durTime, duration, row, compType, durCause, cause)
 			
 			# location of the faults as well as the component type and meters affected, since the latter two are completely dependent on the former (if we have no locations for the components)
-			if (mc.loc[row, 'Location'] + ' ' + mc.loc[row, 'Component Type'] + ' ' + mc.loc[row, 'Meters Affected']) in location.keys():
-				location[mc.loc[row, 'Location'] + ' ' + mc.loc[row, 'Component Type'] + ' ' + mc.loc[row, 'Meters Affected']] += 1
+			locationKey = str(mc.loc[row, 'Location']) + ' ' + str(mc.loc[row, 'Component Type']) + ' ' + str(mc.loc[row, 'Meters Affected'])
+			if locationKey in location.keys():
+				location[locationKey] += 1
 				if ('Finish' in mc.columns and test == 'dependent'):
 					durLocation[str(mc.loc[row, 'Location'])] += (' ' + str(thisDuration))
 			else:
-				location[mc.loc[row, 'Location'] + ' ' + mc.loc[row, 'Component Type'] + ' ' + mc.loc[row, 'Meters Affected']] = 1
+				location[locationKey] = 1
 				if ('Finish' in mc.columns and test == 'dependent'):
 					durLocation[str(mc.loc[row, 'Location'])] = (str(thisDuration))
 		row += 1
@@ -460,8 +461,8 @@ def heatMap(mc, test):
 	heatMap = createMap(cause, start, test, duration, compType)
 	
 	# add location data to the heatmap
-	totalLocation = sum(location.itervalues(), 0.0)
-	location = {k: v / totalLocation for k, v in location.iteritems()}
+	totalLocation = sum(location.values(), 0.0)
+	location = {k: v / totalLocation for k, v in location.items()}
 	if bool(location):
 		heatMap['location'] = location
 	else:
@@ -503,10 +504,11 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		# Note: for this method, component type is completely dependent on location
 		compType = str(chooseLocation[2])
 		
-		# draw out meters affected
-		meterdata = chooseLocation[3:len(chooseLocation)]
-		metersaff = ' '
-		metersaff.join(meterdata)
+		# draw out meters affected, separated by spaces as in the input's 'Meters Affected' column
+		metersaff = ' '.join(chooseLocation[3:])
+		# the key holds a blank cell as 'nan', so make it blank again
+		if metersaff == 'nan':
+			metersaff = np.nan
 
 		# choose a cause and fault type that is possible (dependency), given the component type
 		causeChosen = False
@@ -530,7 +532,7 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		causes.append(causefault[0])
 		starts.append(start)
 		finishes.append(finish)
-		metersaffected.append(meterdata)
+		metersaffected.append(metersaff)
 		fault_types.append(causefault[1])
 		faultNumber += 1
 
@@ -842,7 +844,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		totalInterruptions = 0.0
 		customersAffected = 0
 		while row < row_count_mc:
-			flisrDict = flisr.flisr(pathToOmd, pathToTieLines, mc.loc[row, 'Object Name'], workDir, True, False)
+			flisrDict = flisr.flisr(pathToOmd, pathToTieLines, mc.loc[row, 'Object Name'], workDir, 'True', 'False')
 			if (datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))) > int(sustainedOutageThreshold):
 				powered = flisrDict['powered']
 				entry = str(mc.loc[row, 'Meters Affected'])
@@ -1028,7 +1030,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		# stacked bar chart to show outage timeline for generated random faults
 		if 'Start' in mc1.columns:
 			if 'Meters Affected' in mc1.columns:
-				SAIDI1, SAIFI1, CAIDI1, ASAI1, MAIFI1 = stats(mc1)
+				SAIDI1, SAIFI1, CAIDI1, ASAI1, MAIFI1 = stats(mc1, sustainedOutageThreshold, numberOfCustomers)
 				print('Reliability Metrics for the new outages:\nSAIDI: ' + str(SAIDI1) + '\nSAIFI: ' + str(SAIFI1) + '\nCAIDI: ' + str(CAIDI1) + '\nASAI: ' + str(ASAI1) + '\nMAIFI: ' + str(MAIFI1))
 			else:
 				print('There is no data on number of meters affected for the new outages.')
@@ -1040,7 +1042,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 				date[day].append(datetime_to_float(datetime.datetime.strptime(mc1.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc1.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S')))
 				row += 1
 			# convert array of durations into jagged numpy object
-			jaggedData = np.array(date)
+			jaggedData = np.array(date, dtype=object)
 			# get lengths of each row of data
 			lens = np.array([len(i) for i in jaggedData])
 			# mask of valid places in each row to fill with zeros
@@ -1170,9 +1172,9 @@ def work(modelDir, inputDict):
 
 	# Plotly outputs
 	layoutOb = go.Layout()
-	outData['timelineData'] = json.dumps(plotOuts.get('timeline',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['timelineData'] = plotlyJson(plotOuts.get('timeline',{}))
 	outData['timelineLayout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['timeline1Data'] = json.dumps(plotOuts.get('timeline1',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['timeline1Data'] = plotlyJson(plotOuts.get('timeline1',{}))
 	outData['timeline1Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
 
 	# Stdout/stderr.
@@ -1228,14 +1230,27 @@ def _tests():
 	except:
 		# No previous test results.
 		pass
-	# Create New.
+	# Create New, then generate faults with the Simple Method and map them with the input's faults.
 	new(modelLoc)
+	with open(pJoin(modelLoc, 'allInputData.json')) as f:
+		inputDict = json.load(f)
+	with open(pJoin(modelLoc, 'allInputData.json'), 'w') as f:
+		json.dump(inputDict | {'generateRandom': '1', 'graphData': '0'}, f, indent=4)
 	# Pre-run.
 	# renderAndShow(modelLoc)
 	# Run the model.
 	__neoMetaModel__.runForeground(modelLoc)
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		outData = json.load(f)
+	newFaults = [feature for feature in json.loads(outData['geoDict'])['features'] if feature['properties'].get('pointColor') == 'red']
+	assert len(newFaults) == int(inputDict['faultsGeneratedStr']), 'The map shows every generated fault.'
+	assert json.loads(outData['timeline1Data'])['data'], 'The generated faults have a timeline.'
+	# The Lattice Method spends about 15 s matching the default file's outages to feeder lines, so check it on the first 100.
+	pd.read_csv(pJoin(modelLoc, inputDict['outageDataFileName']), nrows=100).to_csv(pJoin(modelLoc, 'latticeTest.csv'), index=False)
+	latticeFaults = randomFaultsRefined(pJoin(modelLoc, 'latticeTest.csv'), pJoin(modelLoc, inputDict['feederName1'] + '.omd'), modelLoc, 10, 10, inputDict['test'], inputDict['componentTypeFilter'], inputDict['depDist'])
+	assert len(latticeFaults) == 10, 'The Lattice Method generates every fault.'
 
 if __name__ == '__main__':
 	_tests()

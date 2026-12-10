@@ -879,27 +879,40 @@ def new(modelDir):
 		'gasProductionCurveDataFileName': 'wteFeasibility/example_gas_production.csv'})
 
 @neoMetaModel_test_setup
-def _debugging():
-	# Model Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName) 
-	try: 	
-		# Blow away old test results if necessary.
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass
-
+def _tests():
+	''' Run the default inputs with REopt replaced by a result in which the existing generator runs at full output in every hour.
+	REopt needs Julia and calls NLR's Cambium API, and the suite already runs one long REopt test, microgridDesign's. Then check
+	that each calendar month's energy cost is its demand priced at each hour's rate, that its energy savings are the generator's
+	output priced the same way, and that each month's demand savings are the generator's output times that month's demand charge. '''
+	modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName)
+	# Blow away old test results if necessary.
+	shutil.rmtree(modelLoc, ignore_errors=True)
 	# Create New.
-	new(modelLoc) 
-	# Pre-run.
-	__neoMetaModel__.renderAndShow(modelLoc) 
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc) 
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc) 
+	new(modelLoc)
+	def reoptWithGeneratorAtFullOutput(path, inputFile, **kwargs):
+		with open(pJoin(path, inputFile)) as f:
+			scenario = json.load(f)
+		loads, kw = scenario['ElectricLoad']['loads_kw'], scenario['Generator']['existing_kw']
+		with open(pJoin(path, 'results.json'), 'w') as f:
+			json.dump({'Messages': {'errors': []}, 'Generator': {'electric_to_load_series_kw': [kw] * len(loads)},
+				'ElectricUtility': {'electric_to_load_series_kw': [load - kw for load in loads]}}, f)
+	# Show the inputs, run, and show the outputs.
+	__neoMetaModel__.renderAndShow(modelLoc)
+	from unittest.mock import patch
+	with patch.object(reopt_jl, 'run_reopt_jl', side_effect=reoptWithGeneratorAtFullOutput):
+		__neoMetaModel__.runForeground(modelLoc)
+	__neoMetaModel__.renderAndShow(modelLoc)
+	with open(pJoin(modelLoc, 'allInputData.json')) as f:
+		inputs = json.load(f)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		outData = json.load(f)
+	kw = outData['Generator']['electric_to_load_series_kw'][0]
+	rates = pd.Series([float(x) for x in inputText(modelLoc, inputs, 'wholesaleRateCurveDataFileName').split()], pd.date_range(inputs['year'], periods=8760, freq='h'))
+	demand = pd.Series([float(x) for x in inputText(modelLoc, inputs, 'demandCurveDataFileName').split()], rates.index)
+	charges = [float(x) for x in inputText(modelLoc, inputs, 'monthlyDemandChargesDataFileName').split()]
+	assert np.allclose(outData['monthlyEnergyConsumptionCost'], (demand * rates).resample('MS').sum()), "Each month's energy cost is its demand priced at each hour's rate."
+	assert np.allclose(outData['monthlyEnergyConsumptionSavings'], kw * rates.resample('MS').sum()), "Each month's energy savings are the generator's output priced at each hour's rate."
+	assert np.allclose(outData['monthlyPeakDemandSavings'], [kw * charge for charge in charges]), "Each month's demand savings are the generator's output times its demand charge."
 
 if __name__ == '__main__':
-	_debugging()
+	_tests()

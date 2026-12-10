@@ -6,6 +6,8 @@ Install OMF from GitHub in a Python environment with Git available. CI uses Pyth
 python -m pip install 'git+https://github.com/nreca-bts/omf'
 ```
 
+The admin's OMF Stats page needs the optional `geoip` extra for its visitor map and country chart: `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`.
+
 Check the installed model and OpenDSS on Linux, macOS, or Windows.
 
 ```bash
@@ -23,6 +25,13 @@ Run the full integration suite or a single module with the same test runner.
 ```bash
 python -m omf.runAllTests
 python -m omf.runAllTests omf.models.modelSkeleton
+```
+
+CI also runs the standalone tests in `tests/`. From a clone of the repository, run them with the commands below; the second needs Node.js.
+
+```bash
+python -m unittest discover -s tests -v
+(cd tests && node --test)
 ```
 
 The repository also provides an [OMF Dockerfile](https://github.com/nreca-bts/omf/blob/master/omf.dockerfile). The hosted version is available at [omf.coop](https://omf.coop/).

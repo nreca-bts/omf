@@ -158,7 +158,7 @@ The still below is from an earlier version without line coloring.
 ## Related Models
 
 - [gridlabMulti](Models-~-gridlabMulti.md): the same GridLAB-D charts for several feeders side by side, for comparing scenarios such as with and without solar.
-- [derInterconnection](Models-~-derInterconnection.md): a steady-state GridLAB-D study of a single DER interconnection, including fault currents.
+- [derInterconnection](Models-~-derInterconnection.md): a steady-state OpenDSS study of a single DER interconnection on a GridLAB-D feeder, including fault currents.
 - [hostingCapacity](Models-~-hostingCapacity.md): how much DER a feeder can host, using OpenDSS.
 - [hostingExpansion](Models-~-hostingExpansion.md): OpenDSS and PySAM PV time series for hosting capacity and upgrade scenarios.
 - [voltageDrop](Models-~-voltageDrop.md): a static voltage map of a feeder at one moment.

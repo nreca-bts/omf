@@ -261,7 +261,7 @@
 		<div class='modalContent' id='anonymizeModalContent' style='width:500px'>
 			<div style='font-weight:bold; font-size:14pt'>Anonymization</div>
 			<br>
-			<form onsubmit='anonymize();' action='/anonymizeTran/{{ owner | urlencode }}/{{ networkName | urlencode }}' id='anonymize' enctype='multipart form-data' method='post'>
+			<form onsubmit='anonymize(); return false;' action='/anonymizeTran/{{ owner | urlencode }}/{{ networkName | urlencode }}' id='anonymize' enctype='multipart form-data' method='post'>
 				<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 				<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
 				<div id='anonymizeInputs' align='left'>
@@ -1272,25 +1272,28 @@ async function startConversion(elementName, formId, nextAction) {
 		removeProgressDialog();
 		if (jqXHR.status === 409) {
 			alert('A network with that name already exists. Please choose a different name.');
+		} else if (jqXHR.status === 423) {
+			alert('Another import into this model is still running. Try again when it finishes.');
 		} else {
 			alert('The server raised an error during the import.');
 		}
 	});
 }
 
-function checkConversion() {
+function checkConversion(checkUrl) {
 	// Periodically check to see if any conversion is happening. And if it's done, load the converted model.
 	var conversionStatus = 'converting';
 	// Check every 5 seconds for a feeder & refresh.
 	var intervalId = window.setInterval(function pingAPI(){
 		$.ajax({
-			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
+			url: checkUrl || "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.error) {
 				var messages = {
 					'matError': 'The .m file does not contain any valid data.',
 					'cimError': 'The CGMES/CIM files could not be converted by pandapower.',
-					'pandapowerCimError': 'The installed pandapower package does not include the CGMES/CIM converter.'
+					'pandapowerCimError': 'The installed pandapower package does not include the CGMES/CIM converter.',
+					'anonymizeError': 'An error occurred during anonymization. Check that the distances, rotation and percentages are numbers.'
 				};
 				window.clearInterval(intervalId);
 				alert(messages[data.error] || data.error);
@@ -1374,32 +1377,22 @@ function checkNetworkName(newName) {
 	}
 }
 
-function startCheck(checkUrl) {
-	// Do get requests to checkUrl for long running process monitoring.
-	window.setInterval(function checkAPI() {
-		$.ajax({
-			url: checkUrl
-		}).done(function (data) {
-			if (data.exists == true) {
-				// Still processing.
-			} else if (data.exists == false) {
-				// Success processing.
-				removeProgressDialog()
-				window.location.reload();
-			} else {
-				// Error processing.
-				alert(data)
-				removeProgressDialog()
-				window.location.reload();
-			}
-		})
-	}, 5000)
-}
-
 function anonymize() {
-	// Start anonymization function.
+	// Start the anonymization, then check for when it is done, as the imports do.
 	showProgressDialog('spinner', 'Anonymizing Network')
-	startCheck("/checkAnonymizeTran/" + [owner, modelName].map(encodeURIComponent).join("/"))
+	const form = document.getElementById('anonymize');
+	$.ajax({
+		type: 'POST',
+		url: form.action,
+		data: new FormData(form),
+		processData: false,
+		contentType: false,
+	}).done(function() {
+		checkConversion("/checkAnonymizeTran/" + [owner, modelName].map(encodeURIComponent).join("/"));
+	}).fail(function() {
+		removeProgressDialog();
+		alert('The server raised an error during anonymization.');
+	});
 }
 
 // *********************************************

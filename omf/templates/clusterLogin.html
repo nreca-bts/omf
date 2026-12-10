@@ -4,45 +4,51 @@
 	<meta name='viewport' content='width=device-width, initial-scale=1'>
 	<meta name='description' content='The Open Modeling Framework (OMF), a web application for simulating power systems behavior with an emphasis on cost-benefit analysis of emerging technologies: distributed generation, storage, networked controls, etc.'>
 	<style type='text/css'>
-		div#container {clear:both; position:relative; margin:0 auto; padding:0; width:100%; max-width:1024px; height:500px}
+		body {margin:0; padding:0 1rem; color:#222; font:16px/1.5 Helvetica,Arial,sans-serif}
+		a {color:seagreen; text-decoration:none}
+		a:hover, a:focus-visible {color:mediumseagreen; text-decoration:underline}
+		div#container {clear:both; position:relative; margin:0 auto; max-width:1024px; height:500px}
 		div#pusherRobot {float:left; height:50%; margin-bottom:-250px;}
-		div.subContainer {margin:0; display:inline-block; width:50%;height:100%; text-align: center}
-		div#advertisingFrame {float:left; border-radius: 25px; color:white; text-align:center; line-height: 500px; background-image:url('/static/gridAbstract.png'); background-size:500px;}
+		div.subContainer {width:50%; height:100%; text-align:center}
+		div#advertisingFrame {float:left; background:url('/static/gridAbstract.png') center/contain no-repeat}
 		div#login {float:right}
-		p#loginTitle {font-size:24pt; width:100%; text-align:center; padding-top:85px;}
-		form#loginForm {font-size:16pt}
-		input, button, label {margin-bottom:10px; font-size:16pt; padding:5px}
-		input[type='text'], input[type='password'] {width:300px}
-		label#remember {margin-left:75px; color:gray}
-		div#subLinks {display:inline-block;position:absolute;bottom:-60px;left:-30px;line-height:50px}
-		a.menuEntry {display:inline-block; font-size:18pt; color:gray; margin:0px; padding:7px 10px 7px 10px; text-decoration:none;}
-		a.menuEntry:hover {color:black;}
-		a.forgotPWD {display:inline-block; font-size:14pt; margin-top:-10px; padding:7px 10px 7px 10px; text-decoration:none;}
-		a.forgotPWD:hover {color:black;}
-		a.quickNew {display:inline-block; font-size:14pt;margin-left:-5px; margin-top:-10px; padding:7px 10px 7px 10px; text-decoration:none;}
-		a.quickNew:hover {color:black;}
-		a {text-decoration:none;}
-		#model-catalog {max-width:1024px; margin:7rem auto 4rem; padding:0 1rem; color:#222; font:1rem/1.5 system-ui,sans-serif}
-		#model-catalog a {color:#145e83; text-decoration:underline}
-		#model-catalog h2, #model-catalog h3 {line-height:1.25}
-		#model-catalog h3 {margin:2rem 0 .75rem}
-		#model-catalog table {width:100%; border-collapse:collapse; margin:0 0 1.5rem}
-		#model-catalog th, #model-catalog td {padding:.65rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
+		p#loginTitle {margin:0 0 24px; padding-top:110px; font-size:32px; font-weight:bold; line-height:1.25}
+		form#loginForm {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px 0; max-width:320px; margin:0 auto}
+		input[type='text'], input[type='password'], button {box-sizing:border-box; padding:10px 12px; border:1px solid #8796a3; border-radius:6px; font:inherit}
+		input[type='text'], input[type='password'] {width:100%}
+		button {padding:10px 24px; border-color:seagreen; background:seagreen; color:white; font-weight:bold; cursor:pointer}
+		button:hover {border-color:mediumseagreen; background:mediumseagreen}
+		input:focus-visible, button:focus-visible {outline:2px solid seagreen; outline-offset:2px}
+		label#remember {display:flex; align-items:center; gap:8px; color:#555; cursor:pointer}
+		label#remember input {width:18px; height:18px; margin:0; accent-color:seagreen}
+		a.forgotPWD, a.quickNew {display:inline-block; margin:8px 8px 0; padding:8px 0}
+		div#subLinks {position:absolute; left:0; bottom:-48px}
+		a.menuEntry {display:inline-block; margin-right:24px; padding:8px 0; font-size:18px}
+		#model-catalog {max-width:1024px; margin:7rem auto 4rem; font-size:1rem; overflow-wrap:break-word}
+		#model-catalog h2 {margin:3rem 0 1rem; font-size:1.5rem; line-height:1.25}
+		#model-catalog h4 {margin:1.5rem 0 .25rem; font-size:1.125rem; line-height:1.25}
+		#model-catalog p {margin:0 0 .75rem}
+		#model-catalog img {display:block; box-sizing:border-box; width:100%; max-width:30rem; height:auto; aspect-ratio:4/3; padding:.5rem; border:1px solid #d7e0e5; border-radius:6px; background:#eef4f7; object-fit:contain}
+		#model-catalog a:hover img {border-color:mediumseagreen}
+		#model-catalog table {width:100%; table-layout:fixed; border-collapse:collapse; font:inherit}
+		#model-catalog th, #model-catalog td {padding:.6rem .75rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
 		#model-catalog th {background:#eef4f7}
-		#model-catalog img {display:block; max-width:100%; max-height:14rem; height:auto; object-fit:contain}
-		@media (max-width:1080px) {
-			div#subLinks {left:0}
-		}
+		#model-catalog th:first-child {width:10rem}
 		@media (max-width:760px) {
-			div#container {height:auto}
-			div#advertisingFrame, div#login {float:none; display:block; width:100%; height:auto}
-			div#advertisingFrame {background:none; line-height:normal}
-			div#subLinks {position:static; line-height:normal}
-			p#loginTitle {padding-top:1rem}
-			input[type='text'], input[type='password'] {max-width:90%; box-sizing:border-box}
+			div#pusherRobot {display:none}
+			div#container {display:flex; flex-direction:column; height:auto}
+			div.subContainer {width:auto; height:auto}
+			div#advertisingFrame {background:none}
+			div#subLinks {position:static; margin-top:16px}
+			a.menuEntry {margin:0 12px}
+			p#loginTitle {padding-top:32px}
 			#model-catalog {margin-top:3rem}
-			#model-catalog table {display:block; overflow-x:auto}
-			#model-catalog th, #model-catalog td {min-width:7rem}
+			#model-catalog table, #model-catalog tbody, #model-catalog tr, #model-catalog td {display:block}
+			#model-catalog thead {display:none}
+			#model-catalog tr {padding:.75rem 0; border-bottom:1px solid #d7e0e5}
+			#model-catalog td {padding:0; border:0}
+			#model-catalog td:nth-child(3)::before {content:'Inputs: '; font-weight:bold}
+			#model-catalog td:nth-child(4)::before {content:'Outputs: '; font-weight:bold}
 		}
 	</style>
 	<link rel='shortcut icon' href='/static/favicon.ico'>
@@ -90,25 +96,25 @@
 <body>
 	<div id='pusherRobot'></div>
 	<div id='container'>
+		<div class='subContainer' id='login'>
+			<p id='loginTitle'>Open Modeling Framework</p>
+			<form id='loginForm' name='loginForm' method='POST' action='login'>
+				<input type='hidden' name='_csrf_token' value='{{ csrf_token() }}' />
+				<input type='hidden' id='next' name='next' value='{{ next }}' />
+				<input type='text' placeholder='Email' name='username' id='username' required autofocus>
+				<input type='password' placeholder='Password' name='password' id='password'>
+				<button type='submit'>Login</button>
+				<label id='remember'>Remember Me <input name="remember" type='checkbox' checked></label>
+			</form>
+			<a class='forgotPWD' href="#" id="forgotpwd" onclick="forgotPassword()">Forgot Password?</a>
+			<a class='quickNew' href="#" id="requestAccess" onclick="newAccount()">Create Account?</a>
+		</div>
 		<div class='subContainer' id='advertisingFrame'>
 			<div id='subLinks'>
 				<a class='menuEntry' id='docsEntry' href='/docs/'>✑ Documentation</a>
 				<a class='menuEntry' id='discussionEntry' href='https://groups.google.com/forum/#!forum/open-modeling-framework-forum'>✉ Discussion</a>
 				<a class='menuEntry' id='developerEntry' href='https://github.com/dpinney/omf'>∯ Development</a>
 			</div>
-		</div>
-		<div class='subContainer' id='login'>
-			<p id='loginTitle'>Open Modeling Framework</p>
-			<form id='loginForm' name='loginForm' method='POST' action='login'>
-				<input type='hidden' name='_csrf_token' value='{{ csrf_token() }}' />
-				<input type='hidden' id='next' name='next' value='{{ next }}' />
-				<input type='text' placeholder='Email' name='username' id='username' required autofocus><br/>
-				<input type='password' placeholder='Password' name='password' id='password'><br/>
-				<button type='submit'>Login</button>
-				<label id='remember'>Remember Me <input name="remember" type='checkbox' checked></label>
-			</form>
-			<a class='forgotPWD' href="#" id="forgotpwd" onclick="forgotPassword()">Forgot Password?</a>
-			<a class='quickNew' href="#" id="requestAccess" onclick="newAccount()">Create Account?</a>
 		</div>
 	</div>
 	{% if model_catalog %}

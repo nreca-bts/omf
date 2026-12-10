@@ -1,8 +1,11 @@
+<!doctype html>
+<html lang="en">
 <head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>OMF Stats</title>
+	<link rel="shortcut icon" href="/static/favicon.ico">
 	<style>
-		body {
-			font-family: Arial, sans-serif;
-		}
 		.logControls {
 			margin: 1em 0;
 		}
@@ -29,18 +32,36 @@
 		.logError {
 			color: #a00;
 		}
+		.stats {
+			display: block;
+			max-width: 100%;
+			height: auto;
+			margin: 1em 0;
+		}
+		iframe.stats {
+			width: 100%;
+			height: 600px;
+			max-height: 80vh;
+			box-sizing: border-box;
+			border: 1px solid #ccc;
+		}
 	</style>
 </head>
 <body>
 	<h1>OMF Stats</h1>
 	<a href="/">Home</a>
-	<form action="/regenOmfStats" method="POST" style="display:inline"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button type="submit">Regenerate Stats</button></form>
-	<a href="https://www.google.com/webmasters/tools/home?hl=en&authuser=0">Google Search Tools Dashboard</a> - 
-	<a href="https://console.aws.amazon.com/ec2/v2/home?region=us-east-1#Instances:InstanceId=i-054cb5c41369df768;sort=tag:Name">AWS Monitoring Site</a> - 
-	<a href="https://uptimerobot.com/dashboard#780640327">Uptime Monitoring</a> - 
-	<a href="https://cloud.tenable.com/app.html#/dashboards/workbench/assets">Nessus Security Agent</a>
-	<br />
-	<br />
+	<form action="/regenOmfStats" method="POST" style="display:inline"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button type="submit"{% if stats_regen_started %} disabled{% endif %}>Regenerate Stats</button></form>
+	<p>
+		{% if stats_regen_started %}Regenerating stats since {{ stats_regen_started }}. Reload the page to see when it finishes.
+		{% elif stats_generated %}Stats generated {{ stats_generated }}.
+		{% else %}Stats have not been generated yet.{% endif %}
+	</p>
+	<ul>
+		<li><a href="https://search.google.com/search-console">Google Search Console</a></li>
+		<li><a href="https://console.aws.amazon.com/ec2/v2/home?region=us-east-1#Instances:InstanceId=i-054cb5c41369df768;sort=tag:Name">AWS Monitoring Site</a></li>
+		<li><a href="https://dashboard.uptimerobot.com/monitors/780640327">Uptime Monitoring</a></li>
+		<li><a href="https://cloud.tenable.com/app.html#/dashboards/workbench/assets">Nessus Security Agent</a></li>
+	</ul>
 	<h2>Recent Raw Logs</h2>
 	<form class="logControls" action="/omfStats" method="GET">
 		<label for="lines">Lines per log:</label>
@@ -65,7 +86,9 @@
 			{% endif %}
 		</details>
 	{% endfor %}
-	<img src = "../static/model_db_stats.png" alt = "monthly user creation and model types" />
-	<img src = "../static/traffic_log_stats.png" alt = "traggic log stats" />
-	<iframe src="../static/ipLoc.html" style="width:1500px;height:800px"></iframe>
+	<h2>Usage Stats</h2>
+	{% if stats_urls['model_db_stats.png'] %}<a href="{{ stats_urls['model_db_stats.png'] }}"><img class="stats" src="{{ stats_urls['model_db_stats.png'] }}" alt="New users by year and models by type" /></a>{% endif %}
+	{% if stats_urls['traffic_log_stats.png'] %}<a href="{{ stats_urls['traffic_log_stats.png'] }}"><img class="stats" src="{{ stats_urls['traffic_log_stats.png'] }}" alt="Traffic log stats" /></a>{% endif %}
+	{% if stats_urls['ipLoc.html'] %}<iframe class="stats" src="{{ stats_urls['ipLoc.html'] }}" title="Map of visitor IP locations"></iframe>{% endif %}
 </body>
+</html>

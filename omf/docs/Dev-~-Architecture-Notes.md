@@ -3,7 +3,7 @@ Every .py file shall define a _tests() function. Run one module's tests with ```
 
 To run all the tests in the project, ```python /omf/omf/runAllTests.py```
 
-We run all tests on every commit using github actions. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
+We run all tests on Linux, and smoke tests on Windows, on every push to master and every pull request using GitHub Actions. The macOS smoke tests run only when someone starts the workflow by hand (Actions, OMF Tests, Run workflow). Only the Linux tests can fail the OMF test summary check; Windows and macOS problems show as warnings. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
 
 ## Coding Style Guide
 

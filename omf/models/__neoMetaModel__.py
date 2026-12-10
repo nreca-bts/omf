@@ -50,7 +50,7 @@ def feederFormat(omd):
 	return None
 
 def checkFeederEngine(modelDir, modelType):
-	''' Raise a clear error when a feeder in modelDir was built for a different engine than the model runs.
+	''' Raise a clear error when a feeder in modelDir is in a format the model does not take.
 	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
 	it takes in feederFormats; feeders of unclear format are allowed. '''
 	model = getattr(omf.models, modelType, None)
@@ -68,7 +68,9 @@ def checkFeederEngine(modelDir, modelType):
 			continue
 		found = feederFormat(omd)
 		if found is not None and found not in formats:
-			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model runs {engine}. Choose a {engine} feeder, or import this circuit in {engine} format.')
+			taken = ' or '.join(formats)
+			takes = f'runs {engine}' if engine in formats else f'takes {taken} feeders'
+			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model {takes}. Choose a {taken} feeder, or import this circuit in {taken} format.')
 
 def heavyProcessing(modelDir, test_mode=False):
 	''' Wrapper to handle model running safely and uniformly. '''
@@ -384,6 +386,16 @@ def inputText(modelDir, inputDict, key):
 		return ''
 	with open(path, encoding='utf-8-sig', errors='replace') as f:
 		return f.read()
+
+def plotlyJson(ob):
+	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists. Model pages load
+	plotly.js 1.50.1, which reads the base64 typed arrays that plotly.py 6 and later write as missing data. '''
+	from plotly.basedatatypes import BaseFigure
+	from plotly.utils import PlotlyJSONEncoder
+	if isinstance(ob, BaseFigure):
+		# plotly.py writes base64 only for a whole figure, not for its traces and layout.
+		ob = {'data': ob.data, 'layout': ob.layout}
+	return json.dumps(ob, cls=PlotlyJSONEncoder)
 
 def cancel(modelDir):
 	''' Try to cancel a currently running model. '''

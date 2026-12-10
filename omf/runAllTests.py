@@ -3,7 +3,7 @@ Discover OMF modules with test entrypoints and run their module-level smoke test
 repeatable order.
 """
 
-import os, subprocess, sys, platform, pkgutil, importlib, omf, traceback, shutil
+import os, subprocess, sys, platform, pkgutil, importlib.machinery, omf, traceback, shutil
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -11,20 +11,22 @@ from time import perf_counter
 PY_BIN_NAME = 'python3'
 
 # GitHub-hosted runners do not have the system solvers, GUI support, optional ml packages (TensorFlow), or stable external API access needed by these older integration-style tests.
-IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg', 'omf.solvers.gridlabd.cymeToGridlab', 'omf.solvers.gridlabd.milToGridlab', 'omf.models.transmission', 'omf.solvers.gridlabd.loadModelingAmi']
+IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg', 'omf.solvers.gridlabd.cymeToGridlab', 'omf.solvers.gridlabd.milToGridlab', 'omf.solvers.gridlabd.loadModelingAmi']
 
 if platform.system()=='Windows':
-	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.distNetViz', 'omf.models.derInterconnection', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
+	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.distNetViz', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
 	PY_BIN_NAME = 'python' # also annoying binary naming on Windows
 	IGNORE_FILES.extend(NO_WINDOWS_SUPPORT)
 
 def get_all_testable_modules():
 	''' Find all modules in the OMF with ._tests() functions defined, minus the ignored modules, in name order.
 	Also return the models that have no _tests() and the modules that failed to import, so the report can list them. '''
-	# get all module names recursively
+	# get all module names recursively, leaving out binaries such as REopt's Julia system image, solvers/reopt_jl/reopt_jl.so
 	mod_names = []
-	for _, modname, _ in pkgutil.walk_packages(path=omf.__path__, prefix=omf.__name__+'.'):
-		mod_names.append(modname)
+	for finder, modname, _ in pkgutil.walk_packages(path=omf.__path__, prefix=omf.__name__+'.'):
+		spec = finder.find_spec(modname)
+		if spec is None or not isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+			mod_names.append(modname)
 	# filter out broken tests.
 	good_mod_names = sorted(set(mod_names) - set(IGNORE_FILES))
 	# get all test funcs

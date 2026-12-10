@@ -2,7 +2,7 @@
 
 The transmission model answers the question: on a given transmission network, what voltage does each bus settle at, and what net real and reactive power does each bus draw or inject? It is intended for users who want a quick steady-state AC power flow on a small MATPOWER-style case that they can build, import or edit in the OMF's graphical transmission editor.
 
-The power flow is solved with [pandapower](https://www.pandapower.org/). The network is stored in the OMF as a JSON network file (`.omt`), converted to a MATPOWER version 2 case file, loaded into pandapower, and solved with pandapower's AC power flow (`runpp`) using its default settings. Older versions of this model used [MATPOWER](https://matpower.org/) through Octave; MATPOWER is no longer used, although the case file format and some on-page tooltips still refer to it.
+The power flow is solved with [PYPOWER](https://github.com/rwl/PYPOWER), a Python port of [MATPOWER](https://matpower.org/). The network is stored in the OMF as a JSON network file (`.omt`), converted to MATPOWER-format bus, generator and branch tables, and solved with PYPOWER's AC power flow (`runpf`) using its default settings. Older versions of this model ran MATPOWER through Octave, and later pandapower.
 
 ## Walkthrough
 
@@ -26,14 +26,14 @@ The model always runs the network (`.omt` file) that is stored in the model fold
 
 ### Inputs
 
-Apart from the network, the form has a **Simulation Specs** section. These fields are shown on the page and saved with the model, but the current code does not pass any of them to the power flow solver (see Assumptions and Limitations). The solver always runs with pandapower's defaults, which are listed in the last column.
+Apart from the network, the form has a **Simulation Specs** section. These fields are shown on the page and saved with the model, but the current code does not pass any of them to the power flow solver (see Assumptions and Limitations). The solver always runs with PYPOWER's defaults, which are listed in the last column.
 
 | Input | Field | Default | Units | What the page says it does | What is actually used |
 | --- | --- | --- | --- | --- | --- |
 | Algorithm | `algorithm` | NR (Newton Raphson) | none | Power flow method: Newton Raphson, Fast-Decoupled (XB), Fast-Decoupled (BX), or Gauss-Seidel | Always Newton-Raphson |
 | Model | `model` | AC | none | AC or DC power flow formulation | Always AC |
-| Tolerance | `tolerance` | 0.00000001 | per unit P and Q mismatch (per the tooltip) | Convergence tolerance | Always 1e-8 MVA (pandapower's `tolerance_mva`) |
-| Iteration | `iteration` | 10 | iterations | Maximum solver iterations (must be a positive number) | Always pandapower's automatic limit (10 for Newton-Raphson) |
+| Tolerance | `tolerance` | 0.00000001 | per unit P and Q mismatch (per the tooltip) | Convergence tolerance | Always 1e-8 per unit P and Q mismatch (PYPOWER's `PF_TOL`) |
+| Iteration | `iteration` | 10 | iterations | Maximum solver iterations (must be a positive number) | Always 10 (PYPOWER's `PF_MAX_IT`) |
 | Generation Limit | (shares the `model` field name; default stored as `genLimits` = 0) | Do not enforce | none | Whether to enforce generator reactive power limits | Never enforced |
 
 With the default settings, the on-page values happen to match what the solver actually uses.
@@ -48,30 +48,31 @@ The read-only fields Model Type, User, Created and Run Time are filled in by the
 
 **Detailed Powerflow Results.** A table with one row per bus, in the order the buses are stored in the network file (not necessarily sorted by number). Generators and branches are not listed.
 
-- **Component Name**: `bus` followed by the pandapower bus index. pandapower numbers buses from zero, so `bus0` is MATPOWER bus 1, `bus1` is bus 2, and so on.
+- **Component Name**: `bus` followed by the bus number minus one, as earlier versions of this model numbered buses from zero: `bus0` is MATPOWER bus 1, `bus1` is bus 2, and so on.
 - **Voltage (PU)**: solved voltage magnitude in per unit.
-- **Real Power (MW)**: net real power demand at the bus. Positive values are net load; negative values are net injection (for example a generator bus).
+- **Real Power (MW)**: net real power demand at the bus: load plus shunt minus generation. Positive values are net load; negative values are net injection (for example a generator bus).
 - **Reactive Power (MVARS)**: net reactive power demand at the bus, with the same sign convention, in MVAr.
 
-Values are shown unrounded.
+Values are shown unrounded. A bus that is isolated (type 4), or that in-service branches do not connect to the slack bus, shows a voltage of NaN and zero power.
 
 ## Methodology
 
 1. The model reads the first `.omt` network file in the model folder. This JSON file holds MATPOWER-style `bus`, `gen` and `branch` tables, `baseMVA` and `mpcVersion`.
-2. `omf.transmission.netToMat` writes the network to a MATPOWER version 2 case file, `matIn.m`, in the model folder. A fixed three-row generator cost table (`gencost`) is appended. Costs are not used by a power flow.
-3. `pandapower.converter.from_mpc` loads `matIn.m` into a pandapower network. The slack bus (MATPOWER bus type 3) becomes an external grid, other generators become voltage-controlled (PV) generators, and bus loads (Pd, Qd) become loads.
-4. `pandapower.runpp` solves the AC power flow with its defaults: Newton-Raphson, tolerance 1e-8 MVA, automatic iteration limit, and generator reactive limits not enforced.
-5. Bus results (`vm_pu`, `p_mw`, `q_mvar`) are written to the results table, and matplotlib draws the voltage map (viridis color scale) from the bus latitude and longitude stored in the network file.
+2. `omf.transmission.netToPpc` converts `baseMVA` and the `bus`, `gen` and `branch` tables to a PYPOWER case: arrays in MATPOWER column order. No case file is written.
+3. Buses that in-service branches do not connect to a slack bus (MATPOWER bus type 3) with an in-service generator are taken out of service. If no such slack bus exists, the run fails with an error. As in MATPOWER, the branches and generators of every bus out of service, whether cut off or isolated (type 4), are left out of the power flow.
+4. PYPOWER's `runpf` solves the AC power flow with its defaults: Newton-Raphson, tolerance 1e-8 per unit, at most 10 iterations, and generator reactive limits not enforced. It starts from the voltages stored in the network's bus table; if that does not converge, the model tries once more from a flat start (1 per unit and 0 degrees at every bus). Generators hold the voltage of the slack bus and of type 2 buses at their setpoints. If several in-service generators at a bus have different setpoints, only one of them is used (MATPOWER uses the last one listed), so give them the same setpoint. The slack bus generator makes up the power balance. Branches use MATPOWER's pi model, so line charging (`b`) counts on every branch, including branches with a tap ratio or phase shift.
+5. For each bus, the solved voltage magnitude and the net power the bus draws (load plus shunt minus generation) are written to the results table, and matplotlib draws the voltage map (viridis color scale) from the bus latitude and longitude stored in the network file.
+
+On most networks the results match those of the earlier pandapower version of this model to about 1e-6. They differ where pandapower converted the network differently from MATPOWER: it turned line charging on a branch with a tap ratio or phase shift into transformer magnetizing current, put the tap of a transformer entered from its low-voltage bus on the wrong side, kept lines to an isolated bus energized from their other end, and let only the first generator listed at a bus control its voltage, even when that generator was out of service.
 
 ## Assumptions and Limitations
 
-- The Algorithm, Model, Tolerance, Iteration and Generation Limit inputs have no effect. Every run is an AC Newton-Raphson power flow with pandapower defaults. A DC power flow is not available.
+- The Algorithm, Model, Tolerance, Iteration and Generation Limit inputs have no effect. Every run is an AC Newton-Raphson power flow with PYPOWER defaults. A DC power flow is not available.
 - The Generation Limit drop-down uses the same field name (`model`) as the Model drop-down, so its selection is not saved; only the Model value is submitted. On reload it shows "Do not enforce".
-- Several tooltips on the page still refer to MATPOWER as the solver. The solver is pandapower.
 - Only bus voltages and net bus power are reported. Branch flows, branch loading, losses, generator dispatch, voltage angles and convergence information are not shown. If the power flow does not converge, the run fails with an error instead of producing results.
 - No voltage limits are checked; out-of-range voltages are not flagged.
 - The map is a static PNG drawn from editor coordinates, not a geographic map.
-- The Raw Input and Output Files list is not displayed on this model's output page. The generated `matIn.m` and `output.png` are written to the model folder.
+- The Raw Input and Output Files list is not displayed on this model's output page. The generated `output.png` is written to the model folder.
 - The MATPOWER importer splits bus, generator and branch rows on tab characters. A case file whose rows are separated only by spaces is not read correctly and the import can fail without an error message. A version 1 case file is not read correctly, because the importer looks for the `mpc.bus`, `mpc.gen` and `mpc.branch` tables of the version 2 format.
 - If the model folder holds more than one `.omt` file, the model runs whichever one the file system lists first.
 - The model runs entirely on the OMF server and needs no internet access.

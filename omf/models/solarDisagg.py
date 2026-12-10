@@ -265,9 +265,9 @@ def pullAsosRevised(start, station, datatype, end=None):
 		endYear = datetime.datetime.strftime(endDate, "%Y")
 		endMonth = datetime.datetime.strftime(endDate, "%m")
 		endDay = datetime.datetime.strftime(endDate, "%d")
-	url = ('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=' + station + '&data=' + datatype + '&year1=' + startYear + 
-		'&month1='+ startMonth +'&day1=' + startDay + '&year2=' + endYear + '&month2=' + endMonth +'&day2=' + endDay + '&tz=Etc%2FUTC&format=onlycomma&latlon=no&direct=no&report_type=1&report_type=2')
-	r = requests.get(url)
+	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
+		'data': datatype, 'year1': startYear, 'month1': startMonth, 'day1': startDay, 'year2': endYear, 'month2': endMonth,
+		'day2': endDay, 'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
 	data = r.text
 	return data
 

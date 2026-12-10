@@ -22,7 +22,7 @@ def treeToNxGraph(inTree):
 				outGraph.nodes[item['name']]['type'] = item['object']
 				if 'bustype' in item.keys():
 					outGraph.nodes[item['name']]['substation'] = True
-				# Note that attached houses via gridEdit.html won't have lat/lon values, so this try is a workaround.
+				# Note that houses attached without coordinates won't have lat/lon values, so this try is a workaround.
 				try:
 					outGraph.nodes[item['name']]['pos'] = (float(item.get('latitude', 0)), float(item.get('longitude', 0)))
 				except:

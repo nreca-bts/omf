@@ -2,7 +2,6 @@
 The hostingCapacity model calculates hosting capacity for DERs.
 """
 import shutil
-import plotly as py
 import plotly.express as px
 import pandas as pd
 import numpy as np
@@ -416,8 +415,8 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 		) )
 	modelFreeResultsSorted.to_csv( Path(modelDir, "output_modelFreeFull.csv"), index=False )
 	barChartFigure.add_traces( list(px.line(modelFreeResultsSorted, x='busname', y='min_allowed_kW', markers=True).select_traces()) )
-	outData['histogramFigure'] = json.dumps( histogramFigure, cls=py.utils.PlotlyJSONEncoder )
-	outData['barChartFigure'] = json.dumps( barChartFigure, cls=py.utils.PlotlyJSONEncoder )
+	outData['histogramFigure'] = plotlyJson(histogramFigure)
+	outData['barChartFigure'] = plotlyJson(barChartFigure)
 	outData['AMI_tableHeadings'] = modelFreeResultsSorted.columns.values.tolist()
 	outData['AMI_tableValues'] = ( list(modelFreeResultsSorted.itertuples(index=False, name=None)) )
 	outData['AMI_runtime'] = convertTime( amiEndTime - amiStartTime )
@@ -448,7 +447,7 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	# These files need to be made for coloring the map.
 	color_df = sorted_modelBasedHCDF[['bus','max_kw']]
 	color_df.to_csv(Path(modelDir, 'colorByModelBased.csv'), index=False)
-	outData['modelBasedGraphData'] = json.dumps(modelBasedHCFigure, cls=py.utils.PlotlyJSONEncoder )
+	outData['modelBasedGraphData'] = plotlyJson(modelBasedHCFigure)
 	outData['modelBasedHCTableHeadings'] = sorted_modelBasedHCDF.columns.values.tolist()
 	outData['modelBasedHCTableValues'] = (list(sorted_modelBasedHCDF.itertuples(index=False, name=None)))
 	outData['modelBasedRuntime'] = convertTime( modelBasedEndTime - modelBasedStartTime )

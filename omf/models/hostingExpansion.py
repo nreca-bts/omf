@@ -11,7 +11,6 @@ import os
 import pandas as pd
 from pathlib import Path
 import logging
-import plotly.utils as pu
 import plotly.graph_objects as go
 
 # OMF imports
@@ -225,7 +224,7 @@ def processOptimalUpgrades(results: dict) -> dict:
 			"x": 1
 		}
 	)
-	outData["optUpg_hcFigure"] = json.dumps(hcFigure, cls=pu.PlotlyJSONEncoder)
+	outData["optUpg_hcFigure"] = plotlyJson(hcFigure)
 	return outData
 
 
@@ -328,7 +327,7 @@ def work(modelDir, inputDict: dict) -> dict:
 			"x": 1
 		}
 	)
-	outData['scatterFigure'] = json.dumps( scatterFigure, cls=pu.PlotlyJSONEncoder )
+	outData['scatterFigure'] = plotlyJson(scatterFigure)
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
 	pathToOmd = Path(modelDir, feederName)
 	tree = opendss.dssConvert.omdToTree(pathToOmd)

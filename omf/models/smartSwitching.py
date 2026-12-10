@@ -809,7 +809,7 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
 
 		#add a recloser
-		for key in tree:
+		for key in list(tree.keys()):
 			if tree[key].get('name', '') == lineNameForRecloser:
 				tree[str(biggestKey*10 + index)] = {'object':'recloser','phases':tree[key]['phases'],'name':tree[key]['name'] + '_addedRecloser' , 'from':tree[key]['from'], 'to':tree[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
 				del tree[key]
@@ -1021,7 +1021,7 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 			elif 'parent' in item.keys() and obType not in reclDevices:
 				outGraph.add_edge(item['name'],item['parent'], attr_dict={'type':'parentChild','phases':1})
 				outGraph.nodes[item['name']]['type']=item['object']
-				# Note that attached houses via gridEdit.html won't have lat/lon values, so this try is a workaround.
+				# Note that houses attached without coordinates won't have lat/lon values, so this try is a workaround.
 				try: outGraph.nodes[item['name']]['pos']=(float(item.get('latitude',0)),float(item.get('longitude',0)))
 				except: outGraph.nodes[item['name']]['pos']=(0.0,0.0)
 			elif 'from' in item.keys():
@@ -1142,11 +1142,11 @@ def work(modelDir, inputDict):
 	
 	# Plotly outputs.
 	layoutOb = go.Layout()
-	outData['fig1Data'] = json.dumps(plotOuts.get('fig1',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['fig1Data'] = plotlyJson(plotOuts.get('fig1',{}))
 	outData['fig1Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['fig2Data'] = json.dumps(plotOuts.get('fig2',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['fig2Data'] = plotlyJson(plotOuts.get('fig2',{}))
 	outData['fig2Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['fig3Data'] = json.dumps(plotOuts.get('fig3',{}), cls=py.utils.PlotlyJSONEncoder)
+	outData['fig3Data'] = plotlyJson(plotOuts.get('fig3',{}))
 	outData['fig3Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
 
 	# Stdout/stderr.
@@ -1206,6 +1206,12 @@ def _tests():
 	__neoMetaModel__.runForeground(modelLoc)
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	# Run again with the outage file instead of random faults.
+	with open(pJoin(modelLoc, 'allInputData.json')) as f:
+		inputDict = json.load(f)
+	with open(pJoin(modelLoc, 'allInputData.json'), 'w') as f:
+		json.dump(inputDict | {'generateRandomFaults': 'False'}, f, indent=4)
+	__neoMetaModel__.runForeground(modelLoc)
 
 if __name__ == '__main__':
 	_tests()

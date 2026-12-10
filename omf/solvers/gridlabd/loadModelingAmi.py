@@ -78,7 +78,7 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 			name = basename(player)
 			with open(pJoin(outputDir,player),'r') as inFile:
 				playerContents = inFile.read()
-				omdObj['attachments'][name+'.player'] = playerContents
+				omdObj['attachments'][name] = playerContents
 	oneUp = pJoin(outputDir,'..')
 	with open(pJoin(oneUp,omdName),'w') as outFile:
 		json.dump(omdObj, outFile, indent=4)

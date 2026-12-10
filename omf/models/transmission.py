@@ -1,6 +1,6 @@
 """
 The transmission model calculates the expected powerflow voltage results per bus on a
-given transmission circuit. The underlying calculations are handled by MATPOWER.
+given transmission circuit. The power flow is solved with PYPOWER, a Python port of MATPOWER.
 """
 
 import json, os, shutil, platform, base64
@@ -8,7 +8,12 @@ from os.path import join as pJoin
 import matplotlib
 from matplotlib import pyplot as plt
 import matplotlib.cm as cm
-import pandapower as ppow
+import networkx as nx
+import numpy as np
+from pypower.api import ppoption, runpf
+from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS
+from pypower.idx_bus import BUS_I, BUS_TYPE, REF, NONE, PD, QD, GS, BS, VM, VA
+from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN
 from omf import transmission as network
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -26,30 +31,45 @@ def work(modelDir, inputDict):
 		'voltsChart' : '', 'powerReactChart' : '', 'powerRealChart' : '',
 		'stdout' : '', 'stderr' : ''
 		}
-	# Read feeder and convert to .m.
+	# Read the network.
 	try:
 		networkName = [x for x in os.listdir(modelDir) if x.endswith('.omt')][0][0:-4]
 	except:
 		networkName = 'case9'
 	with open(pJoin(modelDir,networkName+".omt")) as f:
 		networkJson = json.load(f)
-	matName = 'matIn'
-	matFileName = matName + '.m'
-	matStr = network.netToMat(networkJson, matName)
-	matStr = matStr + ['''mpc.gencost = [
-	2	1500	0	3	0.11	5	150;
-	2	2000	0	3	0.085	1.2	600;
-	2	3000	0	3	0.1225	1	335;
-	];'''] #HACK: include gencost
-	with open(pJoin(modelDir, matFileName),"w") as outMat:
-		for row in matStr: outMat.write(row)		
-	# Run pandapower powerflow and generate results
-	case = ppow.converter.from_mpc(pJoin(modelDir, matFileName))
-	ppow.runpp(case)
-	bus_labels = [f'bus{x}' for x in case.res_bus.index]
-	volt_amounts = list(case.res_bus['vm_pu'])
-	pow_amounts = list(case.res_bus['p_mw'])
-	react_amounts = list(case.res_bus['q_mvar'])
+	case = network.netToPpc(networkJson)
+	bus, gen, branch = case['bus'], case['gen'], case['branch']
+	# As pandapower did, take out of service the buses that in-service branches do not connect to a slack bus with an in-service generator.
+	# PYPOWER, like MATPOWER, then leaves out the branches and generators of every bus out of service (type 4).
+	slackBuses = set(bus[bus[:, BUS_TYPE] == REF, BUS_I]) & set(gen[gen[:, GEN_STATUS] > 0, GEN_BUS])
+	if not slackBuses:
+		raise ValueError('The network has no slack bus (type 3) with an in-service generator.')
+	graph = nx.Graph(branch[branch[:, BR_STATUS] > 0][:, [F_BUS, T_BUS]].tolist())
+	graph.add_nodes_from(bus[:, BUS_I])
+	graph.remove_nodes_from(bus[bus[:, BUS_TYPE] == NONE, BUS_I])
+	connected = set().union(*[nx.node_connected_component(graph, b) for b in slackBuses])
+	bus[[b not in connected for b in bus[:, BUS_I]], BUS_TYPE] = NONE
+	# Reactive limits are not enforced. With equal limits PYPOWER splits a bus's reactive power evenly among its generators; an infinite limit would make it NaN.
+	gen[:, [QMAX, QMIN]] = 0
+	# Solve the AC power flow with PYPOWER's defaults: Newton-Raphson, 1e-8 per unit tolerance, at most 10 iterations.
+	# Start from the stored bus voltages, as MATPOWER does (pandapower ignored them), and if that fails, once more from a flat start.
+	options = ppoption(VERBOSE=0, OUT_ALL=0)
+	results, success = runpf(case, options)
+	if not success:
+		bus[:, VM], bus[:, VA] = 1, 0
+		results, success = runpf(case, options)
+	if not success:
+		raise ValueError('The power flow did not converge from the stored bus voltages or from a flat start. Check the network for loads it cannot carry and for bad branch data.')
+	# Report the net power each bus draws (load plus shunt minus generation), and no voltage or power for a bus out of service.
+	# Label the buses as pandapower did: bus0 is bus 1.
+	bus, gen = results['bus'], results['gen']
+	off = bus[:, BUS_TYPE] == NONE
+	genAtBus = gen[:, GEN_BUS, None] == bus[:, BUS_I]
+	bus_labels = [f'bus{int(x) - 1}' for x in bus[:, BUS_I]]
+	volt_amounts = np.where(off, np.nan, bus[:, VM]).tolist()
+	pow_amounts = np.where(off, 0, bus[:, PD] + bus[:, GS] * bus[:, VM]**2 - gen[:, PG] @ genAtBus).tolist()
+	react_amounts = np.where(off, 0, bus[:, QD] - bus[:, BS] * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
 	outData['tableData'] = {
 		"volts":[
 			bus_labels,
@@ -150,8 +170,27 @@ def _tests():
 	new(modelLoc)
 	# Pre-run.
 	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
+	# Run the model, then again with infinite reactive limits (MATPOWER's way to write none) and a stored angle at bus 5 from which Newton-Raphson does not converge.
+	# Neither edit may change the results: check both runs against MATPOWER's case9 power flow, which pandapower also gave: (voltage pu, MW, MVAr) per bus.
+	expected = {'bus0': (1, -71.9547, -24.0690), 'bus2': (1, -85, 3.6490), 'bus1': (1, -163, -14.4601),
+		'bus4': (0.975472, 90, 30), 'bus3': (0.987007, 0, 0), 'bus6': (0.985645, 100, 35),
+		'bus5': (1.003375, 0, 0), 'bus8': (0.957621, 125, 50), 'bus7': (0.996185, 0, 0)}
+	for edited in [False, True]:
+		if edited:
+			with open(pJoin(modelLoc, 'case9.omt')) as f:
+				networkJson = json.load(f)
+			for gen in networkJson['gen'].values():
+				gen['Qmax'], gen['Qmin'] = 'Inf', '-Inf'
+			networkJson['bus']['5']['Va'] = '180'
+			with open(pJoin(modelLoc, 'case9.omt'), 'w') as f:
+				json.dump(networkJson, f)
+		__neoMetaModel__.runForeground(modelLoc)
+		with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+			tableData = json.load(f)['tableData']
+		for column, key in enumerate(['volts', 'powerReal', 'powerReact']):
+			assert tableData[key][0] == list(expected), 'The table lists the buses in network file order.'
+			for label, value in zip(*tableData[key]):
+				assert abs(value - expected[label][column]) < 1e-4, f'{key} at {label} is {value}, not {expected[label][column]}.'
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 
