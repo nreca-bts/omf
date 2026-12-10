@@ -42,6 +42,15 @@ def findPathToFault(graph, start, finish):
 			else:
 				stack.append((next, path + [next]))
 
+def _openLink(obj):
+	"""Treat a switch as disconnected only when no modeled phase conducts."""
+	if str(obj.get('status', '')).upper() == 'OPEN':
+		return True
+	phases = set(obj.get('phases', 'ABC')) & set('ABC')
+	return bool(phases) and all(str(obj.get(f'phase_{phase}_state', '')).upper() == 'OPEN'
+		for phase in phases)
+
+
 def adjacencyList(tree):
 	"""Return the conducting links, available switches and vertices of the feeder."""
 	adjacency = {}
@@ -58,7 +67,7 @@ def adjacencyList(tree):
 			adjacency.setdefault(end, set()).add(start)
 		if 'from' not in obj or 'to' not in obj or not kind.startswith(linkTypes):
 			continue
-		if str(obj.get('status', '')).upper() == 'OPEN':
+		if _openLink(obj):
 			continue
 		if kind.startswith(('recloser', 'switch')) or str(obj.get('switch', '')).lower().startswith('y'):
 			reclosers.append(obj)
@@ -250,7 +259,7 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 		return None
 	fault = line['from']
 	# Switching removes or inserts links but does not mutate their attributes.
-	if str(line.get('status', '')).upper() == 'OPEN':
+	if _openLink(line):
 		tree, opened, badBuses = tree.copy(), [], []
 	else:
 		tree, opened, badBuses = cutoffFault(tree.copy(), fault, [], None, radial, None)
@@ -325,7 +334,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 
 		for key in tree:
 			if tree[key].get('object','') == 'recloser':
-				new_html_str += '<tr><td><b>' + str(tree[key].get('name', '')) + '</b></td><td>'+'Closed'+'</td><td>'+str(tree[key].get('from', ''))+'</td><td>'+str(tree[key].get('to', ''))+'</td></tr>'
+				new_html_str += '<tr><td><b>' + str(tree[key].get('name', '')) + '</b></td><td>'+('Open' if _openLink(tree[key]) else 'Closed')+'</td><td>'+str(tree[key].get('from', ''))+'</td><td>'+str(tree[key].get('to', ''))+'</td></tr>'
 		new_html_str +="""</tbody></table>"""
 
 		return new_html_str

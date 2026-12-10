@@ -30,3 +30,12 @@ class FlisrTopologyTests(unittest.TestCase):
         plan = flisr.switchingPlan(self.tree, self.ties, 'fault')
         self.assertTrue(plan['isolated'])
         self.assertEqual(plan['powered'], {'s', 'c', 'd', 'm', 'child'})
+
+    def test_fully_open_phases_do_not_energize_an_outage_branch(self):
+        self.tree['6'] = link('single', 's', 'm', phases='AN', phase_A_state='OPEN')
+        self.tree['7'] = link('partial', 's', 'n', phases='ABN', phase_A_state='OPEN', phase_B_state='CLOSED')
+        self.tree['8'] = link('all', 's', 'x', 'recloser', phases='ABN', phase_A_state='OPEN', phase_B_state='OPEN')
+        plan = flisr.switchingPlan(self.tree, self.ties, 'fault')
+        self.assertEqual(plan['powered'], {'s', 'c', 'd', 'n'})
+        self.tree['3'].update(phases='C', phase_C_state='OPEN')
+        self.assertFalse(flisr.switchingPlan(self.tree, self.ties, 'fault')['isolated'])
