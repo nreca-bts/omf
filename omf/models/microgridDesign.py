@@ -405,7 +405,7 @@ def work(modelDir, inputDict):
 		outData['totalElectricityProduced' + indexString] = 0
 
 		outData['totalRenewableEnergyProduced' + indexString] = results['Site']['annual_onsite_renewable_electricity_kwh']
-		outData['reductionElectricBillFraction' + indexString] = (yearOneBillBAU - yearOneBill) / yearOneBillBAU * 100
+		outData['reductionElectricBillFraction' + indexString] = (yearOneBillBAU - yearOneBill) / yearOneBillBAU * 100 if yearOneBillBAU else None
 		outData['yearOneEmissionsTonsBAU' + indexString] = y1_emissions_bau
 		outData['utilityYearOneEmissionsTons' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2']
 		outData['utilityYearOneEmissionsTonsBAU' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2_bau']
@@ -683,7 +683,7 @@ def work(modelDir, inputDict):
 		proforma_system_design = [
 			['PV Nameplate capacity (kW), purchased', outData.get('sizePVPurchased' + indexString,0)],
 			['PV Nameplate capacity (kW), existing', outData.get('sizePVExisting' + indexString,0)],
-			['PV degradation rate (%/year)', outData.get('degradationRatePVFraction' + indexString,0)],
+			['PV degradation rate (%/year)', 100 * outData.get('degradationRatePVFraction' + indexString,0)],
 			['PV LCOE of New Capacity ($/kWh), nominal', outData.get('lcoePV' + indexString,0)],
 			['Wind Nameplate capacity (kW), purchased', outData.get('windPurchased' + indexString, 0)],
 			['Wind LCOE ($/kWh), nominal', outData.get('lcoeWind' + indexString,0)],
@@ -710,17 +710,17 @@ def work(modelDir, inputDict):
 		excel_col -= results_col
 
 		proforma_annual_results = [
-			['Present value of annual Business as Usual electric utility bill ($/year)', outData.get('yearOneBillBAU' + indexString,0)], 
-			['Present value of annual Business as Usual export credits ($/year)', outData.get('yearOneExportBenefitBAU' + indexString,0)],
-			['Present value of annual Optimal electric utility bill($/year)', outData.get('yearOneBill' + indexString,0)],
-			['Present value of annual Optimal export credits ($/year)', outData.get('yearOneExportBenefit' + indexString,0)],
+			['Year 1 business-as-usual utility bill before tax ($)', outData.get('yearOneBillBAU' + indexString,0)],
+			['Year 1 business-as-usual export credits before tax ($)', outData.get('yearOneExportBenefitBAU' + indexString,0)],
+			['Year 1 optimal utility bill before tax ($)', outData.get('yearOneBill' + indexString,0)],
+			['Year 1 optimal export credits before tax ($)', outData.get('yearOneExportBenefit' + indexString,0)],
 			['Existing PV electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProducedBAU' + indexString,0)],
 			['Total PV optimal electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProduced' + indexString,0)],
 			['Nominal annual optimal wind electricity produced (kWh/year)', outData.get('windAnnualEnergyProduced' + indexString,0)],
 			['Nominal annual optimal backup generator electricity produced (kWh/year)', outData.get('dieselAnnualEnergyProduced' + indexString,0)],
 			['Total optimal electricity produced (kWh/year)', outData.get('totalElectricityProduced' + indexString,0)],
-			['Percent electricity from on-site renewable resources', outData.get('yearOnePercentRenewable' + indexString,0)],
-			['Percent reduction in annual electricity bill', outData.get('reductionElectricBillFraction' + indexString,0)],
+			['Percent of load served by on-site and grid renewables', outData.get('yearOnePercentRenewable' + indexString,0)],
+			['Year 1 utility bill reduction (%)', outData['reductionElectricBillFraction' + indexString] if yearOneBillBAU else 'N/A'],
 			['Year one total site carbon dioxide emissions (ton CO2)', outData.get('yearOneEmissionsTons' + indexString,0)],
 			['Year one total site carbon dioxide emissions BAU (ton CO2)', outData.get('yearOneEmissionsTonsBAU' + indexString,0)],
 			['Year one total carbon dioxide emissions from electric utility purchases (ton CO2)', outData.get('utilityYearOneEmissionsTons' + indexString,0)],
@@ -1062,7 +1062,7 @@ def work(modelDir, inputDict):
 		if 'ElectricStorage' in results:
 			chargeLevelBattery = go.Scatter(
 				x=pd.to_datetime(x, unit = 'h', origin = pd.Timestamp(f'{year}-01-01')),
-				y=outData['chargeLevelBattery' + indexString],
+				y=[100 * fraction for fraction in outData['chargeLevelBattery' + indexString]],
 				line=dict( color=('red') )
 			)
 			plotData.append(chargeLevelBattery)
