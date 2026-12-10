@@ -110,7 +110,7 @@ Each mode shows its own results, in the order below. Both show the lifetime savi
 
 **Substation Voltages.** Two charts (With CVR, No CVR) of the phase A, B and C voltage magnitude at the output (`to` node) of the substation regulator, divided by 60 to put a 7.2 kV phase-to-neutral voltage on a 120 V base.
 
-**Projected Savings From CVR by Month.** A table with one row (January) and three columns:
+**Projected Savings From CVR by Month.** The table shows one row per simulated calendar month with three dollar amounts.
 
 - Peak Reduction ($): reduction in the month's peak demand (kW) times the seasonal demand charge.
 - Losses Reduction ($): reduction in real losses (kWh) times the wholesale energy cost.
@@ -171,7 +171,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 
     GridLAB-D then runs the same period again.
 5. **Energy totals.** Substation energy is the sum of hourly regulator `power_in.real`. Losses are the sum of hourly real losses from lines and transformers. Delivered load = substation energy minus losses. All are reported in MWh.
-6. **Monthly savings.** Hours are grouped into months starting at the first simulated hour, with each month's length taken from the calendar (leap years handled). For each month:
+6. **Monthly savings.** Hourly regulator timestamps identify each calendar month, including partial months and leap days. Runs spanning years include the year in the month labels.
     - Peak savings ($) = (maximum hourly substation kW without CVR - maximum with CVR) x seasonal demand charge.
     - Loss savings ($) = (loss kWh without CVR - loss kWh with CVR) x wholesale cost.
     - Energy savings ($) = (delivered kWh without CVR - delivered kWh with CVR) x (wholesale cost - retail price).
@@ -204,7 +204,6 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 ### Both modes
 
 - The feeder must have a regulator whose `from` end is the SWING bus; a feeder without one fails.
-- If the yearly savings equal the O&M cost, the payback calculation divides by zero and the run fails.
 - A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Its savings then change, because cvrStatic paired each load level with the other level's reduction: the public demo's yearly savings go from $1,698 to $3,047, and its payback from year 21 to year 11.
 - The model needs no internet access. It requires GridLAB-D, which is installed with the OMF.
 
@@ -212,9 +211,6 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 
 - The default feeder (`ABEC Frank pre calib`) has constant loads, so its time series are flat apart from controller actions. Use a feeder with time-varying loads, such as `ABEC Frank Calibrated with Voltage`, for meaningful results.
 - Savings are not annualized. The yearly figure used for the lifetime chart is the total for the simulated hours only (100 hours by default). To get an annual estimate, simulate a full year (8760 hours, starting January 1).
-- The monthly savings table always shows only January. Months after January are calculated but not displayed, and if the simulation does not include January the row shows no valid values.
-- The first month's hours are counted from the simulation start, not from the start of the calendar month, so a run that starts mid-month assigns hours to the wrong months.
-- A simulation that extends past December 31 of its start year fails.
 - The Voltage Node Name has no default and is not checked unless the feeder includes `subScadaCalibrated1.player`. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
 - The search for the substation regulator depends on object order in the feeder: a feeder can stop with "Invalid feeder selected" if any regulator is listed before the SWING bus. The Quick Estimate does not have this limitation.
 - Capacitors in MANUAL control are switched to VOLT control in both runs, so the No CVR case may differ from the feeder as built.
