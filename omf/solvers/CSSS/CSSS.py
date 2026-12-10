@@ -82,6 +82,25 @@ class CSSS:
         self.models[name]= model
         self.updateSourceObj(name)
 
+    def _fitObjective(self, model, source, theta):
+        """Weight each residual by its own time step in either solve path."""
+        import cvxpy as cvp
+
+        alpha = np.asarray(model['alpha'], dtype=float)
+        if (alpha.size not in (1, self.N) or alpha.ndim > 2
+                or (alpha.ndim == 2 and 1 not in alpha.shape)
+                or not np.isfinite(alpha).all() or (alpha < 0).any()):
+            raise ValueError('Alpha must be a finite nonnegative scalar or one weight per time step.')
+        # (N,) times (N, 1) broadcasts to (N, N), mixing unrelated hours.
+        weight = alpha.item() if alpha.size == 1 else alpha.reshape(self.N, 1)
+        residual = source - model['regressor'] @ theta
+        cost = model['costFunction'].lower()
+        if cost == 'sse':
+            return cvp.sum_squares(cvp.multiply(np.sqrt(weight), residual))
+        if cost in ('l1', 'l2'):
+            return cvp.norm(cvp.multiply(weight, residual), 1 if cost == 'l1' else 2)
+        raise ValueError('Cost function must be "sse", "l2" or "l1".')
+
     def updateSourceObj(self, sourcename):
         """
         Implement update source obj behavior for CSSS instances.
@@ -93,21 +112,7 @@ class CSSS:
         else:
             model = self.models[sourcename]
 
-            ## Define objective function to fit model to regressors
-            ## **CHANGE MT: I moved the alpha variable to be inside the norms so that
-            ## it can be time varying.  I'm adding a check above to ensure that alpha is
-            ## a scalar or a vector of length N.
-            if model['costFunction'].lower() == 'sse':
-                residuals = (model['source'] - model['regressor'] * model['theta'])
-                modelObj =  cvp.sum_squares( cvp.multiply( model['alpha'] ** .5 , residuals ) )
-            elif model['costFunction'].lower() == 'l1':
-                residuals = (model['source'] - model['regressor'] * model['theta'])
-                modelObj =  cvp.norm( cvp.multiply( model['alpha'] , residuals ) ,1)
-            elif model['costFunction'].lower()=='l2':
-                residuals = (model['source'] - model['regressor'] * model['theta'])
-                modelObj =  cvp.norm( cvp.multiply( model['alpha'] , residuals ) ,2)
-            else:
-                raise ValueError('{} wrong option, use "sse","l2" or "l1"'.format(costFunction))
+            modelObj = self._fitObjective(model, model['source'], model['theta'])
             ## Define cost function to regularize theta ****************
             # ***** ***** ***** ***** ***** ***** ***** ***** ***** ***** ***** *
             # Check that beta is scalar or of length of number of parameters.
@@ -252,9 +257,6 @@ class CSSS:
                             theta_update=cvp.Variable((model['order'], 1))
                             source_update=cvp.Variable((self.N, 1))
 
-                            residuals = (source_update
-                            - (model['regressor'] * theta_update))
-
                             if model['lb'] is not None:
                                 con.append(source_update >= model['lb'])
                             if model['ub'] is not None:
@@ -262,10 +264,7 @@ class CSSS:
 
                             sum_sources = sum_sources + source_update
 
-                            ## MT TODO
-                            # Why redefine the objective here?  Each source already has an
-                            # objective defiend in the class, model_sub.obj.
-                            obj=cvp.sum_squares(residuals) * model['alpha']
+                            obj = self._fitObjective(model, source_update, theta_update)
 
                     obj=obj+(rho/2)*cvp.sum_squares(sum_sources-aggregateSignalVector+u)
                     prob = cvp.Problem(cvp.Minimize(obj),con)
