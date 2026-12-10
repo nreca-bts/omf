@@ -59,3 +59,14 @@ class VoltageCapacityTests(unittest.TestCase):
         small = steps <= steps.quantile(.25)
         frame['v_reading'] += (small * frame.kvar_reading.diff().fillna(0)).cumsum()
         self.assertAlmostEqual(self.solve(frame)['a'], 126 - frame.v_reading[self.day].max())
+
+    def test_repaired_integer_voltage_uses_its_correct_base_and_hour(self):
+        frame = self.meter('a', np.nan)
+        kw = np.random.default_rng(31).integers(3, 10, len(self.kw))
+        kw[8:11] = [1, 0, 2]
+        frame['kw_reading'] = kw
+        frame['v_reading'] = 120 - kw
+        # The corrupt reading would select a 240 V base. Its neighbors
+        # interpolate to 118.5 V at the first daytime hour.
+        frame.loc[9, 'v_reading'] = 181
+        self.assertAlmostEqual(self.solve(frame)['a'], 126 - 118.5)

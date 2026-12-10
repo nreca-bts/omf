@@ -654,7 +654,8 @@ def fix_error_blocks(input_df, error_blocks, interpolation_threshold=4):
     """
     Fix error blocks, return data df and error_report df
     """
-    df = input_df.copy()
+    # Integer meter columns must accept both fractional replacements and NaN.
+    df = input_df.astype({k: float for k in ('P', 'Q', 'V') if k in input_df})
     block_report = {}
     block_n = 0
 
@@ -670,5 +671,10 @@ def fix_error_blocks(input_df, error_blocks, interpolation_threshold=4):
             block_report[block_n] = error_block
         block_n += 1
 
+    # A missing or out-of-range original voltage can have the wrong base.
+    # Use the repaired reading in both derived fields and the quality mask.
+    if error_blocks and 'v_base' in df:
+        get_v_base(df)
+        get_vpu(df)
     error_df = pd.DataFrame.from_dict(block_report, orient='index')
     return df, error_df
