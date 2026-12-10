@@ -102,8 +102,7 @@ def restart():
 def logs():
 	""" Tail the OMF logs. """
 	if not _is_root(): return 1
-	subprocess.run(['journalctl', '-u', 'omf', '-r', '-f'])
-	return 0
+	return subprocess.run(['journalctl', '-u', 'omf', '-f']).returncode
 
 def main(argv=None):
 	parser = argparse.ArgumentParser(prog='python3 -m omf')
