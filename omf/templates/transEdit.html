@@ -1488,6 +1488,9 @@ function findNext() {
 		hit = hits[searchCursor]
 		tableCreate(hit)
 		element = document.getElementById(hit.element_id)
+		// Save, delete and move use the same targets as a direct click.
+		previousTarget = element
+		lastElementSelected = element
 		element.classList.add('selected')
 		selection.push(element)
 		zoomToSelection()
