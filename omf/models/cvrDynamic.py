@@ -427,7 +427,7 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		return direction(x/unit)*unit
 	allLoads = [row['histPeak'] for row in monthData] + [row['histAverage'] for row in monthData]
 	minLev, maxLev = roundOne(min(allLoads), math.floor), roundOne(max(allLoads), math.ceil)
-	tenLoadLevels = list(range(int(minLev),int(maxLev),int((maxLev-minLev)/10)))
+	tenLoadLevels = [minLev] if minLev == maxLev else [minLev + (maxLev - minLev)*i/9 for i in range(10)]
 	# Solve one time step, with the substation regulator (the one fed from the SWING bus) in manual control at the baseline tap.
 	for key in tree:
 		if tree[key].get('clock','') == 'clock':
@@ -481,20 +481,16 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
 	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
 	flows = {(row['doingCvr'], row['loadLevel']): row for row in powerflows}
-	def getInterpPoints(t):
-		''' The level below t and the second level above it; the first two levels for t at or below the first, the last two above the ninth. '''
-		loc = sorted(tenLoadLevels + [t]).index(t)
-		if loc==0:
-			return (tenLoadLevels[0],tenLoadLevels[1])
-		elif loc>len(tenLoadLevels)-2:
-			return (tenLoadLevels[-2],tenLoadLevels[-1])
-		else:
-			return (tenLoadLevels[loc-1],tenLoadLevels[loc+1])
 	def reduction(load, prop):
-		''' The reduction in prop at load, interpolated linearly. '''
-		x = getInterpPoints(load)
-		y = [flows[False, level][prop] - flows[True, level][prop] for level in x]
-		return y[0] + (y[1] - y[0]) * (load - x[0]) / (x[1] - x[0])
+		"""Use exact solutions at sampled loads and interpolate between immediate neighbors."""
+		upper = next((i for i, level in enumerate(tenLoadLevels) if level >= load), len(tenLoadLevels) - 1)
+		hi = tenLoadLevels[upper]
+		yHi = flows[False, hi][prop] - flows[True, hi][prop]
+		if upper == 0 or load == hi:
+			return yHi
+		lo = tenLoadLevels[upper - 1]
+		yLo = flows[False, lo][prop] - flows[True, lo][prop]
+		return yLo + (yHi - yLo) * (load - lo) / (hi - lo)
 	for row in monthData:
 		row['peakReduction'] = reduction(row['histPeak'], 'realPower')
 		lossReduction = reduction(row['histAverage'], 'losses')
