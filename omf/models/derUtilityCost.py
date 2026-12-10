@@ -1158,7 +1158,9 @@ def work(modelDir, inputDict):
 		######################################################################################################################################################
 		## MEMBER SAVINGS = upfront and ongoing subsidies + the demand and energy savings on the member's bill
 		######################################################################################################################################################
-		allDevices_peakDemand_savings_year1_monthly = BESS_monthly_demand_savings + TESS_monthly_demand_savings + GEN_monthly_demand_savings
+		# Charging can create a higher peak even when no device ran at the original peak.
+		# Use the bill difference for cash flow and reserve the per-device split for the breakdown.
+		allDevices_peakDemand_savings_year1_monthly = np.array(outData['monthlyPeakDemandSavings'])
 		savings_year1_monthly_array = allDevices_subsidy_year1_monthly_array + (allDevices_peakDemand_savings_year1_monthly + monthlyEnergyConsumptionSavings)
 		savings_allyears_array = np.full(projectionLength, sum(monthlyEnergyConsumptionSavings)) + allDevices_subsidy_allyears_array + np.full(projectionLength, sum(allDevices_peakDemand_savings_year1_monthly))
 		net_savings_allyears_array = savings_allyears_array - costs_allyears_array
