@@ -1,9 +1,14 @@
 """Production command line controls for the OMF."""
 
-import argparse, os, subprocess, sys, pathlib, shutil, tempfile
+import argparse, os, subprocess, sys, pathlib, shutil, tempfile, time
+from http.client import HTTPConnection, HTTPException
 
 THIS_FILES_PATH = pathlib.Path(__file__).parent.absolute()
 PROD_ROOT = pathlib.Path('/omf')
+CERT_NAME = 'omf.coop'
+CERT_DOMAINS = ['-d', CERT_NAME, '-d', 'www.omf.coop']
+CERT_ROOT = pathlib.Path('/etc/letsencrypt')
+CERT_RELOAD = 'systemctl restart omf.service'
 
 def _is_root():
 	""" Check if the current user is root. """
@@ -11,6 +16,54 @@ def _is_root():
 		return True
 	print('This command must be run as root', file=sys.stderr)
 	return False
+
+def _cert_access():
+	"""Let the unprivileged Gunicorn service read the certificate, not other private keys."""
+	subprocess.run(['chmod', '0755', CERT_ROOT / 'live', CERT_ROOT / 'archive'], check=True)
+	key = CERT_ROOT / 'live' / CERT_NAME / 'privkey.pem'
+	subprocess.run(['chgrp', 'omf', key], check=True)
+	subprocess.run(['chmod', '0640', key], check=True)
+
+def _cert_webroot():
+	return ['--webroot', '-w', str(PROD_ROOT / 'omf')]
+
+def _configure_cert_renewal():
+	"""Persist webroot validation and reload Gunicorn after successful renewals."""
+	subprocess.run(['certbot', 'reconfigure', '--cert-name', CERT_NAME,
+		*_cert_webroot(), '--deploy-hook', CERT_RELOAD, '--non-interactive'], check=True)
+
+def _wait_for_acme_http():
+	"""Wait for the new HTTP redirector to serve ACME challenges before reconfiguring."""
+	challenge_dir = PROD_ROOT / 'omf' / '.well-known' / 'acme-challenge'
+	with tempfile.NamedTemporaryFile(dir=challenge_dir, prefix='omf-ready-') as probe:
+		probe.write(b'omf-ready')
+		probe.flush()
+		os.chmod(probe.name, 0o644)
+		path = '/.well-known/acme-challenge/' + pathlib.Path(probe.name).name
+		deadline = time.monotonic() + 60
+		while time.monotonic() < deadline:
+			connection = HTTPConnection('127.0.0.1', 80, timeout=2)
+			try:
+				connection.request('GET', path, headers={'Host': CERT_NAME})
+				response = connection.getresponse()
+				if response.status == 200 and response.read() == b'omf-ready':
+					return
+			except (OSError, HTTPException):
+				pass
+			finally:
+				connection.close()
+			time.sleep(1)
+	raise RuntimeError('OMF HTTP server did not become ready for ACME challenges.')
+
+def prod_certs():
+	"""Expand the live certificate and configure automatic renewal."""
+	if not _is_root(): return 1
+	subprocess.run(['certbot', 'certonly', *_cert_webroot(), '--cert-name', CERT_NAME,
+		*CERT_DOMAINS, '--expand', '--keep-until-expiring', '--non-interactive'], check=True)
+	_cert_access()
+	_configure_cert_renewal()
+	subprocess.run(['systemctl', 'restart', 'omf'], check=True)
+	return 0
 
 def prod_install():
 	""" Install OMF for production use. WARNING: NOT TESTED. """
@@ -29,10 +82,15 @@ def prod_install():
 	subprocess.run(['systemctl', 'enable', 'omf.service'])
 	print('** Setting up certs.')
 	subprocess.run(['mkdir', '-p', '/omf/omf/.well-known/acme-challenge'])
-	subprocess.run(['snap', 'install', 'certbot', '--classic'])
-	subprocess.run(['certbot', 'certonly', '--webroot', '-w', '/omf/omf', '-d', 'omf.coop', '-v'])
+	subprocess.run(['snap', 'install', 'certbot', '--classic'], check=True)
+	# No HTTP service is listening yet; bootstrap the certificate on port 80.
+	subprocess.run(['certbot', 'certonly', '--standalone', '--cert-name', CERT_NAME,
+		*CERT_DOMAINS, '--keep-until-expiring'], check=True)
+	_cert_access()
 	print('** Starting the service.')
-	subprocess.run(['systemctl', 'start', 'omf'])
+	subprocess.run(['systemctl', 'start', 'omf'], check=True)
+	_wait_for_acme_http()
+	_configure_cert_renewal()
 	return 0
 
 def prod_update():
@@ -109,12 +167,15 @@ def main(argv=None):
 	parser = argparse.ArgumentParser(prog='python3 -m omf')
 	subparsers = parser.add_subparsers(dest='command')
 	subparsers.add_parser('prod_install', help='Install OMF for production use.')
+	subparsers.add_parser('prod_certs', help='Expand and configure production TLS certificates.')
 	subparsers.add_parser('prod_update', help='Update a cloud OMF deployment.')
 	subparsers.add_parser('restart', help='Restart the OMF service.')
 	subparsers.add_parser('logs', help='Tail the OMF logs.')
 	args = parser.parse_args(argv)
 	if args.command == 'prod_install':
 		return prod_install()
+	if args.command == 'prod_certs':
+		return prod_certs()
 	if args.command == 'prod_update':
 		return prod_update()
 	if args.command == 'restart':
