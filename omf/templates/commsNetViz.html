@@ -165,6 +165,15 @@
 				geojsonLayer.removeLayer(link);
 				geojsonLayer.addData(link.feature);
 			}
+		} else {
+			const points = feature.geometry.coordinates.slice();
+			for (const end of ['source', 'target']) {
+				if (properties[end] === feature.properties[end]) continue;
+				const node = geojson.features.find(f => f.geometry.type === 'Point' && f.properties.name === properties[end]);
+				if (!node) return alert('Choose an existing node for the ' + end + '.');
+				points[end === 'source' ? 0 : points.length - 1] = node.geometry.coordinates.slice();
+			}
+			feature.geometry.coordinates = points;
 		}
 		feature.properties = properties;
 		geojsonLayer.removeLayer(layer);
