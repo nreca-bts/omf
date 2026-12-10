@@ -50,3 +50,18 @@ class GridlabRunnerTests(unittest.TestCase):
         self.assertIn('powerflow stopped', result['stderr'])
         self.assertIn('ERROR: GridLAB-D exited with status 7', result['stderr'])
         self.assertEqual(result['stderr'], (self.run_dir / 'stderr.txt').read_text().strip())
+
+    def test_temporary_runs_are_cleaned_on_success_and_failure(self):
+        with patch.object(gridlabd.tempfile, 'tempdir', str(self.root)), \
+                patch.object(gridlabd.subprocess, 'Popen') as launch:
+            launch.return_value.wait.return_value = 0
+            gridlabd.runInFilesystem({}, mac_check=True)
+            self.assertFalse(Path(launch.call_args.kwargs['cwd']).exists())
+            gridlabd.runInFilesystem({}, keepFiles=True, mac_check=True)
+            self.assertTrue(Path(launch.call_args.kwargs['cwd'], 'stdout.txt').exists())
+            launch.side_effect = FileNotFoundError('missing binary')
+            result = gridlabd.runInFilesystem({}, mac_check=True)
+            self.assertIn('missing binary', result['stderr'])
+            self.assertFalse(Path(launch.call_args.kwargs['cwd']).exists())
+            gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
+            self.assertTrue((self.run_dir / 'stderr.txt').exists())
