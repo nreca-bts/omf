@@ -36,6 +36,21 @@ python -m unittest discover -s tests -v
 
 The repository also provides an [OMF Dockerfile](https://github.com/nreca-bts/omf/blob/master/omf.dockerfile). The hosted version is available at [omf.coop](https://omf.coop/).
 
+## Production TLS certificates
+
+Both `omf.coop` and `www.omf.coop` must resolve to the production server, with inbound TCP ports 80 and 443 open. The production installer obtains a single Let's Encrypt certificate using standalone validation, starts OMF, then switches Certbot to webroot validation for unattended renewals. The renewal deploy hook restarts OMF to load the new certificate.
+
+For an existing running deployment, after updating to the new code:
+
+```bash
+sudo python3 -m omf prod_certs
+sudo certbot renew --cert-name omf.coop --dry-run
+curl -I https://omf.coop
+curl -I https://www.omf.coop
+```
+
+This expands the existing `omf.coop` certificate without changing its file paths. It requires Certbot 2.3 or later (the installer uses the Certbot snap); port 80 must remain reachable during renewal. Both hosts serve the same application, with `https://omf.coop` used for generated links.
+
 ## Updating a production server
 
 ```bash

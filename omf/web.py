@@ -38,7 +38,7 @@ from omf.solvers.opendss import dssConvert
 
 _omfDir = os.path.dirname(os.path.abspath(__file__))
 app = Flask("web", template_folder=os.path.join(_omfDir, "templates"), static_folder=os.path.join(_omfDir, "static"))
-URL = "http://www.omf.coop"
+URL = "https://omf.coop"
 
 # Ensure HttpOnly flags on cookies (session + remember cookie)
 # Explicit even if framework defaults cover session, to satisfy security review.
