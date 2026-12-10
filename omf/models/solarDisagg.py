@@ -90,31 +90,12 @@ def work(modelDir, inputDict):
 	realTemps = pd.DataFrame(timeTemp.items(), columns=['date', 'temperature'])
 	realTemps['date'] = pd.to_datetime(realTemps['date'], utc=True)
 	realTemps.set_index('date', inplace=True)
-	#realTemps.to_csv('output.csv')
 
-	#Filter data set for 15 minute intervals with interpolated data
-
-	#Use this to calculate end date when full year is pulled
-	#startDate = datetime.datetime.strptime(inputDict.get("year"), "%Y-%m-%d")
-	#Use 90 day interval for now
-	#endDate = datetime.datetime.strftime(startDate + datetime.timedelta(days=90), "%Y-%m-%d")
-	#endYear = str(int(datetime.datetime.strftime(startDate, "%Y"))+1)
-	#endMonth = datetime.datetime.strftime(startDate, "%m")
-	#endDay = datetime.datetime.strftime(startDate, "%d")
-	#endDate = endYear + '-' + endMonth + '-' + endDay
-	
-	#end date is manually set for time being before addressing year issue
-	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, inclusive='left', freq='15min', tz='UTC')
-	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature'], dtype=float)
-	fifteenMinuteTimestamps.index.rename('date', inplace=True)
-	#fifteenMinuteTimestamps.to_csv("true.csv")
-
-	#combine asos with 15 minute intervals and interpolate
-	pdTemps = pd.concat([realTemps, fifteenMinuteTimestamps])
-	pdTemps = pdTemps.sort_index()
-	pdTemps = pdTemps[~pdTemps.index.duplicated(keep='first')]
-	pdTemps.interpolate(inplace=True, limit_direction='both')
-	pdTemps = pdTemps[pdTemps.index.isin(fifteenMinuteTimestamps.index)]
+	# ASOS samples are often off the quarter-hour. Preserve exact observations and
+	# use elapsed time, including through gaps, to interpolate the other intervals.
+	quarters = pd.date_range(start=startDate, end=endDate, inclusive='left', freq='15min', tz='UTC', name='date')
+	combined = realTemps.reindex(realTemps.index.union(quarters))
+	pdTemps = combined.interpolate(method='time', limit_direction='both').reindex(quarters)
 
 	#create load regressor from weather data in correct format as nparray
 	loadregressors = pdTemps[['temperature']].values
