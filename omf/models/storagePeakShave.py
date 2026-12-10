@@ -156,25 +156,36 @@ def work(modelDir, inputDict):
 		for r, before in zip(dc, [battCapacity] + [r['battSoC'] for r in dc]):
 			r['battSoC'] = before
 	elif dispatch == 'optimal':
-		ps = [battDischarge] * 12
-		# Reduce targets only when the battery cannot supply all the requested energy.
-		while True:
-			SoC = battCapacity
-			incorrect_shave = [False] * 12
-			for row in dc:
-				month = row['month']
-				if not incorrect_shave[month]:
-					powerUnderPeak = monthlyPeakDemand[month] - row['power'] - ps[month]
-					charge = (min(powerUnderPeak, battCharge, battCapacity - SoC) if powerUnderPeak > 0
-						else -1 * min(abs(powerUnderPeak), battDischarge, SoC))
-					if powerUnderPeak < -SoC:
-						incorrect_shave[month] = True
-					SoC += charge
-					row['netpower'] = row['power'] + charge
-					row['battSoC'] = SoC
-			ps = [max(0, s-1) if incorrect else s for s, incorrect in zip(ps, incorrect_shave)]
-			if not any(incorrect_shave):
-				break
+		# Find each month's lowest feasible target to within one watt.
+		stored = battCapacity
+		start = 0
+		for loads in demandByMonth:
+			rows = dc[start:start+len(loads)]
+			start += len(rows)
+			def simulate(target, save=False):
+				energy = stored
+				for row in rows:
+					headroom = target - row['power']
+					if headroom < -min(energy, battDischarge):
+						return None
+					change = min(headroom, battCharge, battCapacity - energy)
+					energy += change
+					if save:
+						row['netpower'] = row['power'] + change
+						row['battSoC'] = energy
+				return energy
+
+			high = max(loads)
+			low = high - battDischarge
+			if simulate(low) is not None:
+				high = low
+			while high - low > 0.001:
+				mid = (high + low) / 2
+				if simulate(mid) is None:
+					low = mid
+				else:
+					high = mid
+			stored = simulate(high, save=True)
 	elif dispatch == 'daily':
 		start = int(inputDict.get('startPeakHour'))
 		end = int(inputDict.get('endPeakHour'))
