@@ -102,7 +102,7 @@ Models saved before the two modes were merged have no inputs for the other mode.
 ...
 ```
 
-Empty cells are replaced with 0. A load of 0 makes the MAPE calculations divide by zero, so the run can stop with an error or report an infinite MAPE. Fill gaps before you upload. A file with a header row or with more or fewer than two columns causes the run to fail.
+Empty cells are replaced with 0. Hours with zero load remain in the forecasts and charts and are excluded from MAPE. Fill gaps before you upload. A file with a header row or with more or fewer than two columns causes the run to fail.
 
 #### Neural Net Long-Term Curve and Historical Curve
 
@@ -232,7 +232,7 @@ Code is in `omf/models/forecastLoad.py` and `omf/forecast.py`.
 
 ### Backtest
 
-**MAPE.** For each method, MAPE = mean(|forecast − actual| / actual) over the hours that have a forecast. It is shown as a percentage.
+**MAPE.** For each backtest method, MAPE = mean(|forecast − actual| / |actual|) over hours with a forecast and nonzero actual load. The chart shows a percentage or N/A if no such hours exist.
 
 **Holt double exponential smoothing** (`exponentiallySmoothedForecast`). For every hour *w* from hour 48 onward, the model smooths the load at the same hour on the previous days:
 
@@ -317,7 +317,7 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 ### Backtest
 
 - **Backtests only.** Results are backtests. No forecast is produced past the last uploaded hour.
-- **Demand file timing.** The demand file has no timestamps. It must be contiguous hourly data starting at midnight on the Simulation Start Date. A load of 0, or a blank cell (read as 0), breaks the MAPE calculation.
+- **Demand file timing.** The demand file has no timestamps. It must be contiguous hourly data starting at midnight on the Simulation Start Date.
 - **Prophet help text.** The on-page help for the Prophet partitions input describes it as hours ahead. The code treats it as a number of cross-validation blocks.
 - **Neural Network chart dates.** The chart takes its x-axis dates from the Simulation Start Date, not from the neural-net file, so the dates shown are wrong when the two files cover different periods.
 - **`peakTimeRegressor` with grid search.** When the ML Specifications file contains any list value (grid search), every value under the `peakTimeRegressor` key must also be a list. A single value there causes an error.

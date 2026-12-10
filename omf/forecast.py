@@ -113,7 +113,7 @@ def rollingDylanForecast(rawData, upBound, lowBound, rolling_window=5, hist_wind
 			slope, intercept = np.polyfit(x, y, 1)
 			pred = slope * temps[w] + intercept
 		forecasted[w] = np.clip(pred, lowBound * y.min(), upBound * y.max())
-	MAPE = np.nanmean(np.abs(forecasted - actual)/actual)
+	MAPE = _mape_fraction(forecasted[first:], actual[first:])
 	nan_indices = np.where(np.isnan(forecasted))
 	forecasted = forecasted.tolist()
 	for i in nan_indices[0]:
@@ -151,13 +151,7 @@ def exponentiallySmoothedForecast(rawData, alpha, beta):
 		tronds.append(trond)
 		smotted.append(smot)
 		forecasted.append(smot)
-	MAPE = 0  # Mean Average Error calculation
-	denom = 0
-	for i in range(len(forecasted)):
-		if forecasted[i] != None:
-			MAPE += abs(forecasted[i] - actual[i])/actual[i]
-			denom += 1
-	MAPE = MAPE / denom
+	MAPE = _mape_fraction(forecasted[48:], actual[48:])
 	return (forecasted, MAPE)
 	"""
 	forecasted is an 8760 list of demand values
@@ -556,12 +550,21 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df['temp_n^2'] = zscore([x*x for x in temp_noise])
 	return (r_df, df['load']) if structure != '3D' else (_data_transform_3d(r_df), _data_transform_3d(df['load']))
 
+def _mape_fraction(predictions, answers):
+	"""Exclude zero observations, whose percentage error is undefined."""
+	predicted = np.asarray(predictions, dtype=float)
+	actual = np.asarray(answers, dtype=float)
+	if predicted.shape != actual.shape:
+		raise ValueError("Expected one forecast per observation.")
+	valid = actual != 0
+	if not valid.any():
+		return np.nan
+	return np.mean(np.abs((predicted[valid] - actual[valid]) / actual[valid]))
+
+
 def MAPE(predictions, answers):
-	"""
-	Perform mape processing for OMF helper-library workflows.
-	"""
-	assert len(predictions) == len(answers)
-	return sum([abs(x-y)/(y+1e-5) for x, y in zip(predictions, answers)])/len(answers)*100
+	"""Mean absolute percentage error in percent."""
+	return 100 * _mape_fraction(predictions, answers)
 
 def peak_network(hours, features):
 	"""Build the three-dimensional network used by forecastLoad and its bundled HDF5 weights."""

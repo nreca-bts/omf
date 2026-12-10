@@ -81,9 +81,8 @@ def work(modelDir, inputDict):
 	outData["forecasted"] = forecasted
 	outData["doubleExp"] = exp
 	outData["neuralNet"] = nn_pred
-	outData["MAPE"] = "%0.2f%%" % (MAPE*100)
-	outData["MAPE_exp"] = "%0.2f%%" % (exp_MAPE*100)
-	outData["MAPE_nn"] = "%0.2f%%" % nn_accuracy["test"]
+	for key, percent in [("MAPE", MAPE*100), ("MAPE_exp", exp_MAPE*100), ("MAPE_nn", nn_accuracy["test"])]:
+		outData[key] = f"{percent:.2f}%" if np.isfinite(percent) else "N/A"
 	outData["peakDemand"] = pred_demand
 	if prophet_partitions > 1:
 		outData["prophet"] = prophet
