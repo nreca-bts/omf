@@ -128,7 +128,7 @@ The lifetime savings chart follows. The Raw Input and Output Files section lists
 
 **One Line Diagram.** An image of the feeder network, colored by component type, to confirm the model ran on the intended feeder.
 
-**Projected Savings by Month.** Stacked columns of utility savings in dollars for each month: Energy Reduction, Loss Reduction and Peak Reduction. Energy Reduction is normally negative because reduced energy sales lose the retail-minus-wholesale margin. With the default inputs the energy and loss bars are very small compared with the peak bar (see Limitations).
+**Projected Savings by Month.** Stacked columns of utility savings in dollars for each month: Energy Reduction, Loss Reduction and Peak Reduction. Energy Reduction is normally negative because reduced energy sales lose the retail-minus-wholesale margin.
 
 ![cvrDynamic_QuickEstimateSavings](images/cvrDynamic_QuickEstimateSavings.jpg)
 
@@ -136,7 +136,7 @@ The lifetime savings chart follows. The Raw Input and Output Files section lists
 
 The lifetime savings chart follows, then two tables:
 
-**Power Flows at Various Loads.** Despite its title, this table lists the monthly results, one row per month, with these columns: `monthId`, `monthName`, `histAverage` (W), `histPeak` (W), `season`, `peakReduction` (W), `energyReduction` (W), `lossReduction` (VA), `energyReductionDollars`, `peakReductionDollars`, `lossReductionDollars`.
+**Power Flows at Various Loads.** Despite its title, this table lists the monthly results, one row per month, with these columns: `monthId`, `monthName`, `histAverage` (W), `histPeak` (W), `season`, `peakReduction` (W), `energyReduction` (average delivered W), `lossReduction` (average real W), `energyReductionDollars`, `peakReductionDollars`, `lossReductionDollars`.
 
 **Savings at Various Loads.** The same monthly table from the `season` column onward.
 
@@ -149,8 +149,6 @@ The per-load-level power flow results are not shown on the page. They are in the
 ![cvrDynamic_LifetimeSavings](images/cvrDynamic_LifetimeSavings.jpg)
 
 *Example from an older quick estimate with different inputs.*
-
-In a quick estimate on `ABEC Columbia` with the default inputs, annual savings were about $761, below the $1,000 O&M cost, so cumulative savings fell each year and no Simple Payback line was drawn.
 
 ## Methodology
 
@@ -191,12 +189,12 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
     - If lower is negative, the CVR tap equals `baselineTap`; otherwise CVR tap = `baselineTap` - lower.
 
     This lowers voltage in 1% steps while aiming to keep the lowest meter voltage at or above about 114 V. GridLAB-D then solves the feeder again at the CVR tap.
-5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total losses (sum of the magnitudes of complex losses over all lines and transformers), average of the three phase voltage magnitudes at the regulator output divided by 60, and minimum and maximum meter voltage divided by 2.
-6. **Monthly reductions.** For each month, the peak reduction (baseline minus CVR substation real power) is linearly interpolated between two load levels around Peak Load. The energy reduction (same quantity) and loss reduction are interpolated around Avg Load.
-7. **Dollars.**
-    - Energy ($) = energy reduction (kW) x (wholesale cost - retail price)
+5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total real losses (W) from lines and transformers, average of the three phase voltage magnitudes at the regulator output divided by 60, and minimum and maximum meter voltage divided by 2.
+6. **Monthly reductions.** For each month, the peak reduction (baseline minus CVR substation real power) is linearly interpolated between two load levels around Peak Load. At Avg Load the model subtracts the real loss reduction from the substation reduction to obtain the reduction in delivered power.
+7. **Dollars.** The quick estimate uses the hours in each month of its 2013 simulation year (8,760 hours total).
+    - Energy ($) = delivered power reduction (kW) x hours in month x (wholesale cost - retail price)
     - Peak ($) = peak reduction (kW) x seasonal demand charge
-    - Loss ($) = loss reduction (kW) x wholesale cost
+    - Loss ($) = real loss reduction (kW) x hours in month x wholesale cost
 8. **Lifetime savings.** Annual savings A = sum of the 36 monthly dollar values. Cumulative savings in year n = (A - O&M cost) x n - capital cost, for n = 0 to 30.
 
 ## Assumptions and Limitations
@@ -204,7 +202,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 ### Both modes
 
 - The feeder must have a regulator whose `from` end is the SWING bus; a feeder without one fails.
-- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Its savings then change, because cvrStatic paired each load level with the other level's reduction: the public demo's yearly savings go from $1,698 to $3,047, and its payback from year 21 to year 11.
+- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Rerunning recomputes the savings using monthly energy in kWh and real losses.
 - The model needs no internet access. It requires GridLAB-D, which is installed with the OMF.
 
 ### Hourly Simulation
@@ -224,8 +222,6 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 - Only `triplex_node` loads are converted and scaled. Three-phase `load` objects stay at their original values at every load level.
 - Known calculation defects that affect the monthly and payback results:
     - For a value between two load levels, the bracketing levels are the level below and the second level above, skipping the nearest level above. Values below the lowest level use the first two levels, and values above the ninth level use the last two levels.
-    - Energy and loss dollars multiply a kW reduction by a $/kWh rate without multiplying by the hours in the month, so they amount to roughly one hour of savings per month. This is why energy and loss bars are very small compared with peak savings, and why annual savings and payback are dominated by peak reduction.
-    - Losses are summed as apparent-power magnitudes (VA) and valued at an energy rate. The energy reduction is measured at the substation and already includes the loss reduction, so loss savings are counted in both terms.
 - The ZIP, power factor and Baseline Tap fields are not validated. Z + I + P is not checked to equal 1.
 - The run fails if any `triplex_node` lacks `power_12`, if a `power_12` value has a negative reactive part (for example `100-50j`), if any monthly value is 0, or if the rounded minimum and maximum monthly values are equal (the load-level step becomes zero). A `power_12` value with no reactive part (for example `100`) does not fail, but its last character is dropped.
 

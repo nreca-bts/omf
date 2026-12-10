@@ -7,7 +7,7 @@ substation regulator at a baseline and a lowered tap, and interpolates them to e
 month's average and peak load.
 """
 
-import json, os, shutil, math, base64, html
+import json, os, shutil, math, base64, html, calendar
 from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
@@ -473,9 +473,7 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 			lossTotal = 0.0
 			for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
 				for letter in ['A','B','C']:
-					r = output[device]['sum(power_losses_' + letter + '.real)'][0]
-					i = output[device]['sum(power_losses_' + letter + '.imag)'][0]
-					lossTotal += math.sqrt(r**2 + i**2)
+					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][0]
 			subVolts = output['ZsubstationBottom.csv']
 			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
 				'subVoltage':(subVolts['voltage_A'][0] + subVolts['voltage_B'][0] + subVolts['voltage_C'][0])/3/60,
@@ -499,11 +497,14 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		return y[0] + (y[1] - y[0]) * (load - x[0]) / (x[1] - x[0])
 	for row in monthData:
 		row['peakReduction'] = reduction(row['histPeak'], 'realPower')
-		row['energyReduction'] = reduction(row['histAverage'], 'realPower')
-		row['lossReduction'] = reduction(row['histAverage'], 'losses')
-		row['energyReductionDollars'] = row['energyReduction']/1000 * (rates['wholesaleEnergyCostPerKwh'] - rates['retailEnergyCostPerKwh'])
+		lossReduction = reduction(row['histAverage'], 'losses')
+		# Substation demand includes losses. Only delivered energy earns the retail margin.
+		row['energyReduction'] = reduction(row['histAverage'], 'realPower') - lossReduction
+		row['lossReduction'] = lossReduction
+		hours = 24 * calendar.monthrange(2013, row['monthId'] + 1)[1]
+		row['energyReductionDollars'] = row['energyReduction']/1000 * hours * (rates['wholesaleEnergyCostPerKwh'] - rates['retailEnergyCostPerKwh'])
 		row['peakReductionDollars'] = row['peakReduction']/1000 * rates['peakDemandCost' + row['season'] + 'PerKw']
-		row['lossReductionDollars'] = row['lossReduction']/1000 * rates['wholesaleEnergyCostPerKwh']
+		row['lossReductionDollars'] = row['lossReduction']/1000 * hours * rates['wholesaleEnergyCostPerKwh']
 	# Tables of the power flows and of the monthly results, the latter from the season column on.
 	toMatrix = lambda rows: [list(rows[0].keys())] + [list(row.values()) for row in rows]
 	outData['monthDataMat'] = toMatrix(monthData)
