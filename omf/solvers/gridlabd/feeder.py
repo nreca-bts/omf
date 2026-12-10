@@ -130,26 +130,19 @@ def getMaxKey(inTree):
 def insert(tree, gridlabdObject, index=None):
 	''' Add an object to the tree; if index=None put it on the end.
 	WARNING: the tree will be modified in-place. Consider making a copy.deepcopy of the original tree. '''
-	if index == None:
-		tree[str(getMaxKey(tree) + 1)] = gridlabdObject	
-	elif tree.get(str(index), None) is None:
-		tree[str(index)] = gridlabdObject
-	else:
-		swap = tree[str(index)]
-		tree[str(index)] = gridlabdObject
-		tree = insert(tree, swap, index + 1)
+	# GLM keys are integers, JSON keys strings. Never create both 0 and "0":
+	# serializing such a tree would silently overwrite one object.
+	index = (getMaxKey(tree) + 1 if tree else 0) if index is None else int(index)
+	while index in tree or str(index) in tree:
+		key = index if index in tree else str(index)
+		gridlabdObject, tree[key] = tree[key], gridlabdObject
+		index += 1
+	tree[index if isinstance(next(iter(tree), None), int) else str(index)] = gridlabdObject
 
 
 def rekey(tree):
-	''' Update the keys in the tree to be continues integers (cast as strings for web-safety). '''
-	rekeyedTree = {}
-	sortedKeys = tree.keys()
-	sortedKeys = [int(x) for x in sortedKeys]
-	sortedKeys.sort()
-	sortedKeys = [str(x) for x in sortedKeys]
-	for index, key in enumerate(sortedKeys):
-		rekeyedTree[str(index)] = tree[key] 
-	return rekeyedTree
+	"""Return consecutive string keys in numeric order for GLM or JSON trees."""
+	return {str(i): tree[key] for i, key in enumerate(sorted(tree, key=int))}
 
 
 def adjustTime(tree, simLength, simLengthUnits, simStartDate):
