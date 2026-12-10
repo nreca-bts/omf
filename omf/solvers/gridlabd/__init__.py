@@ -299,15 +299,17 @@ def runToCompletionForMacOS(feederTree, attachments=[], keepFiles=False, workDir
 
 def csvToArray(fileName):
 	''' Take a Gridlab-export csv filename, return a list of timeseries vectors.'''
-	with open(fileName) as openfile:
-		data = openfile.read()
-	lines = data.splitlines()
-	array = [x.split(',') for x in lines]
-	cleanArray = [list(map(_strClean, x)) for x in array]
-	# Magic number 8 is the number of header rows in each GridlabD csv.
-	arrayNoHeaders = cleanArray[8:]
-	# Drop the timestamp column:
-	return arrayNoHeaders
+	with open(fileName, newline='') as openfile:
+		# GridLAB-D writes eight metadata lines before the column names.
+		for _ in range(8):
+			next(openfile, None)
+		rows = (row for row in csv.reader(openfile) if row and any(field.strip() for field in row))
+		header = next(rows, None)
+		if header is None:
+			return []
+		# Group recorder columns are object names. Coercing "01" and "1" to
+		# the same float would overwrite a series when we transpose the rows.
+		return [header] + [list(map(_strClean, row)) for row in rows]
 
 def _seriesTranspose(theArray):
 	''' Transpose every matrix that's a value in a dictionary. Yikes. '''
