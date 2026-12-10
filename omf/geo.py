@@ -179,41 +179,18 @@ def simplifiedOmdShape(pathToOmdFile, conversion=False):
 			lineCount=0
 		)
 
-	#Create edges between cluster centers
-	for centerNode in clusterDict:
-		currentClusterGroup = clusterDict[centerNode]
-		nxG.add_node(
-			'centroid' + str(centerNode),
-			type='centroid',
-			pos=(centerNodes[centerNode][0], centerNodes[centerNode][1])
-		)
-		intraClusterLines = 0
-		for i in currentClusterGroup:
-			currentNode = i[0]
-			neighbors = nx.neighbors(nxG, currentNode)
-			for neighbor in neighbors:
-				#connect centroids
-				if nxG.nodes[neighbor]['type'] == 'centroid':
-					if ('centroid' + str(centerNode), neighbor) not in nx.edges(simplifiedGraph):
-						simplifiedGraph.add_edge(
-							'centroid' + str(centerNode),
-							neighbor,
-							type='centroidConnector',
-							lineCount=1
-						)
-					else:
-						simplifiedGraph['centroid' + str(centerNode)][neighbor]['lineCount'] += 1
-				#connect centroid to nodes in other clusters, which is replaced in subsequent loops
-				elif neighbor not in currentClusterGroup[:,0]:
-					nxG.add_edge(
-						'centroid'+str(centerNode),
-						neighbor,
-						type='centroidConnector'
-					)
-				else:
-					simplifiedGraph.nodes['centroid' + str(centerNode)]['lineCount'] +=1
-			if currentNode in simplifiedGraph:
-				simplifiedGraph.remove_node(currentNode)
+	# Count every undirected feeder edge once, including lines within a cluster.
+	centroid = {row[0]: 'centroid' + str(i) for i, rows in clusterDict.items() for row in rows}
+	for source, target in nxG.edges():
+		if source not in centroid or target not in centroid:
+			continue
+		u, v = centroid[source], centroid[target]
+		if u == v:
+			simplifiedGraph.nodes[u]['lineCount'] += 1
+		elif simplifiedGraph.has_edge(u, v):
+			simplifiedGraph[u][v]['lineCount'] += 1
+		else:
+			simplifiedGraph.add_edge(u, v, type='centroidConnector', lineCount=1)
 
 	#Add nodes and edges to dict with convex hull
 	for node in simplifiedGraph.nodes:
