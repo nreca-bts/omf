@@ -4,9 +4,8 @@ of the communications network equipment and if the bandwidth is sufficient to ha
 each meter sending a packet simultaneously.
 """
 
-import os, datetime, shutil
+import os, datetime, shutil, math
 from os.path import join as pJoin
-import networkx as nx
 from omf import comms
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -17,20 +16,33 @@ tooltip = "Calculate the bandwidth requirements for a communications system on a
 modelName, template = __neoMetaModel__.metadata(__file__)
 hidden = False
 
+def _nonnegative(value, name):
+	number = float(value)
+	if not math.isfinite(number) or number < 0:
+		raise ValueError(f'{name} must be a finite, nonnegative number.')
+	return number
+
+
+def _overloaded(data):
+	use, capacity = data['bandwidthUse'], data['bandwidthCapacity']
+	# Summing decimal rates can exceed an exactly matched limit by a few ulps.
+	return use > capacity and not math.isclose(use, capacity, rel_tol=1e-12)
+
+
 def work(modelDir, inputDict):
 	"""
 	Run the comms bandwidth model analysis and return the output data used by the OMF
 	interface.
 	"""
 	outData = {}
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a feeder for the communications analysis.')
+		feederName = feeders[0]
 	inputDict['feederName1'] = feederName
-	feederPath = pJoin(modelDir,feederName+'.omd')
-	#delete previous saved omd/omc files so sotrage doesn't blow up - may need to adjust in future for editing
-	#for file in os.listdir(modelDir):
-	#	if file.endswith(".omc") or file.endswith(".omd"):
-	#		os.remove(pJoin(modelDir, file))
-	#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', feederName+'.omd'), pJoin(modelDir, feederName+'.omd'))
+	feederPath = pJoin(modelDir, feederName + '.omd')
 	feeder = comms.createGraph(feederPath)
 
 	#set the omc objects
@@ -40,48 +52,33 @@ def work(modelDir, inputDict):
 	comms.setRF(feeder)
 
 	#Calculate the bandwidth capacities
-	comms.setSmartMeterBandwidth(feeder, packetSize=int(inputDict['meterPacket']))
-	comms.setRFCollectorCapacity(feeder, rfBandwidthCap=int(inputDict['rfCapacity']))
-	comms.setFiberCapacity(feeder, fiberBandwidthCap=int(inputDict['fiberCapacity']), setSubstationBandwidth=True)
+	comms.setSmartMeterBandwidth(feeder, packetSize=_nonnegative(inputDict['meterPacket'], 'meterPacket'))
+	comms.setRFCollectorCapacity(feeder, rfBandwidthCap=_nonnegative(inputDict['rfCapacity'], 'rfCapacity'))
+	comms.setFiberCapacity(feeder, fiberBandwidthCap=_nonnegative(inputDict['fiberCapacity'], 'fiberCapacity'), setSubstationBandwidth=True)
 	comms.setRFEdgeCapacity(feeder)
 
 	#calculate the bandwidth use
 	comms.calcBandwidth(feeder)
 
-	comms.saveOmc(comms.graphGeoJson(feeder), modelDir, feederName)
-
-	#bandwidth capacity vs bandwidth use
-	overloadedFiber = []
-	for edge in nx.get_edge_attributes(feeder, 'fiber'):
-		if feeder[edge[0]][edge[1]].get('fiber',False):
-			if feeder[edge[0]][edge[1]]['bandwidthUse'] > feeder[edge[0]][edge[1]]['bandwidthCapacity']:
-				overloadedFiber.append(edge)
-
-	overloadedCollectors = []
-	for rfCollector in nx.get_node_attributes(feeder, 'rfCollector'):
-		if feeder.nodes[rfCollector].get('rfCollector',False):
-			if feeder.nodes[rfCollector]['bandwidthUse'] > feeder.nodes[rfCollector]['bandwidthCapacity']:
-				overloadedCollectors.append(rfCollector)
-
-	outData['overloadedFiber'] = overloadedFiber
-	outData['overloadedCollectors'] = overloadedCollectors
-	if len(overloadedFiber) == 0:
-		outData['fiberStatus'] = 'passed'
-	else:
-		outData['fiberStatus'] = 'insufficient'
-	if len(overloadedCollectors) == 0:
-		outData['collectorStatus'] = 'passed'
-	else:
-		outData['collectorStatus'] = 'insufficient'
+	fiber = {(u, v): edge for u, v, edge in feeder.edges(data=True) if edge.get('fiber')}
+	collectors = {n: data for n, data in feeder.nodes(data=True) if data.get('rfCollector')}
+	outData['overloadedFiber'] = [link for link, data in fiber.items() if _overloaded(data)]
+	outData['overloadedCollectors'] = [n for n, data in collectors.items() if _overloaded(data)]
+	outData['fiberStatus'] = 'insufficient' if outData['overloadedFiber'] else 'passed'
+	outData['collectorStatus'] = 'insufficient' if outData['overloadedCollectors'] else 'passed'
+	outData['totalBandwidth'] = math.fsum(data['bandwidthUse'] for data in collectors.values())
+	outData['peakFiberBandwidth'] = max((data['bandwidthUse'] for data in fiber.values()), default=0)
+	outData['peakCollectorBandwidth'] = max((data['bandwidthUse'] for data in collectors.values()), default=0)
 
 	#cost calculations
 
-	outData['fiber_cost'] = comms.getFiberCost(feeder, float(inputDict.get('fiber_cost', 0)))
-	outData['rf_collector_cost'] = comms.getrfCollectorsCost(feeder, float(inputDict.get('rf_collector_cost', 0)))
-	outData['smart_meter_cost'] = comms.getsmartMetersCost(feeder, float(inputDict.get('smart_meter_cost', 0)))
+	outData['fiber_cost'] = comms.getFiberCost(feeder, _nonnegative(inputDict.get('fiber_cost', 0), 'fiber_cost'))
+	outData['rf_collector_cost'] = comms.getrfCollectorsCost(feeder, _nonnegative(inputDict.get('rf_collector_cost', 0), 'rf_collector_cost'))
+	outData['smart_meter_cost'] = comms.getsmartMetersCost(feeder, _nonnegative(inputDict.get('smart_meter_cost', 0), 'smart_meter_cost'))
 
 	outData['total_cost'] = outData['fiber_cost'] + outData['rf_collector_cost'] + outData['smart_meter_cost']
 
+	comms.saveOmc(comms.graphGeoJson(feeder), modelDir, feederName)
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""
 	return outData

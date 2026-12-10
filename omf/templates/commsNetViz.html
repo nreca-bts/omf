@@ -131,8 +131,8 @@
 				if (key == 'substation' || key =='smartMeter' || key == 'rfCollector'){
 					newValue = (text === 'true');
 				}
-				else if (key == 'bandwidthUse' || key == 'bandwidthCapacity'){
-					newValue = parseFloat(text);
+				else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse'].includes(key)){
+					newValue = text.trim() === '' ? '' : parseFloat(text);
 				}
 				else{
 					newValue = text;
