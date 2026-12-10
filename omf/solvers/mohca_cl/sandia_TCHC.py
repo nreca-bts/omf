@@ -584,7 +584,13 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
         mat_votes_filter = mat_1 == mat_2
         mat_votes_weighted = np.zeros(np.shape(mat_votes_filter))
         mat_votes_weighted[mat_votes_filter] = 1
-        weights_rmse = (1/rmse)/np.sum(1/rmse)
+        # In the zero-residual limit only exact fits receive a vote.
+        # Split their weight evenly to avoid inf/inf and a NaN winner.
+        exact = rmse == 0
+        if exact.any():
+            weights_rmse = exact / exact.sum()
+        else:
+            weights_rmse = (1/rmse)/np.sum(1/rmse)
         weights_rmse = np.reshape(weights_rmse, (len(weights_rmse), 1))
         weights_rmse = np.tile(weights_rmse, len(xf_lookup))
         weights_rmse = np.transpose(weights_rmse)

@@ -35,3 +35,13 @@ class ThermalCapacityTests(unittest.TestCase):
         estimates = [np.hypot(120, z.imag * ip - z.real * iq)
                      for z, (ip, iq) in zip(self.impedances, self.currents)]
         np.testing.assert_allclose(results.v_reading, np.mean(estimates, axis=0))
+
+    def test_exact_fit_votes_do_not_default_to_first_catalog_entry(self):
+        info = pd.DataFrame({'Transformer Index': [1, 2], 'nearby_idx': [[2], [1]]})
+        # A zero measured drop estimates zero impedance at both sites.
+        data = pd.concat([part.assign(v_reading=120, **{'Transformer Index': i})
+                          for i, part in enumerate(self.readings, 1)])
+        lookup = pd.DataFrame({'kVA': [5, 100], 'R_ohms_LV': [.5, .01], 'X_ohms_LV': [.5, .01]})
+        estimates = thermal.get_xfmr_sizes(info, data, lookup)
+        self.assertEqual(estimates.kVA_estimated.tolist(), [100, 100])
+        self.assertEqual(estimates.conf_score.tolist(), [1, 1])
