@@ -127,11 +127,11 @@
 			</div>
 			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Starting Peak Hour</label>
-				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour|default('18')}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour|default('18')}}" required pattern="^([01]?[0-9]|2[0-3])$"/>
 			</div>
 			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Ending Peak Hour</label>
-				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour|default('22')}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour|default('22')}}" required pattern="^([01]?[0-9]|2[0-3])$"/>
 			</div>
 			<div class="shortInput peakShave">
 				<label class="tooltip">Custom Dispatch Strategy (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
