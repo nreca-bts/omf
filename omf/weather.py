@@ -1137,15 +1137,22 @@ def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     lon = Station_Dict[uscrn_station][1]
     timezone = Station_Dict[uscrn_station][2]
     input_array, ghi_array, cos_array = preparePredictionVectors(year, lat, lon, uscrn_station, timezone)
-    print("input array created")
-    dhi_preds = list(predictNeuralNet(input_array, f'{omfDir}/static/Neural_Net_National'))
-    dhi_preds = [float(i) for i in dhi_preds]
-    print("preds made")
-    dniXCosTheta = [ghi_array[i] - dhi_preds[i] for i in range(0, len(ghi_array))] #This is cos(theta) * DNI
-    print("cos theta calculation made")
-    dni_array = ([dniXCosTheta[i]/cos_array[i] for i in range(len(dniXCosTheta))])
-    result = list(zip((dhi_preds), (ghi_array), (dni_array)))
-    assert len(result) == len(input_array)
+    predictions = np.asarray(predictNeuralNet(input_array, f'{omfDir}/static/Neural_Net_National')).reshape(-1)
+    if len(predictions) != len(ghi_array):
+        raise ValueError("Expected one diffuse irradiance estimate per observation.")
+    result = []
+    for ghi, estimate, cosine in zip(ghi_array, predictions, cos_array):
+        if ghi in (-99999, -9999) or not np.isfinite(ghi):
+            dhi = dni = -9999.0
+        elif ghi <= 0 or cosine <= 1e-12:
+            dhi = dni = 0.0
+        elif not np.isfinite(estimate):
+            dhi = dni = -9999.0
+        else:
+            # The diffuse component cannot exceed the measured global radiation.
+            dhi = float(np.clip(estimate, 0, ghi))
+            dni = (ghi - dhi) / cosine
+        result.append((dhi, ghi, dni))
     return result
 
 
