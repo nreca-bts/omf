@@ -113,6 +113,14 @@ class StorageResultsTests(unittest.TestCase):
                 self.assertIsNone(out['LCOE'])
                 self.assertIsNone(out['SPP'])
 
+    def test_optimal_dispatch_shaves_only_the_fractional_peak(self):
+        loads = [100] * 8760
+        loads[1] = 100.5
+        out = self.run_storage(loads, mode='peakShave', dispatchStrategy='optimal')
+        self.assertEqual(out['ps'], [0.5] + [0] * 11)
+        self.assertEqual(out['cycleEquivalents'], 0.05)
+        self.assertEqual(out['batterySoc'][-1], 95)
+
     def test_optimal_dispatch_can_use_the_last_kwh(self):
         loads = [100] * 8760
         loads[1] = 110

@@ -176,7 +176,8 @@ def work(modelDir, inputDict):
 				return energy
 
 			high = max(loads)
-			low = high - battDischarge
+			# A target below the monthly minimum drains stored energy even on a flat load.
+			low = max(min(loads), high - battDischarge)
 			if simulate(low) is not None:
 				high = low
 			while high - low > 0.001:

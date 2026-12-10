@@ -214,7 +214,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 **Optimal** (a perfect-foresight heuristic, not a mathematical optimization):
 
-1. Each month gets a target = that month's original peak - shave amount. The shave amount is bounded by the fleet discharge rating.
+1. The target for each month is its original peak minus the shave amount. The fleet's discharge rating limits the reduction, and the target cannot fall below that month's minimum load. A flat load leaves the battery idle.
 2. The year is simulated hour by hour. When the load is above the target, the battery discharges min(load - target, fleet discharge power, stored energy). When the load is below the target, it charges min(target - load, fleet charge power, empty space), so recharging never pushes the load above the target.
 3. Bisection finds the lowest feasible target to within 1 W. The next month starts with the previous month’s remaining energy.
 
