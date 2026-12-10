@@ -2,7 +2,7 @@
 Calibrate feeder load models against SCADA measurements and voltage observations for
 GridLAB-D simulations.
 """
-import csv, datetime as dt, json, tempfile, os, random, platform
+import csv, datetime as dt, json, tempfile, os, random, platform, re
 from os.path import join as pJoin
 import numpy as np
 import matplotlib
@@ -87,13 +87,23 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	outputRecorderKey = maxKey + 3
 	tree[outputRecorderKey] = recOb
 	feeder.adjustTime(tree, simLength, simLengthUnits, simStartDate['Date'].strftime("%Y-%m-%d %H:%M:%S"))
+	# The calibration runs in a fresh directory. Supply feeder schedules,
+	# weather and other player files without restoring old calibration data.
+	attachments = feederJson.get('attachments') or {}
+	support = {}
+	for name, content in attachments.items():
+		if name != os.path.basename(name) or name in ('', '.', '..'):
+			raise ValueError(f'Invalid feeder attachment name: {name!r}')
+		if name in ('caliSub.csv', 'caliSubCheck.csv') or re.fullmatch(r'subScada(?:Calibrated\d*)?\.player', name):
+			continue
+		support[name] = content
 	# Run Gridlabd, calculate scaling constant.
 	def runPowerflowIter(tree,scadaSubPower):
 		'''Runs powerflow once, then iterates.'''
 		# Run initial powerflow to get power.
 		print("Starting calibration.")
 		print("Goal of calibration: Error: %s, Iterations: <%s, trim: %s"%(calibrateError[0], calibrateError[1], trim))
-		output = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+		output = gridlabd.runInFilesystem(tree, attachments=support, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		outRealPow = output["caliSub.csv"]["measured_real_power"][trim:simLength]
 		def measuredKw(watts):
 			# Compare real power across the same post-warmup samples on every pass.
@@ -125,7 +135,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 					playerFile.write(row)
 			tree[playerKey]["file"] = nextFile
 			tree[outputRecorderKey]["file"] = "caliSubCheck.csv"
-			nextOutput = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+			nextOutput = gridlabd.runInFilesystem(tree, attachments=support, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 			outRealPowIter = nextOutput["caliSubCheck.csv"]["measured_real_power"][trim:simLength]
 			lastFile = nextFile
 			nextFile = "subScadaCalibrated"+str(iteration)+".player"
@@ -153,7 +163,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	with open(pJoin(pJoin(workDir,"gridlabD"),lastFile)) as f:
 		playerString = f.read()
 	with open(pJoin(workDir,"calibratedFeeder.omd"),"w") as outJson:
-		feederJson["attachments"][lastFile] = playerString
+		feederJson["attachments"] = {**attachments, lastFile: playerString}
 		feederJson["tree"] = tree
 		json.dump(feederJson, outJson, indent=4)
 	return

@@ -43,3 +43,18 @@ class CalibrationTests(unittest.TestCase):
         self.assertNotIn('constant_power_2', tree['3'])
         self.assertEqual(tree['4']['constant_current_B'], '4+3j')
         self.assertNotIn('constant_power_A', tree['4'])
+
+    def test_each_power_flow_has_feeder_files_and_the_new_load_player(self):
+        self.run_gridlabd.side_effect = [
+            {'caliSub.csv': {'measured_real_power': [500, 500]}},
+            {'caliSubCheck.csv': {'measured_real_power': [1000, 1000]}},
+        ]
+        files = {'climate.tmy2': 'weather', 'schedules.glm': 'schedule'}
+        saved = self.calibrate({'tree': self.tree, 'attachments': {**files, 'subScada.player': 'old'}})
+        self.assertEqual([call.kwargs['attachments'] for call in self.run_gridlabd.call_args_list], [files, files])
+        self.assertIn('PST,2.0', saved['attachments']['subScadaCalibrated.player'])
+        self.assertEqual(saved['attachments']['schedules.glm'], 'schedule')
+
+    def test_plain_feeder_gets_a_player_attachment(self):
+        saved = self.calibrate({'tree': self.tree})
+        self.assertIn('PST,1.0', saved['attachments']['subScada.player'])
