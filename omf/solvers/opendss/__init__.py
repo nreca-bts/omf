@@ -919,8 +919,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		resultSummD.loc['Avg Diff',cd] = resultErrD.loc[:,cd].mean(skipna=True)
 		resultSummD.loc['Min Diff',cd] = resultErrD.loc[:,cd].min(skipna=True)
 		resultSummD.loc['RMSE',cd] = math.sqrt((resultErrD.loc[:,cd]**2).mean())
+	outroot = os.path.join(outdir, outfilebase)
 	if saveascsv:
-		outroot = outdir + '/' + outfilebase
 
 		resultErrP.dropna(inplace=True)
 		resultSummP.to_csv(outroot + '_Perc.csv', header=True, index=True, mode='w')
@@ -944,8 +944,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		figM, axM = plt.subplots()
 		axM.set_title('Boxplot of Residuals: Voltage Magnitude (V)')
 		plt.xticks(rotation=45)
-		axM.set_xticklabels(magcols)
 		axM.boxplot(bxpltM)
+		axM.set_xticklabels(magcols)
 		figM.savefig(outroot + '_boxplot_Mag.png', bbox_inches='tight')
 		plt.close()
 		angcols = [c for c in colsD if c.lower().startswith(' angle')]
@@ -956,8 +956,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		figA, axA = plt.subplots()
 		axA.set_title('Boxplot of Residuals: Voltage Angle (deg)')
 		plt.xticks(rotation=45)
-		axA.set_xticklabels(angcols)
 		axA.boxplot(bxpltA)
+		axA.set_xticklabels(angcols)
 		figA.savefig(outroot + '_boxplot_Ang.png', bbox_inches='tight')
 		plt.close()
 		for i,c in enumerate(cols):
