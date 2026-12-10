@@ -124,7 +124,7 @@ Cost/benefit calculations, done in the browser:
 - Weather is always Kansas City, MO (zip code 64735). There is no location input.
 - The substation collector can start one recording interval after the simulation begins. Billing uses the samples actually recorded, including hourly readings in Days mode.
 - When a feeder has no triplex voltage readings, the report labels that chart as unavailable and keeps power and billing data.
-- The report lists failed feeders above the comparison. Expand a feeder name to see its error. If all feeders fail, the model shows the errors and clears previous results.
+- The report lists failed feeders above the comparison. Expand a feeder name to see its error. A malformed OMD or an OpenDSS feeder leaves the other GridLAB-D results available. If all feeders fail, the model shows the errors and clears previous results.
 - Feeders cannot be added or removed on the model page.
 - The model preserves configured feeder order, appends new .omd files by name and uses the first successful study as the default baseline.
 - Calculator inputs return to their defaults when the page is reloaded.

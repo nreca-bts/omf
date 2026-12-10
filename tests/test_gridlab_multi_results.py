@@ -61,6 +61,17 @@ class GridlabMultiResultsTests(unittest.TestCase):
             self.assertNotIn("stderr", json.loads(self.inputs.read_text()))
             self.assertEqual(json.loads(self.results.read_text())["failures"], {})
 
+    def test_incompatible_and_malformed_feeders_do_not_stop_valid_studies(self):
+        (self.model / "other.omd").write_text('{"syntax":"DSS","tree":{}}')
+        (self.model / "invalid.omd").write_text('{"tree":null}')
+        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders) as solver:
+            multi.runForeground(self.model, test_mode=True)
+        out = json.loads(self.results.read_text())
+        self.assertEqual(solver.call_count, 2)
+        self.assertEqual(out["numOfFeeders"], 2)
+        self.assertIn("OpenDSS", out["failures"]["feeder_other"]["stderr"])
+        self.assertIn("feeder tree", out["failures"]["feeder_invalid"]["stderr"])
+
     def test_notification_failure_preserves_results(self):
         with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders), \
                 patch.object(multi.web, "_send_email", side_effect=OSError("offline")) as notify:

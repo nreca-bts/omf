@@ -21,6 +21,7 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
+checksFeedersIndividually = True
 tooltip = "The gridlabMulti model allows you to run multiple instances of GridLAB-D and compare their output visually."
 
 # Locational variables so we don't have to rely on OMF being in the system path.
@@ -96,6 +97,11 @@ def work(modelDir, inputDict):
 			startTime = datetime.datetime.now()
 			with open(pJoin(modelDir, feederName, "feeder.omd")) as f:
 				feederJson = json.load(f)
+			if not isinstance(feederJson, dict) or not isinstance(feederJson.get('tree'), dict):
+				raise ValueError('Expected an OMD file with a feeder tree.')
+			engine = feederFormat(feederJson)
+			if engine is not None and engine != feederEngine:
+				raise ValueError(f'This feeder uses {engine}. Import it in {feederEngine} format for this comparison.')
 			tree = feederJson["tree"]
 			meterCount = sum(obj.get('object') == 'triplex_meter' for obj in tree.values())
 			# Set up GLM with correct time and recorders:
