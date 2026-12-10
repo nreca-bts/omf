@@ -964,7 +964,7 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 - input_demandCurve.csv
 - input_randomNumbers.csv
 - input_residentialRateStructure.json (Member perspective)
-- vbat_monthly_demand_charges.csv (Member perspective)
+- vbat_monthly_demand_charges.csv (JSON tariffs only, twelve zeros for the thermal solver’s report. The model bills demand from the selected tariff.)
 - urdbLabel_responseFile_input_derUtilityCost.json (Member perspective, when [Use URDB Label?](#use-urdb-label) is checked)
 - Plot_ThermalDERServingLoadOverview.html
 - allInputData.json

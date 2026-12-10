@@ -527,12 +527,11 @@ def work(modelDir, inputDict):
 	
 	## vbatDispatch reads its input files from modelDir. Write the temperatures (deg C) and energy rates in the format it expects.
 	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
-	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array, fmt='%.2f')
-	if member: ## The member has no monthly demand charges file. vbatDispatch only reports demand charges with it, so zeros do not change the dispatch.
+	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array)
+	if useJSON:
+		# vbatDispatch requires a monthly file for its own report. We bill JSON demand rates after dispatch.
 		np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), np.zeros(12), fmt='%.2f')
 
-	## Set up base input dictionary for vbatDispatch runs
-	## TODO: Add handling for giving vbatDispatch monthlyDemandCharges based on the different user input methods (CSV, JSON flatdemand, None)
 	inputDict_vbatDispatch = {
 		'load_type': '', ## 1=AirConditioner, 2=HeatPump, 3=Refrigerator, 4=WaterHeater (This is from OMF model vbatDispatch.html)
 		'number_devices': '',
@@ -544,7 +543,7 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '0.0', ## set to zero: assuming utility does not pay for this
 		'unitUpkeepCost': '0.0', ## set to zero: assuming utility does not pay for this
-		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if member else inputDict['monthlyDemandChargesDataFileName'], ## NOTE: This is for the CSV input file only, not the JSON response file. vbatDispatch only calculates the peakDeamndCharge and adjustedPeakDemandCharge with this info (it is not used in the optimization and should not affect the thermal technology dispatch behavior)
+		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if useJSON else inputDict['monthlyDemandChargesDataFileName'],
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
