@@ -123,12 +123,12 @@ The raw output files listed below the outputs include:
 Both algorithms share the first three steps.
 
 1. **Per unit and differencing.** Each customer's voltage is divided by the nearest base voltage (120, 240 or 7,200 V). The model then takes the change from one time step to the next.
-2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. The median over all windows is used for each pair, and customers with missing data in a window are left out of that window.
+2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. Each window excludes customers with missing or constant voltage changes. Each customer must share at least one usable window with another customer. The model takes the median correlation for each pair over the usable windows.
 3. **Flagging.** The model sweeps thresholds from 0.25 to 0.91 and counts flagged transformers at each one (the plot). At the fixed threshold of 0.7, every transformer with a customer pair correlated below 0.7 is flagged. A transformer with only one customer is never flagged.
 4. **Reassignment.**
     - **Reactive Power.** For each pair of customers, a linear regression of the difference between their voltages on their real and reactive currents (P/V and Q/V) estimates the resistance and reactance "distance" between them, along with a mean squared error (MSE). Pairs whose MSE is more than 0.02 above the smallest MSE are treated as far apart.
         - On each flagged transformer, a customer that correlates with none of its labeled neighbors is either given its own new transformer or grouped with the customers within a reactance distance of 0.046.
-        - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
+        - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, or no other transformer exists, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
         - The majority group keeps its label.
     - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. Each customer on a flagged transformer is paired with the customer that has the lowest MSE and takes that customer's transformer label. The move is rejected if:
         - the two customers' voltage correlation is below 0.7, or

@@ -160,7 +160,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
         
     #print('Starting Correlation Coefficient calculation')
     ensTotal = int(np.floor(voltage.shape[0] / windowSize))
-    ccMatrixAll = np.zeros((voltage.shape[1],voltage.shape[1],ensTotal),dtype=float)
+    ccMatrixAll = np.full((voltage.shape[1], voltage.shape[1], ensTotal), np.nan)
     ccMatrix = np.zeros((voltage.shape[1],voltage.shape[1]),dtype=float)
     noVotesIndex = []
     noVotesIDs = []
@@ -170,12 +170,16 @@ def CC_EnsMedian(voltage,windowSize,custID):
         #Select the next time series window and remove customers with missing data in that window
         vWindow = GetVoltWindow(voltage,windowSize,ensCtr)
         vWindow,currentIDs = CleanVoltWindowNoLabels(deepcopy(vWindow), deepcopy(custID))
-        ccMatrixWindow, failFlag = CalcCorrCoef(vWindow)
-        
-        #Check for all/most customers being removed from the window
-        if ccMatrixWindow.shape==():
+        # A constant column has undefined correlation. Keep the other meters
+        # in this window and try the excluded meter again in later windows.
+        varying = np.ptp(vWindow, axis=0) > 0
+        if varying.sum() < 2:
             continue
-        
+        currentIDs = currentIDs[varying]
+        ccMatrixWindow, failFlag = CalcCorrCoef(vWindow[:, varying])
+        if failFlag:
+            continue
+
         if ccMatrixWindow.shape[0] == voltage.shape[1]: #If all customers are present in the window simply put the cc window into the full matrix
             ccMatrixAll[:,:,ensCtr] = ccMatrixWindow
         else: # if some customers have been removed, match the cc window values to the correct positions in the full cc matrix
@@ -190,8 +194,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
         custCtr2 = custCtr1
         while custCtr2 < voltage.shape[1]:
             ccRow = ccMatrixAll[custCtr1,custCtr2,:]
-            zeroIndices = np.where(ccRow==0)
-            ccRow = np.delete(ccRow,zeroIndices)
+            ccRow = ccRow[np.isfinite(ccRow)]
             if len(ccRow) == 0:
                 med = 0
             else:
@@ -202,11 +205,20 @@ def CC_EnsMedian(voltage,windowSize,custID):
     # Search for customers which received no cc -> ie were removed in all windows
     # I've chosen to leave those entries in the full CC Matrix instead of removing them
     for custCtr in range(0,voltage.shape[1]):
-        if np.sum(ccMatrix[custCtr,:])==0:
+        if ccMatrix[custCtr, custCtr] == 0:
             noVotesIndex.append(custCtr)
             noVotesIDs.append(custID[custCtr])           
     return ccMatrix,noVotesIndex,noVotesIDs
 # End of CC_EnsMedian
+
+
+def PairingCorrelation(voltageDeltas, customerIDs):
+    """Do not interpret missing correlation evidence as a transformer mismatch."""
+    matrix, _, missing = CC_EnsMedian(voltageDeltas, windowSize=384, custID=customerIDs)
+    if missing:
+        raise ValueError("Each customer needs varying voltage changes in a complete 384-sample "
+                         "window shared with another customer. Check " + ", ".join(missing[:10]))
+    return matrix
     
 
 
@@ -305,13 +317,13 @@ def CalcCorrCoef(voltageWin):
     failFlag = 0
     voltageWin = np.array(voltageWin)
     voltageWin = voltageWin.transpose()
-    warnings.simplefilter("error", RuntimeWarning)
-    try:
-        corrCoef = np.corrcoef(voltageWin)
-    except RuntimeWarning:
-        print('RuntimeWarning caught in CalCorrCoefDistances')
-        failFlag = 1
-        corrCoef = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        try:
+            corrCoef = np.corrcoef(voltageWin)
+        except RuntimeWarning:
+            failFlag = 1
+            corrCoef = 0
     return corrCoef,failFlag
 # End of CalcCorrCoef
     

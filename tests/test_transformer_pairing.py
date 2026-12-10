@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from omf.models import transformerPairing
-from omf.solvers.sdsmc.MeterTransformerPairing import M2TUtils
+from omf.solvers.sdsmc.MeterTransformerPairing import M2TFuncs, M2TUtils
 
 
 class TransformerPairingTests(unittest.TestCase):
@@ -47,3 +47,23 @@ class TransformerPairingTests(unittest.TestCase):
         M2TUtils.ImprovementAnalysis(self.path, labels, labels, labels, ['001', '002'])
         stats = pd.read_csv(self.path / 'outputs_ImprovementStats.csv', keep_default_na=False)
         self.assertEqual(stats.iloc[0].tolist(), [0, 0, 0, 'N/A'])
+
+    def test_constant_meter_and_recovery_in_a_later_window(self):
+        ids = ['001', '002']
+        changes = np.zeros((384, 2))
+        with self.assertRaisesRegex(ValueError, 'varying voltage changes'):
+            M2TUtils.PairingCorrelation(changes, ids)
+        changes[:, 0] = np.arange(384)
+        with self.assertRaisesRegex(ValueError, 'varying voltage changes'):
+            M2TUtils.PairingCorrelation(changes, ids)
+        valid = np.column_stack([np.arange(384), -np.arange(384)])
+        matrix = M2TUtils.PairingCorrelation(np.vstack([changes, valid]), ids)
+        np.testing.assert_allclose(matrix, [[1, -1], [-1, 1]])
+
+    def test_split_one_transformer_into_two_correlated_groups(self):
+        labels = np.array([[8, 8, 8, 8]])
+        correlations = np.kron(np.eye(2), np.ones((2, 2)))
+        predicted, *_ = M2TFuncs.CorrectFlaggedTransErrors(
+            [8], labels, ['001', '002', '003', '004'], correlations, 0.7,
+            np.zeros((4, 4)), 1 - np.eye(4))
+        np.testing.assert_array_equal(predicted, [[-1, -1, -2, -2]])

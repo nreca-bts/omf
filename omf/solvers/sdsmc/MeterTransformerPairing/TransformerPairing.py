@@ -111,7 +111,7 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     #        Error Flagging Section - Correlation Coefficient Analysis
 
     # Calculate CC Matrix
-    ccMatrix,noVotesIndex,noVotesIDs = M2TUtils.CC_EnsMedian(vDV,windowSize=384,custID=custIDInput)
+    ccMatrix = M2TUtils.PairingCorrelation(vDV, custIDInput)
 
     # The function CC_EnsMedian takes the median CC across windows in the dataset. 
     # This is mainly done to deal with the issue of missing measurements in the dataset
