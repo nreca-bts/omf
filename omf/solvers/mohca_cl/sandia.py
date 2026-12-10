@@ -282,12 +282,9 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
                 | (
                 clean_df.p_diff < -abs(clean_df.p_diff).quantile(.25))
 
-            # only large changes in PF (larger than 10th quantile)
-            filter_2 = (
-                clean_df.pf_diff > abs(clean_df.pf_diff).quantile(.10)) \
-                | (
-                clean_df.pf_diff < -abs(clean_df.pf_diff).quantile(.10)) \
-                & filter_1
+            # pf_diff already contains absolute changes. Require both
+            # thresholds before treating a sample as a load response.
+            filter_2 = filter_1 & (clean_df.pf_diff > clean_df.pf_diff.quantile(.10))
 
             # remove large dV outliers (inside 99th quantile)
             filter_3 = (

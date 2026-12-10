@@ -50,3 +50,12 @@ class VoltageCapacityTests(unittest.TestCase):
         headroom = 126 - frame.v_reading[self.day].max()
         for pf, kvar_per_kw in ((.8, .75), (-.8, -.75)):
             self.assertAlmostEqual(self.solve(frame, pf)['a'], headroom / (1 + .5 * kvar_per_kw))
+
+    def test_pq_fit_excludes_small_load_steps_even_when_pf_changes(self):
+        kvar = np.random.default_rng(30).uniform(.2, 1, len(self.kw))
+        frame = self.meter('a', kvar)
+        steps = frame.kw_reading.diff().abs()
+        # Introduce an unrelated voltage change only on small load steps.
+        small = steps <= steps.quantile(.25)
+        frame['v_reading'] += (small * frame.kvar_reading.diff().fillna(0)).cumsum()
+        self.assertAlmostEqual(self.solve(frame)['a'], 126 - frame.v_reading[self.day].max())
