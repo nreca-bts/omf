@@ -94,7 +94,7 @@ jobs:
     name: OMF smoke tests on windows-latest
     runs-on: windows-latest
     timeout-minutes: 20
-    steps: &smoke_steps
+    steps:
       - name: Check out tested revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -109,14 +109,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke
 
-  macos:
-    name: OMF smoke tests on macos-latest
-    runs-on: macos-latest
-    timeout-minutes: 20
-    continue-on-error: true
-    steps: *smoke_steps
 
-  # Keep the merge check independent of macOS runner availability.
+  # Only runner-backed required platforms belong in this workflow.
+  # The optional macOS workflow runs independently after this workflow completes.
   summary:
     name: OMF test summary
     needs: [integration, windows]
@@ -134,6 +129,6 @@ jobs:
           | --- | --- |
           | Linux integration | $LINUX |
           | Windows smoke | $WINDOWS |
-          | macOS smoke | Optional, see the macOS job |
+          | macOS smoke | Advisory: [separate run history](https://github.com/${{ github.repository }}/actions/workflows/omf-macos.yml) |
           EOF
           [[ "$LINUX" == success && "$WINDOWS" == success ]]
