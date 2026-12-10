@@ -1746,8 +1746,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	avgkWColumn = []
 	durationColumn = []
 	dssTree = dssToTree(pJoin(modelDir,'circuit_simplified.dss'))
-	loadShapeMeanMultiplier = {}
-	loadShapeMeanActual = {}
 	loadShapesActual = {}
 	loadShapesMult = {}
 	loadShapesPerLoad = {}
@@ -1757,11 +1755,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			loadShape = dssLine['mult'].replace('[','').replace('(','').replace(']','').replace(')','').split(',')
 			loadShape = [float(y) for y in loadShape]
 			if str(dssLine.get('useactual')).lower() in ['yes', 'true', 'y']: 
-				loadShapeMeanActual[dssLine['object'].split('.')[1]] = np.mean(loadShape)
 				loadShapesActual[dssLine['object'].split('.')[1]] = loadShape
 			else: 
-				# TODO: Inquire to Lisa about whether there should be the division at all. If mult is already supposed to be a multiplier, why divide by max? If this is correct, divide the line below it.
-				loadShapeMeanMultiplier[dssLine['object'].split('.')[1]] = np.mean(loadShape)/np.max(loadShape)
 				loadShapesMult[dssLine['object'].split('.')[1]] = loadShape
 	while row < customerOutageData.shape[0]:
 		customerName = str(customerOutageData.loc[row, 'Customer Name'])
@@ -1773,15 +1768,18 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		averagekWperhr = str(0)
 		for elementDict in dssTree:
 			if 'object' in elementDict and elementDict['object'].split('.')[0] == 'load' and elementDict['object'].split('.')[1] == loadName:
-				if 'daily' in elementDict: 
-					averagekWperhr = float(loadShapeMeanMultiplier.get(elementDict['daily'],0)) * float(elementDict['kw']) + float(loadShapeMeanActual.get(elementDict['daily'],0))
-				else: 
-					averagekWperhr = float(elementDict['kw'])/2
-				# TODO: Once Lisa confirms whether the above should have a no 'daily' case, update accordingly.
-				if loadShapesActual.get(elementDict['daily']) != None:
-					loadShapesPerLoad[loadName] = loadShapesActual[elementDict['daily']] 
+				shape = elementDict.get('daily')
+				if shape in loadShapesActual:
+					profile = loadShapesActual[shape]
+				elif shape in loadShapesMult:
+					profile = [x * float(elementDict['kw']) for x in loadShapesMult[shape]]
 				else:
-					loadShapesPerLoad[loadName] = [x * float(elementDict['kw']) for x in loadShapesMult[elementDict['daily']]]
+					raise ValueError(f'Load {loadName} needs a daily loadshape with real power values.')
+				if len(profile) < numTimeSteps:
+					raise ValueError(f'Load {loadName} has {len(profile)} hourly values for {numTimeSteps} simulation hours.')
+				# Cost and lost energy must use the same kW values over the same hours.
+				loadShapesPerLoad[loadName] = profile[:numTimeSteps]
+				averagekWperhr = math.fsum(loadShapesPerLoad[loadName]) / numTimeSteps
 				duration = str(cumulativeLoadsShed.count(loadName) * stepSize)
 				durationFloatCapAt25 = min(float(duration), 25.0)
 				# TODO: Verify with Lisa that the break is good i.e. each object should only be defined once and this won't be skipping an expected second definition.

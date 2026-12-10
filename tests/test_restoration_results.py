@@ -47,3 +47,15 @@ class RestorationResultsTests(unittest.TestCase):
         prices = dict(profit_on_energy_sales='0.20', restoration_cost='12.25', hardware_cost='0.50')
         table = restoration.utilityOutageTable(result['lostKWh'], result['simulationDuration'], prices)
         self.assertIn('<td>$1.50</td><td>$36.75</td><td>$0.50</td><td>$38.75</td>', table)
+
+    def test_customer_kw_uses_the_simulated_profile_without_peak_normalization(self):
+        for shape in ('mult=[0.1,0.2,0.3]', 'mult=[1,2,3] useactual=yes'):
+            self.dss.write_text(f'new object=loadshape.day npts=3 interval=1 {shape}\n'
+                                'new object=load.house kw=10 daily=day\n')
+            result = self.replay()
+            self.assertEqual(result['lostKWh'], [0, 2, 0])
+            self.assertIn('<td>2.00</td>', result['customerOutageHtml'])
+        self.dss.write_text('new object=loadshape.day npts=2 interval=1 mult=[1,2]\n'
+                            'new object=load.house kw=10 daily=day\n')
+        with self.assertRaisesRegex(ValueError, 'house has 2 hourly values'):
+            self.replay()
