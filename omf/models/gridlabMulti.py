@@ -157,62 +157,26 @@ def work(modelDir, inputDict):
 			if level in ('days', 'months'):
 				cleanOut['Consumption']['sampleHours'] = hdmAgg(stamps, len, level, stamps)
 			sampleCount = len(cleanOut['Consumption'].get('sampleHours', stamps))
-			cleanOut['Consumption']['Power'] = [0] * sampleCount
-			cleanOut['Consumption']['Losses'] = [0] * sampleCount
-			cleanOut['Consumption']['DG'] = [0] * sampleCount
-			for key in rawOut:
-				if key.startswith('SwingKids_') and key.endswith('.csv'):
-					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level, stamps)
-					if 'Power' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['Power'] = oneSwingPower
-					else:
-						cleanOut['Consumption']['Power'] = vecSum(oneSwingPower,cleanOut['Consumption']['Power'])
-				elif key.startswith('Inverter_') and key.endswith('.csv'):
-					realA = rawOut[key]['power_A.real']
-					realB = rawOut[key]['power_B.real']
-					realC = rawOut[key]['power_C.real']
-					imagA = rawOut[key]['power_A.imag']
-					imagB = rawOut[key]['power_B.imag']
-					imagC = rawOut[key]['power_C.imag']
-					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
-					if 'DG' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['DG'] = oneDgPower
-					else:
-						cleanOut['Consumption']['DG'] = vecSum(oneDgPower,cleanOut['Consumption']['DG'])
+			consumption = cleanOut['Consumption']
+			consumption['Power'] = hdmAgg(watts, avg, level, stamps)
+			consumption['Losses'] = [0] * sampleCount
+			consumption['DG'] = [0] * sampleCount
+			for key, readings in rawOut.items():
+				if key.startswith('Inverter_') and key.endswith('.csv'):
+					component = 'DG'
+					realPower = vecSum(*(readings[f'power_{phase}.real'] for phase in 'ABC'))
 				elif key.startswith('Windmill_') and key.endswith('.csv'):
-					vrA = rawOut[key]['voltage_A.real']
-					vrB = rawOut[key]['voltage_B.real']
-					vrC = rawOut[key]['voltage_C.real']
-					viA = rawOut[key]['voltage_A.imag']
-					viB = rawOut[key]['voltage_B.imag']
-					viC = rawOut[key]['voltage_C.imag']
-					crB = rawOut[key]['current_B.real']
-					crA = rawOut[key]['current_A.real']
-					crC = rawOut[key]['current_C.real']
-					ciA = rawOut[key]['current_A.imag']
-					ciB = rawOut[key]['current_B.imag']
-					ciC = rawOut[key]['current_C.imag']
-					powerA = vecProd(vecPyth(vrA,viA),vecPyth(crA,ciA))
-					powerB = vecProd(vecPyth(vrB,viB),vecPyth(crB,ciB))
-					powerC = vecProd(vecPyth(vrC,viC),vecPyth(crC,ciC))
-					# HACK: multiply by negative one because turbine power sign is opposite all other DG:
-					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level, stamps)]
-					if 'DG' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['DG'] = oneDgPower
-					else:
-						cleanOut['Consumption']['DG'] = vecSum(oneDgPower,cleanOut['Consumption']['DG'])
-				elif key in ['OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv']:
-					realA = rawOut[key]['sum(power_losses_A.real)']
-					imagA = rawOut[key]['sum(power_losses_A.imag)']
-					realB = rawOut[key]['sum(power_losses_B.real)']
-					imagB = rawOut[key]['sum(power_losses_B.imag)']
-					realC = rawOut[key]['sum(power_losses_C.real)']
-					imagC = rawOut[key]['sum(power_losses_C.imag)']
-					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
-					if 'Losses' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['Losses'] = oneLoss
-					else:
-						cleanOut['Consumption']['Losses'] = vecSum(oneLoss,cleanOut['Consumption']['Losses'])
+					component = 'DG'
+					# Current points into the turbine, so generation is -Re(V * conj(I)).
+					absorbed = vecSum(*(vecProd(readings[f'voltage_{phase}.{part}'], readings[f'current_{phase}.{part}'])
+						for phase in 'ABC' for part in ('real', 'imag')))
+					realPower = [-value for value in absorbed]
+				elif key in ('OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv'):
+					component = 'Losses'
+					realPower = vecSum(*(readings[f'sum(power_losses_{phase}.real)'] for phase in 'ABC'))
+				else:
+					continue
+				consumption[component] = vecSum(consumption[component], hdmAgg(realPower, avg, level, stamps))
 			# Aggregate up the timestamps:
 			if level=='days':
 				cleanOut['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:10], 'days')
