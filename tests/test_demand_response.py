@@ -80,3 +80,12 @@ class DemandResponseTests(unittest.TestCase):
         zero = self.simulate(**february)
         self.assertEqual(zero['eventHours'], [[744, 744], [768, 768]])
         self.assertEqual(zero['TotalBenefit'], 0)
+
+
+class DirectLoadControlTests(unittest.TestCase):
+    def test_coincident_controls_reduce_both_loads_up_to_available_demand(self):
+        inputs = dict(origLoad=[10, 10, 10, 3, 10], residenceCount=10,
+                      whPercentage=0.5, whRatingkW=2, whDutyCycle=0.2, whControlHours=[0, 2, 3],
+                      hvacPercentage=0.5, hvacRatingkW=4, hvacDutyCycle=0.2, hvacControlHours=[1, 2, 3])
+        self.assertEqual(dr.DLC(inputs)['modLoad'], [8, 6, 4, 0, 10])
+        self.assertEqual(inputs['origLoad'], [10, 10, 10, 3, 10])
