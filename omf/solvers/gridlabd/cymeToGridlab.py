@@ -1801,6 +1801,8 @@ def _readPhotovoltaic(feederId, modelDir):
 				data_dict[device_no] = copy.deepcopy(struct)
 				data_dict[device_no]["name"] = device_no
 				data_dict[device_no]["configuration"] = _fixName(row["EquipmentId"])
+				if row.get("Phase"):
+					data_dict[device_no]["phases"] = _convertPhase(int(row["Phase"]))
 	return data_dict
 
 
@@ -2208,16 +2210,13 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			# sx_section.append(value['section_name']) #this was not needed for PECO files
 			reactor_sections[sName] = device
 		elif dType == 17:
-			capacitor_sections[sName] = device
+			capacitor_sections.setdefault(sName, []).append(device)
 		elif dType == 20:
-			load_sections[sName] = device
+			load_sections.setdefault(sName, []).append(device)
 		elif dType == 37:
-			syncgen_sections[sName] = device
+			syncgen_sections.setdefault(sName, []).append(device)
 		elif dType == 45:
-			if sName not in pv_sections.devices():
-				pv_sections[sName] = [device]  # JOHN FITZGERALD KENNEDY
-			else:
-				pv_sections[sName].append(device)
+			pv_sections.setdefault(sName, []).append(device)
 		elif (
 			dType == 47 or dType == 5
 		):  # JOHN FITZGERALD KENNEDY.  added check for 5, another transformer device
@@ -2228,7 +2227,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			elif dbflag == 1:
 				threewxfmr_sections[sName] = device
 		elif dType == 80:
-			battery_sections[sName] = device
+			battery_sections.setdefault(sName, []).append(device)
 
 			# find the parent of capacitors, loads, and pv
 	for x in [
@@ -3005,9 +3004,11 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				print("There is no PV spec for ", dev_key, " in the network database provided.\n")
 			else:
 				config = cymeqphotovoltaic[cymphotovoltaic[dev_key]["configuration"]]
+				pv_phases = cymphotovoltaic[dev_key].get("phases") or dev_dict["phases"]
 				pv_sec[dev_key + "meter"] = {
 					"object": "meter",
 					"name": dev_key + "meter",
+					"phases": pv_phases,
 					"parent": dev_dict["parent"],
 					"latitude": dev_dict["toLatitude"],
 					"longitude": dev_dict["toLongitude"],
@@ -3016,6 +3017,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					"object": "inverter",
 					"name": "n" + dev_key + "inv",
 					"parent": dev_key + "meter",
+					"phases": pv_phases,
 					"latitude": dev_dict["toLatitude"],
 					"longitude": dev_dict["toLongitude"],
 				}
