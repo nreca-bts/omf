@@ -76,3 +76,18 @@ class VoltageMapTests(unittest.TestCase):
         self.tree['2']['parent'] = 'a'
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, 'parent cycle'):
             model.solveOpenDss({'tree': self.tree}, folder)
+
+    def test_quoted_and_numbered_names_match_live_buses(self):
+        self.tree['1'].update(name='"a"', phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(object='node:7', phases='ABCN', nominal_voltage='7200')
+        del self.tree['2']['name']
+        self.tree['3'].update(object='switch', name='"sw"', to='node:7')
+        self.tree['4'].update(parent='node:7', phases='ABCN', constant_power_A='7200')
+        omd = {'tree': self.tree}
+        with tempfile.TemporaryDirectory() as folder:
+            (volts, _, currents, _, states), _ = model.solveOpenDss(omd, folder)
+        self.assertAlmostEqual(volts['node_7'][0], 7200, places=3)
+        self.assertAlmostEqual(currents['sw'][0], 1, places=4)
+        self.assertIn('sw', states)
+        self.assertEqual(model._mapTree(omd)['3']['to'], 'node_7')
+        self.assertEqual(self.tree['3']['to'], 'node:7')
