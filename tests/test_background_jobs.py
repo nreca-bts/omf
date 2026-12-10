@@ -194,6 +194,22 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertFalse((self.model / 'ZPID.txt').exists())
         self.assertEqual(list(self.model.glob('cim_import_*')), [])
 
+    def test_scada_retry_does_not_remove_active_calibration(self):
+        calibration = self.model / 'calibration'
+        calibration.mkdir()
+        result = calibration / 'result.csv'
+        result.write_text('original')
+        with patch.object(web, 'Process') as worker:
+            response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx'})
+            self.assertEqual(response.status_code, 400)
+            self.assertTrue(result.exists())
+            (self.model / 'CPID.txt').write_text('4234')
+            response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx',
+                'scadaFile': (io.BytesIO(b'new'), 'in.csv')})
+            self.assertEqual(response.status_code, 423)
+            worker.assert_not_called()
+        self.assertEqual(result.read_text(), 'original')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

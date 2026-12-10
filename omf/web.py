@@ -2259,6 +2259,7 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('CPID.txt')
 def scadaLoadshape(owner, feederName):
 	#feederNum = request.form.get("feederNum", '1')
 	"""
@@ -2266,14 +2267,15 @@ def scadaLoadshape(owner, feederName):
 	"""
 	loadName = 'calibration'
 	modelName = request.form.get("modelName","")
-	# delete calibration csv, calibration folder, and error file if they exist
-	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('error.txt', 'calibration.csv', 'calibration')]
+	# Do not discard an existing calibration on an incomplete request.
+	upload = request.files['scadaFile']
+	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('calibration.csv', 'calibration')]
 	for fp in filepaths:
 		if os.path.isfile(fp):
 			os.remove(fp)
 		elif os.path.isdir(fp):
 			shutil.rmtree(fp)
-	request.files['scadaFile'].save(path_manager.join('data', 'Model', owner, modelName, loadName + '.csv'))
+	upload.save(path_manager.join('data', 'Model', owner, modelName, loadName + '.csv'))
 	dirpath = path_manager.join('data', 'Model', owner, modelName, 'calibration', 'gridlabD')
 	if not os.path.isdir(dirpath):
 		os.makedirs(dirpath)
@@ -2328,6 +2330,7 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 @app.route("/loadModelingAmi/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('APID.txt')
 def loadModelingAmi(owner, feederName):
 	#feederNum = request.form.get('feederNum', '1')
 	"""
@@ -2335,7 +2338,6 @@ def loadModelingAmi(owner, feederName):
 	"""
 	loadName = 'ami'
 	modelName = request.form.get('modelName', '')
-	_cleanup_error_files(path_manager.join('data', 'Model', owner, modelName))
 	ami_filepath = path_manager.join('data', 'Model', owner, modelName, loadName + '.csv')
 	request.files['amiFile'].save(ami_filepath)
 	importProc = Process(target=_background_load_modeling_ami, args=[owner, modelName, feederName, loadName])
@@ -2807,6 +2809,7 @@ def removeNetworkRequest(owner, modelName, networkNum):
 @app.route("/climateChange/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('WPID.txt')
 def climateChange(owner, feederName):
 	"""
 	Perform climate change processing for OMF helper-library workflows.
@@ -2814,12 +2817,11 @@ def climateChange(owner, feederName):
 	model_name = request.form.get('modelName')
 	# Remove files that could be left over from a previous run
 	filepaths = [
-		path_manager.join('data', 'Model', owner, model_name, filename) for filename in ['error.txt', 'weatherAirport.csv', 'uscrn-weather-data.csv']
+		path_manager.join('data', 'Model', owner, model_name, filename) for filename in ['weatherAirport.csv', 'uscrn-weather-data.csv']
 	]
 	for fp in filepaths:
 		if os.path.isfile(fp):
 			os.remove(fp)
-	# Don't bother writing WPID.txt here because /checkConversion doesn't distinguish between non-started processes and non-existant processes
 	importOption = request.form.get('climateImportOption')
 	zipCode = request.form.get('zipCode')
 	station = request.form.get("uscrnStation")
@@ -2878,6 +2880,7 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 @app.route("/anonymize/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('NPID.txt')
 def anonymize(owner, feederName):
 	"""
 	Perform anonymize processing for OMF helper-library workflows.
