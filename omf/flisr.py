@@ -50,6 +50,12 @@ def adjacencyList(tree):
 		'transformer', 'fuse', 'regulator', 'relay', 'link', 'fromTo', 'line')
 	for obj in tree.values():
 		kind = obj.get('object', '')
+		# GridLAB-D also connects electrical nodes to their parent without a line.
+		if (kind in ('node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load')
+				and 'parent' in obj and 'name' in obj):
+			start, end = obj['parent'], obj['name']
+			adjacency.setdefault(start, set()).add(end)
+			adjacency.setdefault(end, set()).add(start)
 		if 'from' not in obj or 'to' not in obj or not kind.startswith(linkTypes):
 			continue
 		if str(obj.get('status', '')).upper() == 'OPEN':
