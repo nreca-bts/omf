@@ -22,7 +22,7 @@ With the defaults the model lists three CWP projects for 2028 costing $521,098: 
 
 | Input | Default | Units | Description |
 | --- | --- | --- | --- |
-| Circuit (Open Editor button; `feederName1`) | `iowa240.clean.dss` | - | The OpenDSS circuit. Its loads must equal the base-year peak. The model runs only on OpenDSS feeders. |
+| Circuit (Open Editor button; `feederName1`) | `iowa240.clean.dss` | - | The OpenDSS circuit. Its loads must equal the base-year peak. The model runs only on OpenDSS feeders. If OpenDSS reports a circuit compilation error, the study stops to avoid projecting loads on a partially loaded circuit. |
 | Base Year (`baseYear`) | 2026 | year | The year whose peak the circuit's loads represent. |
 | Load Growth (%/yr) (`loadGrowth`) | 2 | %/year | Compound yearly growth of every existing load, from the RUS-approved power requirements study (load forecast). Growth may be as low as -100%. |
 | CWP Years (`cwpYears`) | 4 | years | Projects needed in the years after the base year up to this many are labeled CWP; later ones are labeled Long-range. |

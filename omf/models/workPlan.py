@@ -31,8 +31,12 @@ def isPrimary(baseVolts):
 def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	''' Compile the circuit fresh, so regulator taps never carry over from another year, then scale every load, add the new loads in service, and solve. '''
 	dss = opendss.dss
-	opendss.runDSS(dssPath)
-	opendss.runDssCommand(f'set loadmult={loadMult}')
+	# A failed redirect can leave a smaller circuit that still converges.
+	# Stop at the offending command before using that circuit for any projections.
+	path = Path(dssPath).resolve()
+	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
+			'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+		opendss.runDssCommand(command, strict=True)
 	loadNames = {name.lower() for name in dss.Loads.AllNames()}
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
@@ -51,7 +55,7 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 		loadNames.add(name)
 		# status=fixed holds a known new load at its stated kW instead of growing it with loadmult.
 		opendss.runDssCommand(f'new load.{name} bus1={dss.Bus.Name()}.{".".join(map(str, nodes))} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed', strict=True)
-	opendss.runDssCommand('solve')
+	opendss.runDssCommand('solve', strict=True)
 	return dss.Solution.Converged() and dss.Circuit.NumBuses() > 0
 
 def readCircuit(tree):
