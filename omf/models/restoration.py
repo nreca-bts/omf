@@ -500,7 +500,9 @@ def makeLoadOutTimelnAndStatusMap(outputTimeline, loadList, timeList):
 	'''
 	# Create a copy of outputTimeline containing only load devices in loadList sorted by device name and then time. 
 	dfLoadTimeln = outputTimeline.copy(deep=True)
-	dfLoadTimeln = dfLoadTimeln[dfLoadTimeln['device'].isin(loadList)]
+	# OpenDSS names are unique within a device class. Other devices may share a load name.
+	dfLoadTimeln = dfLoadTimeln[dfLoadTimeln['device'].isin(loadList) &
+		dfLoadTimeln['action'].isin(['Load Shed', 'Load Pickup'])]
 	dfLoadTimeln['time'] = dfLoadTimeln['time'].astype(int)
 	dfLoadTimeln = dfLoadTimeln.sort_values(by=['device','time'])
 

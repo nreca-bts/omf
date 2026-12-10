@@ -93,3 +93,10 @@ class RestorationResultsTests(unittest.TestCase):
         self.assertIn('<td>Generator Control</td><td>10.000 kW</td><td>20.000 kW</td>', report)
         self.assertIn('<td>Battery Control</td><td>-10.000 kW</td><td>-20.000 kW</td>', report)
         self.assertEqual(report.count('Generator Control'), 2)
+
+    def test_same_named_generator_does_not_change_customer_status(self):
+        self.flow = [{'generator': {'house': {'real power setpoint (kW)': [kw]}}} for kw in (2, 10, 10)]
+        result = self.replay()
+        self.assertEqual(result['lostKWh'], [0, 7.5, 0])
+        self.assertEqual(list(result['outageIncidenceFig'].data[0].y), [0, 0, 100, 0])
+        self.assertIn('<td>Generator Control</td>', result['timelineStatsHtml'])
