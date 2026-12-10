@@ -5,8 +5,8 @@
 	<!-- Plotly  Import -->
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
-		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+		function plotGraph(container, graphData, graphLayout) {
+			Plotly.newPlot(container, JSON.parse(graphData), JSON.parse(graphLayout))
 		}
 	</script>
 	<!-- Leaflet  Imports -->
@@ -109,32 +109,17 @@
 		<p class="reportTitle">Solar Disaggregation Results</p>
 		<div id="analysisSummary2" class="content">
 			<div id="plotly-div2"></div>
-			<script type="text/javascript">
-					plotGraph("plotly-div2", allOutputData["graphWeatherJSON"], allOutputData["layoutWeatherJSON"])
-			</script>
 			<div id="plotly-div3"></div>
-			<script type="text/javascript">
-					plotGraph("plotly-div3", allOutputData["graphSolarJSON"], allOutputData["layoutSolarJSON"])
-  				//console.log(allOutputData["layoutSolarJSON"]);
-  				//console.log(allOutputData["graphSolarJSON"]);
-			</script>
 			<div id="plotly-div4"></div>
 			<script type="text/javascript">
-				allPlots = document.getElementById("analysisSummary2");
-				for (meter in allOutputData.meterJSON){
-					let node = document.createElement("div");
-					node.setAttribute("id", "meter-div" + meter);
-					console.log(meter);
-					var graphDiv = gebi("meter-div" + meter);
-					console.log(allOutputData["meterJSON"][meter]['layout']);
-					console.log(allOutputData["meterJSON"][meter]['data']);
-					allPlots.appendChild(node)
-					// with local plotly import modified unsure if this works or not. cannot test model since its broken.
-					Plotly.newPlot("meter-div" + meter, JSON.parse(allOutputData['meterJSON'][meter]['data'], JSON.parse(allOutputData["meterJSON"][meter]['layout']) || {}));
-					Plotly.relayout("meter-div" + meter, {"width": 980, "yaxis": {"title": "Watts"}, "title": "Meter", "legend": {"y": 1.2, "x": 0, "orientation": "h"}, "height": 400});
-					console.log(graphDiv);
-					//Plotly.newPlot("plotly-div4", JSON.parse(allOutputData['meterJSON'][3]['data'], JSON.parse(allOutputData["meterJSON"][3]['layout']) || {}))
-				}
+				plotGraph("plotly-div2", allOutputData.graphWeatherJSON, allOutputData.layoutWeatherJSON)
+				plotGraph("plotly-div3", allOutputData.graphSolarJSON, allOutputData.layoutSolarJSON)
+				allOutputData.meterJSON.forEach((meter, index) => {
+					const node = document.createElement("div")
+					node.id = "meter-div" + index
+					document.getElementById("plotly-div4").appendChild(node)
+					plotGraph(node, meter.data, meter.layout)
+				})
 			</script>
 		</div>
 		<div id="mapInsert"></div>

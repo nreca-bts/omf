@@ -76,9 +76,9 @@ ASOS Station,34,-111.33
 1. Temperature: the ASOS air temperature readings (orange markers, "Real weather data") and the values interpolated to 15-minute intervals (red line, "Interpolated weather"), in degrees Fahrenheit.
 2. Solar Proxy: the uploaded solar proxy signal.
 3. One chart per home, with three series. Values are in the units of the uploaded data (the model labels them Watts).
-   - "Measured Load" (green): the uploaded net load.
-   - "Disagreggated Load" (blue): the estimated underlying consumption, equal to net load minus estimated solar.
-   - "Actual Load" (yellow): despite its name, this is the estimated solar generation, shown as negative values.
+   - "Measured Net Load" (green): the uploaded net load.
+   - "Estimated Consumption" (blue): the estimated underlying consumption, equal to net load minus estimated solar.
+   - "Estimated Solar (negative)" (gold): the estimated solar contribution. Adding it to estimated consumption gives the measured net load.
 
 **Meter Locations.** An OpenStreetMap map with clustered circle markers for each row of the LatLon file. Hover over a marker to see its name.
 
@@ -106,9 +106,6 @@ ASOS Station,34,-111.33
 - All homes share one solar proxy shape. Each home's solar is that shape scaled by a single coefficient, so differences in orientation or shading between homes are not captured.
 - Only the aggregate load of all homes is modeled from temperature, not each home's load. Time of day is not used as a regressor.
 - The model reports no estimated PV size and no accuracy metrics.
-- Display issues:
-  - The per-home series labeled "Actual Load" is the estimated solar generation.
-  - The model's chart titles and axis labels are not applied when the charts are drawn, so the Temperature and Solar Proxy charts have no title or axis labels. Each per-home chart is retitled "Meter" with a "Watts" axis, so identify homes by the legend.
 - The **Help?** link on the model page opens the documentation for the separate disaggregation (NILM) model instead of this page, because the docs server redirects `/docs/Models-~-solarDisagg` to `Models-~-disaggregation`.
 
 ## Related Models
