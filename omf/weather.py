@@ -115,7 +115,7 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	days_ahead = todays_date + timedelta(days=days)
 	coords = '%0.2f,%0.2f' % (lat, lon)
 	times = list(date_range(days_past, days_ahead))
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( _key_pirateweather, coords, time.isoformat(), units ) for time in times]
+	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
 	data = [requests.get(url) for url in urls]
 	for i in enumerate(data):
 		if i[1].status_code != 200:
