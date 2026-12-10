@@ -97,16 +97,13 @@ def work(modelDir, inputDict):
 		data = weather.pullPirateWeather(inputDict['year'], lat, long, parameter, units='si')
 	elif source == 'NSRDB':
 		data = _nsrdb(inputDict['year'], inputDict['LatInput'], inputDict['LonInput'], inputDict['weatherParameterNSRDB'])
-	elif source in ['easySolarGhi', 'easySolarDhi','easySolarDni'] :
-		station = inputDict['easySolarStation']
-		year = inputDict['year']
-		data = weather.get_synth_dhi_dni(station, year)
-		if source == 'easySolarDhi':
-			data = list([i[0] for i in data])
-		elif source == 'easySolarGhi':
-			data = list([i[1] for i in data])
-		elif source == 'easySolarDni':
-			data = list([i[2] for i in data])
+	elif source == 'easySolarGhi':
+		# GHI is the station measurement used as input to the DHI/DNI estimates.
+		data = weather.pullUscrn(inputDict['year'], inputDict['easySolarStation'], 'SOLARAD')
+	elif source in ('easySolarDhi', 'easySolarDni'):
+		estimates = weather.get_synth_dhi_dni(inputDict['easySolarStation'], inputDict['year'])
+		column = 0 if source == 'easySolarDhi' else 2
+		data = [row[column] for row in estimates]
 	elif source == 'tmy3':
 		param = inputDict['weatherParameterTmy3']
 		year = int(inputDict['year'])
@@ -139,7 +136,7 @@ def work(modelDir, inputDict):
 			raise Exception("CDS Copernicus Weather Pulling Code Failed")
 
 	# Keep missing readings in the one-column export while letting the chart display gaps.
-	missing = [-9999, -99999, -999, -99] if source == 'USCRN' else [-9999]
+	missing = [-9999, -99999, -999, -99] if source in ('USCRN', 'easySolarGhi') else [-9999]
 	data = [float(x) if x is not None and math.isfinite(float(x)) else -9999.0 for x in data]
 	with open(pJoin(modelDir, 'weather.csv'), 'w', newline='') as f:
 		csv.writer(f).writerows([x] for x in data)
