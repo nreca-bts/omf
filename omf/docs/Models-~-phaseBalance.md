@@ -141,7 +141,6 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.
 - The controller parses the GLM text line by line. `P_Out` and `rated_power` must be whole numbers, and inverter phases are read from the letters A, B or C in the `phases` field.
 - The model uses the selected feeder or the sole input feeder after a rename. It excludes the generated `_solar.omd` and `_controlled.omd` files on reruns.
-- The motor tables match names to power values by row order. If GridLAB-D writes the two outputs in a different order, a row's Watts and VARs may belong to another bus.
 - The results tables load the DataTables library from cdn.datatables.net for sorting and searching. Without internet access the tables still display but cannot be sorted or searched.
 - GridLAB-D must be installed and on the system path.
 
