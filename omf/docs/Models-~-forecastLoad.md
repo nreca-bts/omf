@@ -125,7 +125,7 @@ load,tempc,year,day,hour,month
 ...
 ```
 
-If the file cannot be read, has fewer than 26,280 rows or lacks the `year`, `month`, `day` or `hour` column, the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood). A missing `load` or `tempc` column also stops the run, with a less specific error.
+The model checks that load and temperature are finite and each calendar field is an integer. If the file fails these checks, has fewer than 26,280 rows or lacks a required column, the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood).
 
 #### Weather Forecast
 

@@ -6,6 +6,22 @@ import numpy as np
 import pandas as pd
 
 from omf import forecast
+from omf.models import forecastLoad
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        dates = pd.date_range('2020-01-01', periods=26280, freq='h')
+        self.history = pd.DataFrame({'year': dates.year, 'month': dates.month, 'day': dates.day,
+                                     'hour': dates.hour, 'load': np.arange(len(dates)), 'tempc': 1.})
+
+    def test_bad_values_stop_before_scaling_or_date_conversion(self):
+        for key, value in [('tempc', np.inf), ('load', np.nan), ('month', 1.01),
+                           ('day', np.nan), ('hour', 0.5)]:
+            with self.subTest(key=key), patch.object(pd, 'read_csv', return_value=self.history.astype(float)) as read:
+                read.return_value.loc[0, key] = value
+                with self.assertRaisesRegex(ValueError, 'bad history'):
+                    forecastLoad._history('.', {'file': 'history.csv'}, 'file', 'bad history')
 
 
 class ForecastFeatureTests(unittest.TestCase):

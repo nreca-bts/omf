@@ -96,12 +96,13 @@ def _history(modelDir, inputDict, key, error):
 	''' Read the stored multi-year hourly history that inputDict[key] names, with load, tempc, year, month, day and hour columns, and date its rows. '''
 	try:
 		df = pd.read_csv(pJoin(modelDir, inputDict[key]))
-		if len(df) < 26280 or not {'load', 'tempc'}.issubset(df):
+		if len(df) < 26280 or not np.isfinite(df[['load', 'tempc']].to_numpy()).all():
 			raise ValueError(error)
 		# The year/month/day/hour fields are authoritative, even if a CSV also has a dates column.
-		if not df['hour'].between(0, 23).all():
+		calendar = df[['year', 'month', 'day', 'hour']]
+		if not (calendar % 1 == 0).all().all() or not df['hour'].between(0, 23).all():
 			raise ValueError(error)
-		df['dates'] = pd.to_datetime(df[['year', 'month', 'day', 'hour']])
+		df['dates'] = pd.to_datetime(calendar)
 	except (OSError, KeyError, TypeError, ValueError) as exc:
 		raise ValueError(error) from exc
 	return df
