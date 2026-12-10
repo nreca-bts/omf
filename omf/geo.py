@@ -1266,9 +1266,9 @@ def _validate_transform_wgs84_coordinates_arguments(center, vertical_translation
 		except:
 			center = None
 	try:
-		center[0] = float(center[0])
-		center[1] = float(center[1])
-	except:
+		lat, lon = center
+		center = (float(lat), float(lon))
+	except (TypeError, ValueError):
 		center = None
 	try:
 		vertical_translation = float(vertical_translation)
