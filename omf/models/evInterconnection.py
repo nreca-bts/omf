@@ -73,8 +73,12 @@ def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
 	# Skip the copy with the EV load added that earlier runs saved in this folder.
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER][0][:-4]
-	inputDict["feederName1"] = feederName
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for EV charging.')
+		inputDict['feederName1'] = feederName = feeders[0]
 	# Create voltage drop plot.
 	# print "*DEBUG: feederName:", feederName
 	with open(pJoin(modelDir, feederName + '.omd')) as f:

@@ -145,7 +145,7 @@ The still below is from an earlier version without line coloring.
 - Weather is a TMY2 typical year from the OMF's climate library, chosen by nearest city in the same state, not measured data for the simulated dates.
 - The model studies the feeder as given. It does not add solar, compare with a no-solar base case, or sweep penetration levels.
 - The feeder needs a SWING bus.
-- Only the first .omd file in the model folder is simulated.
+- The model uses the selected feeder. If that name is missing, the model folder must contain exactly one .omd file.
 - The voltage map uses hourly frames even in Minutes mode. The time-series charts use the selected step size and the simulation clock.
 
 ## Related Models

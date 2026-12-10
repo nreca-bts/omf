@@ -67,19 +67,21 @@ class SolarReportTests(unittest.TestCase):
                    'subVoltsA.csv': {}, 'stderr': '', 'stdout': '', **recorders}
         tree = {'1': dict(object='node', name='swing', bustype='SWING'),
                 '2': {'object': 'switch', 'from': 'swing', 'to': 'node2'}}
-        options = dict(simLengthUnits='hours', zipCode='59001', simLength='2', simStartDate='2023-01-01')
+        options = dict(feederName1='network', simLengthUnits='hours', zipCode='59001', simLength='2', simStartDate='2023-01-01')
         def simulate(tree, attachments, keepFiles, workDir):
             Path(workDir, 'aVoltDump.csv').touch()
             Path(workDir, 'subVoltsA.csv').write_text(''.join(f'{t},120,1,1\n' for t in stamps))
             return records
 
         with tempfile.TemporaryDirectory() as folder, \
+                patch.object(model.os, 'listdir', return_value=['old.omd', 'network.omd']), \
                 patch.object(model.weather, 'zipCodeToClimateName', return_value='station'), \
                 patch.object(model.shutil, 'copy'), \
                 patch.object(model.gridlabd, 'runInFilesystem', side_effect=simulate), \
                 patch.object(model, 'generateVoltChart', return_value=('', '')):
             for filename in stale:
                 Path(folder, filename).touch()
+            Path(folder, 'old.omd').write_text('{}')
             Path(folder, 'network.omd').write_text(json.dumps(dict(tree=tree, attachments={})))
             return model.work(folder, options)
 

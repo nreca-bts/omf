@@ -94,9 +94,12 @@ def _lineColors(graph, rawOut, step):
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
-	# feederName = inputDict["feederName1"]
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for solar engineering.')
+		inputDict['feederName1'] = feederName = feeders[0]
 	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
 	shutil.copy(pJoin(__neoMetaModel__._omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
 		pJoin(modelDir, "climate.tmy2"))
