@@ -416,47 +416,34 @@ def distModifyConductorLengths(inFeeder):
 				inFeeder['tree'][key]['geometric_mean_radius'] = oLookup[oLine].get('geometric_mean_radius')
 
 def distSmoothLoads(inFeeder):
-	''' Reduce the resolution of load shapes by taking all sub-hourly load dispatch data in the inFeeder distribution system and aggregating to the hour level. ''' 
-	#FIX THIS FIX THIS FIX THIS. Ask david for help. subScadacalibrate1.player? thing not foundon current data atructure
-	agList = []
-	outList = []
-	scadaFile = inFeeder['attachments']['subScadaCalibrated1.player']
-	scadaLines = scadaFile.split('\n')
-	scadaPairs = [x.split(',') for x in scadaLines] # [[ts,val],[ts,val],[ts,val],...]
-	for pair in scadaPairs:
-		s = pair[0]
-		s = s[:19]
-		try:
-			timestamp = datetime.datetime.strptime(s, '%Y-%m-%d %H:%M:%S')
-		except:
-			pass # print 'BAD DATAPOINT:', s
-		agAmount = 0
-		agHour = timestamp.hour
-		if (timestamp.minute == 0) and (timestamp.second == 0) and (timestamp.hour == agHour):
-			year = str(timestamp.year)
-			month = str(timestamp.month)
-			day = str(timestamp.day)
-			if len(month) == 1:
-				month = '0' + month
-			if len(day) == 1:
-				day = '0' + day
-			agDate = year + '-' + month + '-' + day
-			try:
-				agAmount = float(pair[1])
-			except:
+	"""Average evenly spaced AMI and substation load readings within each local hour."""
+	updates = {}
+	for name, text in inFeeder['attachments'].items():
+		ami = name.startswith('player_') and name.endswith(('_A.csv', '_B.csv', '_C.csv', '_S.csv'))
+		scada = name.startswith('subScada') and name.endswith('.player')
+		if not (ami or scada):
+			continue
+		hours = {}
+		for row in text.splitlines():
+			if not row.strip():
 				continue
-			agList.append([agDate, agHour, agAmount])
-	agZip = list(zip(*agList))
-	for i in range(len(agZip[0])):
-		date = str(agZip[0][i])
-		hr = str(agZip[1][i])
-		val = str(agZip[2][i])
-		if len(hr) == 1:
-			hr = '0' + hr
-		scadaPoint = date + ' ' + hr + ':00:00 PST,' + val
-		outList.append(scadaPoint)
-	scadaAttach = '\n'.join(outList)
-	inFeeder['attachments']['subScadaCalibrated1.player'] = scadaAttach
+			stamp, raw = row.split(',', 1)
+			time = datetime.datetime.strptime(stamp[:19], '%Y-%m-%d %H:%M:%S')
+			# Keep the player's time zone, including distinct hours at the DST transition.
+			hour = time.strftime('%Y-%m-%d %H:00:00') + stamp[19:]
+			value = complex(raw.strip()) if ami else float(raw)
+			if not math.isfinite(value.real) or not math.isfinite(value.imag):
+				raise ValueError(f'Invalid reading in {name} at {stamp}.')
+			hours.setdefault(hour, []).append(value)
+		rows = []
+		for hour, readings in hours.items():
+			mean = sum(readings) / len(readings)
+			power = f'{mean.real:.15g}{mean.imag:+.15g}j' if ami else str(mean)
+			rows.append(f'{hour},{power}')
+		updates[name] = '\n'.join(rows)
+	if not updates:
+		raise ValueError('No AMI or substation load players to smooth.')
+	inFeeder['attachments'].update(updates)
 
 # TRANSMISSION NETWORK FUNCTIONS 
 def tranPseudomizeNames(inNetwork):
