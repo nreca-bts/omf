@@ -1,0 +1,55 @@
+import unittest
+
+from matplotlib import pyplot as plt
+
+from omf.models import voltageDrop as model
+
+
+class VoltageMapTests(unittest.TestCase):
+    def setUp(self):
+        self.tree = {
+            '1': dict(name='a', object='node', latitude=42, longitude=-71),
+            '2': dict(name='b', object='node', latitude=43, longitude=-70),
+            '3': {'object': 'overhead_line', 'from': 'a', 'to': 'b', 'name': 'line', 'phases': 'ABCN'},
+            '4': dict(name='load', object='load', parent='b', latitude=43, longitude=-70),
+        }
+
+    def draw(self, **options):
+        chart = model.drawMap(self.tree, {'a': [118, 120, 122], 'b': [120, 0, 0]},
+                              {'a': 120, 'b': 120}, {'line': [8, 2, 1]}, {'line': 10}, {},
+                              nodeLabs='Value', edgeLabs='Value', rezSqIn=36, **options)
+        self.addCleanup(plt.close, chart)
+        chart.canvas.draw()
+        return chart.axes, sorted(text.get_text() for text in chart.axes[0].texts)
+
+    def test_percentages_and_independent_colorbars(self):
+        axes, labels = self.draw(nodeCol='VoltageImbalance', edgeCol='PercentOfRating',
+                                 customColormap=True, scaleMin='0', scaleMax='10')
+        self.assertEqual(labels, ['3.33', '80.00'])
+        self.assertEqual(axes[1].get_ylim(), (0, 10))
+        self.assertEqual(axes[2].get_ylabel(), 'Loading (%)')
+        self.assertLess(axes[2].get_ylim()[0], 80)
+        self.assertGreater(axes[2].get_ylim()[1], 80)
+
+    def test_missing_measurements_do_not_change_scale(self):
+        axes, labels = self.draw(edgeCol='Rating', scaleMin='', scaleMax='')
+        self.assertEqual(labels, ['10.00'])
+        self.assertEqual(len(axes), 2)
+        self.assertLess(axes[1].get_ylim()[1], 11)
+        _, labels = self.draw(edgeCol='Power')
+        self.assertEqual(labels, ['1.31'])
+
+    def test_labels_skip_removed_nodes_and_coincident_endpoints(self):
+        del self.tree['1']['latitude']
+        _, labels = self.draw(nodeCol='Voltage', edgeCol='Current')
+        self.assertEqual(labels, ['120.00'])
+        self.tree['1'].update(latitude=43, longitude=-70)
+        _, labels = self.draw(edgeCol='Current')
+        self.assertEqual(labels, ['11.00'])
+
+    def test_transformer_kva_is_converted_to_primary_amps(self):
+        self.tree['3'].update(object='transformer', configuration='config')
+        _, labels = self.draw(edgeCol='Rating')
+        self.assertEqual(labels, ['27.78'])  # 10 kVA / (3 x 120 V)
+        _, labels = self.draw(edgeCol='PercentOfRating')
+        self.assertEqual(labels, ['28.80'])

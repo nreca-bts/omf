@@ -49,11 +49,12 @@ def work(modelDir, inputDict):
 		customColormap = inputDict.get("customColormap", "True") == "True",
 		scaleMin = opt("scaleMin"),
 		scaleMax = opt("scaleMax"),
-		faultLoc = inputDict.get("faultLoc"),
+		faultLoc = inputDict.get("faultLoc") if opt("faultType") else None,
 		rezSqIn = int(inputDict["rezSqIn"]))
 	(volts, bases, currents, ratings, states), outData["notes"] = solveOpenDss(omd, modelDir, display["faultLoc"], opt("faultType"))
 	chart = drawMap(_mapTree(omd), volts, bases, currents, ratings, states, **display)
 	chart.savefig(pJoin(modelDir,"output.png"))
+	plt.close(chart)
 	with open(pJoin(modelDir,"output.png"),"rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
 	# A fault adds the protective device status table. Saved faultAnalysis models, an alias of this model, always showed it.
@@ -378,278 +379,129 @@ def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, ed
 	customColormap=True means use a one that is nicely scaled to perunit values highlighting extremes.
 	faultLoc is the name of the line that edgeLabs='Fault' labels.
 	Returns a matplotlib object.'''
-	#edgeTupleRatings = ratings copy with to-from tuple as keys for labeling
-	edgeTupleRatings = {}
-	for edge in ratings:
-		for obj in tree.values():
-			if obj.get('name','').replace('"','') == edge:
-				nodeFrom = obj.get('from')
-				nodeTo = obj.get('to')
-				coord = (nodeFrom, nodeTo)
-				ratingVal = ratings.get(edge)
-				edgeTupleRatings[coord] = round(ratingVal, 2)
-	# Calculate average node voltage deviation. First, helper functions.
-	def digits(x):
-		''' Returns number of digits before the decimal in the float x. '''
-		return math.ceil(math.log10(x+1))
-	def avg(l):
-		''' Average of a list of ints or floats. '''
-		# HACK: add a small value to the denominator to avoid divide by zero for out of service locations (i.e. zero voltage).
-		return sum(l)/(len(l) + 0.00000000000000001)
-	# Tot it all up.
-	nodeVolts = {}
-	nodeVoltsPU = {}
-	nodeVoltsPU120 = {}
-	voltImbalances = {}
-	for nodeName, phaseVolts in volts.items():
-		allVolts = [phaseVolt for phaseVolt in phaseVolts if phaseVolt != 0.0]
-		allVoltsPU = [phaseVolt/bases[nodeName] for phaseVolt in allVolts]
-		allDiffs = []
-		avgVolts = avg(allVolts)
-		avgVoltsPU = avg(allVoltsPU)
-		avgVoltsPU120 = 120 * avgVoltsPU
-		nodeVolts[nodeName] = float("{0:.2f}".format(avgVolts))
-		nodeVoltsPU[nodeName] = float("{0:.2f}".format(avgVoltsPU))
-		nodeVoltsPU120[nodeName] = float("{0:.2f}".format(avgVoltsPU120))
-		if len(allVolts) == 3:
-			voltA = allVolts.pop()
-			voltB = allVolts.pop()
-			voltC = allVolts.pop()
-			allDiffs.append(abs(float(voltA-voltB)))
-			allDiffs.append(abs(float(voltA-voltC)))
-			allDiffs.append(abs(float(voltB-voltC)))
-			maxDiff = max(allDiffs)
-			voltImbal = maxDiff/avgVolts
-			voltImbalances[nodeName] = float("{0:.2f}".format(voltImbal))
-		# Use float("{0:.2f}".format(avg(allVolts))) if displaying the node labels
-	nodeLoadNames = {}
-	nodeNames = {}
-	for key in nodeVolts.keys():
-		nodeNames[key] = key
-		if key == loadLoc:
-			nodeLoadNames[key] = "LOAD: " + key
-	# Total and largest phase current on each link.
-	edgeCurrentSum = {name: sum(phaseCurrents) for name, phaseCurrents in currents.items()}
-	edgeCurrentMax = {name: max(phaseCurrents) for name, phaseCurrents in currents.items()}
-	# When just showing current as labels, use sum of the three lines' current values, when showing the per unit values (current/rating), use the max of the three
-	#edgeTupleCurrents = edgeCurrents copy with to-from tuple as keys for labeling
-	edgeTupleCurrents = {}
-	#edgeValsPU = values normalized per unit by line ratings
-	edgeValsPU = {}
-	#edgeTupleValsPU = edgeValsPU copy with to-from tuple as keys for labeling
-	edgeTupleValsPU = {}
-	#edgeTuplePower = dict with to-from tuples as keys and sim power as values for debugging
-	edgeTuplePower = {}
-	#edgeTupleNames = dict with to-from tuples as keys and names as values for debugging
-	edgeTupleNames = {}
-	#edgeTupleFaultNames = dict with to-from tuples as keys and the name of the Fault as the only value
-	edgeTupleFaultNames = {}
-	#edgeTupleProtDevs = dict with to-from tuples as keys and the initial of the type of protective device as the value
-	edgeTupleProtDevs = {}
-	#linePhases = dictionary containing the number of phases on each line for line-width purposes
-	linePhases = {}
-	edgePower = {}
-	for edge in edgeCurrentSum:
-		for obj in tree.values():
-			obname = obj.get('name','').replace('"','')
-			if obname == edge:
-				objType = obj.get('object')
-				nodeFrom = obj.get('from')
-				nodeTo = obj.get('to')
-				coord = (nodeFrom, nodeTo)
-				currVal = edgeCurrentSum.get(edge)
-				voltVal = avg([nodeVolts.get(nodeFrom), nodeVolts.get(nodeTo)])
-				power = (currVal * voltVal)/1000
-				lineRating = ratings.get(edge) or 10.0**9 # Unrated, or rated 0.
-				edgePerUnitVal = (edgeCurrentMax.get(edge))/lineRating
-				edgeTupleCurrents[coord] = "{0:.2f}".format(currVal)
-				edgeTuplePower[coord] = "{0:.2f}".format(power)
-				edgePower[edge] = power
-				edgeValsPU[edge] = edgePerUnitVal
-				edgeTupleValsPU[coord] = "{0:.2f}".format(edgePerUnitVal)
-				edgeTupleNames[coord] = edge
-				if faultLoc == edge:
-					edgeTupleFaultNames[coord] = "FAULT: " + edge
-				phaseStr = obj.get('phases','').replace('"','').replace('N','').replace('S','')
-				numPhases = int(phaseStr) if phaseStr.isdigit() else len(phaseStr) # OpenDSS feeders give a count, GridLAB-D feeders the letters.
-				if (numPhases < 1) or (numPhases > 3):
-					numPhases = 1
-				linePhases[edge] = numPhases
-				# Protective devices get their letter, and ! when a phase opened or blew.
-				opened = objType in PROT_DEVICES and ('BLOWN' if objType == 'fuse' else 'OPEN') in states.get(obname, {}).values()
-				edgeTupleProtDevs[coord] = PROT_DEVICES.get(objType, '') + ('!' if opened else '')
-	#define which dict will be used for edge line color
-	edgeColors = edgeValsPU
-	#define which dict will be used for edge label
-	edgeLabels = edgeTupleValsPU
-	# Build the graph.
-	fGraph = feeder.treeToNxGraph(tree)
-	# TODO: consider whether we can set figsize dynamically.
-	wlVal = int(math.sqrt(float(rezSqIn)))
-	voltChart = plt.figure(figsize=(wlVal, wlVal))
-	plt.axes(frameon = 0)
-	plt.axis('off')
-	voltChart.gca().set_aspect('equal')
-	plt.tight_layout()
-	#set axes step equal
+	graph = feeder.treeToNxGraph(tree)
 	if neatoLayout:
-		# HACK: work on a new graph without attributes because graphViz tries to read attrs.
-		cleanG = nx.Graph(fGraph.edges())
-		cleanG.add_nodes_from(fGraph)
-		# positions = graphviz_layout(cleanG, prog='neato')
-		positions = nx.kamada_kawai_layout(cleanG)
-		positions = {k:(1000 * positions[k][0],1000 * positions[k][1]) for k in positions} # get out of array notation		
+		positions = {name: tuple(point) for name, point in nx.kamada_kawai_layout(graph).items()}
 	else:
-		remove_nodes = [n for n in fGraph if fGraph.nodes[n].get('pos', (0, 0)) == (0, 0)]
-		fGraph.remove_nodes_from(remove_nodes)
-		positions = {n:fGraph.nodes[n].get('pos',(0,0)) for n in fGraph}
-	# Need to get edge names from pairs of connected node names.
-	edgeNames = []
-	for e in fGraph.edges():
-		edgeNames.append((fGraph.edges[e].get('name','BLANK')).replace('"',''))
-	#create custom colormap
-	if customColormap:
-		if scaleMin != None and scaleMax != None:
-			scaleDif = scaleMax - scaleMin
-			custom_cm = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',[(scaleMin,'blue'),(scaleMin+(0.12*scaleDif),'darkgray'),(scaleMin+(0.56*scaleDif),'darkgray'),(scaleMin+(0.8*scaleDif),'red')])
-			vmin = scaleMin
-			vmax = scaleMax
-		else:
-			custom_cm = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',[(0.0,'blue'),(0.15,'darkgray'),(0.7,'darkgray'),(1.0,'red')])
-			vmin = 0
-			vmax = 1.25
-		custom_cm.set_under(color='black')
-	else:
-		custom_cm = plt.colormaps.get_cmap('viridis')
-		if scaleMin != None and scaleMax != None:
-			vmin = scaleMin
-			vmax = scaleMax
-		else:
-			vmin = None
-			vmax = None
-	drawColorbar = False
-	emptyColors = {}
-	#draw edges with or without colors
-	if edgeCol != None:
-		drawColorbar = True
-		if edgeCol == "Current":
-			edgeList = [edgeCurrentSum.get(n,1) for n in edgeNames]
-			drawColorbar = True
-		elif edgeCol == "Power":
-			edgeList = [edgePower.get(n,1) for n in edgeNames]
-			drawColorbar = True
-		elif edgeCol == "Rating":
-			edgeList = [ratings.get(n, 10.0**9) for n in edgeNames]
-			drawColorbar = True
-		elif edgeCol == "PercentOfRating":
-			edgeList = [edgeValsPU.get(n,.5) for n in edgeNames]
-			drawColorbar = True
-		else:
-			edgeList = [emptyColors.get(n,.6) for n in edgeNames]
-			print("WARNING: edgeCol property must be 'Current', 'Power', 'Rating', 'PercentOfRating', or None")
-	else:
-		edgeList = [emptyColors.get(n,.6) for n in edgeNames]
-	edgeIm = nx.draw_networkx_edges(
-		fGraph,
-		pos = positions,
-		edge_color = edgeList,
-		width = [linePhases.get(n,1) for n in edgeNames],
-		edge_cmap = custom_cm
-	)
-	#draw edge labels
-	if edgeLabs != None:
-		if edgeLabs == "Name":
-			edgeLabels = edgeTupleNames
-		elif edgeLabs == "Fault":
-			edgeLabels = edgeTupleFaultNames
-		elif edgeLabs == "Value":
-			if edgeCol == "Current":
-				edgeLabels = edgeTupleCurrents
-			elif edgeCol == "Power":
-				edgeLabels = edgeTuplePower
-			elif edgeCol == "Rating":
-				edgeLabels = edgeTupleRatings
-			elif edgeCol == "PercentOfRating":
-				edgeLabels = edgeTupleValsPU
-			else:
-				edgeLabels = None
-				print("WARNING: edgeCol property cannot be set to None when edgeLabs property is set to 'Value'")
-		elif edgeLabs == "ProtDevs":
-			edgeLabels = edgeTupleProtDevs
-		else:
-			edgeLabs = None
-			print("WARNING: edgeLabs property must be either 'Name', 'Value', or None")
-	if edgeLabs != None:
-		if edgeLabels is None:
-			edgeLabels = {(u, v): data for u, v, data in fGraph.edges(data=True)} # The labels networkx draws when given none.
-		# networkx takes a line whose two ends share a position for a self-loop and raises an error on its label, so those
-		# labels are drawn here, at that point, in networkx's style.
-		atPoint = {edge: label for edge, label in edgeLabels.items() if positions[edge[0]] == positions[edge[1]]}
-		nx.draw_networkx_edge_labels(fGraph, pos=positions, font_size=8,
-			edge_labels={edge: label for edge, label in edgeLabels.items() if edge not in atPoint})
-		for edge, label in atPoint.items():
-			plt.text(*positions[edge[0]], str(label), size=8, ha='center', va='center', bbox=dict(boxstyle='round', ec='white', fc='white'))
-	# draw nodes with or without color
-	if nodeCol != None:
-		if nodeCol == "Voltage":
-			nodeList = [nodeVolts.get(n,1) for n in fGraph.nodes()]
-			drawColorbar = True
-		elif nodeCol == "VoltageImbalance":
-			nodeList = [voltImbalances.get(n,1) for n in fGraph.nodes()]
-			drawColorbar = True
-		elif nodeCol == "perUnitVoltage":
-			nodeList = [nodeVoltsPU.get(n,.5) for n in fGraph.nodes()]
-			drawColorbar = True
-		elif nodeCol == "perUnit120Voltage":
-			nodeList = [nodeVoltsPU120.get(n,120) for n in fGraph.nodes()]
-			drawColorbar = True
-		else:
-			nodeList = [emptyColors.get(n,1) for n in fGraph.nodes()]
-			print("WARNING: nodeCol property must be 'Voltage', 'VoltageImbalance', 'perUnitVoltage', 'perUnit120Voltage', or None")
-	else:
-		nodeList = [emptyColors.get(n,.6) for n in fGraph.nodes()]
+		graph.remove_nodes_from([n for n, data in graph.nodes(data=True) if data.get('pos', (0, 0)) == (0, 0)])
+		# The feeder stores (latitude, longitude). Plot longitude on the horizontal axis.
+		positions = {n: data['pos'][::-1] for n, data in graph.nodes(data=True)}
 
-	nodeIm = nx.draw_networkx_nodes(fGraph,
-		pos = positions,
-		node_color = nodeList,
-		linewidths = 0,
-		node_size = 30,
-		vmin = vmin,
-		vmax = vmax,
-		cmap = custom_cm)
-	#draw node labels
-	nodeLabels = {}
-	if nodeLabs != None:
-		if nodeLabs == "Name":
-			nodeLabels = nodeNames
-		elif nodeLabs == "Value":
-			if nodeCol == "Voltage":
-				nodeLabels = nodeVolts
-			elif nodeCol == "VoltageImbalance":
-				nodeLabels = voltImbalances
-			elif nodeCol == "perUnitVoltage":
-				nodeLabels = nodeVoltsPU
-			elif nodeCol == "perUnit120Voltage":
-				nodeLabels = nodeVoltsPU120
-			else:
-				nodeLabels = None
-				print("WARNING: nodeCol property cannot be set to None when nodeLabs property is set to 'Value'")
-		#HACK: add hidden node label option for displaying specified load name
-		elif nodeLabs == "Load":
-			nodeLabels = nodeLoadNames
+	# A measured zero (e.g. after a fault) is distinct from a missing measurement.
+	nodeValues, nodeLabels = {}, {}
+	for node in graph:
+		if nodeLabs == 'Name':
+			nodeLabels[node] = node
+		elif nodeLabs == 'Load' and node == loadLoc:
+			nodeLabels[node] = 'LOAD: ' + node
+		if node not in volts:
+			continue
+		active = [v for v in volts[node] if v]
+		mean = sum(active) / len(active) if active else 0
+		if nodeCol == 'Voltage':
+			nodeValues[node] = mean
+		elif nodeCol == 'VoltageImbalance' and len(active) == 3:
+			nodeValues[node] = 100 * (max(active) - min(active)) / mean
+		elif nodeCol in ('perUnitVoltage', 'perUnit120Voltage') and bases.get(node):
+			nodeValues[node] = mean / bases[node] * (120 if nodeCol == 'perUnit120Voltage' else 1)
+		if nodeLabs == 'Value' and node in nodeValues:
+			nodeLabels[node] = f'{nodeValues[node]:.2f}'
+
+	edgeValues, edgeLabels, widths = {}, {}, []
+	for edge in graph.edges:
+		data = graph.edges[edge]
+		name = data.get('name', '').strip('"')
+		kind = data.get('object')
+		phases = str(data.get('phases', '')).strip('"')
+		count = int(phases) if phases.isdigit() else sum(p in phases for p in 'ABC')
+		widths.append(count if 1 <= count <= 3 else 1)
+		amps = currents.get(name)
+		rating = ratings.get(name)
+		# GridLAB-D transformer configurations give kVA, while the map compares amperes.
+		# Convert to primary amps using the rated phase-to-neutral voltage.
+		if kind == 'transformer' and rating and ('configuration' in data or any(
+			isinstance(v, dict) and v.get('omfEmbeddedConfigObject', '').startswith('configuration ') for v in data.values())):
+			base = bases.get(data['from'])
+			rating = rating * 1000 / (count * base) if count and base else None
+		if edgeCol == 'Rating' and rating:
+			edgeValues[edge] = rating
+		elif edgeCol == 'PercentOfRating' and amps and rating:
+			edgeValues[edge] = 100 * max(amps) / rating
+		elif edgeCol == 'Current' and amps:
+			edgeValues[edge] = sum(amps)
+		elif edgeCol == 'Power' and amps and data['from'] in volts:
+			# The solver reports current at the from end, including on transformers.
+			edgeValues[edge] = sum(i * v for i, v in zip(amps, volts[data['from']])) / 1000
+
+		if edgeLabs == 'Name' and name:
+			edgeLabels[edge] = name
+		elif edgeLabs == 'Fault' and name and name == faultLoc:
+			edgeLabels[edge] = 'FAULT: ' + name
+		elif edgeLabs == 'Value' and edge in edgeValues:
+			edgeLabels[edge] = f'{edgeValues[edge]:.2f}'
+		elif edgeLabs == 'ProtDevs' and kind in PROT_DEVICES:
+			opened = ('BLOWN' if kind == 'fuse' else 'OPEN') in states.get(name, {}).values()
+			edgeLabels[edge] = PROT_DEVICES[kind] + ('!' if opened else '')
+
+	size = math.sqrt(float(rezSqIn))
+	chart, ax = plt.subplots(figsize=(size, size))
+	ax.set_axis_off()
+	ax.set_aspect('equal')
+	cmap = plt.get_cmap('viridis')
+	if customColormap:
+		cmap = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',
+			[(0, 'blue'), (.15, 'darkgray'), (.7, 'darkgray'), (1, 'red')])
+		cmap.set_under('black')
+	units = {'Voltage': 'Voltage (V)', 'VoltageImbalance': 'Voltage imbalance (%)',
+		'perUnitVoltage': 'Voltage (p.u.)', 'perUnit120Voltage': '120 V base (V)',
+		'Current': 'Current (A)', 'Power': 'Apparent power (kVA)', 'Rating': 'Rating (A)',
+		'PercentOfRating': 'Loading (%)'}
+
+	def colors(items, values, metric, low=None, high=None):
+		"""Use the same normalization for the visible measurements and their legend."""
+		if not values:
+			return ['lightgray'] * len(items)
+		lower = min(values.values()) if low is None else low
+		upper = max(values.values()) if high is None else high
+		if lower >= upper:
+			if low is not None and high is not None:
+				raise ValueError('Color Scale Max must be greater than Color Scale Min.')
+			if low is None:
+				lower = upper - (abs(upper) * .01 or 1)
+			if high is None:
+				upper += abs(lower) * .01 or 1
+		scale = matplotlib.cm.ScalarMappable(norm=matplotlib.colors.Normalize(lower, upper), cmap=cmap)
+		chart.colorbar(scale, ax=ax, label=units[metric])
+		return [scale.to_rgba(values[key]) if key in values else matplotlib.colors.to_rgba('lightgray') for key in items]
+
+	def bound(value):
+		if value in (None, '', 'None'):
+			return None
+		value = float(value)
+		if not math.isfinite(value):
+			raise ValueError('Color scale limits must be finite.')
+		return value
+
+	low, high = bound(scaleMin), bound(scaleMax)
+	if customColormap and low is None and high is None and nodeCol in ('perUnitVoltage', 'perUnit120Voltage'):
+		low, high = 0, 1.25 if nodeCol == 'perUnitVoltage' else 150
+	nodeColors = colors(graph.nodes, nodeValues, nodeCol, low, high)
+	edgeColors = colors(graph.edges, edgeValues, edgeCol)
+	nx.draw_networkx_edges(graph, pos=positions, width=widths, edge_color=edgeColors, ax=ax)
+	nx.draw_networkx_nodes(graph, pos=positions, node_color=nodeColors, linewidths=0, node_size=30, ax=ax)
+	if nodeLabels:
+		nx.draw_networkx_labels(graph, pos=positions, labels=nodeLabels, font_size=8, ax=ax)
+	# NetworkX treats coincident endpoints as a self-loop and cannot label them.
+	separate = {}
+	for edge, label in edgeLabels.items():
+		if positions[edge[0]] == positions[edge[1]]:
+			ax.text(*positions[edge[0]], label, size=8, ha='center', va='center',
+				bbox=dict(boxstyle='round', ec='white', fc='white'))
 		else:
-			nodeLabs = None
-			print("WARNING: nodeLabs property must be either 'Name', 'Value', or None")
-	if nodeLabs != None:
-		nodeLabelsIm = nx.draw_networkx_labels(fGraph,
-			pos = positions,
-			labels = nodeLabels,
-			font_size = 8)
-	plt.sci(nodeIm)
-	# plt.clim(110,130)
-	if drawColorbar:
-		plt.colorbar()
-	return voltChart
+			separate[edge] = label
+	if separate:
+		nx.draw_networkx_edge_labels(graph, pos=positions, font_size=8, edge_labels=separate, ax=ax)
+	return chart
 
 def _readFeeder(path):
 	''' Return the tree and attachments of the GridLAB-D .glm file or OMF .omd file at path. '''

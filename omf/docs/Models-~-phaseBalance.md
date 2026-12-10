@@ -54,12 +54,12 @@ The run usually takes a few minutes. GridLAB-D runs three times to solve and dra
 |---|---|---|---|
 | Node Coloring By (`nodeCol`) | Per-Unit Voltage (`perUnitVoltage`) | Voltage (V), Voltage Imbalance (%), Per-Unit Voltage (unitless), 120 V Scaled Per-Unit Voltage (V), No Node Coloring | The value used to color nodes. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | Geospatial, Force Directed | Geospatial uses the feeder's coordinates. Force Directed spaces elements evenly and is useful for feeders without coordinates. |
-| Line Coloring By (`edgeCol`) | No Line Coloring (`None`) | Current (A), Power (W), Line Rating (A), Current vs. Line Rating (%), No Line Coloring | The value used to color lines. |
+| Line Coloring By (`edgeCol`) | No Line Coloring (`None`) | Current (A), Apparent Power (kVA), Line Rating (A), Current vs. Line Rating (%), No Line Coloring | The value used to color lines. Apparent power sums the phase kVA at the sending end. Line colors use their own automatic scale. |
 | Node Labels (`nodeLabs`) | No Label (`None`) | Component Name, Simulation Value, No Label | Text labels on nodes. |
 | Line Labels (`edgeLabs`) | No Label (`None`) | Component Name, Fault Location, Simulation Value, Protective Devices, No Label | Text labels on lines. Fault Location shows no labels because this model does not place a fault. Protective Devices marks fuses (F), switches (S), reclosers (R) and sectionalizers (X). Simulation Value needs a Line Coloring By choice other than No Line Coloring. |
 | Color Map (`customColormap`) | Viridis (`False`) | Viridis; Gray, Red, Blue | The color gradient. |
-| Color Min (`colorMin`) | 0.92 | number or `auto` (lower case) | The lower end of the color scale, in the units of the coloring value. |
-| Color Max (`colorMax`) | 1.08 | number or `auto` (lower case) | The upper end of the color scale. |
+| Color Min (`colorMin`) | 0.92 | number or `auto` (lower case) | The lower end of the node color scale, in the selected node units. |
+| Color Max (`colorMax`) | 1.08 | number or `auto` (lower case) | The upper end of the node color scale. |
 | Image Resolution (sq. in.) (`rezSqIn`) | 225 | 1 to 9999 | The map image size. |
 
 There are no file uploads.
@@ -136,7 +136,7 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 - With the default Strategy = constant and a leading Constant Power Factor (any value above 1, including the default 1.10), the code writes the PV loads' complex power without a sign between the real and imaginary parts, for example `-4500.02179.4j`. GridLAB-D cannot read this as the intended value, so the Controlled case results are not valid. A Constant Power Factor of exactly 1.0 writes the setpoint as `None`. Lagging values (below 1) are written with a correct sign. Use Strategy = decentralized to see the Steinmetz controller's results.
 - Strategy = constant only changes Delta-connected PV. With Wye connection the Controlled case always shows the controller's `Q_Out` setpoints.
 - Objective Function = Phase to Phase (I0) cannot be combined with PV Connection = Delta. The run stops with an error.
-- If you re-open a model after changing Objective Function to Phase to Phase, or Line Coloring By to Current vs. Line Rating, the dropdown may show a different value from the one saved. Check those dropdowns before running again.
+- If you re-open a model after changing Objective Function to Phase to Phase, the dropdown may show a different value from the one saved. Check that dropdown before running again.
 - Zip Code and Discount Rate are not used.
 - "Avg motor value ($/MW)" is used as dollars per three-phase bus, not per MW. Every load or node object with phases A, B and C counts as a motor, including plain three-phase junction nodes. So Motor Inefficiency is the same in all three cases and does not depend on unbalance.
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.
