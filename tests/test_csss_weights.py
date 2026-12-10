@@ -21,3 +21,14 @@ class SourceWeightsTests(unittest.TestCase):
                     model['costFunction'] = cost
                     separation.updateSourceObj('home')
                     self.assertAlmostEqual(model['obj'].value, expected)
+
+
+class TuningTests(unittest.TestCase):
+    def test_cyclic_variance_filter_preserves_one_weight_per_time(self):
+        from omf.solvers.CSSS.SolarDisagg import convolve_cyc
+
+        values = [1., 3., 5.]
+        np.testing.assert_allclose(convolve_cyc(values, [1]), values)
+        np.testing.assert_allclose(convolve_cyc(values, [.5, .5]), [3, 2, 4])
+        np.testing.assert_allclose(convolve_cyc(values, [.5, .5], left=False), [2, 4, 3])
+        np.testing.assert_allclose(convolve_cyc(values, np.ones(12) / 12), [3, 3, 3])

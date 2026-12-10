@@ -542,17 +542,8 @@ def convolve_cyc(x, filt, left = True):
     """
     Perform convolve cyc processing for the wrapped solver workflow.
     """
-    if (len(filt) % 2) == 1:
-        pad_l = np.int((len(filt)-1)/2)
-        pad_r = pad_l
-    elif left:
-        pad_l = np.int(len(filt)/2)
-        pad_r = pad_l-1
-    else:
-        pad_r = np.int(len(filt)/2)
-        pad_l = pad_r-1
-
-
-    x = np.concatenate([x[-pad_l:], x, x[:pad_r]])
-    x = np.convolve(x, filt, mode = 'valid')
-    return(x)
+    # Even filters have two possible center positions. Wrap as many times as
+    # necessary for a short series, including zero padding for a single tap.
+    pad_l = len(filt) // 2 if left else (len(filt) - 1) // 2
+    pad_r = len(filt) - 1 - pad_l
+    return np.convolve(np.pad(x, (pad_l, pad_r), mode='wrap'), filt, mode='valid')
