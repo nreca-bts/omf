@@ -87,10 +87,10 @@ def work(modelDir, inputDict):
 	batteryPowerReplaceYear = float(inputDict['batteryPowerReplaceYear'])
 	batteryCapacityReplaceYear = float(inputDict['batteryCapacityReplaceYear'])
 	dieselGenCost = float(inputDict['dieselGenCost'])
-	solarMin = float(inputDict['solarMin'])
-	windMin = float(inputDict['windMin'])
-	batteryPowerMin = float(inputDict['batteryPowerMin'])
-	batteryCapacityMin = float(inputDict['batteryCapacityMin'])
+	solarMin = float(inputDict['solarMin']) if solar else 0
+	windMin = float(inputDict['windMin']) if wind else 0
+	batteryPowerMin = float(inputDict['batteryPowerMin']) if battery else 0
+	batteryCapacityMin = float(inputDict['batteryCapacityMin']) if battery else 0
 	solarMax = float(inputDict['solarMax'])
 	windMax = float(inputDict['windMax'])
 	batteryPowerMax = float(inputDict['batteryPowerMax'])
