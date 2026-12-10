@@ -1,7 +1,9 @@
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from PIL import Image
 
@@ -48,3 +50,24 @@ class RFCoverageTests(unittest.TestCase):
             download.return_value.status_code = 404
             with self.assertRaisesRegex(RuntimeError, 'No digital elevation'):
                 rfCoverage.work(self.folder, self.inputs | dict(elevation='digitalElevationModel'))
+
+    def test_converter_must_write_the_expected_nonempty_sdf(self):
+        archive = io.BytesIO()
+        with ZipFile(archive, 'w') as z:
+            z.writestr('N34W101.hgt', b'elevation data')
+
+        def convert(src, cwd):
+            self.assertEqual(Path(src).name, 'N34W101.hgt')
+            if content is not None:
+                (Path(cwd) / '34:35:100:101.sdf').write_bytes(content)
+            return 0
+
+        for content in (None, b''):
+            with self.subTest(content=content), patch.object(rfCoverage.requests, 'get') as download, \
+                    patch.object(rfCoverage.splat_solver, 'run_srtm2sdf', side_effect=convert), \
+                    patch.object(rfCoverage.splat_solver, 'run') as solver:
+                download.return_value.status_code = 200
+                download.return_value.content = archive.getvalue()
+                with self.assertRaisesRegex(RuntimeError, 'nonempty 34:35:100:101.sdf'):
+                    rfCoverage.work(self.folder, self.inputs | dict(elevation='digitalElevationModel'))
+                solver.assert_not_called()

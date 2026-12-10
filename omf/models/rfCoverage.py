@@ -39,8 +39,14 @@ def _terrain(lat, lon, directory):
 				tmp.write(response.content)
 				with ZipFile(tmp) as zipper, zipper.open(tile.name) as src, tile.open('wb') as dst:
 					shutil.copyfileobj(src, dst)
+			# srtm2sdf writes south:north:east:west.sdf in its working directory (degrees west).
+			sdf = tile.parent / f'{north}:{north + 1}:{west - 1}:{west}.sdf'
+			if sdf.exists():
+				raise RuntimeError(f'Unexpected existing elevation file {sdf.name}.')
 			if splat_solver.run_srtm2sdf(str(tile), cwd=directory) != 0:
 				raise RuntimeError(f'Failed to convert elevation tile {tile.name}.')
+			if not sdf.is_file() or sdf.stat().st_size == 0:
+				raise RuntimeError(f'Conversion of {tile.name} did not produce a nonempty {sdf.name}.')
 			tile.unlink()
 			tiles += 1
 	if not tiles:
