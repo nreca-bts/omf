@@ -404,9 +404,9 @@ class svmNextDayPeakTime:
 		y = df.tmr_peak_time
 		metric = metric_string_to_function.get(metric, np.nan)
 		results = self._cv_predict(
-			csv, random_state=random_state, splits=splits if splits else 3
+			df=df, random_state=random_state, splits=splits if splits else 3
 		)
-		return metric(y, results, **kwargs)
+		return metric(y, results["hour_pred"], **kwargs)
 
 	def _cv_predict(
 		self, csv=None, df=None, random_state=None, splits=3
