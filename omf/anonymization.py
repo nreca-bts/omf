@@ -586,50 +586,15 @@ def tranAddNoise(inNetwork, noisePerc):
 			arrayId += 1
 
 def tranShuffleLoadsAndGens(inNetwork, shufPerc):
-	#Fixed, tested
-	''' Shuffle the parent properties between all load and gen objects in the inNetwork transmission system. '''
-	shufPerc = float(shufPerc)
-	# Shuffle Qd and Pd
-	qParents = []
-	pParents = []
-	busId = 0
-	for i in inNetwork['bus'].keys():
-		if 'Qd' in inNetwork['bus'][i].keys():
-			qParents.append(inNetwork['bus'][i]['Qd'])
-		if 'Pd' in inNetwork['bus'][i].keys():
-			pParents.append(inNetwork['bus'][i]['Pd'])
-		busId += 1
-	random.shuffle(qParents)
-	random.shuffle(pParents)
-	qIdx = 0
-	pIdx = 0
-	busId = 0
-	for i in inNetwork['bus'].keys():
-		if random.randint(0,100) < shufPerc:
-			if 'Qd' in inNetwork['bus'][i].keys():
-				inNetwork['bus'][i]['Qd'] = qParents[qIdx]
-				qIdx += 1
-			if 'Pd' in inNetwork['bus'][i].keys():
-				inNetwork['bus'][i]['Pd'] = pParents[pIdx]
-				pIdx += 1
-		busId += 1
-	# Shuffle Generators
-	genParents = []
-	genId = 0
-	for i in inNetwork['gen'].keys():
-		if 'bus' in inNetwork['gen'][i].keys():
-			genParents.append(inNetwork['gen'][i]['bus'])
-		genId += 1
-	random.shuffle(genParents)
-	genId = 0
-	genIdx = 0
-	for i in inNetwork['gen'].keys():
-			if 'bus' in inNetwork['gen'][i].keys():
-				if random.randint(0,100) < shufPerc:
-					inNetwork['gen'][i]['bus'] = genParents[genIdx]
-					genIdx += 1
-			genId += 1
-
+	"""Permute selected demand pairs and generator assignments in place."""
+	fraction = float(shufPerc) / 100
+	for table, fields in [('bus', ('Pd', 'Qd')), ('gen', ('bus',))]:
+		selected = [row for row in inNetwork[table].values()
+			if all(k in row for k in fields) and random.random() < fraction]
+		values = [tuple(row[k] for k in fields) for row in selected]
+		random.shuffle(values)
+		for row, assignment in zip(selected, values):
+			row.update(zip(fields, assignment))
 
 def _tests():
 	'''TODO: Possible issues with distSmoothLoads()?'''
