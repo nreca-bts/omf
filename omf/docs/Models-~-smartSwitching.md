@@ -51,7 +51,7 @@ Enter nonnegative values for the prices, customer load and sustained outage thre
 
 - `Start`: outage start, `YYYY-MM-DD HH:MM:SS`.
 - `Finish`: outage end, `YYYY-MM-DD HH:MM:SS`.
-- `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. Both numbers must include a decimal point. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
+- `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
 
 Each row is matched to the line it lies on, then replayed as a manual GridLAB-D outage on that line. Events must fall inside the simulated period that starts at Simulation Start Time.
 
@@ -118,8 +118,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
   - The Pareto curve treats Param. 1 as the shape and Param. 2 as the scale.
   - The Gamma curve uses 1/Param. 2 as its location, so Param. 2 = 0 makes the run fail.
 - CSV mode limitations:
-  - Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. A row that matches no line is passed to GridLAB-D with the line name `None`.
-  - Node coordinates are looked up by partial name match, which can pick the wrong node when one node name contains another.
+  - The model uses exact node names for line endpoints. Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. An unmatched location stops the run and appears in the error message.
 - The feeder must work with GridLAB-D's radial `fault_check` and must contain meters or parent-less loads. Otherwise the run stops with "No meters detected on the circuit".
 
 ## Related Models

@@ -317,88 +317,37 @@ def manualOutageStatsOutage(numberOfCustomers, mc_orig, sustainedOutageThreshold
 def manualOutageObject(pathToOmd, pathToCsv, workDir):
 	'helper function which takes in a feeder system and set of manual outages, and returns a set of GridLab-D manual outage objects'
 
-	def nodeToCoords(outageMap, nodeName):
-		'get the latitude and longitude of a given node in string format'
-		coords = ''
-		for key in outageMap['features']:
-			if (nodeName in key['properties'].get('name','')):
-				current = key['geometry']['coordinates']
-				p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture integer values
-				array = [float(i) for i in p.findall(str(current))]
-				coord1 = array[0]
-				coord2 = array[1]
-				coords = str(coord1) + ' ' + str(coord2)
-		return coords
-
-	def locationToName(location, lines):
-		'get the name of the line component associated with a given location (lat/lon)'
-		p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
-		coord = [float(i) for i in p.findall(location)]  # Convert strings to float
-		coordLat = coord[0]
-		coordLon = coord[1]
-		# get the coordinates of the two points that make up the edges of the line
-		row_count_lines = lines.shape[0]
-		row = 0
-		while row < row_count_lines:
-			p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
-			coord1 = [float(i) for i in p.findall(lines.loc[row, 'coords1'])]  # Convert strings to float
-			coord1Lat = coord1[0]
-			coord1Lon = coord1[1]
-			p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
-			coord2 = [float(i) for i in p.findall(lines.loc[row, 'coords2'])]  # Convert strings to float
-			coord2Lat = coord2[0]
-			coord2Lon = coord2[1]
-			# use the triangle property to see if the new point lies on the line
-			dist1 = math.sqrt((coordLat - coord1Lat)**2 + (coordLon - coord1Lon)**2)
-			dist2 = math.sqrt((coord2Lat - coordLat)**2 + (coord2Lon - coordLon)**2)
-			dist3 = math.sqrt((coord2Lat - coord1Lat)**2 + (coord2Lon - coord1Lon)**2)
-			#threshold value just in case the component is not exactly in between the two points given
-			threshold = 10e-10
-			# triangle property with threshold
-			if (dist1 + dist2 - dist3) < threshold:
-				name = lines.loc[row, 'line_name']
-				return name
-			row += 1
-		# if the location does not lie on any line, return 'None' (good for error testing)
-		name = 'None'
-		return name
-
-	# create a DataFrame with the line name and the coordinates of its edges
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
-	outageMap = geo.omdGeoJson(pathToOmd, conversion = False)
-	mc = pd.read_csv(pathToCsv)
-	with open(workDir + '/lines.csv', mode='w', newline='') as lines:
-		fieldnames = ['line_name', 'coords1', 'coords2']
-		writer = csv.DictWriter(lines, fieldnames)
+	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
+	points = {feature['properties']['name']: tuple(feature['geometry']['coordinates'])
+		for feature in outageMap['features'] if feature['geometry']['type'] == 'Point'}
+	segments = []
+	with open(pJoin(workDir, 'lines.csv'), 'w', newline='') as lines:
+		writer = csv.writer(lines)
+		writer.writerow(['line_name', 'coords1', 'coords2'])
+		for line in tree.values():
+			if line.get('object') not in ('underground_line', 'overhead_line', 'triplex_line'):
+				continue
+			start, end = points[line['from']], points[line['to']]
+			segments.append((line['name'], start, end, math.dist(start, end)))
+			writer.writerow([line['name'], ' '.join(map(str, start)), ' '.join(map(str, end))])
 
-		writer.writeheader()
+	def lineAt(location):
+		try:
+			lon, lat = map(float, re.split(r'[,\s]+', str(location).strip(' ()[]')))
+		except ValueError as exc:
+			raise ValueError(f'Expected longitude and latitude for outage location {location!r}.') from exc
+		for name, start, end, length in segments:
+			if math.dist(start, (lon, lat)) + math.dist((lon, lat), end) - length < 1e-9:
+				return name
+		raise ValueError(f'Outage location {location!r} does not match a feeder line.')
 
-		for key in tree.keys():
-			obtype = tree[key].get('object','')
-			if obtype == 'underground_line' or obtype == 'overhead_line' or obtype == 'triplex_line':
-				writer.writerow({'line_name': tree[key]['name'], 'coords1': nodeToCoords(outageMap, tree[key]['from']), 'coords2': nodeToCoords(outageMap, tree[key]['to'])})
-
-	lines.close()
-
-	lines = pd.read_csv(workDir + '/lines.csv')
-
-	# create DataFrame with all the necessary info to create a manual GridLAB-D
-	with open(workDir + '/gridlabd.csv', mode='w', newline='') as gld:
-
-		fieldnames = ['Start', 'Finish', 'Object Name']
-		writer = csv.DictWriter(gld, fieldnames)
-
-		writer.writeheader()
-
-		row = 0
-		row_count_mc = mc.shape[0]
-		while row < row_count_mc:
-			writer.writerow({'Start': mc.loc[row, 'Start'], 'Finish': mc.loc[row, 'Finish'], 'Object Name': locationToName(str(mc.loc[row, 'Location']), lines)})
-			row += 1
-	gld.close()
-	gld = pd.read_csv(workDir + '/gridlabd.csv', dtype={'Object Name': str}, keep_default_na=False)
-	return gld
+	outages = pd.read_csv(pathToCsv)
+	events = outages[['Start', 'Finish']].copy()
+	events['Object Name'] = outages['Location'].map(lineAt)
+	events.to_csv(pJoin(workDir, 'gridlabd.csv'), index=False)
+	return events
 
 def _addManualEvents(tree, biggestKey, index, mc, exclude_line, faultType):
 	"""Number the included events consecutively so the first matches fault_check."""
