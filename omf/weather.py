@@ -1570,51 +1570,33 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 
 ##################### api.weather.gov Forecast Functions #####################
 
+def _weatherGov_point(latitude, longitude):
+	"""Resolve a point once, including the office that owns its grid."""
+	response = requests.get(f"https://api.weather.gov/points/{latitude},{longitude}")
+	if response.status_code != 200:
+		raise RuntimeError(f"Weather.gov point lookup failed with HTTP {response.status_code}.")
+	point = response.json()["properties"]
+	if any(point.get(coord) in (None, "null") for coord in ("gridX", "gridY")):
+		raise ValueError("No NWS forecast grid is available for these coordinates.")
+	return point
+
+
 def weatherGov_GridPointRequest(latitude: float, longitude: float) -> tuple:
-	'''
+	"""Return the NWS grid coordinates as the original pair of strings."""
+	point = _weatherGov_point(latitude, longitude)
+	return str(point["gridX"]), str(point["gridY"])
 
-	Converts Latitude and Longitude to api.weather.gov gridpoint system
-	Used in newsWeatherForecast function
-	Returns: Tuple of string (gridX, gridY)
-
-	'''
-	base_url = "https://api.weather.gov/points/"
-	request_for_grid = base_url + f"{latitude},{longitude}"
-	grid_data = requests.get(request_for_grid)
-	if grid_data.status_code != 200:
-		raise Exception(f"weatherGov_GridPointRequest(): API request failed :: Request Code: {grid_data.status_code} :: Reason: {grid_data.reason}")
-	grid_data_json = grid_data.json()
-	gridX = grid_data_json["properties"]["gridX"]
-	gridY = grid_data_json["properties"]["gridY"]
-	if gridX == "null" or gridY == "null":
-		print(f"weatherGov_GridPointRequest(): gridX and/or gridY returned null. Lat/Long coordinates inputted are invalid")
-		exit(1)
-	gridCoords = (str(gridX), str(gridY))
-	return gridCoords
-
-	# if gridx and gridy are null it wasn't valid lat/long coordinates?
 
 def weatherGov_forecast(latitude: float, longitude: float, interval="", nws_code="") -> pd.DataFrame:
-	'''
-		Pulls hourly data from the National Weather Service
-		Docs: https://weather-gov.github.io/api/
-		Forecast Formats: [forecast, forecastHourly, forecastGridData]
-		* 6.5 days of forecast data is provided.
-		* Timezone data is encoded in the response as UTC with offset. We strip it.
-		* Temperature is in Fahrenheit
-	'''
-
-	import pandas as pd
-
-	base_url = "https://api.weather.gov/gridpoints"
-	gridCoords = weatherGov_GridPointRequest(latitude=latitude, longitude=longitude)
-	if interval.lower() == "hourly":
-		request_url = f"{base_url}/{nws_code}/{gridCoords[0]},{gridCoords[1]}/forecast/hourly"
-	elif interval.lower == "":
-		request_url = f"{base_url}/{nws_code}/{gridCoords[0]},{gridCoords[1]}/forecast"
-	else:
-		print(f"weatherGov_forecast(): interval value inputted is not 'hourly' or '' - the only 2 accepted values")
-	# print(f"request_url: {request_url}")
+	"""Fetch the regular or hourly forecast with local timestamps and temperatures in Fahrenheit."""
+	interval = interval.lower()
+	if interval not in ("", "hourly"):
+		raise ValueError("Use an empty interval or 'hourly' for an NWS forecast.")
+	point = _weatherGov_point(latitude, longitude)
+	office = nws_code or point["gridId"]
+	grid = f"{point['gridX']},{point['gridY']}"
+	suffix = "/hourly" if interval == "hourly" else ""
+	request_url = f"https://api.weather.gov/gridpoints/{office}/{grid}/forecast{suffix}"
 	response = requests.get(request_url)
 	if response.status_code == 404:
 		raise Exception(f"weatherGov_forecast(): API Request Failed. :: Dataset URL does not exist: {response.url}. Hint: Check coords/grid values")
