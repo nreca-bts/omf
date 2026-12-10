@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
+
 from omf.models import outageCost
 
 
@@ -44,3 +46,16 @@ class OutageGenerationTests(unittest.TestCase):
         with patch.object(outageCost.np.random, 'normal', side_effect=lambda loc, scale: loc):
             result = outageCost.randomFault(self.csv, 1, 'dependent', '6')
         self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:20:00')
+
+    def test_lattice_normalizes_short_histories_and_coincident_locations(self):
+        self.records((10, 'overhead_line,-103 35,bird,TLG,001'),
+                     (30, 'overhead_line,-102 35,bird,TLG,002'))
+        rows = pd.read_csv(self.csv)
+        weights, *_, durations = outageCost.locationMap(rows, 3, pd.DataFrame(), 'dependent')
+        self.assertAlmostEqual(sum(weights), 1)
+        self.assertGreater(weights[1], weights[0])
+        self.assertEqual(durations['-103.05 35.0'], '600.0')
+        for count in (1, 4):
+            same = pd.concat([rows.iloc[:1]] * count, ignore_index=True)
+            weights, *_ = outageCost.locationMap(same, 2, pd.DataFrame(), '0')
+            self.assertEqual(weights, [.25] * 4)

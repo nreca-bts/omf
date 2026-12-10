@@ -429,30 +429,22 @@ def locationMap(mc, gridLines, lines, test):
 	xv = np.linspace(min_lat - (max_lat - min_lat) / 20, max_lat + (max_lat - min_lat) / 20, gridLines)
 	yv = np.linspace(min_lon - (max_lon - min_lon) / 20, max_lon + (max_lon - min_lon) / 20, gridLines)
 
-	# For each lattice point, find the distance of the nth nearest outage, optimizing runtime by searching with KDTrees.
-	# Store heatmap data in the nth_distance array, where the function describing the heatmap is inversely proportional to the distance between the lattice point and its nth nearest neighbor.
-	j = 0
-	nth_distance = []
-	length_xv = len(xv)
-	length_yv = len(yv)
-	while j < length_yv:
-		i = 0
-		while i < length_xv:
-			point = []
-			point.append(xv[i])
-			point.append(yv[j])
-			distances, indices = spatial.KDTree(coords).query(point, k=int(4), p=2)
-			nth_distance.append(1/max(distances))
-			if test == 'dependent':
-				if (str(xv[i]) + ' ' + str(yv[j])) in durLocation.keys():
-					durLocation[str(xv[i]) + ' ' + str(yv[j])] += (' ' + str(coordDuration[indices.item(0)]))
-				else:
-					durLocation[str(xv[i]) + ' ' + str(yv[j])] = str(coordDuration[indices.item(0)])
-			i += 1
-		j += 1
-	# normalize
-	total_distance = sum(nth_distance)
-	nth_distance[:] = [x / total_distance for x in nth_distance]
+	if gridLines < 1:
+		raise ValueError('Number of grid lines must be positive.')
+	# Use the farthest available neighbor for histories shorter than four events.
+	# Flatten in row order so the sampler's quotient and remainder recover y and x.
+	points = np.stack(np.meshgrid(xv, yv), axis=-1).reshape(-1, 2)
+	distances, indices = spatial.KDTree(coords).query(points, k=[1, min(4, len(coords))])
+	radii = distances[:, 1]
+	if (radii == 0).any():
+		# In the inverse-distance limit, coincident cells share all the mass.
+		weights = (radii == 0).astype(float)
+	else:
+		weights = 1 / radii
+	nth_distance = (weights / weights.sum()).tolist()
+	if test == 'dependent':
+		for (x, y), index in zip(points, indices[:, 0]):
+			durLocation[f'{x} {y}'] = str(coordDuration[index])
 
 	return nth_distance, xv, yv, lineNameMeters, durLocation
 
