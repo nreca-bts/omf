@@ -1527,12 +1527,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			raise Exception('PowerModelsONM returned output without powerflow information')
 		powerflowNew = powerflow[timestep-startTime]
 		for generator in list(powerflowNew.get('generator',{}).keys()):
-			entryNew = powerflowNew['generator'][generator]['real power setpoint (kW)'][0]
+			entryNew = math.fsum(powerflowNew['generator'][generator]['real power setpoint (kW)'])
 			if generator in list(powerflowOld.get('generator',{}).keys()):
-				entryOld = powerflowOld['generator'][generator]['real power setpoint (kW)'][0]
+				entryOld = math.fsum(powerflowOld['generator'][generator]['real power setpoint (kW)'])
 			else:
 				entryOld = 0.0
-			if math.sqrt(((entryNew - entryOld)/(entryOld + 0.0000001))**2) > 0.5:
+			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
 				genActions.append({
 				'device':		generator,
 				'time':			str(timestep),
@@ -1544,12 +1544,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		# Battery timeline actions
 		batActions = []		
 		for battery in list(powerflowNew.get('storage',{}).keys()):
-			entryNew = powerflowNew['storage'][battery]['real power setpoint (kW)'][0]
+			entryNew = math.fsum(powerflowNew['storage'][battery]['real power setpoint (kW)'])
 			if battery in list(powerflowOld.get('storage',{}).keys()):
-				entryOld = powerflowOld['storage'][battery]['real power setpoint (kW)'][0]
+				entryOld = math.fsum(powerflowOld['storage'][battery]['real power setpoint (kW)'])
 			else:
 				entryOld = 0.0
-			if math.sqrt(((entryNew - entryOld)/(entryOld + 0.0000001))**2) > 0.5:
+			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
 				batActions.append({
 				'device':		battery,
 				'time':			str(timestep),

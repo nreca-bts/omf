@@ -82,3 +82,14 @@ class RestorationResultsTests(unittest.TestCase):
         result = self.replay()
         self.assertEqual(result['lostKWh'], [0, 7.5, 0])
         self.assertIn('<td>House</td><td>1.0</td>', result['customerOutageHtml'])
+
+    def test_control_timeline_uses_total_kw_instead_of_phase_a(self):
+        self.features.extend([{'geometry': {'type': 'Point', 'coordinates': [-103.1, 35.1]},
+                               'properties': {'name': name}} for name in ('g', 'b')])
+        for hour, values in enumerate(([2, 3, 5], [2, 8, 10], [2, 8, 10])):
+            self.flow[hour] = {'generator': {'g': {'real power setpoint (kW)': values}},
+                               'storage': {'b': {'real power setpoint (kW)': [-x for x in values]}}}
+        report = self.replay()['timelineStatsHtml']
+        self.assertIn('<td>Generator Control</td><td>10.000 kW</td><td>20.000 kW</td>', report)
+        self.assertIn('<td>Battery Control</td><td>-10.000 kW</td><td>-20.000 kW</td>', report)
+        self.assertEqual(report.count('Generator Control'), 2)
