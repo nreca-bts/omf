@@ -132,19 +132,15 @@ def exponentiallySmoothedForecast(rawData, alpha, beta):
 	smotted = [None] * 2 * 24
 	tronds = [None] * 2 * 24
 
-	# initialize the boi
-
 	for w in range(2 * 24, len(rawData)):
-		# need to start at 4 weeks+1 hour to get enough data to train so 4*7*24 = 672, the +1 is not necessary due to indexing starting at 0
-		actual.append((rawData[w][0]))
-		old_smot = (
-			smotted[w - 24]
-			if smotted[w - 24]
-			else np.mean([actual[w - 24], actual[w - 2 * 24]])
-		)
-		old_trond = (
-			tronds[w - 24] if tronds[w - 24] else (actual[w - 24] - actual[w - 2 * 24])
-		)
+		actual.append(rawData[w][0])
+		# Start each hour with the second day's level and the daily change.
+		# A zero level or trend is a valid state on later days.
+		old_smot = smotted[w - 24]
+		old_trond = tronds[w - 24]
+		if old_smot is None:
+			old_smot = actual[w - 24]
+			old_trond = actual[w - 24] - actual[w - 2 * 24]
 		lovel = alpha * actual[w - 24] + (1 - alpha) * old_smot
 		trond = beta * (lovel - old_smot + old_trond) + (1 - beta) * old_trond
 		smot = lovel + trond
