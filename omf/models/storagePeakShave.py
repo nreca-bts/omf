@@ -15,7 +15,7 @@ needed to keep the load on a substation transformer or line under a user-defined
 """
 
 import json, shutil
-from math import inf, ceil
+from math import ceil, fsum, inf, isfinite
 from datetime import datetime as dt, timedelta
 import pulp
 from os.path import join as pJoin
@@ -105,6 +105,12 @@ def work(modelDir, inputDict):
 	inverterEfficiency = float(inputDict.get('inverterEfficiency', 92)) / 100.0
 	# Note: inverterEfficiency is squared to get round trip efficiency.
 	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
+	if batteryCycleLife <= 0 or not 0 < dodFactor <= 1 or not 0 < cellCapacity < inf:
+		raise ValueError('Use positive unit capacity and cycle life, and a depth of discharge above 0% and at most 100%.')
+	if not (0 <= chargeRate < inf and 0 <= dischargeRate < inf):
+		raise ValueError('Charge and discharge ratings must be finite and nonnegative.')
+	if mode in ('arbitrage', 'deferral') and not 0 < battEff <= 1:
+		raise ValueError('AC round-trip efficiency must be above 0% and at most 100%.')
 
 	demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
 	if mode == 'arbitrage':
@@ -117,13 +123,15 @@ def work(modelDir, inputDict):
 	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(12)]
 	monthlyPeakDemand = [max(lDemands) for lDemands in demandByMonth]
 	if mode == 'deferral':
-		# Known bugs: the Capacity Threshold (MVA) is used as MW, and the replacement cost and years must be whole numbers.
+		# Assume unity power factor when converting the MVA limit to kW.
 		threshold = float(inputDict['transformerThreshold']) * 1000
-		avoidedCost, yearsToReplace = int(inputDict['avoidedCost']), int(inputDict['yearsToReplace'])
+		avoidedCost, yearsToReplace = float(inputDict['avoidedCost']), float(inputDict['yearsToReplace'])
 		# This also dispatches the battery.
 		cellQuantity = _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate)
 	else:
 		cellQuantity = float(inputDict['cellQuantity'])
+		if not 0 < cellQuantity < inf:
+			raise ValueError('Unit Quantity must be positive.')
 	battCapacity = cellQuantity * cellCapacity * dodFactor
 	battDischarge = cellQuantity * dischargeRate
 	battCharge = cellQuantity * chargeRate
@@ -139,7 +147,7 @@ def work(modelDir, inputDict):
 			r['battSoC'] = before
 	elif dispatch == 'optimal':
 		ps = [battDischarge] * 12
-		# keep shrinking peak shave (ps) until every month doesn't fully expend the battery
+		# Reduce targets only when the battery cannot supply all the requested energy.
 		while True:
 			SoC = battCapacity
 			incorrect_shave = [False] * 12
@@ -149,12 +157,12 @@ def work(modelDir, inputDict):
 					powerUnderPeak = monthlyPeakDemand[month] - row['power'] - ps[month]
 					charge = (min(powerUnderPeak, battCharge, battCapacity - SoC) if powerUnderPeak > 0
 						else -1 * min(abs(powerUnderPeak), battDischarge, SoC))
-					if charge == -1 * SoC:
+					if powerUnderPeak < -SoC:
 						incorrect_shave[month] = True
 					SoC += charge
 					row['netpower'] = row['power'] + charge
 					row['battSoC'] = SoC
-			ps = [s-1 if incorrect else s for s, incorrect in zip(ps, incorrect_shave)]
+			ps = [max(0, s-1) if incorrect else s for s, incorrect in zip(ps, incorrect_shave)]
 			if not any(incorrect_shave):
 				break
 	elif dispatch == 'daily':
@@ -168,26 +176,19 @@ def work(modelDir, inputDict):
 		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge)
 
 	# ------------------------- CALCULATIONS ------------------------- #
-	_batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife)
-	cycleEquivalents = out['cycleEquivalents']
+	discharged = _batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife)
+	# Cycle life is in equivalent full cycles of nameplate energy.
+	capitalPerKwh = cellCost / (batteryCycleLife * cellCapacity)
 	if mode == 'deferral':
-		# Show the hours of reverse flow as negative.
-		for i, r in enumerate(dc):
-			if r['negative']:
-				out['demand'][i] *= -1
-				out['demandAfterBattery'][i] *= -1
 		out['transformerThreshold'] = threshold * 1000.0 # kW -> W
-		# Avoided Cost Graph. Known bug: the recharge energy is summed from the battery output in W, not kW.
-		retailCost = float(inputDict['retailCost'])
+		# Repeat the study year's recharge requirement over the same period as the carrying cost.
+		rechargePerKwh = float(inputDict['retailCost']) / battEff
 		out['numOfBatteries'] = cellQuantity
-		out['batteryCost'] = cellQuantity * cellCost + sum([t for t in out['batteryDischargekW'] if t > 0])/battEff*retailCost
+		out['batteryCost'] = cellQuantity * cellCost + discharged * rechargePerKwh * yearsToReplace
 		out['avoidedCost'] = float(inputDict['carryingCost']) / 100.0 * avoidedCost * yearsToReplace
-		out['netAvoidedCost'] = out['avoidedCost'] - (cellQuantity * cellCost)
-		# Known bug: the LCOE counts the cost of one unit, not of all of them.
-		lcoeTotCost = cycleEquivalents*battCapacity*retailCost + cellCost/batteryCycleLife*cycleEquivalents
-		out['LCOE'] = lcoeTotCost / (cycleEquivalents * battCapacity)
+		out['netAvoidedCost'] = out['avoidedCost'] - out['batteryCost']
+		out['LCOE'] = rechargePerKwh + capitalPerKwh if discharged else None
 		return out
-	battCostPerCycle = cellQuantity * cellCost / batteryCycleLife
 	if mode == 'arbitrage':
 		# Each month's energy discharged (kWh) and its value at the hourly price, and the energy charged and its cost, divided by the round trip efficiency.
 		months = [[(r['netpower'] - r['power'], price) for r, price in zip(dc, prices) if r['month'] == x] for x in range(12)]
@@ -198,8 +199,7 @@ def work(modelDir, inputDict):
 		out['benefitNet'] = [ds-cc for cc, ds in zip(out['costToRecharge'], out['dischargeSavings'])]
 		out['price'] = prices
 		yearlyBenefit = sum(out['dischargeSavings']) - sum(out['costToRecharge'])
-		lcoeTotCost = (cycleEquivalents*cellQuantity*cellCapacity*chargePriceThreshold) + (battCostPerCycle*cycleEquivalents)
-		out['LCOE'] = lcoeTotCost / (cycleEquivalents * cellCapacity * cellQuantity)
+		out['LCOE'] = chargePriceThreshold + capitalPerKwh if discharged else None
 	else:
 		demandCharge, retailCost = [float(inputDict[x]) for x in ('demandCharge', 'retailCost')]
 		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(12)]
@@ -207,13 +207,12 @@ def work(modelDir, inputDict):
 		ps = [h-s for h, s in zip(monthlyPeakDemand, monthlyPeakNet)]
 
 		# Monthly Cost Comparison Table
-		out['monthlyDemand'] = [sum(lDemand)/1000 for lDemand in demandByMonth]
-		out['monthlyDemandRed'] = [t-p for t, p in zip(out['monthlyDemand'], ps)]
+		out['monthlyDemand'] = monthlyPeakDemand
+		out['monthlyDemandRed'] = monthlyPeakNet
 		out['ps'] = ps
 		out['benefitMonthly'] = [x*demandCharge for x in ps]
 		yearlyBenefit = sum(ps)*demandCharge
-		lcoeTotCost = cycleEquivalents*retailCost + battCostPerCycle*cycleEquivalents
-		out['LCOE'] = lcoeTotCost / (cycleEquivalents*battCapacity)
+		out['LCOE'] = retailCost + capitalPerKwh if discharged else None
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
 
@@ -229,62 +228,86 @@ def _dispatch(dc, wants, battCapacity, battCharge, battDischarge):
 		r['battSoC'] = SoC
 
 def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate):
-	''' Find the number of units that keeps the size of the load at or under the threshold (kW), dispatch them, and return
-	the number. Each hour's load becomes its size, and the row notes whether it was negative (reverse flow). An overload
-	event starts at an hour over the threshold and grows while its summed excess over the threshold stays positive. The
-	largest event's energy over the threshold, divided by the unit charge rating, is the first number tried; units are
-	removed while the battery keeps the load under the threshold, and one is added back when it first fails. Known bugs:
-	an event still going at the end of the year is not counted, and when the first number fails, one more unit is used
-	without trying it. '''
-	for r in dc:
-		r['negative'], r['power'] = r['power'] < 0, abs(float(r['power']))
-	excess = [r['power'] - threshold for r in dc]
-	events, event = [], None
-	for e in excess:
-		if event is None:
-			if e > 0:
-				event = [e]
-		elif sum(event) > 0:
-			event.append(e)
+	''' Find and dispatch the smallest fleet that holds signed hourly loading within ±threshold (kW). '''
+	usable = cellCapacity * dodFactor
+	if any(not isfinite(x) or x <= 0 for x in (usable, chargeRate, dischargeRate)):
+		raise ValueError('Usable capacity and both power ratings must be positive.')
+	loads = [float(r['power']) for r in dc]
+	if not isfinite(threshold) or threshold < 0 or not all(map(isfinite, loads)):
+		raise ValueError('Use a nonnegative capacity threshold and finite hourly loads.')
+	overload = [max(0, abs(p) - threshold) for p in loads]
+	if not any(overload):
+		raise ValueError('Demand Curve does not exceed Threshold Capacity. Lower Threshold Capacity and run again.')
+
+	def feasible(units, save=False):
+		# At the end of the year any stored energy is acceptable. Work backwards to find the
+		# interval of starting energies from which each remaining hour can be served.
+		capacity = units * usable
+		charge, discharge = units * chargeRate, units * dischargeRate
+		# Summing fractional kWh over a full year can round an exactly full fleet above capacity.
+		energyTolerance = max(1e-9, capacity * 1e-11)
+		low, high = 0, capacity
+		ceilings = []
+		for power in reversed(loads):
+			# A positive change charges the battery. Backfeed below -threshold requires charging.
+			minChange = max(-discharge, -threshold - power)
+			maxChange = min(charge, threshold - power)
+			if save:
+				ceilings.append(high)
+			low = max(0, low - maxChange)
+			high = min(capacity, high - minChange)
+			if minChange > maxChange + 1e-9 or low > high + energyTolerance:
+				return False
+		if save:
+			# Start as full as possible and recharge up to the headroom needed for later backfeed.
+			energy = max(0, high)
+			for row, power, ceiling in zip(dc, loads, reversed(ceilings)):
+				change = min(charge, threshold - power, ceiling - energy)
+				row['netpower'] = power + change
+				energy = row['battSoC'] = max(0, energy + change)
+		return True
+
+	# With enough energy for every overload combined and power for either peak, no
+	# recovery between events is needed. Adding units cannot make a feasible year infeasible.
+	lower = 0
+	upper = ceil(max(fsum(overload) / usable, (max(loads) - threshold) / dischargeRate,
+		(-min(loads) - threshold) / chargeRate))
+	while upper - lower > 1:
+		middle = (lower + upper) // 2
+		if feasible(middle):
+			upper = middle
 		else:
-			events.append(sum([x for x in event if x > 0]))
-			event = None
-	assert events, 'Demand Curve does not exceed Threshold Capacity. Lower Threshold Capacity and run again.'
-	units, found = ceil(max(events)/chargeRate), False
-	while True:
-		# Discharge the excess over the threshold, and recharge only up to it.
-		_dispatch(dc, [-e for e in excess], units*cellCapacity*dodFactor, units*chargeRate, units*dischargeRate)
-		if found:
-			return units
-		if all(r['netpower'] <= threshold for r in dc):
-			units -= 1
-		else:
-			units, found = units + 1, True
+			lower = middle
+	if not feasible(upper, save=True):
+		raise ValueError('Could not dispatch storage within the capacity threshold.')
+	return upper
 
 def _batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife):
 	''' Add the results that every mode shows from the hours of dc: the demand before and after storage and the battery
 	output (W, positive when discharging, also saved in batteryDispatch.txt), and the state of charge (%), cycle
-	equivalents and life of the battery. '''
+	equivalents and life of the battery. Return annual discharged energy in kWh. '''
 	# Demand Before and After Storage Graph
 	out['demand'] = [t['power']*1000.0 for t in dc] # kW -> W
 	out['demandAfterBattery'] = [t['netpower']*1000.0 for t in dc] # kW -> W
 	out['batteryDischargekW'] = [d-b for d, b in zip(out['demand'], out['demandAfterBattery'])]
-	out['batteryDischargekWMax'] = max(out['batteryDischargekW'])
+	out['batteryDischargekWMax'] = max(0, max(out['batteryDischargekW']))
 
 	with open(pJoin(modelDir, 'batteryDispatch.txt'), 'w') as f:
 		f.write('\n'.join([str(x) for x in out['batteryDischargekW']]) + '\n')
 
 	# Battery State of Charge Graph
-	out['batterySoc'] = SoC = [t['battSoC']/battCapacity*100*dodFactor + (100-100*dodFactor) for t in dc]
-	# Estimate number of cyles the battery went through. Sums the percent of SoC.
-	out['cycleEquivalents'] = sum([SoC[i]-SoC[i+1] for i, x in enumerate(SoC[:-1]) if SoC[i+1] < SoC[i]]) / 100.0
-	out['batteryLife'] = batteryCycleLife / out['cycleEquivalents']
+	out['batterySoc'] = [t['battSoC']/battCapacity*100*dodFactor + (100-100*dodFactor) for t in dc]
+	# Count every hourly discharge, including the first and last, regardless of when SoC is plotted.
+	discharged = fsum(max(0, r['power'] - r['netpower']) for r in dc)
+	out['cycleEquivalents'] = discharged / (battCapacity / dodFactor)
+	out['batteryLife'] = batteryCycleLife / out['cycleEquivalents'] if discharged else None
 
 	# Other
 	out['startDate'] = '2011-01-01'  # dc[0]['datetime'].isoformat()
 	out['stderr'] = ''
 	# Seemingly unimportant. Ask permission to delete.
 	out['stdout'] = 'Success'
+	return discharged
 
 def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	''' Add the cash flow: the capital cost in year 0 and the same benefit in each year of the projection, with its NPV and
@@ -293,7 +316,7 @@ def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	out['netCashflow'] = cashFlowCurve
 	out['cumulativeCashflow'] = [sum(cashFlowCurve[:i+1]) for i, d in enumerate(cashFlowCurve)]
 	out['NPV'] = npv(discountRate, cashFlowCurve)
-	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit else None # With no benefit there is no payback.
+	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit > 0 else None
 
 def forecastWork(modelDir, ind):
 	"""
