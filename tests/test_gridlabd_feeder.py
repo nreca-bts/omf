@@ -20,3 +20,11 @@ class FeederTests(unittest.TestCase):
             tree = feeder.parse(source, False)
             self.assertIn('0.58', tree[0]['cron'])
             self.assertEqual(feeder.parse(feeder.write(tree), False), tree)
+
+    def test_line_directives_do_not_absorb_the_next_declaration(self):
+        source = ('#set profiler=1\n#set iteration_limit=100000;\n'
+                  '#include "a b.glm" // definitions\nmodule tape;\n')
+        tree = feeder.parse(source, False)
+        self.assertEqual([entry['argument'] for entry in tree.values()],
+                         ['profiler=1', 'iteration_limit=100000', '"a b.glm"', 'tape'])
+        self.assertEqual(feeder.parse(feeder.sortedWrite(tree), False), tree)

@@ -569,7 +569,14 @@ def _tokenizeGlm(inputStr, filePath=True):
 	# A delimiter or comment marker inside a quoted GLM value is literal.
 	# Keep quoted values intact, including whitespace and escaped quotes.
 	pattern = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/(?!/)|[^\s;{}"'/])+|//[^\r\n]*|[;{}]'''
-	return [t for t in re.findall(pattern, data) if not t.startswith('//')]
+	# Directives can end at a newline without a semicolon, as in IEEE-13.glm.
+	tokens = []
+	for line in data.splitlines():
+		parts = [t for t in re.findall(pattern, line) if not t.startswith('//')]
+		if parts and parts[0] in ('#set', '#define', '#include') and parts[-1] != ';':
+			parts.append(';')
+		tokens.extend(parts)
+	return tokens
 
 
 def _parseTokenList(tokenList):
