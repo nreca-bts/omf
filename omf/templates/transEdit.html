@@ -684,27 +684,17 @@ function deleteOb() {
 	}
 	// Delete Circles
 	if (clickType === 'bus') {
-		gens = 0
-		for(gen in networkData.gen) {
-			if (parseInt(networkData.gen[String(gen)]['bus']) === parseInt(clickID)) {
-				gens++
-			}
-		}
-		// Check for connected lines
-		lines = 0
-		for(branch in networkData.branch) {
-			if ( (parseInt(networkData.branch[String(branch)]['fbus']) === parseInt(clickID))
-				|| (parseInt(networkData.branch[String(branch)]['tbus']) === parseInt(clickID)) ) {
-				lines++
-			}
-		}
-		if (lines > 0 || gens > 0) {
+		// Branches and generators reference MATPOWER bus numbers, not SVG row keys.
+		const busNumber = String(networkData.bus[clickID].bus_i)
+		const hasGenerator = Object.values(networkData.gen).some(gen => String(gen.bus) === busNumber)
+		const hasBranch = Object.values(networkData.branch).some(branch =>
+			String(branch.fbus) === busNumber || String(branch.tbus) === busNumber)
+		if (hasGenerator || hasBranch) {
 			alert('Cannot delete circles with components still connected')
+			return
 		}
-		else {
-			previousTarget.remove()
-			delete networkData[clickType][clickID]
-		}
+		previousTarget.remove()
+		delete networkData[clickType][clickID]
 	}
 	unsavedChanges=true
 	tableDestroy()
