@@ -44,21 +44,21 @@ Model Type, User and Created are read-only fields filled in by the OMF.
 
 ### Outputs
 
-The outputs are the live simulation itself: animated current flow, voltage colors on wires, component values shown on the canvas, and the oscilloscope traces at the bottom of the simulator. Nothing is calculated on the OMF server and no output file or report is stored.
+The outputs are the live simulation itself: animated current flow, voltage colors on wires, component values shown on the canvas, and the oscilloscope traces at the bottom of the simulator. The server records save status and model metadata. The simulated waveforms remain in the browser.
 
 ## Methodology
 
 The simulator performs a time-domain circuit simulation in the browser. It builds a matrix of the circuit's node equations (modified nodal analysis), replaces capacitors and inductors with companion models at each time step, and re-solves the matrix every time step, iterating for nonlinear parts such as diodes and transistors. The time step is part of the circuit's settings; the default LRC circuit uses 5 microseconds.
 
-The OMF loads the saved circuit text into the simulator by passing it in the page address (`circuitjs.html?cct=...`), and reads it back with the simulator's `EXPORT_AS_TEXT` function when you click Save.
+The OMF passes the saved text directly to the simulator after it loads. Save becomes available after import and reads back the edited circuit with `EXPORT_AS_TEXT`.
 
 ## Assumptions and Limitations
 
 - This is a teaching tool for small circuits. It is not connected to OMF feeders, does not model distribution or transmission systems, and its results are not stored on the server.
-- Save works by submitting the form as a model run. The circuit is saved, but the run itself produces no output: `work()` returns nothing, the run stops with an error that appears only in the server log, and no output file is written, so the model never shows a "finished" status. This does not affect the saved circuit.
-- Click Save only after the simulator has finished loading. If it is clicked earlier, the previously saved circuit is kept.
-- Because the circuit is passed to the simulator in the page address, very large circuits, or circuits whose text contains characters such as `#` or `&` (for example in text labels), may not reload correctly. Keep a copy with File > Export as Text if a circuit is important.
+- Save submits the exported text as a model run and records its completion. The simulator runs in the browser.
+- If the simulator cannot import or export the circuit, the page warns you and prevents saving the incomplete copy.
 - The Delete, Share, Duplicate and Save buttons are shown to every viewer of the model, including viewers of a shared model; the server still checks the viewer's permissions before carrying out these actions.
+- The bundled text importer treats a literal `+` in a label as a separator. Use the word “plus” if the label needs to survive a reload.
 - The bundled simulator is a 2016 build and is older than the current version at falstad.com.
 - Runs in the browser only; no internet access is needed once the OMF page has loaded.
 

@@ -9,10 +9,10 @@
 </head>
 <body>
 	{{ omfModelTitle }}
-	<iframe id="circFrame" src="{{pathPrefix}}/static/circuitjs1/circuitjs.html"></iframe>
+	<iframe id="circFrame"></iframe>
 	<!-- <button id='exportButton' style='position:absolute;bottom:5px;right:5px' onclick='exportString()'>clickSave</button> -->
 	<div id="circuitInputs" style='position:fixed;bottom:0px;right:0px;width:150px;padding:5px;background:white'>
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return circSave() && isFormValid();" method="post">
 			<div class="circModelBox">
 				<label>Model Type <a href="/docs/Models-~-circuitRealTime" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
@@ -33,7 +33,7 @@
 				<button id="deleteButton" type="button" class="circModelButtons" onclick="deleteModel()">Delete</button>
 				<button id="shareButton" type="button" class="circModelButtons" onclick="shareModel()">Share</button>
 				<button id="duplicateButton" type="button" class="circModelButtons" onclick="duplicateModel()">Duplicate</button>
-				<button id="runButton" type="submit" class="circModelButtons" onclick="circSave()">Save</button>
+				<button id="runButton" type="submit" disabled class="circModelButtons">Save</button>
 			</div>
 			<input type="hidden" id="circString" name="circString" value="{{allInputDataDict.circString}}" readonly/>
 			<div id="copyrightNotice" style="color:gray;line-height:14pt;margin-top:20px">Circuit Simulator Applet was developed by <a href="http://www.falstad.com/" target="_blank">Paul Falstad</a></div>
@@ -42,9 +42,18 @@
 </body>
 <script type="text/javascript">
 	function circSave() {
-		circData = document.getElementById('circFrame').contentWindow.$circuitjs('EXPORT_AS_TEXT')
-		document.getElementById('circString').value = circData
-		return
+		const simulator = document.getElementById('circFrame').contentWindow
+		try {
+			const text = simulator.$circuitjs('EXPORT_AS_TEXT')
+			if (typeof text === 'string' && text.trim()) {
+				document.getElementById('circString').value = text
+				return true
+			}
+		} catch (error) {
+			console.error('Circuit export failed', error)
+		}
+		alert('The circuit could not be exported. Wait for the simulator to finish loading, then save again.')
+		return false
 	}
 	function circInit() {
 		var defaultCircString = '$ 1 0.000005 10.20027730826997 50 5 43\nr 176 64 384 64 0 10\ns 384 64 448 64 0 1 false\nw 176 64 176 336 0\nc 384 336 176 336 0 0.000014999999999999999 2.2688085065409958\nl 384 64 384 336 0 1 0.035738623044691664\nv 448 336 448 64 0 0 40 5 0 0 0.5\nr 384 336 448 336 0 100\no 4 64 0 2083 20 0.05 0 -1 0\no 3 64 0 2083 20 0.05 1 -1 0\no 0 64 0 2083 0.625 0.05 2 -1 0\nh 1 4 3'
@@ -55,8 +64,29 @@
 		} else {
 			var circData = allInputData['circString']
 		}
-		// document.getElementById('circFrame').contentWindow.$circuitjs('IMPOORT_AS_TEXT', {'text': circData})
-		document.getElementById('circFrame').src = encodeURI('{{pathPrefix}}/static/circuitjs1/circuitjs.html?cct=' + circData)
+		const frame = document.getElementById('circFrame')
+		// Start empty so CircuitJS won't fetch its demo over the saved circuit.
+		frame.src = '{{pathPrefix}}/static/circuitjs1/circuitjs.html?cct=%20'
+		let attempts = 0
+		const timer = setInterval(() => {
+			const simulator = frame.contentWindow
+			if (typeof simulator.$circuitjs !== 'function') {
+				if (++attempts >= 300) {
+					clearInterval(timer)
+					alert('The circuit simulator did not load. Reload this page to try again.')
+				}
+				return
+			}
+			clearInterval(timer)
+			try {
+				// IMPOORT is the action name exposed by the bundled CircuitJS build.
+				simulator.$circuitjs('IMPOORT_AS_TEXT', {text: circData})
+				document.getElementById('runButton').disabled = false
+			} catch (error) {
+				console.error('Circuit import failed', error)
+				alert('The saved circuit could not be loaded. Saving is disabled to protect it.')
+			}
+		}, 100)
 	}
 	circInit()
 </script>
