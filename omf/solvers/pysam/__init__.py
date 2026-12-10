@@ -121,6 +121,13 @@ def pvwatts_climate(frame):
 		climate['Global Horizonal Irradiance (W/m^2)'] = climate[columns['gh']]
 	return climate
 
+def _read_nsrdb(path):
+	"""NSRDB site metadata and the requested weather fields have independent column counts."""
+	metadata = pd.read_csv(path, nrows=1)
+	observations = pd.read_csv(path, skiprows=2)
+	return metadata, observations
+
+
 def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file.csv", setYear: bool=False, year: str=None) -> tuple:
 	'''
 
@@ -153,10 +160,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			- ac: AC Power Output (W).
 	'''
 	pvwatts_model = pvwatts.new()
-	full_data = pd.read_csv(Path(modelDir, dataFile))
-	metadata = full_data.iloc[0:1].copy()
-	wind_data = full_data.iloc[2:].copy()
-	wind_data.columns = full_data.iloc[1]
+	metadata, wind_data = _read_nsrdb(Path(modelDir, dataFile))
 	# Validate required columns exist
 	required_columns = ['DNI', 'DHI', 'GHI', 'Wind Speed', 'Temperature']
 	missing_columns = [col for col in required_columns if col not in wind_data.columns]
@@ -253,10 +257,7 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output
 			- Note: This can be modified in the future to have the same output columns as run_pvwatts. For its current use, only the ac column is available.
 	'''
 	pvwatts_model = pvwatts.new()
-	full_data = pd.read_csv(Path(modelDir, dataFile))
-	metadata = full_data.iloc[0:1].copy()
-	wind_data = full_data.iloc[2:].copy()
-	wind_data.columns = full_data.iloc[1]
+	metadata, wind_data = _read_nsrdb(Path(modelDir, dataFile))
 	# Validate required columns exist
 	required_columns = ['Clearsky DNI', 'Clearsky DHI', 'Clearsky GHI']
 	missing_columns = [col for col in required_columns if col not in wind_data.columns]
