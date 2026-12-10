@@ -3387,6 +3387,8 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
+			if models.__neoMetaModel__.getStatus(model_dir) == 'running':
+				return 'Cancel the run before deleting this model', 409
 			_cancel_pid_processes(model_dir)
 			model_metadata = _get_model_metadata(owner, objectName)
 			old_viewers = model_metadata.get("viewers")

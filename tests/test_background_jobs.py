@@ -233,6 +233,15 @@ class BackgroundJobTests(unittest.TestCase):
             self.assertEqual(inputs.read_text(), metadata)
             self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_deleting_a_running_model_keeps_the_worker_and_its_files_together(self):
+        marker = self.model / 'PPID.txt'
+        marker.write_text('-999')
+        self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 409)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 302)
+        self.assertFalse(self.model.exists())
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
