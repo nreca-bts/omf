@@ -174,7 +174,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 1. **Input checks and calendar.** The demand curve must contain exactly 8760 values. Hourly timestamps are built for the Year input; for a leap year, February 29 is kept and December 31 is dropped. Fixed hour ranges mark the start and end of each month.
 2. **Tariff.**
    - CSV route (checkbox unticked): the hourly energy rate curve (8760 values) and 12 monthly demand rates are read and sent to REopt as `tou_energy_rates_per_kwh` and `monthly_demand_rates`.
-   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (tiers are applied against the cumulative energy used so far in the month). The JSON is sent to REopt as `urdb_response`.
+   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (an hour that crosses a monthly kWh threshold is split between the applicable tiers). The JSON is sent to REopt as `urdb_response`.
 3. **REopt run.** The REopt scenario contains the site latitude and longitude, the hourly demand as the electric load, the tariff, an analysis period equal to the projection length, and a generator with:
    - existing capacity = Rated Generator Power Capacity (one unit), with new capacity fixed at 0 kW;
    - allowed to run at any time, not only during outages;

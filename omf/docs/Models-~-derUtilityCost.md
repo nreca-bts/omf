@@ -362,7 +362,7 @@ The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
 - Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Only the first tier of each demand period is used. Flat monthly demand charges use `flatdemandstructure` and `flatdemandmonths`.
 - The numbers in the schedules are used directly as positions (starting at 0) in the matching rate structure list. The example below uses periods 1 and 2 in its schedules, so its rate structures start with a placeholder period 0.
-- Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh.
+- Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh. An hour crossing a tier boundary is split between the applicable rates.
 
 Field name: `residentialRateStructureDataFileName` (stored as `input_residentialRateStructure.json`; name shown in `residentialRateStructureFileName`). Default: `example_residential_tariff.json` (.json file) 
 

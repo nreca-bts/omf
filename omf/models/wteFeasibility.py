@@ -18,7 +18,7 @@ from numpy_financial import npv
 
 ## OMF imports
 from omf.models import __neoMetaModel__
-from omf.models.derUtilityCost import construct_monthly_demand_charge_array
+from omf.models.derUtilityCost import construct_monthly_demand_charge_array, _energy_periods, _energy_rates
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
@@ -113,59 +113,8 @@ def work(modelDir, inputDict):
 			except json.JSONDecodeError:
 				raise Exception('Try re-uploading the JSON file and running the model again.')
 		
-		## --- Energy Rate Construction ---
-		## Construct the energy rate array from the REopt JSON response file
-		#energy_rate_array, monthly_demand_charge, demand_rate_array = construct_tou_tariff_arrays(response_file, timestamps)
-		#energy_rate_array = construct_energy_rate_array(response_file, timestamps)
-		energy_rate_array = np.zeros(8760)
-		if 'energyratestructure' in response_file:
-			## The energy rate structure refers to a nested list of dictionary items with "rate" and "unit" keys
-			## For example: response_file['energyratestructure'] = [[{'rate': 0, 'unit': 'kWh'}], [{'rate': 0.1, 'unit': 'kWh'}], [{'rate': 0.2, 'unit': 'kWh'}]]
-			energy_weekday_schedule = response_file['energyweekdayschedule']
-			energy_weekend_schedule = response_file['energyweekendschedule']
-			energy_rate_periods = response_file['energyratestructure']
-
-			## For each rate period, assemble the maximum kWh threshold and the corresponding energy rate
-			tier_thresholds_by_period = []
-			for period in energy_rate_periods:
-				cumulative_max = 0
-				thresholds = []
-				for tier in period:
-					if 'max' in tier:
-						cumulative_max += tier['max'] ## See Section 6.1 Electric Rate Tariff in the REopt documentation for an explanation of how this max kWh is interpreted: https://reopt.nrel.gov/tool/reopt-user-manual.pdf
-						thresholds.append((cumulative_max, tier['rate']))
-					else: ## If no max, then the tier rate is applied to all remaining kWh (e.g. No max would be found for the Period 0 rate placeholder, the last tier of a tiered period, or a single tier in a period.)
-						thresholds.append((np.inf, tier['rate']))
-				tier_thresholds_by_period.append(thresholds)
-
-			## Calculate the maximum cumulative kWh for each hour per month. This is for tiered energy rate structures that include a maximum kWh limit for which the $/kWh rate is applied
-			energy_monthly_cumulative_sum = np.zeros_like(demand)
-			for s, f in monthHours:
-				energy_monthly_cumulative_sum[s:f] = np.cumsum(demand[s:f])
-
-			## Fill the energy_rate_array with hourly energy rates ($/kWh) for the entire year, according to the appropriate rate schedule, period, and tier rate.
-			for hour_index, date in enumerate(timestamps):
-				month = date.month - 1 ## NOTE: date.month is offset by 1 due to 0 indexing
-				if date.weekday() < 5: ## NOTE: Weekdays (Monday=0, Sunday=7) - use the weekday rate schedule
-					period_number = energy_weekday_schedule[month][date.hour]
-				else: ## Weekends - use the weekend rate schedule
-					period_number = energy_weekend_schedule[month][date.hour]
-
-				## Get the tier thresholds for the current rate period
-				if period_number >= len(tier_thresholds_by_period):
-					raise ValueError(f'Period number {period_number} not found in energyratestructure in the Wholesale Energy & Demand Rate Structure (.json) file.')
-
-				thresholds = tier_thresholds_by_period[period_number]
-				monthly_kwh = energy_monthly_cumulative_sum[hour_index]
-
-				## Apply the energy rate within the proper tier thresholds
-				for max_kwh, rate in thresholds:
-					if monthly_kwh <= max_kwh:
-						energy_rate_array[hour_index] = rate
-						break
-		else:
-			raise Exception('No energy rate structure information was found in the Wholesale Energy & Demand Rate Structure (.json) file. Please include this information when creating the JSON or select a different method for input.')
-
+		energy_periods = _energy_periods(response_file, timestamps, 'Wholesale Energy & Demand Rate Structure (.json)')
+		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
 		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
 		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
