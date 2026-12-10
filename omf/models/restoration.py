@@ -970,36 +970,27 @@ def makeTaofiAndTaodiHist(outputTimeline, startTime, numTimeSteps, loadList):
 
 		TAODI (Time Avg. Outage Duration Index)= Total duration of outages for a load over the total duartion of the simulation.  
 	'''
-	endTime = numTimeSteps+startTime
-	dfLoadTimeln, dfStatus = makeLoadOutTimelnAndStatusMap(outputTimeline, loadList, [*range(startTime, endTime)])
-	dfStatus = dfStatus.map(lambda x:1.0-x)
+	endTime = numTimeSteps + startTime
+	_, status = makeLoadOutTimelnAndStatusMap(outputTimeline, loadList, range(startTime, endTime))
+	# A period runs from one outage onset to the next. A single outage
+	# contributes to duration but does not establish a recurrence interval.
+	offline = status.eq(0)
+	onsets = offline & ~offline.shift(1, fill_value=False)
 	TAOFI = {}
 	TAODI = {}
 	for loadName in loadList:
-		dfLoadSheds = dfLoadTimeln[(dfLoadTimeln['device'] == loadName)][(dfLoadTimeln['action'] == 'Load Shed')]
-		numLoadSheds = dfLoadSheds.shape[0]
-		timeOfFirstLoadShed = dfLoadSheds['time'].min()
-		timeOfLastLoadShed = dfLoadSheds['time'].max()
-		#TODO: Multiply denomenator for TAOFI by the time step size if not 1 hour
-		TAOFI[loadName] = (numLoadSheds-1)/(timeOfLastLoadShed-timeOfFirstLoadShed)
-		TAODI[loadName] = 100*dfStatus[loadName].sum()/numTimeSteps
-	minVals = (min(list(TAOFI.values())), 0)
-	maxVals = (max(list(TAOFI.values())), 100)
-	numBins = 45
-	binSizes = ((maxVals[0]-minVals[0])/numBins, (maxVals[1]-minVals[1])/numBins)
+		times = onsets.index[onsets[loadName]]
+		TAOFI[loadName] = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else None
+		TAODI[loadName] = 100 * offline[loadName].mean()
 
+	frequencies = [value for value in TAOFI.values() if value is not None]
 	taofiHist = go.Figure()
-	taofiHist.add_trace(go.Histogram(
-		x=list(TAOFI.values()),
-		name='TAOFI', # name used in legend and hover labels
-		xbins=dict(
-			start=minVals[0],
-			end=maxVals[0]+binSizes[0],
-			size=binSizes[0]
-		),
-		bingroup=1,
-		marker_color='#0000ff'
-	))
+	if frequencies:
+		taofiHist.add_trace(go.Histogram(
+			x=frequencies, name='TAOFI', nbinsx=45, marker_color='#0000ff'))
+	else:
+		taofiHist.add_annotation(text='No load had two or more outages.', showarrow=False,
+			x=0.5, y=0.5, xref='paper', yref='paper')
 	taofiHist.update_layout(
 		xaxis_title_text='TAOFI Values', # xaxis label
 		yaxis_title_text='Load Count', # yaxis label
@@ -1012,9 +1003,7 @@ def makeTaofiAndTaodiHist(outputTimeline, startTime, numTimeSteps, loadList):
 		x=list(TAODI.values()),
 		name='TAODI', # name used in legend and hover labels
 		xbins=dict(
-			start=minVals[1],
-			end=maxVals[1]+binSizes[1],
-			size=binSizes[1]
+			start=0, end=100 + 100 / 45, size=100 / 45
 		),
 		bingroup=1,
 		marker_color='#ff0000'
@@ -1042,6 +1031,10 @@ def makeLciTaofiTaodiScatter(loadLciDict, TAOFI, TAODI):
 	def makeCorrReport(var1,var2):
 		''' Takes two variable names as input and returns a string reporting the correlation and an interpretation of it.'''
 		dfReduced = dfOrderedVals[[var1,var2]].dropna()
+		if len(dfReduced) < 2:
+			return 'Correlation needs at least two loads with both values.'
+		if dfReduced[var1].nunique() < 2 or dfReduced[var2].nunique() < 2:
+			return 'Correlation is undefined because at least one variable has 0 variance.'
 		corr = round(np.corrcoef(dfReduced[var1],dfReduced[var2])[0][1],3)
 		sign = ' negative ' if corr < 0 else ' '
 		absCorr = abs(corr)
@@ -1064,8 +1057,8 @@ def makeLciTaofiTaodiScatter(loadLciDict, TAOFI, TAODI):
 	
 	def scatterWithTrend(yName, **kwargs):
 		''' Scatter of yName against LCI with a least-squares line, fitted with numpy so statsmodels is not needed. '''
-		fig = px.scatter(dfOrderedVals, x='LCI', y=yName, title=makeCorrReport('LCI', yName), **kwargs)
 		points = dfOrderedVals[['LCI', yName]].dropna()
+		fig = px.scatter(points, x='LCI', y=yName, title=makeCorrReport('LCI', yName), **kwargs)
 		if points['LCI'].nunique() > 1:
 			slope, intercept = np.polyfit(points['LCI'], points[yName], 1)
 			lineX = np.array([points['LCI'].min(), points['LCI'].max()])
@@ -2275,10 +2268,10 @@ def work(modelDir, inputDict):
 	outData['fig6Layout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
 	outData['mgOIFigsData'] = {mg:plotlyJson(figData) for mg,figData in plotOuts.get('mgOIFigs',{}).items()}
 	outData['mgOIFigsLayout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['taofiHistData'] = plotlyJson(plotOuts.get('taofiHist',{}))
-	outData['taofiHistLayout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
-	outData['taodiHistData'] = plotlyJson(plotOuts.get('taodiHist',{}))
-	outData['taodiHistLayout'] = json.dumps(layoutOb, cls=py.utils.PlotlyJSONEncoder)
+	outData['taofiHistData'] = plotlyJson(plotOuts['taofiHist'].data)
+	outData['taofiHistLayout'] = plotlyJson(plotOuts['taofiHist'].layout)
+	outData['taodiHistData'] = plotlyJson(plotOuts['taodiHist'].data)
+	outData['taodiHistLayout'] = plotlyJson(plotOuts['taodiHist'].layout)
 	outData['lciTaodiScatterData'] = json.dumps(plotOuts.get('lciTaodiScatter',{}).data, cls=py.utils.PlotlyJSONEncoder)
 	outData['lciTaodiScatterLayout'] = json.dumps(plotOuts.get('lciTaodiScatter',{}).layout, cls=py.utils.PlotlyJSONEncoder)
 	outData['lciTaofiScatterData'] = json.dumps(plotOuts.get('lciTaofiScatter',{}).data, cls=py.utils.PlotlyJSONEncoder)
