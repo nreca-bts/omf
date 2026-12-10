@@ -91,3 +91,12 @@ class SolarReportTests(unittest.TestCase):
         self.assertEqual(result['Capacitor_bank']['Cap1A'], [1, 0])
         self.assertEqual(result['Capacitor_bank']['Cap1B'], [0, 1])
         self.assertEqual(result['Capacitor_bank']['Cap1C'], [0, 0])
+
+    def test_dotted_device_names_keep_separate_series(self):
+        records = {}
+        for n in (1, 2):
+            records[f'Regulator_VR.{n}.csv'] = dict(phases=['ABC'], tap_A=[n], tap_B=[0], tap_C=[0])
+            records[f'Capacitor_C.{n}.csv'] = dict(phases=['ABC'], switchA=[n - 1], switchB=[1], switchC=[1])
+        report = self.report(**records)
+        self.assertEqual([report[f'Regulator_VR.{n}']['RegTapA'] for n in (1, 2)], [[1], [2]])
+        self.assertEqual([report[f'Capacitor_C.{n}']['Cap1A'] for n in (1, 2)], [[1], [0]])

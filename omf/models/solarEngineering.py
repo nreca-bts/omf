@@ -235,10 +235,7 @@ def work(modelDir, inputDict):
 	outData['Consumption'] = _consumption(rawOut, int(inputDict['simLength']))
 	for key in rawOut:
 		if key.startswith('Regulator_') and key.endswith('.csv'):
-			#split function to strip off .csv from filename and user rest of the file name as key. for example- Regulator_VR10.csv -> key would be Regulator_VR10
-			regName=""
-			regName = key
-			newkey=regName.split(".")[0]
+			newkey = key.removesuffix('.csv')
 			outData[newkey] ={}
 			outData[newkey]['RegTapA'] = [0] * int(inputDict["simLength"])
 			outData[newkey]['RegTapB'] = [0] * int(inputDict["simLength"])
@@ -248,9 +245,7 @@ def work(modelDir, inputDict):
 			outData[newkey]['RegTapC'] = rawOut[key]['tap_C']
 			outData[newkey]['RegPhases'] = rawOut[key]['phases'][0]
 		elif key.startswith('Capacitor_') and key.endswith('.csv'):
-			capName=""
-			capName = key
-			newkey=capName.split(".")[0]
+			newkey = key.removesuffix('.csv')
 			outData[newkey] ={}
 			# The GridLAB-D CSV reader encodes OPEN as 1. The chart shows 1 when active (CLOSED).
 			for phase in 'ABC':
