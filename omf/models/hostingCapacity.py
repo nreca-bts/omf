@@ -198,7 +198,6 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 
 	kwFromGraph = nx.get_node_attributes(graph, 'kw') #Load, generator attribute have kw
 	kwRatedFromGraph = nx.get_node_attributes( graph, 'kwrated') # Storage attribute have kwrated
-	kvFromGraph = nx.get_node_attributes( graph, 'kv' )
 	# Check if they are buses
 	for bus in buses:
 		if bus in graph.nodes:
@@ -211,11 +210,14 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 					kwSum -= float( kwFromGraph[dependent] )
 				elif dependent in kwRatedFromGraph.keys() and objectTypesFromGraph[dependent] == 'storage':
 					kwSum -= float( kwRatedFromGraph[dependent] )
-				elif dependent in kvFromGraph.keys() and objectTypesFromGraph[dependent] == 'pvsystem':
-					pfFromGraph = nx.get_node_attributes(graph, 'pf')
-					# pvsystem has kv, not kw
-					kwForPVSys = kvFromGraph[dependent] * pfFromGraph[dependent]
-					kwSum -= kwForPVSys
+				elif objectTypesFromGraph.get(dependent) == 'pvsystem':
+					# Static estimate at the specified irradiance, before conversion losses.
+					pv = graph.nodes[dependent]
+					if 'pmpp' in pv:
+						kw = float(pv['pmpp']) * float(pv.get('irradiance', 1))
+						if 'kva' in pv:
+							kw = min(kw, float(pv['kva']) * abs(float(pv.get('pf', 1))))
+						kwSum -= kw
 			buses_output[bus] = kwSum
 	downline_output = pd.DataFrame(list(buses_output.items()), columns=['bus', 'kw'] )
 	downline_end_time = time.time()
