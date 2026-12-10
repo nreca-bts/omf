@@ -109,7 +109,15 @@ def workProphet(modelDir, inputDict, df=None):
 	features = df.loc[:, df.nunique() > 1]
 	if len(df) >= 8 and not features.empty:
 		# Keep input names such as "ds" separate from reserved forecast column names.
-		elliptic = anomalyDetection.elliptic_envelope(pd.DataFrame(features.to_numpy()), modelDir, normal)
+		try:
+			elliptic = anomalyDetection.elliptic_envelope(pd.DataFrame(features.to_numpy()), modelDir, normal)
+		except (ValueError, np.linalg.LinAlgError) as error:
+			# The robust support may consist entirely of repeated readings, even in
+			# a nonconstant column. Other detectors can still use these readings.
+			if not isinstance(error, np.linalg.LinAlgError) and "covariance matrix" not in str(error).lower():
+				raise
+			out['ellipticWarning'] = 'Elliptic Envelope could not estimate covariance from these readings. The other detectors ran independently.'
+			return out
 		if elliptic is not None:
 			out['elliptic_outlier'] = elliptic.outlier.tolist()
 	return out

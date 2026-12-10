@@ -75,7 +75,7 @@ The **Is the format of this file forecastLoad compliant?** checkbox (`demandTemp
 
 Prophet (Monovariate) Plot – This plot shows a graph of the actual data from user input in green, and in blue the upper and lower bounds of the Prophet forecast. Anomalous points (outside the bounds) are flagged in red. Prophet is fitted with yearly and daily seasonality turned on; weekly seasonality is left at Prophet's automatic setting. When Prophet is not installed, a note replaces this plot.
 
-Elliptic Envelope Plot – This plot shows a graph of the actual data from user input in green, and anomalous points are flagged in red. This detector needs at least eight hourly rows and a nonconstant column that passes the normality test. Otherwise a note replaces the plot.
+Elliptic Envelope Plot – This plot shows a graph of the actual data from user input in green, and anomalous points are flagged in red. This detector needs at least eight hourly rows and a nonconstant column that passes the normality test. If repeated readings leave the fitted sample with zero covariance, the other detectors still run and this chart explains why the envelope was skipped.
 
 Peak Forecast T-Test Method – This plot shows the actual data from user input as a red line, and anomalous daily peaks as blue points at the actual peak time and size. When the T-test checkbox is not ticked, the text "Peak forecast t-test method was not run..." replaces this plot.
 
