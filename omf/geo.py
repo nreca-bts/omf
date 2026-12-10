@@ -1053,7 +1053,7 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 						y = (y - y_subtrahend) + center[0]
 					d['longitude'] = x
 					d['latitude'] = y
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					pass
 	name_to_treekey = NameToTreeKeyMap(omd)
 	graph = nx.Graph()
@@ -1123,13 +1123,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 					lat = float(obj['latitude'])
 					if not (18 <= lat <= 72):
 						raise ValueError
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lat = float(parent['latitude'])
 							if not (18 <= parent_lat <= 72):
 								raise ValueError
-						except (KeyError, ValueError) as e:
+						except (KeyError, TypeError, ValueError) as e:
 							parent_lat = float(pos[parent_key][0]) + avg_lat
 							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
 							if 'from' not in obj and 'to' not in obj:
@@ -1141,13 +1141,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 					lon = float(obj['longitude'])
 					if not (-172 <= lon <= -66):
 						raise ValueError
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lon = float(parent['longitude'])
 							if not (-172 <= parent_lon <= -66):
 								raise ValueError
-						except (KeyError, ValueError) as e:
+						except (KeyError, TypeError, ValueError) as e:
 							parent_lon = float(pos[parent_key][1]) + avg_lon
 							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
 							if 'from' not in obj and 'to' not in obj:
@@ -1183,6 +1183,8 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 	for d in omd['tree'].values():
 		try:
 			lat = float(d['latitude'])
+			if not math.isfinite(lat):
+				raise ValueError
 			if min_lat is not None:
 				if lat >= min_lat:
 					if max_lat is not None:
@@ -1196,10 +1198,12 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 						lats.append(lat)
 				else:
 					lats.append(lat)
-		except (KeyError, ValueError) as e:
+		except (KeyError, TypeError, ValueError) as e:
 			pass
 		try:
 			lon = float(d['longitude'])
+			if not math.isfinite(lon):
+				raise ValueError
 			if min_lon is not None:
 				if lon >= min_lon:
 					if max_lon is not None:
@@ -1213,7 +1217,7 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 						lons.append(lon)
 				else:
 					lons.append(lon)
-		except (KeyError, ValueError) as e:
+		except (KeyError, TypeError, ValueError) as e:
 			pass
 	min_lat = min(lats, default=None)
 	max_lat = max(lats, default=None)
