@@ -7,7 +7,7 @@ substation regulator at a baseline and a lowered tap, and interpolates them to e
 month's average and peak load.
 """
 
-import json, os, shutil, math, calendar, base64, html
+import json, os, shutil, math, base64, html
 from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
@@ -27,6 +27,30 @@ MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', '
 SEASONS = {'January':'Winter','February':'Winter','March':'Spring','April':'Spring',
 	'May':'Spring','June':'Summer','July':'Summer','August':'Summer',
 	'September':'Fall','October':'Fall','November':'Fall','December':'Winter'}
+
+def _monthlySavings(timestamps, base, controlled, losses, controlledLosses, rates):
+	"""Price the hourly readings in the calendar month in which they occurred."""
+	if not timestamps or any(len(series) != len(timestamps) for series in (base, controlled, losses, controlledLosses)):
+		raise ValueError('Expected one baseline and controlled power and loss reading per hourly timestamp.')
+	months = {}
+	for i, stamp in enumerate(timestamps):
+		date = dt.strptime(stamp[:10], '%Y-%m-%d')
+		months.setdefault((date.year, date.month), []).append(i)
+	multiYear = len({year for year, month in months}) > 1
+	wholesale = float(rates['wholesaleEnergyCostPerKwh'])
+	margin = wholesale - float(rates['retailEnergyCostPerKwh'])
+	peak, loss, energy = {}, {}, {}
+	for (year, number), hours in months.items():
+		month = MONTH_NAMES[number - 1]
+		key = f'{month} {year}' if multiYear else month
+		demandRate = float(rates['peakDemandCost' + SEASONS[month] + 'PerKw'])
+		peak[key] = (max(base[i] for i in hours) - max(controlled[i] for i in hours)) / 1000 * demandRate
+		lossKwh = sum(losses[i] - controlledLosses[i] for i in hours) / 1000
+		reductionKwh = sum(base[i] - controlled[i] for i in hours) / 1000
+		loss[key] = lossKwh * wholesale
+		energy[key] = (reductionKwh - lossKwh) * margin
+	return peak, loss, energy
+
 
 def work(modelDir,inputDict):
 	'''This reads a glm file, changes the method of powerflow and reruns. The quickEstimate mode runs _quickEstimate instead.'''
@@ -85,8 +109,6 @@ def work(modelDir,inputDict):
 	except: pass
 	p = output['Zregulator.csv']['power_in.real']
 	q = output['Zregulator.csv']['power_in.imag']
-	#calculating length of simulation because it migth be different from the simulation input HOURS
-	simRealLength = int(len(p))
 	#time delays from configuration files
 	time_delay_reg = '30.0'
 	time_delay_cap = '300.0'
@@ -128,7 +150,7 @@ def work(modelDir,inputDict):
 	def zeroVec(length):
 		''' Give a zero vector of input length. '''
 		return [0 for x in range(length)]
-	(realLoss, imagLoss, realLossnew, imagLossnew) = (zeroVec(int(HOURS)) for x in range(4))
+	(realLoss, imagLoss, realLossnew, imagLossnew) = (zeroVec(len(p)) for x in range(4))
 	for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
 		for letter in ['A','B','C']:
 			realLoss = vecSum(realLoss, output[device]['sum(power_losses_' + letter + '.real)'])
@@ -296,46 +318,13 @@ def work(modelDir,inputDict):
 	plt.savefig(pJoin(modelDir,'capacitorSwitch.png'))
 	#plt.show()
 	#monetization
-	#calculate the month and hour of simulation start and month and hour of simulation end
-	simStartTimestamp = simStartDate + ' 00:00:00'
-	simFormattedDate = dt.strptime(simStartTimestamp,'%Y-%m-%d %H:%M:%S')
-	simStartMonthNum = int(simFormattedDate.strftime('%m'))
-	simstartMonth = MONTH_NAMES[simStartMonthNum-1]
-	simStartDay = int(simFormattedDate.strftime('%d'))
-	if calendar.isleap(int(simFormattedDate.strftime('%Y'))):
-		febDays = 29
-	else:
-		febDays = 28
-	monthHours = [int(31*24),int(febDays*24),int(31*24),int(30*24),int(31*24),int(30*24),int(31*24),int(31*24),int(30*24),int(31*24),int(30*24),int(31*24)]
-	simStartIndex = int(sum(monthHours[:(simStartMonthNum-1)])+(simStartDay-1)*24)
-	temp = 0
-	cumulHours = [0]
-	for x in range(12):
-		temp += monthHours[x]
-		cumulHours.append(temp)
-	for i in range((simStartMonthNum),13):
-		if int(simStartIndex+simRealLength)<=cumulHours[i] and int(simStartIndex+simRealLength)>cumulHours[i-1]:
-			simEndMonthNum = i-1
-			simEndMonth = MONTH_NAMES[simEndMonthNum]
-	#calculate peaks for the number of months in simulation
-	previndex = 0
-	monthPeak = {}
-	monthPeakNew = {}
-	peakSaveDollars = {}
-	energyLostDollars = {}
-	lossRedDollars = {}
-	simMonthList = MONTH_NAMES[MONTH_NAMES.index(simstartMonth):(MONTH_NAMES.index(simEndMonth)+1)]
-	for monthElement in simMonthList:
-		month = MONTH_NAMES.index(monthElement)
-		index1 = int(previndex)
-		index2 = int(min((index1 + int(monthHours[month])), simRealLength))
-		monthPeak[monthElement] = max(p[index1:index2])/1000.0
-		monthPeakNew[monthElement] = max(pnew[index1:index2])/1000.0
-		peakSaveDollars[monthElement] = (monthPeak[monthElement]-monthPeakNew[monthElement])*float(inputDict['peakDemandCost'+str(SEASONS[monthElement])+'PerKw'])
-		lossRedDollars[monthElement] = (sum(realLoss[index1:index2])/1000.0 - sum(realLossnew[index1:index2])/1000.0)*(float(inputDict['wholesaleEnergyCostPerKwh']))
-		energyLostDollars[monthElement] = (sum(p[index1:index2])/1000.0  - sum(pnew[index1:index2])/1000.0  - sum(realLoss[index1:index2])/1000.0
-			+ sum(realLossnew[index1:index2])/1000.0 )*(float(inputDict['wholesaleEnergyCostPerKwh']) - float(inputDict['retailEnergyCostPerKwh']))
-		previndex = index2
+	simFormattedDate = dt.strptime(simStartDate, '%Y-%m-%d')
+	timestamps = [stamp[:19] for stamp in output['Zregulator.csv']['# timestamp']]
+	if timestamps != [stamp[:19] for stamp in output1['NewZregulator.csv']['# timestamp']]:
+		raise ValueError('Baseline and controlled regulator timestamps must match.')
+	peakSaveDollars, lossRedDollars, energyLostDollars = _monthlySavings(
+		timestamps, p, pnew, realLoss, realLossnew, inputDict)
+	simMonthList = list(peakSaveDollars)
 	#money charts
 	fig = plt.figure('cost benefit barchart',figsize=(10,8))
 	ticks = list(range(len(simMonthList)))
@@ -349,16 +338,13 @@ def work(modelDir,inputDict):
 	bar_lrd = plt.bar(ticks2,lrd,0.15,color='green')
 	plt.legend([bar_eld[0], bar_psd[0], bar_lrd[0]], ['energyLostDollars','peakReductionDollars','lossReductionDollars'],bbox_to_anchor=(0., 1.015, 1., .102), loc=3,
 		ncol=2, mode='expand', borderaxespad=0.1)
-	monShort = [element[0:3] for element in simMonthList]
+	monShort = [month[:3] + (' ' + month.split()[1] if ' ' in month else '') for month in simMonthList]
 	plt.xticks([t+0.15 for t in ticks],monShort)
 	plt.ylabel('Utility Savings ($)')
 	plt.savefig(pJoin(modelDir,'spendChart.png'))
 	#cumulative savings graphs
 	fig = plt.figure('cost benefit barchart',figsize=(10,5))
 	outData['annualSave'] = _lifetimeSavings(modelDir, inputDict, sum(eld) + sum(lrd) + sum(psd))
-	#get exact time stamps from the CSV files generated by Gridlab-D
-	timeWithZone =  output['Zregulator.csv']['# timestamp']
-	timestamps = [element[:19] for element in timeWithZone]
 	#data for highcharts
 	outData['timeStamps'] = timestamps
 	outData['noCVRPower'] = p
@@ -578,7 +564,8 @@ def _lifetimeSavings(modelDir, inputDict, annualSavings):
 	plt.xlim(0,30)
 	plt.ylabel('Cumulative Savings ($)')
 	plt.plot([0 for x in range(31)],c='gray')
-	plt.axvline(x=capitalCost/(annualSavings - omCost), ymin=0, ymax=1, c='gray', linestyle='--')
+	if annualSavings > omCost:
+		plt.axvline(x=capitalCost/(annualSavings - omCost), ymin=0, ymax=1, c='gray', linestyle='--')
 	plt.plot(annualSave, c='green')
 	plt.savefig(pJoin(modelDir,'savingsChart.png'))
 	return annualSave

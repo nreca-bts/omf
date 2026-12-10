@@ -699,15 +699,16 @@
 					<th>Losses Reduction ($)</th>
 					<th>Energy Reduction ($)</th>
 				</thead>
-				<tr>
-					<th>January</th>
-					<td id="peakReduc" style="text-align:center"></td>
-					<script>gebi("peakReduc").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.peakSaveDollars.January).toFixed(2))</script>
-					<td id="lossRedDollars" style="text-align:center"></td>
-					<script>gebi("lossRedDollars").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.lossRedDollars.January).toFixed(2))</script>
-					<td id="energyLossDollars" style="text-align:center"></td>
-					<script>gebi("energyLossDollars").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.energyLostDollars.January).toFixed(2))</script>
-				</tr>
+				<tbody>
+				{% for month, peak in allOutputDataDict.peakSaveDollars.items() %}
+					<tr>
+						<th>{{ month | e }}</th>
+						{% for dollars in [peak, allOutputDataDict.lossRedDollars[month], allOutputDataDict.energyLostDollars[month]] %}
+							<td style="text-align:center">${{ "{:,.2f}".format(dollars) }}</td>
+						{% endfor %}
+					</tr>
+				{% endfor %}
+				</tbody>
 			</table>
 		</div>
 		{% endif %}
