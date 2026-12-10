@@ -266,20 +266,8 @@
 			</div>
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
-				<label class="tooltip">Conversion Type<span class="classic">Type of WTE conversion used.</span></label>
-				<select id="conversion_type" onchange="loadDefaultParameters()" name="conversion_type">
-				<script type="text/javascript">
-					function loadDefaultParameters(){
-						var x = gebi('conversion_type').value;
-						if (x == 1){ // Anaerobic Digestion (Biogas Product)
-							gebi('fuel_cost').value = '0.00386'; // units: $/cubic ft
-							gebi('fuel_avail').value = '1000'; // units: cubic ft
-						} else if (x == 2){ // Plasma Gasification (Syngas Product)
-							gebi('fuel_cost').value = '2.70'; // units: $/gal
-							gebi('fuel_avail').value = '1000'; // units: gallons
-						}
-					}
-				</script>
+				<label class="tooltip">Conversion Type<span class="classic">Records the conversion process. Both options use the same generic generator model.</span></label>
+				<select id="conversion_type" name="conversion_type">
 					<option value="1" {{ 'selected' if allInputDataDict.conversion_type == "1" }}>Anaerobic Digestion (Biogas Product)</option>
 					<option value="2" {{ 'selected' if allInputDataDict.conversion_type == "2" }}>Plasma Gasification (Syngas Product)</option>
 				</select>

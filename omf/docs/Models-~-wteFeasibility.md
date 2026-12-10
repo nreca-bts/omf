@@ -197,7 +197,6 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 ## Assumptions and Limitations
 
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
-- Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.
 - The model needs Julia and REopt.jl. The first run installs Julia and builds the REopt system image, which can take a long time. REopt may contact NREL web services during a run, so the server should have internet access.
