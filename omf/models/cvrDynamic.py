@@ -69,16 +69,13 @@ def work(modelDir,inputDict):
 	for key in localTree:
 		if 'solver_method' in localTree[key].keys():
 			localTree[key]['solver_method'] = 'FBS'
-	#find the swing bus and recorder attached to substation
-	try:
-		for key in localTree:
-			if localTree[key].get('bustype','').lower() == 'swing':
-				swingIndex = key
-				swingName = localTree[key].get('name')
-			if localTree[key].get('object','') == 'regulator' and localTree[key].get('from','') == swingName:
-				regIndex = key
-				regConfName = localTree[key]['configuration']
-	except: raise ValueError('Invalid feeder selected:', str(inputDict['feederName1']))
+	# The substation regulator and its configuration may precede the SWING bus.
+	swing = next((obj for obj in localTree.values() if obj.get('bustype', '').lower() == 'swing'), None)
+	if not swing or not swing.get('name'):
+		raise ValueError('Hourly CVR requires a named SWING bus.')
+	reg = next((obj for obj in localTree.values() if obj.get('object') == 'regulator' and obj.get('from') == swing['name']), None)
+	if not reg:
+		raise ValueError('Hourly CVR requires a regulator fed by the SWING bus.')
 	#find the regulator and capacitor names and combine to form a string for volt-var control object
 	regKeys = []
 	accum_reg = ''
@@ -99,7 +96,7 @@ def work(modelDir,inputDict):
 	# Attach recorders relevant to CVR, and one of switch states for each capacitor.
 	capRecorders = [{'object': 'recorder', 'file': 'ZcapSwitch' + str(key) + '.csv', 'limit': '0', 'parent': localTree[key]['name'],
 		'property': 'switchA,switchB,switchC'} for key in capKeys]
-	_attachRecorders(localTree, localTree[swingIndex], localTree[regIndex], capRecorders)
+	_attachRecorders(localTree, swing, reg, capRecorders)
 	#run a reference load flow
 	HOURS = float(inputDict['simLengthHours'])
 	simStartDate = inputDict['simStart']
@@ -109,14 +106,9 @@ def work(modelDir,inputDict):
 	except: pass
 	p = output['Zregulator.csv']['power_in.real']
 	q = output['Zregulator.csv']['power_in.imag']
-	#time delays from configuration files
-	time_delay_reg = '30.0'
+	time_delay_reg = next((obj.get('time_delay', '30.0') for obj in localTree.values()
+		if obj.get('object') == 'regulator_configuration' and obj.get('name') == reg['configuration']), '30.0')
 	time_delay_cap = '300.0'
-	for key in localTree:
-		if localTree[key].get('object','') == 'regulator_configuration':
-			time_delay_reg = localTree[key]['time_delay']
-		# if localTree[key].get('object','') == "capacitor":
-		# 	time_delay_cap = localTree[key]['time_delay']
 	#change the recorder names
 	for key in localTree:
 		if localTree[key].get('object','') == 'collector' or localTree[key].get('object','') == 'recorder':
@@ -132,7 +124,7 @@ def work(modelDir,inputDict):
 		'desired_pf' : '0.99',
 		'd_max' : '0.6',
 		'd_min' : '0.1',
-		'substation_link' : str(localTree[regIndex]['name']),
+		'substation_link' : str(reg['name']),
 		'regulator_list' : regstr,
 		'capacitor_list': capstr,
 		'voltage_measurements': str(inputDict.get('voltageNodes', 'IVVC1')),
