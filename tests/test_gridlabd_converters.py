@@ -125,3 +125,13 @@ class CymeTests(unittest.TestCase):
         self.assertNotIn('phase_A_reactance', reactor)
         for phase in 'BC':
             self.assertAlmostEqual(float(reactor[f'phase_{phase}_reactance']), 0.1)
+
+    def test_underground_lengths_are_per_line(self):
+        objects = self.convert_sections(
+            {'L632_633': 1, 'L671_680': 1},
+            CYMUNDERGROUNDLINE='DeviceNumber,NetworkId,CableId,Length\n'
+                               'L632_633,650,DEFAULT,45\nL671_680,650,DEFAULT,75\n')
+        first, second = objects['L632_633'], objects['L671_680']
+        self.assertEqual(first['configuration'], second['configuration'])
+        self.assertAlmostEqual(float(first['length']) * 0.3048, 45, places=5)
+        self.assertAlmostEqual(float(second['length']) * 0.3048, 75, places=5)

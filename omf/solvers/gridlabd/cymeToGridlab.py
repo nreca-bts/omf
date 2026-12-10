@@ -2664,13 +2664,12 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 						"phases": dev_dict["phases"],
 						"from": dev_dict["from"],
 						"to": dev_dict["to"],
-						"length": "{:0.6f}".format(ref_dict["length"]),
+						"length": "{:0.6f}".format(cymundergroundline[dev_key]["length"]),
 						"configuration": config_name,
 					}
 					split_parallel(ugls, dev_key, struct, node)
 
 					# Create switch dictionaries
-					gableid = ref_dict["cable_id"]
 		elif dev_dict["device_type"] == 13:
 			if dev_key not in cymswitch.keys():
 				print("There is no switch spec for  ", dev_key, " in the network database provided.\n")
