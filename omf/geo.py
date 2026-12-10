@@ -376,7 +376,8 @@ def getTileMapBounds(pathToTiles):
 
 def serveTiles(pathToTiles):
 	'''Flask server for raster tiles. Create the custom tileset with the rasterTilesFromOmd function'''
-	app = Flask('tileServer')
+	app = Flask(__name__)
+	pathToTiles = os.path.abspath(pathToTiles)
 	tileBounds = getTileMapBounds(pathToTiles)
 	@app.route('/', methods=['GET'])
 	def home():
