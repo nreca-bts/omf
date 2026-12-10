@@ -460,61 +460,43 @@ def distSmoothLoads(inFeeder):
 
 # TRANSMISSION NETWORK FUNCTIONS 
 def tranPseudomizeNames(inNetwork):
-	#Works totally fine
-	''' Replace all names in the inNetwork transmission system with pseudonames composed of the object type and a random ID. Return a key with name and ID pairs. '''
-	newBusKey = {}
-	randomID = random.randint(0,100)
-	# Create busKey dictionary
-	for i in list(inNetwork['bus'].keys()):
-		if 'bus_i' in inNetwork['bus'][i]:
-			oldBus = inNetwork['bus'][i]['bus_i']
-			newBus = str(randomID)
-			newBusKey.update({oldBus:newBus})
-			inNetwork['bus'][i]['bus_i'] = newBus
-			inNetwork['bus'][newBus] = inNetwork['bus'].pop(i)
-			randomID += 1
-# Replace busNames in generators
-	for i in inNetwork['gen']:
-		if 'bus' in inNetwork['gen'][i]:
-			oldBus = inNetwork['gen'][i]['bus']
-			inNetwork['gen'][i]['bus'] = newBusKey[oldBus]
-# # Replace busNames in branches
-	for i in inNetwork['branch']:
-		if 'fbus' in inNetwork['branch'][i]:
-			oldFrom = inNetwork['branch'][i]['fbus']
-			inNetwork['branch'][i]['fbus'] = newBusKey[oldFrom]
-		if 'tbus' in inNetwork['branch'][i]:
-			oldTo = inNetwork['branch'][i]['tbus']
-			inNetwork['branch'][i]['tbus'] = newBusKey[oldTo]
-	return newBusKey
+	"""Rename buses and their references without overwriting buses that still need renaming."""
+	buses = inNetwork['bus']
+	start = random.randint(1, 100)
+	mapping = {}
+	by_id = {}
+	for index, bus in enumerate(buses.values(), start):
+		old = bus['bus_i']
+		if str(old) in by_id:
+			raise ValueError(f'Duplicate transmission bus ID {old}.')
+		mapping[old] = by_id[str(old)] = str(index)
+
+	# Validate all references before changing the network. JSON keys and bus IDs
+	# can differ in type, even when they refer to the same bus.
+	updates = []
+	for group, fields in [('gen', ('bus',)), ('branch', ('fbus', 'tbus'))]:
+		for item in inNetwork[group].values():
+			for field in fields:
+				if field in item:
+					old = str(item[field])
+					if old not in by_id:
+						raise ValueError(f'Unknown transmission bus {old} in {group}.{field}.')
+					updates.append((item, field, by_id[old]))
+
+	renamed = {mapping[bus['bus_i']]: bus for bus in buses.values()}
+	for key, bus in renamed.items():
+		bus['bus_i'] = key
+	buses.clear()
+	buses.update(renamed)
+	for item, field, value in updates:
+		item[field] = value
+	return mapping
+
+
 def tranRandomizeNames(inNetwork):
-	#Works Totally fine
-	''' Replace all names in the inNetwork transmission system with pseudonames composed of the object type and a random ID. '''
-	'''pretty sure this makes no sense at all, current data structure has no object types'''
-	newBusKey = {}
-	randomID = random.randint(0,100)
-	# Create busKey dictionary
-	for i in list(inNetwork['bus'].keys()):
-		if 'bus_i' in inNetwork['bus'][i]:
-			oldBus = inNetwork['bus'][i]['bus_i']
-			newBus = str(randomID)
-			newBusKey.update({oldBus:newBus})
-			inNetwork['bus'][i]['bus_i'] = newBus
-			inNetwork['bus'][newBus] = inNetwork['bus'].pop(i)
-			randomID += 1
-# Replace busNames in generators
-	for i in inNetwork['gen']:
-		if 'bus' in inNetwork['gen'][i]:
-			oldBus = inNetwork['gen'][i]['bus']
-			inNetwork['gen'][i]['bus'] = newBusKey[oldBus]
-# # Replace busNames in branches
-	for i in inNetwork['branch']:
-		if 'fbus' in inNetwork['branch'][i]:
-			oldFrom = inNetwork['branch'][i]['fbus']
-			inNetwork['branch'][i]['fbus'] = newBusKey[oldFrom]
-		if 'tbus' in inNetwork['branch'][i]:
-			oldTo = inNetwork['branch'][i]['tbus']
-			inNetwork['branch'][i]['tbus'] = newBusKey[oldTo]
+	"""Rename transmission buses in place, without returning the ID mapping."""
+	tranPseudomizeNames(inNetwork)
+
 
 def tranRandomizeLocations(inNetwork):
 	#FIXED, tested
