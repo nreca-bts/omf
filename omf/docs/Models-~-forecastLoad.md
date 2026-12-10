@@ -326,7 +326,7 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 ### Peak Likelihood
 
 - **History length.** At least three years of hourly history are needed.
-- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. Keras 3.15.0 successfully saved and reloaded a trained network in the same environment. A failed export leaves that network's previous file intact.
+- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. The optional ml dependencies exclude Keras 3.16.0. Keras 3.15.0 and 3.15.1 both saved and reloaded a trained network in the same environment. A failed export leaves that network's previous file intact.
 - **Forecast horizon.** The likelihood covers only the displayed comparison period. Later days in the month could set a higher peak. The normal distribution and use of hourly MAPE as peak uncertainty are modeling assumptions.
 - **Fixed uncertainty band.** The shaded band on the Load forecast chart uses fixed percentages. The peak chart uses the network errors.
 
