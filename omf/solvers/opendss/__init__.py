@@ -49,15 +49,15 @@ def runDSS(dssFilePath, logToFile=False, logFilePath=None):
 
 def getCoords(dssFilePath):
 	'''Takes in an OpenDSS circuit definition file and outputs the bus coordinates as a dataframe.'''
-	dssFileLoc = os.path.dirname(dssFilePath)
-	runDSS(dssFilePath)
-	runDssCommand(f'export buscoords "{dssFileLoc}/coords.csv"')
-	coords = pd.read_csv(dssFileLoc + '/coords.csv', header=None)
-	coords.columns = ['Element', 'X', 'Y', 'radius']
-	hyp = []
-	for index, row in coords.iterrows():
-		hyp.append(math.sqrt(row['X']**2 + row['Y']**2))
-	coords['radius'] = hyp
+	# Resolve once before OpenDSS changes the working directory.
+	circuit = os.path.abspath(dssFilePath)
+	output = os.path.join(os.path.dirname(circuit), 'coords.csv')
+	runDSS(circuit)
+	runDssCommand(f'export buscoords "{output}"')
+	# Some exports include a trailing comma. Only bus name, X and Y are data.
+	coords = pd.read_csv(output, header=None, usecols=[0, 1, 2], dtype={0: str}, keep_default_na=False)
+	coords.columns = ['Element', 'X', 'Y']
+	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
 def _getByName(tree, name):
@@ -513,19 +513,15 @@ def networkPlot(filePath, figsize=(20,20), output_name='networkPlot.png', show_l
 	''' Plot the physical topology of the circuit.
 	Returns a networkx graph of the circuit as a bonus. '''
 	dssFileLoc = os.path.dirname(os.path.abspath(filePath))
-	runDSS(filePath)
 	coords = getCoords(filePath)
 	runDssCommand(f'export voltages "{dssFileLoc}/volts.csv"')
-	volts = pd.read_csv(dssFileLoc + '/volts.csv')
+	volts = pd.read_csv(dssFileLoc + '/volts.csv', dtype={'Bus': str}, keep_default_na=False)
 	coords.columns = ['Bus', 'X', 'Y', 'radius']
 	G = nx.Graph()
 	# Get the coordinates.
 	pos = {}
 	for index, row in coords.iterrows():
-		try:
-			bus_name = str(int(row['Bus']))
-		except:
-			bus_name = row['Bus']
+		bus_name = row['Bus'].upper()
 		G.add_node(bus_name)
 		pos[bus_name] = (float(row['X']), float(row['Y']))
 	# Get the connecting edges using Pandas.
@@ -546,9 +542,10 @@ def networkPlot(filePath, figsize=(20,20), output_name='networkPlot.png', show_l
 	volt_values = {}
 	labels = {}
 	for index, row in volts.iterrows():
-		if row['Bus'].upper() in [x.upper() for x in pos]:
-			volt_values[row['Bus']] = row[' pu1']
-			labels[row['Bus']] = row['Bus']
+		bus_name = row['Bus'].upper()
+		if bus_name in pos:
+			volt_values[bus_name] = row[' pu1']
+			labels[bus_name] = row['Bus']
 	colorCode = [volt_values.get(node, 0.0) for node in G.nodes()]
 	# Start drawing.
 	plt.figure(figsize=figsize) 
