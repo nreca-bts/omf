@@ -375,7 +375,8 @@ def run_fhec(ind, gt_demand, Input):
     # set bound
     for hour in Input.index:
         if hour in use_list:
-            VBpower[hour].lowBound = Input.loc[hour, "VB Power lower (kW)"]
+            # Flexible demand cannot create exports or deepen an existing export.
+            VBpower[hour].lowBound = max(Input.loc[hour, "VB Power lower (kW)"], -max(0, Input.loc[hour, "Load (kW)"]))
             VBpower[hour].upBound  = Input.loc[hour, "VB Power upper (kW)"]
         if hour not in use_list:
             VBpower[hour].lowBound = 0
@@ -516,7 +517,8 @@ def run_okec(ind, Input):
     # set bound
     for hour in Input.index:
         if hour in use_list:
-            VBpower[hour].lowBound = Input.loc[hour, "VB Power lower (kW)"]
+            # Flexible demand cannot create exports or deepen an existing export.
+            VBpower[hour].lowBound = max(Input.loc[hour, "VB Power lower (kW)"], -max(0, Input.loc[hour, "Load (kW)"]))
             VBpower[hour].upBound  = Input.loc[hour, "VB Power upper (kW)"]
         if hour not in use_list:
             VBpower[hour].lowBound = 0
