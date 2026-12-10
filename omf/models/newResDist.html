@@ -43,7 +43,7 @@
 				{{ file_chooser('outageDataFile', 'outageUIDisplay', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			 <div class="shortInput">
-				<label class="tooltip">Critical Loads<span class="classic">Load IDs that indicate which loads are deemed as critical.</span></label>
+				<label class="tooltip">Critical Loads<span class="classic">Reserved for future critical load analysis.</span></label>
 				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads}}" pattern="^(|([\w\d_\-]+)(,[\w\d_\-]+)*)$">
 			</div>
 			<div class="wideInput">
@@ -52,7 +52,7 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Undergrounding Line Unit Cost ($/ft)<span class="classic">The cost of moving a line underground in units $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('lineFixedCost')">
+				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Recloser Cost ($)<span class="classic">The cost of adding a recloser.  Insert an integer or decimal value.</span></label>
@@ -60,14 +60,14 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Vegetation Clearance Cost ($/ft)<span class="classic">The cost of vegetation clearance in $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('hardeningFixedCost')">
+				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">DG Unit Cost ($/MW)<span class="classic">The cost of adding distributed generation to a generator in $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('dgFixedCost')">
+				<label class="tooltip">DG Unit Cost ($/MW)<span class="classic">Reserved for future backup generation analysis.</span></label>
+				<input type="text" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost}}" pattern="^\d+\.?\d*?$">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Max DG Per Generator (MW)<span class="classic">The maximum DG capacity that a generator supports in MW.  Insert an integer or decimal value.</span></label>
+				<label class="tooltip">Max DG Per Generator (MW)<span class="classic">Reserved for future backup generation analysis.  Insert an integer or decimal value.</span></label>
 				<input type="text" id="maxDGPerGenerator" name="maxDGPerGenerator" value="{{allInputDataDict.maxDGPerGenerator}}" pattern="^\d+\.?\d*?$">
 			</div>
 			{{ omfModelButtons }}
@@ -75,6 +75,28 @@
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
+	<p class="reportTitle">First Outage</p>
+	<div class="tightContent">
+		{% if allOutputDataDict.outageSolved %}
+		<p>OpenDSS solved the feeder with {{ allOutputDataDict.component }} out of service. Download voltages.csv below.</p>
+		{% else %}
+		<p>{{ allOutputDataDict.component }} did not match a feeder line. No outage power flow or cost estimate is available.</p>
+		{% endif %}
+		{% set costs = allOutputDataDict.mitigation_costs %}
+		{% if costs['items'] %}
+		<p>These alternatives match the recorded cause and component type. The model has not simulated any mitigation.</p>
+		{% if costs.length_ft is not none %}<p>Line length {{ "{:,.2f}".format(costs.length_ft) }} ft</p>{% endif %}
+		<table class="clean">
+			<tr><th>Alternative</th><th>Estimated cost</th></tr>
+			{% for item in costs['items'] %}
+			<tr><td>{{ item.mitigation_id | replace('_', ' ') | capitalize }}</td>
+				<td>{{ "${:,.2f}".format(item.cost) if item.cost is not none else 'Unavailable' }}</td></tr>
+			{% endfor %}
+		</table>
+		{% else %}
+		<p>No mitigation rule matched this outage.</p>
+		{% endif %}
+	</div>
 	<div>
 		{{ rawOutputFiles }}
 	</div>
