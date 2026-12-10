@@ -487,15 +487,23 @@ def get_meter_buses(dss_file):
 	just_name_no_conn = [x.split('.')[0] for x in bus_names]
 	return just_name_no_conn
 
-def get_all_buses( DSS_FILE ):
-	''' return all bus names in a .dss file '''
-	tree = dssConvert.dssToTree( DSS_FILE )
-	bus_list = []
+def _busNames(tree):
+	"""Collect buses in circuit order, independent of optional setbusxy records."""
+	buses = {}
 	for item in tree:
-		for key in item:
-			if key == 'bus':
-				bus_list.append( item[key])
-	return bus_list
+		for key in ('bus', 'bus1', 'bus2', 'buses'):
+			if key in item:
+				for terminal in item[key].strip('[]').split(','):
+					bus = terminal.strip().partition('.')[0]
+					if bus:
+						buses[bus] = None
+	return list(buses)
+
+
+def get_all_buses(DSS_FILE):
+	"""Return all bus names in a clean DSS file."""
+	return _busNames(dssConvert.dssToTree(DSS_FILE))
+
 
 def currentPlot(filePath):
 	''' Current plotting function.'''
@@ -599,7 +607,7 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 
 	G = nx.DiGraph()
 	pos = {}
-	# Add nodes for buses
+	G.add_nodes_from(_busNames(tree), object='bus')
 	setbusxyList = [x for x in tree if '!CMD' in x and x['!CMD'] == 'setbusxy']
 	x_coords = [x['x'] for x in setbusxyList if 'x' in x]
 	y_coords = [x['y'] for x in setbusxyList if 'y' in x]
