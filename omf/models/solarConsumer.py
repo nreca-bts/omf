@@ -114,8 +114,8 @@ def tjCode(inputs, outData):
 		balance = upfront
 		for i, (base, bill) in enumerate(zip(monthlyBillsBaseCase, bills)):
 			savings = base - bill
-			if savings >= balance:
-				return (i + (balance / savings if balance else 0)) / 12
+			if savings > 0 and savings >= balance:
+				return (i + balance / savings) / 12
 			balance -= savings
 		return None
 
