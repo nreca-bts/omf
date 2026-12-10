@@ -304,6 +304,7 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 ### Both modes
 
 - One device type per run, with identical device parameters across the fleet.
+- Both modes cap load reductions at the site’s positive demand. The fleet cannot create exports or increase an existing export.
 - The year is 365 days (8760 hours); leap-year data must be trimmed. The model assumes perfect knowledge of the year's load, temperature and prices.
 - Comfort, rebound and customer opt-out are not modeled beyond the deadband energy limits.
 - Water-heater runs are slow (several minutes). Without the "Yes" setting, results vary slightly from run to run because the water-heater random numbers (and, in Monthly Peak Shaving, the solver seed) are drawn fresh.

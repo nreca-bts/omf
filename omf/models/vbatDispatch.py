@@ -95,7 +95,7 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	VBdispatch = pulp.LpVariable.dicts("NumberTimesDispatched", range(8760), lowBound=0) #upBound=1.5)
 
 	for i in range(8760):
-		VBpower[i].lowBound = -1*P_lower[i]
+		VBpower[i].lowBound = -min(P_lower[i], max(0, demand[i]))
 		VBpower[i].upBound = P_upper[i]
 		VBenergy[i].lowBound = -1*E_UL[i]
 		VBenergy[i].upBound = E_UL[i]
