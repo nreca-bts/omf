@@ -601,7 +601,8 @@ def work(modelDir, inputDict):
 	recurringCosts = operationalCosts_ongoing * 12 + allDevices_subsidy_year1_total
 	annualNet = utilitySavings_year1_total - recurringCosts
 	outData['SPP'] = initialInvestment / annualNet if annualNet > 0 else None
-	outData['NPV'] = npv(float(inputDict['discountRate'])/100., utilityNetSavings_allyears_array)
+	# Pay startup costs now. Each year's operating savings arrive at year end.
+	outData['NPV'] = npv(float(inputDict['discountRate']) / 100, [-initialInvestment] + [annualNet] * projectionLength)
 
 	## Energy consumption variables ($/kW)
 	outData['monthlyEnergyConsumption'] = monthlyEnergyConsumption
