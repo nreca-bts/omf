@@ -69,10 +69,15 @@ def treeToCommsDiNxGraph(inTree):
 			graph.nodes[name]['pos'] = (float(item['latitude']), float(item['longitude']))
 		if item.get('bustype') in ('SWING', 'SWING_PQ'):
 			graph.nodes[name]['substation'] = True
-	# Use a parent's location for attached equipment without its own coordinates.
-	for parent, child, kind in graph.edges(data='type'):
-		if kind == 'parentChild' and 'pos' in graph.nodes[parent]:
-			graph.nodes[child].setdefault('pos', graph.nodes[parent]['pos'])
+	# Propagate each known position through nested attachments in any input order.
+	# A node enters the stack only once, including in malformed parent cycles.
+	positioned = list(nx.get_node_attributes(graph, 'pos'))
+	while positioned:
+		parent = positioned.pop()
+		for child, edge in graph[parent].items():
+			if edge['type'] == 'parentChild' and 'pos' not in graph.nodes[child]:
+				graph.nodes[child]['pos'] = graph.nodes[parent]['pos']
+				positioned.append(child)
 	return graph
 
 
@@ -243,6 +248,16 @@ def calcBandwidth(nxG):
 	"""Aggregate meter rates once per RF link and along each collector's fiber route."""
 	source = getSubstation(nxG)
 	fiber = nx.subgraph_view(nxG, filter_edge=lambda u, v: nxG[u][v].get('fiber', False))
+	# The map editor can change a meter's role between calculations. Save its
+	# own rate before any collector total overwrites bandwidthUse.
+	for _, node in nxG.nodes(data=True):
+		if not node.get('smartMeter'):
+			continue
+		if node.get('rfCollector') or node.get('substation'):
+			if 'meterUse' not in node:
+				node['meterUse'] = node['bandwidthUse']
+		elif 'meterUse' in node:
+			node['bandwidthUse'] = node['bandwidthCapacity'] = node.pop('meterUse')
 	collectorLoads = []
 	segmentLoads = defaultdict(list)
 	for collector, data in nxG.nodes(data=True):
@@ -251,7 +266,7 @@ def calcBandwidth(nxG):
 		meterLoads = []
 		for meter, link in _rfLinks(nxG, collector):
 			node = nxG.nodes[meter]
-			link['bandwidthUse'] = node.get('meterUse', node['bandwidthUse'])
+			link['bandwidthUse'] = node['meterUse'] if 'meterUse' in node else node['bandwidthUse']
 			meterLoads.append(link['bandwidthUse'])
 		traffic = math.fsum(meterLoads)
 		data['bandwidthUse'] = traffic

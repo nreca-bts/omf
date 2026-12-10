@@ -71,3 +71,34 @@ class CommsBandwidthTests(unittest.TestCase):
         graph.add_node('east', pos=(60, 1))
         graph.add_node('north', pos=(60.75, 0))
         self.assertEqual(comms.findNearestPoint(graph, 'meter', ['north', 'east']), 'east')
+
+    def test_nested_attachments_inherit_coordinates_in_any_order(self):
+        graph = comms.treeToCommsDiNxGraph({
+            '1': dict(name='house', object='house', parent='meter'),
+            '2': dict(name='meter', object='meter', parent='bus'),
+            '3': dict(name='bus', object='node', latitude=35, longitude=-104),
+            '4': dict(name='other', object='meter', parent='bus', latitude=36, longitude=-104),
+        })
+        self.assertEqual(graph.nodes['house']['pos'], (35, -104))
+        self.assertEqual(graph.nodes['other']['pos'], (36, -104))
+
+    def test_promoting_a_meter_to_collector_preserves_its_own_rate(self):
+        graph = nx.DiGraph()
+        graph.add_node('s', pos=(60, 0), substation=True, rfCollector=True)
+        graph.add_node('a', pos=(60, .01), smartMeter=True)
+        graph.add_node('b', pos=(60, .011), smartMeter=True)
+        graph.add_edges_from([('s', 'a'), ('a', 'b')])
+        comms.setSmartMeterBandwidth(graph, 10)
+        comms.setRFCollectorCapacity(graph, 20)
+        comms.setFiberCapacity(graph, 40, setSubstationBandwidth=True)
+        graph.nodes['a'].update(rfCollector=True, bandwidthCapacity=40)
+        for _ in range(3):
+            graph = comms.omcToNxg(comms.graphGeoJson(graph))
+            comms.setFiber(graph)
+            comms.setRF(graph)
+            comms.setFiberCapacity(graph)
+            comms.setRFEdgeCapacity(graph)
+            comms.calcBandwidth(graph)
+            self.assertEqual(graph.nodes['a']['bandwidthUse'], 20)
+            self.assertEqual(graph.nodes['a']['meterUse'], 10)
+            self.assertEqual(graph.nodes['s']['substationUse'], 20)
