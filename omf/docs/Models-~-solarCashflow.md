@@ -10,7 +10,7 @@ The model is meant for co-op finance and rates staff. Solar output for one avera
 
 On the OMF home page, choose **solarCashflow** from the New Model menu and give the model a name. The default inputs are one year of Form 7 data for a distribution co-op of about 47,000 residential members that sold about 940 GWh in total and purchased about 999 GWh. The site is near Denton, Texas (latitude 33.2164, longitude -97.1292), the average rooftop system is 10 kW DC, and 5% of residential members have solar. There are no file uploads; every value is typed into the form. Click **Run Model**. The run needs an internet connection to download the weather data.
 
-Before using your own data, have the co-op's Form 7 (Financial and Operating Report, Electric Distribution) on hand. Part A column b supplies the statement-of-operations fields, and the monthly sales table supplies the 12-month grid. Enter percentages as whole numbers (5, not 0.05).
+Before using your own data, have the co-op's Form 7 (Financial and Operating Report, Electric Distribution) on hand. Part A column b supplies the statement-of-operations fields, and the monthly sales table supplies the 12-month grid. Enter 5 for five percent.
 
 ### Inputs
 
@@ -20,7 +20,7 @@ Before using your own data, have the co-op's Form 7 (Financial and Operating Rep
 |---|---|---|---|
 | Latitude (`latitude`) | 33.2164 | decimal degrees | Site latitude for the weather download and PVWatts run. |
 | Longitude (`longitude`) | -97.1292 | decimal degrees | Site longitude. Negative for the western hemisphere. |
-| System Size (kWp-DC) (`systemSize`) | 10 | kW DC | Average residential PV system size in the service territory. Must be a whole number in the current code (see Assumptions and Limitations). |
+| System Size (kWp-DC) (`systemSize`) | 10 | kW DC | Average residential PV system size in the service territory. Decimal sizes such as 7.5 are supported. |
 | Residential Customers With Solar (%) (`resPenetration`) | 5 | % | Share of residential members who own a PV system, 0 to 100. |
 
 **Financial Variables**
@@ -84,7 +84,7 @@ Below the grid:
 
 **Hourly Solar Generation Per Generator.** Hourly AC output in watts of one average residential system for a year, with a dashed Nameplate line at the System Size. The time axis is labeled with 2013 dates.
 
-**Monthly Utility Energy Consumption.** Stacked monthly columns in kWh (the axis is labeled Wh, but the values are kWh):
+**Monthly Utility Energy Consumption.** The stacked columns show monthly energy in kWh.
 
 - From Solar: residential PV generation, equal to one system's monthly output x that month's residential consumers x the solar percentage.
 - From G&T: energy the co-op must buy, equal to (total kWh sold - From Solar) / (1 - loss rate).
@@ -103,15 +103,15 @@ Below the grid:
 
 **Monthly Data Table.** A Month header row, then one row each for: No. Consumer Served, Single Residential PV System Generation (kWh), Total Residential PV Generation (kWh), KWh Sold (residential), Revenue (residential, $), Total KWh Sold, and Total Revenue from Sales of Electric Energy ($). The two generation rows are calculated; the consumers row and the last four rows repeat the Table O inputs. Values are rounded to whole numbers.
 
-**Irradiance.** Hourly plane-of-array irradiance in W/m^2. A Global Horizontal Irradiance series is listed in the legend but is always empty (see Assumptions and Limitations).
+**Irradiance.** The chart shows hourly plane-of-array and global horizontal irradiance in W/m².
 
-**Other Climate Variables.** Hourly ambient temperature, cell temperature and wind speed (m/s). The temperature series are labeled (F) but the values are degrees Celsius as reported by PVWatts.
+**Other Climate Variables.** The chart shows hourly ambient and cell temperatures (°F) and wind speed (m/s).
 
 **Raw Input and Output Files.** Links to the model's input and output files, including the downloaded weather file `output_tmy_data.csv`.
 
 ## Methodology
 
-1. **PV output.** The model downloads hourly NSRDB GOES TMY v4 data (DNI, DHI, GHI, wind speed and air temperature) for the entered location and runs PySAM PVWatts v8 for one system of the entered size. The form does not set the array design, so the wrapper defaults apply: 1-axis tracking (array type 2), tilt 45 degrees, azimuth 180 degrees, rotation limit 45 degrees, DC losses 15.53%, inverter efficiency 96%, thin-film module type. Hourly AC output is summed by month and rounded to two significant figures.
+1. **PV output.** The model downloads hourly NSRDB GOES TMY v4 data (DNI, DHI, GHI, wind speed and air temperature) for the entered location and runs PySAM PVWatts v8 for one system of the entered size. The form does not set the array design, so the wrapper defaults apply: 1-axis tracking (array type 2), tilt 45 degrees, azimuth 180 degrees, rotation limit 45 degrees, DC losses 15.53%, inverter efficiency 96%, thin-film module type. Hourly AC output is summed by month at full precision. Only the display rounds results.
 2. **Residential solar.** Monthly solar kWh = one system's monthly kWh x residential consumers served that month x (penetration / 100). Annual solar S is the sum of the 12 months.
 3. **Energy balance.**
    - Loss rate L = (L.5.c kWh purchased - total kWh sold) / kWh purchased.
@@ -124,9 +124,9 @@ Below the grid:
    - Solar-case operating revenue = BAU revenue - retail rate x S + residential member-months x penetration x solar service charge.
    - Residential revenue used for the diagram and bills is calculated from the rate, not taken from the Residential Revenue row: retail rate x residential kWh + member-months x customer service charge. In the solar case non-solar members get (1 - penetration) of this. Solar members pay retail rate x net purchases + member-months x penetration x (customer service charge + solar service charge).
    - C&I revenue = sum of Total Revenue - sum of Residential Revenue + Other Electric Revenue.
-6. **Average monthly bills.** Non-solar members: non-solar residential revenue / (member-months x (1 - penetration)). Solar members: retail rate x net purchases / (member-months x penetration) + customer service charge + solar service charge + solar LCOE x S / (member-months x penetration). If penetration is 0, the solar-case bills are shown as 0.
+6. **Average monthly bills.** Non-solar members: non-solar residential revenue / (member-months x (1 - penetration)). Solar members: retail rate x net purchases / (member-months x penetration) + customer service charge + solar service charge + solar LCOE x S / (member-months x penetration). A class with no members displays N/A. At 0% adoption, the non-solar bill equals the BAU bill.
 7. **Form 7 Part A.** 7.A.11 = sum of lines 2 to 10; 7.A.19 = line 11 + lines 12 to 18; 7.A.20 = line 1 - line 19; 7.A.28 = line 20 + lines 21 to 27.
-8. **Cost of service.** Total cost of electric service (7.A.19) / total kWh sold, for each case.
+8. **Cost of service.** Total cost of electric service (7.A.19) / total kWh sold, for each case. The solar case displays N/A when net sales are zero or negative.
 
 ## Assumptions and Limitations
 
@@ -136,11 +136,8 @@ Below the grid:
 - **Power cost at average energy cost.** Avoided purchases are valued at A.3.b / L.5.c. Demand, capacity and transmission charges, and the time of day of solar output, are not modeled.
 - **Non-power costs fixed.** Distribution, administrative, depreciation, interest and tax lines do not change with solar.
 - **PV design.** The array is simulated with 1-axis tracking, which is not typical of rooftop systems and gives more output than a fixed roof-mounted array. Tilt, azimuth and losses cannot be changed from the form.
-- **Whole-number system size.** The form accepts a decimal such as 7.5, but the PV wrapper converts the size with an integer conversion of the text, so a decimal entry makes the run fail.
-- **Rounding.** Each month's single-system generation is rounded to two significant figures before it is used in every revenue and cost result, which can change each month's generation by up to about 5 percent.
+- Annual purchased energy, annual energy sales and total residential customer-months must each be positive.
 - **Residential Revenue row.** The monthly Residential Revenue inputs affect only the C&I revenue (total minus residential) and the Monthly Data Table. Residential revenue in the diagram and the bills is recalculated from the retail rate and customer service charge.
-- **Irradiance chart.** The Global Horizontal Irradiance series is always empty because the page looks for a data key that the model does not write.
-- **Labels.** The Monthly Utility Energy Consumption axis says Wh but the values are kWh; climate temperatures are labeled (F) but are degrees Celsius.
 - **Weather.** Results use a single typical meteorological year. Each run downloads weather from the NLR developer API, so an internet connection is required; if the request fails the run stops with an error that begins "nlr_get_nsrdb_data() :: API Request Failed" and gives the HTTP status code.
 
 ## Related Models
