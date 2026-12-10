@@ -1099,14 +1099,18 @@ def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station
     ghiData = _getUscrnData(year, station, dataType="SOLARAD")
     #for each 8760 hourly time slots, make a timestamp for each slot, look up cloud cover by that slot
     #then append cloud cover and GHI reading together
-    start_time = dt.datetime(int(year),1,1,0)
+    # Weather Pull's hourly timeline starts at midnight UTC. Cloud cover uses
+    # Unix timestamps and the solar model uses the station's local clock.
+    start_time = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)
+    station_zone = pytz.timezone(timezone)
     cosArray = []
     input_array = []
     for i in range(len(ghiData)): #Because ghiData is leneth 8760, one for each hour of a year
         time = start_time + dt.timedelta(minutes=60*i)
-        tstamp = int(dt.datetime.timestamp(time))
-        hour = time.hour
-        minute = time.minute
+        tstamp = int(time.timestamp())
+        local = time.astimezone(station_zone)
+        hour = local.hour
+        minute = local.minute
         try:
             cloudCover = cloudCoverData[tstamp]
             pressure = pressureData[tstamp]
@@ -1116,7 +1120,7 @@ def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station
         #I have my cloud cover, iterate over my ghi and cosine arrays
         solar_zenith = getSolarZenith(lat, lon, time, timezone)
         #Get cosine of solar zenith, this is going to be used later in dni calculation. Make sure its in radians.
-        cosOfSolarZenith = cos(solar_zenith*0.0175)
+        cosOfSolarZenith = cos(radians(solar_zenith))
         ghi = ghiData[i]
         input_array.append([ghi, cloudCover, hour, minute, solar_zenith, pressure])
         cosArray.append(cosOfSolarZenith)
