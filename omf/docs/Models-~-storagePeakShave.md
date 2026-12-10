@@ -208,7 +208,7 @@ The page ends with links to the raw input and output files of the run: the store
 
 ## Methodology
 
-Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. All three modes use lossless hourly dispatch. Arbitrage and Upgrade Deferral account for losses in the cost of recharge energy.
+Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Prediction applies AC round-trip losses when charging. Other strategies use lossless hourly dispatch. Arbitrage and Upgrade Deferral account for losses in the cost of recharge energy.
 
 ### Peak Shaving
 
@@ -225,7 +225,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 **Prediction**
 
 1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). It predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
-2. For each day, PuLP uses CBC to minimize the peak of the forecast load after discharge. The fleet starts each morning full. Its 24 hourly discharges share a single usable energy budget (nameplate capacity × maximum depth of discharge), starting at midnight. Each hour is limited by fleet discharge power. The model only discharges enough to meet the optimized peak.
+2. Each day, PuLP uses CBC to minimize the peak of the forecast net load subject to hourly power and energy limits. The fleet starts the study year full and carries stored energy across midnight. When forecast demand is below the target, the battery recharges within the remaining headroom. Grid energy for charging counts toward demand and only the AC round-trip efficiency fraction enters storage.
 3. The daily schedules are applied to the actual load of the study year to compute the monthly peaks.
 
 **Savings:** monthly peak reduction (kW) = original monthly peak - monthly peak with the battery. Monthly value = reduction x Demand Charge Cost. Annual benefit = the sum over 12 months.
@@ -270,11 +270,11 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 
 ### Peak Shaving
 
-- Battery Round Trip Efficiency and Inverter & Transformer Efficiency are read but not used by any strategy, so the battery is effectively lossless. The cost of recharge energy is not in the cash flow.
+- Battery Round Trip Efficiency and Inverter & Transformer Efficiency affect Prediction. Optimal, Daily and Custom Dispatch assume a lossless battery. The cost of recharge energy is not in the cash flow.
 - Optimal assumes perfect knowledge of the year's load. It reduces the shave in 1 kW steps and re-simulates the whole year for each step, so run time grows with fleet power.
 - Daily and Custom Dispatch ignore the load. Charging at full power outside the discharge window can set a new monthly peak (negative savings), and discharge can exceed the load.
 - Prediction requires TensorFlow, which is an optional dependency (the `ml` extra) and is not installed by default. Without it, a Prediction run fails with a missing-module error.
-- Prediction assumes a full battery each morning. It ignores efficiency and models no recharge power, energy cost or carryover between days. This can overstate savings when recharging would set a new peak or the battery cannot fully recharge overnight.
+- Prediction schedules one day at a time. Forecast errors can raise the actual monthly peak. Demand savings exclude the energy cost of losses.
 - Daily Dispatch hours must be whole numbers; a decimal value stops the run with an error.
 
 ### Arbitrage
