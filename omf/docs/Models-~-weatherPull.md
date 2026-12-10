@@ -142,7 +142,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **tmy3 does not work.** Selecting it raises an error, because the helper functions it calls are missing from `omf/weather.py`.
 - **GHI/DHI/DNI Estimation:**
   - Only DHI and DNI need the optional TensorFlow dependency (the `ml` extra), which a standard install does not include.
-  - DNI is not clipped, so values at hours when the sun is low or below the horizon can be unrealistic.
+  - Missing GHI gives `-9999` for both estimates. At night the estimates are zero. During daylight DHI stays between zero and GHI. DNI remains sensitive to measurement error near sunrise and sunset.
 - **Forecast data.** Check the reporting period for variables such as multi-hour precipitation. Repeated hourly entries for an accumulation describe the same forecast amount. Summing them would overstate precipitation.
 - **Copernicus:**
   - It requires the `cdsapi` Python package, which is not installed by default.
