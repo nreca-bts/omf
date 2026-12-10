@@ -60,7 +60,7 @@ Fleet and charging:
 
 ### Input file formats
 
-**Hourly Load Shape (.csv file).** A CSV file with no header and exactly 8760 rows, one per hour of the year starting January 1 at 00:00. For a leap year include February 29 and omit December 31 to match REopt. The first column is the site load in kW; any other columns are ignored. A file with a different number of rows stops the run with an error. The first rows of the example file `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv` are:
+**Hourly Load Shape (.csv file).** A CSV file with no header and exactly 8760 rows, one per hour of the year starting January 1 at 00:00. For a leap year include February 29 and omit December 31 to match REopt. The first column must contain finite, nonnegative site consumption in kW. The model ignores other columns and rejects negative readings because this scenario has no generation or export tariff. A file with a different number of rows stops the run with an error. The first rows of the example file `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv` are:
 
 ```
 76.6992804

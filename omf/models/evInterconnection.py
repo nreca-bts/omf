@@ -138,14 +138,7 @@ def work(modelDir, inputDict):
 	else:
 		yearValue = int(inputDict["year"])
 
-	# REopt expects 8,760 hours even in leap years (omit December 31).
-	rows = csv.reader(inputText(modelDir, inputDict, 'loadShapeDataFileName').splitlines())
-	try:
-		loadShapeValue = [float(row[0]) for row in rows]
-	except (IndexError, ValueError) as exc:
-		raise ValueError('Hourly Load Shape needs a number in the first column of each row, with no header.') from exc
-	if len(loadShapeValue) != 8760 or not np.isfinite(loadShapeValue).all():
-		raise ValueError('Hourly Load Shape needs 8,760 finite hourly kW values. Omit December 31 in leap years.')
+	loadShapeValue = _buildingLoad(inputText(modelDir, inputDict, 'loadShapeDataFileName'))
 	if not efficiencyValue or not gasEfficiencyValue or min(efficiencyValue, gasEfficiencyValue) <= 0:
 		raise ValueError('EV and gasoline vehicle efficiencies must be positive.')
 
@@ -428,6 +421,22 @@ def _testingPlot():
 	chart = drawPlotFault(PREFIX + FNAME, neatoLayout=True, edgeCol="Current", nodeCol=None, nodeLabs="Name", edgeLabs=None, faultLoc="node713-704", faultType="TLG", customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=225, simTime='2000-01-01 0:00:00')
 	chart.savefig(PREFIX + "YO_WHATS_GOING_ON.png")
 	# plt.show()
+
+
+def _buildingLoad(csvText):
+	"""Read site consumption. This scenario has no generating assets or export tariff."""
+	load = []
+	for number, row in enumerate(csv.reader(csvText.splitlines()), 1):
+		try:
+			kw = float(row[0])
+		except (IndexError, ValueError) as exc:
+			raise ValueError(f'Hourly Load Shape row {number} needs a number in the first column, with no header.') from exc
+		if not np.isfinite(kw) or kw < 0:
+			raise ValueError(f'Hourly Load Shape row {number} needs finite, nonnegative building demand in kW. This model does not price exports.')
+		load.append(kw)
+	if len(load) != 8760:
+		raise ValueError('Hourly Load Shape needs 8,760 hourly kW values. Omit December 31 in leap years.')
+	return load
 
 
 def _monthlyPeaks(load, year):

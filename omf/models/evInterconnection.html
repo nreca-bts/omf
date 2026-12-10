@@ -196,7 +196,7 @@
 				<input type="text" id="loadName" name="loadName" value="{{allInputDataDict.loadName}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Upload 8,760 hourly building loads in kW, one per row, with no header. For a leap year omit December 31.</span></label>
+				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Upload 8,760 nonnegative hourly building loads in kW, one per row, with no header. For a leap year omit December 31.</span></label>
 				{{ file_chooser('loadShapeFile', 'fileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">

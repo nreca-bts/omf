@@ -27,6 +27,11 @@ class EVInterconnectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'capacity'):
             ev._chargingProfiles(1, 7, 25, 23, 23, 1, 0, 0)
 
+    def test_consumption_only_load_rejects_exports_before_billing(self):
+        self.assertEqual(ev._buildingLoad('0\n' * 8760), [0] * 8760)
+        with self.assertRaisesRegex(ValueError, 'row 745.*nonnegative'):
+            ev._buildingLoad('10\n' * 744 + '-1\n' * (8760 - 744))
+
     def test_monthly_peaks_follow_the_selected_calendar(self):
         load = [10] * 8760
         self.assertEqual(sum(ev._monthlyPeaks(load, 2001)) * 5, 600)
