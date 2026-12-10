@@ -803,7 +803,7 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
+				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Choose Yes above to use this file. Supply one column per site in the same order as the load file.</span></label>
 				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', data_file_name_id='criticalLoadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">

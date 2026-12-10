@@ -49,9 +49,16 @@ def work(modelDir, inputDict):
 	load_df = pd.read_csv(StringIO(inputDict.get('loadShape') or inputText(modelDir, inputDict, 'loadShapeDataFileName')), header=None)
 	if load_df.shape[0] != 8760:
 		raise Exception("Loadshape CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough")
-	critical_load_df = pd.read_csv(StringIO(inputDict.get('criticalLoadShape') or inputText(modelDir, inputDict, 'criticalLoadShapeDataFileName')), header=None)
-	if critical_load_df.shape[0] != 8760:
-		raise Exception("Critical Loadshape CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough")
+	if inputDict.get('userCriticalLoadShape', True):
+		critical_load_df = pd.read_csv(StringIO(inputDict.get('criticalLoadShape') or inputText(modelDir, inputDict, 'criticalLoadShapeDataFileName')), header=None)
+		if critical_load_df.shape[0] != 8760 or critical_load_df.shape[1] < load_df.shape[1]:
+			raise ValueError("The critical load CSV needs 8760 rows and a column for each load site.")
+	else:
+		factor = float(inputDict['criticalLoadFactor'])
+		if not 0 <= factor <= 1:
+			raise ValueError("Critical Load Factor must be between 0 and 1.")
+		critical_load_df = load_df * factor
+
 	latitude = float(inputDict['latitude'])
 	longitude = float(inputDict['longitude'])
 	energyCost = float(inputDict['energyCost'])
@@ -1180,6 +1187,7 @@ def new(modelDir):
 		"solarCanCurtail": True,
 		"solarCanExport": True,
 		"dieselOnlyRunsDuringOutage": True,
+		"userCriticalLoadShape": True,
 		"criticalLoadFactor": "0.5"
 	}
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName, "criticalLoadShapeDataFileName": cfName})
