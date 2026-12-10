@@ -140,10 +140,10 @@ When the load file has more than one column, the page shows one row and one tab 
 **Recommended Microgrid Design Overview.** One row per scenario:
 
 - Total Savings ($ over analysis period): REopt's net present value, the business-as-usual life-cycle cost minus the optimal life-cycle cost.
-- Average Load (kWh): mean hourly load. The value is in kW (average demand).
+- Average Load (kW) gives mean hourly demand.
 - Total Solar (kW), Total Wind (kW), Total Battery Power (kW), Total Battery Capacity (kWh), Total Fossil Generation (kW): optimal sizes, including existing PV and generator capacity.
 - Average length of survived Outage (hours): average, over all start hours, of how long the system serves the critical load (from the outage simulation).
-- Fossil Fuel consumed during specified Outage (diesel gal equiv): REopt's annual generator fuel use. It equals fuel used during the outage only when the generator runs only during outages.
+- Annual generator fuel consumption (gal) includes all generator operation during the year.
 
 The rest of the page is repeated in each tab.
 
@@ -159,7 +159,7 @@ The rest of the page is repeated in each tab.
 
 **Battery Charge Source.** Stacked hourly battery charging power (kW) from Grid, Solar, Wind and Fossil Gen.
 
-**Battery Charge Percentage.** Hourly battery state of charge. The values are fractions from 0 to 1, although the axis is labeled "Charge (%)".
+**Battery Charge Percentage.** Hourly battery state of charge on a 0–100% scale.
 
 ![battery](images/multiSiteMicrogridDesign_battery.png)
 
@@ -175,7 +175,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 - RESULTS: Business as usual LCC, Optimal LCC, NPV, IRR and Simple Payback Period.
 - OPTIMAL SYSTEM DESIGN (with existing): purchased and existing PV, PV degradation rate, PV LCOE, purchased wind and wind LCOE, purchased and existing generator capacity, battery kW and kWh.
-- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent renewable, percent bill reduction, and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
+- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent of load served by on-site and grid renewables, year-one bill reduction (N/A if the baseline bill is zero), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
 - SYSTEM COSTS and O&M: installed cost in total and by technology, fixed PV, wind and generator O&M, variable generator O&M, fuel cost (optimal and business as usual) and battery replacement costs and years.
 - ANALYSIS PARAMETERS: analysis period, O&M escalation, electricity cost escalation (REopt default) and discount rate, in % per year.
 - TAX AND INSURANCE PARAMETERS: federal income tax rate (REopt default).
@@ -207,10 +207,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - The curtail and export settings for solar also apply to wind.
 - The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
-- Labels that do not match their values: Average Load is in kW, not kWh. "Fossil Fuel consumed during specified Outage" is annual fuel use. The "Present value of annual ... bill" rows are year-one bills. "PV degradation rate (%/year)" shows a fraction. Battery Charge Percentage shows a 0-1 fraction.
-- "Percent electricity from on-site renewable resources" comes from REopt's on-site-and-grid renewable fraction, so it may include renewable energy in grid purchases.
 - In a multi-site run, `ProForma.xlsx`, `results.json` and the other raw REopt files are overwritten for each scenario, so the files left in the model folder belong to the last (Single-site) scenario. The on-page tables cover every scenario.
-- If the business-as-usual year-one bill is zero (for example, a zero-cost tariff), the percent bill reduction divides by zero and the run fails.
 - The Fossil Generator Cost tooltip says $/kWh; the input is in $/kW. The Wind, Battery and Fossil MACRS tooltips say "for solar"; each applies to its own technology.
 
 ## Related Models
