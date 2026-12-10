@@ -100,3 +100,14 @@ class SolarReportTests(unittest.TestCase):
         report = self.report(**records)
         self.assertEqual([report[f'Regulator_VR.{n}']['RegTapA'] for n in (1, 2)], [[1], [2]])
         self.assertEqual([report[f'Capacitor_C.{n}']['Cap1A'] for n in (1, 2)], [[1], [0]])
+
+    def test_map_uses_each_voltage_level_as_its_own_base(self):
+        tree = {'1': dict(name='grid', bustype='SWING', nominal_voltage='7.2 kV'),
+                '2': dict(name='"secondary"', nominal_voltage='2400'),
+                '3': dict(name='lv', nominal_voltage='277'),
+                '4': dict(name='home', object='triplex_meter')}
+        records = {'aVoltDump.csv': {'# timestamp': ['t1'], 'grid': [7200], 'secondary': [2280], 'lv': [0]},
+                   'bVoltDump.csv': {'secondary': [2400], 'lv': [277]},
+                   '1mVoltDump.csv': {'home': ['118+0i']}, '2mVoltDump.csv': {'home': [122]}}
+        self.assertEqual(model._mapVoltages(tree, records),
+                         [{'grid': 120, 'secondary': 117, 'lv': 120, 'home': 120}])

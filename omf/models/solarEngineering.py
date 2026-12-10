@@ -17,7 +17,7 @@ from matplotlib.animation import FuncAnimation
 from omf import weather
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
-from omf.models import __neoMetaModel__
+from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
@@ -296,15 +296,30 @@ def work(modelDir, inputDict):
 		outData['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:7], 'months')
 	return outData
 
+def _mapVoltages(tree, rawOut):
+	"""Average the recorded phase magnitudes on each node's own 120 V base."""
+	dumps = [rawOut.get(phase + 'VoltDump.csv', {}) for phase in ('a', 'b', 'c', '1n', '2n', '1m', '2m')]
+	names = set().union(*dumps) - {'# timestamp', '# property.. timestamp'}
+	bases = voltageDrop._nominalVolts(tree, names)
+	for obj in tree.values():
+		if obj.get('object') in ('triplex_node', 'triplex_meter') and not obj.get('nominal_voltage'):
+			bases[obj.get('name', '').strip("'\"")] = 120
+	frames = []
+	for step in range(len(_timestamps(dumps[0]))):
+		frame = {}
+		for name in names:
+			magnitudes = [stringToMag(dump[name][step]) for dump in dumps if step < len(dump.get(name, []))]
+			active = [v for v in magnitudes if v]
+			if active and bases[name] and bases[name] > 0:
+				frame[name] = avg(active) * 120 / bases[name]
+		frames.append(frame)
+	return frames
+
+
 def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	''' Map the voltages on a feeder over time using a movie.'''
 	# We need to timestamp frames with the system clock to make sure the browser caches them appropriately.
 	genTime = str(datetime.datetime.now()).replace(':','.')
-	# Detect the feeder nominal voltage:
-	for key in tree:
-		ob = tree[key]
-		if type(ob)==dict and ob.get('bustype','')=='SWING':
-			feedVoltage = float(ob.get('nominal_voltage',1))
 	# Make a graph object.
 	fGraph = feeder.treeToNxGraph(tree)
 	if neatoLayout:
@@ -322,29 +337,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 			try: return (pair[0], -1.0*pair[1])
 			except: return (0,0)
 		positions = {k:yFlip(rawPositions[k]) for k in rawPositions}
-	# Plot all time steps.
-	nodeVolts = {}
-	for step, stamp in enumerate(rawOut['aVoltDump.csv']['# timestamp']):
-		# Build voltage map.
-		nodeVolts[step] = {}
-		for nodeName in [x for x in
-			list(rawOut.get('aVoltDump.csv',{}).keys()) + list(rawOut.get('1nVoltDump.csv',{}).keys()) + list(rawOut.get('1mVoltDump.csv',{}).keys())
-			if x != '# timestamp'
-		]:
-			allVolts = []
-			for phase in ['a','b','c','1n','2n','1m','2m']:
-				try:
-					voltStep = rawOut[phase + 'VoltDump.csv'][nodeName][step]
-				except:
-					continue # the nodeName doesn't have the phase we're looking for.
-				phaseVolt = stringToMag(voltStep)
-				if phaseVolt != 0.0:
-					if _digits(phaseVolt)>3:
-						# Normalize to 120 V standard
-						phaseVolt = phaseVolt*(120/feedVoltage)
-					allVolts.append(phaseVolt)
-			# HACK: Take average of all phases to collapse dimensionality.
-			nodeVolts[step][nodeName] = avg(allVolts) if allVolts else 0
+	nodeVolts = _mapVoltages(tree, rawOut)
 	# Draw animation.
 	voltChart = plt.figure(figsize=(15,15))
 	plt.axes(frameon = 0)
@@ -356,7 +349,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	edgeIm = nx.draw_networkx_edges(fGraph, positions, edge_color=_lineColors(fGraph, rawOut, 0))
 	nodeIm = nx.draw_networkx_nodes(fGraph,
 		pos = positions,
-		node_color = [nodeVolts[0].get(n,0) for n in fGraph.nodes()],
+		node_color = [nodeVolts[0].get(n.strip("'\""), 0) for n in fGraph.nodes()],
 		linewidths = 0,
 		node_size = 30,
 		cmap = custom_cm)
@@ -366,7 +359,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	plt.title(rawOut['aVoltDump.csv']['# timestamp'][0])
 	plt.tight_layout()
 	def update(step):
-		nodeColors = np.array([nodeVolts[step].get(n,0) for n in fGraph.nodes()])
+		nodeColors = np.array([nodeVolts[step].get(n.strip("'\""), 0) for n in fGraph.nodes()])
 		if fGraph.number_of_edges():
 			edgeIm.set_color(_lineColors(fGraph, rawOut, step))
 		plt.title(rawOut['aVoltDump.csv']['# timestamp'][step])
@@ -416,10 +409,6 @@ def _pyth(x,y):
 	sign = lambda z:(-1 if z<0 else 1)
 	fullSign = sign(sign(x)*x*x + sign(y)*y*y)
 	return fullSign*math.sqrt(x*x + y*y)
-
-def _digits(x):
-	''' Returns number of digits before the decimal in the float x. '''
-	return math.ceil(math.log10(x+1))
 
 def vecPyth(vx,vy):
 	''' Pythagorean theorem for pairwise elements from two vectors. '''
