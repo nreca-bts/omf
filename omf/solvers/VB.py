@@ -262,6 +262,8 @@ class WH(VirtualBattery):
         # m is the indicator of on-off state: 1 is on, 0 is off
         m = np.ones((self.N_wh, T))
         m[:int(self.N_wh*0.8), 0] = 0
+        # COP scales delivered heat. Metered power remains the electrical input.
+        heating_rate = (self.P_wh * self.eta).reshape(-1)
 
         for t in range(T - 1):
             theta[:, t+1] = (
@@ -269,7 +271,7 @@ class WH(VirtualBattery):
                 * theta[:, t]
                 + (h / (self.C_wh * 3600) / self.R_wh).reshape(-1)
                 * theta_a[t]
-                + ((h/(self.C_wh * 3600))*self.P_wh).reshape(-1)*m[:, t]
+                + (h / (self.C_wh * 3600)).reshape(-1) * heating_rate * m[:, t]
             )
 
             m[theta[:, t+1] > (theta_upper_wh).reshape(-1), t+1] = 0
@@ -287,7 +289,7 @@ class WH(VirtualBattery):
 
         for t in range(T - 1):
             # print t
-            theta[:, t+1] = (1 - h/(self.C_wh * 3600)/self.R_wh).reshape(-1) * theta[:, t] + (h/(self.C_wh * 3600)/self.R_wh).reshape(-1)*theta_a[t] + (h/(self.C_wh*3600)).reshape(-1)*m[:, t]*self.P_wh.reshape(-1) + h*4.2*water_draw[t, :].transpose() * (twat[t] -theta[:, t]) / ((self.C_wh*3600).reshape(-1))
+            theta[:, t+1] = (1 - h/(self.C_wh * 3600)/self.R_wh).reshape(-1) * theta[:, t] + (h/(self.C_wh * 3600)/self.R_wh).reshape(-1)*theta_a[t] + (h/(self.C_wh*3600)).reshape(-1)*m[:, t]*heating_rate + h*4.2*water_draw[t, :].transpose() * (twat[t] -theta[:, t]) / ((self.C_wh*3600).reshape(-1))
             m[theta[:, t+1] > (theta_upper_wh).reshape(-1), t+1] = 0
             m[theta[:, t+1] < (theta_lower_wh).reshape(-1), t+1] = 1
             m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t+1] = m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t]
@@ -301,7 +303,7 @@ class WH(VirtualBattery):
         # Virtual battery parameters
         p_upper_wh1 = np.sum(self.P_wh) - Po_total_sim
         p_lower_wh1 = Po_total_sim
-        e_ul_wh1 = np.sum((np.matmul(self.C_wh, np.ones((1, T))) * np.matmul(self.delta_wh, np.ones((1, T))) / 2 * index_available).transpose(), axis=1)
+        e_ul_wh1 = np.sum((np.matmul(self.C_wh, np.ones((1, T))) * np.matmul(self.delta_wh, np.ones((1, T))) / (2 * self.eta) * index_available).transpose(), axis=1)
 
         # calculate hourly average data from minute output for power
         p_upper_wh1 = np.reshape(p_upper_wh1, [8760,60])			
