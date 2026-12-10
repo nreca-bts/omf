@@ -311,23 +311,29 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	# Error cleanly on invalid bus.
 	if BUS_NAME not in kv_mappings:
 		raise Exception(f'BUS_NAME {BUS_NAME} not found in circuit.')
-	# Get insertion bus; should always be safe to insert above makebuslist.
+	# The base case is still active. Connect only to energized phase nodes.
+	dss.Circuit.SetActiveBus(BUS_NAME)
+	phases = [node for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2])
+		if node in (1, 2, 3) and pu > 0]
+	if not phases:
+		raise ValueError(f'Bus {BUS_NAME} has no energized phases.')
+	# OpenDSS wye generators use line-to-line kV when there is more than one phase.
+	kv = kv_mappings[BUS_NAME] * (math.sqrt(3) if len(phases) > 1 else 1)
 	tree = dssConvert.dssToTree(fullpath)
-	for i, ob in enumerate(tree):
-		if ob.get('!CMD', None) == 'makebuslist':
-			insertion_index = i
+	insertion_index = next((i for i, ob in enumerate(tree)
+		if ob['!CMD'] in ('makebuslist', 'calcvoltagebases', 'solve')), len(tree))
 	# Step through generator sizes, add to circuit, measure voltages.
 	new_tree = deepcopy(tree)
 	# Insert generator.
 	new_gen = {
 		'!CMD': 'new',
 		'object': f'generator.hostcap_{BUS_NAME}',
-		'bus1': f'{BUS_NAME}.1.2.3',
+		'bus1': BUS_NAME + ''.join(f'.{node}' for node in phases),
 		'kw': kwValue,
 		'pf': '1.0',
 		'conn': 'wye',
-		'phases': '3',
-		'kv': kv_mappings[BUS_NAME],
+		'phases': str(len(phases)),
+		'kv': kv,
 		'model': '1' }
 	# Make DSS and run.
 	new_tree.insert(insertion_index, new_gen)
