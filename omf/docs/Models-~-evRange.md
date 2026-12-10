@@ -4,7 +4,7 @@ This model is experimental and is hidden from the OMF's New Model menu.
 
 The evRange model answers the question: which parts of the United States lie within a given straight-line distance of a public electric vehicle charging station? It maps public EV charging stations from the U.S. Department of Energy's Alternative Fuel Stations data and shades the area within the chosen radius of any station. It is meant as a quick visual of charging coverage, for example when discussing where charging gaps are.
 
-The calculation is plain Python geometry: each station is buffered by the radius with shapely in a projected coordinate system (pyproj), and the buffers are merged into one coverage area per region. The map is drawn in the browser with Leaflet, the Leaflet.markercluster plugin and an Esri street basemap. There is no feeder or grid model.
+The calculation is plain Python geometry: pyproj computes a geodesic range ring on the WGS84 ellipsoid around each charging location. Shapely merges the rings within each region. The map is drawn in the browser with Leaflet, the Leaflet.markercluster plugin and an Esri street basemap. There is no feeder or grid model.
 
 ## Walkthrough
 
@@ -16,8 +16,8 @@ Because the model is hidden, it is not offered in the New Model menu. A logged-i
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| EV Range Radius (miles) (`initialRangeMiles`) | 100 | miles | Straight-line radius drawn around every station. Must be a whole number, 0 or more (the browser rejects decimals in this field). One value applies to all stations. A radius of 0 produces no coverage area. |
-| Refresh Cached Results (`refreshCachedResults`) | unchecked | - | When checked, the run downloads the current list of public electric stations from the Alternative Fuel Stations API and overwrites the stored station file before mapping. If the download or the save fails, the stored file is used instead; if the stored file is also missing, the run stops with an error. |
+| EV Range Radius (miles) (`initialRangeMiles`) | 100 | miles | Straight-line radius drawn around every station. Enter a nonnegative number. Fractions of a mile are allowed. One value applies to all stations. A radius of 0 produces no coverage area. |
+| Refresh Cached Results (`refreshCachedResults`) | unchecked | - | Download public stations from the Alternative Fuel Stations API. If the download fails, the model uses the last valid stored list. If only the save fails, the map uses the new download for this run and the stored list stays unchanged. |
 
 There are no file uploads.
 
@@ -29,23 +29,22 @@ There are no file uploads.
 - Coverage Polygon: the area within the chosen radius of at least one station, shaded green at 20% opacity with a green outline. There is one shape for the contiguous US and, where stations exist, one each for Alaska, Hawaii and Puerto Rico.
 - A layer control in the top-right corner turns the Fuel Stations and Coverage Polygon layers on and off.
 
-The raw output files hold the same data: the station list (`fuel_stations`), the coverage area as GeoJSON (`coverage_polygon`), the radius used (`initial_range_miles`) and a status message about the station data (`cache_message`). The status message is not shown on the map page.
+The raw output files hold the same data: the station list (`fuel_stations`), the coverage area as GeoJSON (`coverage_polygon`), the radius used (`initial_range_miles`) and a status message about the station data (`cache_message`). The page shows this status above the map along with the station count and range.
 
 ## Methodology
 
 1. **Station data.** Without a refresh, the model reads `omf/static/ev_fueling_stations.json`. With a refresh, it calls `https://developer.nlr.gov/api/alt-fuel-stations/v1.json` with `access=public`, `fuel_type=ELEC` and all networks, charging levels and connector types, keeps only the station name, latitude, longitude, street address, city and state, and saves the result over the stored file.
 2. **Regions.** Stations are split by state into the contiguous US (all states other than AK, HI and PR), Alaska, Hawaii and Puerto Rico.
-3. **Buffers.** The radius is converted to metres (miles x 1609.34). Each station point is projected, buffered by that distance, and projected back to latitude and longitude. The contiguous US uses an Albers Equal Area projection (standard parallels 29.5 and 45.5 degrees N, origin 37.5 degrees N, 96 degrees W). Alaska, Hawaii and Puerto Rico use Web Mercator (EPSG:3857).
-4. **Union.** The buffers in each region are merged into one shape, and the shapes are returned as a GeoJSON FeatureCollection.
+3. **Range rings.** Convert the radius to metres by multiplying by 1,609.344. Compute 64 points at equally spaced bearings on the WGS84 ellipsoid around each distinct location. Split any ring that crosses the antimeridian at 180° longitude.
+4. **Union.** Merge the rings in each region and return the resulting shapes as a GeoJSON FeatureCollection. Stations with invalid or missing coordinates are excluded from both the markers and the polygons. Co-located stations retain individual markers.
 
 ## Assumptions and Limitations
 
 - Coverage is a straight-line circle around each station, not driving distance or vehicle range along roads.
 - All public electric stations are treated alike. Charger level (Level 2 or DC fast), connector type, network, number of ports and access hours are not considered, and none of these fields are kept.
-- The radius is a single value for all stations, although the model's tooltip describes an editable radius at each location.
-- Buffers for Alaska, Hawaii and Puerto Rico are computed in Web Mercator, which stretches distances away from the equator. The shaded circles have a ground radius of about cos(latitude) times the stated radius: about 48% at 61 degrees N (Alaska), and about 93% to 95% in Hawaii and Puerto Rico.
-- The stored station list dates from 2025-04-14 unless a refresh has been run. A refresh overwrites the shared file in the OMF installation, so it changes the data for every user on that server, and it fails if that folder is read-only. The API call has no timeout.
-- Whether the data came from the stored file, a refresh, or a failed refresh is reported only in `cache_message` in the raw output, not on the map. If the stored file is missing and no refresh was requested, the run still finishes and the map is shown with no stations and no coverage.
+- One radius applies to all stations. Lines between the 64 vertices approximate the circle. Ranges reaching a geographic pole are unsupported.
+- The stored station list dates from 2025-04-14 unless refreshed. A successful refresh updates the shared file for every user of that installation. Station requests have a 30-second timeout. An empty or invalid response leaves the existing cache intact.
+- If no usable stations are available, the model reports a data error. Select **Refresh Cached Results** to retry the download.
 - The map page loads Leaflet, Leaflet.markercluster and esri-leaflet from unpkg.com and uses Esri basemap tiles, so viewing the results needs internet access.
 - Each run buffers and merges about 78,000 points, which can take a noticeable time, and drawing that many markers can make the browser slow.
 

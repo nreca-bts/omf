@@ -2,18 +2,19 @@
 Map public electric-vehicle charging stations and compute reachable service areas from
 configurable range assumptions.
 """
-import random, requests
+import math, random, requests, tempfile
 from pathlib import Path
 
-from shapely.geometry import Point, mapping
-from shapely.ops import unary_union, transform
-from pyproj import Transformer
+from shapely.geometry import Polygon, mapping, box
+from shapely.ops import unary_union
+from shapely.affinity import translate
+from pyproj import Geod
 
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-tooltip = 'Display up-to-date map of public EV charging locations with an editable EV range radius at each location.'
+tooltip = 'Map public EV charging stations and the straight-line area within a chosen radius.'
 modelName, template = __neoMetaModel__.metadata(__file__)
 hidden = True
 
@@ -65,14 +66,14 @@ def call_api():
 		'ev_charging_level': 'all',
 		'ev_connector_type': 'all'
     }
-	response = requests.get(url, params=params)
+	response = requests.get(url, params=params, timeout=30)
 	if response.ok:
 		data = response.json()
 		fuel_stations = data.get('fuel_stations', [])
 		# return fuel_stations
 		return filter_fuel_stations(fuel_stations)
 	else:
-		raise NRELAltFuelStationsAPIError(f'API call failed with status code {response.status_code}: {response.text}')
+		raise NRELAltFuelStationsAPIError(f'Station request failed with HTTP {response.status_code}.')
 	
 def get_cache_filepath():
     """
@@ -81,139 +82,120 @@ def get_cache_filepath():
     app_root = Path(__neoMetaModel__._omfDir).resolve()
     return app_root / 'static' / 'ev_fueling_stations.json'
 
-def get_cached_results():
-	"""
-	Return the cached results needed by this workflow.
-	"""
-	cache_file = get_cache_filepath()
+def _coordinates(station):
+	"""Return (longitude, latitude) for a station with usable coordinates."""
 	try:
-		if cache_file.exists():
-			return json.loads(cache_file.read_text())
-		else:
-			raise FuelStationCacheError('Cache file does not exist.')
-	except Exception as e:
-		raise FuelStationCacheError(f'Error reading cached results: {e}')
+		lon, lat = float(station['longitude']), float(station['latitude'])
+	except (KeyError, TypeError, ValueError):
+		return None
+	if -180 <= lon <= 180 and -90 <= lat <= 90:
+		return lon, lat
+	return None
+
+
+def _validStations(results):
+	if not isinstance(results, list):
+		raise FuelStationCacheError('Expected a list of stations.')
+	stations = [s for s in results if _coordinates(s) is not None]
+	if not stations:
+		raise FuelStationCacheError('No stations with valid coordinates were returned.')
+	return stations
+
+
+def get_cached_results():
+	try:
+		return _validStations(json.loads(get_cache_filepath().read_text(encoding='utf-8')))
+	except (OSError, ValueError) as exc:
+		raise FuelStationCacheError('Unable to read the station cache.') from exc
+
 
 def cache_new_results(results):
-	"""
-	Perform cache new results processing for the ev range model.
-	"""
-	cache_file = get_cache_filepath()
-	cache_file.parent.mkdir(parents=True, exist_ok=True)
+	"""Replace the shared cache only after a complete write."""
+	path = get_cache_filepath()
+	temp_path = None
 	try:
-		with tempfile.NamedTemporaryFile('w', dir=str(cache_file.parent), delete=False, encoding='utf-8') as tmp_file:
-			json.dump(results, tmp_file)
-			temp_path = Path(tmp_file.name)
-		temp_path.replace(cache_file)
-	except Exception as e:
-		raise FuelStationCacheError(f'Failed to cache new results: {e}')
+		path.parent.mkdir(parents=True, exist_ok=True)
+		with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False, encoding='utf-8') as tmp:
+			temp_path = Path(tmp.name)
+			json.dump(results, tmp, allow_nan=False)
+		temp_path.replace(path)
+	except (OSError, ValueError, TypeError) as exc:
+		raise FuelStationCacheError('Unable to save station data.') from exc
+	finally:
+		if temp_path is not None:
+			temp_path.unlink(missing_ok=True)
 
-def compute_union_for_group(ev_range_meters, group, transformer_from, transformer_to):
-    """
-    Perform compute union for group processing for the ev range model.
-    """
-    buffers = []
-    for station in group:
-        try:
-            lat = float(station['latitude'])
-            lon = float(station['longitude'])
-            pt = Point(lon, lat)
-            pt_proj = transform(transformer_from.transform, pt)
-            buff_proj = pt_proj.buffer(ev_range_meters)
-            buff = transform(transformer_to.transform, buff_proj)
-            buffers.append(buff)
-        except Exception:
-            continue
-    if buffers:
-        return unary_union(buffers)
-    else:
-        return None
+
+_EARTH = Geod(ellps='WGS84')
+_BEARINGS = [i * 360 / 64 for i in range(64)]
+
+
+def _rangePolygons(lon, lat, meters):
+	"""Build a WGS84 range ring and split crossings of the antimeridian for GeoJSON."""
+	if meters >= _EARTH.inv(lon, lat, lon, 90 if lat >= 0 else -90)[2]:
+		raise ValueError('Choose a smaller EV range. A coverage circle would include a geographic pole.')
+	n = len(_BEARINGS)
+	x, y, _ = _EARTH.fwd([lon] * n, [lat] * n, _BEARINGS, [meters] * n)
+	if max(x) - min(x) <= 180:
+		return [Polygon(zip(x, y))]
+	# Use 0..360 degrees to cut the circle at 180, then wrap the eastern half.
+	ring = Polygon(zip([value % 360 for value in x], y))
+	return [ring.intersection(box(0, -90, 180, 90)),
+		translate(ring.intersection(box(180, -90, 360, 90)), xoff=-360)]
+
 
 def compute_union_polygon_by_region(stations, ev_range_miles):
-	'''
-	Partition stations by region and compute union buffers for each.
-	Returns a FeatureCollection with separate features for each region.
-	'''
-	# Convert range from miles to meters.
-	ev_range_meters = ev_range_miles * 1609.34
-	# Separate stations based on state.
-	contiguous = [s for s in stations if s.get('state') not in ('AK', 'HI', 'PR')]
-	alaska = [s for s in stations if s.get('state') == 'AK']
-	hawaii = [s for s in stations if s.get('state') == 'HI']
-	puerto_rico = [s for s in stations if s.get('state') == 'PR']
-	features = []
-	# Initialize ransformers for each region.
-	# Contiguous US: Albers Equal Area
-	transformer_contiguous_to_proj = Transformer.from_crs(
-		"EPSG:4326",
-		{"proj": "aea", "lat_1": 29.5, "lat_2": 45.5, "lat_0": 37.5, "lon_0": -96},
-		always_xy=True
-		)
-	transformer_contiguous_from_proj = Transformer.from_crs(
-		{"proj": "aea", "lat_1": 29.5, "lat_2": 45.5, "lat_0": 37.5, "lon_0": -96}, 
-		"EPSG:4326", 
-		always_xy=True
-		)
-	# Alaska, Hawaii, Puerto Rico: Mercator
-	transformer_global_to = Transformer.from_crs(
-		"EPSG:4326", 
-		"EPSG:3857", 
-		always_xy=True
-		)
-	transformer_global_from = Transformer.from_crs(
-		"EPSG:3857", 
-		"EPSG:4326", 
-		always_xy=True
-		)
-	# Union for contiguous US.
-	union_contiguous = compute_union_for_group(ev_range_meters, contiguous, transformer_contiguous_to_proj, transformer_contiguous_from_proj)
-	if union_contiguous:
-		features.append({
-			"type": "Feature",
-			"properties": {"region": "contiguous"},
-			"geometry": mapping(union_contiguous)
-		})
-	# Union for Alaska, Hawaii, and Puerto Rico.
-	for region, group in (("alaska", alaska), ("hawaii", hawaii), ("puerto_rico", puerto_rico)):
-		union_region = compute_union_for_group(ev_range_meters, group, transformer_global_to, transformer_global_from)
-		if union_region:
-			features.append({
-				"type": "Feature",
-				"properties": {"region": region},
-				"geometry": mapping(union_region)
-			})
-	# Return GeoJSON FeatureCollection.
-	return {"type": "FeatureCollection", "features": features}
-	
+	"""Merge the geodesic range rings within each map region."""
+	if not math.isfinite(ev_range_miles) or ev_range_miles < 0:
+		raise ValueError('EV range must be a finite nonnegative number of miles.')
+	result = {'type': 'FeatureCollection', 'features': []}
+	if ev_range_miles == 0:
+		return result
+	regions = {'AK': 'alaska', 'HI': 'hawaii', 'PR': 'puerto_rico'}
+	groups = {name: set() for name in ['contiguous', *regions.values()]}
+	for station in stations:
+		coords = _coordinates(station)
+		if coords is not None:
+			groups[regions.get(station.get('state'), 'contiguous')].add(coords)
+	for region, points in groups.items():
+		if not points:
+			continue
+		buffers = [piece for lon, lat in points for piece in _rangePolygons(lon, lat, ev_range_miles * 1609.344)]
+		result['features'].append({'type': 'Feature', 'properties': {'region': region},
+			'geometry': mapping(unary_union(buffers))})
+	return result
+
+
 def work(modelDir, inputDict):
-	"""
-	Run the ev range model analysis and return the output data used by the OMF interface.
-	"""
-	outData = {}
-	refresh_requested = inputDict.get('refreshCachedResults', False)
-	if refresh_requested:
+	"""Use the station list for both the markers and coverage areas."""
+	radius = float(inputDict.get('initialRangeMiles', 100))
+	if not math.isfinite(radius) or radius < 0:
+		raise ValueError('EV range must be a finite nonnegative number of miles.')
+	refresh = str(inputDict.get('refreshCachedResults', '')).lower() in ('true', 'on', '1')
+	results = None
+	if refresh:
 		try:
-			results = call_api()
-			cache_new_results(results)
-			update_message = 'Cache updated successfully.'
-		except Exception as e:
-			results = get_cached_results()
-			update_message = f'Cache update failed: {e}'
+			results = _validStations(call_api())
+		except (requests.RequestException, NRELAltFuelStationsAPIError, FuelStationCacheError, ValueError, AttributeError, TypeError):
+			# Exceptions from requests can contain the private API key in the URL.
+			message = 'Refresh failed. Using cached stations.'
+		else:
+			try:
+				cache_new_results(results)
+				message = 'Downloaded stations and updated the cache.'
+			except FuelStationCacheError:
+				message = 'Using downloaded stations. The cache could not be updated.'
 	else:
+		message = 'Using cached stations.'
+	if results is None:
 		try:
 			results = get_cached_results()
-			update_message = 'Using cached results.'
-		except Exception as e:
-			results = []
-			update_message = f'Error retrieving cached results: {e}'
-	initial_range_miles = float(inputDict.get('initialRangeMiles', 100))
-	coverage_polygon = compute_union_polygon_by_region(results, initial_range_miles)
-	outData['initial_range_miles'] = initial_range_miles
-	outData['fuel_stations'] = results
-	outData['cache_message'] = update_message
-	outData['coverage_polygon'] = coverage_polygon
-	return outData
-	
+		except FuelStationCacheError as exc:
+			raise FuelStationCacheError('No usable station data. Select Refresh Cached Results and try again.') from exc
+	return {'initial_range_miles': radius, 'fuel_stations': results, 'cache_message': message,
+		'coverage_polygon': compute_union_polygon_by_region(results, radius)}
+
+
 def new(modelDir):
 	"""
 	Create a new ev range model instance with default inputs for the OMF interface.
