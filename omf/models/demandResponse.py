@@ -159,17 +159,22 @@ def prism(prismDRDict):
 		rates = p['rate24hourly']
 		if len(rates) != 24 or not all(0 < r < math.inf for r in rates):
 			raise ValueError("TOU requires 24 positive hourly rates.")
-		# Compare each hour with the remaining 23 hours at the original flat rate.
+		# Allocate one daily energy response among all 24 prices. For two prices this
+		# reduces to the on/off ratios used by the two-tier model.
 		p['numHoursOn'], p['numHoursOff'] = 1, 23
 		p['hrsOn'], p['hrsOff'] = len(days), len(days) * 23
 		energy = [math.fsum(load[day + hour] for day in days) for hour in range(24)]
 		p['hourlyMonAvgkWh'] = [e / p['numMonths'] for e in energy]
-		p['impactFactor24hourly'] = []
-		for hour, rate in enumerate(rates):
-			other = math.fsum(energy[:hour] + energy[hour + 1:])
-			factor, _ = _multipliers(energy[hour], other, rate, flat, flat,
-				p['elasticitySubWOCPP'], p['elasticityDailyWOCPP'])
-			p['impactFactor24hourly'].append(factor - 1)
+		total = math.fsum(energy)
+		factors = [1.0] * 24
+		if total and any(rate != flat for rate in rates):
+			average = math.fsum(e * rate for e, rate in zip(energy, rates)) / total
+			target = total * (average / flat) ** p['elasticityDailyWOCPP']
+			weights = [(rate / flat) ** p['elasticitySubWOCPP'] for rate in rates]
+			scale = target / math.fsum(e * weight for e, weight in zip(energy, weights))
+			factors = [weight * scale for weight in weights]
+		p['impactFactor24hourly'] = [factor - 1 for factor in factors]
+		for hour, (rate, factor) in enumerate(zip(rates, factors)):
 			for day in days:
 				i = day + hour
 				p['modLoad'][i] = load[i] * factor
