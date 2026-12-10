@@ -422,6 +422,9 @@ def run_fhec(ind, gt_demand, Input):
     for hour in Input.index:
         if regulation_option:
             model += reg_up[hour] == reg_dn[hour] # regulation balance
+            # A full regulation call must fit alongside scheduled dispatch.
+            model += VBpower[hour] - reg_up[hour] >= VBpower[hour].lowBound
+            model += VBpower[hour] + reg_dn[hour] <= VBpower[hour].upBound
             model += VBenergy[hour] - epsilon*reg_up[hour]*deltaT >= VBenergy[hour].lowBound
             model += VBenergy[hour] + epsilon*reg_dn[hour]*deltaT <= VBenergy[hour].upBound
         else:
@@ -565,6 +568,9 @@ def run_okec(ind, Input):
     for hour in Input.index:
         if regulation_option:
             model += reg_up[hour] == reg_dn[hour] # regulation balance
+            # A full regulation call must fit alongside scheduled dispatch.
+            model += VBpower[hour] - reg_up[hour] >= VBpower[hour].lowBound
+            model += VBpower[hour] + reg_dn[hour] <= VBpower[hour].upBound
             model += VBenergy[hour] - epsilon*reg_up[hour]*deltaT >= VBenergy[hour].lowBound
             model += VBenergy[hour] + epsilon*reg_dn[hour]*deltaT <= VBenergy[hour].upBound
         else:
