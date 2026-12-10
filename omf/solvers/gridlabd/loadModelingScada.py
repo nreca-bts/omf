@@ -126,17 +126,25 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 		print("Goal of calibration: Error: %s, Iterations: <%s, trim: %s"%(calibrateError[0], calibrateError[1], trim))
 		output = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		outRealPow = output["caliSub.csv"]["measured_real_power"][trim:simLength]
-		outImagPower = output["caliSub.csv"]["measured_reactive_power"][trim:simLength]
-		outAppPowerKw = [(x[0]**2 + x[1]**2)**0.5/1000 for x in zip(outRealPow, outImagPower)]
+		def measuredKw(watts):
+			# Compare real power across the same post-warmup samples on every pass.
+			if len(watts) != len(scadaSubPower) or not np.isfinite(watts).all():
+				raise ValueError("Substation real power must cover the full SCADA calibration period.")
+			return sum(watts) / 1000
 		lastFile = "subScada.player"
 		nextFile = "subScadaCalibrated.player"
-		nextPower = outAppPowerKw
-		error = (sum(outRealPow)/1000-sum(scadaSubPower))/sum(scadaSubPower)
+		targetKw = sum(scadaSubPower)
+		measured = measuredKw(outRealPow)
+		error = (measured - targetKw) / targetKw
 		iteration = 1
+		SCAL_CONST = 1.0
+		outRealPowIter = outRealPow
 		print("First error:", error)
 		while abs(error)>calibrateError[0] and iteration<calibrateError[1]:
 			# Run calibration and iterate up to 5 times.
-			SCAL_CONST = sum(scadaSubPower)/sum(nextPower)
+			if measured == 0:
+				raise ValueError("Cannot scale a feeder with zero total real power.")
+			SCAL_CONST = targetKw / measured
 			print("Calibrating & running again... Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),6)), str(iteration), round(SCAL_CONST,6)))
 			newPlayData = []
 			with open(pJoin(pJoin(workDir,"gridlabD"), lastFile), "r") as playerFile:
@@ -150,18 +158,11 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			tree[outputRecorderKey]["file"] = "caliSubCheck.csv"
 			nextOutput = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 			outRealPowIter = nextOutput["caliSubCheck.csv"]["measured_real_power"][trim:simLength]
-			outImagPowerIter = nextOutput["caliSubCheck.csv"]["measured_reactive_power"][trim:simLength]
-			nextAppKw = [(x[0]**2 + x[1]**2)**0.5/1000
-				for x in zip(outRealPowIter, outImagPowerIter)]
 			lastFile = nextFile
 			nextFile = "subScadaCalibrated"+str(iteration)+".player"
-			nextPower = nextAppKw
-			# Compute error and iterate.
-			error = (sum(outRealPowIter)/1000-sum(scadaSubPower))/sum(scadaSubPower)
+			measured = measuredKw(outRealPowIter)
+			error = (measured - targetKw) / targetKw
 			iteration+=1
-		else:
-			if iteration==1: outRealPowIter = outRealPow
-			SCAL_CONST = 1.0
 		print("Calibration done: Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),2)), str(iteration), round(SCAL_CONST,2)))
 		return outRealPow, outRealPowIter, lastFile, iteration
 	target = scadaSubPower[trim:simLength]
@@ -171,7 +172,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	caliPowVectors = [target, [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
 	labels = ["scadaSubPower","initialGuess","finalGuess"]
 	colors = ['red','lightblue','blue']
-	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration+1)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
+	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
 	# Trimming vectors to make them all the same length as the smallest vector
 	minCaliPowVecLen = min(len(caliPowVectors[0]), len(caliPowVectors[1]), len(caliPowVectors[2]))
 	caliPowVectors[0] = caliPowVectors[0][:minCaliPowVecLen]
