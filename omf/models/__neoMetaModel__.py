@@ -72,14 +72,32 @@ def checkFeederEngine(modelDir, modelType):
 			takes = f'runs {engine}' if engine in formats else f'takes {taken} feeders'
 			raise Exception(f'The feeder "{fileName[:-4]}" is in {found} format, but the {modelType} model {takes}. Choose a {taken} feeder, or import this circuit in {taken} format.')
 
+def _saveRunInputs(path, inputs):
+	''' Serialize before truncating the locked file. A model can change its inputs during work(). '''
+	data = json.dumps(inputs, indent=4)
+	with web.locked_open(path, 'w') as f:
+		f.write(data)
+		f.flush()
+
 def heavyProcessing(modelDir, test_mode=False):
 	''' Wrapper to handle model running safely and uniformly. '''
+	modelPath = pathlib.Path(modelDir)
+	inputPath = modelPath / 'allInputData.json'
+	outputPath = modelPath / 'allOutputData.json'
+	errorPath = modelPath / 'stderr.txt'
+	inputDict = None
 	try:
 		# Start a timer.
 		startTime = datetime.datetime.now()
 		# Get the inputs.
-		with web.locked_open(pJoin(modelDir, 'allInputData.json')) as f:
+		with web.locked_open(inputPath) as f:
 			inputDict = json.load(f)
+		if not isinstance(inputDict, dict):
+			raise ValueError('allInputData.json must contain a JSON object.')
+		outputPath.unlink(missing_ok=True)
+		errorPath.unlink(missing_ok=True)
+		inputDict.pop('stderr', None)
+		inputDict.pop('runTime', None)
 		# Place run start time.
 		inputDict['runStartTime'] = startTime.isoformat()
 		# Estimate runtime if possible.
@@ -87,38 +105,18 @@ def heavyProcessing(modelDir, test_mode=False):
 			inputDict['runtimeEst_min'] = getattr(omf.models, inputDict['modelType']).runtimeEstimate(modelDir)
 		except:
 			pass
-		# Write input with new synth inputs.
-		with web.locked_open(pJoin(modelDir,"allInputData.json"),"w") as inFile:
-			json.dump(inputDict, inFile, indent=4)
-		# Remove old outputs.
-		try:
-			os.remove(pJoin(modelDir,"allOutputData.json"))
-		except Exception as e:
-			pass
+		_saveRunInputs(inputPath, inputDict)
 		# Stop early with a clear message if a feeder here was built for the other simulation engine.
 		checkFeederEngine(modelDir, inputDict['modelType'])
 		# Get the function and run it.
 		work = getattr(omf.models, inputDict['modelType']).work
-		#This grabs the new outData model
 		outData = work(modelDir, inputDict)
-		#print("!!!!!!! thing !!!!!!!!") # DEBUG
-	except Exception as e:
-		# cancel(modelDir)
-		if test_mode == True:
-			raise e
-		# If input range wasn't valid delete output, write error to disk.
-		thisErr = traceback.format_exc()
-		print('ERROR IN MODEL', modelDir, thisErr)
-		inputDict['stderr'] = thisErr
-		with web.locked_open(os.path.join(modelDir,'stderr.txt'),'w') as errorFile:
-			errorFile.write(thisErr)
-	else:
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
 		# Write output. A merged model type is an alias of its host, so use the host's file names.
 		modelType = getattr(omf.models, inputDict["modelType"]).modelName
-		#Get current file hashes and dd to the output
+		# Record the model version with the results.
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
 		currentHtmlHash = hashlib.sha256(htmlFile.encode('utf-8')).hexdigest()
@@ -131,16 +129,30 @@ def heavyProcessing(modelDir, test_mode=False):
 		# Raw input/output file names.
 		outData['fileNames'] = os.listdir(modelDir)
 		outData['fileNames'].append('allOutputData.json')
-		with web.locked_open(pJoin(modelDir, "allOutputData.json"),"w") as outFile:
-			json.dump(outData, outFile, indent=4)
-	finally:
-		# Clean up by updating input data.
+		# The output file is also the finished flag. Publish it only after both files are complete.
+		temp = tempfile.NamedTemporaryFile('w', dir=modelDir, delete=False)
 		try:
-			with web.locked_open(pJoin(modelDir,"allInputData.json"),"w") as inFile:
-				json.dump(inputDict, inFile, indent=4)
-		except: pass
-		try: os.remove(pJoin(modelDir,"PPID.txt"))
-		except: pass
+			with temp:
+				json.dump(outData, temp, indent=4)
+			_saveRunInputs(inputPath, inputDict)
+			os.replace(temp.name, outputPath)
+		finally:
+			pathlib.Path(temp.name).unlink(missing_ok=True)
+	except Exception:
+		if test_mode:
+			raise
+		thisErr = traceback.format_exc()
+		print('ERROR IN MODEL', modelDir, thisErr)
+		with web.locked_open(errorPath, 'w') as errorFile:
+			errorFile.write(thisErr)
+		if isinstance(inputDict, dict):
+			# Keep the last readable inputs even if work() left an unserializable value in memory.
+			with web.locked_open(inputPath) as f:
+				savedInputs = json.load(f)
+			savedInputs['stderr'] = thisErr
+			_saveRunInputs(inputPath, savedInputs)
+	finally:
+		(modelPath / 'PPID.txt').unlink(missing_ok=True)
 
 def run(modelDir):
 	''' Run the model in a separate process. web.py calls this to run the model.
@@ -397,31 +409,32 @@ def plotlyJson(ob):
 		ob = {'data': ob.data, 'layout': ob.layout}
 	return json.dumps(ob, cls=PlotlyJSONEncoder)
 
-def cancel(modelDir):
-	''' Try to cancel a currently running model. '''
-	# Kill the GridLAB-D process if it has already been created. If GridLAB-D hasn't created a PID.txt file, or GridLAB-D never ran, keep going
+def _terminateProcess(path):
+	''' Signal only individual background processes. In particular, -999 marks a foreground run. '''
 	try:
-		with web.locked_open(pJoin(modelDir,"PID.txt"),"r") as pidFile:
-			pid = int(pidFile.read())
-		# print "pid " + str(pid)
+		with web.locked_open(path) as f:
+			pid = int(f.read())
+		if pid == -999 or pid == os.getpid():
+			return False
+		if pid <= 1:
+			path.unlink(missing_ok=True)
+			return False
 		os.kill(pid, 15)
-		print("PID KILLED")
-	except:
+		return True
+	except (ProcessLookupError, ValueError, OverflowError):
+		path.unlink(missing_ok=True)
+	except OSError:
 		pass
-	# Kill the runForeground process if it has already been created. If __neoMetaModel__.py hasn't created a PPID.txt file yet, keep going
-	try:
-		with web.locked_open(pJoin(modelDir, "PPID.txt"), "r") as pPidFile:
-			pPid = int(pPidFile.read())
-		os.kill(pPid, 15)
-		print("PPID KILLED")
-	except:
-		pass
-	# Remove PID, PPID, and allOutputData file if existed
-	for fName in ['PID.txt', 'PPID.txt', 'allOutputData.json']:
-		try: 
-			os.remove(pJoin(modelDir,fName))
-		except:
-			pass
+	return False
+
+def cancel(modelDir):
+	''' A late cancellation must not remove finished results or signal an old solver process. '''
+	modelPath = pathlib.Path(modelDir)
+	if not _terminateProcess(modelPath / 'PPID.txt'):
+		return
+	_terminateProcess(modelPath / 'PID.txt')
+	for name in ['PID.txt', 'PPID.txt', 'allOutputData.json']:
+		(modelPath / name).unlink(missing_ok=True)
 	print("CANCELED", modelDir)
 
 def roundSig(x, sig=3):
