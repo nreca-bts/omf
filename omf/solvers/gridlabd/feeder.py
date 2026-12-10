@@ -300,30 +300,23 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 
 def groupSwingKids(tree):
 	''' Apply group properties to all links attached to swing nodes.'''
-	staticTree = copy.copy(tree)
-	swingNames = []
-	swingTypes = []
-	# find the swing nodes:
-	for key in staticTree:
-		leaf = staticTree[key]
-		if 'bustype' in leaf and leaf['bustype'] == 'SWING':
-			swingNames += [leaf['name']]
-	# set the groupid on the kids:
-	for key in staticTree:
-		leaf = staticTree[key]
-		if 'from' in leaf and 'to' in leaf:
-			if leaf['from'] in swingNames or leaf['to'] in swingNames:
-				leaf['groupid'] = 'swingKids'
-				swingTypes += [leaf['object']]
-	# attach the collector:
-	biggestKey = sorted([int(key) for key in tree.keys()])[-1] + 1
-	collector = {'interval':'1', 'object':'collector', 'limit':'0', 'group':'X', 'file':'Y', 'property':'sum(power_in.real),sum(power_in.imag)'}
-	for obType in swingTypes:
-		insert = copy.copy(collector)
-		insert['group'] = 'class=' + obType + ' AND groupid=swingKids'
-		insert['file'] = 'SwingKids_' + obType + '.csv'
-		tree[biggestKey] = insert
-		biggestKey += 1
+	swings = {ob['name'] for ob in tree.values() if ob.get('bustype') == 'SWING'}
+	swingTypes = {}
+	for ob in tree.values():
+		if 'from' in ob and 'to' in ob and (ob['from'] in swings or ob['to'] in swings):
+			ob['groupid'] = 'swingKids'
+			swingTypes[ob['object']] = None
+
+	# A collector sums every link of its class. Extra collectors would write to the same CSV.
+	existing = {(ob.get('group'), ob.get('file')) for ob in tree.values() if ob.get('object') == 'collector'}
+	for kind in swingTypes:
+		group = f'class={kind} AND groupid=swingKids'
+		filename = f'SwingKids_{kind}.csv'
+		if (group, filename) not in existing:
+			tree[getMaxKey(tree) + 1] = {
+				'interval': '1', 'object': 'collector', 'limit': '0', 'group': group,
+				'file': filename, 'property': 'sum(power_in.real),sum(power_in.imag)'
+			}
 
 
 def removeNumberRefs(tree):
