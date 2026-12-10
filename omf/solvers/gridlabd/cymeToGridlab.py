@@ -2083,9 +2083,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 		# -13-CYME CYMSECTIONDEVICE ***
 	cymsectiondevice = _readSectionDevice(feeder_id, modelDir)
 	# OVERHEAD LINES
-	cymoverheadline, lineIds = _readOverheadLine(feeder_id, modelDir)
+	lineIds, cymoverheadline = _readOverheadLine(feeder_id, modelDir)
 	# OVERHEAD LINE CONFIGS
-	cymeqoverheadline, spacingIds = _readQOverheadLine(feeder_id, modelDir)
+	cymeqoverheadline, _ = _readQOverheadLine(feeder_id, modelDir)
 	# PV
 	cymphotovoltaic = _readPhotovoltaic(feeder_id, modelDir)
 	# PV CONFIGS
@@ -2391,44 +2391,39 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				print("There is no conductor spec for ", olc, " in the equipment database provided.\n")
 
 	ohl_configs = {}
-	for ohlc in cymeqoverheadline:
-		if ohlc in lineIds:
-			if ohlc not in ohl_configs.keys():
-				ohl_configs[ohlc] = {
-					"object": "line_configuration",
-					"name": ohlc + "conf",
-					"spacing": cymeqoverheadline[ohlc]["spacing"]
-					+ "ohsps",  # uhhh? is this meant to be like this
-					"conductor_A": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_B": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_C": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_N": cymeqoverheadline[ohlc]["conductor_N"],
-				}
+	ohl_neutral = []
+	spacing_sources = {name: name for name in uniqueOhSpacing}
+	for line_id in lineIds:
+		if line_id not in cymeqoverheadline:
+			continue
+		equipment = cymeqoverheadline[line_id]
+		spacing = equipment["spacing"] + "ohsps"
+		spacing_sources[spacing] = equipment["spacing"]
+		config = {
+			"object": "line_configuration",
+			"name": line_id + "conf",
+			"spacing": spacing,
+			"conductor_A": equipment["configuration"],
+			"conductor_B": equipment["configuration"],
+			"conductor_C": equipment["configuration"],
+		}
+		if equipment["conductor_N"] != "NONE":
+			config["conductor_N"] = equipment["conductor_N"]
+			ohl_neutral.append(config["name"])
+		ohl_configs[line_id] = config
 
 	ohl_spcs = {}
-	# Create overhead line spacing dictionaries
-	for src in (uniqueOhSpacing, spacingIds):
-		for ols in uniqueOhSpacing:
-			if ols in cymeqgeometricalarrangement.keys():
-				if ols in ohl_spcs:
-					continue
+	for name, source in spacing_sources.items():
+		if source not in cymeqgeometricalarrangement:
+			print("There is no line spacing spec for ", source, "in the equipment database provided.\n")
+			continue
+		ohl_spcs[name] = {"object": "line_spacing", "name": name}
+		for pp in ("AB", "AC", "AN", "BC", "BN", "CN"):
+			ohl_spcs[name]["distance_" + pp] = "{:0.6f}".format(
+				cymeqgeometricalarrangement[source]["distance_" + pp]
+			)
 
-				ohl_spcs[ols] = {"object": "line_spacing", "name": ols}
-
-				# if we are iterating over spacingIds, we add "ohsps"
-				if src is spacingIds:
-					ohl_spcs[ols]["name"] += "ohsps"
-
-				for pp in ("AB", "AC", "AN", "BC", "BN", "CN"):
-					ohl_spcs[ols]["distance_" + pp] = "{:0.6f}".format(
-						cymeqgeometricalarrangement[ols]["distance_" + pp]
-					)
-			else:
-				print("There is no line spacing spec for ", ols, "in the equipment database provided.\n")
-
-				# Create overhead line configuration dictionaries
 	ohl_cfgs = {}
-	ohl_neutral = []
 	for ohl_cfg in ohConfigurations:
 		if ohl_cfg not in ohl_cfgs.keys():
 			ohl_cfgs[ohl_cfg] = copy.deepcopy(ohConfigurations[ohl_cfg])
@@ -2600,17 +2595,16 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			if dev_key not in cymoverheadline.keys():
 				print("There is no line spec for ", dev_key, " in the network database provided.\n")
 			elif dev_key not in ohls.keys():
-				if dev_key not in parallelLinks:
-					ohls[dev_key] = {
-						"object": "overhead_line",
-						"name": dev_key,
-						"phases": dev_dict["phases"],
-						"from": dev_dict["from"],
-						"to": dev_dict["to"],
-						"length": "{:0.6f}".format(cymoverheadline[dev_key]["length"]),
-						"configuration": cymoverheadline[dev_key]["configuration"]
-						+ "conf",
-					}
+				struct = {
+					"object": "overhead_line",
+					"name": dev_key,
+					"phases": dev_dict["phases"],
+					"from": dev_dict["from"],
+					"to": dev_dict["to"],
+					"length": "{:0.6f}".format(cymoverheadline[dev_key]["length"]),
+					"configuration": cymoverheadline[dev_key]["configuration"] + "conf",
+				}
+				split_parallel(ohls, dev_key, struct, nodes)
 
 		elif dev_dict["device_type"] == 23:
 			# very similar to device 3
