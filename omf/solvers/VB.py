@@ -40,7 +40,7 @@ class VirtualBattery(object):
         participation = participation_number
         P0 = P0_number
 
-        P0[P0 < 0] = 0.0 # set negative power consumption to 0
+        P0 = np.clip(P0, 0, self.P)  # A participating device cannot shed more than its rating.
         p_lower = self.N*participation*P0 # aggregated baseline power consumption considering participation
 
         p_upper = self.N*participation*(self.P - P0)
