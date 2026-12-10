@@ -70,6 +70,18 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(saved['attachments']['phaseAVoltage.player'].splitlines(),
                          ['2020-01-01 00:00:00 PST,7200.00+0j', '2020-01-01 00:01:00 PST,7190.00+0j'])
 
+    def test_updated_voltages_reach_both_simulation_and_saved_feeder(self):
+        self.tree['3'] = dict(object='player', property='voltage_A', file='phaseAVoltage.player', parent='source')
+        files = {'phaseAVoltage.player': 'old', 'schedules.glm': 'keep'}
+        self.feeder.write_text(json.dumps({'tree': self.tree, 'attachments': files}))
+        output, success = scada.attachVolts(self.path, self.feeder, [7200], [-3600], [-3600], self.start, 1, 'hours')
+        self.assertTrue(success)
+        saved = json.loads(Path(output).read_text())
+        self.assertEqual(saved['attachments'], self.run_gridlabd.call_args.kwargs['attachments'])
+        self.assertIn('7200.00+0j', saved['attachments']['phaseAVoltage.player'])
+        self.assertEqual(saved['attachments']['schedules.glm'], 'keep')
+        self.assertEqual(sum(o.get('object') == 'player' for o in saved['tree'].values()), 3)
+
     def test_recalibration_keeps_one_player_and_recorder(self):
         self.tree['3'] = dict(object='load', name='ld', phases='AN', constant_power_A='3+4j')
         self.tree['4'] = dict(object='player', name='another', property='value', file='a.csv')

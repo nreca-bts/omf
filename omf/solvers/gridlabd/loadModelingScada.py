@@ -219,12 +219,14 @@ def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simS
 			raise ValueError("Each voltage phase must cover the same simulation interval.")
 		firstDateTime = simStartDate['Date']
 		timeStamp = [firstDateTime + i * interval for i in range(count)]
+		players = {}
 		for phase, vector in zip('ABC', (voltVectorA, voltVectorB, voltVectorC)):
-			with open(pJoin(workDir, "gridlabD", f"phase{phase}Voltage.player"), "w") as voltFile:
-				for timestamp, value in zip(timeStamp, vector):
-					imaginary = '+0' if phase == 'A' else ('-' if phase == 'B' else '+') + f'{random.uniform(6449,6460):.4f}'
-					voltage = f'{float(value):.2f}{imaginary}j'
-					voltFile.write(f"{timestamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{voltage}\n")
+			lines = []
+			for timestamp, value in zip(timeStamp, vector):
+				imaginary = '+0' if phase == 'A' else ('-' if phase == 'B' else '+') + f'{random.uniform(6449,6460):.4f}'
+				voltage = f'{float(value):.2f}{imaginary}j'
+				lines.append(f"{timestamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{voltage}\n")
+			players[f"phase{phase}Voltage.player"] = ''.join(lines)
 		with open(feederPath, "r") as jsonIn:
 			feederJson = json.load(jsonIn)
 			tree = feederJson.get("tree", {})
@@ -232,33 +234,21 @@ def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simS
 		for key in tree:
 			if tree[key].get('bustype','').lower() == 'swing':
 				swingName = tree[key].get('name')
-		# Attach player.
-		classOb = {'omftype':'class player','argument':'{double value;}'}
-		voltageObA = {"object":"player", "property":"voltage_A", "file":"phaseAVoltage.player", "loop":"0", "parent":swingName}
-		voltageObB = {"object":"player", "property":"voltage_B", "file":"phaseBVoltage.player", "loop":"0", "parent":swingName}
-		voltageObC = {"object":"player", "property":"voltage_C", "file":"phaseCVoltage.player", "loop":"0", "parent":swingName}
-		maxKey = feeder.getMaxKey(tree)
-		voltplayerKeyA = maxKey + 2
-		voltplayerKeyB = maxKey + 3
-		voltplayerKeyC = maxKey + 4
-		tree[maxKey+1] = classOb
-		tree[voltplayerKeyA] = voltageObA
-		tree[voltplayerKeyB] = voltageObB
-		tree[voltplayerKeyC] = voltageObC
-		# Adjust time and run output.
+		# A new voltage upload supersedes the previous three files, both
+		# when GridLAB-D writes the attachments and when saving the OMD.
+		feederJson['attachments'] = {**(feederJson.get('attachments') or {}), **players}
+		if not any(obj.get('omftype') == 'class player' for obj in tree.values()):
+			feeder.insert(tree, {'omftype':'class player','argument':'{double value;}'})
+		for phase in 'ABC':
+			filename = f"phase{phase}Voltage.player"
+			prop = f"voltage_{phase}"
+			for key, obj in list(tree.items()):
+				if obj.get('object') == 'player' and obj.get('file') == filename and obj.get('property') == prop:
+					del tree[key]
+			feeder.insert(tree, {'object':'player', 'property':prop, 'file':filename, 'loop':'0', 'parent':swingName})
 		feeder.adjustTime(tree, simLength, simLengthUnits, firstDateTime.strftime("%Y-%m-%d %H:%M:%S"))
-		output = gridlabd.runInFilesystem(tree, attachments=feederJson.get('attachments', {}), keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
-		# Write the output.
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseAVoltage.player")) as f:
-			playerStringA = f.read()
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseBVoltage.player")) as f:
-			playerStringB = f.read()
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseCVoltage.player")) as f:
-			playerStringC = f.read()
+		gridlabd.runInFilesystem(tree, attachments=feederJson['attachments'], keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		with open(pJoin(workDir,"calibratedFeeder.omd"),"w") as outJson:
-			feederJson["attachments"]["phaseAVoltage.player"] = playerStringA
-			feederJson["attachments"]["phaseBVoltage.player"] = playerStringB
-			feederJson["attachments"]["phaseCVoltage.player"] = playerStringC
 			feederJson["tree"] = tree
 			json.dump(feederJson, outJson, indent=4)
 		return pJoin(workDir,"calibratedFeeder.omd"), True
