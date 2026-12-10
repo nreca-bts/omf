@@ -19,6 +19,18 @@ class SolarInputTests(unittest.TestCase):
         (self.folder / 'solar.csv').write_text('0\n' * 8640)
         (self.folder / 'coords.csv').write_text('Home,38,-78\n')
 
+    def test_invalid_meter_or_proxy_samples_stop_before_weather_download(self):
+        for filename, csv in [('solar.csv', '1,2\n' * 8640), ('solar.csv', '1\n' * 8639),
+                              ('meter.csv', 'Home\n' + '1\n' * 8639 + 'NaN\n')]:
+            with self.subTest(filename=filename), patch.object(solar, 'pullAsosRevised') as weather:
+                source = self.folder / filename
+                original = source.read_text()
+                source.write_text(csv)
+                with self.assertRaisesRegex(ValueError, '8,640'):
+                    solar.work(self.folder, self.inputs)
+                weather.assert_not_called()
+                source.write_text(original)
+
     def test_asos_interpolation_uses_elapsed_minutes_and_preserves_real_readings(self):
         weather = ('station,valid,tmpf\nCHO,2023-01-01 00:05,40\n'
                    'CHO,2023-01-01 01:05,60\nCHO,2023-01-01 01:15,58\n')
