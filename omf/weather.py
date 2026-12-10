@@ -127,6 +127,29 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	return data
 
 
+def _pirateHours(year, coords, units, api_key):
+	"""Request each local date spanned by the UTC year, including both year edges."""
+	# Time Machine returns the local day containing the request instant.
+	# Midnight UTC can fall on the previous date. Include the final UTC
+	# hour to cover the remaining local date on either side of Greenwich.
+	start = dt.datetime(int(year), 1, 1)
+	end = start.replace(year=start.year + 1) - dt.timedelta(hours=1)
+	for stamp in [*pd.date_range(start, end, freq='D'), end]:
+		url = (f'https://timemachine.pirateweather.net/forecast/{api_key}/{coords},{stamp.isoformat()}Z'
+			f'?exclude=daily,alerts,minutely,currently&units={units}')
+		response = requests.get(url)
+		if response.status_code != 200:
+			raise RuntimeError(f"Pirate Weather request failed with status {response.status_code}.")
+		yield from response.json()['hourly']['data']
+
+
+def _pirateSeries(year, hours, datatype):
+	"""Place each numeric Pirate Weather reading by Unix time, not response order."""
+	return hourlyWeatherYear(year, (
+		(dt.datetime.fromtimestamp(int(hour['time']), dt.timezone.utc), hour.get(datatype))
+		for hour in hours))
+
+
 def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_pirateweather, path = None):
 	'''Returns hourly weather data from the PirateWeather API as array.
 
@@ -138,8 +161,6 @@ def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_piratew
 	* units: string, either 'us' or 'si'
 	* path: string, must be a path to a folder if provided.
 		* if a path is provided, the data for all datatypes for the given year and location will be cached there as a csv.'''
-	from pandas import date_range
-	print("Pirate Weather is Running")
 	lat, lon = float(lat), float(lon)
 	int(year) # if year isn't castable... something's up
 	coords = '%0.2f,%0.2f' % (lat, lon) # this gets us 11.1 km unc <https://gis.stackexchange.com/questions/8650/measuring-accuracy-of-latitude-and-longitude>
@@ -156,50 +177,14 @@ def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_piratew
 			print('Requested datatype not present in cache, an attempt will be made to fetch from the API')
 		except IOError:
 			print('Cache not found, data will be fetched from the API')	
-	# Now we begin the actual scraping. Behold: a convoluted way to get a list of days in a year
-	times = list(date_range('{}-01-01'.format(year), '{}-12-31'.format(year)))
-	#time.isoformat() has no tzinfo in this case, so it is parsed as local time
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
-	data = [requests.get(url) for url in urls]
-	for i in range(len(data)):
-		if data[i].status_code != 200:
-			raise Exception(f"Pirate Weather Request Failed :: Request Code :: {data[i].status_code}")
-	data = [i.json() for i in data]
-	# print(data)
-	#a fun little annoyance: let's de-unicode those strings
-	#def ascii_me(obj):
-	#	if isinstance(obj, unicode):
-	#		return obj.encode('ascii','ignore')
-	#	if isinstance(obj, list):
-	#		return map(ascii_me, obj)
-	#	if isinstance(obj, dict):
-	#		new_dict = dict()
-	#		for k, v in obj.iteritems():
-	#			k = k.encode('ascii','ignore') if type(k) is type(u'') else k
-	#			new_dict[k] = ascii_me(v)
-	#		return new_dict
-	#	else:
-	#		return obj
-	#data = ascii_me(data)
-	out = []
+	hours = list(_pirateHours(year, coords, units, api_key))
 	if path:
-			# determine the columns from the first day of data
-			columns = list(data[0]['hourly']['data'][0].keys())
-			out_csv = [columns]
-	# parse our json-dict
-	for day in data:
-		print(day)
-		for hour in day['hourly']['data']:
-			print(hour)
-			if path:
-				out_csv.append( [hour.get(key) for key in columns] )
-			out.append(hour.get(datatype))
-	if path:
+		columns = list(dict.fromkeys(key for hour in hours for key in hour))
 		with open(filename, 'w', newline='') as csvfile:
-			writer = csv.writer(csvfile)
-			for row in out_csv:
-				writer.writerow(row)
-	return out
+			writer = csv.DictWriter(csvfile, fieldnames=columns)
+			writer.writeheader()
+			writer.writerows(hours)
+	return _pirateSeries(year, hours, datatype)
 
 
 def pullUscrn(year, station, datatype):
@@ -1030,25 +1015,11 @@ def _getPWCloudCoverForYear(year='2018', lat=30.581736, lon=-98.024098, key=_key
 	cloudCoverByHour = {}
 	pressureByHour = {}
 	coords = '%0.2f,%0.2f' % (lat, lon)
-	times = list(pd.date_range('{}-01-01'.format(year), '{}-12-31'.format(year), freq='D'))
-	while times:
-		time = times.pop(0)
-		print(time)
-		url = 'https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily,alerts,minutely,currently&units=%s' % (key, coords, time.isoformat(), units ) 
-		res = requests.get(url).json()
-		try:
-			dayData = res['hourly']['data']
-		except KeyError:
-			print("No day data!!!!!!")
-			continue
-		for hour in dayData:
-			try:
-				cloudCoverByHour[hour['time']] = hour['cloudCover']
-				#Darksky result in hpascals, model trained in mbar. 1 - 1 transformation.
-				pressureByHour[hour['time']] = hour['pressure']
-			except KeyError:
-				print("No Cloud Cover Data")
-				pass
+	for hour in _pirateHours(year, coords, units, key):
+		if 'cloudCover' in hour and 'pressure' in hour:
+			cloudCoverByHour[hour['time']] = hour['cloudCover']
+			# Pressure in hPa is numerically equivalent to mbar.
+			pressureByHour[hour['time']] = hour['pressure']
 	return cloudCoverByHour, pressureByHour
 
 

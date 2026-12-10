@@ -51,6 +51,22 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(out['rawData'][-1], 0)
         self.assertEqual(out['errorCount'], 8782)
 
+    def test_pirate_weather_local_days_cover_the_utc_year(self):
+        def response(url):
+            hours = []
+            if '2020-01-01T00:00:00Z' in url:
+                hours = [{'time': 1577833200, 'temperature': -8},  # Previous UTC year
+                         {'time': 1577836800, 'temperature': 0}, {'time': 1577844000, 'temperature': 2}]
+            elif '2020-12-31T23:00:00Z' in url:
+                hours = [{'time': 1609455600, 'temperature': 3}, {'time': 1609459200, 'temperature': 99}]
+            return SimpleNamespace(status_code=200, json=lambda: {'hourly': {'data': hours}})
+
+        with patch.object(weather.requests, 'get', side_effect=response):
+            values = weather.pullPirateWeather(2020, 42, -71, 'temperature', api_key='test')
+        self.assertEqual(len(values), 8784)
+        self.assertEqual(values[:3], [0, -9999, 2])
+        self.assertEqual(values[-1], 3)
+
     def test_nsrdb_hourly_leap_day_and_saved_albedo_label(self):
         payload = """Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation,Version
 NSRDB,123,,ST,US,42,-71,0,10,1
