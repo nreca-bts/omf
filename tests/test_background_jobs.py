@@ -242,6 +242,15 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 302)
         self.assertFalse(self.model.exists())
 
+    def test_home_lists_owned_and_public_models_from_the_data_root(self):
+        public = self.root / 'data/Model/public/demo'
+        public.mkdir(parents=True)
+        (public / 'allInputData.json').write_text('{"modelType":"transmission"}')
+        with patch.object(web, 'render_template', return_value='home') as render:
+            self.assertEqual(self.client.get('/').status_code, 200)
+        models = render.call_args.kwargs['models']
+        self.assertEqual({(item['owner'], item['name']) for item in models}, {('owner', 'tx'), ('public', 'demo')})
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

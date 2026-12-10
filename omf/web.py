@@ -3297,8 +3297,8 @@ def _admin_model_dirs():
 def root():
 	''' Render the home screen of the OMF. '''
 	# Gather object names.
-	publicModels = [{"owner":"public","name":x} for x in _safe_list_dir("data/Model/public/")]
-	userModels = [{"owner":User.cu(), "name":x} for x in _safe_list_dir("data/Model/" + User.cu())]
+	publicModels = [{"owner":"public","name":x} for x in _safe_list_dir(path_manager.join('data', 'Model', 'public'))]
+	userModels = [{"owner":User.cu(), "name":x} for x in _safe_list_dir(path_manager.join('data', 'Model', User.cu()))]
 	allModels = publicModels + userModels
 	# Get models that have been shared with this user
 	filepath = path_manager.join("data", "User",User.cu() + ".json")
