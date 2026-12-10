@@ -120,6 +120,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 - `energyweekdayschedule`, `energyweekendschedule`: 12 lists (one per month) of 24 period numbers (one per hour).
 - `demandratestructure`: a list of demand periods; each period's first tier gives `rate` ($/kW). Only the first tier of each period is used.
 - `demandweekdayschedule`, `demandweekendschedule`: 12 x 24 demand period numbers.
+- Optional `flatdemandmonths` selects a period from `flatdemandstructure` for each month. The facility demand charge applies to the monthly peak.
 
 Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json` (abridged):
 
@@ -144,7 +145,7 @@ The output sections appear in this order.
 
 | Row | Meaning |
 |---|---|
-| Total Peak Demand (kW) | Monthly peak of the original demand. With the JSON tariff, the sum of the peaks in each demand-rate window. |
+| Total Peak Demand (kW) | Monthly peak of the original demand. |
 | Total Adjusted Peak Demand (kW) | The same for the demand after subtracting the generator. |
 | Demand Charge ($) | Peak demand x monthly demand rate, before the generator. |
 | Adjusted Demand Charge ($) | The same, after the generator. |
@@ -185,7 +186,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Energy savings are the difference.
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
-   - JSON route: each month is split into consecutive windows of the same demand period. In each window the hour with the highest kW x rate is found, and the monthly demand charge is the sum of those window maxima.
+   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month.
    - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
