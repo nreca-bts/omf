@@ -234,8 +234,8 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 ### Arbitrage
 
-1. **Hourly dispatch.** For each hour of the year, in order: if price >= discharge threshold, discharge min(fleet discharge power, stored energy); otherwise, if price <= charge threshold, charge min(fleet charge power, usable energy - stored energy); otherwise, do nothing.
-2. **Monthly accounting.** For each month the model sums discharged kWh and their value at the hourly price, and charged kWh and their cost at the hourly price. The charged kWh and the charging cost are then divided by the AC round-trip efficiency (Battery Round Trip Efficiency x Inverter & Transformer Efficiency^2).
+1. **Hourly dispatch.** For each hour of the year, in order: if price >= discharge threshold, discharge min(fleet discharge power, stored energy); otherwise, if price <= charge threshold, draw min(fleet charge power, remaining space / AC round-trip efficiency) from the grid and store that draw times the AC round-trip efficiency; otherwise, do nothing.
+2. **Monthly accounting.** Sum grid imports for charging and energy delivered on discharge. Multiply each by its hourly price. Charging losses already appear in the grid meter readings.
 3. **Annual benefit** = total discharge value - total recharge cost.
 4. **LCOE** ($/kWh) = Price Threshold for Charge + Unit Cost / (Battery Cycles in Lifetime x Unit Capacity).
 
@@ -281,7 +281,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 
 - The thresholds are fixed for the whole year. There is no look-ahead or optimization, so the battery does not wait for the highest prices or the lowest prices within a day.
 - The battery is a price-taker: its charging and discharging do not affect prices.
-- Round-trip efficiency is applied only in the monthly accounting (to recharge energy and cost), not in the hourly state of charge.
+- Charging consumes grid energy at the charge rating. The battery stores that energy times AC round-trip efficiency.
 - The demand curve does not limit discharge, so "After Storage" demand can fall below zero. The demand curve has no effect on any dollar result.
 - The discharge test is applied first. If the charge threshold is at or above the discharge threshold, hours that meet both tests discharge.
 - LCOE values all stored energy at the charge threshold price, not at the prices actually paid, and ignores efficiency and depth of discharge.
