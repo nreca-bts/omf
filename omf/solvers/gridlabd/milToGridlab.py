@@ -935,7 +935,8 @@ def convert(stdString, seqString, rescale=True):
 								+ 'j'
 							)
 						del glm_dict[y]['distributed_load_' + ph]
-				glm_dict[last_key*subObCount] = load
+				last_key += subObCount
+				glm_dict[last_key] = load
 		return glm_dict
 
 	# WARNING: this code creates broken GLMs. Disabled by default.
