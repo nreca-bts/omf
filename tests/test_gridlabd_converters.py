@@ -5,6 +5,7 @@ from pathlib import Path
 import warnings
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from omf.solvers.gridlabd import cymeToGridlab as cyme
 from omf.solvers.gridlabd import milToGridlab as mil
@@ -91,3 +92,36 @@ class CymeTests(unittest.TestCase):
                 self.assertEqual(float(nodes['A']['longitude']), 800)
                 self.assertEqual(float(nodes['B']['longitude']), 0)
                 self.assertEqual(float(nodes['B']['latitude']), 1200 if x == 2 else 0)
+
+    def convert_sections(self, devices, **tables):
+        """Exercise the importer on IEEE13 with selected section devices replaced."""
+        db = Path(__file__).resolve().parents[1] / 'omf/static/testFiles/IEEE13.mdb'
+        with tempfile.TemporaryDirectory() as tmp:
+            cyme._csvDump(str(db), tmp)
+            folder = Path(tmp) / 'cymeCsvDump'
+            sections = folder / 'CYMSECTIONDEVICE.csv'
+            with sections.open() as source:
+                rows = list(csv.DictReader(source))
+            for row in rows:
+                if row['SectionId'] in devices:
+                    row['DeviceType'] = devices[row['SectionId']]
+            with sections.open('w', newline='') as output:
+                writer = csv.DictWriter(output, fieldnames=rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+            for table, text in tables.items():
+                (folder / (table + '.csv')).write_text(text)
+            with patch.object(cyme, '_csvDump'), warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)
+                tree = cyme.convertCymeModel(str(db), tmp)
+            return {obj['name']: obj for obj in tree.values() if 'name' in obj}
+
+    def test_series_reactor_uses_equipment_reactance(self):
+        objects = self.convert_sections(
+            {'L632_645': 16},
+            CYMSERIESREACTOR='DeviceNumber,NetworkId,EquipmentId\nL632_645,650,DEFAULT\n')
+        reactor = objects['L632_645']
+        self.assertEqual(reactor['object'], 'series_reactor')
+        self.assertNotIn('phase_A_reactance', reactor)
+        for phase in 'BC':
+            self.assertAlmostEqual(float(reactor[f'phase_{phase}_reactance']), 0.1)

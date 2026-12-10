@@ -2767,7 +2767,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					"to": dev_dict["to"],
 				}
 				equipmentId = cymreactor[dev_key]["configuration"]
-				Zohms = float(reactors[dev_key][equipmentId]["reactance"])
+				Zohms = float(cymeqreactor[equipmentId]["reactance"])
 				for ph in reactors[dev_key]["phases"]:
 					reactors[dev_key]["phase_" + ph + "_reactance"] = "{:0.6f}".format(
 						Zohms
