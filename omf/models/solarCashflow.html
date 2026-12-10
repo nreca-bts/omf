@@ -422,6 +422,11 @@
 				</g>
 			</svg>
 		</div>
+		{% if allOutputDataDict.Solar.get('dollarAllBal', 0)|abs >= 0.01 %}
+		<p class="content">The residential rate and service charge imply ${{ "{:,.2f}".format(allOutputDataDict.Solar.dollarAllBal|abs) }}
+			{{ 'less' if allOutputDataDict.Solar.dollarAllBal < 0 else 'more' }} annual revenue than the entered residential sales revenue.
+			The diagram uses the modeled bills. The Form 7 totals below use the entered revenue as their starting point.</p>
+		{% endif %}
 		<p class="reportTitle">Form 7.A Statement of Operations - Business as Usual Versus Residential Solar</p>
 		<div id="tableReport" class="tightContent tableReport">
 			<table id="bauVersusSolarTable">

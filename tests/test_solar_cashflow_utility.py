@@ -49,3 +49,15 @@ class UtilitySolarTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "penetration"):
                     solar.work(str(self.model), dict(self.inputs, resPenetration=percent))
             download.assert_not_called()
+
+    def test_cash_reconciliation_reports_residential_revenue_gap(self):
+        # Nonzero production expense is a cost in addition to power purchases.
+        self.inputs['powerProExpense'] = '45000'
+        result = self.simulate(5)
+        for name in ('BAU', 'Solar'):
+            self.assertAlmostEqual(result[name]['dollarAllBal'], -9384659.4)
+        self.inputs['janRev'] = str(float(self.inputs['janRev']) - 9384659.4)
+        aligned = self.simulate(5)
+        for name in ('BAU', 'Solar'):
+            self.assertAlmostEqual(aligned[name]['dollarAllBal'], 0)
+            self.assertEqual(aligned[name]['patCapital'], result[name]['patCapital'])

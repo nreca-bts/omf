@@ -122,8 +122,6 @@ def work(modelDir, inputDict):
 	outData["BAU"]["nonPowerCosts"] = 0
 	# E38 = E23-E25-E28-E30-E31
 	outData["BAU"]["energyAllBal"] = 0
-	# E39 = E36+E33+E35-E47-E72-E37
-	outData["BAU"]["dollarAllBal"] = 0
 	# E40 = 0
 	outData["BAU"]["avgMonthlyBillSolarCus"] = 0
 	# E41 = E35/SUM(E16:P16)
@@ -170,8 +168,6 @@ def work(modelDir, inputDict):
 	outData["Solar"]["nonPowerCosts"] = 0
 	# F38 = F23-F25-F28-F30-E31
 	outData["Solar"]["energyAllBal"] = 0
-	# F39 = F36+E33+F35-F47-F72-E37
-	outData["Solar"]["dollarAllBal"] = 0
 	# F41-F43. An average bill is undefined for an empty customer class.
 	outData["Solar"]["avgMonthlyBillNonSolarCus"] = (
 		outData["BAU"]["avgMonthlyBillNonSolarCus"] if nonSolarFraction else None)
@@ -329,6 +325,11 @@ def work(modelDir, inputDict):
 	outData["Solar"]["costofService"] = (
 		outData["Solar"]["totalCostElecService"] / outData["Solar"]["totalKWhSales"]
 		if outData["Solar"]["totalKWhSales"] > 0 else None)
+	# Reconcile tariff-based customer receipts to the costs and margins in Form 7.
+	for case in (outData["BAU"], outData["Solar"]):
+		receipts = case["solarResRev"] + case["nonResRev"] + case["resNonSolarRev"]
+		case["dollarAllBal"] = receipts - (case["costPurchasedPower"] + case["powerProExpense"]
+			+ case["patCapital"] + case["nonPowerCosts"])
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""

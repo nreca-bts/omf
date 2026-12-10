@@ -137,7 +137,7 @@ Below the grid:
 - **Non-power costs fixed.** Distribution, administrative, depreciation, interest and tax lines do not change with solar.
 - **PV design.** The array is simulated with 1-axis tracking, which is not typical of rooftop systems and gives more output than a fixed roof-mounted array. Tilt, azimuth and losses cannot be changed from the form.
 - Annual purchased energy, annual energy sales and total residential customer-months must each be positive.
-- **Residential Revenue row.** The monthly Residential Revenue inputs affect only the C&I revenue (total minus residential) and the Monthly Data Table. Residential revenue in the diagram and the bills is recalculated from the retail rate and customer service charge.
+- **Residential Revenue row.** The monthly Residential Revenue inputs affect only the C&I revenue (total minus residential) and the Monthly Data Table. Residential revenue in the diagram and the bills is recalculated from the retail rate and customer service charge. The report flags any difference of at least one cent between modeled and entered residential revenue. The raw `dollarAllBal` is positive when modeled receipts exceed the sum of power costs, non-power costs and margins from Form 7.
 - **Weather.** Results use a single typical meteorological year. Each run downloads weather from the NLR developer API, so an internet connection is required; if the request fails the run stops with an error that begins "nlr_get_nsrdb_data() :: API Request Failed" and gives the HTTP status code.
 
 ## Related Models
