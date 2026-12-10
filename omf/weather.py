@@ -1417,7 +1417,7 @@ async def format_request(variable="default", year:str=str(dt.date.today().year -
 	months = []
 	fileNameByMonth = []
 	for duo_month in range(1,12,2):
-		months.append( {"month": [f"0{duo_month}", f"0{duo_month+1}"]})
+		months.append( {"month": [f"{duo_month:02d}", f"{duo_month+1:02d}"]})
 		fileNameByMonth.append( f"month-{duo_month}-{duo_month+1}-data.zip")
 	tasks = []
 	for i in range(len(months)):
