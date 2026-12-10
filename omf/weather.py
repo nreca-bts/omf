@@ -1329,7 +1329,15 @@ def api_request( request, target ):
 	"""
 	import cdsapi # type: ignore
 	dataset = "reanalysis-era5-single-levels"
-	client = cdsapi.Client()
+	# Let cdsapi read user settings when available. Otherwise load OMF's
+	# existing fallback directly, without creating a file in the user's home.
+	config = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()
+	if os.environ.get("CDSAPI_KEY") or config.is_file():
+		client = cdsapi.Client()
+	else:
+		import yaml
+		settings = Path(omfDir, "static", "testFiles", "weatherPulling", ".cdsapirc")
+		client = cdsapi.Client(**yaml.safe_load(settings.read_text()))
 	client.retrieve(dataset, request=request, target=target)
 
 async def async_api_request(request, target):
@@ -1430,37 +1438,21 @@ async def format_request(variable="default", year:str=str(dt.date.today().year -
 
 # This is the function to call to trigger getting the data
 def get_cds_coper_data(latitude, longitude, year, modelDir):
-	"""
-	Return the cds coper data needed by this workflow.
-	"""
+	"""Refresh ERA5 archives only after all six requests finish successfully."""
 	import asyncio
-	requestSuccess = False
+	from tempfile import TemporaryDirectory
 
-	key = '2fb47bd4-ed07-4961-bd15-ff1e51d1c8fe'
-	# get user home directory
-	home_dir = os.path.expanduser("~")
-	print('HOME_DIR: ', home_dir)
-	with open(f'{home_dir}/.cdsapirc','w') as keyFile:
-		keyFile.write(
-			'url: https://cds.climate.copernicus.eu/api\n' + 
-			f'key: {key}' )
-	os.environ['EIA_KEY'] = '431b0c60584d74a1ba22c60dbd929619'
-	print(f'\nGetting new ERA5 data for ERA5_weather_data_{year}_{latitude}_{longitude}.zip')
-	directory_name = modelDir + "/copernicusData"
-	os.mkdir(directory_name)
-	files = os.listdir(directory_name)
-	if len(files) == 6:
-		requestSuccess = True
-	else:
-		asyncio.run( format_request(
-			variable='default',
-			year=str(year),
-			latitude=latitude,
-			longitude=longitude,
-			dataDir=directory_name )
-		)
-		requestSuccess = True
-	return requestSuccess
+	destination = Path(modelDir, "copernicusData")
+	with TemporaryDirectory(dir=modelDir) as staging:
+		asyncio.run(format_request(variable='default', year=str(year), latitude=latitude,
+			longitude=longitude, dataDir=staging))
+		archives = [Path(staging, f"month-{m}-{m+1}-data.zip") for m in range(1, 12, 2)]
+		if any(not archive.is_file() or not archive.stat().st_size for archive in archives):
+			raise RuntimeError("Copernicus did not return all six ERA5 archives.")
+		destination.mkdir(exist_ok=True)
+		for archive in archives:
+			archive.replace(destination / archive.name)
+	return True
 
 # Processing the zip files into one nice large CSV
 def cds_processWeatherData(modelDir, dataDirName:str="copernicusData", outputDataFile: str="output_cdsWeatherDataFull.csv") -> list:
