@@ -307,7 +307,7 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 - The year is 365 days (8760 hours); leap-year data must be trimmed. The model assumes perfect knowledge of the year's load, temperature and prices.
 - Comfort, rebound and customer opt-out are not modeled beyond the deadband energy limits.
 - Water-heater runs are slow (several minutes). Without the "Yes" setting, results vary slightly from run to run because the water-heater random numbers (and, in Monthly Peak Shaving, the solver seed) are drawn fresh.
-- The water-heater inlet-water temperature is derived from monthly temperature averages, but the code reads those averages from the wrong slices of the 1-minute temperature series, so the seasonal variation of inlet temperature does not follow the input temperature curve.
+- The inlet-water temperature model uses the annual mean outdoor temperature and the warmest minus coldest monthly mean, calculated over a 365-day year.
 - The missing-temperature marker must be exactly `999.0`; `999` is not recognized.
 - The form tooltips give ranges (for example, resistance 1.5 to 140, deadband 0.125 to 2) that the water-heater defaults exceed; the model does not enforce them.
 - **Saved vbatStacked models.** Existing results remain available. Rerunning a saved model applies the current Stacked Services calculations and saves it as a vbatDispatch model.
