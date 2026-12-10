@@ -181,8 +181,9 @@ def work(modelDir, inputDict):
 
 	P_lower, P_upper, E_UL = list(P_lower), list(P_upper), list(E_UL)
 
-	out["minPowerSeries"] = [-1*x for x in P_lower]
-	out["maxPowerSeries"] = P_upper
+	# The stacked LP reports grid power, while monthly dispatch reports shed load.
+	out["minPowerSeries"] = [-x for x in (P_lower if stacked else P_upper)]
+	out["maxPowerSeries"] = P_upper if stacked else P_lower
 	out["minEnergySeries"] = [-1*x for x in E_UL]
 	out["maxEnergySeries"] = E_UL
 	rms = all([x == 0 for x in P_lower]) and all([x == 0 for x in P_upper])

@@ -780,7 +780,7 @@ To reproduce the results of a model run:
 ## Plot: Home Thermal Battery Power Profile 
 ![Thermal Battery Power Profile Plot](./images/derUtilityCost_outputs_thermalPower.png)
 
-This plot shows the minimum and maximum calculated power capacity and the Actual Power Utilized for all of the thermal technologies combined. This is useful for diagnosing the behavior of the thermal technologies and/or the underlying vbatDispatch model used to simulate them. If no thermal device is enabled, the plot is replaced by the message "No Home TESS was specified or built by the model."
+This plot shows the minimum and maximum calculated power capacity and the Actual Power Utilized for all of the thermal technologies combined. Positive power is shed load. Negative power is additional consumption. This is useful for diagnosing the behavior of the thermal technologies and/or the underlying vbatDispatch model used to simulate them. If no thermal device is enabled, the plot is replaced by the message "No Home TESS was specified or built by the model."
 
 ## Plot: Home Chemical BESS State of Charge (Utility or Consumer Portion)
 ![Chemical battery state of charge plot](./images/derUtilityCost_outputs_SOC.png)

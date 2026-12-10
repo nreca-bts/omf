@@ -17,7 +17,7 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Infeasible'):
                 vbat.pulpFunc(inputs, [10] * 8760, [1] * 8760, [1] * 8760, [2] * 8760, [(0, 8760)])
 
-    def dispatch(self, load, power, **options):
+    def dispatch(self, load, power, limits=(2, 2), **options):
         inputs = dict(load_type='1', number_devices='1', unitDeviceCost='0', unitUpkeepCost='0',
                       projectionLength='1', discountRate='0', demandCurveDataFileName='load.csv',
                       temperatureCurveDataFileName='temp.csv', energyRateCurveDataFileName='energy.csv',
@@ -27,7 +27,7 @@ class DispatchTests(unittest.TestCase):
             Path(folder, 'temp.csv').write_text('25\n' * 8760)
             Path(folder, 'energy.csv').write_text('0\n' * 8760)
             Path(folder, 'charges.csv').write_text('5\n' * 12)
-            with patch.object(vbat, 'pyVbat', return_value=([2] * 8760,) * 3), \
+            with patch.object(vbat, 'pyVbat', return_value=([limits[0]] * 8760, [limits[1]] * 8760, [5] * 8760)), \
                     patch.object(vbat, 'pulpFunc', return_value=(power, [0] * 8760, '1')) as solve:
                 out = vbat.work(folder, dict(inputs, **options))
                 return out, solve.call_args.args[-1]
@@ -40,6 +40,12 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(months[-1], (8040, 8760))
         self.assertEqual(out['savings'][1:3], [10, 0])
         self.assertEqual(out['dispatch_number'][1:3], [1, 0])
+
+    def test_monthly_limits_use_the_reported_dispatch_sign(self):
+        out, _ = self.dispatch([10] * 8760, [-4, 1] + [0] * 8758, limits=(4, 1))
+        self.assertEqual(out['VBpower'][:2], [4, -1])
+        self.assertEqual(out['minPowerSeries'][:2], [-1, -1])
+        self.assertEqual(out['maxPowerSeries'][:2], [4, 4])
 
     def test_no_negative_demand_charge_for_net_exports(self):
         load = [-2] * 8760
