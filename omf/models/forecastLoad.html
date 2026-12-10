@@ -245,13 +245,11 @@
 	<div class="tightContent">
 		<div id="katChart"></div>
 		<script>
-			for (var i = 0; i < allOutputData.peakDemand.length; i++) { //casting these to Highcharts-friendly formats
-				v = new Date(allOutputData.peakDemand[i][0]);
-				allOutputData.peakDemand[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1, v.getMinutes())
-				allOutputData.peakDemand[i][1] = parseFloat(allOutputData.peakDemand[i][1]);
-			}
+			// Plot the same hourly clock as the input series, regardless of browser timezone.
+			const predictedPeaks = allOutputData.peakDemand.map(([time, load]) =>
+				[Date.parse(time + 'Z'), Number(load)])
 			hourlyChart("katChart", [{"name":"Actual Data (kW)", "marker":{"enabled":false}, "color":"red", "data":allOutputData.actual},
-				{"name":"Predicted Peaks (kW)", "color":"blue", "data":allOutputData.peakDemand, "type":"scatter"}])
+				{"name":"Predicted Peaks (kW)", "color":"blue", "data":predictedPeaks, "type":"scatter"}])
 		</script>
 	</div>
 	{% if 'prophet' in allOutputDataDict %}

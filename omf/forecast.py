@@ -224,7 +224,10 @@ def nextDayPeakKatrinaForecast(
 	df["tmr_afternoon_peak_bool"] = afternoon_peak_bool.shift(-1)
 
 	# cache it and dropNaN
-	df = df.dropna()
+	complete = de.resample('D').count().eq(24)
+	df = df.loc[complete & complete.shift(-1, fill_value=False)].dropna()
+	if len(df) < 3:
+		raise ValueError("Daily peak cross-validation requires at least four full days of hourly load and temperature.")
 	df.to_csv(pJoin(modelDir, "train_data.csv"))
 
 	# initiate my model bois
@@ -235,44 +238,27 @@ def nextDayPeakKatrinaForecast(
 	else:
 		size_model = GridSearchCV(SVR(), param_grid=params["peakSize"])
 
-		# get cross-validated time predictions over the full interval
-	forecasted_peak_time = list(time_model._cv_predict(df=df).hour_pred.shift(1))[
-		1:
-	]  # shift(1) shifts from tmr to tdy
-
-	# convert these float hour values into ISO formatted dates and times
-	dates = list(df.index.to_pydatetime())
-	dates = dates[1:]
-	for i in range(len(dates)):
-		dates[i] += timedelta(hours=forecasted_peak_time[i])
-	forecasted_peak_time = [date.isoformat() for date in dates]
-
-	# get cross-validated demand predictions over the full interval
-	forecasted_peak_demand = list(
-		cross_val_predict(
-			size_model,
-			X=df[["tdy_peak_demand", "tdy_temp", "tmr_temp"]],
-			y=df.tmr_peak_demand,
-			cv=3,
-		)
-	)[
-		1:
-	]  # shifting from tmr to tdy
-
+	# Each training row predicts the following day. Keep its time, size and
+	# measurements together, including the last day with a complete target.
+	target_days = df.index + pd.Timedelta(days=1)
+	peak_hours = time_model._cv_predict(df=df).hour_pred.clip(0, 23)
+	forecasted_peak_time = [
+		(day + timedelta(hours=hour)).isoformat()
+		for day, hour in zip(target_days.to_pydatetime(), peak_hours)
+	]
+	forecasted_peak_demand = list(cross_val_predict(
+		size_model,
+		X=df[["tdy_peak_demand", "tdy_temp", "tmr_temp"]],
+		y=df.tmr_peak_demand,
+		cv=3,
+	))
 	if returnActuals:
-		dates = list(df.index.to_pydatetime())
-		dates = dates[: len(peak_time)]
-		for i in range(len(dates)):
-			dates[i] += timedelta(hours=peak_time.iloc[i])
-		actual_peak_time = [date.isoformat() for date in dates]
-		return (
-			forecasted_peak_time,
-			forecasted_peak_demand,
-			actual_peak_time[1:],
-			list(df.tdy_peak_demand)[1:],
-		)
-	else:
-		return (forecasted_peak_time, forecasted_peak_demand)
+		actual_peak_time = [
+			(day + timedelta(hours=hour)).isoformat()
+			for day, hour in zip(target_days.to_pydatetime(), df.tmr_peak_time)
+		]
+		return forecasted_peak_time, forecasted_peak_demand, actual_peak_time, list(df.tmr_peak_demand)
+	return forecasted_peak_time, forecasted_peak_demand
 
 
 def prophetForecast(rawData, startDate, modelDir, partitions):
@@ -430,7 +416,7 @@ class svmNextDayPeakTime:
 		self, csv=None, df=None, random_state=None, splits=3
 	):  # cross-validated predict
 		"""Returns cross validated prediction as column of pandas dataframe"""
-		from sklearn.model_selection import StratifiedKFold
+		from sklearn.model_selection import KFold, StratifiedKFold
 
 		self._cv_classifiers = []
 		self._cv_morning_regressors = []
@@ -453,6 +439,9 @@ class svmNextDayPeakTime:
 
 		hourpred = pd.Series(index=df.index)
 		# loop over the splits, training and predicting appropiately
+		# Small histories may have too few members of either class to stratify.
+		if y.value_counts().min() < splits:
+			self.skf = KFold(n_splits=splits, shuffle=True, random_state=random_state)
 		for train_index, test_index in self.skf.split(ks, y):
 			ks_train, ks_test, y_train, y_test = (
 				ks.iloc[train_index, :],
@@ -466,14 +455,16 @@ class svmNextDayPeakTime:
 			)
 
 			###FITTING ON TRAINING DATA
-			self.classifier.fit(x_train, y_train)
+			if y_train.nunique() == 1:
+				# All observed peaks in this fold fall in the same half of the day.
+				classifier_predictions = np.full(len(x_test), y_train.iloc[0], dtype=bool)
+			else:
+				self.classifier.fit(x_train, y_train)
+				classifier_predictions = self.classifier.predict(x_test)
 			self.morning_regressor.fit(x_train, ks_train.tmr_morning_peak)
 			self.afternoon_regressor.fit(x_train, ks_train.tmr_afternoon_peak)
 
 			###PREDICTING ON TESTING DATA
-			classifier_predictions = self.classifier.predict(
-				x_test
-			)  # returns True if afternoon
 			x_morning = x_test[~classifier_predictions]
 			x_afternoon = x_test[classifier_predictions]
 
@@ -719,6 +710,6 @@ def _tests():
 		raw_data = data[['load', 'tempc']].to_numpy().tolist()
 		_, _, actual_times, actual_demands = nextDayPeakKatrinaForecast(
 			raw_data, dates[0], model_dir, {}, returnActuals=True)
-	expected_times = [date.isoformat() for date in dates[dates.hour == peak_hours][1:-1]]
+	expected_times = [date.isoformat() for date in dates[dates.hour == peak_hours][1:]]
 	assert actual_times == expected_times, 'Daily peaks must retain their measured timestamps.'
 	assert actual_demands == [100.0] * len(expected_times)

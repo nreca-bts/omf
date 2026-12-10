@@ -185,7 +185,7 @@ All charts are zoomable line charts (click and drag across the chart to zoom in 
 1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis dates come from the Simulation Start Date, not from the neural-net file. With the defaults, the 2018 test year is labeled as starting on 2002-01-01.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 840 hours (5 weeks) have no forecast.
-4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. This chart shows no MAPE. See [Assumptions and Limitations](#assumptions-and-limitations) for how the dots are placed.
+4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.
 5. **Prophet Forecasted Plot.** Shown only when partitions is greater than 1. The Prophet forecast (`yhat`) and the actual load. The first block has no forecast. This chart shows no MAPE.
 6. **Raw input and output files.** These include `input_demandTemp.csv`, `input_nn.csv` (the neural-net file), `input_katSpec.json` (when given), `indata.csv` and `train_data.csv` (daily peak model data), `prophetin.csv` and `prophetout.csv` (when Prophet runs), `allInputData.json` and `allOutputData.json`.
 
@@ -331,7 +331,6 @@ After every run, New Model? is saved back as False, but as a list, which the pag
 - **Rolling Window ignored.** The Rolling Window (number of weeks) input has no effect. The rolling regression always uses 5 weeks.
 - **Prophet help text.** The on-page help for the Prophet partitions input describes it as hours ahead. The code treats it as a number of cross-validation blocks.
 - **Neural Network chart dates.** The chart takes its x-axis dates from the Simulation Start Date, not from the neural-net file, so the dates shown are wrong when the two files cover different periods.
-- **Daily peak dots.** On the Daily Peak Demand chart, predicted-peak dots are drawn 1 hour earlier than the predicted hour. Each dot's height is the predicted peak for the following day, so the predicted peak sizes appear one day early. The predicted peak times are on the correct day.
 - **`peakTimeRegressor` with grid search.** When the ML Specifications file contains any list value (grid search), every value under the `peakTimeRegressor` key must also be a list. A single value there causes an error.
 
 ### Peak Likelihood
