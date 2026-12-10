@@ -184,8 +184,8 @@ def distAddNoise(inFeeder, noisePerc):
 	''' Add random noise to properties with numeric values for all objects in the inFeeder distribution system based on a noisePerc magnitude. '''
 	#Works with certain parameters mentioned in brackets below. Others need to check so they don't break machine
 	noisePerc = float(noisePerc)
-	distModifyTriplexLengths(inFeeder)
-	distModifyConductorLengths(inFeeder)
+	if noisePerc == 0:
+		return
 	for key in inFeeder['tree']:
 		for prop in inFeeder['tree'][key]:
 			# Scramble valid properties
