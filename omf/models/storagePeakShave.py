@@ -108,7 +108,7 @@ def work(modelDir, inputDict):
 		raise ValueError('Use positive unit capacity and cycle life, and a depth of discharge above 0% and at most 100%.')
 	if not (0 <= chargeRate < inf and 0 <= dischargeRate < inf):
 		raise ValueError('Charge and discharge ratings must be finite and nonnegative.')
-	if dispatch in ('prediction', 'arbitrage', 'deferral') and not 0 < battEff <= 1:
+	if not 0 < battEff <= 1:
 		raise ValueError('AC round-trip efficiency must be above 0% and at most 100%.')
 
 	if dispatch == 'prediction':
@@ -168,8 +168,8 @@ def work(modelDir, inputDict):
 					headroom = target - row['power']
 					if headroom < -min(energy, battDischarge):
 						return None
-					change = min(headroom, battCharge, battCapacity - energy)
-					energy += change
+					change = min(headroom, battCharge, (battCapacity - energy) / battEff)
+					energy += change * battEff if change > 0 else change
 					if save:
 						row['netpower'] = row['power'] + change
 						row['battSoC'] = energy
@@ -194,11 +194,11 @@ def work(modelDir, inputDict):
 			raise ValueError('Daily peak hours must be between 0 and 23.')
 		# Measure elapsed hours from the start so the window can cross midnight.
 		window = (end - start) % 24
-		_dispatch(dc, [-inf if (r['hour'] - start) % 24 <= window else inf for r in dc], battCapacity, battCharge, battDischarge)
+		_dispatch(dc, [-inf if (r['hour'] - start) % 24 <= window else inf for r in dc], battCapacity, battCharge, battDischarge, battEff)
 	elif dispatch == 'customDispatch':
 		customDispatch = csvValidateAndLoad(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), header=None, ignore_nans=False)[0]
 		# Discharge if there is a 1 in the dispatch strategy csv, otherwise charge the battery.
-		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge)
+		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge, battEff)
 
 	# ------------------------- CALCULATIONS ------------------------- #
 	discharged = _batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife)
@@ -237,7 +237,7 @@ def work(modelDir, inputDict):
 		out['ps'] = ps
 		out['benefitMonthly'] = [x*demandCharge for x in ps]
 		yearlyBenefit = sum(ps)*demandCharge
-		out['LCOE'] = retailCost + capitalPerKwh if discharged else None
+		out['LCOE'] = retailCost / battEff + capitalPerKwh if discharged else None
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
 
