@@ -881,8 +881,7 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 	bvolts = memins[foob]
 	# merge bvolts into avolts
 	cols = bvolts.columns
-	bvolts.columns = ["b_" + x for x in cols]
-	ins = avolts.join(bvolts)
+	ins = avolts.join(bvolts.add_prefix('b_'))
 	del avolts
 	del bvolts
 	ins = ins.dropna()
@@ -904,8 +903,11 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		for row in ins.index:
 			ina = ins.loc[row,col]
 			inb = ins.loc[row,"b_" + col]
-			resultErrP.loc[row,colsP[i]] = 100*(ina - inb)/ina if ina!=0 else 0
-			resultErrD.loc[row,colsD[i]] = ina - inb
+			difference = ina - inb
+			if col.strip().lower().startswith('angle'):
+				difference = (difference + 180) % 360 - 180
+			resultErrP.loc[row,colsP[i]] = 100 * difference / ina if ina != 0 else 0
+			resultErrD.loc[row,colsD[i]] = difference
 	# Construct results
 	resultSummP = pd.DataFrame(index=['Max %Err', 'Avg %Err', 'Min %Err', 'RMSPE'], columns=colsP)
 	resultSummD = pd.DataFrame(index=['Max Diff', 'Avg Diff', 'Min Diff', 'RMSE'], columns=colsD)
