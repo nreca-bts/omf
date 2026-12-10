@@ -60,3 +60,18 @@ class WindMilTests(unittest.TestCase):
             self.assertAlmostEqual(reg['band_center'], 2401.78 * 1.01667)
             self.assertAlmostEqual(reg['band_width'], 2401.78 * 0.0166667)
             self.assertAlmostEqual(float(reg['power_transducer_ratio']), 2401.78 / 120)
+
+    def test_headers_cannot_overwrite_first_devices_embedded_configuration(self):
+        for device in ('reg650', 'ohl650-632'):
+            def move_first(rows):
+                index = next(i for i, row in enumerate(rows) if row[0] == device)
+                rows.insert(1, rows.pop(index))
+
+            objects = self.ieee13(move_first)
+            config = objects[objects[device]['configuration']]
+            if device == 'reg650':
+                self.assertEqual(config['object'], 'regulator_configuration')
+            else:
+                self.assertEqual(objects[config['spacing']]['object'], 'line_spacing')
+                for phase in 'ABCN':
+                    self.assertIn(config['conductor_' + phase], objects)

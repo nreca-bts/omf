@@ -80,7 +80,7 @@ def convert(stdString, seqString, rescale=True):
 	if rescale:
 		[x_scale, x_b, y_scale, y_b] = _convertToPixel()
 	node_loads = []
-	def obConvert(objectList):
+	def obConvert(objectList, myIndex):
 		''' take a row in the milsoft .std and turn it into a gridlab-type dict'''
 		def _convertGenericObject(objectList):
 			''' this converts attributes that are in every milsoft object regardless of hardware type. '''
@@ -290,7 +290,6 @@ def convert(stdString, seqString, rescale=True):
 			return capacitor
 
 		def convertOhLine(ohLineList):
-			myIndex = components.index(objectList)*subObCount
 			overhead = _convertGenericObject(ohLineList)
 			# MAYBEFIX: be smarter about multiple neutrals.
 			load_mix = statsByName(ohLineList[14])
@@ -413,7 +412,6 @@ def convert(stdString, seqString, rescale=True):
 			for i in range(len(ugLineList)):
 				if ugLineList[i] == '':
 					ugLineList[i] = '0'
-			myIndex = components.index(objectList)*subObCount
 			underground = _convertGenericObject(ugLineList)
 			# MAYBEFIX: be smarter about multiple neutrals.
 			load_mix = statsByName(ugLineList[14])
@@ -562,7 +560,6 @@ def convert(stdString, seqString, rescale=True):
 			return underground
 
 		def convertRegulator(regList):
-			myIndex = components.index(objectList)*subObCount
 			regulator = _convertGenericObject(regList)
 			regulator['phases'] = regList[2]
 			# Create an embedded object for the configuration and give it a variable name to make it easy to remember.
@@ -675,7 +672,6 @@ def convert(stdString, seqString, rescale=True):
 			return regulator
 
 		def convertTransformer(transList):
-			myIndex = components.index(objectList)*subObCount
 			transformer = _convertGenericObject(transList)
 			transformer['phases'] = transList[2]
 			# transformer['nominal_voltage'] = '2400'
@@ -773,7 +769,9 @@ def convert(stdString, seqString, rescale=True):
 		ob[2] = phaseNumToLetter.get(ob[2],ob[2])
 
 	# Convert to a list of dicts:
-	convertedComponents = [obConvert(x) for x in components]
+	# Keep each embedded configuration in its parent's key block. Block
+	# zero is reserved for the clock, modules and other GLM headers.
+	convertedComponents = [obConvert(row, i * subObCount) for i, row in enumerate(components, 1)]
 	convertedComponents.extend(node_loads)
 
 	# First, make an index to massively speed up lookups.
@@ -872,7 +870,7 @@ def convert(stdString, seqString, rescale=True):
 		fixCompConnectivity(comp)
 
 	# Go to a dictionary format so we have a valid glmTree. Start at 1 so we have room for headers:
-	glmTree = {(1+convertedComponents.index(x))*subObCount:x for x in convertedComponents}
+	glmTree = {i * subObCount: obj for i, obj in enumerate(convertedComponents, 1)}
 
 	#MAYBEFIX: REMOVE THIS DISASTER HERE AND FIGURE OUT WHY SOME LINKS ARE MALFORMED
 	for key in list(glmTree.keys()):
