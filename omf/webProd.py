@@ -2,7 +2,8 @@
 Configure the production OMF web service entrypoint around the shared web application.
 """
 import pathlib
-from subprocess import Popen
+import time
+from subprocess import Popen, TimeoutExpired
 from flask import request, send_from_directory
 from omf import web
 
@@ -34,9 +35,29 @@ def before_request():
 		url = web.request.url.replace('http://', 'https://', 1)
 		return web.redirect(url, code=301)
 
+def main():
+	"""Let systemd restart the service if either long-running server exits."""
+	servers = []
+	try:
+		servers.append(Popen(['gunicorn', '-w', '5', '-b', '0.0.0.0:80', 'webProd:reApp']))
+		servers.append(Popen(['gunicorn', '-w', '5', '-b', '0.0.0.0:443', '--certfile=/etc/letsencrypt/live/omf.coop/fullchain.pem', '--keyfile=/etc/letsencrypt/live/omf.coop/privkey.pem', '--preload', 'web:app','--worker-class=sync', '--access-logfile', 'omf.access.log', '--error-logfile', 'omf.error.log', '--capture-output', '--timeout=100']))
+		while True:
+			for server in servers:
+				status = server.poll()
+				if status is not None:
+					# An unexpected clean exit still leaves half the service unavailable.
+					return status or 1
+			time.sleep(1)
+	finally:
+		for server in servers:
+			if server.poll() is None:
+				server.terminate()
+				try:
+					server.wait(timeout=30)
+				except TimeoutExpired:
+					server.kill()
+					server.wait()
+
+
 if __name__ == "__main__":
-	# Start redirector:
-	redirProc = Popen(['gunicorn', '-w', '5', '-b', '0.0.0.0:80', 'webProd:reApp'])
-	# Start application:
-	appProc = Popen(['gunicorn', '-w', '5', '-b', '0.0.0.0:443', '--certfile=/etc/letsencrypt/live/omf.coop/fullchain.pem', '--keyfile=/etc/letsencrypt/live/omf.coop/privkey.pem', '--preload', 'web:app','--worker-class=sync', '--access-logfile', 'omf.access.log', '--error-logfile', 'omf.error.log', '--capture-output', '--timeout=100'])
-	appProc.wait()
+	raise SystemExit(main())
