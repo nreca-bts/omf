@@ -277,6 +277,19 @@ class BackgroundJobTests(unittest.TestCase):
                 if status == 200:
                     self.assertIn('Accept-Encoding', response.vary)
 
+    def test_locked_updates_are_visible_when_the_lock_is_released(self):
+        path = self.model / 'note.txt'
+        path.write_text('old')
+        visible = []
+        def observe(file, mode):
+            if mode == web.fcntl.LOCK_UN:
+                visible.append(path.read_text())
+        with patch.object(web.fcntl, 'flock', side_effect=observe):
+            with web.locked_open(path, 'w') as file:
+                file.write('new')
+        visible.append(path.read_text())
+        self.assertEqual(set(visible), {'new'})
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

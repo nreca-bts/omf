@@ -1795,8 +1795,11 @@ def locked_open(filepath, mode='r', timeout=180, **io_open_args):
 			f.truncate(0)
 		yield f
 	finally:
-		fcntl.flock(f, fcntl.LOCK_UN)
-		f.close()
+		try:
+			f.flush()
+			fcntl.flock(f, fcntl.LOCK_UN)
+		finally:
+			f.close()
 
 
 ###################################################
