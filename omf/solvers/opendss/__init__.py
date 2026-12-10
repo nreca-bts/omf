@@ -239,9 +239,13 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	if not all_source_df.empty:
 		all_source_df.sort_values(['Name','hour'], inplace=True)
 		all_source_df.columns = all_source_df.columns.str.replace(r'[ "]','',regex=True)
-		all_source_df["P1(kW)"] = all_source_df["V1"].astype(float) * all_source_df["I1"].astype(float) / 1000.0
-		all_source_df["P2(kW)"] = all_source_df["V2"].astype(float) * all_source_df["I2"].astype(float) / 1000.0
-		all_source_df["P3(kW)"] = all_source_df["V3"].astype(float) * all_source_df["I3"].astype(float) / 1000.0
+		# Monitor currents point into the source. Report real kW delivered to the feeder.
+		for phase in (1, 2, 3):
+			if f'V{phase}' not in all_source_df:
+				continue
+			angle = all_source_df[f'VAngle{phase}'] - all_source_df[f'IAngle{phase}']
+			va = all_source_df[f'V{phase}'] * all_source_df[f'I{phase}']
+			all_source_df[f'P{phase}(kW)'] = -va * np.cos(np.deg2rad(angle)) / 1000
 		all_source_df.to_csv(f'{dssFileLoc}/{filePrefix}_source.csv', index=False)
 	if not all_load_df.empty:
 		all_load_df.sort_values(['Name','hour'], inplace=True)
