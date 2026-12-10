@@ -1938,11 +1938,7 @@ def checkConversion(modelName, owner):
 def milsoftImport(owner):
 	''' API for importing a milsoft feeder. '''
 	modelName = request.form.get("modelName","")
-	model_dir, error_filepath = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'gridError.txt')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(model_dir):
-		if filename.endswith(".glm") or filename.endswith(".std") or filename.endswith(".seq"):
-			os.remove(os.path.join(model_dir, filename))
+	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_filepath):
 		os.remove(error_filepath)
 	feederName = secure_filename(str(request.form.get('feederNameM', 'feeder'))) or 'feeder'
@@ -2167,11 +2163,7 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 def gridlabdImport(owner):
 	'''This function is used for gridlabdImporting'''
 	modelName = request.form.get("modelName","")
-	error_path, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', '')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(modelDir):
-		if filename.endswith(".glm") or filename.endswith(".std") or filename.endswith(".seq"):
-			os.remove(os.path.join(modelDir, filename))
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_path):
 		os.remove(error_path)
 	# Handle request objects
@@ -2220,11 +2212,7 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 def dssImport(owner):
 	'''This function is used for opendss importing in distnetviz'''
 	modelName = request.form.get("modelName","")
-	error_path, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', '')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(modelDir):
-		if filename.endswith(".dss"):
-			os.remove(os.path.join(modelDir, filename))
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_path):
 		os.remove(error_path)
 	feederName = secure_filename(str(request.form.get("feederNameOpendss",""))) or 'feeder'
