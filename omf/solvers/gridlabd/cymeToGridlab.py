@@ -1167,17 +1167,6 @@ def _determineLoad(l_type, l_v1, l_v2, conKVA):
 	return l_real, l_imag
 
 
-def _setConstantPower(l_v2, l_real, l_imag):
-	"""
-	Internal helper for cyme to gridlab set constant power processing.
-	"""
-	if l_v2 >= 0.0:
-		cp_string = "{:0.3f}+{:0.3f}j".format(l_real, l_imag)
-	else:
-		cp_string = "{:0.3f}-{:0.3f}j".format(l_real, abs(l_imag))
-	return cp_string
-
-
 def _cleanPhases(phases):
 	"""
 	Internal helper for cyme to gridlab clean phases processing.
@@ -1213,8 +1202,6 @@ def _readCustomerLoad(feederId, modelDir):
 		"load_imagC": 0.0,
 		"load_class": None,
 	}
-	load_real = 0
-	load_imag = 0
 	# customerload_db = networkDatabase.execute("SELECT DeviceNumber, DeviceType, ConsumerClassId, Phase, LoadValueType, Phase, LoadValue1, LoadValue2, ConnectedKVA FROM CYMCUSTOMERLOAD WHERE NetworkId = '{:s}'".format(feederId)).fetchall()
 	customerload_db = _csvToDictList(
 		pJoin(modelDir, "cymeCsvDump", "CYMCUSTOMERLOAD.csv"), feederId
@@ -1229,64 +1216,35 @@ def _readCustomerLoad(feederId, modelDir):
 	else:
 		for row in customerload_db:
 			device_no = _fixName(row["DeviceNumber"])
-			load_real, load_imag = _determineLoad(
-				int(row["LoadValueType"]),
-				float(row["LoadValue1"]),
-				float(row["LoadValue2"]),
-				row["ConnectedKVA"],
-			)
 			row_phases = _cleanPhases(_convertPhase(int(row["Phase"])))
-			if device_no not in data_dict.keys():
-				# check for 0 load
-				if (
-					row["Status"] == "1"
-				):  # JOHN FITZGERALD KENNEDY.  Set disconnected loads to zero.
-					load_real = 0
-					load_imag = 0
+			if device_no not in data_dict:
+				load = copy.deepcopy(struct)
+				load["name"] = device_no
+				load["phases"] = ""
+				load["load_class"] = _convertLoadClass(row["ConsumerClassId"])
+				if load["load_class"] is None:
+					load["load_class"] = "C" if "commercial" in row["ConsumerClassId"].lower() else "R"
+				data_dict[device_no] = load
 
-				data_dict[device_no] = copy.deepcopy(struct)
-				data_dict[device_no]["name"] = device_no
-				# _cleanPhases essentially removes N in this case
-				data_dict[device_no]["phases"] = row_phases
-
-				# prior code only allowed 'A', 'B', 'C', or 'ABC'
-				for p in row_phases:
-					# temp vars
-					lr = float(load_real / len(row_phases))
-					li = float(load_imag / len(row_phases))
-					data_dict[device_no]["load_real" + p] = lr
-					data_dict[device_no]["load_imag" + p] = li
-					data_dict[device_no]["constant_power_" + p] = _setConstantPower(
-						float(row["LoadValue2"]), lr, li
-					)
-
-					# Determine the load classification (default is residential)
-				if "commercial" in (row["ConsumerClassId"]).lower():
-					data_dict[device_no]["load_class"] = "C"
-				else:
-					data_dict[device_no]["load_class"] = "R"
-				convert_class = _convertLoadClass(row["ConsumerClassId"])
-				if convert_class is not None:
-					data_dict[device_no]["load_class"] = convert_class
-
+			load = data_dict[device_no]
+			load["phases"] = _cleanPhases(load["phases"] + row_phases)
+			# A disconnected row contributes zero, even when another row already defined the device.
+			if row["Status"] == "1":
+				load_real = load_imag = 0.0
 			else:
-				# device_no alr exists in data_dict
-				device_ps = data_dict[device_no]["phases"] + row_phases
-				data_dict[device_no]["phases"] = _cleanPhases(device_ps)
-
-				# again, prior code only allowed 'A', 'B', 'C', or 'ABC'
-				for p in row_phases:
-					data_dict[device_no]["load_real" + p] += float(
-						load_real / len(row_phases)
-					)
-					data_dict[device_no]["load_imag" + p] += float(
-						load_imag / len(row_phases)
-					)
-					data_dict[device_no]["constant_power_" + p] = _setConstantPower(
-						float(row["LoadValue2"]),
-						data_dict[device_no]["load_real" + p],
-						data_dict[device_no]["load_imag" + p],
-					)
+				load_real, load_imag = _determineLoad(
+					int(row["LoadValueType"]),
+					float(row["LoadValue1"]),
+					float(row["LoadValue2"]),
+					row["ConnectedKVA"],
+				)
+			for p in row_phases:
+				load["load_real" + p] += load_real / len(row_phases)
+				load["load_imag" + p] += load_imag / len(row_phases)
+				# The sign belongs to the phase total, which may differ from the last reading.
+				load["constant_power_" + p] = "{:.3f}{:+.3f}j".format(
+					load["load_real" + p], load["load_imag" + p]
+				)
 	return data_dict
 
 
