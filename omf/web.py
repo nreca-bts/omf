@@ -1283,16 +1283,25 @@ def fastNewUser(email):
 	''' Create a new user, email them their password, and immediately create a new model for them.'''
 	if not _is_storable_username(email):
 		return "Please enter a valid email address, then go back and try again.", 200, {'Content-Type': 'text/plain'}
-	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
+	if _account_name(email) is not None:
 		return "User with email {} already exists. Please log in or go back and use the 'Forgot Password' link. Or use a different email address.".format(email), 200, {'Content-Type': 'text/plain'}
 	else:
 		randomPass = ''.join(secrets.choice('abcdefghijklmnopqrstuvwxyz') for x in range(15))
 		user = {"username": email}
 		set_user_password_digest(user, randomPass)
-		with locked_open(path_manager.join('data', 'User', f'{user["username"]}.json'), 'w') as f:
-			json.dump(user, f, indent=4)
+		user_path = path_manager.join('data', 'User', email + '.json')
 		message = "Thank you for registering an account on OMF.coop.\n\nYour password is: " + randomPass + "\n\n You can change this password after logging in."
-		_send_email(email, 'OMF.coop User Account', message)
+		try:
+			with locked_open(user_path, 'x') as f:
+				json.dump(user, f, indent=4)
+		except FileExistsError:
+			return 'This account already exists. Please log in.', 409
+		try:
+			_send_email(email, 'OMF.coop User Account', message)
+		except Exception:
+			Path(user_path).unlink(missing_ok=True)
+			app.logger.exception('Could not create account')
+			return 'Could not deliver the account email. Please try again.', 503
 		login_user(User(user))
 		nextUrl = str(request.args.get("next","/") or "/")
 		return _safe_redirect(nextUrl)

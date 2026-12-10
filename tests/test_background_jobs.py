@@ -315,6 +315,16 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(save(network).status_code, 200)
         self.assertEqual(json.loads(path.read_text()), network)
 
+    def test_fast_registration_can_retry_a_failed_email(self):
+        path = self.root / 'data/User/new@example.com.json'
+        url = '/fastNewUser/new@example.com'
+        with patch.object(web, '_send_email', side_effect=RuntimeError('mail unavailable')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            self.assertEqual(self.post(url, {}).status_code, 503)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.post(url, {}).status_code, 302)
+        self.assertEqual(json.loads(path.read_text())['username'], 'new@example.com')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
