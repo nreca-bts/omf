@@ -353,7 +353,10 @@ class svmNextDayPeakTime:
 		y = df.tmr_afternoon_peak_bool.astype("bool")
 
 		# fit the models
-		self.classifier.fit(x, y)
+		# Many feeders peak in the same half of every training day.
+		self._constant_afternoon = bool(y.iloc[0]) if y.nunique() == 1 else None
+		if self._constant_afternoon is None:
+			self.classifier.fit(x, y)
 		self.morning_regressor.fit(x, df.tmr_morning_peak)
 		self.afternoon_regressor.fit(x, df.tmr_afternoon_peak)
 
@@ -365,8 +368,10 @@ class svmNextDayPeakTime:
 		indices = []
 		hour_pred = []
 		for index, row in x.iterrows():
-			classifier_prediction = self.classifier.predict([row])
-			if classifier_prediction:
+			afternoon = self._constant_afternoon
+			if afternoon is None:
+				afternoon = self.classifier.predict([row])[0]
+			if afternoon:
 				hour_prediction = self.afternoon_regressor.predict([row])
 			else:
 				hour_prediction = self.morning_regressor.predict([row])
