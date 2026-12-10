@@ -57,6 +57,7 @@ dependencies = [
 [project.optional-dependencies]
 ml = [
   "tensorflow",
+  "keras!=3.16.0",  # HDF5 export in 3.16.0 passes copy=None to NumPy 1.x.
   "prophet",
 ]
 geoip = [
