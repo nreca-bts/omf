@@ -2303,26 +2303,21 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		workDir, feederPath, scadaPath, modelDir = [
 			path_manager.join('data', 'Model', owner, modelName, filename) for filename in ['calibration', feederName + '.omd', loadName + '.csv', '']
 		]
-		# TODO: parse the csv using .csv library, set simStartDate to earliest timeStamp, length to number of rows, units to difference between first 2
-		# timestamps (which is a function in datetime library). We'll need a link to the docs in the import dialog and a short blurb saying how the CSV
-		# should be built.
 		with locked_open(scadaPath, newline='') as csv_file:
-			#reader = csv.DictReader(csvFile, delimiter='\t')
-			rows = [row for row in csv.DictReader(csv_file)]
-			#reader = csv.DictReader(csvFile)
-			#rows = [row for row in reader]
-		firstDateTime = dt.datetime.strptime(rows[1]["timestamp"], "%m/%d/%Y %H:%M:%S")
-		secondDateTime = dt.datetime.strptime(rows[2]["timestamp"], "%m/%d/%Y %H:%M:%S")
-		csvLength = len(rows)
-		units = (secondDateTime - firstDateTime).total_seconds()
-		if abs(units/3600) == 1.0:
-			simLengthUnits = 'hours'
-		simDate = firstDateTime
-		simStartDate = {"Date":simDate, "timeZone":"PST"}
-		simLength = csvLength
+			samples = loadModelingScada.readScadaSamples(csv_file)
+		trim = 5
+		if len(samples) <= trim:
+			raise ValueError('SCADA calibration needs readings beyond the five warm-up steps.')
+		step = samples[1][0] - samples[0][0]
+		if step not in (dt.timedelta(hours=1), dt.timedelta(minutes=1)) or any(
+				b[0] - a[0] != step for a, b in zip(samples, samples[1:])):
+			raise ValueError('SCADA readings must be spaced one hour or one minute apart.')
+		simLengthUnits = 'hours' if step == dt.timedelta(hours=1) else 'minutes'
+		simStartDate = {'Date': samples[0][0], 'timeZone': 'PST'}
+		# omfCalibrate adds the warm-up steps back when setting the simulation clock.
+		simLength = len(samples) - trim
 		solver = 'FBS'
 		calibrateError = (0.05, 5)
-		trim = 5
 		loadModelingScada.omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver, calibrateError, trim)
 		# move calibrated file to model folder, old omd files are backedup
 		if feederPath.endswith('.omd'):

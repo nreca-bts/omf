@@ -164,8 +164,11 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			SCAL_CONST = 1.0
 		print("Calibration done: Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),2)), str(iteration), round(SCAL_CONST,2)))
 		return outRealPow, outRealPowIter, lastFile, iteration
-	outRealPow, outRealPowIter, lastFile, iteration = runPowerflowIter(tree,scadaSubPower[trim:simLength])
-	caliPowVectors = [[float(element) for element in scadaSubPower[trim:simLength]], [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
+	target = scadaSubPower[trim:simLength]
+	if len(target) != simLength - trim or not target or sum(target) == 0:
+		raise ValueError('SCADA readings must cover the calibration period with nonzero total power.')
+	outRealPow, outRealPowIter, lastFile, iteration = runPowerflowIter(tree, target)
+	caliPowVectors = [target, [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
 	labels = ["scadaSubPower","initialGuess","finalGuess"]
 	colors = ['red','lightblue','blue']
 	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration+1)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
@@ -175,7 +178,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	caliPowVectors[1] = caliPowVectors[1][:minCaliPowVecLen]
 	caliPowVectors[2] = caliPowVectors[2][:minCaliPowVecLen]
 	print("Len:", len(caliPowVectors[0]), len(caliPowVectors[1]), len(caliPowVectors[2]))
-	plotLine(workDir, caliPowVectors, chartData, simStartDate['Date']+dt.timedelta(hours=trim), simLengthUnits)
+	plotLine(workDir, caliPowVectors, chartData, simStartDate['Date'] + dt.timedelta(**{simLengthUnits: trim}), simLengthUnits)
 	# Write the final output.
 	with open(pJoin(pJoin(workDir,"gridlabD"),lastFile)) as f:
 		playerString = f.read()
@@ -185,26 +188,35 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 		json.dump(feederJson, outJson, indent=4)
 	return
 
-def _processScadaData(workDir,scadaPath, simStartDate, simLengthUnits):
-	'''generate a SCADA player file from raw SCADA data'''
+def readScadaSamples(scadaFile):
+	"""Read the timestamp and power columns shared by SCADA uploads and calibration."""
+	delimiter = '\t' if '\t' in scadaFile.readline() else ','
+	scadaFile.seek(0)
+	reader = csv.DictReader(scadaFile, delimiter=delimiter)
+	if reader.fieldnames:
+		reader.fieldnames = [name.lstrip('\ufeff').strip() for name in reader.fieldnames]
+	samples = [(dt.datetime.strptime(row['timestamp'], '%m/%d/%Y %H:%M:%S'), float(row['power']))
+		for row in reader]
+	if not samples or not all(np.isfinite(power) for _, power in samples):
+		raise ValueError('SCADA calibration requires finite power measurements.')
+	return sorted(samples, key=lambda sample: sample[0])
+
+
+def _processScadaData(workDir, scadaPath, simStartDate, simLengthUnits):
+	"""Use the same chronological readings for the player and the calibration target."""
 	with open(scadaPath, newline='') as scadaFile:
-		scadaReader = csv.DictReader(scadaFile, delimiter='\t')
-		allData = [row for row in scadaReader]
-	scadaSubPower = [float(row["power"]) for row in allData]
-	firstDateTime = dt.datetime.strptime(allData[0]["timestamp"], "%m/%d/%Y %H:%M:%S")
-	# Write the player.
-	maxPower = max(scadaSubPower)
-	start = 0
-	with open(pJoin(workDir,"subScada.player"),"w") as playFile:
-		for i,row in enumerate(allData):
-			timestamp = dt.datetime.strptime(row["timestamp"], "%m/%d/%Y %H:%M:%S")
-			if timestamp >= simStartDate['Date']:
-				if start == 0: start = i
-				power = float(row["power"]) / maxPower
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(power) + "\n"
-				playFile.write(line)
-	# TODO: add simulation unit parsing.
-	return scadaSubPower[start:]
+		samples = readScadaSamples(scadaFile)
+	selected = [(stamp, power) for stamp, power in samples if stamp >= simStartDate['Date']]
+	if not selected:
+		raise ValueError('No SCADA readings at or after the simulation start.')
+	maxPower = max(power for _, power in samples)
+	if maxPower == 0:
+		raise ValueError('Cannot normalize a SCADA profile with a zero peak.')
+	with open(pJoin(workDir, 'subScada.player'), 'w') as playFile:
+		for stamp, power in selected:
+			playFile.write(f"{stamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{power / maxPower}\n")
+	return [power for _, power in selected]
+
 
 def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simStartDate, simLength, simLengthUnits):
 	'''read voltage vectors of 3 different phases, run gridlabd, and attach output to the feeder.'''
@@ -280,12 +292,12 @@ def plotLine(workDir, powerVec, chartData, startTime, simLengthUnits):
 	plt.title(chartData['Title'], fontsize=12)
 	plt.xlabel("Time "+"("+chartData.get('timeZone','')+")")
 	plt.ylabel(chartData.get('yAxis','Real Power (kW)'))
-	if str(type(chartData['labels'])) == "<type \'list\'>": timeLength = len(powerVec[0])
+	if isinstance(chartData['labels'], list): timeLength = len(powerVec[0])
 	else: timeLength = len(powerVec)
 	if simLengthUnits == 'hours': x = np.array([(startTime+dt.timedelta(hours=i)) for i in range(timeLength)])
 	elif simLengthUnits == 'minutes': x = np.array([(startTime+dt.timedelta(minutes=i)) for i in range(timeLength)])
 	elif simLengthUnits == 'days': x = np.array([(startTime+dt.timedelta(days=i)) for i in range(timeLength)])
-	if str(type(chartData['labels'])) == "<type \'list\'>":
+	if isinstance(chartData['labels'], list):
 		for i in range(len(powerVec)):
 			colors = chartData.get("colors","['red','black','green']")
 			pws = plt.plot(x, powerVec[i], colors[i], label=str(chartData["labels"][i]))
