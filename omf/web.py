@@ -1522,7 +1522,23 @@ def newModel(modelType, modelName):
 	''' Create a new model with given name. '''
 	modelDir = path_manager.join("data", "Model", User.cu(), modelName)
 	thisModel = _get_model_module(modelType)
-	thisModel.new(modelDir)
+	# A second tab can submit the same name after the browser's availability check.
+	# Initialize out of sight so a failed setup cannot leave a partial model.
+	import tempfile
+	parent = os.path.dirname(modelDir)
+	if not modelName.strip() or os.path.lexists(modelDir):
+		return 'Model name already in use or empty', 409
+	os.makedirs(parent, exist_ok=True)
+	with tempfile.TemporaryDirectory(prefix='.new-', dir=parent) as staging:
+		pending = os.path.join(staging, os.path.basename(modelDir))
+		if thisModel.new(pending) is False or not os.path.isfile(os.path.join(pending, 'allInputData.json')):
+			return 'Unable to initialize this model', 500
+		try:
+			os.rename(pending, modelDir)
+		except OSError:
+			if os.path.lexists(modelDir):
+				return 'Model name already in use', 409
+			raise
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
