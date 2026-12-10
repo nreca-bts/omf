@@ -139,8 +139,8 @@ Both methods build frequency tables from the input rows. Each generated fault ge
 Durations are drawn in one of these ways, depending on Duration Distribution Generator:
 
 - resampled from the input (Input Durations);
-- from one of ten scipy distributions fitted to the data (Chi-Squared or Kolmogorov-Smirnov);
-- from a normal distribution whose mean is the average of the median durations conditioned on cause, time and location (Dependent Normal Distributions). Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+- from one of ten SciPy distributions fitted to durations in seconds. The model selects the smallest chi-squared statistic across equal-probability bins or the smallest Kolmogorov-Smirnov distance. It samples the nonnegative portion of that fit. When all durations are equal, it uses the observed duration.
+- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). Its standard deviation is divided by 100, so the generated durations stay close to that mean.
 
 The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 
@@ -159,9 +159,6 @@ The generated faults are drawn on the map and on their own timeline as set by Da
   - The Lattice Method needs a Component Type Filter that names a component type found in the outage file. With All Components, or with Triplex Line on the default file, the run stops with a KeyError. On the default data it takes about 45 seconds for 1,000 faults. The Simple Method takes a few seconds.
   - The Simple Method is meant to skip rows whose Fault Type is `None`, but pandas 2 and later reads `None` as a blank cell, so those rows (29 in the default file) are used.
   - A blank Location or Component Type cell stops the Simple Method with a KeyError.
-  - Dependent Variables for Distribution options other than Cause/time/location stop the run.
-  - On the default file the Chi-Squared Test option stops the run: it selects the gamma distribution and then passes it one parameter too many.
-  - The Chi-Squared and Kolmogorov-Smirnov options fit distributions to the rank of each duration, not to the durations in seconds. Both options then select the worst-fitting distribution: the highest chi-square statistic or the lowest p-value.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 
 ## Related Models
