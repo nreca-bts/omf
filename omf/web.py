@@ -1153,19 +1153,29 @@ def _current_user_is_authenticated():
 	return _is_authenticated(current_user)
 
 
+def _account_name(name):
+	"""Resolve the spelling stored on disk, preferring an exact account match."""
+	if not _is_storable_username(name):
+		return None
+	names = _safe_list_dir(path_manager.join('data', 'User'))
+	matches = [f[:-5] for f in names if f.endswith('.json') and f[:-5].lower() == name.lower()]
+	if name in matches:
+		return name
+	if len(matches) > 1:
+		raise BadRequest('Please use the exact spelling of your account name.')
+	return matches[0] if matches else None
+
+
 @app.route("/login", methods = ["POST"])
 def login():
 	''' Authenticate a user and send them to the URL they requested. '''
 	username, password, remember = map(request.form.get, ["username", "password", "remember"])
-	userJson = None
-	for u in _safe_list_dir(os.path.join(_omfDir, 'data', 'User')):
-		if u.lower() == username.lower() + ".json":
-			with locked_open(os.path.join(_omfDir, 'data', 'User', u)) as f:
-				userJson = json.load(f)
-			break
-	if userJson and verify_user_password(password, userJson):
-		user = User(userJson)
-		login_user(user, remember = remember == "on")
+	account = _account_name(username)
+	if account is not None:
+		with locked_open(path_manager.join('data', 'User', account + '.json')) as f:
+			userJson = json.load(f)
+		if verify_user_password(password, userJson):
+			login_user(User(userJson), remember=remember == 'on')
 	nextUrl = str(request.form.get("next","/") or "/")
 	return _safe_redirect(nextUrl)
 
@@ -1231,8 +1241,9 @@ def new_user():
 	if email == "": return "EMPTY"
 	if not _is_storable_username(email):
 		return "Invalid email address."
-	path_manager.join('data', 'User', email + '.json')
-	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
+	account = _account_name(email)
+	if account is not None:
+		email = account
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			u = json.load(f)
 		if u.get("password_digest") or not request.form.get("resend"):
@@ -1246,7 +1257,8 @@ def forgotpwd(email):
 	"""
 	Perform forgotpwd processing for OMF helper-library workflows.
 	"""
-	if not _is_storable_username(email):
+	email = _account_name(email)
+	if email is None:
 		return "We do not have a record of a user with that email address. Please click back and create an account."
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
