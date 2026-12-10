@@ -336,9 +336,9 @@ var lastElementSelected = {}
 var selection = [] // Global to keep track of multiple alt-selections
 var downX, downY, upX, upY // Globals to keep track of mouse coordinates
 var scaleTracker = 1
-var maxBusID = -9999999;
-var maxBranchID = -9999999;
-var maxGenID = -9999999;
+var maxBusID = 0;
+var maxBranchID = 0;
+var maxGenID = 0;
 var iToSVGLookup = {}; //Necessary global to reduce runtime.  Otherwise whould have loops within loop looking through components for bus ID.
 var sVGToiLookup = {}; //"  "  "  "
 // Public variable to hold the current search state. TODO: put in a closure.
@@ -449,9 +449,8 @@ function buildNetwork() {
 	for (num in networkData.bus) {
 		try {
 			anOb = networkData.bus[num]
-			if(parseInt(anOb['bus_i']) > maxBusID) {
-				maxBusID = parseInt(anOb['bus_i'])
-			}
+			// A newly added bus uses its number as its row key. Reserve both namespaces.
+			maxBusID = Math.max(maxBusID, parseInt(num), parseInt(anOb.bus_i))
 			addCircle(anOb['longitude'], anOb['latitude'],5,"bus_"+num,"bus")
 		} catch(e) {}
 	}
@@ -984,7 +983,7 @@ function newGen() {
 	currSel = selection[0]
 	selectionIDSplit = currSel.id.split("_")
 	if(selection.length === 1 && String(selectionIDSplit[0]) == "bus") {
-		var newGenID = (Object.keys(networkData["gen"]).length)+1
+		const newGenID = ++maxGenID
 		newGenObj = {}
 		selBusID = parseInt(selectionIDSplit[1])
 		selBus = networkData["bus"][String(selBusID)]
