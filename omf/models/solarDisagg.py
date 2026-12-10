@@ -188,12 +188,12 @@ def work(modelDir, inputDict):
 		if model != 'AggregateLoad':
 			solarArray = np.array([item for sublist in sdmod0.models[model]['source'].value.tolist() for item in sublist])
 			disaggLoad = (sdmod0.netloads[model] - solarArray)
-			measuredLoad = go.Scatter(y=sdmod0.netloads[model], x=pdTemps.index, name=(str(model) + ': Measured Load'), marker=dict(color='green'))
-			disaggregatedLoad = go.Scatter(y=disaggLoad, x=pdTemps.index, name=(str(model) + ': Disagreggated Load'), marker=dict(color='blue'))
-			actualLoad = go.Scatter(y=np.array([item for sublist in sdmod0.models[model]['source'].value.tolist() for item in sublist]), x=pdTemps.index, name=(str(model) + ': Actual Load'), marker=dict(color='yellow'))
+			measuredLoad = go.Scatter(y=sdmod0.netloads[model], x=pdTemps.index, name=(str(model) + ': Measured Net Load'), marker=dict(color='green'))
+			disaggregatedLoad = go.Scatter(y=disaggLoad, x=pdTemps.index, name=(str(model) + ': Estimated Consumption'), marker=dict(color='blue'))
+			estimatedSolar = go.Scatter(y=solarArray, x=pdTemps.index, name=(str(model) + ': Estimated Solar (negative)'), marker=dict(color='goldenrod'))
 			meterPlotLayout = go.Layout(title=str(model), legend=dict(x=0, y=1.2, orientation="h"), height=400, width=980)
 			meterPlotLayout['yaxis'].update(title='Watts')
-			meterPlot.append({'data': json.dumps([measuredLoad, disaggregatedLoad, actualLoad], cls=plotly.utils.PlotlyJSONEncoder), 'layout': json.dumps(meterPlotLayout, cls=plotly.utils.PlotlyJSONEncoder)})
+			meterPlot.append({'data': json.dumps([measuredLoad, disaggregatedLoad, estimatedSolar], cls=plotly.utils.PlotlyJSONEncoder), 'layout': json.dumps(meterPlotLayout, cls=plotly.utils.PlotlyJSONEncoder)})
 
 	graphWeatherJSON = json.dumps(weatherPlotData, cls=plotly.utils.PlotlyJSONEncoder)
 	layoutWeatherJSON = json.dumps(weatherPlotLayout, cls=plotly.utils.PlotlyJSONEncoder)
