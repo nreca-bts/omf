@@ -349,7 +349,7 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 	#Create the default tile
 	if not os.path.exists(outputPath):
 		os.makedirs(outputPath)
-	plt.savefig(pJoin(outputPath,'default.png'),frameon=False, pad_inches=0, bbox='tight')
+	fig.savefig(pJoin(outputPath, 'default.png'), dpi=100, transparent=True)
 	#map latlon to projection
 	epsg3857 = Proj(init='epsg:3857')
 	wgs84 = Proj(init='EPSG:4326')
@@ -357,7 +357,7 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 	for point in node_positions:
 		node_positions[point] = transform(wgs84,epsg3857,node_positions[point][1], node_positions[point][0])
 	#Go through each zoom level and create tiles for each area covering the feeder
-	nx.draw_networkx(nxG, pos=node_positions, nodelist=list(node_positions.keys()), with_labels=False, node_size=2, edge_size=1)
+	nx.draw_networkx(nxG.subgraph(node_positions), pos=node_positions, ax=ax, with_labels=False, node_size=2, width=1)
 	for zoomLevel in range(0,19):
 		#Boundaries covering the omd locations for the current zoom level
 		upperRightTile = tileXY(latitude_max, longitude_max, zoomLevel)
@@ -377,7 +377,8 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 				savePath=pJoin(outputPath,str(zoomLevel),str(tileX))
 				if not os.path.exists(savePath):
 					os.makedirs(savePath)
-				plt.savefig(pJoin(savePath,'%s.png' % str(tileY)),frameon=False, pad_inches=0, bbox='tight')
+				fig.savefig(pJoin(savePath, f'{tileY}.png'), dpi=100, transparent=True)
+	plt.close(fig)
 
 def getTileMapBounds(pathToTiles):
 	'''Helper function to pass custom tile lat/lon bounds for setting initial leaflet view for serveTiles'''
