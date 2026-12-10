@@ -142,7 +142,7 @@
 				{{ file_chooser('histCurveFile', 'histFileName', data_file_name_id='histCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput peakShave">
-				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
+				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs.</span></label>
 				<input type="text" id="epochs" name="epochs" value="{{allInputDataDict.epochs|default('1')}}">
 			</div>
 
@@ -281,7 +281,7 @@
 					"series":[
 						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
 						{"name":"After Storage","marker":{"enabled":false},"color":"purple","data":allOutputData.demandAfterBattery,"enableMouseTracking":false},
-						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if mode == 'peakShave' %},
+						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if allOutputDataDict.predictedLoad is defined %},
 						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":allOutputData.predictedLoad}{% endif %}],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandBattChart","type":"line","marginRight":20, "height":750,"width":1000},
 					"tooltip":{"valueDecimals":1},
@@ -387,14 +387,14 @@
 				{% endif %}
 			</script>
 		</div>
-		{% if mode == 'peakShave' %}
+		{% if allOutputDataDict.trainAccuracy is defined %}
 		<p class="reportTitle" style="page-break-before:always">Forecast Dispatch Accuracy and Effectiveness</p>
 		<div id="effectiveness" class="content detailsContainer" style="margin-top:0px">
-<pre>Load prediction training accuracy (MAPE):
-{{allOutputDataDict['trainAccuracy'] or 'N/A'}}%
+<pre>Load prediction training accuracy (100% minus MAPE):
+{{allOutputDataDict['trainAccuracy']}}%
 
-Load prediction test accuracy (MAPE):
-{{allOutputDataDict['testAccuracy'] or 'N/A'}}%
+Load prediction test accuracy (100% minus MAPE):
+{{allOutputDataDict['testAccuracy']}}%
 </pre>
 		</div>
 		{% endif %}

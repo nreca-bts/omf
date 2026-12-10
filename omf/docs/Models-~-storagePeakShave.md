@@ -8,7 +8,7 @@ The storagePeakShave model estimates the value of a battery fleet owned by a dis
 
 Arbitrage replaces the former storageArbitrage model, and Upgrade Deferral the former storageDeferral model: saved storageArbitrage and storageDeferral models open as storagePeakShave models in Arbitrage or Upgrade Deferral mode, with their inputs and results.
 
-Peak Shaving offers four dispatch strategies. Optimal, Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations that run without a solver or internet connection. Prediction forecasts the load with a neural network (TensorFlow/Keras, through the OMF `forecast.py` library) and schedules the battery each day with a small linear program solved by PuLP. In the current code a Prediction run stops with an error before it produces results (see Assumptions and Limitations), so only Optimal, Daily and Custom Dispatch give results. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
+Peak Shaving offers four dispatch strategies. Optimal, Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations that run without a solver or internet connection. Prediction forecasts the load with a neural network (TensorFlow/Keras, through the OMF `forecast.py` library) and schedules the battery each day with a small linear program solved by PuLP. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
 
 ## Walkthrough
 
@@ -67,7 +67,7 @@ Under the "Dispatch Strategy" header, shown in Peak Shaving mode only. All of th
 
 | Input (field) | Default | Units | Description |
 |---|---|---|---|
-| Dispatch Strategy (`dispatchStrategy`) | Optimal | - | Prediction, Optimal, Daily or Custom Dispatch. See Methodology. Prediction does not currently complete (see Limitations). |
+| Dispatch Strategy (`dispatchStrategy`) | Optimal | - | Prediction, Optimal, Daily or Custom Dispatch. See Methodology. |
 | Daily Dispatch - Starting Peak Hour (`startPeakHour`) | 18 | hour of day, 0-23 | Daily only. First hour of the daily discharge window. |
 | Daily Dispatch - Ending Peak Hour (`endPeakHour`) | 22 | hour of day, 0-23 | Daily only. Last hour of the discharge window (inclusive). |
 | Custom Dispatch Strategy (.csv file) (stored as `input_customDispatchStrategy.csv`; name shown in `fileNameOther`) | dispatchStrategy.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
@@ -149,7 +149,7 @@ The example file has 48 hours set to 1. Because a 0 always means charge, set 1 f
 ...
 ```
 
-The six-column format (`load, tempc, year, month, day, hour`) described in [Forecast-Based Dispatch](Other-~-Forecast-Based-Dispatch.md) does not work in this model.
+The six-column format (`load,tempc,year,month,day,hour`) also works. Start at midnight and provide complete 24-hour days. For leap years, the model accepts histories that omit February 29 or December 31, as well as complete years.
 
 **Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). The same rules as the demand curve: no header row, exactly one column and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
 
@@ -186,7 +186,7 @@ In Arbitrage mode its rows are:
 - Cost to Recharge Battery ($): cost of the charging energy, the sum of hourly charged kWh x hourly price, divided by the AC round-trip efficiency.
 - Net Benefit ($): Energy Offset Savings minus Cost to Recharge Battery.
 
-**Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). In Peak Shaving mode the legend also lists a "Day-ahead Prediction" series; it would hold the forecast load for a Prediction run and is empty for the other strategies. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
+**Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). Prediction adds a "Day-ahead Prediction" series showing forecast load in watts. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
 
 **Battery State of Charge** shows the hourly state of charge (SoC, %) relative to nameplate energy, with a dashed line labeled "Max specified DOD" at the lowest allowed SoC (100% minus the depth of discharge). The caption gives the annual Cycle Equivalents and the Battery Life in years.
 
@@ -202,7 +202,7 @@ In Arbitrage mode its rows are:
 
 The Avoided Cost caption gives the LCOE ($/kWh).
 
-**Forecast Dispatch Accuracy and Effectiveness** (Peak Shaving only) shows the load prediction training and test accuracy. Only a Prediction run fills these values, so with the current code the section always shows "N/A". In the Prediction code the values are 100 minus the mean absolute percent error (MAPE), although the label says MAPE.
+**Forecast Dispatch Accuracy and Effectiveness** appears for Prediction runs. It reports training and test accuracy as 100% minus the mean absolute percentage error (MAPE).
 
 The page ends with links to the raw input and output files of the run: the stored input files (`input_demandCurve.csv`, `input_priceCurve.csv` and the others), `batteryDispatch.txt` (hourly battery output, in W, positive when discharging), `allInputData.json` and `allOutputData.json`.
 
@@ -222,10 +222,10 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 **Custom Dispatch:** the same rule as Daily, but driven by the hourly 0/1 file: 1 = discharge at full power, 0 = charge at full power.
 
-**Prediction** (as written in the code; a run does not currently reach the end, see Limitations):
+**Prediction**
 
 1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). It predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
-2. For each day of the study year, a linear program (PuLP, default CBC solver) chooses 24 hourly battery outputs that minimize that day's peak of the predicted load. The battery may only discharge (up to fleet discharge power), starts each day full at nameplate energy, and its energy cannot go below zero. No recharging is modeled.
+2. For each day, PuLP uses CBC to minimize the peak of the forecast load after discharge. The fleet starts each morning full. Its 24 hourly discharges share a single usable energy budget (nameplate capacity × maximum depth of discharge), starting at midnight. Each hour is limited by fleet discharge power. The model only discharges enough to meet the optimized peak.
 3. The daily schedules are applied to the actual load of the study year to compute the monthly peaks.
 
 **Savings:** monthly peak reduction (kW) = original monthly peak - monthly peak with the battery. Monthly value = reduction x Demand Charge Cost. Annual benefit = the sum over 12 months.
@@ -264,7 +264,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - Peak Shaving and Arbitrage start with a full battery at no initial cost. Upgrade Deferral reserves room for backfeed when necessary.
 - If the battery never discharges, the charts show N/A for battery life and LCOE. Zero or negative annual benefits give no payback period.
 - Battery Cycles in Lifetime must be a whole number. The form accepts decimals, but a decimal value stops the run with an error.
-- The calendar is 2011 (365 days); the charts start on 1 January 2011.
+- Prediction groups actual loads by month using the history timestamps. Its chart starts at the first study date and assumes consecutive hours, so omitted dates can shift chart labels. Other runs use a 2011 calendar.
 - Every new model stores the 7.2 MB historical curve and the network file in its folder, whatever the mode and strategy.
 - Saved storageArbitrage and storageDeferral runs keep their original results until rerun. A rerun uses the current storagePeakShave calculations in the corresponding mode.
 
@@ -274,15 +274,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - Optimal assumes perfect knowledge of the year's load. It reduces the shave in 1 kW steps and re-simulates the whole year for each step, so run time grows with fleet power.
 - Daily and Custom Dispatch ignore the load. Charging at full power outside the discharge window can set a new monthly peak (negative savings), and discharge can exceed the load.
 - Prediction requires TensorFlow, which is an optional dependency (the `ml` extra) and is not installed by default. Without it, a Prediction run fails with a missing-module error.
-- Even with TensorFlow installed, a Prediction run stops with an error before any results are written: `forecast.makeUsefulDf` returns a pair (feature table, load), but the model passes the pair on as if it were the feature table, which raises an AttributeError ("'tuple' object has no attribute ...") whether New Model is True or False.
-- The rest of the Prediction code, which a run does not currently reach, also differs from the other strategies:
-  - It ignores the Demand Curve upload; the study year is the last 8760 rows of the historical curve, but the charts still start on 1 January 2011.
-  - Its demand chart values are in kW (not W, despite the axis label), discharge is shown as negative, and the "Max Power" value is zero or negative.
-  - The state of charge is plotted inverted (100% minus the stored-energy percent).
-  - The Discount Rate is used without dividing by 100 (2.5 is applied as 250%), so its NPV is not meaningful.
-  - Battery Life and LCOE add a fixed 10 to their denominators.
-  - Its daily LP ignores Maximum Depth of Discharge and assumes a full battery every morning. The battery output in the first hour of each day does not reduce the stored energy.
-  - The Epochs tip says training stops early if there is no improvement within 10 epochs; the training code has no early stopping.
+- Prediction assumes a full battery each morning. It ignores efficiency and models no recharge power, energy cost or carryover between days. This can overstate savings when recharging would set a new peak or the battery cannot fully recharge overnight.
 - Daily Dispatch hours must be whole numbers; a decimal value stops the run with an error.
 
 ### Arbitrage
