@@ -208,7 +208,7 @@ The page ends with links to the raw input and output files of the run: the store
 
 ## Methodology
 
-Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Prediction applies AC round-trip losses when charging. Other strategies use lossless hourly dispatch. Arbitrage and Upgrade Deferral account for losses in the cost of recharge energy.
+Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Prediction applies AC round-trip losses when charging. Arbitrage also applies losses on charge. Upgrade Deferral accounts for losses in the cost of recharge energy.
 
 ### Peak Shaving
 
@@ -271,7 +271,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 ### Peak Shaving
 
 - Battery Round Trip Efficiency and Inverter & Transformer Efficiency affect Prediction. Optimal, Daily and Custom Dispatch assume a lossless battery. The cost of recharge energy is not in the cash flow.
-- Optimal assumes perfect knowledge of the year's load. It reduces the shave in 1 kW steps and re-simulates the whole year for each step, so run time grows with fleet power.
+- Optimal assumes perfect knowledge of the load. Prediction uses the forecast instead.
 - Daily and Custom Dispatch ignore the load. Charging at full power outside the discharge window can set a new monthly peak (negative savings), and discharge can exceed the load.
 - Prediction requires TensorFlow, which is an optional dependency (the `ml` extra) and is not installed by default. Without it, a Prediction run fails with a missing-module error.
 - Prediction schedules one day at a time. Forecast errors can raise the actual monthly peak. Demand savings exclude the energy cost of losses.
