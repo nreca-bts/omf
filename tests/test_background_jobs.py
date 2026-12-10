@@ -210,6 +210,18 @@ class BackgroundJobTests(unittest.TestCase):
             worker.assert_not_called()
         self.assertEqual(result.read_text(), 'original')
 
+    def test_resubmission_cannot_overwrite_inputs_of_a_running_model(self):
+        (self.model / 'PPID.txt').write_text('123')
+        inputs = self.model / 'allInputData.json'
+        before = inputs.read_bytes()
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
+                'modelType': 'transmission', '_omfDeleteFile': 'case9.omt'})
+            self.assertEqual(response.status_code, 409)
+            start.assert_not_called()
+        self.assertEqual(inputs.read_bytes(), before)
+        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

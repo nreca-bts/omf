@@ -1571,6 +1571,8 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	if models.__neoMetaModel__.getStatus(modelDir) == 'running':
+		return 'The model is already running', 409
 	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
 	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
 	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
