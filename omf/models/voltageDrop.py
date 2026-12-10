@@ -319,9 +319,16 @@ def _topology(tree):
 	buses = {}
 	for name in nodes:
 		bus = name
-		while nodes[bus].get('parent') in nodes:
+		path = set()
+		while bus not in buses and nodes[bus].get('parent') in nodes:
+			if bus in path:
+				raise ValueError(f'GridLAB-D node parent cycle at {bus}.')
+			path.add(bus)
 			bus = nodes[bus]['parent']
-		buses[name] = bus
+		root = buses.get(bus, bus)
+		buses[bus] = root
+		for child in path:
+			buses[child] = root
 	return buses, {ob.get('name', f"{ob['object']}_{key}"): ob for key, ob in tree.items() if 'from' in ob and 'to' in ob}
 
 def _closedPhases(ob):

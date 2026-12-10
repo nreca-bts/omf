@@ -70,3 +70,9 @@ class VoltageMapTests(unittest.TestCase):
         self.addCleanup(plt.close, chart)
         self.assertEqual([t.get_text() for t in chart.axes[0].texts], ['0.40'])
         self.assertNotIn('name', self.tree['3'])
+
+    def test_cyclic_parent_references_stop_before_loadflow(self):
+        self.tree['1']['parent'] = 'b'
+        self.tree['2']['parent'] = 'a'
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, 'parent cycle'):
+            model.solveOpenDss({'tree': self.tree}, folder)
