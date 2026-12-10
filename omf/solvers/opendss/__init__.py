@@ -60,15 +60,6 @@ def getCoords(dssFilePath):
 	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
-def _getByName(tree, name):
-	'''Return first object with name in tree as an OrderedDict.'''
-	matches =[]
-	for x in tree:
-		if x.get('object',''):
-			if x.get('object','').split('.')[1] == name:
-				matches.append(x)
-	return matches[0]
-
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
 	filePath = os.path.abspath(filePath)
@@ -81,11 +72,12 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	# Attach Monitors
 	tree = dssConvert.dssToTree(filePath)
 	mon_names = []
+	mon_devices = {}
 	circ_name = 'NONE'
 	base_kvs = pd.DataFrame()
 	for ob in tree:
 		obData = ob.get('object','NONE.NONE')
-		obType, name = obData.split('.')
+		obType, name = obData.split('.', 1)
 		mon_name = f'mon{obType}-{name}'
 		if obData.startswith('circuit.'):
 			circ_name = name
@@ -97,9 +89,13 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			mon_names.append(mon_name)
 		elif obData.startswith('generator.') or obData.startswith('isource.') or obData.startswith('storage.') or obData.startswith('pvsystem.'):
 			mon_name = f'mongenerator-{name}'
+			if mon_name in mon_devices:
+				mon_name = f'mongenerator-{obType}.{name}'
+			mon_devices[mon_name] = ob
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=1 ppolar=no\n'
 			mon_names.append(mon_name)
 		elif ob.get('object','').startswith('load.'):
+			mon_devices[mon_name] = ob
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
 			mon_names.append(mon_name)
 			# Monitors report node-to-ground volts. Multiphase load kV is line-to-line.
@@ -147,12 +143,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
 		df = pd.read_csv(csv_path)
 		if name.startswith('monload-'):
-			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
-			# three phase print out should work fine as is
-			ob_name = name.split('-', 1)[1]
-			# print("ob_name:", ob_name)
-			the_object = _getByName(tree, ob_name)
-			# print("the_object:", the_object)
+			the_object = mon_devices[name]
 			# create phase list, removing neutral phases
 			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
 			# print("phase_ids:", phase_ids)
@@ -175,12 +166,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			#pd.set_option('display.max_columns', None)
 			# print("all_load_df:", df.head(50))
 		elif name.startswith('mongenerator-'):
-			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
-			# three phase print out should work fine as is
-			ob_name = name.split('-')[1]
-			# print("ob_name:", ob_name)
-			the_object = _getByName(tree, ob_name)
-			# print("the_object:", the_object)
+			the_object = mon_devices[name]
 			# create phase list, removing neutral phases
 			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
 			# print("phase_ids:", phase_ids)
