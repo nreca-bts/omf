@@ -454,7 +454,8 @@ def safe_assert(bool_statement, error_str, keep_running):
 		if not bool_statement:
 			print(error_str)
 	else:
-		assert bool_statement, error_str
+		if not bool_statement:
+			raise AssertionError(error_str)
 
 
 def csvValidateAndLoad(path, header=0, nrows=8760, ncols=1, dtypes=[], return_type='list_by_col', ignore_nans=False, ignore_errors=False):
@@ -476,7 +477,14 @@ def csvValidateAndLoad(path, header=0, nrows=8760, ncols=1, dtypes=[], return_ty
 		Returns:
 		Datatype as dictated by input parameters
 	"""
-	df = pd.read_csv(path, header=header, encoding='utf-8-sig', encoding_errors='replace')
+	# Otherwise pandas can silently use surplus fields as an index and shift every measurement.
+	import warnings
+	with warnings.catch_warnings():
+		warnings.simplefilter('error', pd.errors.ParserWarning)
+		try:
+			df = pd.read_csv(path, header=header, index_col=False, encoding='utf-8-sig', encoding_errors='replace')
+		except pd.errors.ParserWarning as exc:
+			raise ValueError('CSV rows have more fields than the header. Check the column names and separators.') from exc
 	
 	if nrows != None:
 		safe_assert( df.shape[0] == nrows, (
@@ -500,8 +508,8 @@ def csvValidateAndLoad(path, header=0, nrows=8760, ncols=1, dtypes=[], return_ty
 	
 	# parse datatypes
 	safe_assert(
-		(len(dtypes) == 0) or (len(dtypes) == ncols), 
-		f"Length of dtypes parser must match ncols, you've entered {len(dtypes)}. If no parsing, provide empty array.",
+		(len(dtypes) == 0) or (len(dtypes) == df.shape[1]),
+		f"Length of dtypes parser must match the {df.shape[1]} CSV columns, you've entered {len(dtypes)}. If no parsing, provide empty array.",
 		ignore_errors
 	)
 	for t, x in zip(dtypes, df.columns):
