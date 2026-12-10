@@ -125,9 +125,9 @@
 			const key = field.dataset.key;
 			if (key === undefined) continue;
 			const text = field.textContent;
-			if (['substation', 'smartMeter', 'rfCollector'].includes(key)) {
+			if (['substation', 'smartMeter', 'rfCollector', 'fiber', 'rf'].includes(key)) {
 				feature.properties[key] = text === 'true';
-			} else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse'].includes(key)) {
+			} else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse', 'length'].includes(key)) {
 				feature.properties[key] = text.trim() === '' ? '' : parseFloat(text);
 			} else {
 				feature.properties[key] = text;
