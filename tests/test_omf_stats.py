@@ -106,12 +106,12 @@ class OmfStatsTests(unittest.TestCase):
                 with self.subTest(log=os.path.basename(log_path)), patch.dict(sys.modules, geolite2=types.SimpleNamespace(geolite2=FakeGeolite2())):
                     axes = plotted_axes(omfStats.trafficLogStats, log_path, os.path.join(tmp, 'traffic_log_stats.png'))
                     hits_by_month, countries, browsers = axes[1], axes[3], axes[4]
-                    self.assertEqual([t.get_text() for t in hits_by_month.get_xticklabels()], ['19-01', '24-03'])
-                    self.assertEqual([bar.get_height() for bar in hits_by_month.patches], [1, 122])
+                    self.assertEqual([t.get_text() for t in hits_by_month.get_xticklabels()], ['24-03'])
+                    self.assertEqual([bar.get_height() for bar in hits_by_month.patches], [122])
                     self.assertEqual(countries.get_title(), 'Hits by Country. Total Countries: 15')
                     self.assertEqual([t.get_text() for t in countries.get_yticklabels()][:3], ['Kosovo', 'Kenya', 'Nigeria'])
                     self.assertEqual([bar.get_width() for bar in countries.patches], list(range(15, 5, -1)))
-                    self.assertEqual([t.get_text() for t in browsers.get_legend().get_texts()], ['FireFox: 120', 'Chrome: 1'])
+                    self.assertEqual([t.get_text() for t in browsers.get_legend().get_texts()], ['Firefox: 120', 'Chrome: 1'])
                     with open(os.path.join(tmp, 'ipLoc.html')) as f:
                         page = f.read()
                     self.assertIn("L.esri.basemapLayer('Streets')", page)
@@ -119,6 +119,37 @@ class OmfStatsTests(unittest.TestCase):
                     self.assertNotIn('mapbox', page)
                     locations = json.loads(re.search(r'(\[.*\])\.forEach', page).group(1))
                     self.assertEqual(locations, [[i, -i] for i in range(1, 16)])
+
+    def test_returning_addresses_and_rotated_logs(self):
+        january = log_line('192.0.2.1', 'Chrome/124 Safari/537 Edg/124').replace('Mar/', 'Jan/')
+        february = log_line('192.0.2.1', 'Firefox/122').replace('Mar/', 'Feb/').replace('GET / ', 'GET /Chrome ')
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, geolite2=None):
+            path = os.path.join(tmp, 'logs.zip')
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('logs/feb.log', february + 'not a request\n')
+                archive.writestr('logs/jan.log', january * 51)
+            visitors, hits, histogram, _, browsers = plotted_axes(
+                omfStats.trafficLogStats, path, os.path.join(tmp, 'traffic.png'))
+            self.assertEqual([t.get_text() for t in visitors.get_xticklabels()], ['24-01', '24-02'])
+            self.assertEqual([bar.get_height() for bar in visitors.patches], [1, 1])
+            self.assertEqual([bar.get_height() for bar in hits.patches], [51, 1])
+            self.assertEqual(histogram.patches[-1].get_height(), 1)
+            self.assertEqual([t.get_text() for t in browsers.get_legend().get_texts()], ['Edge: 51', 'Firefox: 1'])
+
+    def test_undated_models_do_not_create_fictitious_users_in_2014(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(omf, 'omfDir', tmp):
+            path = os.path.join(tmp, 'models.tsv')
+            omfStats.genModelDatabase(path)
+            for owner, name, created in [('amy', 'a', None), ('amy', 'b', '2023-04-01'), ('ben', 'c', '')]:
+                project = os.path.join(tmp, 'data', 'Model', owner, name)
+                os.makedirs(project)
+                with open(os.path.join(project, 'allInputData.json'), 'w') as f:
+                    json.dump({'modelType': 'pvWatts', 'created': created}, f)
+            omfStats.genModelDatabase(path)
+            owners, models = plotted_axes(omfStats.modelDatabaseStats, path, os.path.join(tmp, 'models.png'))
+            self.assertEqual([t.get_text() for t in owners.get_xticklabels()], ['2023', 'Unknown'])
+            self.assertEqual([bar.get_height() for bar in owners.patches], [1, 1])
+            self.assertEqual(models.patches[0].get_height(), 3)
 
     def test_traffic_stats_without_geolite2(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, geolite2=None):
