@@ -454,6 +454,7 @@ def _readNode(feederId, modelDir):
 	x_pixel_range = 1200
 	y_pixel_range = 800
 	cymnode = {}
+	x_scale = y_scale = 0
 	struct = {"name": None, "latitude": None, "longitude": None}
 
 	node_db = _csvToDictList(pJoin(modelDir, "cymeCsvDump", "CYMNODE.csv"), feederId)
@@ -466,13 +467,12 @@ def _readNode(feederId, modelDir):
 	else:
 		x = [float(row["X"]) for row in node_db]
 		y = [float(row["Y"]) for row in node_db]
-		try:
-			x_scale = x_pixel_range / (max(x) - min(x))
-			x_b = -x_scale * min(x)
-			y_scale = y_pixel_range / (max(x) - min(y))
-			y_b = -y_scale * min(y)
-		except:
-			x_scale, x_b, y_scale, y_b = (0, 0, 0, 0)
+		# A straight feeder can have a zero span on just one axis.
+		x_span, y_span = max(x) - min(x), max(y) - min(y)
+		x_scale = x_pixel_range / x_span if x_span else 0
+		y_scale = y_pixel_range / y_span if y_span else 0
+		x_b = -x_scale * min(x)
+		y_b = -y_scale * min(y)
 		for row in node_db:
 			row["NodeId"] = _fixName(row["NodeId"])
 			if row["NodeId"] not in cymnode:

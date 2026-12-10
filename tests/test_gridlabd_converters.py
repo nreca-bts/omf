@@ -3,8 +3,10 @@ import csv
 import io
 from pathlib import Path
 import warnings
+import tempfile
 import unittest
 
+from omf.solvers.gridlabd import cymeToGridlab as cyme
 from omf.solvers.gridlabd import milToGridlab as mil
 
 
@@ -75,3 +77,17 @@ class WindMilTests(unittest.TestCase):
                 self.assertEqual(objects[config['spacing']]['object'], 'line_spacing')
                 for phase in 'ABCN':
                     self.assertIn(config['conductor_' + phase], objects)
+
+
+class CymeTests(unittest.TestCase):
+    def test_node_axes_use_their_own_spans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'cymeCsvDump'
+            folder.mkdir()
+            for x in (1, 2):
+                (folder / 'CYMNODE.csv').write_text(
+                    f'NetworkId,NodeId,X,Y\nN,A,1,100\nN,B,{x},120\n')
+                nodes, _, _ = cyme._readNode('N', tmp)
+                self.assertEqual(float(nodes['A']['longitude']), 800)
+                self.assertEqual(float(nodes['B']['longitude']), 0)
+                self.assertEqual(float(nodes['B']['latitude']), 1200 if x == 2 else 0)
