@@ -155,13 +155,26 @@ def heavyProcessing(modelDir, test_mode=False):
 	finally:
 		(modelPath / 'PPID.txt').unlink(missing_ok=True)
 
+def _runBackground(modelDir, ready):
+	"""Let the parent close the PID file before the worker can remove it."""
+	if ready.wait(timeout=180):
+		heavyProcessing(modelDir)
+
+
 def run(modelDir):
 	''' Run the model in a separate process. web.py calls this to run the model.
 	This function will return fast, but results take a while to hit the file system.'''
-	backProc = multiprocessing.Process(target = heavyProcessing, args = (modelDir,))
+	ready = multiprocessing.Event()
+	backProc = multiprocessing.Process(target=_runBackground, args=(modelDir, ready))
 	backProc.start()
-	with web.locked_open(pJoin(modelDir, "PPID.txt"),"w+") as pPidFile:
-		pPidFile.write(str(backProc.pid))
+	try:
+		with web.locked_open(pJoin(modelDir, "PPID.txt"), "w") as pPidFile:
+			pPidFile.write(str(backProc.pid))
+	except BaseException:
+		backProc.terminate()
+		backProc.join()
+		raise
+	ready.set()
 	print("SENT TO BACKGROUND", modelDir)
 
 def runForeground(modelDir):
