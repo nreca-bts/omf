@@ -165,11 +165,11 @@
 			</div>
 		-->
 			<div class="shortInput">
-				<label class="tooltip">Compensation - Per Dispatch/Event ($)<span class="classic">foobar</span></label>
+				<label class="tooltip">Compensation - Per Dispatch/Event ($)<span class="classic">Payment per hour of positive generator output.</span></label>
 				<input type="text" id="compensation_perEvent" name="compensation_perEvent" value="{{allInputDataDict.compensation_perEvent}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Energy Compensation Rate ($/kWh)<span class="classic">foobar</span></label>
+				<label class="tooltip">Energy Compensation Rate ($/kWh)<span class="classic">Payment per kWh the generator supplies to the load.</span></label>
 				<input type="text" id="compensation_rateEnergy" name="compensation_rateEnergy" value="{{allInputDataDict.compensation_rateEnergy}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
 			<!--
@@ -385,7 +385,7 @@
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + allOutputData.SPP.toFixed(3), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + (allOutputData.SPP == null ? "No payback" : allOutputData.SPP.toFixed(3) + " years"), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
 						{"name":"Utility Savings", "data": allOutputData.savingsAllYears, "color": "rgb(41,94,17)"},
 						{"name":"Utility Costs", "data": allOutputData.costsAllYears, "color": "rgb(88,9,79)"},
