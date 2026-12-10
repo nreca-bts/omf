@@ -2018,32 +2018,51 @@ def matpowerImport(owner):
 	request.files['matFile'].save(network_filepath)
 	with locked_open(con_file_path, 'w') as conFile:
 		conFile.write("WORKING")
-	importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
-	importProc.start()
+	try:
+		importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
+		importProc.start()
+	except Exception:
+		Path(con_file_path).unlink(missing_ok=True)
+		app.logger.exception('Could not start MATPOWER import')
+		return 'Could not start MATPOWER import', 500
 	return 'Success'
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
-	''' Function to run in the background for Matpower import. '''
+	"""Keep the import busy until either the new network or its error is visible."""
+	model_dir = path_manager.join('data', 'Model', owner, modelName)
+	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
+	destination = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	try:
-		network_filepath, model_dir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [networkName + '.m', '', 'ZPID.txt']
-		]
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
 		with locked_open(network_filepath, 'w') as f:
 			json.dump(newNet, f, indent=4)
-		os.rename(network_filepath, path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'))
-		os.remove(pid_filepath)
-		_remove_network(owner, modelName, networkNum)
-		_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	except ValueError:
-		filepath = path_manager.join('data', 'Model', owner, modelName, 'matError.txt')
-		with locked_open(filepath, 'w') as errorFile:
+		import tempfile
+		key = 'networkName' + str(networkNum)
+		metadata = _get_model_metadata(owner, modelName)
+		previous = metadata.get(key)
+		metadata[key] = networkName
+		# A failed metadata write must not truncate the old model or orphan the new network.
+		input_path = Path(model_dir, 'allInputData.json')
+		with tempfile.TemporaryDirectory(dir=model_dir, prefix='.mat-') as staging:
+			pending = Path(staging, 'allInputData.json')
+			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+			shutil.copymode(input_path, pending)
+			os.rename(network_filepath, destination)
+			try:
+				os.replace(pending, input_path)
+			except OSError:
+				os.rename(destination, network_filepath)
+				raise
+		if previous and previous != networkName:
+			Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+	except Exception:
+		app.logger.exception('MATPOWER import failed')
+		with locked_open(os.path.join(model_dir, 'matError.txt'), 'w') as errorFile:
 			errorFile.write('matError')
-		os.remove(pid_filepath)
-	except:
-		os.remove(pid_filepath)
+	finally:
+		Path(model_dir, 'ZPID.txt').unlink(missing_ok=True)
 
 
 @app.route("/cimImport/<owner>", methods=["POST"])
