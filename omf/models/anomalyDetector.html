@@ -187,7 +187,8 @@
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Elliptic Envelope</p>
 	<div id="ellipticPlot" class="tightContent">
-		{% if allOutputDataDict.elliptic_outlier is not defined %}Elliptic Envelope needs at least eight observations and a nonconstant column that passes the normality test.{% else %}
+		{% if allOutputDataDict.ellipticWarning %}{{ allOutputDataDict.ellipticWarning }}
+		{% elif allOutputDataDict.elliptic_outlier is not defined %}Elliptic Envelope needs at least eight observations and a nonconstant column that passes the normality test.{% else %}
 		<div id="ellipticChart"></div>
 		<script>
 			var ellipticOutliers = [];
