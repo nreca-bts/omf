@@ -1242,6 +1242,7 @@ def new_user():
 	if not _is_storable_username(email):
 		return "Invalid email address."
 	account = _account_name(email)
+	u = None
 	if account is not None:
 		email = account
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
@@ -1249,7 +1250,7 @@ def new_user():
 		if u.get("password_digest") or not request.form.get("resend"):
 			return "Already Exists"
 	message = "Click the link below to register your account for the OMF.  This link will expire in 24 hours:\n\nreg_link"
-	return _send_link(email, message)
+	return _send_link(email, message, u)
 
 
 @app.route("/forgotPassword/<email>", methods=["POST"])
@@ -1318,6 +1319,7 @@ def register(email, reg_key):
 	password, confirm_password = map(request.form.get, ["password", "confirm_password"])
 	if password and password == confirm_password and request.form.get("legalAccepted","") == "on":
 		user["username"] = email
+		user["registered"] = True
 		set_user_password_digest(user, password)
 		user.pop("reg_key", None)
 		user.pop("timestamp", None)

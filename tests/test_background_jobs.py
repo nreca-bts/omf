@@ -259,6 +259,16 @@ class BackgroundJobTests(unittest.TestCase):
         form['email'] = 'OWNER'
         self.assertEqual(self.post('/shareModel', form).status_code, 400)
 
+    def test_resending_an_invitation_preserves_shares_for_the_new_account(self):
+        email = 'invited@example.com'
+        path = self.root / 'data/User' / (email + '.json')
+        shares = {'owner': ['tx']}
+        path.write_text(json.dumps({'email': email, 'reg_key': 'old', 'readonly_models': shares}))
+        self.assertEqual(self.post('/new_user', {'email': email, 'resend': '1'}).data, b'Success')
+        new = json.loads(path.read_text())
+        self.assertNotEqual(new['reg_key'], 'old')
+        self.assertEqual(new['readonly_models'], shares)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
