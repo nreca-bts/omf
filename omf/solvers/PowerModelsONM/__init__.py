@@ -5,7 +5,7 @@ model studies.
 
 import subprocess
 import tempfile
-import os, platform, json, time
+import os, platform, json
 from pathlib import Path
 from os.path import join as pJoin
 
@@ -24,27 +24,8 @@ def runCommands(commandList : list):
 		os.system(x)
 
 def run_julia_script(juliaStr : str, cleanFileFormatting = True):
-	''' Creates a Julia File containing the script in juliaStr, cleans up file location formatting (optional), runs it from the command line, then deletes it.
-		Leads to far fewer permissions and formatting issues than running a julia script directly in a commandline command
-	'''
-	if cleanFileFormatting:
-		juliaStr = juliaStr.replace('\\','/')
-	# time.time() is added for the sake of uniqueness to avoid collisions between things running at the same time
-	juliaFileLocation = pJoin(thisDir, f'temp_julia_script_{time.time()}.jl')
-	with open(juliaFileLocation, 'w') as juliaFile:
-		juliaFile.write(juliaStr)
-	# Writing the julia code to a .jl file and running that file from the command line is far less prone to formatting snafus than writing the julia code in the cmd commands directly
-	cmdString = f'julia "{juliaFileLocation}"'
-	# TODO: Test this on Darwin and Linux
-	OSName = platform.system()
-	if OSName in ['Darwin','Linux']:
-		delCommand = f'rm "{juliaFileLocation}"'
-	elif OSName == 'Windows':
-		delCommand = f'del "{juliaFileLocation}"'
-	else:
-		raise Exception("Operating System is not Darwin, Linux, or Windows")
-	print(f'Saving script to {juliaFileLocation}:\n{juliaStr}')
-	runCommands([cmdString,delCommand])
+	"""Run Julia in a temporary script and propagate any solver error."""
+	return _run_julia_script_toBeTested(juliaStr, cleanFileFormatting)
 
 def _run_julia_script_toBeTested(juliaStr : str, cleanFileFormatting = True):
 	''' Creates a Julia File containing the script in juliaStr, cleans up file location formatting (optional), runs it from the command line, then deletes it.
@@ -57,7 +38,7 @@ def _run_julia_script_toBeTested(juliaStr : str, cleanFileFormatting = True):
 		print(f'Saving script to {juliaFileLocation}:\n{juliaStr}')
 		with open(juliaFileLocation, 'w') as juliaFile:
 			juliaFile.write(juliaStr)
-		subprocess.run(['julia', juliaFileLocation])
+		subprocess.run(['julia', juliaFileLocation], check=True)
 	
 def install_onm(target : list = platform.system()):
 	''' WARNING, WIP. TODO: Linux support, license check, tests. '''
