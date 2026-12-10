@@ -2016,10 +2016,10 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	# Dumping csv's to folder
 	_csvDump(str(network_db), modelDir)
 
-	# import pdb
-	# pdb.set_trace()
-	# feeder_id =_csvToDictList(pJoin(modelDir,'cymeCsvDump',"CYMNETWORK.csv"),columns=['NetworkId'])
-	feeder_id = _findNetworkId(pJoin(modelDir, "cymeCsvDump", "CYMNETWORK.csv"))
+	if feeder_id is None:
+		feeder_id = _findNetworkId(pJoin(modelDir, "cymeCsvDump", "CYMNETWORK.csv"))
+	else:
+		feeder_id = str(feeder_id)
 
 	# -1-CYME CYMSOURCE ***
 	cymsource, feeder_id, swingBus = _readSource(feeder_id, _type, modelDir)
