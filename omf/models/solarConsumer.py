@@ -34,6 +34,8 @@ def work(modelDir, inputDict):
 	years = float(inputDict["years"])
 	if not years.is_integer() or not 1 <= years <= 100:
 		raise ValueError("Projected system life must be 1 to 100 whole years.")
+	if not 0 <= float(inputDict["greenFuelMix"]) <= 100:
+		raise ValueError("Renewables in the G&T fuel mix must be between 0 and 100 percent.")
 	lat, long = float(inputDict["latitude"]), float(inputDict["longitude"])
 	design = dict(inputDict, systemSize=inputDict["SystemSize"], tilt=45, azimuth=180,
 		trackingMode=0, losses=15.53)

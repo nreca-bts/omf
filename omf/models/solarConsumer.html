@@ -75,7 +75,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Renewables in G&amp;T Fuel Mix (%)</label>
-				<input type="text" id="greenFuelMix" name="greenFuelMix" value="{{allInputDataDict.greenFuelMix}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="number" id="greenFuelMix" name="greenFuelMix" value="{{allInputDataDict.greenFuelMix}}" min="0" max="100" step="any" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Rooftop Upfront Costs ($)<span class="classic">Cost of a residential rooftop system varies from $2.75/Wdc to $4.15/Wdc.</span></label>

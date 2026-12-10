@@ -27,3 +27,12 @@ class ConsumerBillingTests(unittest.TestCase):
         self.assertEqual(better['spp3rdParty'], 1 / 12)
         self.assertEqual(better['sppRoof'], 1.5 / 12)
         self.assertEqual(self.bills([100] * 12, ThirdPartyRate=.10)['spp3rdParty'], 0)
+
+    def test_grid_fuel_mix_is_a_percentage(self):
+        with patch.object(solar.weather, 'nlr_get_nsrdb_data') as weather:
+            for percent in (-1, 120, 'NaN'):
+                with self.assertRaisesRegex(ValueError, 'fuel mix'):
+                    solar.work(None, dict(self.inputs, greenFuelMix=percent))
+            weather.assert_not_called()
+        for share, expected in [(0, 50), (17.5, 58.75), (100, 100)]:
+            self.assertEqual(self.bills([1500] * 12, greenFuelMix=share)['greenElectrons'], expected)
