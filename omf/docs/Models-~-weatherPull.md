@@ -65,6 +65,8 @@ The model accepts numeric measurements. Cloud coverage codes (`skyc1`–`skyc3`)
 
 **USCRN parameters:**
 
+Solar radiation, surface temperature and humidity readings with a nonzero quality flag appear as missing. The export retains their hourly positions.
+
 - Air temperature (°C): `T_CALC`, `T_HR_AVG`, `T_MAX`, `T_MIN`.
 - Precipitation: `P_CALC` (mm).
 - Global solar radiation (W/m²): `SOLARAD` (average), `SOLARAD_MAX`, `SOLARAD_MIN`.

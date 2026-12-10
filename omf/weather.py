@@ -241,7 +241,15 @@ def pullUscrn(year, station, datatype):
 	#IF datatype is "irradiance estimate", then run the diffuse/direct_seperator method 
 	assert datatype in datatypeDict, "This datatype isn't listed in options!"
 	datatypeID = datatypeDict[datatype]
-	rawData = [float(x.split()[datatypeID]) for x in r.text.splitlines() if len(x) != 0]
+	# USCRN puts quality flags immediately after solar, surface temperature and humidity.
+	flagged = datatypeID in (13, 15, 17, 20, 22, 24, 26)
+	missing = -99999.0 if datatypeID in (13, 15, 17) else -9999.0
+	rawData = []
+	for line in r.text.splitlines():
+		row = line.split()
+		if row:
+			invalid = flagged and int(row[datatypeID + 1]) != 0
+			rawData.append(missing if invalid else float(row[datatypeID]))
 	if datatype == "IRRADIENCE_DIFFUSE":
 		#Now get diffuse component, write in place in data array
 		diffuse = list(map(get_diffuse_solar_component, rawData))
