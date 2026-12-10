@@ -1222,11 +1222,14 @@ def deleteUser():
 	user_filepath = path_manager.join('data', 'User', f'{username}.json')
 	if not os.path.isfile(user_filepath):
 		return "No such user", 404
-	# Clean up user data.
+	# Keep the account available for a retry if its models cannot be removed.
+	models_path = path_manager.join('data', 'Model', username)
 	try:
-		shutil.rmtree(path_manager.join('data', 'Model', username))
-	except Exception as e:
-		print("USER DATA DELETION FAILED FOR", e)
+		if os.path.lexists(models_path):
+			shutil.rmtree(models_path)
+	except OSError:
+		app.logger.exception("Could not delete models for %r", username)
+		return "Could not delete the user's models", 500
 	os.remove(user_filepath)
 	print("SUCCESFULLY DELETE USER", username)
 	return "Success"
