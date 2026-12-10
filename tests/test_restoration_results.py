@@ -75,3 +75,10 @@ class RestorationResultsTests(unittest.TestCase):
         self.priorities.write_text('{"House": 50}')
         merged = restoration.combineLoadPriorityWithLCI(self.root, names, self.priorities, lci, 0)
         self.assertEqual(json.loads(Path(merged).read_text()), {'house': 50})
+
+    def test_missing_customer_file_includes_loads_first_shed_after_hour_one(self):
+        self.customers = None
+        self.tree['1']['name'] = 'House'
+        result = self.replay()
+        self.assertEqual(result['lostKWh'], [0, 7.5, 0])
+        self.assertIn('<td>House</td><td>1.0</td>', result['customerOutageHtml'])

@@ -1721,19 +1721,14 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		json.dump(feederMap, outFile, indent=4)
 
 	# Generate customer outage outputs
-	try:
-		# TODO: this should not be customerOutageData... this is the input of customer info. It's later turned into customerOutageData by adding more info, but this same variable should NOT be used for the same thing
-		# Below variable starts as dataframe of Customer Information File data
+	if pathToCsv:
 		customerOutageData = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
-	except:
-		# TODO: Needs to be updated to provide info for all loads, not just shed loads. Outage Incidence plot is dependent on all loads
-		deviceTimeline = data["Device action timeline"]
-		loadsShed = []
-		for line in deviceTimeline:
-			loadsShed.append(line["Shedded loads"])
+	else:
+		# Saved models can omit Customer Information. A load can first be shed at any hour.
+		loadsShed = set(cumulativeLoadsShed)
 		customerOutageData = pd.DataFrame(columns=['Customer Name','Season','Business Type','Load Name'])
 		for elementDict in tree.values():
-			if elementDict['object'] == 'load' and float(elementDict['kw'])>.1 and elementDict['name'] in loadsShed[0]:
+			if elementDict['object'] == 'load' and float(elementDict['kw'])>.1 and elementDict['name'].lower() in loadsShed:
 				loadName = elementDict['name']
 				avgLoad = float(elementDict['kw'])/2.5
 				busType = 'residential'*(avgLoad<=10) + 'retail'*(avgLoad>10)*(avgLoad<=20) + 'agriculture'*(avgLoad>20)*(avgLoad<=39) + 'public'*(avgLoad>39)*(avgLoad<=50) + 'services'*(avgLoad>50)*(avgLoad<=100) + 'manufacturing'*(avgLoad>100)

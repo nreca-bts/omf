@@ -62,7 +62,7 @@ _Model Specifications_
     * `Season` is `summer` or `winter`; any value other than lowercase `summer` is costed as winter. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`, in lowercase. Any other value (including a capitalized one) is costed as `public`, but the run then stops with an error when the Customer Outage Histogram is built, even if that load is never shed.
     * `Load Name`, load priorities and Load LCI Data match feeder names case-insensitively. A row whose load name does not match gets no outage cost.
     * Only loads listed in this file get outage cost estimates, and only they are counted in lost kWh (Utility Outage Plot) and Demand Not Served. Loads that are not listed are still simulated.
-    * If the file cannot be read as a CSV, the model instead creates summer customer entries for the loads shed in the first time step, assigning each a business type from its kW.
+    * If the file is omitted, the model creates summer customer entries for loads above 0.1 kW shed at any time during the simulation. It estimates business type from kW. A supplied file must be readable as CSV.
 4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Unless Cached Output? uses a stored output, a run without this file stops with an error before PowerModelsONM starts. Example entry: \
     `{"timestep": 1, "event_type": "switch", "affected_asset": "line.cb_101", "event_data": {"type": "breaker", "state": "open", "dispatchable": false, "status": 1}}`
 <!--- COMMENT NOTE: uncomment the below block (and delete repetitive text above) when the quirks of fault duration are better understood.
@@ -259,7 +259,7 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * The model is hidden and under development.
 * Each time step is assumed to be one hour starting at hour 1: CMI multiplies offline time steps by 60 minutes, and TAOFI does not scale by step size.
 * Customer outage costs are capped at 25 hours of outage; when any duration exceeds 25 hours, the Customer Outage Plots title says so.
-* Lost kWh and Demand Not Served only include loads listed in the Customer Information file.
+* When a Customer Information file is supplied, lost kWh and Demand Not Served only include the loads it lists.
 * Every load in the Customer Information file must have a `daily` loadshape in the feeder.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
