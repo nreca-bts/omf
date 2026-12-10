@@ -339,13 +339,12 @@ def work(modelDir, ind):
 				df_v = df_v.join(df_phase)
 		df_vs[suffix] = df_v
 
-	motor_names = [motor for motor, r in df_v.iterrows()]
 
 	all_motor_unbalance = {}
 	for suffix in [base_suffix, solar_suffix, controlled_suffix]:
-		df_all_motors = pd.DataFrame()
-
-		df_all_motors = _readVoltage(pJoin(modelDir, 'voltDump' + suffix + '.csv'), motor_names, ind['objectiveFunction'])
+		power = df_vs[suffix]
+		df_all_motors = _readVoltage(pJoin(modelDir, 'voltDump' + suffix + '.csv'), power.index, ind['objectiveFunction'])
+		df_all_motors = df_all_motors.join(power, on='node_name')
 		
 		o['motor_table' + suffix] = ''.join([(
 			"<tr>"
@@ -356,11 +355,11 @@ def work(modelDir, ind):
 				"<td {9}>{0}</td><td {9}>{1}</td><td {9}>{2}</td><td {9}>{3}</td><td {9}>{4}</td><td {9}>{5}</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td>"
 			"</tr>"
 		).format(html.escape(str(r['node_name'])), 
-					n(r2['A_real'] + r2['B_real'] + r2['C_real']),
-					n(r2['A_imag'] + r2['B_imag'] + r2['C_imag']),
+					n(r['A_real'] + r['B_real'] + r['C_real']),
+					n(r['A_imag'] + r['B_imag'] + r['C_imag']),
 					n(r['voltA']), n(r['voltB']), n(r['voltC']), 
 					n(r['unbalance']), n(motor_efficiency(r['unbalance'])), n(lifespan(r['unbalance'], ind)), "style='background:yellow'") 
-				for (i, r), (j, r2) in zip(df_all_motors.iterrows(), df_vs[suffix].iterrows()) if r2['A_real'] > 0.0])
+				for i, r in df_all_motors.iterrows() if r['A_real'] > 0.0])
 		#HACK: we only check for non-zero real power.
 		all_motor_unbalance[suffix] = [r['unbalance'] for i, r in df_all_motors.iterrows()]
 
@@ -491,7 +490,7 @@ def _readVoltage(filename, motor_names, objectiveFunction):
 	Internal helper for phase balance read voltage processing.
 	"""
 	return_df = pd.DataFrame()
-	df = pd.read_csv(filename, skiprows=1)
+	df = pd.read_csv(filename, skiprows=1, dtype={'node_name': str}, keep_default_na=False)
 	df_motors = df[df['node_name'].isin(motor_names)]
 	return_df['node_name'] = df_motors['node_name']
 	for phase in ['voltA', 'voltB', 'voltC']:
