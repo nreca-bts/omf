@@ -120,25 +120,52 @@
 	function geoEdit(e, feature, layer) {
 		e.preventDefault();
 		const popup = e.target.parentNode;
+		const previousName = feature.properties.name;
+		const properties = {...feature.properties};
 		// Parallel circuit and RF links need not have names. Edit the clicked feature directly.
 		for (const field of popup.getElementsByClassName('geoValue')) {
 			const key = field.dataset.key;
 			if (key === undefined) continue;
 			const text = field.textContent;
 			if (['substation', 'smartMeter', 'rfCollector', 'fiber', 'rf'].includes(key)) {
-				feature.properties[key] = text === 'true';
+				properties[key] = text === 'true';
 			} else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse', 'length'].includes(key)) {
-				feature.properties[key] = text.trim() === '' ? '' : parseFloat(text);
+				properties[key] = text.trim() === '' ? '' : parseFloat(text);
 			} else {
-				feature.properties[key] = text;
+				properties[key] = text;
 			}
 		}
 		if (feature.geometry.type === 'Point') {
-			feature.geometry.coordinates = [
-				parseFloat(popup.getElementsByClassName('geoLongitude')[0].textContent),
-				parseFloat(popup.getElementsByClassName('geoLatitude')[0].textContent)
-			];
+			if (!properties.name.trim() || geojson.features.some(other => other !== feature &&
+					other.geometry.type === 'Point' && other.properties.name === properties.name)) {
+				return alert('Enter a unique node name.');
+			}
+			const longitude = parseFloat(popup.getElementsByClassName('geoLongitude')[0].textContent);
+			const latitude = parseFloat(popup.getElementsByClassName('geoLatitude')[0].textContent);
+			if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+				return alert('Enter numeric coordinates.');
+			}
+			feature.geometry.coordinates = [longitude, latitude];
+			// Keep the graph endpoints and the displayed line geometry connected.
+			const attached = [];
+			geojsonLayer.eachLayer(link => {
+				const edge = link.feature;
+				if (edge.geometry.type !== 'LineString') return;
+				const points = edge.geometry.coordinates;
+				for (const end of ['source', 'target']) {
+					if (edge.properties[end] === previousName) {
+						edge.properties[end] = properties.name;
+						points[end === 'source' ? 0 : points.length - 1] = [longitude, latitude];
+						attached.push(link);
+					}
+				}
+			});
+			for (const link of new Set(attached)) {
+				geojsonLayer.removeLayer(link);
+				geojsonLayer.addData(link.feature);
+			}
 		}
+		feature.properties = properties;
 		geojsonLayer.removeLayer(layer);
 		geojsonLayer.addData(feature);
 	}
