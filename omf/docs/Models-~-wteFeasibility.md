@@ -118,7 +118,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 
 - `energyratestructure`: a list of rate periods; each period is a list of tiers with `rate` ($/kWh) and optional `max` (kWh per month). Required.
 - `energyweekdayschedule`, `energyweekendschedule`: 12 lists (one per month) of 24 period numbers (one per hour).
-- `demandratestructure`: a list of demand periods; each period's first tier gives `rate` ($/kW). Only the first tier of each period is used.
+- `demandratestructure`: a list of demand periods; each period has tiers with `rate` ($/kW) and optional `max` (width in kW). Each block of peak demand is charged at its own rate.
 - `demandweekdayschedule`, `demandweekendschedule`: 12 x 24 demand period numbers.
 - Optional `flatdemandmonths` selects a period from `flatdemandstructure` for each month. The facility demand charge applies to the monthly peak.
 

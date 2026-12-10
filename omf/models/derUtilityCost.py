@@ -138,16 +138,18 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 			for period in np.unique(monthly_periods):
 				hours = start + np.flatnonzero(monthly_periods == period)
 				hour = hours[np.argmax(demand[hours])]
-				charges.append((hour, tou[period][0]['rate']))
+				charges.append((hour, tou[period]))
 		if flat and response_file.get('flatdemandmonths'):
 			period = response_file['flatdemandmonths'][month]
 			hour = start + np.argmax(demand[start:stop])
-			charges.append((hour, flat[period][0]['rate']))
+			charges.append((hour, flat[period]))
 
 		# Report the physical monthly peak once, even when both types of demand charge apply.
 		peaks[month] = np.max(demand[start:stop])
-		for hour, rate in charges:
-			cost = demand[hour] * rate
+		for hour, tiers in charges:
+			kw = max(0.0, demand[hour])
+			rate = _tier_rate(tiers, 0, kw)
+			cost = kw * rate
 			billed.append([hour, cost, rate])
 			costs[month] += cost
 	return costs, peaks, billed

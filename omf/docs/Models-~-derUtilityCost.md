@@ -257,7 +257,7 @@ Utility perspective only. This is a .json file describing the wholesale energy a
 
 The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
-- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Only the first tier of each demand period is used. Use `flatdemandstructure` and `flatdemandmonths` for a facility charge.
+- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Demand tiers apply to successive blocks of peak kW. Use `flatdemandstructure` and `flatdemandmonths` for a facility charge.
 
 Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
 
@@ -360,7 +360,7 @@ Member perspective only. The residential rate structure input accepts a .json fi
 
 The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
-- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Only the first tier of each demand period is used. Flat monthly demand charges use `flatdemandstructure` and `flatdemandmonths`.
+- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Demand tiers apply to successive blocks of peak kW. Flat monthly demand charges use `flatdemandstructure` and `flatdemandmonths`.
 - The numbers in the schedules are used directly as positions (starting at 0) in the matching rate structure list. The example below uses periods 1 and 2 in its schedules, so its rate structures start with a placeholder period 0.
 - Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh. An hour crossing a tier boundary is split between the applicable rates.
 
@@ -801,7 +801,7 @@ This is the highest hourly demand in each month for both CSV and JSON demand tar
 This is similar to the [Total Peak Demand (kW)](#total-peak-demand-kw) but performed e for the demand curve that has been adjusted by the DERs discharging and charging.
 
 ### Demand Charge: 
-The JSON calculation finds the highest hourly kW in each distinct demand period across the month. It multiplies each peak by the period’s first-tier $/kW rate. A $5/kW period covering weekday mornings and evenings with a 10 kW monthly peak costs $50 for that month. A facility demand rate applies separately to the highest kW across all hours in the month.
+The JSON calculation finds the highest hourly kW in each distinct demand period across the month. For a tiered period, each block of peak kW is billed at its own rate. A tier’s `max` gives its width in kW. A $5/kW period covering weekday mornings and evenings with a 10 kW monthly peak costs $50 for that month. A facility demand rate applies separately to the highest kW across all hours in the month.
 
 With CSV rates the monthly peak kW is multiplied by that month's demand rate.
 
@@ -968,7 +968,7 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 This model is limited in scope. Below are some considerations for users:
 - Leap years. If demand curve data correspond to a leap year, it is recommended to remove Dec 31 before uploading data to the model. The corresponding temperature curve should also reflect this change.
 - Real time market fluctuations. This model does not currently consider real time data or anaylses.
-- The model omits fixed customer charges and uses the first tier for each JSON demand rate.
+- The model omits fixed customer charges.
 - Thermal DER dispatch schedule optimized with tariff information. All thermal DERs considered in this model use the omf.models.vbatDispatch model to simulate the thermal DER virtual battery dispatch schedule. It creates this schedule using the demand curve and temperature curve information, but not information of the demand or energy rate structure. This can sometimes lead to negative demand savings in the outputs if the thermal DER is dispatching when the $/kW tariff is more expensive.
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
 - The member's battery and generator have no capital cost, only retrofit and replacement costs.
