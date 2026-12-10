@@ -617,7 +617,7 @@ def _parseTokenList(tokenList):
 			# Special code for those ugly schedule objects:
 			while fullToken[-1] not in ['}']:
 				fullToken.append(tokenList.pop(0))
-			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-2])}
+			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':
 			# Special code for the weirdo class objects:

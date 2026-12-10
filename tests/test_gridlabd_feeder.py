@@ -13,3 +13,10 @@ class FeederTests(unittest.TestCase):
         tree = feeder.parse(source, False)
         self.assertEqual(tree, expected)
         self.assertEqual(feeder.parse(feeder.write(tree), False), expected)
+
+    def test_schedule_last_value_survives_repeated_exports(self):
+        for ending in ('', ';'):
+            source = 'schedule LIGHTS { * 0 * * * 0.4; * 1 * * * 0.58' + ending + ' }'
+            tree = feeder.parse(source, False)
+            self.assertIn('0.58', tree[0]['cron'])
+            self.assertEqual(feeder.parse(feeder.write(tree), False), tree)
