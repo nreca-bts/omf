@@ -13,7 +13,7 @@ The available sources are:
 | PirateWeather | Pirate Weather historical ("time machine") API | Latitude/longitude |
 | NSRDB | National Solar Radiation Database, GOES aggregated v4, from the NLR (formerly NREL) developer API | Latitude/longitude |
 | tmy3 | Typical meteorological year data. **Does not work**; see Limitations | Latitude/longitude |
-| GHI Estimation, DHI Estimation, DNI Estimation | Solar irradiance components estimated from USCRN and Pirate Weather data | USCRN station |
+| GHI Measurement, DHI Estimation, DNI Estimation | Measured GHI from USCRN or DHI and DNI estimated from USCRN and Pirate Weather data | USCRN station |
 | NDFD Data | National Digital Forecast Database forecast from the National Weather Service | Latitude/longitude |
 
 ## Walkthrough
@@ -22,7 +22,7 @@ The available sources are:
 
 1. On the OMF home page, choose `weatherPull` from the New Model menu and give the model a name.
 2. The defaults pull hourly air temperature in °C (`tmpc`) for 2013 from ASOS station `LWD`. Copernicus download is off.
-3. Click Run Model. The model needs internet access. ASOS and USCRN pulls make a single request. Pirate Weather and the GHI/DHI/DNI estimators make one web request per day of the year (365 or 366 requests), so they take much longer.
+3. Click Run Model. The model needs internet access. ASOS, USCRN and GHI pulls make a single request. Pirate Weather and the DHI/DNI estimators make one web request per day of the year (365 or 366 requests), so they take much longer.
 
 ### Inputs
 
@@ -33,7 +33,7 @@ Under **Simulation Specs**, select a source to enable its inputs. Turning on Cop
 | Source (`source`) | `ASOS` | all | The data source; see the table above. The option values are `ASOS`, `USCRN`, `PirateWeather`, `NSRDB`, `tmy3`, `easySolarGhi`, `easySolarDhi`, `easySolarDni` and `ndfd`. |
 | Station - ASOS (`stationASOS`) | `LWD` | ASOS | A 3- or 4-letter ASOS/METAR station code. For US stations, leave off the leading `K` (for example, `LWD` rather than `KLWD`). For stations outside the US, keep the first letter. |
 | Station - USCRN (`stationUSCRN`) | `KY_Versailles_3_NNW` (shown as "KY_Versailles") | USCRN | A dropdown of 156 USCRN stations. The dropdown shows a short name; the full station name is what is sent. |
-| Year (`year`) | `2013` | historical sources and Copernicus | Four-digit calendar year. The GHI/DHI/DNI estimators need a year after 2008. NDFD always uses the current forecast. If Copernicus is also on, Year controls the ERA5 download only. |
+| Year (`year`) | `2013` | historical sources and Copernicus | Four-digit calendar year. The DHI/DNI estimators need a year after 2008. NDFD always uses the current forecast. If Copernicus is also on, Year controls the ERA5 download only. |
 | Latitude (`LatInput`) | `39.828362` | PirateWeather, NSRDB, tmy3, NDFD, Copernicus | Decimal degrees, north positive. |
 | Longitude (`LonInput`) | `-98.579490` | PirateWeather, NSRDB, tmy3, NDFD, Copernicus | Decimal degrees, east positive (US longitudes are negative). |
 | Weather Parameter - ASOS (`weatherParameterASOS`) | `tmpc` | ASOS | The variable to pull; see the parameter lists below. |
@@ -41,7 +41,7 @@ Under **Simulation Specs**, select a source to enable its inputs. Turning on Cop
 | Weather Parameter - PirateWeather (`weatherParameterPirateWeather`) | blank, so the first option (`precipIntensity`) is shown | PirateWeather | The variable to pull. |
 | Weather Parameter - NSRDB (`weatherParameterNSRDB`) | `Pressure` | NSRDB | The variable to pull. |
 | Weather Parameter - Tmy3 (`weatherParameterTmy3`) | `TBD`, so the first option is shown | tmy3 | 66 TMY3 columns. This source does not work. |
-| Station - GHI/DHI/DNI Estimation (`easySolarStation`) | `TX_Austin_33_NW` | GHI/DHI/DNI Estimation | The USCRN station whose measured solar radiation is used. The model looks up the station's latitude, longitude and time zone from a built-in table. |
+| Station - GHI/DHI/DNI Estimation (`easySolarStation`) | `TX_Austin_33_NW` | GHI/DHI/DNI Estimation | The USCRN station whose measured solar radiation is used. For DHI and DNI the model looks up the station's latitude, longitude and time zone from a built-in table. |
 | Weather Parameter - NDFD (`ndfdParam`) | blank, so the first option (`maxt`) is shown | NDFD | The NDFD forecast element. |
 
 Under "Climate Data Store Copernicus Weather Pulling":
@@ -120,12 +120,12 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   - It extracts the selected numeric column. Saved requests for `Surface Albedo Pressure` use the corrected `Surface Albedo` column.
   - The service uses a built-in API key.
 - **GHI/DHI/DNI Estimation:**
-  1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year.
+  1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
   2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, one request per day. Hours with no Pirate Weather data use 0.
   3. The model computes the solar zenith angle for each hour with NOAA's declination and equation-of-time approximation, in the station's time zone.
   4. A neural network stored at `omf/static/Neural_Net_National` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).
-  6. The model returns the GHI, DHI or DNI series, depending on the source chosen.
+  6. The model returns the requested DHI or DNI series.
 - **NDFD:**
   - Each run requests the selected element from the NWS XML service over HTTPS. The request starts at run time and covers ten weeks. The service typically returns a shorter forecast.
   - The first hour starts at the first forecast time in UTC. A forecast can cross December 31. Each value applies until its specified end time, or until the next forecast starts if no end time is supplied. A final value without an end time occupies one hour.
@@ -137,11 +137,11 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **Network access.** The model needs internet access, and each run depends on the outside service being available. NOAA, the Iowa Environmental Mesonet, Pirate Weather, NLR and Copernicus can change or retire their services. Not every station, year or variable has data. If a pull fails or returns mostly missing values, try another parameter, a nearby station, another year or another source.
 - **Shared API keys.**
   - The Pirate Weather, NSRDB and Copernicus API keys are built into the code and shared by every user of the OMF instance.
-  - Heavy use can hit the providers' rate limits. Pirate Weather and the estimators make 365 or more requests per run.
+  - Heavy use can hit the providers' rate limits. Pirate Weather and the DHI/DNI estimators make 365 or more requests per run.
 - **One variable per run.** Each run pulls one variable for one location.
 - **tmy3 does not work.** Selecting it raises an error, because the helper functions it calls are missing from `omf/weather.py`.
 - **GHI/DHI/DNI Estimation:**
-  - These sources need the optional TensorFlow dependency (the `ml` extra), which a standard install does not include.
+  - Only DHI and DNI need the optional TensorFlow dependency (the `ml` extra), which a standard install does not include.
   - DNI is not clipped, so values at hours when the sun is low or below the horizon can be unrealistic.
 - **Forecast data.** Check the reporting period for variables such as multi-hour precipitation. Repeated hourly entries for an accumulation describe the same forecast amount. Summing them would overstate precipitation.
 - **Copernicus:**
