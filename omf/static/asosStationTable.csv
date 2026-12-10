@@ -1,4 +1,4 @@
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
+Station Id,Station Name,County,State,Longitude,Latitude,Elevation,Time Zone
 PADK,ADAK NAS/MITCHELL,Aleutians West,AK,-176.646,51.878,4.0,America/Adak
 PAKH,AKHIOK,Lake & Peninsula,AK,-154.18,56.94,13.0,America/Anchorage
 PAUT,Akun,Aleutians East,AK,-165.6041,54.1446,20.6849,America/Nome
@@ -186,7 +186,6 @@ PAUO,WILLOW AIRPORT,Matanuska-Susitna,AK,-150.0517,61.7542,67.0,America/Anchorag
 PAWG,WRANGELL,Wrangell-Petersburg,AK,-132.3698,56.4843,13.0,America/Juneau
 WRG,Wrangler,Wrangell,AK,-132.3698,56.4843,12.9616,America/Sitka
 PAYA,YAKUTAT (ASOS),Skagway-Yakutat-Ango,AK,-139.6602,59.5033,9.0,America/Yakutat
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 EET,ALABASTER,Shelby,AL,-86.78,33.18,178.0,America/Chicago
 8A0,Albertville,Marshall,AL,-86.2558,34.2291,315.0,America/Chicago
 ALX,ALEXANDER_CITY,Tallapoosa,AL,-85.963,32.9147,209.0,America/Chicago
@@ -237,7 +236,6 @@ SCD,Sylacauga,Talladega,AL,-86.3055,33.1718,170.504,America/Chicago
 ASN,Talladega ,Talladega,AL,-86.0512,33.5695,155.316,America/Chicago
 TOI,TROY MUNICIPAL,Pike,AL,-86.0121,31.8604,121.0,America/Chicago
 TCL,TUSCALOOSA MUNI,Tuscaloosa,AL,-87.6161,33.2119,52.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ADF,Arkadelphia,Clark,AR,-93.0661,34.0998,57.5938,America/Chicago
 M89,Arkadeplhia,Clark,AR,-93.0661,34.0998,56.0,America/Chicago
 BVX,BATESVILLE (AWOS),Independence,AR,-91.6472,35.7261,141.0,America/Chicago
@@ -275,7 +273,6 @@ SGT,STUTTGART (AWOS),Prairie,AR,-91.575,34.5995,68.0,America/Chicago
 TXK,TEXARKANA RGNL/WEBB,Miller,AR,-93.991,33.4537,119.0,America/Chicago
 ARG,WALNUT RIDGE (AWOS),Lawrence,AR,-90.9251,36.1247,83.0,America/Chicago
 AWM,WEST MEMPHIS MUNI,Crittenden,AR,-90.2344,35.1351,65.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BXK,Buckeye,Maricopa,AZ,-112.6862,33.4204,311.2,America/Phoenix
 IFP,BULL HEAD CITY,Mohave,AZ,-114.5595,35.1574,167.0,America/Phoenix
 CGZ,CASA GRANDA (AWOS),Pinal,AZ,-111.7668,32.9549,446.0,America/Phoenix
@@ -321,7 +318,6 @@ RQE,WINDOW ROCK (WAS P34),Apache,AZ,-109.0614,35.6575,2054.0,America/Denver
 INW,WINSLOW (AUT),Navajo,AZ,-110.7225,35.0219,1488.0,America/Phoenix
 YUM,YUMA INTL AIRPORT,Yuma,AZ,-114.606,32.6566,63.0,America/Phoenix
 NYL,YUMA MCAS,Yuma,AZ,-114.606,32.6566,65.0,America/Phoenix
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AAT,ALTURAS (WAS O00),Modoc,CA,-120.5644,41.4914,1333.0,America/Los_Angeles
 ACV,ARCATA/EUREKA ARPT,Humboldt,CA,-124.1086,40.9781,66.0,America/Los_Angeles
 AUN,AURBURN MUNICIPAL AIRPORT,El Dorado,CA,-121.0817,38.9548,467.0,America/Los_Angeles
@@ -473,7 +469,6 @@ VCV,VICTORVILLE,San Bernardino,CA,-117.383,34.5975,876.0,America/Los_Angeles
 VIS,VISALIA MUNI (AWOS),Tulare,CA,-119.3929,36.3187,89.0,America/Los_Angeles
 WVI,Watsonville,Santa Cruz,CA,-121.79,36.9394,49.7,America/Los_Angeles
 O54,Weaverville,Trinity,CA,-122.9223,40.7473,716.0,America/Los_Angeles
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AFF,AIR FORCE ACADEMY,El Paso,CO,-104.8128,38.9697,2003.0,America/Denver
 AKO,AKRON/WASHINGTON CO,Washington,CO,-103.222,40.1756,1431.0,America/Denver
 ALS,ALAMOSA MUNI(AWOS),Alamosa,CO,-105.8614,37.4389,2299.0,America/Denver
@@ -544,7 +539,6 @@ C07,Walton Peak,Routt,CO,-106.6992,40.3544,3210.79,America/Denver
 CPW,WOLF CREEK PASS (CDOT),Mineral,CO,-106.8,37.45,3584.0,America/Denver
 2V5,Wray,Yuma,CO,-102.241,40.1003,1117.7,America/Denver
 2V6,Yuma,Yuma,CO,-102.7128,40.1046,1255.88,America/Denver
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BDR,Bridgeport/Sikorsky,Fairfield,CT,-73.1289,41.1583,5.0,America/New_York
 SNC,Chester,Middlesex,CT,-72.5059,41.3839,126.8,America/New_York
 DXR,DANBURY MUNICIPAL,Fairfield,CT,-73.48,41.37,139.0,America/New_York
@@ -555,12 +549,10 @@ MMK,MERIDEN MARKHAM MUNI AIRPORT,New Haven,CT,-72.83,41.51,31.0,America/New_York
 HVN,NEW HAVEN/TWEED,New Haven,CT,-72.8868,41.2638,4.0,America/New_York
 OXC,OXFORD (AWOS),New Haven,CT,-73.1354,41.4741,222.0,America/New_York
 IJD,WILLIMANTIC (ASOS),Windham,CT,-72.1836,41.7419,76.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 33N,Cheswold,Kent,DE,-75.6005,39.2187,13.9957,America/New_York
 DOV,DOVER AFB,Kent,DE,-75.466,39.1295,9.0,America/New_York
 GED,GEORGETOWN/SUSSEX,Sussex,DE,-75.3589,38.6892,16.0,America/New_York
 ILG,WILMINGTON AIRPORT,New Castle,DE,-75.6008,39.6728,24.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AAF,APALACHICOLA MUNI (ASOS),Franklin,FL,-85.0274,29.7276,6.0,America/New_York
 AGR,Avon Park,Polk,FL,-81.3416,27.6478,21.8031,America/New_York
 BOW,Bartow,Polk,FL,-81.7834,27.9434,38.1,America/New_York
@@ -665,7 +657,6 @@ X60,Williston,Levy,FL,-82.4719,29.3557,25.3371,America/New_York
 GIF,WINTER HAVEN (ASOS),Polk,FL,-81.7533,28.0629,44.0,America/New_York
 SUA,WITHAM FIELD AIRPORT/STUART,Martin,FL,-80.22,27.18,6.0,America/New_York
 ZPH,Zephyrville,Pasco,FL,-82.1559,28.2281,29.1026,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ABY,ALBANY MUNICIPAL,Dougherty,GA,-84.1945,31.5355,59.0,America/New_York
 AMG,ALMA/BACON CO.,Bacon,GA,-82.5066,31.5361,61.0,America/New_York
 ACJ,Americus,Sumter,GA,-84.1889,32.1108,143.0,America/New_York
@@ -752,7 +743,6 @@ WRB,WARNER ROBINS AFB,Houston,GA,-83.5918,32.6401,90.0,America/New_York
 IIY,Washington,Wilkes,GA,-82.8158,33.7794,191.419,America/New_York
 AYS,WAYCROSS/WARE CO.,Ware,GA,-82.3955,31.2491,46.0,America/New_York
 WDR,WINDER,Barrow,GA,-83.6674,33.9829,287.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 PHSF,BRADSHAW_AAF/HAWAII,Hawaii,HI,-155.5538,19.76,1887.0,Pacific/Honolulu
 PHHN,HANA/MAUI,Maui,HI,-156.0156,20.7945,26.0,Pacific/Honolulu
 PHIK,Hickman AFB,Honolulu,HI,-157.9224,21.3187,5.84233,Pacific/Honolulu
@@ -769,7 +759,6 @@ PHLI,LIHUE/KAUAI_ISLAND_(ASOS),Kauai,HI,-159.3406,21.9839,45.0,Pacific/Honolulu
 PHMK,MOLOKAI_(ASOS),Maui,HI,-157.0963,21.1529,137.0,Pacific/Honolulu
 PMDY,Sand Island,Kauai,HI,-177.3756,28.2082,7.68665,Pacific/Midway
 PHHI,WHEELER_AFB/OAHU,Honolulu,HI,-158.0443,21.4776,255.0,Pacific/Honolulu
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AMW,Ames,Story,IA,-93.6185,41.9904,280.0,America/Chicago
 BRL,BURLINGTON,Des Moines,IA,-91.1255,40.7729,213.0,America/Chicago
 CID,CEDAR RAPIDS,Linn,IA,-91.7246,41.8829,265.0,America/Chicago
@@ -785,7 +774,6 @@ DVN,QUAD CITIES,Scott,IA,-90.5948,41.6133,229.0,America/Chicago
 SUX,SIOUX CITY,Woodbury,IA,-96.3795,42.3917,336.0,America/Chicago
 SPW,SPENCER,Clay,IA,-95.2101,43.1682,403.0,America/Chicago
 ALO,Waterloo,Black Hawk,IA,-92.4013,42.5544,268.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BOI,BOISE MUNICIPAL,Owyhee,ID,-116.2406,43.5667,874.0,America/Boise
 65S,Bonners Ferry,Boundary,ID,-116.2952,48.726,711.0,America/Los_Angeles
 BYI,BURLEY MUNICIPAL,Cassia,ID,-113.7715,42.5426,1265.0,America/Boise
@@ -813,7 +801,6 @@ U78,SODA SPRINGS/TIGERT,Caribou,ID,-111.5799,42.6416,1780.0,America/Boise
 S14,SPENCER,Clark,ID,-112.1833,44.35,1800.0,America/Boise
 SNT,Stanley Ranger Station,Custer,ID,-114.9269,44.1708,1979.94,America/Boise
 TWF,TWIN FALLS/JOSLIN,Twin Falls,ID,-114.4878,42.4818,1265.0,America/Boise
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ALN,ALTON/ST LOUIS R,Madison,IL,-90.046,38.8899,166.0,America/Chicago
 BMI,BLOOMINGTON/NORM,Mclean,IL,-88.9159,40.4771,267.0,America/Chicago
 CPS,CAHOKIA/ST LOUIS,St. Charles,IL,-90.1562,38.5707,126.0,America/Chicago
@@ -875,7 +862,6 @@ SPI,SPRINGFIELD,Sangamon,IL,-89.6839,39.8447,181.0,America/Chicago
 SQI,STERLING ROCKFAL,Whiteside,IL,-89.6763,41.7428,197.0,America/Chicago
 TAZ,TAYLORVILLE,Sangamon,IL,-89.3278,39.5342,190.0,America/Chicago
 UGN,WAUKEGAN,Lake,IL,-87.8679,42.4222,222.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AID,ANDERSON MUNICIP,Henry,IN,-85.613,40.1086,280.0,America/Indiana/Indianapolis
 ANQ,Angola,Steuben,IN,-85.0835,41.6397,293.448,America/Indiana/Indianapolis
 GWB,Auburn,De Kalb,IN,-85.0644,41.3072,268.2,America/Indiana/Indianapolis
@@ -924,7 +910,6 @@ SBN,SOUTH BEND,St. Joseph,IN,-86.3164,41.7072,237.0,America/Indiana/Indianapolis
 HUF,TERRE HAUTE,Vigo,IN,-87.3076,39.4515,179.0,America/Indiana/Indianapolis
 VPZ,VALPARAISO,Porter,IN,-87.0071,41.454,231.0,America/Chicago
 ASW,WARSAW MUNI,Kosciusko,IN,-85.8401,41.2747,259.0,America/Indiana/Indianapolis
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 3AU,Augusta,Butler,KS,-97.0779,37.6716,405.839,America/Chicago
 1K1,Benton,Butler,KS,-97.1132,37.7744,413.555,America/Chicago
 UKL,Burlington,Coffey,KS,-95.725,38.3025,357.5,America/Chicago
@@ -978,7 +963,6 @@ ICT,WICHITA,Sedgwick,KS,-97.43,37.65,408.0,America/Chicago
 AAO,WICHITA (AAO),Sedgwick,KS,-97.22,37.75,433.0,America/Chicago
 BEC,Wichita Beech Factory,Sedgwick,KS,-97.215,37.6945,424.671,America/Chicago
 WLD,WINFIELD,Cowley,KS,-97.0369,37.1681,351.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 DWU,Ashland,Greenup,KY,-82.738,38.5545,165.281,America/New_York
 BRY,Bardstown - Samuels Field,Nelson,KY,-85.4996,37.8143,194.31,America/New_York
 SJS,Big Sandy,Martin,KY,-82.6367,37.751,363.95,America/New_York
@@ -1018,7 +1002,6 @@ I39,Richmond,Madison,KY,-84.3323,37.6308,309.0,America/New_York
 SME,SOMERSET(AWOS),Pulaski,KY,-84.6156,37.0536,283.0,America/New_York
 AAS,Taylor County,Taylor,KY,-85.3151,37.3569,269.409,America/New_York
 BYL,Williamsburg,Whitley,KY,-84.1995,36.795,353.963,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 IYA,Abbeville,Vermilion,LA,-92.0842,29.9758,5.0,America/Chicago
 0R3,Abbeville,Vermilion,LA,-92.0842,29.9758,4.6,America/Chicago
 ESF,ALEXANDRIA/ESLER,Rapides,LA,-92.2958,31.3949,34.0,America/Chicago
@@ -1113,7 +1096,6 @@ TVR,Vicksburg / Tallulah,Madison,LA,-91.0299,32.3481,28.1093,America/Chicago
 0R4,Vidalia,Concordia,LA,-91.5065,31.562,14.5318,America/Chicago
 VOA,Viosca Knoll,GMZ013,GM,-87.781,29.229,0.0,America/Chicago
 W60,W. CAMERON 560,GMZ470,GM,-93.35,29.15,1.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BVY,BEVERLY MUNICIPAL,Essex,MA,-70.9161,42.5841,33.0,America/New_York
 BOS,BOSTON/LOGAN INTL,Suffolk,MA,-71.0097,42.3606,9.0,America/New_York
 CQX,CHATHAM MUNI ARPT,Barnstable,MA,-69.9933,41.6875,19.0,America/New_York
@@ -1138,7 +1120,6 @@ PVC,PROVINCETOWN (AWOS),Barnstable,MA,-70.22,42.07,2.0,America/New_York
 TAN,TAUNTON MUNI AIRPORT,Bristol,MA,-71.0211,41.8756,13.0,America/New_York
 BAF,WESTFIELD/BARNES,Hampden,MA,-72.7161,42.1578,83.0,America/New_York
 ORH,WORCESTER (AMOS),Worcester,MA,-71.8757,42.2673,308.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ADW,ANDREWS AFB,Prince Georges,MD,-76.867,38.8108,86.0,America/New_York
 NAK,Annapolis,Anne Arundel,MD,-76.4891,38.9913,1.33359,America/New_York
 DMH,BALTIMORE INNER HARBOR,Baltimore City,MD,-76.61,39.28,6.0,America/New_York
@@ -1163,7 +1144,6 @@ SBY,SALISBURY REGIONAL,Worcester,MD,-75.5103,38.3405,16.0,America/New_York
 W29,Stevensville,Queen Annes,MD,-76.3296,38.9764,5.0,America/New_York
 NUI,St Inigoes,St Marys,MD,-76.4285,38.146,6.7,America/New_York
 DMW,Westminster,Carroll,MD,-77.0077,39.6083,240.5,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 LEW,AUBURN-LEWISTON,Cumberland,ME,-70.2835,44.0485,88.0,America/New_York
 AUG,AUGUSTA STATE ARPT,Lincoln,ME,-69.8,44.32,107.0,America/New_York
 BGR,BANGOR INTL ARPT,Hancock,ME,-68.8281,44.8074,59.0,America/New_York
@@ -1185,7 +1165,6 @@ RKD,ROCKLAND/KNOX(AWOS),Knox,ME,-69.0993,44.0601,17.0,America/New_York
 SFM,SANFORD MUNI (AWOS),York,ME,-70.708,43.3939,74.0,America/New_York
 WVL,WATERVILLE (AWOS),Kennebec,ME,-69.6755,44.5333,101.0,America/New_York
 IWI,WISCASSET,Lincoln,ME,-69.7126,43.9614,21.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ADG,ADRIAN          ,Fulton,MI,-84.0773,41.8677,241.0,America/Detroit
 AMN,Alma,Gratiot,MI,-84.6879,43.3221,229.8,America/Detroit
 APN,ALPENA,Alpena,MI,-83.5644,45.0717,210.0,America/Detroit
@@ -1262,7 +1241,6 @@ HAI,Three Rivers,St. Joseph,MI,-85.5934,41.9597,251.0,America/Detroit
 TVC,TRAVERSE CIT,Grand Traverse,MI,-85.5824,44.7416,190.0,America/Detroit
 VLL,Troy,Oakland,MI,-83.1779,42.5429,222.0,America/Detroit
 Y31,West Branch,Ogemaw,MI,-84.1798,44.2448,261.813,America/Detroit
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AIT,AITKIN NDB,Aitkin,MN,-93.6768,46.5484,367.0,America/Chicago
 AEL,ALBERT LEA,Freeborn,MN,-93.3672,43.6815,383.0,America/Chicago
 AXN,ALEXANDRIA,Douglas,MN,-95.3947,45.8663,433.0,America/Chicago
@@ -1369,7 +1347,6 @@ ILL,WILLMAR/RICE,Kandiyohi,MN,-95.0888,45.1157,344.0,America/Chicago
 MWM,WINDOM MUNI AIRP,Cottonwood,MN,-95.1094,43.9134,430.0,America/Chicago
 ONA,WINONA MUNI,Buffalo,MN,-91.7083,44.0772,200.0,America/Chicago
 OTG,WORTHINGTON,Nobles,MN,-95.5792,43.6551,480.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 VER,Booneville,Cooper,MO,-92.6827,38.9467,218.0,America/Chicago
 BBG,Branson,Taney,MO,-93.2005,36.5321,397.0,America/Chicago
 FWB,Branson West Muni,Stone,MO,-93.4022,36.6985,393.81,America/Chicago
@@ -1418,7 +1395,6 @@ RAW,Warsaw,Benton,MO,-93.3454,38.3469,285.56,America/Chicago
 FYG,Washington,Warren,MO,-90.9938,38.5876,146.343,America/Chicago
 UNO,WEST PLAINS,Howell,MO,-91.9027,36.8784,372.0,America/Chicago
 SZL,WHITEMAN AFB,Pettis,MO,-93.548,38.7303,265.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 M40,Aberdeen,Monroe,MS,-88.4897,33.8738,67.6483,America/Chicago
 PMU,Batesville,Panola,MS,-89.8929,34.3635,65.7121,America/Chicago
 HSA,BAY_ST._LOUIS,Hancock,MS,-89.4546,30.3678,7.0,America/Chicago
@@ -1460,7 +1436,6 @@ TUP,TUPELO/C.D. LEMONS,Lee,MS,-88.7711,34.2608,110.0,America/Chicago
 VKS,Vicksburg,Warren,MS,-90.9282,32.2391,30.1164,America/Chicago
 DLP,West Delta,GMZ552,GM,-89.5472,29.1214,0.0,America/Chicago
 5A6,Winona,Montgomery,MS,-89.7302,33.465,106.493,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BHK,BAKER,Fallon,MT,-104.2595,46.3476,906.0,America/Denver
 BIL,BILLINGS/LOGAN INTL,Yellowstone,MT,-108.5422,45.8069,1088.0,America/Denver
 BZN,BOZEMAN/GALLATIN,Gallatin,MT,-111.1608,45.7881,1364.0,America/Denver
@@ -1498,7 +1473,6 @@ SDY,SIDNEY-RICHLAND,Richland,MT,-104.1926,47.7069,605.0,America/Denver
 WYS,West Yellowstone,Fremont,MT,-111.1176,44.6884,2026.6,America/Denver
 WEY,WEST YELLOWSTONE,Fremont,MT,-111.1,44.65,2031.0,America/Denver
 OLF,WOLF POINT INTL,Roosevelt,MT,-105.5751,48.0945,605.0,America/Denver
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ASJ,AHOSKIE_TRI_COU,Hertford,NC,-77.17,36.3,21.0,America/New_York
 VUJ,ALBEMARLE,Stanly,NC,-80.1508,35.4167,186.0,America/New_York
 RHP,ANDREWS-MURPHY_AIRPORT,Cherokee,NC,-83.863,35.1952,518.0,America/New_York
@@ -1576,7 +1550,6 @@ TNB,WATAUGA_CNTY_HOSP_HELIP,Watauga,NC,-81.65,36.2,959.0,America/New_York
 IGX,WILLIAMS_AIRPORT_(ASOS),Chatham,NC,-79.0642,35.9333,155.0,America/New_York
 ILM,WILMINGTON/NEW_HAN_(ASOS),New Hanover,NC,-77.9,34.27,10.0,America/New_York
 INT,WINSTON-SALEM/SMITH_(ASOS),Forsyth,NC,-80.222,36.1337,296.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 20U,Beach Beach,Golden Valley,ND,-103.9821,46.9252,840.0,America/Denver
 BIS,BISMARCK,Burleigh,ND,-100.7458,46.7727,506.0,America/Chicago
 BPP,Bowman,Bowman,ND,-103.4281,46.187,901.6,America/Denver
@@ -1614,7 +1587,6 @@ BWP,Wahpeton,Richland,ND,-96.6074,46.2441,294.7,America/Chicago
 96D,Walhalla,Pembina,ND,-97.9028,48.9406,287.0,America/Chicago
 S25,Watford,Mckenzie,ND,-103.2552,47.7966,642.0,America/Chicago
 ISN,WILLISTON,Williams,ND,-103.6366,48.1738,581.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ANW,AINSWORTH MUNICI,Brown,NE,-99.993,42.5792,787.113,America/Chicago
 BVN,Albion,Boone,NE,-98.0558,41.7286,545.36,America/Chicago
 AIA,ALLIANCE,Box Butte,NE,-102.8,42.0572,1195.58,America/Denver
@@ -1656,7 +1628,6 @@ VTN,VALENTINE,Cherry,NE,-100.5489,42.8567,789.239,America/Chicago
 AHQ,Wahoo,Saunders,NE,-96.5946,41.2406,370.219,America/Chicago
 LCG,Wayne,Wayne,NE,-96.9814,42.2419,432.564,America/Chicago
 JYR,York,Merrick,NE,-97.6228,40.8967,504.64,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BML,BERLIN MUNICIPAL,Coos,NH,-71.1786,44.5761,353.0,America/New_York
 CON,CONCORD MUNICIPAL,Hillsborough,NH,-71.5011,43.1953,105.0,America/New_York
 AFN,JAFFREY MUNICIPAL,Cheshire,NH,-72.003,42.8051,317.0,America/New_York
@@ -1670,7 +1641,6 @@ PSM,PEASE AFB/PORTSMOUT,York,NH,-70.8233,43.0779,31.0,America/New_York
 1P1,Plymouth,Grafton,NH,-71.7537,43.7792,153.9,America/New_York
 DAW,ROCHESTER (WAS 6B1),York,NH,-70.92,43.28,104.0,America/New_York
 HIE,WHITEFIELD (ASOS),Grafton,NH,-71.5445,44.3676,319.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 12N,ANDOVER/AEROFLEX-ANDOVER AIRPORT,Morris,NJ,-74.7367,41.0089,178.0,America/New_York
 ACY,ATLANTIC CITY INTL,Atlantic,NJ,-74.5772,39.4576,20.0,America/New_York
 BLM,BELMAR-FARMDALE,Monmouth,NJ,-74.13,40.18,48.0,America/New_York
@@ -1689,7 +1659,6 @@ MJX,Toms River,Ocean,NJ,-74.2924,39.9275,25.0,America/New_York
 TTN,TRENTON/MERCER CO.,Mercer,NJ,-74.8159,40.2768,65.0,America/New_York
 WWD,WILDWOOD(AWOS),Cape May,NJ,-74.9083,39.0085,7.0,America/New_York
 OBI,Woodbine,Cape May,NJ,-74.7948,39.2191,10.5166,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ALM,ALAMOGORDO-WHITE,Otero,NM,-105.9906,32.8399,1279.0,America/Denver
 AEG,ALBUQUERQUE/DOUBLE EAGLE II APT,Bernalillo,NM,-106.7952,35.1452,1779.0,America/Denver
 ABQ,ALBUQUERQUE INTL,Bernalillo,NM,-106.6155,35.0419,1620.0,America/Denver
@@ -1731,7 +1700,6 @@ SKX,TAOS MUNI APT(AWOS),Taos,NM,-105.6724,36.4582,2161.0,America/Denver
 4SL,TORREON,Sandoval,NM,-107.1833,35.8,2106.0,America/Denver
 TCS,TRUTH OR CONSEQUENC,Sierra,NM,-107.2681,33.2367,1481.0,America/Denver
 TCC,TUCUMCARI MUNICIPAL,Quay,NM,-103.6032,35.1828,1239.0,America/Denver
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 TMT,Austin,Lander,NV,-117.1971,39.4643,1749.34,America/Los_Angeles
 U31,AUSTIN,Lander,NV,-117.0833,39.5,2014.0,America/Los_Angeles
 BAM,Battle Mountain,Lander,NV,-116.8743,40.599,1382.36,America/Los_Angeles
@@ -1760,7 +1728,6 @@ BJN,TONOPAH RANGE74 ,Inyo,NV,-116.2642,37.6142,1756.0,America/Los_Angeles
 9BB,WELLS,Elko,NV,-114.9667,41.1167,1723.0,America/Los_Angeles
 AWH,WILDHORSE RES/ELKO,Elko,NV,-115.784,41.666,1902.0,America/Los_Angeles
 WMC,WINNEMUCCA MUNI,Humboldt,NV,-117.8072,40.9019,1315.0,America/Los_Angeles
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ALB,ALBANY COUNTY ARPT,Albany,NY,-73.8036,42.7576,89.0,America/New_York
 GVQ,Batavia,Genesee,NY,-78.1675,43.0317,275.451,America/New_York
 BGM,BINGHAMTON/BROOME,Broome,NY,-75.9797,42.2086,497.0,America/New_York
@@ -1809,7 +1776,6 @@ ELZ,WELLSVILLE MUNICIPAL AIRPORT,Allegany,NY,-77.99,42.11,647.0,America/New_York
 FOK,WESTHAMPTON BEACH,Suffolk,NY,-72.6318,40.8436,20.0,America/New_York
 HPN,WHITE PLAINS,Westchester,NY,-73.7075,41.0669,134.0,America/New_York
 SDC,Williamson,Wayne,NY,-77.1195,43.2346,127.863,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AKR,Akron,Summit,OH,-81.4669,41.0375,325.0,America/New_York
 CAK,Akron / Canton,Carroll,OH,-81.4422,40.9161,374.0,America/New_York
 UNI,Albany,Athens,OH,-82.2293,39.2119,233.5,America/New_York
@@ -1866,7 +1832,6 @@ BJJ,WOOSTER,Wayne,OH,-81.8882,40.8748,343.0,America/New_York
 FFO,WRIGHT PATERSON,Clark,OH,-84.0483,39.8261,251.0,America/New_York
 YNG,YOUNGSTOWN,Trumbull,OH,-80.6739,41.2544,360.0,America/New_York
 ZZV,ZANESVILLE,Muskingum,OH,-81.8921,39.9445,268.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ADH,ADA_MUNICIPAL_AIRPORT,Pontotoc,OK,-96.6712,34.8043,310.0,America/Chicago
 AXS,Altus,Jackson,OK,-99.3385,34.6988,436.8,America/Chicago
 LTS,ALTUS AFB,Tillman,OK,-99.2667,34.6671,420.0,America/Chicago
@@ -1921,7 +1886,6 @@ END,VANCE AFB/ENID,Garfield,OK,-97.9165,36.3392,398.0,America/Chicago
 JWG,WATONGA,Blaine,OK,-98.4207,35.8647,472.0,America/Chicago
 OJA,Weatherford,Custer,OK,-98.6685,35.5448,489.2,America/Chicago
 WWR,WEST WOODWARD,Ellis,OK,-99.5227,36.438,667.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AST,ASTORIA/CLATSOP,Clatsop,OR,-123.8825,46.1569,7.0,America/Los_Angeles
 UAO,AURORA STATE,Marion,OR,-122.77,45.25,60.0,America/Los_Angeles
 BKE,BAKER MUNICIPAL,Baker,OR,-117.8091,44.8374,1027.0,America/Los_Angeles
@@ -1962,7 +1926,6 @@ SPB,SCAPPOOSE INDUSTRIAL APK (1S4),Washington,OR,-122.86,45.77,17.0,America/Los_
 SXT,SEXTON SUMMIT(AMOS),Josephine,OR,-123.3642,42.6003,1171.0,America/Los_Angeles
 DLS,THE DALLES MUNI,Wasco,OR,-121.1673,45.6186,74.0,America/Los_Angeles
 TMK,Tillamook,Tillamook,OR,-123.8144,45.4182,11.0,America/Los_Angeles
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 XLL,Allentown,Lehigh,PA,-75.4883,40.5703,122.0,America/New_York
 JVU,Allentown,Lehigh,PA,-75.4883,40.5703,122.0,America/New_York
 ABE,ALLENTOWN-BETHLEHEM,Lehigh,PA,-75.4492,40.6508,117.0,America/New_York
@@ -2011,14 +1974,12 @@ OQN,West Chester,Chester,PA,-75.5803,39.9889,139.362,America/New_York
 AVP,WILKES-BARRE/SCRANT,Luzerne,PA,-75.7227,41.3335,289.0,America/New_York
 IPT,WILLIAMSPORT,Lycoming,PA,-76.9217,41.2433,160.0,America/New_York
 NXX,WILLOW GROVE NAS,Montgomery,PA,-75.15,40.2,110.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BID,BLOCK ISLAND (AWOS),Washington,RI,-71.58,41.17,33.0,America/New_York
 UUU,NEWPORT,Bristol,RI,-71.2815,41.5324,29.0,America/New_York
 OQU,N. KINGSTON/QUONSET,Washington,RI,-71.4121,41.5971,6.0,America/New_York
 SFZ,PAWTUCKET (AWOS),Providence,RI,-71.4914,41.9208,134.0,America/New_York
 PVD,PROVIDENCE/GREEN,Kent,RI,-71.4325,41.7219,19.0,America/New_York
 WST,Westerly,New London,RI,-71.7989,41.3497,24.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AIK,Aiken,Aiken,SC,-81.685,33.6494,160.9,America/New_York
 AQX,Allendale,Allendale,SC,-81.2703,32.9951,48.7062,America/New_York
 AND,ANDERSON CO AIRPORT,Anderson,SC,-82.7094,34.4946,238.0,America/New_York
@@ -2065,7 +2026,6 @@ DYB,Summersville,Charleston,SC,-80.2793,33.0634,17.1,America/New_York
 SMS,Sumter,Sumter,SC,-80.3613,33.995,55.5,America/New_York
 RBW,Walterboro,Colleton,SC,-80.6406,32.921,30.8,America/New_York
 FDW,Winnsboro,Fairfield,SC,-81.1088,34.3155,175.9,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ABR,ABERDEEN,Brown,SD,-98.42,45.45,394.998,America/Chicago
 EFC,BELLE FOURCHE,Butte,SD,-103.862,44.7342,966.0,America/Denver
 BRA,BRANDT          ,Brookings,SD,-96.85,44.6833,520.502,America/Chicago
@@ -2093,7 +2053,6 @@ ATY,WATERTOWN,Codington,SD,-97.1547,44.914,525.882,America/Chicago
 SFD,Winner,Tripp,SD,-99.8421,43.3902,612.307,America/Chicago
 ICR,WINNER,Tripp,SD,-99.8422,43.3903,611.932,America/Chicago
 YKN,YANKTON,Yankton,SD,-97.3859,42.9167,389.539,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 MMI,Athens ,Mcminn,TN,-84.5626,35.3973,245.046,America/New_York
 M08,Bolivar,Hardeman,TN,-89.0434,35.2145,149.56,America/Chicago
 TRI,BRISTOL/TRI-CITY,Sullivan,TN,-82.4074,36.4752,463.0,America/New_York
@@ -2145,7 +2104,6 @@ M91,Springfield,Robertson,TN,-86.9189,36.5363,211.108,America/Chicago
 XNX,Sumner,Sumner,TN,-86.4084,36.3751,167.92,America/Chicago
 THA,Tullahoma,Coffee,TN,-86.2467,35.38,326.264,America/Chicago
 BGF,Winchester,Franklin,TN,-86.0662,35.1775,296.237,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 ABI,ABILENE MUNICIPAL,Taylor,TX,-99.6819,32.4113,546.0,America/Chicago
 ALI,ALICE INTL AIRPORT,Jim Wells,TX,-98.0269,27.7409,54.0,America/Chicago
 E38,ALPINE,Brewster,TX,-103.684,30.384,1376.0,America/Chicago
@@ -2360,7 +2318,6 @@ SPS,WICHITA FALLS/SHEP,Wichita,TX,-98.4928,33.9786,314.0,America/Chicago
 INK,WINK/WINKLER CO.,Reeves,TX,-103.2,31.78,859.0,America/Chicago
 APY,Zapata,Zapata,TX,-99.2489,26.9688,128.6,America/Chicago
 VKY,Zapata-Yorktowntlat,GMZ577,GM,-88.441,29.248,0.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BDG,Blanding,San Juan,UT,-109.4831,37.5828,1774.18,America/Denver
 4BL,BLANDING,San Juan,UT,-109.4667,37.6167,1840.0,America/Denver
 BMC,Brigham City,Box Elder,UT,-112.0622,41.5524,1289.94,America/Denver
@@ -2392,7 +2349,6 @@ TVY,Tooele,Tooele,UT,-112.3508,40.6126,1310.59,America/Denver
 T62,TOOELE,Tooele,UT,-112.3,40.3167,1628.0,America/Denver
 VEL,VERNAL,Uintah,UT,-109.5099,40.4409,1608.0,America/Denver
 ENV,WENDOVER (AUT),Tooele,UT,-114.0309,40.7187,1292.0,America/Denver
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 VJI,ABINGTON,Washington,VA,-82.0333,36.6871,631.0,America/New_York
 BKT,Blackstone,Nottoway,VA,-77.9575,37.0742,125.723,America/New_York
 VBW,Bridgewater,Rockingham,VA,-78.9603,38.3667,349.153,America/New_York
@@ -2465,7 +2421,6 @@ FYJ,WEST_POINT,New Kent,VA,-76.7647,37.5211,7.0,America/New_York
 JGG,WILLIAMSBURG,Surry,VA,-76.7161,37.2392,15.0,America/New_York
 OKV,WINCHESTER RGNL,Winchester,VA,-78.1444,39.1435,222.0,America/New_York
 LNP,WISE/LONESOME PINE,Wise,VA,-82.53,36.9875,817.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 MPV,BARRE-MONTPELIER,Orange,VT,-72.5623,44.2035,355.0,America/New_York
 DDH,BENNINGTON STATE (WAS 5B5),Bennington,VT,-73.2461,42.8912,252.0,America/New_York
 BTV,BURLINGTON INTL,Chittenden,VT,-73.15,44.47,104.0,America/New_York
@@ -2477,7 +2432,6 @@ EFK,Newport,Orleans,VT,-72.2292,44.8888,283.5,America/New_York
 RUT,RUTLAND STATE(AWOS),Rutland,VT,-72.95,43.53,240.0,America/New_York
 VSF,SPRINGFIELD/HARTNES,Windsor,VT,-72.5173,43.3436,176.0,America/New_York
 1V4,ST. JOHNSBURY(AMOS),Caledonia,VT,-72.02,44.42,217.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AWO,ARLINGTON MUNI,Snohomish,WA,-122.159,48.1608,42.0,America/Los_Angeles
 BLI,BELLINGHAM INTL,Whatcom,WA,-122.5375,48.7927,48.0,America/Los_Angeles
 PWT,BREMERTON NTNL AWOS,Kitsap,WA,-122.7648,47.4903,147.0,America/Los_Angeles
@@ -2525,7 +2479,6 @@ EAT,WENATCHEE/PANGBORN,Kittitas,WA,-120.207,47.399,379.0,America/Los_Angeles
 NUW,WHIDBEY ISLAND NAS,Skagit,WA,-122.656,48.3518,14.0,America/Los_Angeles
 YKM,YAKIMA AIR TERMINAL,Yakima,WA,-120.5441,46.5682,325.0,America/Los_Angeles
 1QW,Yakima Training,Kittitas,WA,-120.1667,46.8,903.84,America/Los_Angeles
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 AIG,ANTIGO,Shawano,WI,-89.1107,45.1542,464.0,America/Chicago
 ATW,APPLETON/OUTAGAM,Outagamie,WI,-88.5191,44.2581,280.0,America/Chicago
 ASX,Ashland,Ashland,WI,-90.9189,46.5487,249.225,America/Chicago
@@ -2597,7 +2550,6 @@ AUW,WAUSAU,Marathon,WI,-89.6266,44.9262,362.0,America/Chicago
 Y50,Wautoma,Waushara,WI,-89.3045,44.0416,261.8,America/Chicago
 ETB,WEST BEND,Washington,WI,-88.1279,43.4222,270.0,America/Chicago
 ISW,WISCONSIN RAPIDS,Wood,WI,-89.8369,44.3592,307.0,America/Chicago
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 BKW,BECKLEY MEMORIAL,Raleigh,WV,-81.1242,37.7873,766.0,America/New_York
 BLF,BLUEFIELD/MERCER CO,Bland,WV,-81.2077,37.2958,871.0,America/New_York
 W22,BUCKHANNON,Upshur,WV,-80.2737,39.0005,498.0,America/New_York
@@ -2615,7 +2567,6 @@ I16,PINEVILLE,Wyoming,WV,-81.56,37.6,544.0,America/New_York
 3I2,Point Pleasant,Gallia,WV,-82.0986,38.9146,196.0,America/New_York
 48I,Sutton,Webster,WV,-80.6518,38.687,387.0,America/New_York
 HLG,WHEELING/OHIO CO.,Jefferson,WV,-80.6463,40.175,365.0,America/New_York
-Station Id,Station Name,County,State,Latitude,Longitude,Elevation,Time Zone
 TMH,20 MILE HILL    ,Natrona,WY,-106.3333,43.1167,1743.0,America/Denver
 AFO,Afton,Lincoln,WY,-110.9422,42.7112,1882.1,America/Denver
 46U,Alpine,Lincoln,WY,-111.0424,43.1846,1713.61,America/Denver
