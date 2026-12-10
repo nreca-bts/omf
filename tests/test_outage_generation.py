@@ -26,3 +26,14 @@ class OutageGenerationTests(unittest.TestCase):
         self.assertEqual(fit.call_args.args[0]['Fault Type'].tolist(), ['TLG'])
         self.assertEqual(result.loc[0, 'Meters Affected'], '0007')
         self.assertEqual(result.loc[0, 'Cause'], 'NA')
+
+    def test_incomplete_rows_do_not_move_meters_into_the_component_field(self):
+        self.records((5, 'overhead_line,,bird,TLG,001'),
+                     (6, ',-103 35,bird,TLG,002'),
+                     (7, 'overhead_line,-103   35,bird,TLG,003 004'))
+        result = outageCost.randomFault(self.csv, 1, 'dependent', '6')
+        self.assertEqual(result.loc[0, 'Meters Affected'], '003 004')
+        self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:07:00')
+        self.records((5, 'overhead_line,,bird,TLG,001'))
+        with self.assertRaisesRegex(ValueError, 'location'):
+            outageCost.randomFault(self.csv, 1, '0', '0')

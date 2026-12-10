@@ -295,7 +295,7 @@ def heatMap(mc, test):
 			duration, durTime, compType, durCause, thisDuration, causefault = faultData(mc, start, test, durTime, duration, row, compType, durCause, cause)
 			
 			# location of the faults as well as the component type and meters affected, since the latter two are completely dependent on the former (if we have no locations for the components)
-			locationKey = str(mc.loc[row, 'Location']) + ' ' + str(mc.loc[row, 'Component Type']) + ' ' + str(mc.loc[row, 'Meters Affected'])
+			locationKey = (mc.loc[row, 'Location'], mc.loc[row, 'Component Type'], mc.loc[row, 'Meters Affected'])
 			if locationKey in location.keys():
 				location[locationKey] += 1
 				if ('Finish' in mc.columns and test == 'dependent'):
@@ -321,9 +321,17 @@ def heatMap(mc, test):
 def _generationRows(pathToCsv):
 	"""Preserve meter IDs and cause codes through synthetic sampling and duration fitting."""
 	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
-	mc = mc.loc[~mc['Fault Type'].str.strip().isin(('', 'None'))].reset_index(drop=True)
+	required = {'Start', 'Finish', 'Location', 'Component Type', 'Fault Type'}
+	if missing := required.difference(mc.columns):
+		raise ValueError('Missing columns for fault generation: ' + ', '.join(sorted(missing)))
+	for key in ('Cause', 'Meters Affected'):
+		if key not in mc:
+			mc[key] = ''
+	usable = (~mc['Fault Type'].str.strip().isin(('', 'None')) &
+		mc['Location'].str.strip().ne('') & mc['Component Type'].str.strip().ne(''))
+	mc = mc.loc[usable].reset_index(drop=True)
 	if mc.empty:
-		raise ValueError('Fault generation requires at least one recorded fault type.')
+		raise ValueError('Fault generation requires a row with a location, component type and fault type.')
 	return mc
 
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
@@ -342,9 +350,8 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		newDurations = generateDistribution(mc, test, faultsGenerated)
 	while faultNumber < faultsGenerated:
 		# choose a random location
-		chooseLocationString = np.random.choice(list(heatmap['location'].keys()), replace=True, p=list(heatmap['location'].values()))
-		chooseLocation = chooseLocationString.split()
-		location = str(chooseLocation[0]) + ' ' + str(chooseLocation[1])
+		location, compType, metersaff = random.choices(
+			list(heatmap['location']), weights=list(heatmap['location'].values()))[0]
 		if heatmap['start']:
 			start = np.random.choice(list(heatmap['start'].keys()), replace=True, p=list(heatmap['start'].values()))
 			if test != 'dependent':
@@ -357,12 +364,6 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 						duration = np.random.choice(list(heatmap['duration'].keys()), replace=True, p=list(heatmap['duration'].values()))
 						start = str(start)
 						finish = str(datetime.datetime.strptime(start, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=duration))
-		# Note: for this method, component type is completely dependent on location
-		compType = str(chooseLocation[2])
-		
-		# draw out meters affected, separated by spaces as in the input's 'Meters Affected' column
-		metersaff = ' '.join(chooseLocation[3:])
-
 		# choose a cause and fault type that is possible (dependency), given the component type
 		causeChosen = False
 		while causeChosen == False:
