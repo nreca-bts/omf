@@ -1,0 +1,28 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from omf.models import outageCost
+
+
+class OutageGenerationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = tmp.name
+        self.csv = Path(tmp.name, 'outages.csv')
+
+    def records(self, *rows):
+        self.csv.write_text('Start,Finish,Component Type,Location,Cause,Fault Type,Meters Affected\n'
+                            + ''.join(f'2024-01-01 00:00:00,2024-01-01 00:{minutes:02d}:00,{row}\n'
+                                      for minutes, row in rows))
+
+    def test_simple_uses_text_identifiers_and_excludes_absent_faults(self):
+        self.records((10, 'overhead_line,-103 35,NA,TLG,0007'),
+                     (50, 'overhead_line,-102 36,bird,None,0008'))
+        with patch.object(outageCost, 'generateDistribution', return_value=[600]) as fit:
+            result = outageCost.randomFault(self.csv, 1, 'p_value', '0')
+        self.assertEqual(fit.call_args.args[0]['Fault Type'].tolist(), ['TLG'])
+        self.assertEqual(result.loc[0, 'Meters Affected'], '0007')
+        self.assertEqual(result.loc[0, 'Cause'], 'NA')

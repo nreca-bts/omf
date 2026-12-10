@@ -131,7 +131,7 @@ The model estimates restoration independently for each fault. It reuses the resu
 
 ### Synthetic fault generation
 
-Both methods build frequency tables from the input rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
+Both methods preserve meter IDs as text and exclude rows with a blank or `None` Fault Type from sampling and duration fitting. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
 
 - The Simple Method copies the Location, Component Type and Meters Affected of one input row, choosing each combination as often as it occurs in the input. Its faults therefore sit exactly on input outage locations.
 - The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and projects it onto the nearest feeder line segment, including the endpoints. Meters Affected is copied from the first input outage on the nearest line that had an outage, and Component Type is the Component Type Filter.
@@ -157,7 +157,6 @@ The generated faults are drawn on the map and on their own timeline as set by Da
   - Their indices are only printed to the server log.
   - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. It associates recorded outages with the closest line within 0.0001 degrees. If no line has a matching outage, the generated meter list is empty.
   - The Lattice Method needs a Component Type Filter that names a component type found in the outage file. With All Components, or with Triplex Line on the default file, the run stops with a KeyError. On the default data it takes about 45 seconds for 1,000 faults. The Simple Method takes a few seconds.
-  - The Simple Method is meant to skip rows whose Fault Type is `None`, but pandas 2 and later reads `None` as a blank cell, so those rows (29 in the default file) are used.
   - A blank Location or Component Type cell stops the Simple Method with a KeyError.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 

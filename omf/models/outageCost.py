@@ -318,9 +318,17 @@ def heatMap(mc, test):
 
 	return heatMap, durCause, durTime, durLocation
 
+def _generationRows(pathToCsv):
+	"""Preserve meter IDs and cause codes through synthetic sampling and duration fitting."""
+	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
+	mc = mc.loc[~mc['Fault Type'].str.strip().isin(('', 'None'))].reset_index(drop=True)
+	if mc.empty:
+		raise ValueError('Fault generation requires at least one recorded fault type.')
+	return mc
+
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
 	'using an input csv file with outage data, create a heat map object and generate a random fault'
-	mc = pd.read_csv(pathToCsv)
+	mc = _generationRows(pathToCsv)
 	heatmap, durCause, durTime, durLocation = heatMap(mc, test)
 	component_types = []
 	locations = []
@@ -354,9 +362,6 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		
 		# draw out meters affected, separated by spaces as in the input's 'Meters Affected' column
 		metersaff = ' '.join(chooseLocation[3:])
-		# the key holds a blank cell as 'nan', so make it blank again
-		if metersaff == 'nan':
-			metersaff = np.nan
 
 		# choose a cause and fault type that is possible (dependency), given the component type
 		causeChosen = False
@@ -507,7 +512,7 @@ def heatMapRefined(mc, test):
 def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, component, depDist):
 	'Function that generates a DataFrame with a set of faults based on an original set of data and which selects the location using the lattice method'
 	# Create heatmaps for location and the other three parameters
-	mc = pd.read_csv(pathToCsv)
+	mc = _generationRows(pathToCsv)
 	# create a DataFrame with the line name and the coordinates of its edges
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
