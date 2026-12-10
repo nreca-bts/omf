@@ -38,79 +38,50 @@ def datetime_to_float(d):
 
 def coordsFromString(entry):
 	"""Parse longitude and latitude from an outage location."""
-	p = re.compile(r'-?\d+(?:\.\d+)?')
+	p = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
 	coord = [float(i) for i in p.findall(str(entry))]  # Convert strings to float
 	if len(coord) != 2:
 		raise ValueError('Each location needs a longitude and latitude.')
 	return coord[0], coord[1], coord
 
+def _nearestSegment(location, lines):
+	"""Return the nearest line, projected point and distance in map coordinates."""
+	x, y, _ = coordsFromString(location)
+	best = None
+	for line in lines.itertuples(index=False):
+		x1, y1, _ = coordsFromString(line.coords1)
+		x2, y2, _ = coordsFromString(line.coords2)
+		dx, dy = x2 - x1, y2 - y1
+		lengthSquared = dx * dx + dy * dy
+		# The projection fraction is bounded by the endpoints of the segment.
+		t = ((x - x1) * dx + (y - y1) * dy) / lengthSquared if lengthSquared else 0
+		t = min(1, max(0, t))
+		px, py = x1 + t * dx, y1 + t * dy
+		distance = math.hypot(x - px, y - py)
+		if best is None or distance < best[2]:
+			best = line.line_name, (px, py), distance
+	return best
+
 def locationToName(location, lines):
-	'get the name of the line component associated with a given location (lat/lon)'
-	# get the coordinates of the two points that make up the edges of the line
-	coordLat, coordLon, coord = coordsFromString(location)
-	row_count_lines = lines.shape[0]
-	row = 0
-	while row < row_count_lines:
-		coord1Lat, coord1Lon, coord1 = coordsFromString(lines.loc[row, 'coords1'])
-		coord2Lat, coord2Lon, coord2 = coordsFromString(lines.loc[row, 'coords2'])
-		# use the triangle property to see if the new point lies on the line
-		dist1 = math.sqrt((coordLat - coord1Lat)**2 + (coordLon - coord1Lon)**2)
-		dist2 = math.sqrt((coord2Lat - coordLat)**2 + (coord2Lon - coordLon)**2)
-		dist3 = math.sqrt((coord2Lat - coord1Lat)**2 + (coord2Lon - coord1Lon)**2)
-		#threshold value just in case the component is not exactly in between the two points given
-		threshold = 10e-5
-		# triangle property with threshold
-		if (dist1 + dist2 - dist3) < threshold:
-			name = lines.loc[row, 'line_name']
-			return name
-		row += 1
-	# if the location does not lie on any line, return 'None' (good for error testing)
-	name = 'None'
-	return name
+	"""Match a recorded outage to the nearest line within the coordinate tolerance."""
+	best = _nearestSegment(location, lines)
+	return best[0] if best and best[2] <= 1e-4 else 'None'
 
 def nodeToCoords(outageMap, nodeName):
-	'get the latitude and longitude of a given node in string format'
-	coords = ''
-	for key in outageMap['features']:
-		if (nodeName in key['properties'].get('name','')):
-			current = key['geometry']['coordinates']
-			coord1, coord2, coord = coordsFromString(current)
-			coords = str(coord1) + ' ' + str(coord2)
-	return coords
+	"""Get a feeder node's coordinates without matching similarly named lines or nodes."""
+	for feature in outageMap['features']:
+		if feature['geometry']['type'] == 'Point' and feature['properties'].get('name') == nodeName:
+			x, y, _ = coordsFromString(feature['geometry']['coordinates'])
+			return f'{x} {y}'
+	return ''
 
 def nearestLine(location, lines, component):
-	'Get the latitude/longitude of the line component closest to a given location, given the component type'
-	minDist = 10e10
-	trueLatitude = 0.0
-	trueLongitude = 0.0
-	# Separate the location string into latitude and longitude (floats)
-	x3, y3, coord = coordsFromString(location)
-	# get the coordinates of the two points that make up the edges of the line
-	row_count_lines = lines.shape[0]
-	row = 0
-	# iterate through all line components
-	while row < row_count_lines:
-		# get the coordinates of the points on the edge of a line component
-		x1, y1, coord = coordsFromString(lines.loc[row, 'coords1'])
-		x2, y2, coord= coordsFromString(lines.loc[row, 'coords2'])
-		# make sure we have a line component
-		if x1 != x2 or y1 != y2:
-			# find the distance between the point and the given line
-			# Note: the point is closest to the line at the tangent to the line that passes through the point
-			# In other words, the dot product of the tangent and the line is zero.
-			u = ((x3 - x1)*(x2 - x1) + (y3 - y1)*(y2 - y1)) / (math.sqrt((x2 - x1)**2 + (y2 - y1)**2))
-			# Get point of intersection of tangent line
-			x = x1 + u*(x2 - x1)
-			y = y1 + u*(y2 - y1)
-			# find distance between point of intersection and the point under consideration
-			distance = math.sqrt((x - x3)**2 + (y - y3)**2)
-			# if this distance is smaller than any seen so far, use it!
-			if distance < minDist:
-				minDist = distance
-				trueLatitude = x
-				trueLongitude = y
-		row += 1
-	return (str(trueLatitude) + ' ' + str(trueLongitude))
+	"""Project a sampled location onto the nearest feeder line segment."""
+	best = _nearestSegment(location, lines)
+	if best is None:
+		raise ValueError('The Lattice Method requires at least one feeder line.')
+	x, y = best[1]
+	return f'{x} {y}'
 
 def generateDistribution(mc, test, faultsGenerated):
 	"""
@@ -539,7 +510,7 @@ def locationMap(mc, gridLines, lines, test):
 	row_count_mc = mc.shape[0]
 	while row < row_count_mc:
 		locString = mc.loc[row, 'Location']
-		metersAffected = mc.loc[row, 'Meters Affected']
+		metersAffected = mc.loc[row, 'Meters Affected'] if 'Meters Affected' in mc.columns else ''
 		tempDuration = datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))
 		latitude, longitude, coord = coordsFromString(locString)
 		latitudes.append(latitude)
@@ -547,7 +518,7 @@ def locationMap(mc, gridLines, lines, test):
 		coords.append(coord)
 		coordDuration.append(tempDuration)
 		lineName = locationToName(locString, lines)
-		if lineName not in lineNameMeters.keys():
+		if lineName != 'None' and str(lineName) not in lineNameMeters:
 			lineNameMeters[str(lineName)] = metersAffected
 		row += 1
 
@@ -660,7 +631,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 				writer.writerow({'line_name': str(tree[key]['name']), 'coords1': nodeToCoords(outageMap, str(tree[key]['from'])), 'coords2': nodeToCoords(outageMap, str(tree[key]['to']))})
 
 	lines.close()
-	lines = pd.read_csv(workDir + '/lines.csv')
+	lines = pd.read_csv(workDir + '/lines.csv', dtype={'line_name': str})
 
 	nth_distance, xv, yv, lineNameMeters, durLocation = locationMap(mc, gridLines, lines, test)
 
@@ -679,7 +650,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 	faultLines.close()
 
-	faultLines = pd.read_csv(workDir + '/faultLines.csv')
+	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype={'line_name': str})
 	heatMap, durCause, durTime = heatMapRefined(mc, test)
 	# Create lists to store the new outage data.
 	component_types = []
@@ -721,12 +692,9 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 		# get a location that lies on a line, based on the location heat map generated, then estimate the meters affected based on nearby lines
 		# Note: if the line in question has meters affected data, just use that. Otherwise, approximation is necessary
 		trueLocation = nearestLine(location, lines, component)
-		nearestLocMeters = nearestLine(location, faultLines, component)
-		if 'Meters Affected' in mc.columns:
-			if str(locationToName(nearestLocMeters, faultLines)) in lineNameMeters.keys():
-				metersAffected = lineNameMeters[str(locationToName(nearestLocMeters, faultLines))]
-			else:
-				metersAffected = 'None'
+		# Keep the line identity. Projecting again can select the wrong line at a shared endpoint.
+		nearest = _nearestSegment(location, faultLines)
+		metersAffected = lineNameMeters[str(nearest[0])] if nearest else ''
 		# choose a cause and fault type that are possible using the heatmap, given the component type
 		causeChosen = False
 		while causeChosen == False:
