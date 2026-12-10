@@ -224,6 +224,9 @@ def _mergeContigLinesOnce(tree):
 			continue
 		top = o
 		node = tree[n2k[o['to']]] # get downstream node
+		# Only a passive junction can disappear when joining two line segments.
+		if node.get('object') != 'node' or node.get('bustype') in ('SWING', 'SWING_PQ', 'PV'):
+			continue
 		# Check that no other objects are attached to this node
 		allBottoms = [x for x in tree.values() if (
 			x.get('from', None) == node['name'] 
@@ -233,6 +236,8 @@ def _mergeContigLinesOnce(tree):
 		if len(allBottoms) != 1:
 			continue
 		bottom = allBottoms[0]
+		if bottom.get('from') != node['name'] or top.get('phases') != bottom.get('phases'):
+			continue
 		if (top.get('configuration','NTC') == bottom.get('configuration','NBC')) and ('length' in top) and ('length' in bottom):
 			# delete node and bottom line. Make top line length = sum of both lines. Connect the new bottom.
 			newLen = float(top['length']) + float(bottom['length']) # get the new length
