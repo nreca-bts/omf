@@ -56,3 +56,11 @@ class PVWattsTests(unittest.TestCase):
                 self.inputs.write_text(json.dumps(dict(self.settings, trackingMode=code)))
                 page = pvWatts.renderTemplate(str(self.model))
                 self.assertIn(f'<option value="{code}" selected>{name}</option>', page)
+
+    def test_tracker_limit_matches_the_solver_before_weather_download(self):
+        self.assertGreater(max(self.simulate(rotlim='90')['Consumption']['Power']), 0)
+        with patch.object(weather, 'nlr_get_nsrdb_data') as download:
+            for tracking in ('0', '2', '3'):
+                with self.assertRaisesRegex(ValueError, 'rotlim.*90'):
+                    pvWatts.work(self.model, dict(self.settings, trackingMode=tracking, rotlim='90.01'))
+            download.assert_not_called()

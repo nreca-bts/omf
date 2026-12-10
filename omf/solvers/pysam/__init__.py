@@ -50,8 +50,8 @@ def _pysam_sysDesignSetup(inputDict: dict, lat: float, long: float) -> dict:
 	if not (-5 <= losses <= 99):
 		raise ValueError("_pysam_sysDesignSetup: losses must be between -5 and 99 percent.")
 	rotlim = float( inputDict.get('rotlim', 45))
-	if not (0 <= rotlim <= 360):
-		raise ValueError("_pysam_sysDesignSetup: rotlim must be between 0 and 360 degrees.")
+	if not (0 <= rotlim <= 90):
+		raise ValueError("Tracker rotation limit (rotlim) must be between 0 and 90 degrees.")
 	systemSize = float(inputDict.get('systemSize', inputDict.get('systemCapacity', 10)))
 	if not np.isfinite(systemSize) or systemSize <= 0:
 		raise ValueError("_pysam_sysDesignSetup: systemSize must be positive.")

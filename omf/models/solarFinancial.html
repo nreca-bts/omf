@@ -200,8 +200,8 @@
 				<input type="text" id="gamma" name="gamma" value="{{allInputDataDict.gamma|default('-0.45')}}" required="required" />
 			</div>
 			<div class="shortInput cashFlow">
-				<label class="tooltip">Tracker Rotation Limit (degrees)<span class="classic">How far each module in a tracking system is able to rotate if on a tracker, measured from the horizontal.</span></label>
-				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim|default('45.0')}}" pattern="^\d+\.?\d*$" required="required" />
+				<label class="tooltip">Tracker Rotation Limit (degrees)<span class="classic">Maximum rotation from horizontal, from 0 to 90 degrees.</span></label>
+				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim|default('45.0')}}" pattern="^(90(\.0*)?|[0-8]?\d(\.\d*)?)$" required="required" />
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Tracking Mode<span class="classic">Type of tracking system the PV array will use if any.</span></label>
