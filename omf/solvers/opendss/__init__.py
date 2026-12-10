@@ -630,13 +630,12 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 			bus1_full_conn_name = buses_full_conn[1]
 			transformer_edges.append ( (bus0, bus1, {'object': 'transformer', 'transformer_name': transformer_name, 'transformer_1': bus1_full_conn_name }) )
 		elif len(buses_name_only) == 3:
-			bus0 = buses_name_only[0]
-			bus1 = buses_name_only[1]
-			bus1_full_conn_name = buses_full_conn[1]
-			bus2_full_conn_name = buses_full_conn[2]
-			transformer_edges.append ( (bus0, bus1, {'object': 'transformer', 'transformer_name': transformer_name,
-																						'transformer_1': bus2_full_conn_name,
-																						'transformer_2': bus2_full_conn_name}) )
+			# A center-tapped service shares a secondary bus. A tertiary can have its own.
+			primary, secondary, tertiary = buses_name_only
+			for bus in dict.fromkeys((secondary, tertiary)):
+				transformer_edges.append((primary, bus, {
+					'object': 'transformer', 'transformer_name': transformer_name,
+					'transformer_1': buses_full_conn[1], 'transformer_2': buses_full_conn[2]}))
 		# Need to make this bullet proof for any number of transformers
 	G.add_edges_from( transformer_edges )
 
