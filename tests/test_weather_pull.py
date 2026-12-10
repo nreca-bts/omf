@@ -40,6 +40,17 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
 
+    def test_uscrn_preserves_utc_hour_endings_and_gaps(self):
+        payload = """12345 20200229 0100 20200228 1900 2.2 -98.08 30.62 1 2 3 4 5 500 0
+12345 20200229 0300 20200228 2100 2.2 -98.08 30.62 1 2 3 4 5 600 1
+12345 20210101 0000 20201231 1800 2.2 -98.08 30.62 1 2 3 4 5 0 0"""
+        out, _ = self.download('USCRN', payload, year='2020', stationUSCRN='TX_Austin_33_NW',
+                               weatherParameterUSCRN='SOLARAD')
+        self.assertEqual(len(out['rawData']), 8784)
+        self.assertEqual(out['rawData'][1416:1419], [500, -9999, -99999])
+        self.assertEqual(out['rawData'][-1], 0)
+        self.assertEqual(out['errorCount'], 8782)
+
     def test_nsrdb_hourly_leap_day_and_saved_albedo_label(self):
         payload = """Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation,Version
 NSRDB,123,,ST,US,42,-71,0,10,1

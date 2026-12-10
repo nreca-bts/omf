@@ -112,7 +112,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **ASOS:**
   - The model requests every report for the station from 1 January of the chosen year to 1 January of the next year (UTC) from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml?network=MD_ASOS).
   - The model keeps the last valid numeric report in each UTC hour and ignores reports outside the requested year. An hour with no valid report gets `-9999`. This preserves the positions of February 29 and December 31 in leap years.
-- **USCRN:** the model downloads the station's hourly file for the year from NOAA's [USCRN hourly dataset](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/) and returns the selected column. The [README](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) lists the columns and missing-value codes for each variable.
+- **USCRN:** the model downloads the station's hourly file from NOAA's [USCRN hourly dataset](https://www.ncei.noaa.gov/pub/data/uscrn/products/hourly02/). NOAA timestamps mark the end of each UTC hour. The export starts at midnight on January 1 and puts each reading at the start of its hour. Missing rows become `-9999`. The [README](https://www.ncei.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) lists the missing-value codes for individual variables.
 - **PirateWeather:**
   - The model makes one request per day of the year to the Pirate Weather historical API, with latitude and longitude rounded to 0.01°.
   - It returns the selected variable for every hour.

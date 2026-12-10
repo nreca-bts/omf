@@ -244,12 +244,16 @@ def pullUscrn(year, station, datatype):
 	# USCRN puts quality flags immediately after solar, surface temperature and humidity.
 	flagged = datatypeID in (13, 15, 17, 20, 22, 24, 26)
 	missing = -99999.0 if datatypeID in (13, 15, 17) else -9999.0
-	rawData = []
+	observations = []
 	for line in r.text.splitlines():
 		row = line.split()
 		if row:
+			# The NOAA fields are UTC hour endings. In particular, Jan 1
+			# 00:00 of the next year belongs to Dec 31 at 23:00.
+			end = dt.datetime.strptime(row[1] + row[2].zfill(4), '%Y%m%d%H%M')
 			invalid = flagged and int(row[datatypeID + 1]) != 0
-			rawData.append(missing if invalid else float(row[datatypeID]))
+			observations.append((end - dt.timedelta(hours=1), missing if invalid else row[datatypeID]))
+	rawData = hourlyWeatherYear(year, observations)
 	if datatype == "IRRADIENCE_DIFFUSE":
 		#Now get diffuse component, write in place in data array
 		diffuse = list(map(get_diffuse_solar_component, rawData))
