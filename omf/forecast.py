@@ -474,7 +474,8 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	# add dates
 	if 'dates' not in df.columns:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
-	r_df = pd.DataFrame()
+	# SciPy returns positional arrays, but pandas aligns the calendar fields by index.
+	r_df = pd.DataFrame(index=df.index)
 	# load processing
 	r_df["load_n"] = zscore(df["load"])
 	r_df["load_prev_n"] = r_df["load_n"].shift(hours_prior)
