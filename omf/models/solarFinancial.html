@@ -223,43 +223,43 @@
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">PV Module Derate (%)<span class="classic">Derate factor accounting for DC to AC conversion losses.</span></label>
-				<input type="text" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Annual Array Degradation (%)<span class="classic">Typical industry standard is 0.5% degradation per year.</span></label>
-				<input type="text" id="degradation" name="degradation" value="{{allInputDataDict.degradation}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+				<input type="number" step="any" min="0" max="100" id="degradation" name="degradation" value="{{allInputDataDict.degradation}}" required="required"/>
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Mismatch Derate (%)<span class="classic">The derate factor for PV module mismatch accounts for manufacturing tolerances that yield PV modules with slightly different current-voltage characteristics. Consequently, when connected together electrically they do not operate at their respective peak efficiencies.</span></label>
-				<input type="text" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch|default('98')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Diodes/Connection Derate (%)<span class="classic">The derate factor for diodes and connections accounts for losses from voltage drops across diodes used to block the reverse flow of current and from resistive losses in electrical connections.</span></label>
-				<input type="text" id="diodes" name="diodes" value="{{allInputDataDict.diodes|default('99.5')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="diodes" name="diodes" value="{{allInputDataDict.diodes|default('99.5')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">DC Wiring Derate (%)<span class="classic">The derate factor for DC wiring accounts for resistive losses in the wiring between modules and the wiring connecting the PV array to the inverter.</span></label>
-				<input type="text" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring|default('98')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">AC Wiring Derate (%)<span class="classic">The derate factor for AC wiring accounts for resistive losses in the wiring between the inverter and the connection to the local utility service.</span></label>
-				<input type="text" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring|default('99')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring|default('99')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Soiling Derate (%)<span class="classic">The derate factor for soiling accounts for dirt, snow, or other foreign matter on the front surface of the PV module that reduces the amount of solar radiation reaching the solar cells of the PV module. Dirt accumulation on the PV module surface is location and weather dependent, with greater soiling losses (up to 25% for some California locations) for high-trafffic, high-pollution areas with infrequent rain. For northern locations in winter, snow will reduce the amount of energy produced, with the severity of the reduction a function of the amount of snow received and how long it remains on the PV modules. Snow remains the longest when sub-freezing temperatures prevail, small PV array tilt angles prevent snow from sliding off, the PV array is closely integrated into the roof, and the roof or other structure in the vicinity facilitates snow drifting onto the PV modules. </span></label>
-				<input type="text" id="soiling" name="soiling" value="{{allInputDataDict.soiling|default('95')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="soiling" name="soiling" value="{{allInputDataDict.soiling|default('95')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Shading Derate (%)<span class="classic">The derate factor for shading accounts for situations when PV modules are shaded by nearby buildings, objects, or other PV modules and array structure.</span></label>
-				<input type="text" id="shading" name="shading" value="{{allInputDataDict.shading|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="shading" name="shading" value="{{allInputDataDict.shading|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">System Availibility Derate<span class="classic">The derate factor for system availability accounts for times when the system is off due to maintenance and inverter and utility outages.</span></label>
-				<input type="text" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Age Derate<span class="classic">The derate factor for age accounts for losses in performance over time due primarily to weathering of the PV modules. The loss in performance is typically 0.5% per year.</span></label>
-				<input type="text" id="age" name="age" value="{{allInputDataDict.age|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="age" name="age" value="{{allInputDataDict.age|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Start of the generation and weather charts. The weather year repeats across December 31.</span></label>

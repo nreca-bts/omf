@@ -29,6 +29,13 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The solarFinancial model gives users the expected financial output of a PV system based on its costs and the amount energy it will likely produce, or a utility-scale plant's cost and levelized cost of energy under several financing structures."
 hidden = False
 
+def _fraction(inputs, key, default):
+	"""Convert a PV output retention or degradation percentage to a fraction."""
+	value = float(inputs.get(key, default))
+	if not 0 <= value <= 100:
+		raise ValueError(f"{key} must be between 0% and 100%.")
+	return value / 100
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. The sunda mode runs _sunda instead. '''
 	# Saved solarSunda models, an alias of this model, have no mode and run the utility-scale financing analysis.
@@ -39,7 +46,10 @@ def work(modelDir, inputDict):
 		raise ValueError("Owner Cash Flow needs an Inverter Size above 0 kW-AC.")
 	derates = {"pvModuleDerate": 100, "mismatch": 98, "diodes": 99.5, "dcWiring": 98,
 		"acWiring": 99, "soiling": 95, "shading": 100, "sysAvail": 100, "age": 100}
-	efficiency = prod(float(inputDict.get(key, default)) / 100 for key, default in derates.items())
+	degradation = _fraction(inputDict, "degradation", 0.5)
+	efficiency = prod(_fraction(inputDict, key, default) for key, default in derates.items())
+	if efficiency < 0.01:
+		raise ValueError("The combined derates must retain at least 1% of output for PVWatts.")
 	outData, hourly = _pvwatts(modelDir, dict(inputDict, losses=(1 - efficiency) * 100))
 	# Clip before aggregating. A daily average below the rating can hide midday clipping.
 	hourly = _generation(hourly, inverter, outData)
@@ -60,7 +70,6 @@ def work(modelDir, inputDict):
 	if lifeSpan < 1:
 		raise ValueError("Projected Life must be at least one year.")
 	retailCost = float(inputDict.get("retailCost", 0))
-	degradation = float(inputDict.get("degradation", 0.5)) / 100
 	installCost = float(inputDict.get("installCost", 0))
 	omCost = float(inputDict.get("omCost", 0))
 	discountRate = float(inputDict.get("discountRate", 7)) / 100
@@ -122,6 +131,7 @@ def _sunda(modelDir, inputDict):
 	arraySizeDC = float(inputDict.get("systemSize", 750))
 	if not 0 < arraySizeDC < math.inf:
 		raise ValueError("Utility-Scale Financing needs a System Size above 0 kW-DC.")
+	degradation = _fraction(inputDict, "degradation", 0.8)
 	efficiency = float(inputDict.get("nonInverterEfficiency", 87))
 	if not 1 <= efficiency <= 100:
 		raise ValueError("Non-Inverter Efficiency must be between 1% and 100%.")
@@ -139,7 +149,7 @@ def _sunda(modelDir, inputDict):
 	# Each year's generation is the year before's, less the degradation.
 	outData["allYearGenerationMWh"] = {1: outData["oneYearGenerationWh"]/1000000}
 	for i in range (2, loanYears+1):
-		outData["allYearGenerationMWh"][i] = outData["allYearGenerationMWh"][i-1] * (1 - float(inputDict.get("degradation", 0.8))/100)
+		outData["allYearGenerationMWh"][i] = outData["allYearGenerationMWh"][i-1] * (1 - degradation)
 	yearlyMWh = list(outData["allYearGenerationMWh"].values())
 	numberPanels = (arraySizeDC * 1000/panelSize)
 	numberInverters = math.ceil(inverterSizeAC/1000/0.5)
