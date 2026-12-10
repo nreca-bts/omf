@@ -53,39 +53,40 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 	if 'class player' not in omfTypes:
 		newKey = feeder.getMaxKey(feederObj)
 		feederObj[newKey + 1] = {'omftype':'class player','argument':'{double value;}'}
-	# All meter names we have in the AMI data set.
-	meterNames = set([x.get('meterName','') for x in amiData])
-	# Attach all the players.
-	for key in list(feederObj.keys()):
-		objName = feederObj[key].get('name','')
-		dataPhases = set([x.get('phase','') for x in amiData if x.get('meterName','') == objName])
-		# Handle primary system loads.
-		if feederObj[key].get('object','') == 'load' and objName in meterNames:
-			for phase in dataPhases:
-				# Write the player file:
-				createPlayerFile(amiData, objName, phase, outputDir + '/player_' + objName + '_' + phase + '.csv')
-				# Put the object in the GLM:
-				newKey = feeder.getMaxKey(feederObj)
-				feederObj[newKey + 1] = {'object':'player', 'property':'constant_power_' + phase, 'file':'player_' + objName + '_' + phase +'.csv', 'parent':objName}
-		# Handle secondary system loads.
-		elif feederObj[key].get('object','') == 'triplex_node' and objName in meterNames:
-			# Write the player file:
-			createPlayerFile(amiData, objName, 'S', outputDir + '/player_' + objName + '_S.csv')
-			# Put the object in the GLM:
-			newKey = feeder.getMaxKey(feederObj)
-			feederObj[newKey + 1] = {'object':'player', 'property':'power_12', 'file':'player_' + objName + '_S.csv', 'parent':objName}
-	# Write the GLM.
-	with open(outputDir + '/out.glm', 'w') as outGlmFile:
-		outString = feeder.sortedWrite(feederObj)
-		outGlmFile.write(outString)
-	#TODO: update omdObj tree object to match feederObj, and insert all .csv files in to the attachments, then write new .omd to outputDir.
-	# omd = json.load(open('feederName.omd'))
-	for player in os.listdir(outputDir):
-		if player.startswith('player'):
-			name = basename(player)
-			with open(pJoin(outputDir,player),'r') as inFile:
-				playerContents = inFile.read()
-				omdObj['attachments'][name] = playerContents
+	# An upload can replace readings for an existing player. Only touch players
+	# with the same parent, property and generated filename as this upload.
+	existing = {}
+	for key, obj in feederObj.items():
+		if obj.get('object') == 'player':
+			existing.setdefault((obj.get('parent'), obj.get('property'), obj.get('file')), []).append(key)
+	phases = {}
+	for row in amiData:
+		phases.setdefault(row['meterName'], set()).add(row['phase'])
+	for obj in list(feederObj.values()):
+		name = obj.get('name')
+		if name not in phases or obj.get('object') not in ('load', 'triplex_node'):
+			continue
+		for phase in sorted(phases[name]):
+			if obj['object'] == 'load' and phase in ('A', 'B', 'C'):
+				prop = 'constant_power_' + phase
+			elif obj['object'] == 'triplex_node' and phase == 'S':
+				prop = 'power_12'
+			else:
+				raise ValueError(f'Invalid AMI phase {phase!r} for {name}.')
+			filename = f'player_{name}_{phase}.csv'
+			if basename(filename) != filename:
+				raise ValueError(f'Invalid AMI player filename for {name}.')
+			path = pJoin(outputDir, filename)
+			createPlayerFile(amiData, name, phase, path)
+			with open(path) as player:
+				omdObj.setdefault('attachments', {})[filename] = player.read()
+			keys = existing.get((name, prop, filename), [])
+			if not keys:
+				feeder.insert(feederObj, {'object':'player', 'property':prop, 'file':filename, 'parent':name})
+			for duplicate in keys[1:]:
+				del feederObj[duplicate]
+	with open(pJoin(outputDir, 'out.glm'), 'w') as outGlmFile:
+		outGlmFile.write(feeder.sortedWrite(feederObj))
 	oneUp = pJoin(outputDir,'..')
 	with open(pJoin(oneUp,omdName),'w') as outFile:
 		json.dump(omdObj, outFile, indent=4)
