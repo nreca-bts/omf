@@ -528,6 +528,8 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
             filter_target_has_forward_power = (p1_w > 0) & (q1_var > 0)
             filter_nearby_has_forward_power = (p2_w > 0) & (q2_var > 0)
             filter_final = (filter_target_has_forward_power & filter_nearby_has_forward_power)
+            if not filter_final.any():
+                continue
 
             v1_v_filtered = v1_v[filter_final]
             v1_v_filtered = np.reshape(v1_v_filtered, (len(v1_v_filtered), 1))
@@ -576,6 +578,13 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
             idx_selected_xfmr[nn] = idx_min_error
             kva_estimated[nn] = xf_lookup['kVA'][idx_min_error]
 
+        # A lone transformer or peers without coincident forward flow
+        # cannot support a rating. Leave the estimate and score unknown.
+        usable = np.isfinite(rmse[:, 0])
+        if not usable.any():
+            continue
+        rmse = rmse[usable]
+        idx_selected_xfmr = idx_selected_xfmr[usable]
         # tally the weighted vote totals for each xfmr type from xf_lookup
         mat_1, mat_2 = np.meshgrid(
             range(len(xf_lookup)),
@@ -666,6 +675,8 @@ def get_customer_tchc(
 
         xfmr_now_kva = df_target_xfmr_info['kVA_estimated'].values
         xfmr_now_kva = xfmr_now_kva[0]
+        if not np.isfinite(xfmr_now_kva) or df_target_xfmr_pqv.empty:
+            continue
         kva_limit_val = -1 * overload_constraint * xfmr_now_kva
 
         p1_kw = df_target_xfmr_pqv['kw_reading'].values

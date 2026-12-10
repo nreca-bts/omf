@@ -45,3 +45,12 @@ class ThermalCapacityTests(unittest.TestCase):
         estimates = thermal.get_xfmr_sizes(info, data, lookup)
         self.assertEqual(estimates.kVA_estimated.tolist(), [100, 100])
         self.assertEqual(estimates.conf_score.tolist(), [1, 1])
+
+    def test_no_usable_peer_does_not_imply_first_catalog_rating(self):
+        data = self.readings[0].assign(**{'Transformer Index': 1})
+        peer = self.readings[1].assign(**{'Transformer Index': 2, 'kw_reading': -1})
+        for neighbors in [[], [2]]:
+            info = pd.DataFrame({'Transformer Index': [1], 'nearby_idx': [neighbors]})
+            estimates = thermal.get_xfmr_sizes(info, pd.concat([data, peer]), thermal.init_xf_lookup())
+            result = thermal.get_customer_tchc(self.mapping, data, info.join(estimates), 1.2, False, .9)
+            self.assertTrue(result[['Transformer kVA', 'TCHC (kW)']].isna().all().all())
