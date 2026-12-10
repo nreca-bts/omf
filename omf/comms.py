@@ -501,6 +501,7 @@ def graphGeoJson(nxG):
 				},
 				"properties": {
 					"edgeType": link.get('type', ''),
+					**({'length': link['length']} if 'length' in link else {}),
 					"fiber": link.get('fiber', False),
 					"rf": link.get('rf', False),
 					"bandwidthUse": link.get('bandwidthUse', ''),
@@ -546,6 +547,8 @@ def omcToNxg(omc, fromFile=False):
 		if edge_attrs['rf']:
 			_addRFLink(outGraph, source, target, edge_attrs)
 		else:
+			# Older OMC files have no length. Match the feeder import's zero-length default.
+			edge_attrs['length'] = float(edge['properties'].get('length', 0))
 			outGraph.add_edge(source, target, **edge_attrs)
 	return outGraph
 
