@@ -125,9 +125,9 @@ battery controller class=battery_controller_cent name=psc control_mode=psvf lowp
 
 All charts except Energy Balance are time series with one point per simulated second, starting at Simulation Start Time plus the Entry Point. Times are shown in UTC. Each section can be collapsed with its **Hide / Show** link. Sections for equipment that is not present show a message such as "No capacitors were found on the feeder."
 
-1. **Energy Balance.** A bar chart with two categories. "Source" splits the energy delivered into Imported (sum of positive substation real power), DG Direct Use, and DG Exported (sum of negative substation real power, drawn below zero). "Destination" splits it into Losses and Loads (Loads = substation power + DG output - losses). The axis is labeled Energy (Wh), but the values are sums of 1-second power samples (watt-seconds); divide by 3,600 to get Wh.
+1. **Energy Balance.** Source shows imported energy and distributed generation. Destination shows loads, losses and exports. The chart sums one-second watt readings and divides by 3,600 to report Wh. Each exported Wh appears once on the destination side.
 2. **Power Profile at Substation.** Apparent power (VA), real power (W) and reactive power (VAR) at the substation. Technical Losses (W) and DG Real Power (W) are hidden by default; click their legend entries to show them.
-3. **Transmission Voltage.** The voltage at the top of the substation ("Transmission Voltage") and at the first node after the substation regulator. Both series are labeled per unit, but the dashed reference lines are drawn at 114 and 126 (a 120 V base).
+3. **Transmission Voltage.** The chart shows the substation voltage and voltage after the first regulator in per unit. Reference lines at 0.95 and 1.05 pu correspond to 114 and 126 V on a 120 V base.
 4. **Substation Power Factor.** Substation power factor on a -1 to 1 axis.
 5. **Regulator Tap Changes.** One chart per regulator, with one line per phase (A blue, B red, C green) showing tap position on a -16 to +16 scale.
 6. **Cap Bank Activation.** One chart per capacitor showing its control status. The default feeder has no capacitors.
@@ -161,8 +161,7 @@ PyCIGAR also returns oscillation and unbalance KPI values (`oscillation_kpi`, `o
 - The feeder is fixed to the bundled IEEE 37-bus circuit. The Circuit Editor button edits an OMF copy of the feeder that is never simulated, so changes made there have no effect. Renaming the feeder in the editor can cause the run to fail.
 - Only 1-second time steps are supported. Simulation Timestep Units and Learning Algorithm have no effect.
 - Training mode (Train? = Yes) has not been tested. If a defense agent is also selected, PyCIGAR is run in training mode with that policy passed in; the OMF code does not define what this combination should do.
-- The Energy Balance chart is labeled Wh but shows watt-seconds (see Outputs). The Transmission Voltage chart mixes per-unit series with 114/126 V reference lines. The Triplex Meter Oscillation axis is labeled "Imbalance (%)".
-- Chart times are displayed in UTC. A Simulation Start Time with a negative UTC offset (for example `-05:00`) is not parsed correctly by the chart code, so the time axis may be wrong; use `Z`.
+- The Triplex Meter Oscillation axis is labeled "Imbalance (%)".
 - Runs happen on the OMF server; no internet access is needed. Run time depends on the simulation length and on PyCIGAR.
 - There are no automated tests for this model.
 - A model saved before its file inputs were stored as uploads must choose all seven files again: the file text it saved is not carried over.

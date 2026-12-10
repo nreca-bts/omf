@@ -149,10 +149,10 @@
 		<script>
 			// Global setting of Highcharts
 			Highcharts.setOptions({global: {useUTC: true}})
-			// Clean up the non-ISO date strings we get.
-			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb({{allOutputDataDict.timeStamps[0]|tojson}})
-			pointInterval = dateOb({{allOutputDataDict.timeStamps[1]|tojson}}) - pointStart
+			// Convert the saved YYYY-MM-DD HH:mm:ss±HHMM timestamp to ISO 8601.
+			const firstStamp = {{allOutputDataDict.timeStamps[0]|tojson}}
+			const pointStart = Date.parse(firstStamp.replace(" ", "T").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))
+			const pointInterval = 1000 // PyCIGAR reports one sample per second.
 			highChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x", "width":1000, "height":150},
 				"title":{"text":null},
@@ -167,23 +167,16 @@
 		<p class="reportTitle">Energy Balance <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="newEnergyBalanceReport" class="tightContent">
 			<script type="text/javascript">
-				function arrSum(arr) {
-					myVal = eval(arr.join("+"))
-					if (typeof myVal == "undefined") {return 0} else {return myVal}
+				// Integrate the one-second power readings into watt-hours.
+				const power = {{allOutputDataDict.Consumption.realPower|tojson}}
+				function wattHours(samples) {
+					return samples.reduce((sum, watts) => sum + watts, 0) * pointInterval / 3600000
 				}
-				tPower = eval({{allOutputDataDict.Consumption.realPower|tojson}}.join("+"))
-				tLosses = eval({{allOutputDataDict.Consumption.losses|tojson}}.join("+"))
-				tDG = eval({{allOutputDataDict.Consumption.realDG|tojson}}.join("+"))
-				tLoads = tPower + tDG - tLosses 
-				dgExported = []
-				fromGrid = []
-				for (i = 0; i < {{allOutputDataDict.Consumption.realPower|tojson}}.length; i++) {
-					curVal = {{allOutputDataDict.Consumption.realPower|tojson}}[i]
-					if (curVal < 0) {dgExported.push(curVal)} else {fromGrid.push(curVal)}
-				}
-				tDGExported = arrSum(dgExported)
-				tFromGrid = arrSum(fromGrid)
-				tDGDirect = tLoads + tLosses - tFromGrid
+				const tLosses = wattHours({{allOutputDataDict.Consumption.losses|tojson}})
+				const tDG = wattHours({{allOutputDataDict.Consumption.realDG|tojson}})
+				const tFromGrid = wattHours(power.filter(watts => watts > 0))
+				const tDGExported = -wattHours(power.filter(watts => watts < 0))
+				const tLoads = tFromGrid + tDG - tDGExported - tLosses
 				// Series formatting.
 				tLossesSeries = {
 					"pointWidth": 40,  
@@ -202,7 +195,7 @@
 				tDGSeries = {
 					"pointWidth": 40, 
 					"color":"seagreen", 
-					"data":[tDG], 
+					"data":[tDG,0],
 					"type":"bar", 
 					"name":"Generated"
 				}
@@ -213,17 +206,10 @@
 					"type":"bar", 
 					"name":"Imported"
 				}
-				tDGDirectSeries = {
-					"pointWidth": 40, 
-					"color":"RoyalBlue", 
-					"data":[tDGDirect,0], 
-					"type":"bar", 
-					"name":"DG Direct Use"
-				}
 				tDGExportedSeries = {
 					"pointWidth": 40, 
 					"color":"LightSeaGreen", 
-					"data":[tDGExported,0], 
+					"data":[0,tDGExported],
 					"type":"bar", 
 					"name":"DG Exported"
 				}
@@ -232,7 +218,7 @@
 				localHighChart["chart"]["inverted"] = false
 				localHighChart["chart"]["height"] = 250
 				localHighChart["chart"]["marginBottom"] = 50
-				localHighChart["series"] = [tFromGridSeries,tDGDirectSeries,tDGExportedSeries,tLossesSeries,tLoadsSeries]
+				localHighChart["series"] = [tFromGridSeries,tDGSeries,tDGExportedSeries,tLossesSeries,tLoadsSeries]
 				localHighChart["xAxis"] = {
 					"categories":["Source","Destination"]
 					}
@@ -333,12 +319,12 @@
 						"color":'gray', 
 						"dashStyle":'ShortDash', 
 						"width":2, 
-						"value":114
+						"value":0.95
 					},{
 						"color":'gray', 
 						"dashStyle":'ShortDash', 
 						"width":2, 
-						"value":126
+						"value":1.05
 					}]
 				}]
 				new Highcharts.Chart(localHighChart);
