@@ -195,12 +195,11 @@ def _add_pandapower_bus_coordinates(pp_net, network):
 			ppc_bus_index = int(bus_lookup[int(pp_bus_index)])
 		except Exception:
 			ppc_bus_index = int(pp_bus_index)
-		for candidate in [ppc_bus_index, ppc_bus_index + 1]:
-			bus = bus_by_i.get(_matpower_value_to_string(candidate))
-			if bus is not None:
-				bus['longitude'] = coords[0]
-				bus['latitude'] = coords[1]
-				break
+		# pandapower's lookup indexes PPC rows from zero. to_mpc adds one
+		# to every bus number, including rows whose predecessor also exists.
+		bus = bus_by_i.get(str(ppc_bus_index + 1))
+		if bus is not None:
+			bus['longitude'], bus['latitude'] = coords
 
 def _extract_pandapower_point(raw_geo):
 	"""
