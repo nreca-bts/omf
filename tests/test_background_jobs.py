@@ -105,6 +105,20 @@ class BackgroundJobTests(unittest.TestCase):
             self.assertEqual(render.call_args.kwargs['networkData'], {'bus': {}})
         self.assertEqual(self.client.get('/network/owner/tx/3').status_code, 404)
 
+    def test_bad_editor_requests_leave_existing_files_and_slots_intact(self):
+        inputs = self.model / 'allInputData.json'
+        original = inputs.read_bytes()
+        feeder = self.model / 'a.omd'
+        feeder.write_text('{"tree": {}}')
+        for route, field in (('saveNetwork/owner/tx/case9/2', 'networkObjectJson'),
+                             ('saveFeeder/owner/tx/a/1', 'feederObjectJson')):
+            for data in ({}, {field: '{'}, {field: 'null'}, {field: '{}'}):
+                with self.subTest(route=route, data=data):
+                    self.assertEqual(self.post('/' + route, data).status_code, 400)
+                    self.assertEqual(inputs.read_bytes(), original)
+                    self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+                    self.assertEqual(feeder.read_text(), '{"tree": {}}')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

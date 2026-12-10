@@ -2562,29 +2562,38 @@ def _cancel_pid_processes(model_dir):
 			pass
 
 
+def _editor_data(field):
+	'''Reject incomplete saves before changing files, metadata or running jobs.'''
+	try:
+		data = json.loads(request.form[field])
+	except ValueError:
+		abort(400, 'Invalid editor JSON')
+	if not isinstance(data, dict) or not data:
+		abort(400, 'Expected an editor document')
+	return data
+
+
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
 def saveFeeder(owner, modelName, feederName, feederNum):
 	"""Save feeder data. Also used for cancelling a file import, file conversion, or feeder-load overwrite."""
 	model_dir = path_manager.join("data", "Model", owner, modelName)
-	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
-	# Validate the feeder path BEFORE writing metadata to prevent second-order injection
 	feeder_file = path_manager.join("data", "Model", owner, modelName, feederName + ".omd")
-	_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
-	payload = json.loads(request.form.get('feederObjectJson', '{}'))
-	if isinstance(payload, dict) and payload.get('type') == 'FeatureCollection':
+	payload = _editor_data('feederObjectJson')
+	if payload.get('type') == 'FeatureCollection':
 		payload = omf.geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
+	_cleanup_error_files(model_dir)
+	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
 		# The editor saves every time it opens; leave an unchanged feeder file alone.
-		if mode == 'r+' and f.read() == serialized:
-			return 'Success'
-		f.seek(0)
-		f.truncate(0)
-		f.write(serialized)
+		if mode != 'r+' or f.read() != serialized:
+			f.seek(0)
+			f.truncate(0)
+			f.write(serialized)
+	_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	return 'Success'
 
 
@@ -2621,13 +2630,13 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	# Validate the network path BEFORE writing metadata to prevent second-order injection
 	filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
-	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	payload = json.loads(request.form.get('networkObjectJson', '{}'))
+	payload = _editor_data('networkObjectJson')
 	serialized = json.dumps(payload, indent=4)
 	mode = 'r+' if os.path.isfile(filepath) else 'w'
 	with locked_open(filepath, mode) as f:
 		f.truncate(0)
 		f.write(serialized)
+	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
 	return 'Success'
 
 
