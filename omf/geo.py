@@ -462,33 +462,25 @@ def fixMissingNodes(pathToOmdFile, pathToCoordsOmdFile, outfilePath):
 	with open(pathToOmdFile) as inFile:
 		fullFile = json.load(inFile)
 		tree = fullFile['tree']
-	inGraph = feeder.treeToNxGraph(tree)
-
-	missingNodes = {}
-	edgeStr = "Placeholder"
-	node_positions = {nodewithPosition: inGraph.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')}
-	# print(nx.edges(inGraph))
-	for edge in nx.edges(inGraph):
-		try:
-			edgePairStr = str(edge)
-			edgeStr = str(edge[0])
-			validator = node_positions[edge[0]]
-			edgeStr = str(edge[1])
-			validator = inGraph.nodes[edge[1]]
-			validator = (node_positions[edge[0]] or inGraph.nodes[edge[1]])
-		except KeyError:
-			print("!!!KeyError occurred!!! for " + edgeStr + " in " + edgePairStr)
-			missingNodes[edgeStr] = "Missing"
-	
+	# Edges can reference missing objects at either end. Existing unpositioned
+	# objects keep their identity and electrical properties.
+	existing = {obj['name']: obj for obj in tree.values() if 'name' in obj and 'from' not in obj}
+	endpoints = {obj[field] for obj in tree.values() for field in ('from', 'to', 'parent') if obj.get(field) is not None}
+	next_key = max((int(k) for k in tree), default=0) + 1
 	with open(pathToCoordsOmdFile) as inFile2:
 		tree2 = json.load(inFile2)['tree']
-	for objectKey in tree2:
-		objectName = tree2[objectKey]['name']
-		if objectName in missingNodes.keys():
-			newObjectKey = str(len(tree)+1)
-			tree[newObjectKey] = tree2[objectKey]
-			missingNodes[objectName] = "Found in " + pathToCoordsOmdFile
-	# print(missingNodes)
+	for obj in tree2.values():
+		name = obj.get('name')
+		if name not in endpoints or 'from' in obj:
+			continue
+		if name in existing:
+			for field in ('latitude', 'longitude'):
+				if field in obj:
+					existing[name].setdefault(field, obj[field])
+		else:
+			tree[str(next_key)] = obj
+			existing[name] = obj
+			next_key += 1
 	fullFile['tree'] = tree
 	with open(outfilePath, 'w') as outFile:
 		json.dump(fullFile, outFile)
