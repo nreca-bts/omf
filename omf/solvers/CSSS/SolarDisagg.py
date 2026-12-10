@@ -30,7 +30,12 @@ class SolarDisagg_IndvHome(CSSS.CSSS):
         if names is None:
             self.names = [str(i) for i in np.arange(self.M)]
         else:
-            self.names = names
+            self.names = list(names)
+        if len(self.names) != self.M or len(set(self.names)) != self.M:
+            raise ValueError("Provide one unique meter name for each net-load column.")
+        # These strings address the aggregate source or all objectives in CSSS.
+        if any(not name.strip() or name.lower() in ('all', 'aggregateload') for name in self.names):
+            raise ValueError("Meter names cannot be blank, 'all' or 'AggregateLoad'.")
 
         ## Store net loads as a dictionary
         self.netloads = {}

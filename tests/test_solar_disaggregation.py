@@ -31,3 +31,13 @@ class SolarInputTests(unittest.TestCase):
         self.assertEqual(values[5], 58)
         self.assertEqual(values[-1], 58)
         self.assertAlmostEqual(solver.call_args.kwargs['loadregressors'][1, 0], 20 * 10 / 60)
+
+
+class MeterNameTests(unittest.TestCase):
+    def test_each_net_load_maps_to_one_distinct_csss_source(self):
+        import numpy as np
+        signal = np.ones((4, 1))
+        homes = np.array([[1, 2], [3, 4], [0, 0], [1, 1]])
+        for names in (['Home', 'Home'], ['Home'], ['Home', 'AggregateLoad'], ['all', 'Home'], ['', 'Home']):
+            with self.subTest(names=names), self.assertRaisesRegex(ValueError, '(?i)meter name'):
+                solar.SolarDisagg.SolarDisagg_IndvHome(homes, signal, signal, names=names)
