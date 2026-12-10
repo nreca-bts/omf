@@ -1,10 +1,10 @@
 """
 The storagePeakShave model calculates the value of a distribution utility deploying
-energy storage. Its default Peak Shaving mode uses three possible battery dispatch
+energy storage. Its default Peak Shaving mode uses four possible battery dispatch
 strategies. While energy storage systems may have multiple streams of value, this mode
 only calculates direct savings from demand charges. Users can model energy storage
-behavior using a perfect dispatch scheme, a daily dispatch scheme, or a custom dispatch
-scheme. The optimal dispatch scheme calculates the maximum possible peak reduction. The
+behavior using a perfect dispatch scheme, a daily dispatch scheme, a custom dispatch
+scheme, or a forecast-based schedule. The optimal dispatch scheme calculates the maximum possible peak reduction. The
 daily dispatch scheme simulates daily dispatch between user selected peak hours. The
 custom dispatch scheme allows the user to select precisely when they would like the
 batteries to dispatch. Its Arbitrage mode, which replaces the storageArbitrage model,
@@ -29,7 +29,7 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = ("The storagePeakShave model calculates the value of a distribution utility "
-	"deploying energy storage based on three possible battery dispatch strategies, or on "
+	"deploying energy storage based on four possible battery dispatch strategies, or on "
 	"buying energy at low prices and selling it at high prices, or the storage needed to "
 	"keep a transformer or line under its limit.")
 
@@ -59,32 +59,27 @@ def heat(l, alpha=.10):
 		return r
 
 def pulp24hrBattery(day_load, RATING, CAPACITY, battEff):
-	"""
-	Perform pulp24hr battery processing for the storage peak shave model.
-	"""
-	model = pulp.LpProblem("Daily demand charge minimization problem", pulp.LpMinimize)
-	power = pulp.LpVariable.dicts("ChargingPower", range(24))
-	energy = pulp.LpVariable.dicts("EnergyState", range(24))
-
+	"""Minimize the forecast peak with a full, lossless battery and no intraday recharge."""
+	model = pulp.LpProblem("Daily_peak", pulp.LpMinimize)
+	discharge = pulp.LpVariable.dicts("Discharge", range(24), lowBound=0, upBound=RATING)
+	peak = pulp.LpVariable("Peak", lowBound=0)
+	model += peak
+	# With no charging, one energy budget covers every hour, including midnight.
+	model += pulp.lpSum(discharge.values()) <= CAPACITY
 	for i in range(24):
-		power[i].lowBound = -RATING
-		power[i].upBound = 0
-		energy[i].lowBound = 0
-		energy[i].upBound = CAPACITY
-	pDemand = pulp.LpVariable("Peak Demand", lowBound=0)
+		model += peak >= day_load[i] - discharge[i]
+	if model.solve(pulp.PULP_CBC_CMD(msg=False)) != pulp.LpStatusOptimal:
+		raise ValueError('Could not solve the daily storage dispatch.')
 
-	# Objective function: Minimize peak demand
-	model += pDemand
-
-	# VB energy state as a function of VB power
-	model += energy[0] == CAPACITY
-	for i in range(1, 24):
-		model += energy[i] == energy[i - 1] + power[i]
-	for i in range(24):
-		model += pDemand >= day_load[i] + power[i]
-	model.solve()
-
-	return ([power[i].varValue for i in range(24)], [energy[i].varValue for i in range(24)])
+	# Several schedules can tie. Discharge only what's necessary to hit the target.
+	power, energy = [], []
+	remaining = CAPACITY
+	for load in day_load:
+		used = min(max(0, load - peak.varValue), RATING, remaining)
+		remaining -= used
+		power.append(-used)
+		energy.append(remaining)
+	return power, energy
 
 def work(modelDir, inputDict):
 	''' Model processing done here. '''
@@ -92,8 +87,6 @@ def work(modelDir, inputDict):
 	mode = inputDict.get('mode', {'storageArbitrage': 'arbitrage', 'storageDeferral': 'deferral'}.get(inputDict['modelType'], 'peakShave'))
 	# Peak Shaving dispatches the battery by its strategy, the other modes by their own rule.
 	dispatch = str(inputDict.get('dispatchStrategy')) if mode == 'peakShave' else mode
-	if dispatch == 'prediction':
-		return forecastWork(modelDir, inputDict)
 
 	out = {}  # See bottom of file for out's structure
 	cellCapacity, dischargeRate, chargeRate, cellCost = \
@@ -112,11 +105,14 @@ def work(modelDir, inputDict):
 	if mode in ('arbitrage', 'deferral') and not 0 < battEff <= 1:
 		raise ValueError('AC round-trip efficiency must be above 0% and at most 100%.')
 
-	demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
+	if dispatch == 'prediction':
+		demand, predictions, dates = _prediction(modelDir, inputDict, out)
+	else:
+		dates = [dt(2011, 1, 1) + timedelta(hours=x) for x in range(8760)]
+		demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
 	if mode == 'arbitrage':
 		prices = csvValidateAndLoad(pJoin(modelDir, inputDict['priceCurveDataFileName']), header=None, ignore_nans=False)[0]
 
-	dates = [(dt(2011, 1, 1) + timedelta(hours=1)*x) for x in range(8760)]
 	dc = [{'power': load, 'month': date.month -1, 'hour': date.hour} for load, date in zip(demand, dates)]
 
 	# list of 12 lists of monthly demands
@@ -136,7 +132,13 @@ def work(modelDir, inputDict):
 	battDischarge = cellQuantity * dischargeRate
 	battCharge = cellQuantity * chargeRate
 
-	if dispatch == 'arbitrage':
+	if dispatch == 'prediction':
+		for start in range(0, len(dc), 24):
+			power, energy = pulp24hrBattery(predictions[start:start+24], battDischarge, battCapacity, battEff)
+			for row, change, stored in zip(dc[start:start+24], power, energy):
+				row['netpower'] = row['power'] + change
+				row['battSoC'] = stored
+	elif dispatch == 'arbitrage':
 		chargePriceThreshold = float(inputDict.get('chargePriceThreshold'))
 		dischargePriceThreshold = float(inputDict.get('dischargePriceThreshold'))
 		# Discharge if the price is at or above the discharge threshold, otherwise charge if it is at or below the charge threshold.
@@ -303,7 +305,7 @@ def _batteryResults(modelDir, out, dc, battCapacity, dodFactor, batteryCycleLife
 	out['batteryLife'] = batteryCycleLife / out['cycleEquivalents'] if discharged else None
 
 	# Other
-	out['startDate'] = '2011-01-01'  # dc[0]['datetime'].isoformat()
+	out.setdefault('startDate', '2011-01-01')
 	out['stderr'] = ''
 	# Seemingly unimportant. Ask permission to delete.
 	out['stdout'] = 'Success'
@@ -318,112 +320,53 @@ def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	out['NPV'] = npv(discountRate, cashFlowCurve)
 	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit > 0 else None
 
-def forecastWork(modelDir, ind):
-	"""
-	Perform forecast work processing for the storage peak shave model.
-	"""
-	import tensorflow as tf
+def _prediction(modelDir, ind, out):
+	"""Forecast the last 365 days and keep actual loads for billing and reporting."""
+	df = pd.read_csv(pJoin(modelDir, ind['histCurveDataFileName']), skipinitialspace=True)
+	if len(df) < 26280 or len(df) % 24:
+		raise ValueError('Prediction needs at least 26,280 hours of history in complete days.')
+	if 'dates' not in df and {'year', 'month', 'day', 'hour'} <= set(df):
+		df['dates'] = pd.to_datetime(df[['year', 'month', 'day', 'hour']])
+	if not {'dates', 'load', 'tempc'} <= set(df):
+		raise ValueError('Include dates (or year, month, day, hour), load and tempc in the history header.')
+	dates = df['dates'] = pd.to_datetime(df['dates'])
+	# Some 365-day histories omit Feb 29. The bundled Texas data omits Dec 31 in leap years.
+	steps = dates.diff()
+	gap = dates - pd.Timedelta(days=1)
+	skippedDay = (steps == pd.Timedelta(hours=25)) & gap.dt.is_leap_year & (gap.dt.hour == 0) & (
+		((gap.dt.month == 2) & (gap.dt.day == 29)) | ((gap.dt.month == 12) & (gap.dt.day == 31)))
+	if dates.iloc[0] != dates.iloc[0].normalize() or not ((steps == pd.Timedelta(hours=1)) | skippedDay).iloc[1:].all():
+		raise ValueError('Prediction history must start at midnight and contain consecutive hourly rows.')
+	for key in ('load', 'tempc'):
+		df[key] = pd.to_numeric(df[key])
+		if not all(map(isfinite, df[key])):
+			raise ValueError('Use finite loads and temperatures for Prediction.')
 
-	''' Run the model in its directory.'''
-	(cellCapacity, dischargeRate, chargeRate, cellQuantity, cellCost) = \
-		[float(ind[x]) for x in ('cellCapacity', 'dischargeRate', 'chargeRate', 'cellQuantity', 'cellCost')]
-	demandCharge = float(ind['demandCharge'])
-	retailCost = float(ind['retailCost'])
-
-	battEff	= float(ind.get("batteryEfficiency")) / 100.0
-	dodFactor = float(ind.get('dodFactor')) / 100.0
-	projYears = int(ind.get('projYears'))
-	batteryCycleLife = int(ind.get('batteryCycleLife'))
-	battCapacity = cellQuantity * float(ind['cellCapacity']) * dodFactor
-
-	o = {}
-
-	histPath = pJoin(modelDir, ind['histCurveDataFileName'])
-	df = csvValidateAndLoad(histPath, header=None, nrows=None, ncols=None, return_type='df')
-	assert df.shape[0] >= 26280 # must be longer than 3 years
-	if df.shape[1] == 6:
-		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
-	else:
-		df = pd.read_csv(histPath, parse_dates=['dates'])
-		df['month'] = df.dates.dt.month
-	df['dayOfYear'] = df['dates'].dt.dayofyear
-
-	# ---------------------- MAKE PREDICTIONS ------------------------------- #
-	# train model on previous data
-	all_X = fc.makeUsefulDf(df)
-	all_y = df['load']
-	if ind['newModel'] == 'True':
-		model = None 
-	else:
-		model = tf.keras.models.load_model(pJoin(modelDir, ind['modelDataFileName']))
-	predictions, accuracy = fc.neural_net_predictions(all_X, all_y, epochs=int(ind['epochs']), model=model, 
-		save_file=pJoin(modelDir, 'neural_net_model.h5'))
-
-	dailyLoadPredictions = [predictions[i:i+24] for i in range(0, len(predictions), 24)]	
-	weather = df['tempc'][-8760:]
-	dailyWeatherPredictions = [weather[i:i+24] for i in range(0, len(weather), 24)]
-
-	# decide to implement VBAT every day for a year
-	VB_power, VB_energy = [], []
-	for i, (load24, temp24) in enumerate(zip(dailyLoadPredictions, dailyWeatherPredictions)):
-		vbp, vbe = pulp24hrBattery(load24, dischargeRate*cellQuantity, 
-			cellCapacity*cellQuantity, battEff)
-		VB_power.extend(vbp)
-		VB_energy.extend(vbe)
-	
-	# -------------------- MODEL ACCURACY ANALYSIS -------------------------- #
-	o['predictedLoad'] = predictions
-	o['trainAccuracy'] = 100 - round(accuracy['train'], 1)
-	o['testAccuracy'] = 100 - round(accuracy['test'], 1)
-	# ---------------------- FINANCIAL ANALYSIS ----------------------------- #
-
-	# Calculate monthHours
-	year = df[-8760:].copy()
-	year.reset_index(inplace=True)
-	year['hour'] = list(year.index)
-	start = list(year.groupby('month').first()['hour'])
-	finish = list(year.groupby('month').last()['hour'])
-	monthHours = [(s, f+1) for (s, f) in zip(start, finish)]
-
-	demand = list(df['load'][-8760:])
-	peakDemand = [max(demand[s:f]) for s, f in monthHours] 
-	demandAdj = [d+p for d, p in zip(demand, VB_power)]
-	peakDemandAdj = [max(demandAdj[s:f]) for s, f in monthHours]
-
-	# Monthly Cost Comparison Table
-	o['monthlyDemand'] = peakDemand
-	o['monthlyDemandRed'] = peakDemandAdj
-	o['ps'] = [p-s for p, s in zip(peakDemand, peakDemandAdj)]
-	o['benefitMonthly'] = [x*demandCharge for x in o['ps']]
-	
-	# Demand Before and After Storage Graph
-	o['demand'] = demand
-	o['demandAfterBattery'] = demandAdj
-	o['batteryDischargekW'] = VB_power
-	o['batteryDischargekWMax'] = max(VB_power)
-
-	with open(pJoin(modelDir, 'batteryDispatch.txt'), 'w') as f:
-		f.write('\n'.join([str(x) for x in o['batteryDischargekW']]) + '\n')
-
-	batteryCycleLife = float(ind['batteryCycleLife'])
-	o['batterySoc'] = SoC = [100 - (e / battCapacity * 100) for e in VB_energy]
-	cycleEquivalents = sum([SoC[i]-SoC[i+1] for i, x in enumerate(SoC[:-1]) if SoC[i+1] < SoC[i]]) / 100.0
-	o['cycleEquivalents'] = cycleEquivalents
-	o['batteryLife'] = batteryCycleLife / (cycleEquivalents+10)
-
-	# Cash Flow Graph. Known bug: the Discount Rate is not divided by 100.
-	_cashFlow(o, sum(o['ps'])*demandCharge, cellCost*cellQuantity, projYears, float(ind['discountRate']))
-
-	battCostPerCycle = cellQuantity * cellCost / batteryCycleLife
-	lcoeTotCost = cycleEquivalents*retailCost + battCostPerCycle*cycleEquivalents
-	o['LCOE'] = lcoeTotCost / (cycleEquivalents*battCapacity+10)
-
-	# Other
-	o['startDate'] = '2011-01-01'
-	o['stderr'] = ''
-	o['stdout'] = 'Success' 
-	
-	return o
+	features, load = fc.makeUsefulDf(df)
+	model = None
+	if ind['newModel'] != 'True':
+		from tensorflow import keras
+		from filecmp import cmp
+		path = pJoin(modelDir, ind['modelDataFileName'])
+		# Modern Keras cannot deserialize the legacy initializers in the packaged network.
+		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'NCENT.h5'), shallow=False):
+			model = keras.Sequential([
+				keras.Input(shape=(77,)),
+				*[keras.layers.Dense(77, activation='relu') for _ in range(5)],
+				keras.layers.Dense(1)
+			])
+			model.load_weights(path)
+		else:
+			model = keras.models.load_model(path, compile=False)
+	predictions, error = fc.neural_net_predictions(features, load, epochs=int(ind['epochs']), model=model,
+		save_file=pJoin(modelDir, 'neural_net_model.h5') if model is None else None)
+	if len(predictions) != 8760 or not all(map(isfinite, predictions)):
+		raise ValueError('Prediction must produce 8,760 finite hourly loads.')
+	out['predictedLoad'] = [p * 1000.0 for p in predictions]
+	out['trainAccuracy'] = round(100 - error['train'], 1)
+	out['testAccuracy'] = round(100 - error['test'], 1)
+	out['startDate'] = dates.iloc[-8760].date().isoformat()
+	return load.iloc[-8760:].tolist(), predictions, dates.iloc[-8760:]
 
 def new(modelDir, **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
