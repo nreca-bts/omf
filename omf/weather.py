@@ -446,7 +446,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 		subhourly_processed_data = None
 	# Merge the hourly and subhourly data
 	if hourly_processed_data is not None and subhourly_processed_data is not None:
-		all_data = _merge_hourly_subhourly(hourly_processed_data, subhourly_processed_data, 1)
+		all_data = _merge_hourly_subhourly(hourly_processed_data, subhourly_processed_data, 1, year)
 	else:
 		if hourly_processed_data is not None:
 			all_data = hourly_processed_data
@@ -619,7 +619,7 @@ def _celsius_to_fahrenheit(c):
 	return c * 9 / 5 + 32
 
 
-def _merge_hourly_subhourly(hourly, subhourly, insert_idx):
+def _merge_hourly_subhourly(hourly, subhourly, insert_idx, year=None):
 	"""
 	Merge the hourly and subhourly USCRN data into a single list of lists and add datetimes and add a header row for GridLAB-D. 
 
@@ -638,7 +638,9 @@ def _merge_hourly_subhourly(hourly, subhourly, insert_idx):
 	merged_rows = [
 		["temperature", "wind_speed", "humidity", "solar_dir", "solar_diff", "solar_global"]
 	]
-	start_date = dt.datetime(2000, 1, 1, 0, 0, 0) # arbitrary datetime, this could be any year
+	if year is None:
+		year = 2000 if len(hourly) == 8784 else 2001
+	start_date = dt.datetime(int(year), 1, 1)
 	hour = dt.timedelta(hours=1)
 	for i in range(len(hourly)):
 		date = start_date + hour * i
