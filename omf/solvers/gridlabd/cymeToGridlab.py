@@ -2557,6 +2557,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	gen_secs = {}
 	xfmr_cfgs = {}
 	xfmrs = {}
+	secondary_vln = {}
 
 	# JOHN FITZGERALD KENNEDY.  I can't find the band_center anywhere in the cyme databaes files.
 	# Unfortunately, the only way to deal with this is by looking at the cyme user interfrace.
@@ -3123,6 +3124,8 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					print("There is no xmfr spec for ", xfmrEq, " in the network database provided.\n")
 				else:
 					if xfmrEq not in xfmr_cfgs.keys():
+						# Equipment readers already converted the node voltage to line-to-neutral volts.
+						secondary_vln[xfmrEq + suffix] = str(cymeq_dict[xfmrEq]["SecondaryVoltage"])
 						xfmr_cfgs[xfmrEq] = {
 							"object": "transformer_configuration",
 							"name": xfmrEq + suffix,
@@ -3341,61 +3344,35 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	for key in deleteKeys:
 		del glmTree[key]
 
-	def _fixNominalVoltage(glm_dict, volt_dict):
-		for x in glm_dict.keys():
-			if (
-				"from" in glm_dict[x].keys()
-				and glm_dict[x]["from"] in volt_dict.keys()
-				and glm_dict[x]["to"] not in volt_dict.keys()
-			):
-				if glm_dict[x]["object"] == "transformer":
-					# get secondary voltage from transformer configuration
-					if "SPCT" in glm_dict[x]["name"]:
-						nv = "120.0"
-					else:
-						cnfg = glm_dict[x]["configuration"]
-						for y in glm_dict.keys():
-							if (
-								"name" in glm_dict[y].keys()
-								and glm_dict[y]["name"] == cnfg
-							):
-								nv = glm_dict[y]["secondary_voltage"]
-					volt_dict[glm_dict[x]["to"]] = nv
-				elif glm_dict[x]["object"] == "regulator":
-					volt_dict[glm_dict[x]["to"]] = volt_dict[glm_dict[x]["from"]]
-					cnfg = glm_dict[x]["configuration"]
-					nv = volt_dict[glm_dict[x]["from"]]
-					for y in glm_dict.keys():
-						if glm_dict[y].get("name", "") == cnfg:
-							pass
-							# glmTree[y]['band_center'] = nv
-							# glmTree[y]['band_width'] = str(float(glmTree[y]['band_width'])*float(glmTree[y]['band_center']))
+	# The swing node and source regulator are added later. Start at their downstream meter.
+	parent_voltage = {"n" + swingBus: cymsource[swingBus]["nominal_voltage"]}
+	configs = {obj["name"]: obj for obj in glmTree.values()
+		if obj.get("object") == "transformer_configuration"}
+	while True:
+		previous_parents = len(parent_voltage)
+		for obj in glmTree.values():
+			upstream = obj.get("from", obj.get("parent"))
+			downstream = obj.get("to", obj.get("name"))
+			if upstream not in parent_voltage or downstream in parent_voltage:
+				continue
+			voltage = parent_voltage[upstream]
+			if obj.get("object") == "transformer":
+				config = configs.get(obj["configuration"])
+				if config is None:
+					continue
+				if config["connect_type"] == "SINGLE_PHASE_CENTER_TAPPED":
+					config["primary_voltage"] = str(voltage)
+					voltage = config["secondary_voltage"]
 				else:
-					volt_dict[glm_dict[x]["to"]] = volt_dict[glm_dict[x]["from"]]
-			elif (
-				"parent" in glm_dict[x].keys()
-				and glm_dict[x]["parent"] in volt_dict.keys()
-				and glm_dict[x]["name"] not in volt_dict.keys()
-			):
-				volt_dict[glm_dict[x]["name"]] = volt_dict[glm_dict[x]["parent"]]
+					voltage = secondary_vln[obj["configuration"]]
+			parent_voltage[downstream] = voltage
+		if len(parent_voltage) == previous_parents:
+			break
 
-	parent_voltage = {}
-	current_parents = len(parent_voltage)
-	previous_parents = 0
-
-	for obj in glmTree:
-		if "bustype" in glmTree[obj] and glmTree[obj]["bustype"] == "SWING":
-			parent_voltage[glmTree[obj]["name"]] = glmTree[obj]["nominal_voltage"]
-			current_parents = len(parent_voltage)
-
-	while current_parents > previous_parents:
-		_fixNominalVoltage(glmTree, parent_voltage)
-		previous_parents = current_parents
-		current_parents = len(parent_voltage)
-
-	for x in glmTree.keys():
-		if glmTree[x].get("name", "") in parent_voltage.keys():
-			glmTree[x]["nominal_voltage"] = parent_voltage[glmTree[x].get("name", "")]
+	for obj in glmTree.values():
+		if obj.get("object") in ("node", "meter", "load", "triplex_node", "triplex_meter", "capacitor"):
+			if obj["name"] in parent_voltage:
+				obj["nominal_voltage"] = parent_voltage[obj["name"]]
 
 			# Delete nominal_voltage from link objects
 	del_nom_volt_list = [
