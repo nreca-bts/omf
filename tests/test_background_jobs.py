@@ -131,6 +131,11 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(self.post(url, {'fileContents': ''}).status_code, 200)
         self.assertEqual(path.read_bytes(), b'')
 
+    def test_duplicate_name_collision_does_not_replace_the_destination(self):
+        response = self.post('/duplicateModel/owner/tx/', {'newName': 'tx'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

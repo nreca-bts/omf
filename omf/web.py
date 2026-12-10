@@ -1640,7 +1640,10 @@ def duplicateModel(owner, modelName):
 	"""
 	newName = secure_filename(request.form.get("newName","")) or 'model'
 	destination_path = path_manager.join('data', 'Model', User.cu(), newName)
-	shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
+	try:
+		shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
+	except FileExistsError:
+		return 'Model name already in use', 409
 	# Remove transient PID and error files so the duplicate doesn't appear
 	# "running" and cancelling it won't kill the original model's process.
 	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
