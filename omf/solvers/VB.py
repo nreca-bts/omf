@@ -161,39 +161,22 @@ class WH(VirtualBattery):
 
         lag = 35 - 1.0 * (tout_avg - 44)
 
-        twat = 1*np.ones((365*24*60,1))
+        day = np.arange(365)
+        daily = (tout_avg + 6) + ratio * (tout_madif / 2) * np.sin(
+            np.deg2rad(0.986 * (day - 15 - lag) - 90))
+        return np.repeat((daily - 32) / 1.8, 24 * 60).reshape(-1, 1)
 
-        for i in range(365):
-              for j in range(60*24):
-                    twat[i*24*60+j]= (tout_avg+6)+ratio*(tout_madif/ 2) * sin((0.986 * (i - 15 - lag) - 90)/180*3.14)
+    def prepare_pare_for_calculate_twat(self, tou_raw):
+        """Annual mean and range of monthly mean temperatures for a non-leap year."""
+        temp = np.asarray(tou_raw, dtype=float).reshape(-1)
+        if temp.size not in (8760, 8760 * 60) or not np.isfinite(temp).all():
+            raise ValueError("Water heaters require a year of finite hourly or minute temperatures.")
+        # The dispatch model expands each hourly observation to 60 minute readings.
+        daily = temp.reshape(365, -1).mean(axis=1)
+        month_ends = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30])
+        monthly = [month.mean() for month in np.split(daily, month_ends)]
+        return float(daily.mean()), float(np.ptp(monthly))
 
-        twat=(twat-32.)/9.*5.
-
-        return twat
-
-    def prepare_pare_for_calculate_twat(self,tou_raw):
-    
-        """
-        Implement prepare pare for calculate twat behavior for WH instances.
-        """
-        tout_avg = sum(tou_raw)/len(tou_raw)
-        
-        mon=[31,28,31,30,31,30,31,31,30,31,30,31]
-        
-        mon_ave=1*np.ones((12,1))
-
-        mon_ave[1]=sum(tou_raw[0:mon[1]*24])/mon[1]/24
-        
-        stop=mon[1]*24
-        
-        for idx in range(1,len(mon)):
-             mon_ave[idx]=sum(tou_raw[stop:stop+mon[idx]*24])/mon[idx]/24;
-
-        tou_madif=max(mon_ave)- min(mon_ave) 
-
-        return tout_avg, tou_madif
-    
-    
     def generate(self):
         # theta_a is the ambient temperature
         # theta_a = (72-32)*5.0/9*np.ones((365, 24*60))   # This is a hard-coded 72degF, converted to degCel
