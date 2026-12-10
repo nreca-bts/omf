@@ -86,7 +86,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Station - ASOS<span class="classic">ASOS Code, for USA codes (starting with K) exclude the first letter.</span></label>
-				<input type="text" id="stationASOS" name="stationASOS" value="{{allInputDataDict.stationASOS|default('LWD')}}" pattern="[a-zA-Z]{3,4}" required="required"/>
+				<input type="text" id="stationASOS" name="stationASOS" value="{{allInputDataDict.stationASOS|default('LWD')}}" pattern="[a-zA-Z0-9]{3,4}" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Station - USCRN<span class="classic">USCRN: Dropdown menu of stations</span></label>

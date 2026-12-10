@@ -31,7 +31,7 @@ Under **Simulation Specs**, select a source to enable its inputs. Turning on Cop
 | Input | Default | Used by | Description |
 |---|---|---|---|
 | Source (`source`) | `ASOS` | all | The data source; see the table above. The option values are `ASOS`, `USCRN`, `PirateWeather`, `NSRDB`, `tmy3`, `easySolarGhi`, `easySolarDhi`, `easySolarDni` and `ndfd`. |
-| Station - ASOS (`stationASOS`) | `LWD` | ASOS | A 3- or 4-letter ASOS/METAR station code. For US stations, leave off the leading `K` (for example, `LWD` rather than `KLWD`). For stations outside the US, keep the first letter. |
+| Station - ASOS (`stationASOS`) | `LWD` | ASOS | A 3- or 4-character ASOS/METAR station code containing letters or digits, such as `8A0`. For US stations, leave off the leading `K` (for example, `LWD` rather than `KLWD`). For stations outside the US, keep the first letter. |
 | Station - USCRN (`stationUSCRN`) | `KY_Versailles_3_NNW` (shown as "KY_Versailles") | USCRN | A dropdown of 156 USCRN stations. The dropdown shows a short name; the full station name is what is sent. |
 | Year (`year`) | `2013` | historical sources and Copernicus | Four-digit calendar year. The DHI/DNI estimators need a year after 2008. NDFD always uses the current forecast. If Copernicus is also on, Year controls the ERA5 download only. |
 | Latitude (`LatInput`) | `39.828362` | PirateWeather, NSRDB, tmy3, NDFD, Copernicus | Decimal degrees, north positive. |
