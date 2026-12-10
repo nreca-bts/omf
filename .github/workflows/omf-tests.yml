@@ -94,7 +94,7 @@ jobs:
     name: OMF smoke tests on windows-latest
     runs-on: windows-latest
     timeout-minutes: 20
-    steps:
+    steps: &smoke_steps
       - name: Check out tested revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -109,25 +109,10 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke
 
-
-  # Only runner-backed required platforms belong in this workflow.
-  summary:
-    name: OMF test summary
-    needs: [integration, windows]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Check Linux and Windows results
-        env:
-          LINUX: ${{ needs.integration.result }}
-          WINDOWS: ${{ needs.windows.result }}
-        run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          | Platform | Result |
-          | --- | --- |
-          | Linux integration | $LINUX |
-          | Windows smoke | $WINDOWS |
-          | macOS smoke | Paused |
-          EOF
-          [[ "$LINUX" == success && "$WINDOWS" == success ]]
+  # Uncomment this job to resume advisory macOS smoke tests.
+#   macos:
+#     name: OMF smoke tests on macos-latest (advisory)
+#     runs-on: macos-latest
+#     timeout-minutes: 20
+#     continue-on-error: true
+#     steps: *smoke_steps
