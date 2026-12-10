@@ -780,7 +780,7 @@ def work(modelDir, inputDict):
 				#note: removing values from table that are not included in reopt.jl calculations
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', solarItcPercent ]
+                ['Federal', 100 * solarItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'PV TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
@@ -788,14 +788,14 @@ def work(modelDir, inputDict):
 			proforma_cash_incentives = [
 				['Investment based incentive (IBI)', '', '' ],
 				['As percentage', '%', 'Maximum ($)'],
-				['State (% of total installed cost)', outData['pvStateIbiFraction' + indexString], 
+				['State (% of total installed cost)', 100 * outData['pvStateIbiFraction' + indexString],
 	 				outData['pvStateIbiMax' + indexString]], 
-				['Utility (% of total installed cost)', outData['pvUtilityIbiFraction' + indexString], 
+				['Utility (% of total installed cost)', 100 * outData['pvUtilityIbiFraction' + indexString],
 	 				outData['pvUtilityIbiMax' + indexString]],
-				['Capacity based incentive (CBI)', 'Amount ($/W)', 'Maximum ($)'],
-				['Federal ($/W)', outData['pvFederalCbi' + indexString], '' ],
-				['State  ($/W)', outData['pvStateCbi' + indexString], outData['pvStateCbiMax' + indexString]],
-				['Utility  ($/W)', outData['pvUtilityCbi' + indexString], outData['pvUtilityCbiMax' + indexString]],
+				['Capacity based incentive (CBI)', 'Amount ($/kW)', 'Maximum ($)'],
+				['Federal ($/kW)', outData['pvFederalCbi' + indexString], '' ],
+				['State  ($/kW)', outData['pvStateCbi' + indexString], outData['pvStateCbiMax' + indexString]],
+				['Utility  ($/kW)', outData['pvUtilityCbi' + indexString], outData['pvUtilityCbiMax' + indexString]],
 				['Production based incentive (PBI)', 'Amount ($/kWh)', 'Maximum ($/year)', 'Term (years)', 
 	 				'System Size Limit (kW)'],
 				['Combined ($/kWh)', outData['pvPbi' + indexString], outData['pvPbiMax' + indexString], 
@@ -808,7 +808,7 @@ def work(modelDir, inputDict):
 			proforma_tax_credits = [
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', windItcPercent ]
+                ['Federal', 100 * windItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'WIND TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
@@ -816,12 +816,12 @@ def work(modelDir, inputDict):
 			proforma_cash_incentives = [
 				['Investment based incentive (IBI)', '', ''],
 				['As percentage', '%', 'Maximum ($)'],
-				['State (% of total installed cost)',  outData['windStateIbiFraction' + indexString], outData['windStateIbiMax' + indexString]],
-				['Utility (% of total installed cost)', outData['windUtilityIbiFraction' + indexString], outData['windUtilityIbiMax' + indexString]],
-				['Capacity based incentive (CBI)', 'Amount ($/W)', 'Maximum ($)'],
-				['Federal ($/W)', outData['windFederalCbi' + indexString] ],
-				['State  ($/W)', outData['windStateCbi' + indexString], outData['windStateCbiMax' + indexString] ],
-				['Utility  ($/W)', outData['windUtilityCbi' + indexString], outData['windUtilityCbiMax' + indexString]],
+				['State (% of total installed cost)',  100 * outData['windStateIbiFraction' + indexString], outData['windStateIbiMax' + indexString]],
+				['Utility (% of total installed cost)', 100 * outData['windUtilityIbiFraction' + indexString], outData['windUtilityIbiMax' + indexString]],
+				['Capacity based incentive (CBI)', 'Amount ($/kW)', 'Maximum ($)'],
+				['Federal ($/kW)', outData['windFederalCbi' + indexString] ],
+				['State  ($/kW)', outData['windStateCbi' + indexString], outData['windStateCbiMax' + indexString] ],
+				['Utility  ($/kW)', outData['windUtilityCbi' + indexString], outData['windUtilityCbiMax' + indexString]],
 				['Production based incentive (PBI)', 'Amount ($/kWh)', 'Maximum ($/year)', 'Term (years)', 'System Size Limit (kW)'],
 				['Combined ($/kWh)', outData['windPbi' + indexString], outData['windPbiMax' + indexString], 
 	 				outData['windPbiYears' + indexString], outData['windPbiMaxKw' + indexString]]
@@ -833,15 +833,15 @@ def work(modelDir, inputDict):
 			proforma_tax_credits = [
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', batteryItcPercent ]
+                ['Federal', 100 * batteryItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'BATTERY TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
 
 			proforma_cash_incentives = [
 				['Capacity based incentive (CBI)', 'Amount'],
-				['Total ($/W)', outData['batteryCbiKw' + indexString] ],
-				['Total  ($/Wh)', outData['batteryCbiKwh' + indexString] ]
+				['Total ($/kW)', outData['batteryCbiKw' + indexString] ],
+				['Total  ($/kWh)', outData['batteryCbiKwh' + indexString] ]
 			]
 			write_table(proforma_cash_incentives, 'BATTERY DIRECT CASH INCENTIVES',excel_row,excel_col)
 			excel_row += len(proforma_cash_incentives) + 2
