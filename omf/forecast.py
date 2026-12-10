@@ -227,12 +227,9 @@ def nextDayPeakKatrinaForecast(
 	df.to_csv(pJoin(modelDir, "train_data.csv"))
 
 	# initiate my model bois
-	params, gridsearch = _cleanse_params(params)
-	time_model = svmNextDayPeakTime()
-	if not gridsearch:
-		size_model = SVR(**params["peakSize"])
-	else:
-		size_model = GridSearchCV(SVR(), param_grid=params["peakSize"])
+	time_model = svmNextDayPeakTime(params)
+	params, _ = _cleanse_params(params)
+	size_model = _peak_estimator(SVR, params["peakSize"])
 
 	# Each training row predicts the following day. Keep its time, size and
 	# measurements together, including the last day with a complete target.
@@ -295,29 +292,22 @@ def prophetForecast(rawData, startDate, modelDir, partitions):
 
 def _cleanse_params(params):
 	"""Fills in default values for a single model's params"""
-	has_lists = False
-	ret = _default_params.copy()
-	for k, v in params.items():
-		if k == "peakTimeRegressor":
-			# overwrite morning & afternoon
-			for kwarg, kwvalue in v.items():
-				if type(kwvalue) is list:
-					has_lists = True
-				ret["peakTimeRegressorMorning"][kwarg] = kwvalue
-				ret["peakTimeRegressorAfternoon"][kwarg] = kwvalue
+	ret = {name: values.copy() for name, values in _default_params.items()}
+	for name, values in params.items():
+		if name == "peakTimeRegressor":
+			ret["peakTimeRegressorMorning"].update(values)
+			ret["peakTimeRegressorAfternoon"].update(values)
 		else:
-			for kwarg, kwvalue in v.items():
-				if type(kwvalue) is list:
-					has_lists = True
-				ret[k][kwarg] = kwvalue
+			ret[name].update(values)
+	return ret, any(isinstance(v, list) for spec in ret.values() for v in spec.values())
 
-	if has_lists:
-		for k, v in params.items():
-			for l, w in v.items():
-				if type(w) is not list:
-					ret[k][l] = [w]
 
-	return ret, has_lists
+def _peak_estimator(estimator, params):
+	"""Only search a model whose own specification includes a grid."""
+	if not any(isinstance(v, list) for v in params.values()):
+		return estimator(**params)
+	grid = {k: v if isinstance(v, list) else [v] for k, v in params.items()}
+	return GridSearchCV(estimator(), param_grid=grid)
 
 
 class svmNextDayPeakTime:
@@ -330,21 +320,10 @@ class svmNextDayPeakTime:
 		"""
 		from sklearn.svm import SVC, SVR
 
-		params, gridSearch = _cleanse_params(params)
-		if not gridSearch:
-			self.classifier = SVC(**params["peakTimeClassifier"])
-			self.morning_regressor = SVR(**params["peakTimeRegressorMorning"])
-			self.afternoon_regressor = SVR(**params["peakTimeRegressorAfternoon"])
-		else:
-			self.classifier = GridSearchCV(
-				SVC(), param_grid=params["peakTimeClassifier"]
-			)
-			self.morning_regressor = GridSearchCV(
-				SVR(), param_grid=params["peakTimeRegressorMorning"]
-			)
-			self.afternoon_regressor = GridSearchCV(
-				SVR(), param_grid=params["peakTimeRegressorAfternoon"]
-			)
+		params, _ = _cleanse_params(params)
+		self.classifier = _peak_estimator(SVC, params["peakTimeClassifier"])
+		self.morning_regressor = _peak_estimator(SVR, params["peakTimeRegressorMorning"])
+		self.afternoon_regressor = _peak_estimator(SVR, params["peakTimeRegressorAfternoon"])
 
 	def fit(self, csv):
 		"""Fits using all of the given data in csv"""
