@@ -101,7 +101,10 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		elif ob.get('object','').startswith('load.'):
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
 			mon_names.append(mon_name)
-			new_kv = pd.DataFrame({'kv':[float(ob.get('kv',1.0))],'Name':['monload-' + name]})
+			# Monitors report node-to-ground volts. Multiphase load kV is line-to-line.
+			kv = float(ob.get('kv', 1.0))
+			phase_kv = kv / math.sqrt(3) if int(ob.get('phases', 3)) > 1 else kv
+			new_kv = pd.DataFrame({'kv': [kv], 'phase_kv': [phase_kv], 'Name': [mon_name]})
 			base_kvs = pd.concat([base_kvs,new_kv])
 		elif ob.get('object','').startswith('capacitor.'):
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=6\n'
@@ -248,12 +251,12 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		all_load_df.columns = all_load_df.columns.str.replace(r'[ "]','',regex=True)
 		all_load_df = all_load_df.join(base_kvs.set_index('Name'), on='Name')
 		# TODO: insert ANSI bands here based on base_kv?  How to not display two bands per load with the appended CSV format?
-		all_load_df['V1(PU)'] = all_load_df['V1'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
+		all_load_df['V1(PU)'] = all_load_df['V1'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
 		# HACK: reassigning 0V to "NaN" as below does not removes 0V phases but could impact 2 phase systems
 		#all_load_df['V2'][(all_load_df['VAngle2']==0) & (all_load_df['V2']==0)] = "NaN"
-		all_load_df['V2(PU)'] = all_load_df['V2'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
-		all_load_df['V3(PU)'] = all_load_df['V3'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
-		all_load_df.to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
+		all_load_df['V2(PU)'] = all_load_df['V2'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
+		all_load_df['V3(PU)'] = all_load_df['V3'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
+		all_load_df.drop(columns='phase_kv').to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
 
 def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float):
 	'''
