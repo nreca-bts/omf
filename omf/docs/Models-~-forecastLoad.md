@@ -3,7 +3,7 @@
 The forecastLoad model forecasts hourly electric load from a utility's own load and temperature history. It has two modes:
 
 - **Backtest** (the default) compares several hourly load-forecasting methods. For each method it plots the forecast against the actual load. For the neural network, Holt and rolling regression methods it also reports the mean absolute percentage error (MAPE). It is meant for utility planners and analysts who want to see how well simple statistical methods, a support-vector-machine (SVM) peak model, a neural network and Prophet would have predicted their load. Every result is a backtest over the uploaded history: this mode does not produce a forecast for any hour after the last row of your data.
-- **Peak Likelihood** forecasts the hourly load of the three days after the end of your history and estimates the likelihood that tomorrow will set the monthly peak. It is meant for utility operators deciding whether to run peak-shaving or demand-response resources tomorrow to reduce a monthly demand charge.
+- **Peak Likelihood** forecasts the next 72 hourly loads. It estimates the chance that tomorrow beats the recorded peak for that month and the other forecast days in the same month. It is meant for utility operators deciding whether to run peak-shaving or demand-response resources tomorrow to reduce a monthly demand charge.
 
 Peak Likelihood replaces the former forecastTool model: saved forecastTool models open as forecastLoad models in Peak Likelihood mode, with their inputs and results.
 
@@ -114,7 +114,7 @@ The backtest's Neural Net Long-Term Curve and the Peak Likelihood mode's Histori
   - `year`, `month`, `day`, `hour`: integers, with `hour` from 0 to 23.
 - Column order does not matter.
 - At least 26,280 rows (three years) of consecutive hours. The rows should start at hour 0 of a day.
-- In the Historical Curve, days that do not have exactly 24 rows are dropped. The forecast starts on the day after the last complete day, so end the file at 23:00 of the day before the day you want to forecast.
+- In the Historical Curve, days without exactly one row per hour are dropped. The forecast starts on the day after the last complete day, so end the file at 23:00 of the day before the day you want to forecast.
 - Example from `omf/static/testFiles/d_Texas_17yr_TempAndLoad.csv`:
 
 ```csv
@@ -129,7 +129,7 @@ If the file cannot be read, has fewer than 26,280 rows or lacks the `year`, `mon
 
 #### Weather Forecast
 
-- A file with no header and one temperature per line, exactly 72 numeric lines.
+- A file with no header and one temperature per line, exactly 72 finite numeric values.
 - Lines 1 to 24 are hours 0 to 23 of tomorrow, lines 25 to 48 are day 2, and lines 49 to 72 are day 3.
 - If the file does not have exactly 72 numbers, the run stops with "The Weather Forecast file needs 72 hourly temperatures, one number per line."
 - Example from `omf/static/testFiles/72hr_TexasTemp.csv`:
@@ -201,7 +201,7 @@ The page first shows the banner "Showing predictions starting <weekday, month da
 
 - Light grey lines: the same month in each earlier year of history, overlaid on the current month's dates.
 - Black line: the current month's actual load up to the end of the history.
-- Blue line: the forecast for tomorrow and days 2 and 3.
+- Blue line: all 72 forecast hours, including days in the next month. Every day has 24 hours on this chart, even across daylight saving transitions. Missing history leaves a gap.
 - Shaded band around the forecast: a fixed band of about ±2% in the first hour that widens to about ±10% by hour 72 (largest, about ±11%, near hour 65). The band is a hard-coded list of percentages and is not computed from the model's errors.
 
 ![Peak forecast chart](images/forecastLoad_PeakForecast.png)
@@ -211,20 +211,16 @@ The page first shows the banner "Showing predictions starting <weekday, month da
 **Peak forecast.** A column chart (kW) with error bars and five categories:
 
 1. **historical distribution:** the median of daily peaks in this month in earlier years. The error bar runs from the minimum to the maximum of those peaks.
-2. **highest peak this month:** the highest hourly load so far this month, excluding tomorrow. It has no error bar. When tomorrow is the 1st of a month there is no earlier load that month; the value is then −999999 (the placeholder load described in [Methodology](#methodology)), so no bar is visible because the axis starts at 0.
+2. **highest peak this month:** the highest actual load in the forecast month so far. The column is blank on the first day of the month.
 3. **tomorrow's predicted peak:** the maximum of tomorrow's 24 forecast values. The error bar is ± the one-day network's test MAPE, as a percentage of the peak.
 4. **2-day predicted peak:** the same, for day 2.
 5. **3-day predicted peak:** the same, for day 3.
 
-**Likelihood text.** "<p>% likelihood that tomorrow is a local peak". This is the estimated probability that tomorrow's peak exceeds the highest peak so far this month and also exceeds the day-2 and day-3 peaks (see [Methodology](#methodology)).
+**Likelihood.** The result names the last date included in the comparison. For example, if tomorrow is December 30, the model compares its peak with the December record to date and the December 31 forecast. The January 1 forecast belongs to a new billing month and appears only in the charts and error table.
 
-**Comparison text.** "Tomorrow's peak is higher than <q>% of all other historical loads for this month." Here q is the percentage of daily peaks in the same month of earlier years that are below tomorrow's predicted peak.
+**Historical comparison.** The percentage of daily peaks in the same month of earlier years that fall below tomorrow's predicted peak.
 
-**Forecast Dispatch Accuracy and Effectiveness.** A table with rows Train and Test and columns Load, Peak, 2-Day Peak and 3-Day Peak.
-
-- Every value is a MAPE in percent, so lower is better.
-- Load and Peak both show the one-day network's error and are always equal.
-- 2-Day Peak and 3-Day Peak show the 2-day and 3-day networks' errors over all 24 forecast hours.
+**Mean Absolute Percentage Error (MAPE).** Each column shows one network's train and test error over all 24 hourly values in each window. Lower values indicate smaller errors.
 
 **Note.** A link to [storagePeakShave](Models-~-storagePeakShave.md). Clicking it creates a new storagePeakShave model named `fromForecastLoad` with that model's default inputs. No data are carried over from this model.
 
@@ -289,7 +285,7 @@ The method uses the actual temperature for hour *w*, not a forecast.
 
 The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neural_net` and `neural_net_next_day` from `omf/forecast.py`.
 
-1. **Prepare history.** Each row's timestamp is built from `year`, `month`, `day` and `hour`. The rows are sorted, and days without exactly 24 rows are dropped.
+1. **Prepare history.** Each row's timestamp is built from `year`, `month`, `day` and `hour`. The rows are sorted, and days missing any hour or repeating an hour are dropped.
 2. **Append forecast days.** The next day's 24 forecast temperatures are added as new rows. Their load is set to a placeholder value of −999999. Day 2 and day 3 are appended the same way, in turn.
 3. **Build features.** For each hour the model builds 53 features:
    - the load 24, 48 or 72 hours earlier (for the 1-, 2- and 3-day networks)
@@ -298,26 +294,20 @@ The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neura
    - flags for six NERC holidays: New Year's, Memorial, Independence, Labor, Thanksgiving and Christmas
    - temperature and temperature squared
 
-   Load, year and temperature are z-scored. The placeholder rows are included when load is z-scored. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. The features are arranged as sliding 24-hour windows, so each sample is 24 hours × 53 features and the target is the matching 24 hourly loads.
+   Load, year and temperature are z-scored. The supplied networks use the placeholder rows in load normalization. The lagged loads, training targets, recorded peak and charts exclude those placeholders. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. The features are arranged as sliding 24-hour windows, so each sample is 24 hours × 53 features and the target is the matching 24 hourly loads.
 4. **Network.** Five dense ReLU layers, each 53 wide, then Flatten, a dense layer of 636 units and a 24-value output. Training uses the Nadam optimizer (learning rate 0.002), MAPE loss and the number of epochs set on the page, with no early stopping.
 5. **Train and test split.** After the forecast windows are removed, the last 8,760 windows are the test set and all earlier windows are the training set. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. In both cases the train and test MAPE come from Keras `evaluate` on the current history.
-6. **Forecast.** The prediction for the last window is the forecast for that day.
-7. **Peak likelihood.** Each predicted peak is treated as normally distributed, with σ = peak × test MAPE / 100. The model computes:
+6. **Forecast.** The last window runs from 00:00 through 23:00 on the forecast day. When a newer Keras version cannot infer the input shape of a bundled network, OMF recreates the architecture in step 4 and loads the saved weights.
+7. **Peak likelihood.** The model treats the daily peaks as independent normal variables and uses the absolute forecast peak times the network's test MAPE divided by 100 as the standard deviation. For each possible value of tomorrow's peak above the recorded maximum, it multiplies the probabilities that the other forecast peaks in the same month fall below that value. It integrates this product over tomorrow's distribution. This accounts for the shared value of tomorrow's peak in every comparison. With three identical continuous distributions and no prior record, each day has a one-third chance of winning. With zero uncertainty the model uses the predicted value directly. A tie does not set a new record.
 
-   likelihood = 100 × P(tomorrow > highest peak so far this month) × P(tomorrow > day-2 peak) × P(tomorrow > day-3 peak)
-
-   - The first factor uses the normal distribution of tomorrow's peak.
-   - The other two use the distribution of the difference between two peaks.
-   - The three factors are multiplied as if they were independent.
-
-After every run, New Model? is saved back as False, but as a list, which the page shows as True (see [Assumptions and Limitations](#assumptions-and-limitations)).
+After each run, **New Model?** returns to False. Select True again to retrain.
 
 ## Assumptions and Limitations
 
 ### Both modes
 
 - **Required packages.** TensorFlow is required on every run, because both modes run neural networks. Prophet is required when the backtest's partitions is greater than 1. Both are in OMF's optional `ml` dependencies.
-- **`dates` column.** A `dates` column in the Neural Net Long-Term Curve or the Historical Curve is not supported and causes the run to fail, even when `year`, `month`, `day` and `hour` are also present.
+- **Timestamps.** Both history files use the year, month, day and hour columns. An extra `dates` column is ignored.
 - **Holiday dates.** Floating holidays (Memorial Day, Labor Day, Thanksgiving) and observed holidays are taken from a fixed table, `omf/static/testFiles/holidays.pickle`. Floating holidays are listed for 1990 to 2024 and observed dates for 1992 to 2023. Holidays outside that table are not flagged.
 - **Random variation.** Results change from run to run, even with stored networks, because random noise is added to temperature. Backtest neural-net and cross-validated SVM results also change because training is random.
 - **Model size.** A new model holds the default files of both modes, about 39 MB, most of it the three default networks.
@@ -336,11 +326,9 @@ After every run, New Model? is saved back as False, but as a list, which the pag
 ### Peak Likelihood
 
 - **History length.** At least three years of hourly history are needed.
-- **Month end.** When day 2 or day 3 falls in the next month, that is when tomorrow is one of the last two days of a month, the run fails with the error "'DataFrame' object has no attribute 'dates'".
-- **Fixed uncertainty band.** The shaded band on the Load forecast chart is a fixed set of percentages, not an estimate from your data.
-- **One-hour offset.** The network's 24-hour window for the forecast starts at 23:00 of the last history day. The 24 values plotted as tomorrow's 00:00 to 23:00 therefore correspond to 23:00 of the previous day through 22:00 of tomorrow.
-- **Load and Peak columns.** The Load and Peak columns of the accuracy table always show the same values. All table values are errors (MAPE), not accuracies.
-- **New Model? after a run.** After a run, New Model? is saved as a list rather than a plain value. When the model page is reopened, New Model? shows True, so the next run retrains the networks unless you set it back to False.
+- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. Keras 3.15.0 successfully saved and reloaded a trained network in the same environment. A failed export leaves that network's previous file intact.
+- **Forecast horizon.** The likelihood covers only the displayed comparison period. Later days in the month could set a higher peak. The normal distribution and use of hourly MAPE as peak uncertainty are modeling assumptions.
+- **Fixed uncertainty band.** The shaded band on the Load forecast chart uses fixed percentages. The peak chart uses the network errors.
 
 ## Related Models
 
