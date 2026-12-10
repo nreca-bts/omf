@@ -886,9 +886,9 @@ Note the Net Present Value (NPV) and Simple Payback Period (SPP) are shown in th
 ### Net Present Value 
 The NPV is the value of all future cash flows over an investment’s lifetime, discounted to the present. This is represented by the equation:
 
-$\displaystyle\sum_{t=0}^{M-1} \frac{values_t}{(1+rate)^t}$ [[5]](#references)
+$\displaystyle\sum_{t=0}^{M} \frac{values_t}{(1+rate)^t}$ [[5]](#references)
 
-Where `rate` is the [Discount Rate](#discount-rate) given in the Financial Inputs (divided by 100), and `values` are the projected cash flows = (`Utility Savings` – `Utility Costs`)$_t$ for each year, $t$, up to a total projection length of $M$ years.
+The rate is the [Discount Rate](#discount-rate) divided by 100. Time zero includes upfront costs and one-time subsidies. The model discounts recurring net savings at the end of years 1 through $M$ and replacement costs at the end of each equipment lifetime. The chart groups the first year with installation for display.
 
 `Utility Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$)
 

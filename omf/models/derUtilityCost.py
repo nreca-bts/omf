@@ -195,6 +195,13 @@ def adjust_charging_and_discharging(df, priority_order, available_priority_tech)
 		df[total_power_col_name] = df[discharge_col_name] - df[tech]  ## New total power (after priority adjustments) = discharge - charge 
 	return df
 
+def _programNpv(discountRate, netCashFlow, recurringSavings):
+	"""Discount constant annual operating savings at year end, keeping upfront and replacement costs on their dates."""
+	# Chart bar zero includes the first operating year. Move one year's net savings to the final year.
+	cashFlow = np.append(netCashFlow, recurringSavings)
+	cashFlow[0] -= recurringSavings
+	return npv(float(discountRate) / 100, cashFlow)
+
 def _simplePayback(investment, annualSavings):
 	"""Return years to recover the net upfront cost at the recurring savings rate."""
 	if annualSavings <= 0:
@@ -1162,10 +1169,9 @@ def work(modelDir, inputDict):
 		outData['savings_year1_monthly_array'] = list(savings_year1_monthly_array)
 		outData['costs_year1_array'] = list(costs_year1_array)
 		outData['net_savings_year1_array'] = list(savings_year1_monthly_array - costs_year1_array)
-		## The first annual cash flow includes the upfront subsidy and retrofit costs exactly once.
-		outData['NPV'] = npv(float(inputDict['discountRate'])/100., net_savings_allyears_array)
 		netInvestment = initialInvestment - allDevices_subsidy_onetime
 		recurringSavings = net_savings_allyears_array[0] + netInvestment
+		outData['NPV'] = _programNpv(inputDict['discountRate'], net_savings_allyears_array, recurringSavings)
 		outData['SPP'] = _simplePayback(netInvestment, recurringSavings)
 		outData['savings_allyears_array'] = list(savings_allyears_array)
 		outData['costs_allyears_array'] = list(costs_allyears_array*-1.0)
@@ -1248,7 +1254,7 @@ def work(modelDir, inputDict):
 		utilityCosts_year1_minus_onetime_costs = (operationalCosts_ongoing*12.0) + (allDevices_subsidy_ongoing*12.0) #+ allDevices_compensation_year1_total
 		utilityNetSavings_year1_total_minus_onetime_costs = utilitySavings_year1_total - utilityCosts_year1_minus_onetime_costs
 		outData['SPP'] = _simplePayback(initialInvestment, utilityNetSavings_year1_total_minus_onetime_costs)
-		outData['NPV'] = npv(float(inputDict['discountRate'])/100., utilityNetSavings_allyears_array)
+		outData['NPV'] = _programNpv(inputDict['discountRate'], utilityNetSavings_allyears_array, utilityNetSavings_year1_total_minus_onetime_costs)
 
 		#outData['totalCost_paidToConsumer'] = (allDevices_compensation_year1_monthly_array + allDevices_subsidy_year1_monthly_array).tolist()
 		outData['totalCost_paidToConsumer'] = allDevices_subsidy_year1_monthly_array.tolist()
