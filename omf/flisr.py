@@ -3,7 +3,7 @@ Fault location, isolation, and service restoration (FLISR) on a GridLAB-D feeder
 faulted line, then close tie switches to restore power to the isolated sections. The
 outageCost model uses switchingPlan() for its after-FLISR reliability metrics.
 """
-import re, json, os, tempfile, shutil
+import json, os, tempfile, shutil
 from os.path import join as pJoin
 import pandas as pd
 import networkx as nx
@@ -230,23 +230,6 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 		terminate = True
 	return tree, potentiallyViable, tieLines, bestTies, bestReclosers, goTo2, goTo3, terminate, index
 
-def coordsFromString(entry):
-	'helper function to take a location string to two integer values'
-	p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
-	coord = [float(i) for i in p.findall(str(entry))]  # Convert strings to float
-	coordLat = coord[0]
-	coordLon = coord[1]
-	return coordLat, coordLon, coord
-
-def nodeToCoords(outageMap, nodeName):
-	'get the latitude and longitude of a given node in string format'
-	coords = ''
-	for key in outageMap['features']:
-		if (nodeName in key['properties'].get('name','')):
-			current = key['geometry']['coordinates']
-			coord1, coord2, coords = coordsFromString(current)
-	return coords
-
 def _readTies(path):
 	"""Treat names and endpoints as identifiers, including numeric strings with leading zeroes."""
 	return pd.read_csv(path, dtype=str, keep_default_na=False)
@@ -300,7 +283,6 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 	if plan is None:
 		raise ValueError(f"Faulted line {faultedLine!r} was not found in the feeder.")
 	tree, tieLines = plan['tree'], plan['tieLines']
-	faultedNode, faultedNode2 = plan['line']['from'], plan['line']['to']
 	bestTies, bestReclosers = plan['bestTies'], plan['bestReclosers']
 	powered = plan['powered']
 	busNodes = [obj['name'] for obj in tree.values() if _isSource(obj)]
@@ -354,7 +336,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 		for key in bestReclosers:
 			print(key)
 			index += 1
-			tree[str(biggestKey*10 + index)] = {'object':key.get('object',''), 'phases':key.get('phases',''), 'name':key.get('name',''), 'from':key.get('from',''), 'to':key.get('to','')}
+			tree[str(max(map(safeInt, tree)) + 1)] = key.copy()
 		# type: (dict) -> None
 		"""Insert additional latitude and longitude data into the dictionary."""
 		print("Force laying out the graph...")
@@ -422,70 +404,44 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 			})
 		outageMap = geoJsonDict
 
-		# outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
+		# Use exact node IDs from the base geometry. Names on later line
+		# overlays can contain node IDs, and coordinates can be integers.
+		coordinates = {str(node): [pos[1], pos[0]] for node, pos in node_positions.items()}
 
-		Dict = {}
-		Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(faultedNode)), nodeToCoords(outageMap, str(faultedNode2))]}
-		Dict['type'] = 'Feature'
-		Dict['properties'] = {'name': 'faultedLine',
-							  'edgeColor': 'red'}
-		outageMap['features'].append(Dict)
+		def addLine(link, color, name=None):
+			start = coordinates.get(str(link.get('from')))
+			end = coordinates.get(str(link.get('to')))
+			if start is None or end is None:
+				return
+			outageMap['features'].append({
+				'type': 'Feature',
+				'geometry': {'type': 'LineString', 'coordinates': [start, end]},
+				'properties': {'name': name or link.get('name', ''), 'edgeColor': color}
+			})
 
-		row = 0
-		while row < len(bestTies):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(bestTies[row]['from'])), nodeToCoords(outageMap, str(bestTies[row]['to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': bestTies[row]['name'],
-								  'edgeColor': 'yellow'}
-			outageMap['features'].append(Dict)
-			row += 1
+		def addPoint(node, color, name):
+			if str(node) in coordinates:
+				outageMap['features'].append({
+					'type': 'Feature',
+					'geometry': {'type': 'Point', 'coordinates': coordinates[str(node)]},
+					'properties': {'name': name, 'pointColor': color}
+				})
 
-		row = 0
-		while row < len(tieLines):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(tieLines.loc[row, 'from'])), nodeToCoords(outageMap, str(tieLines.loc[row, 'to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': str(tieLines.loc[row, 'name']),
-								  'edgeColor': 'purple'}
-			outageMap['features'].append(Dict)
-			row += 1
-
-		row = 0
-		while row < len(bestReclosers):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(bestReclosers[row]['from'])), nodeToCoords(outageMap, str(bestReclosers[row]['to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': bestReclosers[row]['name'],
-								  'edgeColor': 'cyan'}
-			outageMap['features'].append(Dict)
-			row += 1
-
-		for key in tree:
-			if tree[key].get('object','') == 'recloser':
-				Dict = {}
-				Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(tree[key].get('from', ''))), nodeToCoords(outageMap, str(tree[key].get('from', '')))]}
-				Dict['type'] = 'Feature'
-				Dict['properties'] = {'name': str(tree[key].get('name', '')),
-								  'edgeColor': 'blue'}
-				outageMap['features'].append(Dict)
-			if tree[key].get('name', '') in powered:
-				Dict = {}
-				Dict['geometry'] = {'type': 'Point', 'coordinates': nodeToCoords(outageMap, str(tree[key].get('name', '')))}
-				Dict['type'] = 'Feature'
-				Dict['properties'] = {'name': tree[key].get('name', ''),
-								  'pointColor': 'silver'}
-				outageMap['features'].append(Dict)
-
-		row = 0
-		while row < len(busNodes):
-			Dict = {}
-			Dict['geometry'] = {'type': 'Point', 'coordinates': nodeToCoords(outageMap, str(busNodes[row]))}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': 'swingbus' + str(row+1),
-								  'pointColor': 'orange'}
-			outageMap['features'].append(Dict)
-			row += 1
+		addLine(plan['line'], 'red', 'faultedLine')
+		for tie in bestTies:
+			addLine(tie, 'yellow')
+		for tie in tieLines.to_dict('records'):
+			addLine(tie, 'purple')
+		for device in bestReclosers:
+			addLine(device, 'cyan')
+		openedNames = {device.get('name') for device in bestReclosers}
+		for obj in tree.values():
+			if obj.get('object') == 'recloser' and obj.get('name') not in openedNames:
+				addLine(obj, 'blue')
+			if obj.get('name') in powered:
+				addPoint(obj['name'], 'silver', obj['name'])
+		for index, bus in enumerate(busNodes, 1):
+			addPoint(bus, 'orange', 'swingbus' + str(index))
 
 		if not os.path.exists(workDir):
 			os.makedirs(workDir)
