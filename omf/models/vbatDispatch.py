@@ -113,7 +113,9 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 		for i in range(s, f):
 			model += pDemand[month] >= demand[i] + VBpower[i]
 
-	model.solve(cbc_solver)
+	status = model.solve(cbc_solver)
+	if status != pulp.LpStatusOptimal:
+		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
