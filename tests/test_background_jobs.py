@@ -269,6 +269,14 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertNotEqual(new['reg_key'], 'old')
         self.assertEqual(new['readonly_models'], shares)
 
+    def test_response_encoding_respects_disabled_gzip_and_ranges(self):
+        for header, status, encoding in [('br, gzip;q=0', 200, None), ('gzip', 200, 'gzip'), ('gzip', 206, None)]:
+            with web.app.test_request_context(headers={'Accept-Encoding': header}):
+                response = web.gzip_response(web.app.response_class('a' * 1000, status=status))
+                self.assertEqual(response.headers.get('Content-Encoding'), encoding)
+                if status == 200:
+                    self.assertIn('Accept-Encoding', response.vary)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

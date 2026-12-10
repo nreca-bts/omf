@@ -240,9 +240,7 @@ def add_security_headers(response):
 @app.after_request
 def gzip_response(response):
 	'''Gzip eligible responses without depending on flask-compress.'''
-	if 'gzip' not in request.headers.get('Accept-Encoding', '').lower():
-		return response
-	if response.status_code < 200 or response.status_code in (204, 304):
+	if response.status_code < 200 or response.status_code in (204, 206, 304):
 		return response
 	if response.direct_passthrough or response.is_streamed:
 		return response
@@ -253,13 +251,15 @@ def gzip_response(response):
 	data = response.get_data()
 	if len(data) < COMPRESS_MIN_SIZE:
 		return response
+	_add_vary_header(response, 'Accept-Encoding')
+	if not request.accept_encodings['gzip']:
+		return response
 	compressed = gzip.compress(data)
 	if len(compressed) >= len(data):
 		return response
 	response.set_data(compressed)
 	response.headers['Content-Encoding'] = 'gzip'
 	response.headers['Content-Length'] = str(len(compressed))
-	_add_vary_header(response, 'Accept-Encoding')
 	return response
 
 
