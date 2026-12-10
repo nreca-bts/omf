@@ -2862,14 +2862,10 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			elif dev_key not in tpns.keys() and dev_dict["name"] not in loadNames:
 				loadNames.append(dev_dict["name"])
 
-				for phase in ref_dict["phases"]:  # JOHN FITZGERALD KENNEDY
-					if phase in ["N", "D"]:
+				for phase in ref_dict["phases"]:
+					# CYME includes zero-valued rows for phases absent from single-phase sections.
+					if phase not in dev_dict["phases"] and complex(ref_dict["constant_power_" + phase]) == 0:
 						continue
-
-					if "constant_power_" + phase not in ref_dict.keys():
-						ref_dict["constant_power_" + phase] = ref_dict[
-							"constant_power_A"
-						]
 					spctRating = _find_SPCT_rating(
 						str(ref_dict["constant_power_" + phase])
 					)
