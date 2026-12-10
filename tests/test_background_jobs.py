@@ -95,6 +95,16 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in copy.iterdir()), ['allInputData.json', 'case9.omt'])
         self.assertTrue((self.model / 'PID.txt').exists())
 
+    def test_network_editor_opens_requested_slot(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text(json.dumps(dict(json.loads(inputs.read_text()), networkName2='west')))
+        (self.model / 'west.omt').write_text('{"bus": {}}')
+        with patch.object(web, 'render_template', return_value='editor') as render:
+            self.assertEqual(self.client.get('/network/owner/tx/2').status_code, 200)
+            self.assertEqual(render.call_args.kwargs['networkName'], 'west')
+            self.assertEqual(render.call_args.kwargs['networkData'], {'bus': {}})
+        self.assertEqual(self.client.get('/network/owner/tx/3').status_code, 404)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

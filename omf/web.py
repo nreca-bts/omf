@@ -1816,7 +1816,9 @@ def networkGet(owner, modelName, networkNum):
 	allData = _get_data_names()
 	yourNetworks = allData["networks"]
 	publicNetworks = allData["networks"]
-	networkName = _get_model_metadata(owner, modelName).get('networkName1')
+	networkName = _get_model_metadata(owner, modelName).get('networkName' + str(networkNum))
+	if not networkName:
+		abort(404)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	with locked_open(network_filepath) as f:
 		data = json.load(f)
