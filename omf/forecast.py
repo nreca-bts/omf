@@ -533,10 +533,11 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df["load_prev_n"] = r_df["load_n"].shift(hours_prior)
 	r_df["load_prev_n"] = r_df["load_prev_n"].bfill()
 	if structure != '3D':
-		def _chunks(l, n):
-			return [l[i : i + n] for i in range(0, len(l), n)]
-		pre_n = [val for val in _chunks(list(r_df["load_n"]), 24) for _ in range(24)]
-		n = np.array(pre_n)
+		# Keep a partial last day in the backtest. Only the feature matrix
+		# needs rectangular days, and the lag keeps padding out of the inputs.
+		loads = r_df["load_n"].to_numpy()
+		days = np.pad(loads, (0, -len(loads) % 24), constant_values=np.nan).reshape(-1, 24)
+		n = np.repeat(days, 24, axis=0)[:len(loads)]
 		l = ["l" + str(i) for i in range(24)]
 		for i, s in enumerate(l):
 			r_df[s] = n[:, i]
