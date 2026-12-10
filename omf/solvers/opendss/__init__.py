@@ -272,7 +272,15 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 
 def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float):
 	''' Identify if an amount of generation that is added at BUS_NAME exceeds ANSI A Band voltage levels. '''
-	fullpath = os.path.abspath(FILE_PATH)
+	cwd = os.getcwd()
+	try:
+		return _hostingTrial(os.path.abspath(FILE_PATH), BUS_NAME, kwValue)
+	finally:
+		# OpenDSS changes the process directory when setting its data path.
+		os.chdir(cwd)
+
+
+def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	filedir = os.path.dirname(fullpath)
 	ansi_a_max_pu = 1.05 #	ansi_b_max_pu = 1.058
 	# Never derive a limit from an incomplete redirect or failed solve.
@@ -303,8 +311,9 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 		'model': '1' }
 	# Make DSS and run.
 	new_tree.insert(insertion_index, new_gen)
-	dssConvert.treeToDss(new_tree, 'HOSTCAP.dss')
-	runDSS('HOSTCAP.dss', strict=True)
+	trial = os.path.join(filedir, 'HOSTCAP.dss')
+	dssConvert.treeToDss(new_tree, trial)
+	runDSS(trial, strict=True)
 	# Calc max voltages.
 	runDssCommand(f'export voltages "{filedir}/volts.csv"', strict=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')
@@ -315,8 +324,9 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 		raise ValueError('OpenDSS did not return any usable phase voltages.')
 	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
 	# Calc number of thermal violations.
-	runDssCommand('export overloads "overloads.csv"', strict=True)
-	over_df = pd.read_csv(f'overloads.csv')
+	overloads = os.path.join(filedir, 'overloads.csv')
+	runDssCommand(f'export overloads "{overloads}"', strict=True)
+	over_df = pd.read_csv(overloads)
 	therm_violation = True if len(over_df) > 0 else False
 	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation}
 

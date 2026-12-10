@@ -474,10 +474,9 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	if not modelBasedHCResults:
 		raise ValueError('No load bus returned a valid hosting capacity. Check the OpenDSS circuit and convergence.')
 	modelBasedEndTime = time.time()
-	# - opendss.hosting_capacity_all() changes the cwd, so change it back so other code isn't affected
 	modelBasedHCDF = pd.DataFrame( modelBasedHCResults )
 	sorted_modelBasedHCDF = modelBasedHCDF.sort_values(by='bus')
-	sorted_modelBasedHCDF.to_csv( "output_tradHC.csv")
+	sorted_modelBasedHCDF.to_csv(Path(modelDir, 'output_tradHC.csv'))
 	modelBasedHCFigure = px.bar( sorted_modelBasedHCDF, x='bus', y='max_kw', barmode='group', template='simple_white', color_discrete_sequence=["green"] )
 	modelBasedHCFigure.update_xaxes(categoryorder='array', categoryarray=sorted_modelBasedHCDF.bus.values)
 	# These files need to be made for coloring the map.

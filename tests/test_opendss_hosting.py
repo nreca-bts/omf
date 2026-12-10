@@ -1,8 +1,10 @@
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 
+from omf.models import hostingCapacity
 from omf.solvers import opendss
 
 
@@ -25,8 +27,10 @@ class HostingSolveTests(unittest.TestCase):
         for command, error in (('set maxiterations=1', 'converge'),
                                ('new object=load.bad bus1=source unknown=1', 'unknown')):
             self.path.write_text(CIRCUIT + command + '\n')
+            original = os.getcwd()
             with self.assertRaisesRegex(Exception, error):
                 opendss.check_hosting_capacity_of_single_bus(self.path, '0012', 50)
+            self.assertEqual(os.getcwd(), original)
 
     def test_partial_results_identify_unsolved_buses(self):
         self.path.write_text(CIRCUIT)
@@ -34,3 +38,15 @@ class HostingSolveTests(unittest.TestCase):
         rows = opendss.hosting_capacity_all(self.path, 1, ['missing', '0012'], failures=failed)
         self.assertEqual(failed, ['missing'])
         self.assertEqual([(r['bus'], r['max_kw']) for r in rows], [('0012', 1)])
+
+    def test_relative_model_directory_survives_repeated_trials(self):
+        os.chdir(self.path.parent)
+        model = Path('relative')
+        model.mkdir()
+        convert = opendss.dssConvert
+        tree = convert.evilDssTreeToGldTree(convert.dssToTree(CIRCUIT, is_path=False))
+        (model / 'case.omd').write_text(json.dumps({'tree': tree}))
+        hostingCapacity.run_modelBasedAlgorithm(model, {'modelBasedHCMaxTestKw': 4}, {})
+        self.assertEqual(Path.cwd(), self.path.parent)
+        for report in ('output_tradHC.csv', 'colorByModelBased.csv'):
+            self.assertIn('0012,4', (model / report).read_text())
