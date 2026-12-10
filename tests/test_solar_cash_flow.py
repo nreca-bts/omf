@@ -1,0 +1,61 @@
+import json
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+
+from omf.models import solarFinancial as solar
+
+
+class SolarCashFlowTests(unittest.TestCase):
+    def setUp(self):
+        # A 2 kW available peak is clipped to 1 kW for one hour each day.
+        index = pd.date_range('2019-01-01 00:30', periods=8760, freq='h')
+        self.hourly = pd.DataFrame({'ac': (index.hour == 23) * 2000.0}, index=index)
+        self.inputs = dict(modelType='solarFinancial', inverterSize='1', simStartDate='2024-12-31',
+                           simLength='1', simLengthUnits='days', lifeSpan='2', degradation='10',
+                           retailCost='1', installCost='500', omCost='10', discountRate='5',
+                           srecCashFlow='100, 25.50, 999')
+
+    def simulate(self, **options):
+        with patch.object(solar, '_pvwatts', return_value=({}, self.hourly)):
+            result = solar.work(None, dict(self.inputs, **options))
+        json.dumps(result, allow_nan=False)
+        return result
+
+    def test_annual_results_use_delivered_energy_independent_of_chart_window(self):
+        daily = self.simulate()
+        self.assertEqual(daily['InvClipped'], [1000 / 24])
+        self.assertEqual(daily['percentClipped'], 50)
+        self.assertEqual(daily['oneYearGenerationWh'], 365000)
+        self.assertEqual(daily['monthlyGeneration'][1], ['Feb', 28000])
+        self.assertEqual(sum(value for month, value in daily['monthlyGeneration']), 365000)
+        self.assertIn([23, 11, 1000], daily['seasonalPerformance'])
+        self.assertIn([0, 11, 0], daily['seasonalPerformance'])
+        minutes = self.simulate(simLengthUnits='minutes', simLength='1441')
+        self.assertEqual(minutes['InvClipped'][-61:], [1000] * 60 + [0])
+        self.assertEqual(minutes['timeStamps'][-1], '2025-01-01 00:00:00 UTC')
+        self.assertEqual(minutes['netCashFlow'], daily['netCashFlow'])
+
+    def test_purchase_precedes_operating_cash_and_degradation(self):
+        result = self.simulate()
+        self.assertEqual(result['lifeGenerationWh'], 365000 + 328500)
+        self.assertEqual(result['lifeGenerationDollars'], [0, 365, 328.5])
+        self.assertEqual(result['srecCashFlow'], [0, 100, 25.5])
+        self.assertEqual(result['netCashFlow'], [-500, 455, 344])
+        self.assertEqual(result['cumCashFlow'], [-500, -45, 299])
+        self.assertAlmostEqual(result['ROI'], 299 / 520)
+        self.assertAlmostEqual(result['NPV'], -500 + 455 / 1.05 + 344 / 1.05**2)
+        factor = 1 + result['IRR']
+        self.assertAlmostEqual(-500 + 455 / factor + 344 / factor**2, 0)
+
+    def test_no_cost_or_no_return_is_json_safe(self):
+        result = self.simulate(installCost='0', omCost='0', srecCashFlow='')
+        self.assertEqual(result['srecCashFlow'], [0, 0, 0])
+        self.assertIsNone(result['ROI'])
+        self.assertIsNone(result['IRR'])
+        self.hourly['ac'] = 0.0
+        dark = self.simulate(srecCashFlow='')
+        self.assertEqual(dark['percentClipped'], 0)
+        self.assertEqual(dark['ROI'], -1)
+        self.assertIsNone(dark['IRR'])
