@@ -36,7 +36,7 @@ Meter Rate (`meterPacket`, default 10 kbps) is the simultaneous transmission rat
 
 Cost inputs:
 See buried deployment materials / aerial deployment materials for a guide.
-Fiber Cost (`fiber_cost`, default $3) is the price per unit of circuit line length, typically per foot in GridLAB-D. The model counts each shared fiber segment once. Connections without a line length, including parent-child links, add no fiber cost.
+Fiber Cost (`fiber_cost`, default $3) is the price per foot. Bare line lengths are in feet. The model also accepts explicit ft, feet, in, mi, m, km and cm units and converts them to feet before pricing. The model counts each shared fiber segment once. Connections without a line length, including parent-child links, add no fiber cost.
 
 See Wireless deployment section in guide
 RF Collector Cost (`rf_collector_cost`, default $30,000) is the installed cost per distinct switch location.
@@ -103,6 +103,6 @@ The Extend Mesh and Decrease Mesh buttons show or hide mesh-level outlines. The 
 ### Limitations
 
 * The analysis is a worst case in which every meter transmits at the specified rate at the same time. Latency, protocols, mesh hopping and RF range are not modeled.
-* Fiber cost uses the circuit's line-length unit (normally feet), not meters.
+* Fiber cost assumes that lengths without explicit units represent feet.
 * Feeders without a SWING or SWING_PQ node, without a closed switch, or with a switch not reachable from the substation, and OpenDSS-syntax circuits, cause an error.
 * Changes made in the Communications Map are not reflected in the status and cost results on the model page. Running the model again regenerates the `.omc` file from the feeder and overwrites any saved map edits.
