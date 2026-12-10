@@ -572,7 +572,7 @@ def tranAddNoise(inNetwork, noisePerc):
 			arrayId = 0
 			for i in inNetwork[array]:
 				for key in inNetwork[array][i].keys():
-					if ('bus' not in key) and ('status' not in key) and ('type' not in key):
+					if ('bus' not in key) and ('status' not in key) and ('type' not in key) and key not in ('area', 'zone'):
 						# print key, inNetwork[array][i][key]
 						val = inNetwork[array][i][key]
 						try:
