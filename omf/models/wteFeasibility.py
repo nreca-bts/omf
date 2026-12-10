@@ -399,71 +399,18 @@ def work(modelDir, inputDict):
 	## Convert negative zeros into positive zeros to avoid sign errors
 	GEN_demand[GEN_demand == -0.0] = 0.0 
 
-	## Placeholders for total monthly demand savings for GEN
-	GEN_monthly_demand_savings  = np.zeros(12)
-
-	if inputDict.get('useWholesaleJSONBool'):  ## Use the user-provided JSON response file
-		## Peak demand charge cost ($) for the base demand curve (w/o DERs). 
-		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, period_max_dollar_indices_withoutDERs = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
-
-		## Peak demand charge cost ($) for the adjusted demand curve (with DERs)
-		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, period_max_dollar_indices_withDERs = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
-
-		## NOTE: the monthly demand charge rate ($/kW) is the same for both w/ and w/o DERs; it comes from the response file if flatdemandstructure is defined, else it's all zeros.
-		
-		peakDemandCharge = np.zeros(12) ## TODO: update this if flatdemandstructure is defined in JSON file. Setting to zero for now until Lisa has looked at the JSON inputs from coops. In theory, the flat facility demand input in JSON response file could be used as a monthly demand charge here.
-
-		## Perform the Fval-corrected savings calculations between the demand charge cost w/ DERs and w/o DERs
-		if 'demandratestructure' in response_file:
-			## Re-stack tuples into arrays
-			## max dollar indices for demand curve array, the max dollar amounts, and the demand rates ($/kW)
-			noDERs_restacked = list(zip(*period_max_dollar_indices_withoutDERs)) 
-			withDERs_restacked = list(zip(*period_max_dollar_indices_withDERs))
-
-			index_withDERs = np.array(withDERs_restacked[0])
-			dollar_withDERs = np.array(withDERs_restacked[1]) ##this is the total demand charge cost dollar amount including all DERs for each period window
-			rate_withDERs = np.array(withDERs_restacked[2])
-
-			index_noDERs = np.array(noDERs_restacked[0])
-			dollar_noDERs = np.array(noDERs_restacked[1])
-			rate_noDERs = np.array(noDERs_restacked[2])
-
-			## Stack all DER arrays and select out relevant indices
-			DERs = GEN_demand ## shape = (1, 8760)
-			DERs_at_baseP = DERs[:, index_noDERs]
-			DERs_at_adjP = DERs[:, index_withDERs]
-
-			## Calculate linear scaling factor Fval to properly calculate individual DER peak demand savings due to peak shifting
-			demand_baseP = np.array(demand[index_noDERs]*rate_noDERs)
-			demand_adjP = np.array(adjusted_demand[index_withDERs]*rate_withDERs)
-			DERs_at_baseP_dollars = DERs_at_baseP*rate_noDERs
-			#DERs_at_adjP_dollars = DERs_at_adjP*rate_withDERs
-			totalDER_at_baseP_dollars = np.sum(DERs_at_baseP_dollars, axis=0)
-
-			fval_hourly = calculate_fval(demand_baseP, demand_adjP, totalDER_at_baseP_dollars)
-
-			## Apply Fval to each DER peak demand savings
-			DERs_peakDemand_savings_year = DERs_at_baseP_dollars * fval_hourly
-
-			## Assemble the monthly demand savings array for each DER technology using the fval-corrected hourly window demand costs
-			monthly_savings = np.zeros((3, 12)) ## (3 DERs × 12 months) 
-			for m, (month_first_index, month_last_index) in enumerate(monthHours):
-				mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
-				monthly_savings[:, m] = (DERs_peakDemand_savings_year[:, mask]).sum(axis=1)
-
-			BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
-			totalDERs_monthly_savings = monthly_savings.sum(axis=0)
-
-			## Assemble the yearly demand savings for each DER using the monthly demand savings arrays
-			GEN_yearly_demand_savings = monthly_savings.sum(axis=1)
-			totalDERs_yearly_savings = totalDERs_monthly_savings.sum()
+	if inputDict.get('useWholesaleJSONBool'):
+		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
+		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
+		# The generator is the only resource, so its savings are the full difference in monthly bills.
+		GEN_monthly_demand_savings = monthly_demand_charge_cost_withoutDERs - monthly_demand_charge_cost_withDERs
 
 		## Calculate the monthly peak demand costs for the base demand curve (w/o DERs) and adjusted demand curve (w/ DERs)
 		outData['monthlyPeakDemand'] = monthly_total_kw_withoutDERs.tolist()
 		outData['monthlyPeakDemandCost'] = monthly_demand_charge_cost_withoutDERs.tolist()
 		outData['monthlyAdjustedPeakDemand'] = monthly_total_kw_withDERs.tolist()
 		outData['monthlyAdjustedPeakDemandCost'] = monthly_demand_charge_cost_withDERs.tolist()
-		outData['monthlyPeakDemandSavings'] = (monthly_demand_charge_cost_withoutDERs - monthly_demand_charge_cost_withDERs).tolist()
+		outData['monthlyPeakDemandSavings'] = GEN_monthly_demand_savings.tolist()
 
 	else: ## Use the user-provided .CSV demand charge file
 		

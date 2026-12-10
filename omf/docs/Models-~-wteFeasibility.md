@@ -43,7 +43,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. The JSON route currently fails with the example file; see Limitations. |
+| Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. |
 | Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
 | (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
 | (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
@@ -186,7 +186,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
    - JSON route: each month is split into consecutive windows of the same demand period. In each window the hour with the highest kW x rate is found, and the monthly demand charge is the sum of those window maxima.
-   - Demand savings are the difference between the original and adjusted charges. The generator's own share of the demand savings is scaled by a factor Fval = (original peak - adjusted peak) / (generator output at the original peak hour), which accounts for the peak moving to a different hour once the generator runs. If the generator output at the original peak hour is zero, Fval and the generator's demand savings for that month are zero. These Fval-scaled values feed the *Generator Demand Savings* series of the Savings Breakdown chart; the Monthly Cost Comparison table uses the unscaled difference.
+   - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
    - Operational costs = ongoing $/month x 12 each year, plus the one-time amount in year 1. Startup costs are added in year 1.
@@ -195,7 +195,6 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
 ## Assumptions and Limitations
 
-- The JSON rate-structure route fails with an indexing error whenever the JSON contains a `demandratestructure`, which the bundled example file does. Use the CSV route.
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
 - Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
