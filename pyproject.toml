@@ -37,7 +37,7 @@ dependencies = [
   "requests>=2.20",
   "pandas>=0.24.2",
   "pytz",
-  "pulp>=1.6.8",
+  "pulp>=1.6.8,<4",  # VB dispatch uses LpVariable.dicts and the bundled CBC solver.
   "scipy>=1.4.1",
   "plotly>=4.0.0",
   "scikit-learn>=0.23.0",
