@@ -69,7 +69,7 @@ Under the "Dispatch Strategy" header, shown in Peak Shaving mode only. All of th
 |---|---|---|---|
 | Dispatch Strategy (`dispatchStrategy`) | Optimal | - | Prediction, Optimal, Daily or Custom Dispatch. See Methodology. |
 | Daily Dispatch - Starting Peak Hour (`startPeakHour`) | 18 | hour of day, 0-23 | Daily only. First hour of the daily discharge window. |
-| Daily Dispatch - Ending Peak Hour (`endPeakHour`) | 22 | hour of day, 0-23 | Daily only. Last hour of the discharge window (inclusive). |
+| Daily Dispatch - Ending Peak Hour (`endPeakHour`) | 22 | hour of day, 0-23 | Daily only. Last hour of the discharge window (inclusive). An earlier ending hour crosses midnight. |
 | Custom Dispatch Strategy (.csv file) (stored as `input_customDispatchStrategy.csv`; name shown in `fileNameOther`) | dispatchStrategy.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
 | Prediction - Historical Curve (.csv file) (stored as `input_histCurve.csv`; name shown in `histFileName`) | Texas_17yr_TempAndLoad.csv | kW and degrees C | Prediction only. Multi-year hourly load and temperature history (format below). |
 | Prediction - Epochs (`epochs`) | 1 | training passes | Prediction only, when New Model is True. Number of training passes for the neural network; the form tip estimates about 1 minute per 10 epochs. |

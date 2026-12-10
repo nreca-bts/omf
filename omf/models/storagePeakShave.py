@@ -170,8 +170,11 @@ def work(modelDir, inputDict):
 	elif dispatch == 'daily':
 		start = int(inputDict.get('startPeakHour'))
 		end = int(inputDict.get('endPeakHour'))
-		# Discharge if hour is within peak hours otherwise charge
-		_dispatch(dc, [-inf if start <= r['hour'] <= end else inf for r in dc], battCapacity, battCharge, battDischarge)
+		if not (0 <= start < 24 and 0 <= end < 24):
+			raise ValueError('Daily peak hours must be between 0 and 23.')
+		# Measure elapsed hours from the start so the window can cross midnight.
+		window = (end - start) % 24
+		_dispatch(dc, [-inf if (r['hour'] - start) % 24 <= window else inf for r in dc], battCapacity, battCharge, battDischarge)
 	elif dispatch == 'customDispatch':
 		customDispatch = csvValidateAndLoad(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), header=None, ignore_nans=False)[0]
 		# Discharge if there is a 1 in the dispatch strategy csv, otherwise charge the battery.
