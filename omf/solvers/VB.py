@@ -8,6 +8,14 @@ import pulp
 import numpy as np
 from numpy import *
 import math
+import calendar
+
+
+def month_boundaries(year):
+    """Day offsets for REopt's 8,760 hours. Leap years omit December 31."""
+    days = [calendar.monthrange(year, m)[1] for m in range(1, 12)]
+    return [0, *np.cumsum(days).tolist(), 365]
+
 
 class VirtualBattery(object):
     """ Base class for abstraction. """
@@ -133,7 +141,7 @@ class WH(VirtualBattery):
     """ Derived class for specifically Water Heater Virtual Battery. """
     N_wh = 50
 
-    def __init__(self, theta_a, capacitance, resistance, rated_power, COP, deadband, setpoint, tcl_number,Tout, water, random_numbers=None):
+    def __init__(self, theta_a, capacitance, resistance, rated_power, COP, deadband, setpoint, tcl_number,Tout, water, random_numbers=None, year=2001):
         """
         Internal helper for vb init processing.
         """
@@ -145,6 +153,7 @@ class WH(VirtualBattery):
         self.delta_wh = self.delta*np.ones((self.N_wh, 1)) # temperature deadband
         self.theta_s_wh = self.theta_s*np.ones((self.N_wh, 1)) # temperature setpoint
         self.Tout=Tout
+        self.year = year
         self.water = water
         self.random_numbers = random_numbers ## for determining the water draw rate
         # self.N = self.para[6] # number of TCL
@@ -167,13 +176,13 @@ class WH(VirtualBattery):
         return np.repeat((daily - 32) / 1.8, 24 * 60).reshape(-1, 1)
 
     def prepare_pare_for_calculate_twat(self, tou_raw):
-        """Annual mean and range of monthly mean temperatures for a non-leap year."""
+        """Annual mean and range of monthly mean temperatures for the 365 modeled days."""
         temp = np.asarray(tou_raw, dtype=float).reshape(-1)
         if temp.size not in (8760, 8760 * 60) or not np.isfinite(temp).all():
             raise ValueError("Water heaters require a year of finite hourly or minute temperatures.")
         # The dispatch model expands each hourly observation to 60 minute readings.
         daily = temp.reshape(365, -1).mean(axis=1)
-        month_ends = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30])
+        month_ends = month_boundaries(self.year)[1:-1]
         monthly = [month.mean() for month in np.split(daily, month_ends)]
         return float(daily.mean()), float(np.ptp(monthly))
 

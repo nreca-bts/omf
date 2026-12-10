@@ -484,6 +484,7 @@ def work(modelDir, inputDict):
 		np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), np.zeros(12), fmt='%.2f')
 
 	inputDict_vbatDispatch = {
+		'year': year,
 		'load_type': '', ## 1=AirConditioner, 2=HeatPump, 3=Refrigerator, 4=WaterHeater (This is from OMF model vbatDispatch.html)
 		'number_devices': '',
 		'power': '',

@@ -284,7 +284,7 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 
 ### Monthly Peak Shaving
 
-1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Months use fixed hour ranges for a 365-day year. The problem is built with PuLP and solved by CBC using 8 threads.
+1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Standalone runs use a 365-day non-leap calendar. Runs from derUtilityCost use its data year, keeping February 29 and dropping December 31 in leap years. The problem is built with PuLP and solved by CBC using 8 threads.
 2. **Monthly costs.** Adjusted demand = demand - dispatch. Energy costs use the hourly Energy Rate Curve; demand charges use each month's peak and that month's demand charge.
 3. **Cash flow.** Capital cost equals Unit Cost × Number of Devices in year 0. Each operating year earns the sum of monthly savings less Upkeep Cost × Number of Devices. NPV discounts these savings to year 0 and subtracts capital cost. Simple payback equals capital cost divided by annual net savings. It is unavailable when annual net savings are zero or negative.
 

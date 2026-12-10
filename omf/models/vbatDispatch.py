@@ -65,7 +65,7 @@ def pyVbat(ambient, modelDir, i):
 			random_numbers = None
 		variables.append(random_numbers)
 		
-		return VB.WH(*variables).generate() # water heater
+		return VB.WH(*variables, year=int(i.get('year', 2001))).generate() # water heater
 
 def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	### Di's Modified dispatch code	
@@ -193,12 +193,8 @@ def work(modelDir, inputDict):
 		annualEarnings = _stacked(inputDict, out, input_df, gt_demand, upkeepCost)
 	else:
 		out["temperatureData"] = temperatures
-		# # created using calendar = {'1': 31, '2': 28, ..., '12': 31}
-		# m = [calendar[key]*24 for key in calendar]
-		# monthHours = [(sum(m[:i]), sum(m[:i+1])) for i, _ in enumerate(m)]
-		monthHours = [(0, 744), (744, 1416), (1416, 2160), (2160, 2880), 
-						(2880, 3624), (3624, 4344), (4344, 5088), (5088, 5832), 
-						(5832, 6552), (6552, 7296), (7296, 8016), (8016, 8760)]
+		boundaries = VB.month_boundaries(int(inputDict.get('year', 2001)))
+		monthHours = [(a * 24, b * 24) for a, b in zip(boundaries, boundaries[1:])]
 		VBpower, out["VBenergy"], out['random_seed_PuLP'] = pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours)
 		
 		## Flip sign of VBpower values (positive value = discharging, negative value = charging)
