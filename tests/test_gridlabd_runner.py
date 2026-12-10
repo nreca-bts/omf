@@ -35,3 +35,18 @@ class GridlabRunnerTests(unittest.TestCase):
         omd.write_text(json.dumps({'tree': {}, 'attachments': {'ok.txt': 'data'}}))
         feeder.omdToGlm(omd, self.run_dir)
         self.assertEqual((self.run_dir / 'ok.txt').read_text(), 'data')
+
+    def test_nonzero_exit_excludes_old_results_and_keeps_diagnostics(self):
+        (self.run_dir / 'stale.csv').write_text('\n' * 8 + 'timestamp,kW\nnow,100\n')
+
+        def fail():
+            (self.run_dir / 'stderr.txt').write_text('powerflow stopped')
+            return 7
+
+        with patch.object(gridlabd.subprocess, 'Popen') as launch:
+            launch.return_value.wait.side_effect = fail
+            result = gridlabd.runInFilesystem({}, workDir=str(self.run_dir), mac_check=True)
+        self.assertNotIn('stale.csv', result)
+        self.assertIn('powerflow stopped', result['stderr'])
+        self.assertIn('ERROR: GridLAB-D exited with status 7', result['stderr'])
+        self.assertEqual(result['stderr'], (self.run_dir / 'stderr.txt').read_text().strip())

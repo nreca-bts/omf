@@ -236,8 +236,13 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
 			pidFile.write(str(proc.pid))
 		returnCode = proc.wait()
-		# Build raw JSON output.
-		rawOut = anaDataTree(workDir, lambda x:True)
+		# Do not report old or partial recorder data after a failed solve.
+		if returnCode:
+			with open(pJoin(workDir, 'stderr.txt'), 'a') as errorLog:
+				errorLog.write(f'\nERROR: GridLAB-D exited with status {returnCode}.\n')
+			rawOut = {}
+		else:
+			rawOut = anaDataTree(workDir, lambda x: True)
 		with open(pJoin(workDir,'stderr.txt'),'r') as stderrFile:
 			rawOut['stderr'] = stderrFile.read().strip()
 		with open(pJoin(workDir,'stdout.txt'),'r') as stdoutFile:
