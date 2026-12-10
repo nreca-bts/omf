@@ -412,8 +412,10 @@ def get_est_xfmr_measurements(input_data, Final_results):
                 r2 = f_r1x1r2x2.coef_[0, 2]
                 x2 = f_r1x1r2x2.coef_[0, 3]
 
-                v0_1 = np.abs(v1_v + (r1 + 1j*x1) * (ir1 + 1j*ix1))
-                v0_2 = np.abs(v2_v + (r2 + 1j*x2) * (ir2 + 1j*ix2))
+                # S = V * conj(I). With each meter's voltage as the angle
+                # reference, positive load kvar contributes -jQ/V to I.
+                v0_1 = np.abs(v1_v + (r1 + 1j*x1) * (ir1 - 1j*ix1))
+                v0_2 = np.abs(v2_v + (r2 + 1j*x2) * (ir2 - 1j*ix2))
                 v0 = (v0_1+v0_2)/2.0
 
                 xfmr_v_est_all_filtered[:, ii] = v0[:, 0]
@@ -438,10 +440,10 @@ def get_est_xfmr_measurements(input_data, Final_results):
                 ix2_all = q2_var_all / v2_v_all
 
                 v0_1_all = np.abs(
-                    v1_v_all + (r1 + 1j * x1) * (ir1_all + 1j * ix1_all)
+                    v1_v_all + (r1 + 1j * x1) * (ir1_all - 1j * ix1_all)
                  )
                 v0_2_all = np.abs(
-                    v2_v_all + (r2 + 1j * x2) * (ir2_all + 1j * ix2_all)
+                    v2_v_all + (r2 + 1j * x2) * (ir2_all - 1j * ix2_all)
                     )
                 v0_all = (v0_1_all + v0_2_all) / 2.0
 

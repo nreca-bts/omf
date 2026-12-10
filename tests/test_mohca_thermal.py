@@ -27,3 +27,11 @@ class ThermalCapacityTests(unittest.TestCase):
         # A missing and duplicated reading can leave the same row count.
         with self.assertRaisesRegex(ValueError, 'timestamp'):
             thermal.get_est_xfmr_measurements(pd.concat([a, b.iloc[1:], b.tail(1)]), self.mapping)
+
+    def test_inductive_load_voltage_drop_is_added_back_at_the_transformer(self):
+        results = thermal.get_est_xfmr_measurements(pd.concat(self.readings), self.mapping)
+        # The linear fit recovers the impedances simulated in setUp.
+        # The reconstructed upstream voltage has a 120 V real component.
+        estimates = [np.hypot(120, z.imag * ip - z.real * iq)
+                     for z, (ip, iq) in zip(self.impedances, self.currents)]
+        np.testing.assert_allclose(results.v_reading, np.mean(estimates, axis=0))
