@@ -154,8 +154,7 @@ def restart():
 	""" Restart the OMF service. """
 	if not _is_root(): return 1
 	print('** Restarting the service.')
-	subprocess.run(['systemctl', 'restart', 'omf'])
-	return 0
+	return subprocess.run(['systemctl', 'restart', 'omf']).returncode
 
 def logs():
 	""" Tail the OMF logs. """
