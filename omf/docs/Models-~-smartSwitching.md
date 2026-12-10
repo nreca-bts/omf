@@ -65,7 +65,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 ### Outputs
 
-**Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dotted Lines).** A PNG drawing of the feeder network with the recloser in place. The layout is a force-directed (Kamada-Kawai) layout, not the feeder's geographic coordinates. In the current version all edges are drawn the same way (black, dashed) and the added recloser is not highlighted in pink. See Limitations.
+**Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dashed Lines).** A PNG drawing of the feeder network with the recloser in place. The layout is a force-directed (Kamada-Kawai) layout, not the feeder's geographic coordinates.
 
 **Outage Cost Comparison.** The two columns compare each scenario in dollars, rounded to cents for display.
 
@@ -110,7 +110,6 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 - In random-fault mode, results are stochastic. A new random seed is drawn each run, there is no seed input, and there is no averaging over multiple runs.
 - With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser. Runs with only momentary interruptions have zero SAIDI and SAIFI.
 - Only events in the first GridLAB-D annual report interval are analyzed. That interval is 365 days long (with the default start it ends at 2000-12-31 00:00:00), so the extra week of simulation is not used.
-- Feeder diagram defect: the code that marks the added recloser does not set edge types under the current networkx version. All edges are drawn black and dashed, and the added recloser is not shown in pink.
 - Outage Distribution Data chart defects:
   - Choosing Bernoulli or Beta for either distribution makes the run fail.
   - Uniform, Normal, Lognormal, Weibull and Triangle produce no usable curve.
