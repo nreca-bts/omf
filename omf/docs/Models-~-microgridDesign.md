@@ -206,7 +206,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - The curtail and export settings for solar also apply to wind.
 - The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
-- In a multi-site run, `ProForma.xlsx`, `results.json` and the other raw REopt files are overwritten for each scenario, so the files left in the model folder belong to the last (Single-site) scenario. The on-page tables cover every scenario.
+- In a multi-site run, `ProForma.xlsx` stores the combined scenario on Results Summary and Inputs and each site on a separate Building sheet. The raw REopt files, including `results.json`, belong to the final combined scenario.
 - The Fossil Generator Cost tooltip says $/kWh; the input is in $/kW. The Wind, Battery and Fossil MACRS tooltips say "for solar"; each applies to its own technology.
 
 ## Related Models
