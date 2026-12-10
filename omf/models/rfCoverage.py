@@ -5,23 +5,76 @@ tower to assist with communications planning.
 
 import datetime, shutil, requests, tempfile, xml.etree.ElementTree as ET, base64
 from zipfile import ZipFile
+from pathlib import Path
+import math
 from os.path import join as pJoin
-from PIL import Image
+from PIL import Image, ImageChops
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import splat as splat_solver
 
 # Model metadata:
-tooltip = "The rfCoverage model provides a visualization of radio frequency propogation"
+tooltip = "The rfCoverage model provides a visualization of radio frequency propagation"
 modelName, template = __neoMetaModel__.metadata(__file__)
 hidden = False
 
-def work(modelDir, inputDict):
+def _terrain(lat, lon, directory):
+	"""Convert available SRTM tiles to SPLAT terrain inside the run's scratch space."""
+	tiles = 0
+	missing = 0
+	latitude, longitude = round(lat), round(lon)
+	for north in range(max(latitude - 2, 10), min(latitude + 3, 61)):
+		for west in range(max(longitude - 3, 43), min(longitude + 4, 181)):
+			stem = f'N{north:02d}W{west:03d}'
+			# The USGS archive omits the period before hgt north of 55 degrees.
+			archive = stem + ('hgt.zip' if north >= 55 else '.hgt.zip')
+			url = 'https://dds.cr.usgs.gov/srtm/version2_1/SRTM3/North_America/' + archive
+			response = requests.get(url, timeout=30)
+			if response.status_code == 404:
+				missing += 1
+				continue
+			response.raise_for_status()
+			tile = Path(directory) / (stem + '.hgt')
+			with tempfile.TemporaryFile() as tmp:
+				tmp.write(response.content)
+				with ZipFile(tmp) as zipper, zipper.open(tile.name) as src, tile.open('wb') as dst:
+					shutil.copyfileobj(src, dst)
+			# srtm2sdf writes south:north:east:west.sdf in its working directory (degrees west).
+			sdf = tile.parent / f'{north}:{north + 1}:{west - 1}:{west}.sdf'
+			if sdf.exists():
+				raise RuntimeError(f'Unexpected existing elevation file {sdf.name}.')
+			if splat_solver.run_srtm2sdf(str(tile), cwd=directory) != 0:
+				raise RuntimeError(f'Failed to convert elevation tile {tile.name}.')
+			if not sdf.is_file() or sdf.stat().st_size == 0:
+				raise RuntimeError(f'Conversion of {tile.name} did not produce a nonempty {sdf.name}.')
+			tile.unlink()
+			tiles += 1
+	if not tiles:
+		raise RuntimeError('No digital elevation tiles were available. Check tower coordinates or select Sea Level.')
+	return tiles, missing
 
-	"""
-	Run the rf coverage model analysis and return the output data used by the OMF
-	interface.
-	"""
+
+def _bounds(path):
+	"""Find the coverage overlay, independent of the KML namespace or other overlays."""
+	root = ET.parse(path).getroot()
+	for overlay in root.iterfind('.//{*}GroundOverlay'):
+		bounds = overlay.find('{*}LatLonBox')
+		if bounds is None:
+			continue
+		try:
+			values = {side: float(bounds.findtext('{*}' + side)) for side in ('north', 'south', 'west', 'east')}
+		except (TypeError, ValueError) as exc:
+			raise ValueError('SPLAT coverage map bounds are missing or nonnumeric.') from exc
+		if (not all(math.isfinite(v) for v in values.values()) or
+				not -90 <= values['south'] < values['north'] <= 90 or values['west'] == values['east']):
+			raise ValueError('Invalid SPLAT coverage map bounds.')
+		if values['east'] < values['west']:
+			values['west'] -= 360
+		return values
+	raise ValueError('SPLAT did not provide a ground overlay with coverage map bounds.')
+
+
+def _writeSite(modelDir, inputDict):
 	sourceQth = [
 		"Source Name",
 		str(inputDict['towerLatitude']),
@@ -50,110 +103,70 @@ def work(modelDir, inputDict):
 			lrpFile.write(i)
 			lrpFile.write("\n")
 
-	#US based lat/lon guide
-	#longitude max = 180W
-	#longitude min = 043W
-	#latitude min = 10N
-	#latitude max = 60N
-	#get the terrain files from hgt in zips and convert to sdf on as needed basis. Will not need if all are stored in static
-	#temp directory for sdf files to use in splat but dont save in output due to size - pull from dds each time splat is run
-	sdfDir = tempfile.mkdtemp()
-	if inputDict["elevation"] == "digitalElevationModel":
-		#sdf dir
-		#Set ranges for hgt files to pull - may change on further analysis
-		latitudeInt = int(round(float(inputDict['towerLatitude'])))
-		latitudeMax = min(latitudeInt+3, 61)
-		latitudeMin = max(latitudeInt-2, 10)
-		longitudeInt = int(round(float(inputDict['towerLongitude'])))
-		longitudeMax = min(longitudeInt+4, 181)
-		longitudeMin = max(longitudeInt-3, 43)
-		hgtDir = tempfile.mkdtemp()
-		for lat in range(latitudeMin, latitudeMax):
-			strLat = str(lat)
-			for lon in range(longitudeMin, longitudeMax):
-				if len(str(lon)) < 3:
-					strLon = '0' + str(lon)
-				else:
-					strLon =  str(lon)
-				#the zip files from the site are missing the period before hgt in the zip file name beginning with latitude 55
-				if lat >= 55:
-					currentUrl = "https://dds.cr.usgs.gov/srtm/version2_1/SRTM3/North_America/N" + strLat + "W" + strLon +"hgt.zip"
-				else:
-					currentUrl = "https://dds.cr.usgs.gov/srtm/version2_1/SRTM3/North_America/N" + strLat + "W" + strLon +".hgt.zip"
-				response = requests.get(currentUrl)
-				if response.status_code == 200:
-					#print('valid lat lon zip')
-					with tempfile.TemporaryFile() as tmp:
-						tmp.write(response.content)
-						with ZipFile(tmp, 'r') as zipper:
-							zipper.extractall(hgtDir)
-							hgtFile = "N" + strLat + "W" + strLon + ".hgt"
-							splat_solver.run_srtm2sdf(pJoin(hgtDir, hgtFile), cwd=sdfDir)
-	#Can add in -R switch for area to cover
-	args = ["-t", pJoin(modelDir, "siteLocation.qth"), "-o", pJoin(modelDir, "coverageMap.ppm"), "-kml", "-ngs", "-d", sdfDir]
 
-	#change inputs based on analysis type
-	if inputDict["analysisType"] == "lineOfSight":
-		args += ["-c", "10", "-metric"]
-	else:
-		args += ["-L", "10", "-metric"]
-		if inputDict["analysisType"] != "pathLoss":
-			args += ["-erp", inputDict["erp"]]
-			if inputDict["analysisType"] == "recievedPower":
-				args += ["-dbm"]
+def work(modelDir, inputDict):
+	"""Run SPLAT and render only the outputs produced by this invocation."""
+	modelDir = Path(modelDir).resolve()
+	analysis = inputDict['analysisType']
+	if analysis == 'recievedPower':  # Existing saved models use this spelling.
+		analysis = 'receivedPower'
+	if analysis not in ('lineOfSight', 'pathLoss', 'fieldStrength', 'receivedPower'):
+		raise ValueError('Unknown RF coverage analysis type.')
+	if inputDict['elevation'] not in ('seaLevel', 'digitalElevationModel'):
+		raise ValueError('Unknown RF topography.')
+	lat, lon = float(inputDict['towerLatitude']), float(inputDict['towerLongitude'])
+	if not 0 <= lat <= 90 or not 0 <= lon <= 180:
+		raise ValueError('Enter latitude in degrees north and longitude in positive degrees west.')
+	if not 20 <= float(inputDict['frequency']) <= 20000:
+		raise ValueError('Frequency must be 20 to 20,000 MHz.')
+	if str(inputDict['polarization']) not in ('0', '1'):
+		raise ValueError('Use 0 for horizontal or 1 for vertical polarization.')
+	if not 0 < float(inputDict['towerHeight']) < math.inf:
+		raise ValueError('Tower height must be positive.')
+	site = modelDir / 'siteLocation.qth'
+	image = modelDir / 'coverageMap.ppm'
+	scale = modelDir / 'coverageMap-ck.ppm'
+	kml = modelDir / 'coverageMap.kml'
+	scaled = analysis != 'lineOfSight'
+	args = ['-t', str(site), '-o', str(image), '-kml', '-ngs', '-metric', '-L' if scaled else '-c', '10']
+	if analysis in ('fieldStrength', 'receivedPower'):
+		erp = float(inputDict.get('erp') or 0)
+		if not 0 < erp < math.inf:
+			raise ValueError('Effective radiated power must be positive for power or field strength analysis.')
+		args += ['-erp', str(erp)]
+		if analysis == 'receivedPower':
+			args.append('-dbm')
 
-	splat_solver.run(args, cwd=pJoin(modelDir))
-
+	_writeSite(modelDir, inputDict)
+	for output in (image, scale, kml, modelDir / 'coverageMap.png', modelDir / 'rfScale.png'):
+		output.unlink(missing_ok=True)
 	outData = {}
+	with tempfile.TemporaryDirectory() as directory:
+		if inputDict['elevation'] == 'digitalElevationModel':
+			loaded, missing = _terrain(lat, lon, directory)
+			outData.update(terrainTiles=loaded, missingTiles=missing)
+		status = splat_solver.run(args + ['-d', directory], cwd=str(modelDir))
+		if status != 0:
+			raise RuntimeError(f'SPLAT failed with exit code {status}.')
+	for output in ([image, kml, scale] if scaled else [image, kml]):
+		if not output.is_file() or output.stat().st_size == 0:
+			raise RuntimeError(f'SPLAT did not produce {output.name}.')
 
-	#Convert the image file to use in leaflet
-	im = Image.open(pJoin(modelDir, "coverageMap.ppm"))
-	im = im.convert("RGBA")
-	datas = im.getdata()
-
-	newData = []
-	for item in datas:
-	    if item[0] == 255 and item[1] == 255 and item[2] == 255:
-	        newData.append((255, 255, 255, 0))
-	    else:
-	        newData.append(item)
-
-	im.putdata(newData)
-	im.save(pJoin(modelDir,"coverageMap.png"))
-	if inputDict["analysisType"] != "lineOfSight":
-		scale = Image.open(pJoin(modelDir, "coverageMap-ck.ppm"))
-		scale.save(pJoin(modelDir,"rfScale.png"))
-		with open(pJoin(modelDir,"rfScale.png"),"rb") as inFile:
-			outData["rfScale"] = base64.standard_b64encode(inFile.read()).decode()
-
-
-	#parse kml for image bounding box
-	kml = pJoin(modelDir, "coverageMap.kml")
-	tree = ET.parse(kml)
-	root = tree.getroot()
-	all_descendants = list(tree.iter())
-	for i in all_descendants:
-		if i.tag == '{http://earth.google.com/kml/2.1}south':
-			south = i.text
-		elif i.tag == '{http://earth.google.com/kml/2.1}north':
-			north = i.text
-		elif i.tag == '{http://earth.google.com/kml/2.1}east':
-			east = i.text
-		elif i.tag == '{http://earth.google.com/kml/2.1}west':
-			west = i.text
-
-	# Stdout/stderr.
-	outData['towerLatitude'] = inputDict['towerLatitude']
-	outData['towerLongitude'] = inputDict['towerLongitude']
-	with open(pJoin(modelDir,"coverageMap.png"),"rb") as inFile:
-		outData["coverageMap"] = base64.standard_b64encode(inFile.read()).decode()
-	outData['north'] = north
-	outData['south'] = south
-	outData['west'] = west
-	outData['east'] = east
-	outData["stdout"] = "Success"
-	outData["stderr"] = ""
+	outData.update(_bounds(kml))
+	with Image.open(image) as source:
+		im = source.convert('RGB')
+		# Only pure white background pixels are transparent.
+		r, g, b = im.split()
+		im.putalpha(ImageChops.darker(ImageChops.darker(r, g), b).point([255] * 255 + [0]))
+		im.save(modelDir / 'coverageMap.png')
+	outData['coverageMap'] = base64.b64encode((modelDir / 'coverageMap.png').read_bytes()).decode()
+	if scaled:
+		with Image.open(scale) as legend:
+			legend.save(modelDir / 'rfScale.png')
+		outData['rfScale'] = base64.b64encode((modelDir / 'rfScale.png').read_bytes()).decode()
+	outData.update(towerLatitude=lat, towerLongitude=lon, stdout='Success', stderr='')
 	return outData
+
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
@@ -164,7 +177,7 @@ def new(modelDir):
 		"towerHeight":"50",
 		"frequency":"900.000",
 		"polarization":"0",
-		"analysisType": "recievedPower",
+		"analysisType": "receivedPower",
 		"elevation": "seaLevel",
 		"erp": "30000",
 		"created":str(datetime.datetime.now())

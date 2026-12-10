@@ -44,12 +44,12 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Latitude<span class="classic">Latitude of the tower.</span></label>
-				<input type="text" id="towerLatitude" name="towerLatitude" value="{{allInputDataDict.towerLatitude}}" pattern="^\d+\.?\d*$" required="required">
+				<label class="tooltip">Latitude<span class="classic">Latitude of the tower in degrees north.</span></label>
+				<input type="number" min="0" max="90" step="any" id="towerLatitude" name="towerLatitude" value="{{allInputDataDict.towerLatitude}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Longitude<span class="classic">Longitude of the tower.</span></label>
-				<input type="text" id="towerLongitude" name="towerLongitude" value="{{allInputDataDict.towerLongitude}}" pattern="^\d+\.?\d*$" required="required">
+				<label class="tooltip">Longitude (°W)<span class="classic">Enter positive degrees west, for example 103.485 for 103.485° W.</span></label>
+				<input type="number" min="0" max="180" step="any" id="towerLongitude" name="towerLongitude" value="{{allInputDataDict.towerLongitude}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Height (Meters)<span class="classic">Height of the tower in meters.</span></label>
@@ -57,22 +57,22 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Frequency (MHz)<span class="classic">Use value within range 20 MHz to 20 GHz.</span></label>
-				<input type="text" id="frequency" name="frequency" value="{{allInputDataDict.frequency}}" pattern="^\d+\.?\d*$" required="required"/>
+				<input type="number" min="20" max="20000" step="any" id="frequency" name="frequency" value="{{allInputDataDict.frequency}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Polarization<span class="classic">Enter 0 for horizontal or 1 for vertical.</span></label>
-				<input type="text" id="polarization" name="polarization" value="{{allInputDataDict.polarization}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="number" min="0" max="1" step="1" id="polarization" name="polarization" value="{{allInputDataDict.polarization}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Analysis Type<span class="classic">lineOfSight: geometric line of site coverage map.<br><br>
 				pathLoss: expected signal levels in decibels.<br><br>
 				fieldStrength: field strength contours referenced to decibels over one microvolt per meter dBuV/m.<br><br>
-				recievedPower: received power level contours referenced to decibels over one milliwatt (dBm) are produced.</span></label>
+				Received power: received power level contours referenced to decibels over one milliwatt (dBm) are produced.</span></label>
 				<select id="analysisType" name="analysisType" value="{{allInputDataDict.analysisType}}" required="required"/>
 					<option value="lineOfSight" {% if allInputDataDict.analysisType == 'lineOfSight' %}selected{% endif %}>Line of Sight</option>
 					<option value="pathLoss" {% if allInputDataDict.analysisType == 'pathLoss' %}selected{% endif %}>Path Loss</option>
 					<option value="fieldStrength" {% if allInputDataDict.analysisType == 'fieldStrength' %}selected{% endif %}>Field Strength</option>
-					<option value="recievedPower" {% if allInputDataDict.analysisType == 'recievedPower' %}selected{% endif %}>Recieved Power</option>
+					<option value="receivedPower" {% if allInputDataDict.analysisType in ['receivedPower', 'recievedPower'] %}selected{% endif %}>Received Power</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -93,42 +93,34 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
-		<div id="mapInsert"></div>
-		<script type="text/javascript">
-			if(modelStatus === "finished"){
-				mapHtml = '<p class="reportTitle">RF Coverage</p><div id="mapContainer" class="tightContent"><div id="map"></div></div>';
-				gebi('mapInsert').innerHTML = mapHtml;
-			//Set longitude negative from output data
-			var map = L.map('map').setView([allInputData.towerLatitude, -allOutputData.towerLongitude], 10);
-			mapLink = '<a href="http://openstreetmap.org">OpenStreetMap</a>';
-			L.tileLayer(
-				'http://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-				attribution: '&copy; ' + mapLink + ' Contributors',
-				maxZoom: 20,
-				}).addTo(map);
+		<p class="reportTitle">RF Coverage</p>
+		{% if allOutputDataDict.missingTiles %}
+		<p>Partial terrain coverage. Loaded {{ allOutputDataDict.terrainTiles }} elevation tiles.
+			{{ allOutputDataDict.missingTiles }} were unavailable. Missing terrain can affect the coverage estimate.</p>
+		{% endif %}
+		<div id="mapContainer" class="tightContent"><div id="map"></div></div>
+		<script>
+			const map = L.map('map').setView([allOutputData.towerLatitude, -allOutputData.towerLongitude], 10);
+			L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+				attribution: '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a> Contributors',
+				maxZoom: 19
+			}).addTo(map);
 			L.control.scale().addTo(map);
-			var imageBounds = [[allOutputData.north, allOutputData.east], [allOutputData.south, allOutputData.west]];
-			L.imageOverlay('data:image/png;base64,' + allOutputData.coverageMap, imageBounds, {opacity:'0.75'}).addTo(map);}
-			L.Control.RFscale = L.Control.extend({
-			    onAdd: function(map) {
-			        var img = L.DomUtil.create('img');
-			        img.src = 'data:image/png;base64,' + allOutputData.rfScale;
-			        img.style.width = '100px';
-			        img.style.opacity = '0.75';
-			        return img;
-			    },
-			    onRemove: function(map) {
-			        // Nothing to do here
-			    }
-			});
-
-			L.control.rfscale = function(opts) {
-			    return new L.Control.RFscale(opts);
+			const bounds = [[allOutputData.south, allOutputData.west], [allOutputData.north, allOutputData.east]];
+			L.imageOverlay('data:image/png;base64,' + allOutputData.coverageMap, bounds, {opacity: 0.75}).addTo(map);
+			if (allOutputData.rfScale) {
+				const scale = L.control({ position: 'bottomleft' });
+				scale.onAdd = () => {
+					const img = L.DomUtil.create('img');
+					img.src = 'data:image/png;base64,' + allOutputData.rfScale;
+					img.alt = 'RF coverage scale';
+					img.style.width = '100px';
+					img.style.opacity = '0.75';
+					return img;
+				};
+				scale.addTo(map);
 			}
-
-			L.control.rfscale({ position: 'bottomleft'}).addTo(map);
-			</script>
-		</div>
+		</script>
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}
