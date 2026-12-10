@@ -165,7 +165,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 	# We can snag elevation from the NSRDB Data we pulled out of the request
 	# Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation
 	# NSRDB,694051,-,-,-,33.21,-97.14,-6, 207 <- This 207 right here
-	sys_design["Other"]["elev"] = int( metadata["Elevation"][0] )
+	sys_design["Other"]["elev"] = float(metadata["Elevation"][0])
 	if setYear:
 		datetime_components_dict = {
 			'year': year,
@@ -187,8 +187,8 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
-		'tz': int( metadata["Time Zone"][0] ),
-		'elev':  int( metadata["Elevation"][0] ),
+		'tz': float(metadata["Time Zone"][0]),
+		'elev': sys_design["Other"]["elev"],
 		'year': [int(x) for x in wind_data['Year']],
 		'month': [int(x) for x in wind_data['Month']],
 		'day': [int(x) for x in wind_data['Day']],
@@ -231,7 +231,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 		results_df['ac_unclipped'] = np.where(np.isclose(ac, rating), np.maximum(ac, available), ac)
 	return pvwatts_model, results_df
 
-def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_resource_file.csv") -> tuple:
+def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output_aggregated_clearsky_data.csv") -> tuple:
 	'''
 
 	Runs PySAM PvWattsv8 with historical clearsky DNI/DHI/GHI data. Windspeed and temp set to 0.
@@ -253,7 +253,7 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 			- Note: This can be modified in the future to have the same output columns as run_pvwatts. For its current use, only the ac column is available.
 	'''
 	pvwatts_model = pvwatts.new()
-	full_data = pd.read_csv(Path(modelDir,"output_aggregated_clearsky_data.csv"))
+	full_data = pd.read_csv(Path(modelDir, dataFile))
 	metadata = full_data.iloc[0:1].copy()
 	wind_data = full_data.iloc[2:].copy()
 	wind_data.columns = full_data.iloc[1]
@@ -265,7 +265,7 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 	# We can snag elevation from the NSRDB Data we pulled out of the request
 	# Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation
 	# NSRDB,694051,-,-,-,33.21,-97.14,-6, 207 <- This 207 right here
-	sys_design["Other"]["elev"] = int( metadata["Elevation"][0] )
+	sys_design["Other"]["elev"] = float(metadata["Elevation"][0])
 	datetime_components_dict = {
 		'year': wind_data["Year"],
 		'month': wind_data['Month'],
@@ -278,8 +278,8 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
-		'tz': int( metadata["Time Zone"][0] ),
-		'elev':  int( metadata["Elevation"][0] ),
+		'tz': float(metadata["Time Zone"][0]),
+		'elev': sys_design["Other"]["elev"],
 		'year': [int(x) for x in wind_data['Year']],
 		'month': [int(x) for x in wind_data['Month']],
 		'day': [int(x) for x in wind_data['Day']],
