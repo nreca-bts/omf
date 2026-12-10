@@ -2572,10 +2572,16 @@ def _cancel_pid_processes(model_dir):
 		pid_path = os.path.join(model_dir, name)
 		try:
 			with locked_open(pid_path) as f:
-				pid = int(f.read())
+				token = f.read().strip()
+			# An import can hold a reservation without a signalable worker PID.
+			if token in ('', 'WORKING'):
+				continue
+			pid = int(token)
 			if pid > 1 and pid != os.getpid():
 				os.kill(pid, signal.SIGTERM)
-		except (FileNotFoundError, ProcessLookupError, ValueError, OverflowError):
+		except FileNotFoundError:
+			continue
+		except (ProcessLookupError, ValueError, OverflowError):
 			pass
 		Path(pid_path).unlink(missing_ok=True)
 

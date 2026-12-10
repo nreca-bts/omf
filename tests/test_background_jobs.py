@@ -181,6 +181,8 @@ class BackgroundJobTests(unittest.TestCase):
         with patch.object(web, 'Process') as worker:
             self.assertEqual(upload(b'original').status_code, 200)
             self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
+            # Another tab may save an edit before the worker has recorded its PID.
+            self.post('/saveFile/owner/tx/notes.txt', {'fileContents': 'edit'})
             self.assertEqual(upload(b'second').status_code, 423)
             worker.return_value.start.assert_called_once()
         self.assertEqual((self.model / 'first.glm').read_bytes(), b'original')
