@@ -327,11 +327,12 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 			if k != 'number_inputs':
 				wind_turbine_model.value(k, v)
 
-	nlrAPIResponse = weather.nlr_get_nsrdb_data(data_set="wind", longitude=longitude, latitude=latitude, year=year, api_key=NLR_KEY, filename="output_NLR_winddata.csv")
+	resource_path = Path(modelDir, 'output_NLR_winddata.csv')
+	nlrAPIResponse = weather.nlr_get_nsrdb_data(data_set="wind", longitude=longitude, latitude=latitude, year=year, api_key=NLR_KEY, filename=resource_path)
 	requestSuccess = True if nlrAPIResponse.status_code == 200 else False
 
 	if requestSuccess:
-		wind_turbine_model.value('wind_resource_filename', str(modelDir) + '/output_NLR_winddata.csv')
+		wind_turbine_model.value('wind_resource_filename', str(resource_path))
 	else:
 		raise Exception(f"nlr_pysam_getWind: API Request Failed")
 	wind_turbine_model.value('wind_resource_shear', 0.14)
