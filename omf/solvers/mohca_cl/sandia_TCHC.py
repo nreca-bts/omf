@@ -294,6 +294,18 @@ def get_est_xfmr_measurements(input_data, Final_results):
     """
     df_xfmr_estimated = pd.DataFrame()
 
+    # The aggregation and nearby-transformer regressions pair rows by
+    # position. Require each mapped meter to supply the same instants once.
+    input_data = input_data[input_data['busname'].isin(Final_results['busname'])].copy()
+    input_data['datetime'] = pd.to_datetime(input_data['datetime'], utc=True)
+    input_data.sort_values('datetime', inplace=True)
+    timeline = pd.DatetimeIndex(input_data['datetime'].unique())
+    by_meter = {name: rows for name, rows in input_data.groupby('busname', observed=True)}
+    for name in Final_results['busname']:
+        if (name not in by_meter or timeline.hasnans or
+                not timeline.equals(pd.DatetimeIndex(by_meter[name]['datetime']))):
+            raise ValueError(f"Thermal analysis requires one reading per timestamp for each meter. Check {name!r}.")
+
     # Identify transformer indices
     unique_xfmrs = Final_results['Transformer Index'].unique()
 
@@ -309,8 +321,7 @@ def get_est_xfmr_measurements(input_data, Final_results):
         if len(bus_list) == 1:
             # the aggregated measurements for this xfmr will be set equal to
             # that customer's data (only available data for this xfmr)
-            bus_mask = input_data['busname'] == bus_list.iloc[0]
-            temp_df = input_data[bus_mask].copy()
+            temp_df = by_meter[bus_list.iloc[0]].copy()
             array_temp = np.full(temp_df['busname'].shape, xfmr_idx)
 
             temp_df.rename(
@@ -324,8 +335,7 @@ def get_est_xfmr_measurements(input_data, Final_results):
 
         else:
             # aggregate P and Q measurements
-            bus_mask = input_data['busname'] == bus_list.iloc[0]
-            temp_df = input_data[bus_mask].copy()
+            temp_df = by_meter[bus_list.iloc[0]].copy()
             xfmr_p_kw_all = np.full(
                 (len(temp_df['kw_reading']), len(bus_list)),
                 np.nan)
@@ -334,8 +344,7 @@ def get_est_xfmr_measurements(input_data, Final_results):
                 np.nan)
 
             for ii in range(len(bus_list)):
-                bus_mask = input_data['busname'] == bus_list.iloc[ii]
-                temp_df = input_data[bus_mask].copy()
+                temp_df = by_meter[bus_list.iloc[ii]].copy()
                 xfmr_p_kw_all[:, ii] = temp_df['kw_reading'].copy()
                 xfmr_q_kvar_all[:, ii] = temp_df['kvar_reading'].copy()
             xfmr_p_kw_sum = np.sum(xfmr_p_kw_all, axis=1)
@@ -366,7 +375,7 @@ def get_est_xfmr_measurements(input_data, Final_results):
                 iter_now = combinations[ii]
 
                 bus1_name = bus_list.iloc[iter_now[0]]
-                bus1_df = input_data[input_data['busname'] == bus1_name].copy()
+                bus1_df = by_meter[bus1_name]
                 bus1_df_filtered = bus1_df[filter_keep]
                 p1_w = 1e3 * (bus1_df_filtered['kw_reading'].values)
                 p1_w = np.reshape(p1_w, (len(p1_w), 1))
@@ -378,7 +387,7 @@ def get_est_xfmr_measurements(input_data, Final_results):
                 ix1 = q1_var / v1_v
 
                 bus2_name = bus_list.iloc[iter_now[1]]
-                bus2_df = input_data[input_data['busname'] == bus2_name].copy()
+                bus2_df = by_meter[bus2_name]
                 bus2_df_filtered = bus2_df[filter_keep]
                 p2_w = 1e3 * (bus2_df_filtered['kw_reading'].values)
                 p2_w = np.reshape(p2_w, (len(p2_w), 1))
