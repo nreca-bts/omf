@@ -231,9 +231,9 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
 * Protection, fault current, substation and transmission impacts are not checked.
 * The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
-* The model-based test generator is always 3-phase at unity power factor; the DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
+* The model-based test generator uses the energized phases at the selected bus and unity power factor. The DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
 * The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
-* If the model-based test fails at a bus (for example, OpenDSS cannot solve it), that bus is left out of the model-based chart and table without a message on the page.
+* The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
 * The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
 * In the downline method, each PV system is subtracted as its kV rating times its power factor rather than its kW output.

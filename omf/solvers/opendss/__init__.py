@@ -22,30 +22,29 @@ from pathlib import Path
 def runDssCommand(dsscmd, strict=False, logToFile=False, logFilePath=None):
 	'''Execute a single opendsscmd in the current context.'''
 	run_command(dsscmd)
-	if logToFile == False:
+	if not logToFile or strict:
 		latest_error = Error.Description()
 		if latest_error != '':
 			if strict:
 				raise Exception('OpenDSS Error:', latest_error)
 			else:
 				print('WARNING: OpenDSS Error:', latest_error)
-	elif logToFile == True:
+	if logToFile:
 		if logFilePath != None:
 			run_command(f'export errorlog "{logFilePath}"')
 		else:
 			run_command(f'export errorlog')
 
-def runDSS(dssFilePath, logToFile=False, logFilePath=None):
+def runDSS(dssFilePath, logToFile=False, logFilePath=None, strict=False):
 	'''Run DSS circuit definition file, set export/data paths, solve powerflow.'''
 	# Check for valid .dss file
 	assert '.dss' in dssFilePath.lower(), 'The input file must be an OpenDSS circuit definition file.'
 	fullPath = os.path.abspath(dssFilePath)
 	dssFileLoc = os.path.dirname(fullPath)
-	runDssCommand('clear', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand(f'set datapath="{dssFileLoc}"', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand(f'redirect "{fullPath}"', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand('calcvoltagebases', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand('solve', logToFile=logToFile, logFilePath=logFilePath)
+	for command in ('clear', f'set datapath="{dssFileLoc}"', f'redirect "{fullPath}"', 'calcvoltagebases', 'solve'):
+		runDssCommand(command, strict=strict, logToFile=logToFile, logFilePath=logFilePath)
+	if strict and not dss.Solution.Converged():
+		raise ValueError(f'OpenDSS power flow did not converge for {dssFilePath}.')
 
 def getCoords(dssFilePath):
 	'''Takes in an OpenDSS circuit definition file and outputs the bus coordinates as a dataframe.'''
@@ -276,19 +275,16 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	fullpath = os.path.abspath(FILE_PATH)
 	filedir = os.path.dirname(fullpath)
 	ansi_a_max_pu = 1.05 #	ansi_b_max_pu = 1.058
-	# Find the insertion kv level.
-	kv_mappings = get_bus_kv_mappings(fullpath, logToFile=True)
-	# Error cleanly on invalid bus.
-	if BUS_NAME not in kv_mappings:
-		raise Exception(f'BUS_NAME {BUS_NAME} not found in circuit.')
-	# The base case is still active. Connect only to energized phase nodes.
-	dss.Circuit.SetActiveBus(BUS_NAME)
+	# Never derive a limit from an incomplete redirect or failed solve.
+	runDSS(fullpath, strict=True)
+	if dss.Circuit.SetActiveBus(BUS_NAME) < 0 or dss.Bus.kVBase() <= 0:
+		raise ValueError(f'Bus {BUS_NAME} is absent or has no voltage base.')
 	phases = [node for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2])
 		if node in (1, 2, 3) and pu > 0]
 	if not phases:
 		raise ValueError(f'Bus {BUS_NAME} has no energized phases.')
 	# OpenDSS wye generators use line-to-line kV when there is more than one phase.
-	kv = kv_mappings[BUS_NAME] * (math.sqrt(3) if len(phases) > 1 else 1)
+	kv = dss.Bus.kVBase() * (math.sqrt(3) if len(phases) > 1 else 1)
 	tree = dssConvert.dssToTree(fullpath)
 	insertion_index = next((i for i, ob in enumerate(tree)
 		if ob['!CMD'] in ('makebuslist', 'calcvoltagebases', 'solve')), len(tree))
@@ -308,9 +304,9 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	# Make DSS and run.
 	new_tree.insert(insertion_index, new_gen)
 	dssConvert.treeToDss(new_tree, 'HOSTCAP.dss')
-	runDSS('HOSTCAP.dss', logToFile=True)
+	runDSS('HOSTCAP.dss', strict=True)
 	# Calc max voltages.
-	runDssCommand(f'export voltages "{filedir}/volts.csv"', logToFile=True)
+	runDssCommand(f'export voltages "{filedir}/volts.csv"', strict=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')
 	# OpenDSS exports one pu column per node position. Some buses lack a phase.
 	phaseColumns = [column for column in volt_df if column.strip().lower() in ('pu1', 'pu2', 'pu3')]
@@ -319,12 +315,12 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 		raise ValueError('OpenDSS did not return any usable phase voltages.')
 	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
 	# Calc number of thermal violations.
-	runDssCommand(f'export overloads "overloads.csv"', logToFile=True)
+	runDssCommand('export overloads "overloads.csv"', strict=True)
 	over_df = pd.read_csv(f'overloads.csv')
 	therm_violation = True if len(over_df) > 0 else False
 	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation}
 
-def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None ):
+def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None, failures=None):
 	''' Generate hosting capacity results for all_buses. '''
 	fullpath = os.path.abspath(FNAME)
 	if not BUS_LIST:
@@ -338,8 +334,10 @@ def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = Non
 		try:
 			single_output = get_hosting_capacity_of_single_bus(fullpath, bus, max_test_kw)
 			all_output.append(single_output)
-		except:
-			print(f'Could not solve hosting capacity for BUS_NAME={bus}')
+		except Exception as error:
+			if failures is not None:
+				failures.append(bus)
+			print(f'Could not solve hosting capacity for BUS_NAME={bus}: {error}')
 	# print( "multiprocessor false all_output: ", all_output )
 	return all_output
 

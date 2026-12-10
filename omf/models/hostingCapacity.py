@@ -467,7 +467,12 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	inputDict['feederName1'] = pathToOmd.stem
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 	modelBasedStartTime = time.time()
-	modelBasedHCResults = opendss.hosting_capacity_all( FNAME = Path(modelDir, 'circuit.dss'), max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]))
+	failed = []
+	modelBasedHCResults = opendss.hosting_capacity_all(Path(modelDir, 'circuit.dss'),
+		max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]), failures=failed)
+	outData['modelBasedFailedBuses'] = sorted(failed)
+	if not modelBasedHCResults:
+		raise ValueError('No load bus returned a valid hosting capacity. Check the OpenDSS circuit and convergence.')
 	modelBasedEndTime = time.time()
 	# - opendss.hosting_capacity_all() changes the cwd, so change it back so other code isn't affected
 	modelBasedHCDF = pd.DataFrame( modelBasedHCResults )
