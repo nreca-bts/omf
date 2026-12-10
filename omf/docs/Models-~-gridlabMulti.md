@@ -82,7 +82,7 @@ The screenshot predates the current calculator. The baseline row now shows zero 
 **Climate.** Weather over the simulation, recorded from the climate object of the last successful feeder with climate data. One chart is drawn, with these series:
 
 - Wind Speed (m/s), converted from GridLAB-D’s mph
-- Direct Insolation (W/ft^2)
+- Direct Insolation (W/ft^2), averaged over recorded samples in Days mode. The rainfall rate (in/h) in the output file uses the same averaging.
 - Temperature (°F)
 - Snow Depth (in)
 
