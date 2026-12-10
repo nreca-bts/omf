@@ -308,7 +308,7 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 
 - **Required packages.** TensorFlow is required on every run, because both modes run neural networks. Prophet is required when the backtest's partitions is greater than 1. Both are in OMF's optional `ml` dependencies.
 - **Timestamps.** Both history files use the year, month, day and hour columns. An extra `dates` column is ignored.
-- **Holiday dates.** Floating holidays (Memorial Day, Labor Day, Thanksgiving) and observed holidays are taken from a fixed table, `omf/static/testFiles/holidays.pickle`. Floating holidays are listed for 1990 to 2024 and observed dates for 1992 to 2023. Holidays outside that table are not flagged.
+- **Holiday dates.** The networks flag Memorial Day, Labor Day and Thanksgiving in each year of the data. For New Year's Day, Independence Day and Christmas they flag the actual dates and the nearest weekdays when the holidays fall on weekends.
 - **Random variation.** Results change from run to run, even with stored networks, because random noise is added to temperature. Backtest neural-net and cross-validated SVM results also change because training is random.
 - **Model size.** A new model holds the default files of both modes, about 39 MB, most of it the three default networks.
 - **Saved forecastTool models.** A saved forecastTool model keeps its inputs and results. Running it again from its page saves it as a forecastLoad model in Peak Likelihood mode; its saved history, weather forecast and networks become the stored files above, and the run gives the results forecastTool gave. Its Historical Curve name shows `Texas_tiny.csv` when it was made from the defaults, but its data are from `Texas_1pm.csv`.
