@@ -87,8 +87,13 @@
 		</details>
 	{% endfor %}
 	<h2>Usage Stats</h2>
+	<p>Each owner counts once, in the year of their earliest dated model still on the server.
+	Owners with no dated models appear under Unknown.</p>
 	{% if stats_urls['model_db_stats.png'] %}<a href="{{ stats_urls['model_db_stats.png'] }}"><img class="stats" src="{{ stats_urls['model_db_stats.png'] }}" alt="New users by year and models by type" /></a>{% endif %}
-	{% if stats_urls['traffic_log_stats.png'] %}<a href="{{ stats_urls['traffic_log_stats.png'] }}"><img class="stats" src="{{ stats_urls['traffic_log_stats.png'] }}" alt="Traffic log stats" /></a>{% endif %}
+	{% if stats_urls['traffic_log_stats.png'] %}
+	<p>Each IP address counts once per month in which it appears. Several people can share an address.
+	Hits include all valid requests, including automated traffic and requests for static files.</p>
+	<a href="{{ stats_urls['traffic_log_stats.png'] }}"><img class="stats" src="{{ stats_urls['traffic_log_stats.png'] }}" alt="Traffic log stats" /></a>{% endif %}
 	{% if stats_urls['ipLoc.html'] %}<iframe class="stats" src="{{ stats_urls['ipLoc.html'] }}" title="Map of visitor IP locations"></iframe>{% endif %}
 </body>
 </html>
