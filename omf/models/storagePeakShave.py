@@ -151,7 +151,7 @@ def work(modelDir, inputDict):
 		dischargePriceThreshold = float(inputDict.get('dischargePriceThreshold'))
 		# Discharge if the price is at or above the discharge threshold, otherwise charge if it is at or below the charge threshold.
 		_dispatch(dc, [-inf if p >= dischargePriceThreshold else inf if p <= chargePriceThreshold else 0 for p in prices],
-			battCapacity, battCharge, battDischarge)
+			battCapacity, battCharge, battDischarge, battEff)
 		# Arbitrage shows the stored energy at the start of each hour.
 		for r, before in zip(dc, [battCapacity] + [r['battSoC'] for r in dc]):
 			r['battSoC'] = before
@@ -203,12 +203,12 @@ def work(modelDir, inputDict):
 		out['LCOE'] = rechargePerKwh + capitalPerKwh if discharged else None
 		return out
 	if mode == 'arbitrage':
-		# Each month's energy discharged (kWh) and its value at the hourly price, and the energy charged and its cost, divided by the round trip efficiency.
+		# The metered imports already include charging losses.
 		months = [[(r['netpower'] - r['power'], price) for r, price in zip(dc, prices) if r['month'] == x] for x in range(12)]
 		out['energyOffset'] = [sum(-diff for diff, price in month if diff < 0) for month in months]
 		out['dischargeSavings'] = [sum(-diff*price for diff, price in month if diff < 0) for month in months]
-		out['kWhtoRecharge'] = [sum(diff for diff, price in month if diff > 0)/battEff for month in months]
-		out['costToRecharge'] = [sum(diff*price for diff, price in month if diff > 0)/battEff for month in months]
+		out['kWhtoRecharge'] = [sum(diff for diff, price in month if diff > 0) for month in months]
+		out['costToRecharge'] = [sum(diff*price for diff, price in month if diff > 0) for month in months]
 		out['benefitNet'] = [ds-cc for cc, ds in zip(out['costToRecharge'], out['dischargeSavings'])]
 		out['price'] = prices
 		yearlyBenefit = sum(out['dischargeSavings']) - sum(out['costToRecharge'])
@@ -229,15 +229,15 @@ def work(modelDir, inputDict):
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
 
-def _dispatch(dc, wants, battCapacity, battCharge, battDischarge):
+def _dispatch(dc, wants, battCapacity, battCharge, battDischarge, efficiency=1):
 	''' Run the battery through the hours of dc, starting full. Each hour's want is the energy (kWh) the strategy asks the
 	battery to take in, or to give out when negative; the charge and discharge ratings and the stored energy limit it.
 	Add the load with the battery (netpower) and the energy stored at the end of the hour (battSoC) to each hour's row. '''
 	SoC = battCapacity
 	for r, want in zip(dc, wants):
-		charge = min(want, battCharge, battCapacity - SoC) if want > 0 else -min(-want, battDischarge, SoC)
+		charge = min(want, battCharge, (battCapacity - SoC) / efficiency) if want > 0 else -min(-want, battDischarge, SoC)
 		r['netpower'] = r['power'] + charge
-		SoC += charge
+		SoC += charge * efficiency if charge > 0 else charge
 		r['battSoC'] = SoC
 
 def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate):
