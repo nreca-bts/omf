@@ -2416,16 +2416,14 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Create a simple feeder file in the model directory.'''
 	modelDir = path_manager.join("data", "Model", owner, modelName)
-	for i in range(2,6):
-		feederPath = path_manager.join("data", "Model", owner, modelName, feederName + '.omd')
-		if not os.path.isfile(feederPath):
-			with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
-				feeder_string = f.read()
-			with locked_open(feederPath, 'w') as f:
-				f.write(feeder_string)
-			break
-		else:
-			feederName = 'feeder' + str(i)
+	index = 1
+	while os.path.exists(os.path.join(modelDir, feederName + '.omd')):
+		index += 1
+		feederName = 'feeder' + str(index)
+	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+		contents = f.read()
+	with locked_open(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd'), 'x') as f:
+		f.write(contents)
 	if writeInput:
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	return 'Success'
@@ -2436,22 +2434,20 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 @write_permission_function
 def newSimpleFeederRequest(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Route handler for creating a simple feeder.'''
-	return _new_simple_feeder(owner, modelName, feederNum, writeInput, feederName)
+	return _new_simple_feeder(owner, modelName, feederNum, str(writeInput).lower() in ('true', '1'), feederName)
 
 
 def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Create a simple network file in the model directory.'''
 	modelDir = path_manager.join("data", "Model", owner, modelName)
-	for i in range(2, 6):
-		networkPath = path_manager.join("data", "Model", owner, modelName, networkName + '.omt')
-		if not os.path.isfile(networkPath):
-			with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
-				network_string = f.read()
-			with locked_open(networkPath, 'w') as f:
-				f.write(network_string)
-			break
-		else:
-			networkName = 'network' + str(i)
+	index = 1
+	while os.path.exists(os.path.join(modelDir, networkName + '.omt')):
+		index += 1
+		networkName = 'network' + str(index)
+	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+		contents = f.read()
+	with locked_open(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'), 'x') as f:
+		f.write(contents)
 	if writeInput:
 		_write_to_input(modelDir, networkName, 'networkName' + str(networkNum))
 	return 'Success'
@@ -2462,7 +2458,7 @@ def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networ
 @write_permission_function
 def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Route handler for creating a simple network.'''
-	return _new_simple_network(owner, modelName, networkNum, writeInput, networkName)
+	return _new_simple_network(owner, modelName, networkNum, str(writeInput).lower() in ('true', '1'), networkName)
 
 
 @app.route("/newBlankFeeder/<owner>", methods=["POST"])
@@ -2474,13 +2470,15 @@ def newBlankFeeder(owner):
 	feederName = secure_filename(str(request.form.get("feederNameNew",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	modelDir = path_manager.join("data", "Model", owner, modelName)
+	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
+		return 'Name already exists', 409
 	try:
 		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
 		os.remove(zpid_path)
 		print("removed, ", zpid_path)
 	except: pass
-	_remove_feeder(owner, modelName, feederNum)
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
+	_remove_feeder(owner, modelName, feederNum)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
@@ -2494,13 +2492,15 @@ def newBlankNetwork(owner):
 	networkName = secure_filename(str(request.form.get("networkNameNew",""))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	modelDir = path_manager.join("data","Model", owner, modelName)
+	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
+		return 'Name already exists', 409
 	try:
 		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
 		os.remove(zpid_path)
 		print("removed, ", zpid_path)
 	except: pass
-	_remove_network(owner, modelName, networkNum)
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
+	_remove_network(owner, modelName, networkNum)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
 
