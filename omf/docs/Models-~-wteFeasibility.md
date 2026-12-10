@@ -191,7 +191,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
    - Operational costs = ongoing $/month x 12 each year, plus the one-time amount in year 1. Startup costs are added in year 1.
 8. **Savings over time.** Year-1 utility savings (energy plus demand) are repeated unchanged for every year of the projection, as are the recurring costs.
-9. **NPV and payback.** NPV = `numpy_financial.npv(discountRate/100, yearly net savings)`; in this function the first year is not discounted. SPP = (startup costs + one-time operational costs) / (year-1 savings - year-1 recurring costs).
+9. **NPV and payback.** NPV subtracts startup and one-time operational costs at installation and discounts each year’s net operating savings from year end. SPP = (startup costs + one-time operational costs) / (year-1 savings - year-1 recurring costs).
 
 ## Assumptions and Limitations
 
