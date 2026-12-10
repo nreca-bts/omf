@@ -211,8 +211,8 @@ def work(modelDir, inputDict):
 	## Calculate Gas production to GEN inputs
 	# TODO: Replace this with a timeseries implementation rather than just summing everything
 	gasProduction = [float(value) for value in inputText(modelDir, inputDict, 'gasProductionCurveDataFileName').split('\n') if value.strip()]
-	if len(demand) != 8760:
-		raise Exception(f'Gas Production Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
+	if len(gasProduction) != 8760 or not np.isfinite(gasProduction).all() or min(gasProduction) < 0:
+		raise ValueError(f'Gas Production Curve must have 8760 finite, nonnegative hourly values. Received {len(gasProduction)} rows.')
 	availableFuel = 22180 #Value from paper for rough size in cubic ft #sum(gasProduction)
 	gasProductionCost = float(inputDict['gasProductionCost'])
 

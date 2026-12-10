@@ -105,7 +105,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 50
 ```
 
-**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model saves this file but does not use its values, and its length is not checked (the length check in the code tests the demand curve instead). Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
+**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. Fuel availability currently uses a fixed quantity. Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
 
 ```
 4.17
