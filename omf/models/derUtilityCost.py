@@ -844,7 +844,7 @@ def work(modelDir, inputDict):
 			## Assemble the monthly demand savings array for each DER technology using the fval-corrected hourly window demand costs
 			monthly_savings = np.zeros((3, 12)) ## (3 DERs × 12 months) 
 			for m, (month_first_index, month_last_index) in enumerate(monthHours):
-				mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
+				mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
 				monthly_savings[:, m] = (DERs_peakDemand_savings_year[:, mask]).sum(axis=1)
 
 			BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
@@ -866,7 +866,7 @@ def work(modelDir, inputDict):
 				device_peakDemand_savings_year = device_at_baseP_dollars * fval_hourly
 				device_peakDemand_savings_monthly = np.zeros(12)
 				for m, (month_first_index, month_last_index) in enumerate(monthHours):
-					mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
+					mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
 					device_peakDemand_savings_monthly[m] = np.sum(device_peakDemand_savings_year[mask])
 				
 				## Demand (kW) savings
