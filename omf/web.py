@@ -3354,6 +3354,10 @@ def downloadModelData(owner, modelName, fullPath):
 	"""
 	pathPieces = fullPath.split('/')
 	fullValidatedPath = path_manager.join("data", "Model", owner, modelName, *pathPieces)
+	# The model directory itself can be symlinked, but files below it must stay inside it.
+	model_root = Path(path_manager.join("data", "Model", owner, modelName)).resolve()
+	if not Path(fullValidatedPath).resolve().is_relative_to(model_root):
+		abort(404)
 	dirPath = os.path.dirname(fullValidatedPath)
 	fileName = os.path.basename(fullValidatedPath)
 	if os.path.isdir(fullValidatedPath):
