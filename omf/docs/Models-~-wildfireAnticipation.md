@@ -23,9 +23,9 @@ If you run the model with no shapes, it only downloads and displays the SPC outl
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Forecast day select (`forecastTimeSelect`; no on-page label, options "Day 1 Fire Weather Outlook" to "Day 7 Fire Weather Outlook") | Day 1 (value `0`) | days ahead | Which day's forecast to read. Day N reads the Nth daily NDFD value. The SPC overlay is the Day 1 outlook for Day 1, the Day 2 outlook for Day 2, and the combined Day 3-8 outlook for Days 3 to 7. |
+| Forecast day (`forecastTimeSelect`, options "Day 1 Fire Weather Outlook" to "Day 7 Fire Weather Outlook") | Day 1 (value `0`) | days ahead | Which day's forecast to read. Day N reads the Nth daily NDFD value. The SPC overlay is the Day 1 outlook for Day 1, the Day 2 outlook for Day 2, and the combined Day 3-8 outlook for Days 3 to 7. |
 | Enter coordinates (lat,lon pairs) for areas of interest manually (`manualCoordinateInput`) and the **Add shape from text** button | empty | decimal degrees | Text of the form `(lat,lon), (lat,lon), (lat,lon), ...`. Clicking the button turns three or more pairs into a polygon on the map and clears the box. Pressing Enter in the box does not submit the form. The text itself is not used by the calculation. |
-| Draw areas of interest on the map (stored in the hidden field `geojsonInput`) | no shapes; map centered on the US | - | Draw polygons or rectangles with the Leaflet draw toolbar, and edit or delete them. Every shape on the map, however it was added, is saved as a GeoJSON FeatureCollection in `geojsonInput`, which is what the server processes. Each drawn or typed shape gets a numeric Shape ID. |
+| Draw areas of interest on the map (stored in the hidden field `geojsonInput`) | no shapes; map centered on the US | - | Draw polygons or rectangles with the Leaflet draw toolbar, and edit or delete them. Every shape on the map, however it was added, is saved as a GeoJSON FeatureCollection in `geojsonInput`, which is what the server processes. Each shape gets a unique ID, such as `shape-1`. |
 | Upload control (file input at the top right of the map, tooltip "Upload GeoJSON file(s)") | none | - | Adds the features of one `.geojson` file to the map each time a file is chosen. If the file is not valid JSON, the page shows "Failed to parse the GeoJSON file." Format below. |
 | Save control (floppy-disk button, tooltip "Save drawn features as GeoJSON") | - | - | Downloads all shapes on the map as `drawnItems.geojson`. |
 
@@ -33,7 +33,7 @@ The map's layer control (top left) switches the base map between Streets, Imager
 
 ### Input file formats
 
-The upload control accepts a GeoJSON file (`.geojson`): a FeatureCollection, a single Feature, or a geometry, with polygon geometries in longitude/latitude. To get results for an uploaded shape, give each feature a unique `shape_id` in its `properties`. A file saved with the Save control already has these. For example:
+The upload control accepts a GeoJSON file (`.geojson`): a FeatureCollection, a single Feature, or a geometry, with polygon geometries in longitude/latitude. The model keeps unique string or integer `shape_id` values in feature properties and assigns new IDs to unnamed shapes and duplicates. The Save control includes these IDs in the downloaded file. For example:
 
 ```json
 {"type": "FeatureCollection", "features": [
@@ -47,7 +47,7 @@ The repository does not include an example GeoJSON file for this model.
 ### Outputs
 
 1. **Fire Weather Outlook overlay.** After a run, the SPC Fire Weather Outlook for the chosen day is drawn on the input map and added to the layer control as "Fire Weather Outlook", so it can be turned on and off.
-2. **Shape popups.** After a run, clicking a shape opens a popup with its Shape ID, "Risk From Temperature, Wind, and Relative Humidity" and "Risk From Dry Thunderstorms". Shapes without a result show "Not available".
+2. **Shape popups.** After a run, clicking a shape opens a popup with its Shape ID, "Risk From Temperature, Wind, and Relative Humidity" and "Risk From Dry Thunderstorms". Rerun the model after adding or editing a shape to see its forecast. Selecting a different day hides the previous outlook and risk values until you rerun the model or return to the original day.
 3. **Shape and Risk Chart.** A table with one row per shape:
    - Shape ID.
    - Fire Risk: No Areas, Elevated Areas, Critical Areas, Extremely Critical Areas, or Unknown.
@@ -61,14 +61,14 @@ The repository does not include an example GeoJSON file for this model.
 For each shape:
 
 1. Compute the shape's bounding box, its center point, and half its height and width in decimal degrees.
-2. Request an NDFD subgrid from `http://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php` with:
+2. Request an NDFD subgrid from `https://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php` with:
    - the center point;
    - the half-height and half-width as `distanceLat` and `distanceLon`;
    - `resolutionSquare` = 0.1;
    - product `time-series`, `Unit=m`, and the elements `critfireo` (fire weather from wind and relative humidity) and `dryfireo` (fire weather from dry thunderstorms);
    - a time window of 10 weeks.
-3. For every grid point returned, read the selected day's value of each element and rank it: No Areas = 0, Elevated Areas = 1, Critical Areas = 2, Extremely Critical Areas = 3 for fire weather; No Areas = 0, Isolated = 1, Scattered = 2 for dry thunderstorms.
-4. Report the name of the highest rank found, or Unknown if none was recognized.
+3. Match each forecast to its grid point by location key. Keep grid points inside the polygon or on its boundary, excluding the interiors of holes. Rank each element for the selected day. No Areas = 0, Elevated Areas = 1, Critical Areas = 2, Extremely Critical Areas = 3 for fire weather; No Areas = 0, Isolated = 1, Scattered = 2 for dry thunderstorms.
+4. Report the highest recognized category for each hazard separately. A missing day or empty value at one point does not discard other points. Unknown means no point in that shape had a recognized value for that hazard and day.
 
 Then download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.gov/products/fire_wx/` (`day1fireotlk.kmz`, `day2fireotlk.kmz` or `day38fireotlk.kmz`) and pass it to the browser for display.
 
@@ -76,15 +76,10 @@ Then download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.
 
 - Requires internet access to the NOAA NDFD and SPC services on the server, and to unpkg.com and the Esri map services in the browser.
 - Forecast only, for areas covered by NDFD (the continental US). No historical or long-term risk.
-- Each shape is reduced to its bounding box. Grid points inside the box but outside the shape count toward the result. The code passes the half-extents in decimal degrees as NDFD's `distanceLat` and `distanceLon`; it has not been confirmed that NDFD reads these values as degrees, so the area actually sampled may differ from the box.
+- A small or narrow shape may contain no grid points. The code passes the half-extents in decimal degrees as NDFD's `distanceLat` and `distanceLon`; it has not been confirmed that NDFD reads these values as degrees, so the area actually sampled may differ from the box.
 - Days 3 to 7 all show the same SPC Day 3-8 outlook overlay, while the risk table reads the NDFD value for the specific day.
-- If NDFD returns fewer daily values than the selected day, the run fails with an IndexError.
-- A response with a single grid point or a single fire-weather element (for example, a very small shape) may make the run fail, because the code expects lists.
-- Shape IDs are Leaflet's internal object numbers, which restart each time the page is loaded. A shape drawn or typed after reopening the model can therefore get the same Shape ID as a saved shape; shapes that share an ID share one row and one result.
-- Uploaded features without a `shape_id` property all share one result, shown as a single row with Shape ID `null`, and get no popup.
-- The NDFD request window starts when the OMF server process loaded the weather module, not at run time. On a server that has been running for a long time, the window can be out of date and return no forecast values.
 - Model Name is read-only on this model's page.
-- Requests have no timeout and the SPC download's HTTP status is not checked.
+- The NDFD request has no timeout. The separate SPC download has a 30-second request timeout. If the overlay is unavailable, runs with shapes still report the NDFD values and a warning. An overlay-only run requires the SPC download to succeed.
 - No feeder or asset data is used or shown.
 
 ## Related Models
