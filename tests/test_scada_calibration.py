@@ -58,3 +58,14 @@ class CalibrationTests(unittest.TestCase):
     def test_plain_feeder_gets_a_player_attachment(self):
         saved = self.calibrate({'tree': self.tree})
         self.assertIn('PST,1.0', saved['attachments']['subScada.player'])
+
+    def test_recalibration_keeps_one_player_and_recorder(self):
+        self.tree['3'] = dict(object='load', name='ld', phases='AN', constant_power_A='3+4j')
+        self.tree['4'] = dict(object='player', name='another', property='value', file='a.csv')
+        first = self.calibrate({'tree': self.tree, 'attachments': {'a.csv': 'data'}})
+        saved = self.calibrate(first)
+        objects = list(saved['tree'].values())
+        self.assertEqual([o.get('name') for o in objects if o.get('object') == 'player'], ['another', 'scadaLoads'])
+        self.assertEqual(sum(o.get('object') == 'recorder' for o in objects), 1)
+        self.assertEqual(sum(o.get('omftype') == 'class player' for o in objects), 1)
+        self.assertEqual(saved['tree']['3']['base_power_A'], 'scadaLoads.value*5.0')

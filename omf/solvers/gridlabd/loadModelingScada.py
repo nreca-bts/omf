@@ -25,12 +25,20 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	for key in tree:
 		if tree[key].get("module","").lower() == "powerflow":
 			tree[key] = {"module":"powerflow","solver_method":solver}	
-	# Attach player.
-	classOb = {'omftype':'class player','argument':'{double value;}'}
+	# A feeder can already carry a previous calibration. Replace only
+	# the generated player and its substation recorder on reimport.
+	measurements = "measured_real_power,measured_reactive_power,measured_power"
+	for key, obj in list(tree.items()):
+		if obj.get('object') == 'player' and obj.get('name') == 'scadaLoads' and obj.get('property') == 'value':
+			del tree[key]
+		elif (obj.get('object') == 'recorder' and obj.get('property') == measurements
+				and obj.get('file') in ('caliSub.csv', 'caliSubCheck.csv')):
+			del tree[key]
 	playerOb = {"object":"player", "property":"value", "name":"scadaLoads", "file":"subScada.player", "loop":"0"}
 	maxKey = feeder.getMaxKey(tree)
 	playerKey = maxKey + 2
-	tree[maxKey+1] = classOb
+	if not any(obj.get('omftype') == 'class player' for obj in tree.values()):
+		tree[maxKey+1] = {'omftype':'class player','argument':'{double value;}'}
 	tree[playerKey] = playerOb
 	def player_power(value):
 		# Rectangular power is P+jQ. A GridLAB-D value ending in d is
@@ -81,7 +89,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			swingName = tree[key].get('name')
 	recOb = {"object": "recorder",
 		"parent": swingName,
-		"property": "measured_real_power,measured_reactive_power,measured_power",
+		"property": measurements,
 		"file": "caliSub.csv",
 		"interval": "3600"}
 	outputRecorderKey = maxKey + 3
