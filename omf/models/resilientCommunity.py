@@ -623,14 +623,19 @@ def getPowerMeasures(ob):
 		kw = float(kw)
 		kvar = float(kvar)
 		kva = math.sqrt(kw**2 + kvar**2)
-	elif None not in [kw,pf]:
-		kw = float(kw)
-		kva = kw/float(pf)
-		kvar = math.sqrt(kva**2 - kw**2)
-	elif None not in [kva,pf]:
-		kw = float(kva)*float(pf)
-		kva = float(kva)
-		kvar = math.sqrt(kva**2 + kw**2)
+	elif pf is not None and (kw is not None or kva is not None):
+		pf = float(pf)
+		if not abs(pf) <= 1 or (kw is not None and pf == 0):
+			raise ValueError(f'Invalid power factor {pf} for load {ob.get("name", "")}.')
+		# OpenDSS uses negative power factor for leading loads. Apparent power
+		# is a magnitude and must not reduce the estimated population served.
+		if kw is not None:
+			kw = float(kw)
+			kva = abs(kw / pf)
+		else:
+			kva = float(kva)
+			kw = kva * abs(pf)
+		kvar = math.copysign(math.sqrt(kva**2 - kw**2), kw * pf)
 	else:
 		raise Exception(f'Load {ob["name"]} does not have necessary information to calculate kw, kva, and kvar')
 	return kw, kvar, kva
