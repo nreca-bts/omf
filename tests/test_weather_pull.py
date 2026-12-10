@@ -51,6 +51,18 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(out['rawData'][-1], 0)
         self.assertEqual(out['errorCount'], 8782)
 
+    def test_pirate_cache_reuses_other_parameters_but_never_other_units(self):
+        si = [{'time': 1577836800, 'temperature': 0},
+              {'time': 1577840400, 'temperature': 2, 'pressure': 1010}]
+        us = [{'time': 1577836800, 'temperature': 32}]
+        with tempfile.TemporaryDirectory() as folder, patch.object(weather, '_pirateHours', side_effect=[si, us]) as fetch:
+            weather.pullPirateWeather(2020, 42, -71, 'temperature', path=folder)
+            cached = weather.pullPirateWeather('2020', 42, -71, 'pressure', path=folder)
+            self.assertEqual(cached[:2], [-9999, 1010])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(weather.pullPirateWeather(2020, 42, -71, 'temperature', units='us', path=folder)[0], 32)
+            self.assertEqual(fetch.call_count, 2)
+
     def test_pirate_weather_local_days_cover_the_utc_year(self):
         def response(url):
             hours = []

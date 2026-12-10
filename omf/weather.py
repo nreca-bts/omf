@@ -16,7 +16,7 @@ from dateutil.parser import parse as parse_dt
 from omf.solvers.gridlabd import feeder
 import platform
 import pandas as pd
-from tempfile import mkdtemp
+import tempfile
 import pytz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -162,28 +162,30 @@ def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_piratew
 	* path: string, must be a path to a folder if provided.
 		* if a path is provided, the data for all datatypes for the given year and location will be cached there as a csv.'''
 	lat, lon = float(lat), float(lon)
-	int(year) # if year isn't castable... something's up
+	year = int(year)
 	coords = '%0.2f,%0.2f' % (lat, lon) # this gets us 11.1 km unc <https://gis.stackexchange.com/questions/8650/measuring-accuracy-of-latitude-and-longitude>
 	if path:
 		assert os.path.isdir(path), 'Path does not exist'
-		filename = coords + "_" + str(year) + ".csv"
-		filename = pJoin(path, filename)
+		# The older coordinate/year-only cache cannot distinguish Fahrenheit
+		# and Celsius or establish which local dates were downloaded.
+		filename = pJoin(path, f"{coords}_{year}_{quote(units, safe='')}.csv")
 		try:
 			with open(filename, 'r', newline='') as csvfile:
-				reader = csv.reader(csvfile)
-				in_csv = [row for row in reader]
-			index = in_csv[0].index(datatype)
-		except IndexError:
-			print('Requested datatype not present in cache, an attempt will be made to fetch from the API')
-		except IOError:
-			print('Cache not found, data will be fetched from the API')	
+				reader = csv.DictReader(csvfile)
+				if {'time', datatype}.issubset(reader.fieldnames or []):
+					return _pirateSeries(year, reader, datatype)
+		except FileNotFoundError:
+			pass
 	hours = list(_pirateHours(year, coords, units, api_key))
 	if path:
 		columns = list(dict.fromkeys(key for hour in hours for key in hour))
-		with open(filename, 'w', newline='') as csvfile:
-			writer = csv.DictWriter(csvfile, fieldnames=columns)
-			writer.writeheader()
-			writer.writerows(hours)
+		with tempfile.TemporaryDirectory(dir=path) as staging:
+			temp = pJoin(staging, 'weather.csv')
+			with open(temp, 'w', newline='') as csvfile:
+				writer = csv.DictWriter(csvfile, fieldnames=columns)
+				writer.writeheader()
+				writer.writerows(hours)
+			os.replace(temp, filename)
 	return _pirateSeries(year, hours, datatype)
 
 
