@@ -2010,12 +2010,23 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 		transmission.layout(newNet)
 		with locked_open(network_filepath, 'w') as f:
 			json.dump(newNet, f, indent=4)
-		os.rename(network_filepath, destination)
+		import tempfile
 		key = 'networkName' + str(networkNum)
-		previous = _get_model_metadata(owner, modelName).get(key)
-		if _write_to_input(model_dir, networkName, key) == 'Failed':
-			os.remove(destination)
-			raise OSError('Could not save imported network name')
+		metadata = _get_model_metadata(owner, modelName)
+		previous = metadata.get(key)
+		metadata[key] = networkName
+		# A failed metadata write must not truncate the old model or orphan the new network.
+		input_path = Path(model_dir, 'allInputData.json')
+		with tempfile.TemporaryDirectory(dir=model_dir, prefix='.mat-') as staging:
+			pending = Path(staging, 'allInputData.json')
+			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+			shutil.copymode(input_path, pending)
+			os.rename(network_filepath, destination)
+			try:
+				os.replace(pending, input_path)
+			except OSError:
+				os.rename(destination, network_filepath)
+				raise
 		if previous and previous != networkName:
 			Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
 	except Exception:
