@@ -727,8 +727,9 @@ def work(modelDir, inputDict):
 
 		## Calculate the consumption cost savings for each DER tech using the input rate structure (hourly data for the whole year)
 		single_device_consumption_cost_year1 = [float(a) * float(b) for a, b in zip(single_device_vbatPower, energy_rate_array)]
-		single_device_consumption_cost_monthly = [sum(single_device_consumption_cost_year1[s:f]) for s, f in monthHours]
-		single_device_consumption_cost_allyears = np.full(projectionLength, sum(single_device_consumption_cost_year1))
+		# Energy savings also apply to tariffs with no demand charges.
+		outData[device_result + '_consumption_savings_allyears'] = [sum(single_device_consumption_cost_year1)] * projectionLength
+		outData[device_result + '_peakDemand_savings_allyears'] = [0.0] * projectionLength
 		single_device_monthlyTESS_consumption_total = [sum(single_device_vbatPower[s:f]) for s, f in monthHours]
 
 		## Add up all the costs for the total TESS
@@ -742,9 +743,7 @@ def work(modelDir, inputDict):
 			'vbat_discharge_component_W': np.array(orig_single_device_vbat_discharge_component) * 1000.,
 			'vbat_charge_component_flipsign': np.array(orig_single_device_vbat_charge_component_flipsign),
 			'vbat_charge_component_flipsign_W': np.array(orig_single_device_vbat_charge_component_flipsign) * 1000.,
-			'consumption_cost_monthly': np.array(single_device_consumption_cost_monthly),
-			'consumption_cost_allyears': np.array(single_device_consumption_cost_allyears),
-    	}
+		}
 
 		## Savings Breakdown Per Thermal Technology cost variables
 		## NOTE: This is where the html variables outData['vbatResults_wh_costs_allyears'], outData['vbatResults_hp_costs_allyears'], and outData['vbatResults_ac_costs_allyears'] are saved.
@@ -875,15 +874,6 @@ def work(modelDir, inputDict):
 				device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
 				outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
 
-				## Consumption (kWh) savings
-				## NOTE: Savings Breakdown of Thermal Technologies plot variables: vbatResults_ac_consumption_savings_allyears, vbatResults_wh_consumption_savings_allyears, vbatResults_hp_consumption_savings_allyears
-				device_consumption_savings_monthly = thermal_device_savings[device_name]['consumption_cost_monthly']
-				device_consumption_savings_allyears = thermal_device_savings[device_name]['consumption_cost_allyears']
-				outData[device_name+'_consumption_savings_allyears'] = device_consumption_savings_allyears.tolist()
-
-				## Total savings (demand savings + consumption savings)
-				#outData[device_name+'_total_savings_allyears'] = (device_consumption_savings_allyears + device_peakDemand_savings_allyears).tolist()
-
 		## Calculate the monthly peak demand costs for the base demand curve (w/o DERs) and adjusted demand curve (w/ DERs)
 		outData['monthlyPeakDemand'] = monthly_total_kw_withoutDERs.tolist()
 		outData['monthlyPeakDemandCost'] = monthly_demand_charge_cost_withoutDERs.tolist()
@@ -948,14 +938,6 @@ def work(modelDir, inputDict):
 			device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
 			outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
 
-			## Consumption (kWh) savings
-			device_consumption_savings_monthly = thermal_device_savings[device_name]['consumption_cost_monthly']
-			device_consumption_savings_allyears = thermal_device_savings[device_name]['consumption_cost_allyears']
-			outData[device_name+'_consumption_savings_allyears'] = device_consumption_savings_allyears.tolist()
-
-			## Total savings (demand savings + consumption savings)
-			#outData[device_name+'_total_savings_allyears'] = (device_consumption_savings_allyears + device_peakDemand_savings_allyears).tolist()
-			
 		## Output monthly peak demand costs and savings
 		outData['monthlyPeakDemand'] = demand[peak_demand_indices].tolist()
 		outData['monthlyPeakDemandCost'] = (peakDemandCharge*np.array(outData['monthlyPeakDemand'])).tolist()  ## peak demand charge before including DERs
