@@ -27,6 +27,71 @@ feederEngine = 'GridLAB-D'
 tooltip = "The solarEngineering model shows users the technical system impacts of solar on a feeder including DG power generated, regulator tap changes, capacitor activation, and meter voltages. "
 hidden = False
 
+def _timestamps(data):
+	"""Recorders and collectors use different GridLAB-D timestamp headers."""
+	return data.get('# timestamp') or data.get('# property.. timestamp', [])
+
+
+def _consumption(recorders, steps):
+	"""Align signed real watts to substation samples, which can start one interval late."""
+	swing = next((data for name, data in recorders.items()
+		if name.startswith('SwingKids_') and name.endswith('.csv')), {})
+	stamps = _timestamps(swing)[:steps]
+	if not stamps:
+		raise ValueError("No substation power samples were recorded.")
+	totals = {key: [0] * len(stamps) for key in ('Power', 'DG', 'Losses')}
+	for filename, data in recorders.items():
+		if not filename.endswith('.csv'):
+			continue
+		if filename.startswith('SwingKids_'):
+			key, watts = 'Power', data['sum(power_in.real)']
+		elif filename.startswith('Inverter_'):
+			key = 'DG'
+			watts = vecSum(*(data[f'power_{p}.real'] for p in 'ABC'))
+		elif filename.startswith('Windmill_'):
+			key = 'DG'
+			# GridLAB-D records current into the turbine. Negate Re(V * conj(I)) for generation.
+			absorbed = vecSum(*(vecProd(data[f'voltage_{p}.{part}'], data[f'current_{p}.{part}'])
+				for p in 'ABC' for part in ('real', 'imag')))
+			watts = [-value for value in absorbed]
+		elif filename in ('OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv'):
+			key = 'Losses'
+			watts = vecSum(*(data[f'sum(power_losses_{p}.real)'] for p in 'ABC'))
+		else:
+			continue
+		times = _timestamps(data)
+		if times != stamps or len(watts) != len(stamps):
+			readings = dict(zip(times, watts))
+			try:
+				watts = [readings[stamp] for stamp in stamps]
+			except KeyError as exc:
+				raise ValueError(f'{filename} is missing the reading for {exc.args[0]}.') from exc
+		totals[key] = vecSum(totals[key], watts)
+	totals['timeStamps'] = stamps
+	return totals
+
+
+def _lineColors(graph, rawOut, step):
+	"""Compare the largest current magnitude with each line's continuous amp rating."""
+	colors = []
+	for _, _, line in graph.edges(data=True):
+		prefix = {'overhead_line': 'OH', 'underground_line': 'UG'}.get(line.get('object'))
+		color = 'lightgray'
+		if prefix:
+			name = line['name'].strip('"')
+			ratings = rawOut.get(f'{prefix}_line_cont_rating.csv', {})
+			# GridLAB-D's CSV reader converts numeric column headers to floats.
+			if name not in ratings and name.isdigit():
+				name = float(name)
+			rating = ratings.get(name, [])
+			currents = [rawOut.get(f'{prefix}_line_current_phase{p}.csv', {}).get(name, []) for p in 'ABC']
+			amps = [stringToMag(values[step]) for values in currents if step < len(values)]
+			if amps and step < len(rating) and float(rating[step]) > 0:
+				color = 'red' if max(amps) >= float(rating[step]) else 'green'
+		colors.append(color)
+	return colors
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
 	# feederName = inputDict["feederName1"]
@@ -144,17 +209,7 @@ def work(modelDir, inputDict):
 	# Std Err and Std Out
 	outData['stderr'] = rawOut['stderr']
 	outData['stdout'] = rawOut['stdout']
-	# Time Stamps
-	for key in rawOut:
-		if '# timestamp' in rawOut[key]:
-			outData['timeStamps'] = rawOut[key]['# timestamp']
-			break
-		elif '# property.. timestamp' in rawOut[key]:
-			outData['timeStamps'] = rawOut[key]['# property.. timestamp']
-		else:
-			outData['timeStamps'] = []
-	# Day/Month Aggregation Setup:
-	stamps = outData.get('timeStamps',[])
+	# The hourly map recorders can have fewer samples than the other recorders.
 	level = inputDict.get('simLengthUnits','hours')
 	# Climate
 	for key in rawOut:
@@ -172,70 +227,14 @@ def work(modelDir, inputDict):
 			outData['climate']['Global Horizontal (W/sm)']=climateWbySMList			
 	# Voltage Band
 	if 'VoltageJiggle.csv' in rawOut:
-		outData['allMeterVoltages'] = {}
+		outData['allMeterVoltages'] = {'timeStamps': _timestamps(rawOut['VoltageJiggle.csv'])}
 		outData['allMeterVoltages']['Min'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level)
 		outData['allMeterVoltages']['Mean'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level)
 		outData['allMeterVoltages']['StdDev'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level)
 		outData['allMeterVoltages']['Max'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level)
-	# Power Consumption
-	outData['Consumption'] = {}
-	# Set default value to be 0, avoiding missing value when computing Loads
-	outData['Consumption']['Power'] = [0] * int(inputDict["simLength"])
-	outData['Consumption']['Losses'] = [0] * int(inputDict["simLength"])
-	outData['Consumption']['DG'] = [0] * int(inputDict["simLength"])
+	outData['Consumption'] = _consumption(rawOut, int(inputDict['simLength']))
 	for key in rawOut:
-		if key.startswith('SwingKids_') and key.endswith('.csv'):
-			oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level)
-			if 'Power' not in outData['Consumption']:
-				outData['Consumption']['Power'] = oneSwingPower
-			else:
-				outData['Consumption']['Power'] = vecSum(oneSwingPower,outData['Consumption']['Power'])
-		elif key.startswith('Inverter_') and key.endswith('.csv'): 	
-			realA = rawOut[key]['power_A.real']
-			realB = rawOut[key]['power_B.real']
-			realC = rawOut[key]['power_C.real']
-			imagA = rawOut[key]['power_A.imag']
-			imagB = rawOut[key]['power_B.imag']
-			imagC = rawOut[key]['power_C.imag']
-			oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
-			if 'DG' not in outData['Consumption']:
-				outData['Consumption']['DG'] = oneDgPower
-			else:
-				outData['Consumption']['DG'] = vecSum(oneDgPower,outData['Consumption']['DG'])
-		elif key.startswith('Windmill_') and key.endswith('.csv'):
-			vrA = rawOut[key]['voltage_A.real']
-			vrB = rawOut[key]['voltage_B.real']
-			vrC = rawOut[key]['voltage_C.real']
-			viA = rawOut[key]['voltage_A.imag']
-			viB = rawOut[key]['voltage_B.imag']
-			viC = rawOut[key]['voltage_C.imag']
-			crB = rawOut[key]['current_B.real']
-			crA = rawOut[key]['current_A.real']
-			crC = rawOut[key]['current_C.real']
-			ciA = rawOut[key]['current_A.imag']
-			ciB = rawOut[key]['current_B.imag']
-			ciC = rawOut[key]['current_C.imag']
-			powerA = vecProd(vecPyth(vrA,viA),vecPyth(crA,ciA))
-			powerB = vecProd(vecPyth(vrB,viB),vecPyth(crB,ciB))
-			powerC = vecProd(vecPyth(vrC,viC),vecPyth(crC,ciC))
-			oneDgPower = hdmAgg(vecSum(powerA,powerB,powerC), avg, level)
-			if 'DG' not in outData['Consumption']:
-				outData['Consumption']['DG'] = oneDgPower
-			else:
-				outData['Consumption']['DG'] = vecSum(oneDgPower,outData['Consumption']['DG'])
-		elif key in ['OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv']:
-			realA = rawOut[key]['sum(power_losses_A.real)']
-			imagA = rawOut[key]['sum(power_losses_A.imag)']
-			realB = rawOut[key]['sum(power_losses_B.real)']
-			imagB = rawOut[key]['sum(power_losses_B.imag)']
-			realC = rawOut[key]['sum(power_losses_C.real)']
-			imagC = rawOut[key]['sum(power_losses_C.imag)']
-			oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level)
-			if 'Losses' not in outData['Consumption']:
-				outData['Consumption']['Losses'] = oneLoss
-			else:
-				outData['Consumption']['Losses'] = vecSum(oneLoss,outData['Consumption']['Losses'])
-		elif key.startswith('Regulator_') and key.endswith('.csv'):
+		if key.startswith('Regulator_') and key.endswith('.csv'):
 			#split function to strip off .csv from filename and user rest of the file name as key. for example- Regulator_VR10.csv -> key would be Regulator_VR10
 			regName=""
 			regName = key
@@ -260,29 +259,23 @@ def work(modelDir, inputDict):
 			outData[newkey]['Cap1B'] = rawOut[key]['switchB']
 			outData[newkey]['Cap1C'] = rawOut[key]['switchC']
 			outData[newkey]['CapPhases'] = rawOut[key]['phases'][0]
-	# Capture voltages at the swingbus
-	# Loop through voltDump for swingbus voltages
-	subData = []
-	downData = []
-	with open(pJoin(modelDir,"subVoltsA.csv"), newline='') as subFile:
-		reader = csv.reader(subFile)
-		subData = [x for x in reader]
-	if downLineNode != 'None':
-		with open(pJoin(modelDir,"firstDownlineVoltsA.csv"), newline='') as downFile:
-			reader = csv.reader(downFile)
-			downData = [x for x in reader]
-	FIRST_DATA_ROW = 9
-	cleanDown = [stringToMag(x[1]) for x in downData[FIRST_DATA_ROW:-1]]
-	swingTimestamps = [x[0] for x in subData[FIRST_DATA_ROW:-1]]
-	cleanSub = [stringToMag(x[1]) for x in subData[FIRST_DATA_ROW:-1]]
-	# real_power / power
-	powerFactors = []
-	for row in subData[FIRST_DATA_ROW:-1]:
-		powerFactors.append(abs(float(row[2])/stringToMag(row[3])))
-	outData['powerFactors'] = powerFactors
-	outData['swingVoltage'] = cleanSub
-	outData['downlineNodeVolts'] = cleanDown
-	outData['swingTimestamps'] = swingTimestamps
+	# The swing recorder follows the simulation step, including minute runs. Ignore
+	# optional blank lines and comments, retaining the last recorded measurement.
+	def rows(filename):
+		with open(pJoin(modelDir, filename), newline='') as f:
+			return [row for row in csv.reader(f) if row and row[0].strip() and not row[0].startswith('#')]
+
+	subData = rows('subVoltsA.csv')
+	downData = rows('firstDownlineVoltsA.csv') if downLineNode != 'None' else []
+	stamps = [row[0] for row in subData]
+	outData['timeStamps'] = stamps
+	outData['swingTimestamps'] = stamps
+	outData['swingVoltage'] = [stringToMag(row[1]) for row in subData]
+	outData['downlineNodeVolts'] = [stringToMag(row[1]) for row in downData]
+	outData['powerFactors'] = []
+	for row in subData:
+		apparent = stringToMag(row[3])
+		outData['powerFactors'].append(abs(float(row[2])) / apparent if apparent else None)
 	# If there is a var volt system, find the min and max voltage for a band
 	minVoltBand = []
 	maxVoltBand = []
@@ -352,76 +345,14 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 					voltStep = rawOut[phase + 'VoltDump.csv'][nodeName][step]
 				except:
 					continue # the nodeName doesn't have the phase we're looking for.
-				# HACK: Gridlab complex number format sometimes uses i, sometimes j, sometimes d. WTF?
-				if type(voltStep) is str:
-					voltStep = voltStep.replace('i','j')
-				v = complex(voltStep)
-				phaseVolt = abs(v)
+				phaseVolt = stringToMag(voltStep)
 				if phaseVolt != 0.0:
 					if _digits(phaseVolt)>3:
 						# Normalize to 120 V standard
 						phaseVolt = phaseVolt*(120/feedVoltage)
 					allVolts.append(phaseVolt)
 			# HACK: Take average of all phases to collapse dimensionality.
-			nodeVolts[step][nodeName] = avg(allVolts)
-	# Line current calculations
-	lineCurrents = {}
-	if os.path.exists(pJoin(modelDir,'OH_line_current_phaseA.csv')):
-		for step, stamp in enumerate(rawOut['OH_line_current_phaseA.csv']['# timestamp']):
-			lineCurrents[step] = {} 
-			currentArray = []
-			# Finding currents of all phases on the line
-			for key in [x for x in rawOut.get('OH_line_current_phaseA.csv',{}).keys() if x != '# timestamp']:
-				currA = rawOut['OH_line_current_phaseA.csv'][key][step]
-				currB = rawOut['OH_line_current_phaseB.csv'][key][step]
-				currC = rawOut['OH_line_current_phaseC.csv'][key][step]
-				flowDir = rawOut['OH_line_flow_direc.csv'][key][step]
-				lineRating = rawOut['OH_line_cont_rating.csv'][key][step]
-				if 'R' in flowDir:
-					direction = -1
-				else :
-					direction = 1
-				if type(currA) is str: 
-					currA = stringToMag(currA)
-					currB = stringToMag(currB)
-					currC = stringToMag(currC)
-					maxCurrent = max(abs(currA),abs(currB),abs(currC))
-					directedCurrent = float(maxCurrent/lineRating * direction)
-				for objt in tree:
-					if 'name' in tree[objt].keys():
-						if tree[objt]['name'] == str(int(key)):
-							keyTup = (tree[objt]['to'],tree[objt]['from'])
-				lineCurrents[step][keyTup] = directedCurrent
-	# Underground Lines
-	if os.path.exists(pJoin(modelDir,'UG_line_current_phaseA.csv')):
-		for step, stamp in enumerate(rawOut['UG_line_current_phaseA.csv']['# timestamp']):
-			currentArray = []
-			# Finding currents of all phases on the line
-			for key in [x for x in rawOut.get('UG_line_current_phaseA.csv',{}).keys() if x != '# timestamp']:
-				currA = rawOut['UG_line_current_phaseA.csv'][key][step]
-				currB = rawOut['UG_line_current_phaseB.csv'][key][step]
-				currC = rawOut['UG_line_current_phaseC.csv'][key][step]
-				flowDir = rawOut['UG_line_flow_direc.csv'][key][step]
-				lineRating = rawOut['UG_line_cont_rating.csv'][key][step]
-				if 'R' in flowDir:
-					direction = -1
-				else :
-					direction = 1
-				if type(currA) is str: 
-					currA = stringToMag(currA)
-					currB = stringToMag(currB)
-					currC = stringToMag(currC)
-					maxCurrent = max(abs(currA),abs(currB),abs(currC))
-					directedCurrent = float(maxCurrent/lineRating * direction)
-				for objt in tree:
-					if 'name' in tree[objt].keys():
-						if tree[objt]['name'] == str(int(key)):
-							keyTup = (tree[objt]['to'],tree[objt]['from'])
-				lineCurrents[step][keyTup] = directedCurrent
-		for step in lineCurrents:
-			for edge in fGraph.edges():
-				if edge not in lineCurrents[step].keys():
-					lineCurrents[step][edge] = 0
+			nodeVolts[step][nodeName] = avg(allVolts) if allVolts else 0
 	# Draw animation.
 	voltChart = plt.figure(figsize=(15,15))
 	plt.axes(frameon = 0)
@@ -430,16 +361,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	voltChart.gca().set_aspect('equal')
 	custom_cm = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',[(0.0,'blue'),(0.25,'darkgray'),(0.75,'darkgray'),(1.0,'yellow')])
 	custom_cm.set_under(color='black')
-	current_cm = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',[(0.0,'green'),(0.999999,'green'),(1.0,'red')])
-	# current_cm = matplotlib.colors.LinearSegmentedColormap.from_list('custColMap',[(-1.0,'green'),(0.0, 'gray'),(1.0,'red'),(1.0,'red')])
-	# use edge color to set color and dashness of overloaded/negative currents
-	if len(lineCurrents)>0:
-		edgeIm = nx.draw_networkx_edges(fGraph, 
-			pos = positions,
-			edge_color = [lineCurrents[0].get(n,0) for n in fGraph.edges()],
-			edge_cmap = current_cm)
-	else:	
-		edgeIm = nx.draw_networkx_edges(fGraph, positions)
+	edgeIm = nx.draw_networkx_edges(fGraph, positions, edge_color=_lineColors(fGraph, rawOut, 0))
 	nodeIm = nx.draw_networkx_nodes(fGraph,
 		pos = positions,
 		node_color = [nodeVolts[0].get(n,0) for n in fGraph.nodes()],
@@ -453,9 +375,8 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	plt.tight_layout()
 	def update(step):
 		nodeColors = np.array([nodeVolts[step].get(n,0) for n in fGraph.nodes()])
-		if len(lineCurrents)>0:
-			edgeColors = np.array([lineCurrents[step].get(n,0) for n in fGraph.edges()])
-			edgeIm.set_array(edgeColors)
+		if fGraph.number_of_edges():
+			edgeIm.set_color(_lineColors(fGraph, rawOut, step))
 		plt.title(rawOut['aVoltDump.csv']['# timestamp'][step])
 		nodeIm.set_array(nodeColors)
 		return nodeColors,
@@ -548,13 +469,12 @@ def _groupBy(inL, func):
 	return newL
 
 def stringToMag(s):
-	"""
-	Perform string to mag processing for the solar engineering model.
-	"""
-	if 'd' in s:
-		return complex(s.replace('d','j')).real
-	elif 'j' in s or 'i' in s:
-		return abs(complex(s.replace('i','j')))
+	"""GridLAB-D returns real numbers, rectangular phasors or magnitude-angle pairs."""
+	value = str(s).strip()
+	if value.endswith(('d', 'r')):
+		return abs(complex(value[:-1] + 'j').real)
+	return abs(complex(value.replace('i', 'j')))
+
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
