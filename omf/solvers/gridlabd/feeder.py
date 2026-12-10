@@ -5,6 +5,7 @@ as GridLAB-D files, OpenDSS files, and OMF feeder trees.
 
 import datetime, copy, os, re, warnings, json, platform
 from functools import reduce
+from pathlib import Path
 import networkx as nx
 import omf
 from omf.solvers.opendss import dssConvert
@@ -91,6 +92,18 @@ def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 		json.dump(omd, outFile, indent=4)
 
 
+def _attachmentPaths(directory, attachments):
+	"""Resolve all feeder-supplied filenames before writing any attachments."""
+	root = Path(directory).resolve()
+	paths = {}
+	for name in attachments:
+		path = (root / name).resolve()
+		if Path(name).is_absolute() or path == root or not path.is_relative_to(root):
+			raise ValueError(f'Invalid feeder attachment path: {name!r}')
+		paths[name] = path
+	return paths
+
+
 def omdToGlm(omdPath, outDir):
 	''' Write an .omd to a .glm and associated files. '''
 	# Read the omd
@@ -98,8 +111,8 @@ def omdToGlm(omdPath, outDir):
 		omd = json.load(f)
 	# Write attachments and glm.
 	attachments = omd.get('attachments','')
-	for attach in attachments:
-		with open(os.path.join(outDir, attach),'w') as attachFile:
+	for attach, path in _attachmentPaths(outDir, attachments).items():
+		with open(path, 'w') as attachFile:
 			attachFile.write(attachments[attach])
 	# Write the glm.
 	glmString = sortedWrite(omd['tree'])
