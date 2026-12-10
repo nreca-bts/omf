@@ -1316,7 +1316,7 @@ def register(email, reg_key):
 	if request.method == "GET":
 		return render_template("register.html", email=email)
 	password, confirm_password = map(request.form.get, ["password", "confirm_password"])
-	if password == confirm_password and request.form.get("legalAccepted","") == "on":
+	if password and password == confirm_password and request.form.get("legalAccepted","") == "on":
 		user["username"] = email
 		set_user_password_digest(user, password)
 		user.pop("reg_key", None)
@@ -1325,7 +1325,7 @@ def register(email, reg_key):
 		with locked_open(path_manager.join('data', 'User', f'{user["username"]}.json'), 'w') as f: # Need 'w' mode to create new users? I would prefer r+ mode
 			json.dump(user, f, indent=4)
 	else:
-		return "Passwords must both match and you must accept the Terms of Use and Privacy Policy. Please go back and try again."
+		return "Passwords must be nonempty and match and you must accept the Terms of Use and Privacy Policy. Please go back and try again."
 	return redirect("/")
 
 
@@ -1340,8 +1340,10 @@ def changepwd():
 	with locked_open(user_filepath) as f:
 		user = json.load(f)
 	if verify_user_password(old_pwd, user):
-		if new_pwd == conf_pwd:
+		if new_pwd and new_pwd == conf_pwd:
 			set_user_password_digest(user, new_pwd)
+			user.pop("reg_key", None)
+			user.pop("timestamp", None)
 			with locked_open(user_filepath, 'r+') as f:
 				f.seek(0)
 				f.truncate(0)
