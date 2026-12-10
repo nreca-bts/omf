@@ -1538,7 +1538,7 @@ def work(modelDir, inputDict):
 
 	dataCheckList = []
 	for data_name, color, title in zip(data_names, colors, titles):
-		dataCheck = np.sum(combined_device_results[data_name])
+		dataCheck = np.count_nonzero(combined_device_results[data_name])
 		dataCheckList.append(dataCheck)
 		fig.add_trace(go.Scatter(
 			x=timestamps, 
