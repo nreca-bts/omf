@@ -100,7 +100,7 @@ For CPP and PTR, PRISM calculates separate responses for event days and ordinary
 - When both periods have load, the new ratio of average peak to off-peak use equals the original ratio times (peak price / off-peak price) raised to the substitution elasticity.
 - New daily energy equals original daily energy times (new load-weighted average price / flat retail rate) raised to the daily elasticity.
 
-The model splits the new daily energy using this ratio and applies each percentage change to the corresponding hours. Hours with zero historical demand remain at zero. For TOU, PRISM compares each hour at its scheduled price with the other 23 hours at the flat rate. The billing calculation uses the actual TOU price in every in-season hour.
+The model splits the new daily energy using this ratio and applies each percentage change to the corresponding hours. Hours with zero historical demand remain at zero. For TOU, the model calculates one response to the load-weighted price across all 24 hours. It multiplies each hour’s historical use by its relative price raised to the substitution elasticity and scales those values to the new energy total. A uniform price change therefore affects total consumption through daily elasticity alone. The billing calculation uses the actual TOU price in every in-season hour.
 
 Modified demand is the participating share of the PRISM load plus the nonparticipating share of the original load.
 
