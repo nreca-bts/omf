@@ -43,33 +43,32 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 
 	for key, ob in tree.items():
 		if ob.get("object") in ("triplex_node", "triplex_load"):
-			phases = ("12",)
-			source = "power_"
+			phases = ("1", "2", "12")
+			sources = ("constant_power_", "power_", "base_power_")
 		elif ob.get("object") == "load":
 			phases = ("A", "B", "C")
-			source = "constant_power_"
+			sources = ("constant_power_", "base_power_")
 		else:
 			continue
 		# Only build a ZIP model for phases with an actual load. Keep
 		# junctions and loads without power measurements intact.
-		converted = {}
+		converted = ob.copy()
 		for phase in phases:
-			value = ob.get(source + phase)
-			if value in (None, ""):
-				value = ob.get("base_power_" + phase)
+			value = next((ob[p + phase] for p in sources if ob.get(p + phase) not in (None, "")), None)
 			if value in (None, ""):
 				continue
+			# Replace only the converted leg. Other phases may carry
+			# constant current or impedance loads that must survive.
+			for prefix in (*sources, "constant_current_", "constant_impedance_", "current_fraction_", "current_pf_"):
+				converted.pop(prefix + phase, None)
 			converted["base_power_" + phase] = player_power(value)
 			converted["impedance_pf_" + phase] = "0.98"
 			converted["power_pf_" + phase] = "0.90"
 			converted["impedance_fraction_" + phase] = "0.7"
 			converted["power_fraction_" + phase] = "0.3"
-		if converted:
-			for field in ("name", "parent", "phases", "load_class", "nominal_voltage", "latitude", "longitude"):
-				if field in ob:
-					converted[field] = ob[field]
-			converted["object"] = "triplex_load" if source == "power_" else "load"
-			tree[key] = converted
+			if ob["object"] == "triplex_node":
+				converted["object"] = "triplex_load"
+		tree[key] = converted
 	# Convert swing bus to a meter.
 	for key in tree:
 		if tree[key].get('bustype','').lower() == 'swing' and tree[key].get('object','') != 'meter':
