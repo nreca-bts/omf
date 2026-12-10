@@ -50,20 +50,25 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 
 	return fval
 
+def _unit_rate(tier):
+	"""URDB adjustments carry the same units and sign as the tier rate."""
+	return tier.get('rate', 0) + tier.get('adj', 0)
+
+
 def _tier_rate(tiers, start, stop):
 	"""Average unit rate between two usage levels. Each max gives a tier width."""
 	if len(tiers) == 1:
-		return tiers[0]['rate']
+		return _unit_rate(tiers[0])
 	low, high = sorted((start, stop))
 	cost = 0.0
 	limit = 0.0
 	for tier in tiers:
 		limit += tier.get('max', np.inf)
 		if limit >= high:
-			cost += (high - low) * tier['rate']
-			return cost / abs(stop - start) if start != stop else tier['rate']
+			cost += (high - low) * _unit_rate(tier)
+			return cost / abs(stop - start) if start != stop else _unit_rate(tier)
 		if limit > low:
-			cost += (limit - low) * tier['rate']
+			cost += (limit - low) * _unit_rate(tier)
 			low = limit
 	raise ValueError('The tariff tiers do not cover the full usage. Remove the maximum on the last tier.')
 

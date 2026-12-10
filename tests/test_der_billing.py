@@ -100,3 +100,19 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 5 * 3 + 12 * 1 + 3 * 2)
                 self.assertAlmostEqual(bill['monthlyAdjustedPeakDemandCost'][0], 8)
                 self.assertAlmostEqual(bill['savings_peakDemand_GEN_allyears'][0], 25)
+
+    def test_tariff_adjustments_apply_to_all_billed_components(self):
+        load, output = np.zeros(8760), np.zeros(8760)
+        load[0], output[0] = 10, 2
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .10, 'adj': .03}]],
+                      demandweekdayschedule=schedule, demandweekendschedule=schedule,
+                      demandratestructure=[[{'rate': 6, 'adj': -2}]],
+                      flatdemandmonths=[0] * 12, flatdemandstructure=[[{'rate': 1, 'adj': .25}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, output, tariff)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 1.30)
+                self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 52.50)
+                self.assertAlmostEqual(bill['monthlyTotalSavingsAdjustedService'][0], 2 * (5.25 + .13))

@@ -268,7 +268,7 @@ An example of a valid .json file (this is the default file):
 ```
 The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
 
-For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model omits fixed customer charges.
+For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model applies any signed `adj` to each energy and demand tier. It omits fixed customer charges.
 
 ### (Optional) Wholesale Energy Rate Curve
 Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
@@ -968,7 +968,7 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 This model is limited in scope. Below are some considerations for users:
 - Leap years. If demand curve data correspond to a leap year, it is recommended to remove Dec 31 before uploading data to the model. The corresponding temperature curve should also reflect this change.
 - Real time market fluctuations. This model does not currently consider real time data or anaylses.
-- The model omits fixed customer charges.
+- The model applies any signed `adj` to each energy and demand tier. It omits fixed customer charges.
 - Thermal DER dispatch schedule optimized with tariff information. All thermal DERs considered in this model use the omf.models.vbatDispatch model to simulate the thermal DER virtual battery dispatch schedule. It creates this schedule using the demand curve and temperature curve information, but not information of the demand or energy rate structure. This can sometimes lead to negative demand savings in the outputs if the thermal DER is dispatching when the $/kW tariff is more expensive.
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
 - The member's battery and generator have no capital cost, only retrofit and replacement costs.

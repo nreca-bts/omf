@@ -116,6 +116,8 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 
 **Wholesale Energy & Demand Rate Structure** (`input_wholesaleRateStructure.json`): a JSON object in the format produced by the REopt custom electric rate tool (the URDB rate format). The model reads these keys:
 
+Each energy or demand tier may also supply an `adj` amount that adds to its rate.
+
 - `energyratestructure`: a list of rate periods; each period is a list of tiers with `rate` ($/kWh) and optional `max` (kWh per month). Required.
 - `energyweekdayschedule`, `energyweekendschedule`: 12 lists (one per month) of 24 period numbers (one per hour).
 - `demandratestructure`: a list of demand periods; each period has tiers with `rate` ($/kW) and optional `max` (width in kW). Each block of peak demand is charged at its own rate.
