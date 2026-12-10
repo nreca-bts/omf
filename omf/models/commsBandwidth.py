@@ -4,7 +4,7 @@ of the communications network equipment and if the bandwidth is sufficient to ha
 each meter sending a packet simultaneously.
 """
 
-import os, datetime, shutil, math
+import os, datetime, shutil, math, json, re
 from os.path import join as pJoin
 from omf import comms
 from omf.models import __neoMetaModel__
@@ -29,6 +29,27 @@ def _overloaded(data):
 	return use > capacity and not math.isclose(use, capacity, rel_tol=1e-12)
 
 
+def _lengthFeet(value):
+	"""Normalize explicit line units to feet. Unqualified GridLAB-D lengths are already feet."""
+	match = re.fullmatch(r'([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*([a-z]*)',
+		str(value).strip().lower())
+	factors = {'': 1, 'ft': 1, 'feet': 1, 'in': 1 / 12, 'mi': 5280,
+		'm': 1 / 0.3048, 'km': 1000 / 0.3048, 'cm': 0.01 / 0.3048}
+	if not match or match[2] not in factors:
+		raise ValueError(f'Invalid feeder line length {value!r}. Use feet, in, mi, m, km or cm.')
+	return _nonnegative(float(match[1]) * factors[match[2]], 'Feeder line length')
+
+
+def _bandwidthGraph(path):
+	"""Normalize lengths before graph conversion without rewriting the source OMD."""
+	with open(path) as source:
+		tree = json.load(source)['tree']
+	for item in tree.values():
+		if 'from' in item and 'to' in item and 'length' in item:
+			item['length'] = _lengthFeet(item['length'])
+	return comms.graphValidator(path, comms.treeToCommsDiNxGraph(tree))
+
+
 def work(modelDir, inputDict):
 	"""
 	Run the comms bandwidth model analysis and return the output data used by the OMF
@@ -43,7 +64,7 @@ def work(modelDir, inputDict):
 		feederName = feeders[0]
 	inputDict['feederName1'] = feederName
 	feederPath = pJoin(modelDir, feederName + '.omd')
-	feeder = comms.createGraph(feederPath)
+	feeder = _bandwidthGraph(feederPath)
 
 	#set the omc objects
 	comms.setSmartMeters(feeder)
