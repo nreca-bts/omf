@@ -59,3 +59,19 @@ class RestorationResultsTests(unittest.TestCase):
                             'new object=load.house kw=10 daily=day\n')
         with self.assertRaisesRegex(ValueError, 'house has 2 hourly values'):
             self.replay()
+
+    def test_load_identifiers_match_the_lowercase_solver_without_changing_display_names(self):
+        self.customers.write_text('Customer Name,Season,Business Type,Load Name\n007,summer,residential,House\n')
+        self.tree['1']['name'] = 'HOUSE'
+        result = self.replay()
+        self.assertEqual(result['lostKWh'], [0, 7.5, 0])
+        self.assertIn('<td>007</td>', result['customerOutageHtml'])
+        self.assertIn('<td>House</td>', result['customerOutageHtml'])
+        scores = self.root / 'scores.json'
+        scores.write_text(json.dumps({'load.House': {'locational crit index': .5,
+                                                     'locational crit score': 4, 'base crit score': 2}}))
+        names, lci, lcs, bcs = restoration.getResComInfo(self.root, self.feeder, 'Yes', scores)
+        self.assertEqual((names, lci, lcs, bcs), (['house'], {'house': .5}, {'house': 4}, {'house': 2}))
+        self.priorities.write_text('{"House": 50}')
+        merged = restoration.combineLoadPriorityWithLCI(self.root, names, self.priorities, lci, 0)
+        self.assertEqual(json.loads(Path(merged).read_text()), {'house': 50})

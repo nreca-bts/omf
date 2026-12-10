@@ -60,7 +60,7 @@ _Model Specifications_
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * `Season` is `summer` or `winter`; any value other than lowercase `summer` is costed as winter. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`, in lowercase. Any other value (including a capitalized one) is costed as `public`, but the run then stops with an error when the Customer Outage Histogram is built, even if that load is never shed.
-    * `Load Name` must match the load's name in lowercase, because the simplified circuit is lowercase. A row whose load name does not match gets no outage cost.
+    * `Load Name`, load priorities and Load LCI Data match feeder names case-insensitively. A row whose load name does not match gets no outage cost.
     * Only loads listed in this file get outage cost estimates, and only they are counted in lost kWh (Utility Outage Plot) and Demand Not Served. Loads that are not listed are still simulated.
     * If the file cannot be read as a CSV, the model instead creates summer customer entries for the loads shed in the first time step, assigning each a business type from its kW.
 4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Unless Cached Output? uses a stored output, a run without this file stops with an error before PowerModelsONM starts. Example entry: \
@@ -263,6 +263,5 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * Every load in the Customer Information file must have a `daily` loadshape in the feeder.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
-* Load names should be lowercase. The simplified circuit and ONM results use lowercase names, so Customer Information rows for names with uppercase letters get no outage cost, and Load LCI Data for such loads can stop the run when the LCI plots are built.
 * The feeder simplification step drops any line of the converted OpenDSS file that contains the text `default`, `solve`, `show`, `calcv`, `voltagebases`, `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss` or `object=growthshape`, which can also remove objects whose names or properties contain those words.
 * LCI values are relative to the feeder analyzed in resilientCommunity.

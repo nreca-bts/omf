@@ -1084,7 +1084,7 @@ def getMicrogridInfo(modelDir, pathToOmd, settingsFile, makeCSV = True):
 		settingsData = json.load(inFile)
 	busMgDict = {}
 	for busName,v in settingsData['bus'].items():	
-		busMgDict[busName] = v.get('microgrid_id', 'no MG')
+		busMgDict[busName.lower()] = v.get('microgrid_id', 'no MG')
 	
 	with open(pathToOmd) as inFile:
 		omd = json.load(inFile)
@@ -1131,14 +1131,14 @@ def getResComInfo(modelDir, pathToOmd, useLci, rescomOutputFilePath):
 		omd = json.load(omdFile)
 	for ob in omd.get('tree', {}).values():
 		if ob['object'] == 'load':
-			completeLoadList.append(ob['name'])
+			completeLoadList.append(ob['name'].lower())
 	lciDict = {}
 	lcsDict = {}
 	bcsDict = {}
 	if useLci == 'Yes':
 		try:
 			with open(rescomOutputFilePath, mode='r') as f:
-				rescomLoadDict = json.load(f)
+				rescomLoadDict = {key.lower(): value for key, value in json.load(f).items()}
 		except TypeError:
 			raise Exception('ERROR: You may have selected "Yes" for "Use LCI" without uploading a valid .json file to "Load LCI Data (.json file)".')
 		except Exception as e:
@@ -1176,7 +1176,7 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	loadWeights = {}
 	if loadPriorityFilePath:
 		with open(loadPriorityFilePath) as inFile:
-			loadWeights = {load:float(weight) for load,weight in json.load(inFile).items()}
+			loadWeights = {load.lower(): float(weight) for load, weight in json.load(inFile).items()}
 	outOfBoundsLW = {load:weight for load,weight in loadWeights.items() if weight < 1.0 or weight > 100.0}
 	if outOfBoundsLW:
 		raise Exception(f"ERROR - Load priorities must be between 1 and 100 inclusive. The uploaded load priorities include: {outOfBoundsLW}")
@@ -1652,7 +1652,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			kW = None
 			if isinstance(rawCoords[0], float):
 				coordStr = f'({rawCoords[1]},{rawCoords[0]})'
-				mgID = obMgDict.get(name, busMgDict.get(name,'no MG ID'))
+				mgID = obMgDict.get(str(name).lower(), busMgDict.get(str(name).lower(),'no MG ID'))
 				kW = props.get('kw')
 			else:
 				coordStr = f'({rawCoords[0][1]},{rawCoords[0][0]}), ({rawCoords[1][1]},{rawCoords[1][0]})'
@@ -1663,7 +1663,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				props['popupContent'] += f'Microgrid ID: <b>{html.escape(str(mgID))}</b>'
 			if kW:
 				props['popupContent'] += f'<br>kW: <b>{smartRound(kW,3)}</b>'
-				kWPropDict[name] = kW
+				kWPropDict[str(name).lower()] = kW
 
 	row = 0
 	row_count_timeline = outputTimeline.shape[0]
@@ -1724,7 +1724,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	try:
 		# TODO: this should not be customerOutageData... this is the input of customer info. It's later turned into customerOutageData by adding more info, but this same variable should NOT be used for the same thing
 		# Below variable starts as dataframe of Customer Information File data
-		customerOutageData = pd.read_csv(pathToCsv)
+		customerOutageData = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
 	except:
 		# TODO: Needs to be updated to provide info for all loads, not just shed loads. Outage Incidence plot is dependent on all loads
 		deviceTimeline = data["Device action timeline"]
@@ -1760,7 +1760,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				loadShapesMult[dssLine['object'].split('.')[1]] = loadShape
 	while row < customerOutageData.shape[0]:
 		customerName = str(customerOutageData.loc[row, 'Customer Name'])
-		loadName = str(customerOutageData.loc[row, 'Load Name'])
+		loadName = str(customerOutageData.loc[row, 'Load Name']).lower()
 		businessType = str(customerOutageData.loc[row, 'Business Type'])
 		duration = str(0)
 		# durationFloatCapAt25 capped at 25 hours for cost calculation purposes because it is used as an index to a 26-element cost list in customerCost1 function
