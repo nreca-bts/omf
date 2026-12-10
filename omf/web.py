@@ -3220,11 +3220,14 @@ def saveCommsMap(owner, modelName, feederName, feederNum):
 		return jsonify(savemessage='Error saving communications network'), 404
 	try:
 		geoDict = request.get_json()
+		if not isinstance(geoDict, dict) or not isinstance(geoDict.get('features'), list):
+			return jsonify(savemessage='Invalid communications network'), 400
 		model_dir = path_manager.join('data', 'Model', owner, modelName)
 		comms.saveOmc(geoDict, model_dir, feederName)
 		return jsonify(savemessage='Communications network saved')
-	except:
-		return jsonify(savemessage='Error saving communications network')
+	except OSError:
+		app.logger.exception('Could not save communications network')
+		return jsonify(savemessage='Error saving communications network'), 500
 
 
 ###################################################

@@ -300,6 +300,21 @@ class BackgroundJobTests(unittest.TestCase):
                 self.assertEqual(marker.read_text(), '123456')
                 self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_comms_save_distinguishes_invalid_data_and_write_failures(self):
+        path = self.model / 'map.omc'
+        path.write_text('original')
+        headers = {'Origin': 'http://localhost:5001', 'X-CSRFToken': 'test-token'}
+        def save(data):
+            return self.client.post('/saveCommsMap/owner/tx/map/1', headers=headers, json=data)
+        self.assertEqual(save({}).status_code, 400)
+        self.assertEqual(path.read_text(), 'original')
+        network = {'type': 'FeatureCollection', 'features': []}
+        with patch.object(web.comms, 'saveOmc', side_effect=OSError('no space')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            self.assertEqual(save(network).status_code, 500)
+        self.assertEqual(save(network).status_code, 200)
+        self.assertEqual(json.loads(path.read_text()), network)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
