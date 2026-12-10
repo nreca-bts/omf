@@ -9,10 +9,8 @@ import random, re, datetime, json, os, tempfile, shutil, csv, math, html
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
-import scipy
 from scipy import spatial
 import scipy.stats as st
-from sklearn.preprocessing import LabelEncoder
 import plotly as py
 import plotly.graph_objs as go
 
@@ -84,142 +82,38 @@ def nearestLine(location, lines, component):
 	return f'{x} {y}'
 
 def generateDistribution(mc, test, faultsGenerated):
-	"""
-	Perform generate distribution processing for the outage cost model.
-	"""
-	numberDurations = int(faultsGenerated)
-	mc['duration'] = 0
+	"""Fit the observed outage durations in seconds and draw nonnegative durations."""
+	seconds = (pd.to_datetime(mc['Finish']) - pd.to_datetime(mc['Start'])).dt.total_seconds().to_numpy()
+	if not len(seconds) or not np.isfinite(seconds).all() or (seconds < 0).any():
+		raise ValueError('Duration fitting needs outages with valid start and finish times.')
+	count = int(faultsGenerated)
+	if np.ptp(seconds) == 0:
+		return [float(seconds[0])] * count
 
-	row_count_mc = mc.shape[0]
-	row = 0
-	while row < row_count_mc:
-		duration = float(datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S')))
-		mc.loc[row, 'duration'] = duration
-		row += 1
-
-	enc = LabelEncoder()
-	label = enc.fit(mc['duration'])
-	mc2 = label.transform(mc['duration'])
-	np.ndarray.sort(mc2)
-	mc2_std = mc2
-
-	dist_names = [
-		'norm',
-		'weibull_min',
-		'pareto',
-		'uniform',
-		'beta',
-		'gamma',
-		'expon',
-		'lognorm',
-		'triang',
-		'dweibull'
-	]
-	size = len(mc2_std)
-	x = np.arange(len(mc2))
-	dist_results = []
-	chi_square = []
-	p_values = []
-
-	percentile_bins = np.linspace(0, 100, num=50, endpoint=True)
-	percentile_cutoffs = np.percentile(mc2_std, percentile_bins)
-	mc2_std_range = [mc2_std.min(),mc2_std.max()]
-	observed_frequency, bins = (np.histogram(mc2_std, bins = percentile_cutoffs, range=range))
-	cumulative_observed_frequency = np.cumsum(observed_frequency)
-	cumulative_observed_frequency = [x or 10e-100 for x in cumulative_observed_frequency]
-
-	for dist_name in dist_names:
-		dist = getattr(st, dist_name)
-		param = dist.fit(mc2_std)
-		
-		# Applying the Kolmogorov-Smirnov test
-		D, p = st.kstest(mc2_std, dist_name, args=param)
-		p_values.append(p)
-
-		# get expected counts in percentile bins based on cdf
-		cdf_fitted = dist.cdf(percentile_cutoffs, *param[:-2], loc=param[-2], scale=param[-1])
-		expected_frequency = []
-		for bin in range(len(percentile_bins)-1):
-			expected_cdf_area = cdf_fitted[bin+1] - cdf_fitted[bin]
-			expected_frequency.append(expected_cdf_area)
-
-		# calculate chi-squared
-		expected_frequency = np.array(expected_frequency) * size
-		cumulative_expected_frequency = np.cumsum(expected_frequency)
-
-		chisq = sum(((cumulative_expected_frequency - cumulative_observed_frequency)**2) / cumulative_observed_frequency)
-		chi_square.append(chisq)
-
-		dist_results.append((dist_name, p))
-
-	results = pd.DataFrame()
-	results['Distribution'] = dist_names
-	results['chi_square'] = chi_square
-	results['p_value'] = p_values
-	results.sort_values([test], inplace=True)
-
-	print(results)
-
-	# Get the top distribution
-	if test == 'p_value':
-		dist = results['Distribution'].iloc[0]
-	if test == 'chi_square':
-		dist = results['Distribution'].iloc[9]
-
-	# Set up distribution and store distribution paraemters
-	best = getattr(st, dist)
-	param = best.fit(mc2)
-
-	print('Distribution used for generating faults: ' + str(dist))
-
-	number = 0
-	newDurations = []
-	while number < numberDurations:
-		# we only want positive durations
-		newEntry = -1
-		if dist == 'norm':
-			while newEntry < 0:
-				newEntry = scipy.stats.norm.rvs(param[0], param[1])
-			newDurations.append(newEntry)
-		if dist == 'expon':
-			while newEntry < 0:
-				newEntry = scipy.stats.expon.rvs(param[0], param[1])
-			newDurations.append(newEntry)
-		if dist == 'dweibull':
-			while newEntry < 0:
-				newEntry = scipy.stats.dweibull.rvs(param[0], param[1], param[2])
-			newDurations.append(newEntry)
-		if dist == 'weibull_min':
-			while newEntry < 0:
-				newEntry = scipy.stats.weibull_min.rvs(param[0], param[1], param[2])
-			newDurations.append(newEntry)
-		if dist == 'pareto':
-			while newEntry < 0:
-				newEntry = scipy.stats.pareto.rvs(param[0], param[1], param[2])
-			newDurations.append(newEntry)
-		if dist == 'uniform':
-			while newEntry < 0:
-				newEntry = scipy.stats.uniform.rvs(param[0], param[1])
-			newDurations.append(newEntry)
-		if dist == 'triang':
-			while newEntry < 0:
-				newEntry = scipy.stats.triang.rvs(param[0], param[1], param[2])
-			newDurations.append(newEntry)
-		if dist == 'beta':
-			while newEntry < 0:
-				newEntry = scipy.stats.beta.rvs(param[0], param[1], param[2], param[3])
-			newDurations.append(newEntry)
-		if dist == 'gamma':
-			while newEntry < 0:
-				newEntry = scipy.stats.gamma.rvs(param[0], param[1], param[2], param[3])
-			newDurations.append(newEntry)
-		if dist == 'lognorm':
-			while newEntry < 0:
-				newEntry = scipy.stats.lognorm.rvs(param[0], param[1], param[2])
-			newDurations.append(newEntry)
-		number += 1
-
-	return newDurations
+	best, bestScore = None, math.inf
+	for dist in (st.norm, st.weibull_min, st.pareto, st.uniform, st.beta, st.gamma, st.expon, st.lognorm, st.triang, st.dweibull):
+		try:
+			fitted = dist(*dist.fit(seconds))
+			if test == 'chi_square':
+				# Equal-probability bins under each candidate give equal expected counts.
+				probabilities = fitted.cdf(seconds)
+				if not np.isfinite(probabilities).all():
+					continue
+				bins = max(2, min(50, len(seconds) // 5))
+				observed, _ = np.histogram(probabilities, bins=bins, range=(0, 1))
+				score = st.chisquare(observed).statistic
+			else:
+				# Smaller KS distances rank first even when several p-values underflow.
+				score = st.kstest(seconds, fitted.cdf).statistic
+		except (ValueError, RuntimeError, FloatingPointError):
+			continue
+		if score < bestScore:
+			best, bestScore = fitted, score
+	if best is None:
+		raise ValueError('No distribution could be fitted to the outage durations.')
+	# Sample only the nonnegative part of the fitted distribution.
+	probabilities = np.random.uniform(best.cdf(0), 1, size=count)
+	return best.ppf(probabilities).tolist()
 
 def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause):
 	"""
