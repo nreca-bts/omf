@@ -130,7 +130,8 @@
 			if (['substation', 'smartMeter', 'rfCollector', 'fiber', 'rf'].includes(key)) {
 				properties[key] = text === 'true';
 			} else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse', 'length'].includes(key)) {
-				properties[key] = text.trim() === '' ? '' : parseFloat(text);
+				if (text.trim() && !Number.isFinite(Number(text))) return alert('Enter a numeric ' + key + '.');
+				properties[key] = text.trim() || key === 'length' ? Number(text) : '';
 			} else {
 				properties[key] = text;
 			}
