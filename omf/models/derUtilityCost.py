@@ -36,7 +36,7 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 	Inputs:
 	 - peak (array): The peak demand (e.g. kW) or peak demand cost ($) for the demand curve without DERs.
 	 - adjusted_peak (array): The adjusted peak demand (e.g. kW) or adjusted peak demand cost ($) for the demand curve including DERs.
-	 - DER_contribution (array): The contribution (in units of kW or $) from all DERs at the location of the peak demand for the demand curve without DERs.
+	 - DER_contribution (array): The contribution (in units of kW or $) from all DERs at the original peak for reductions or the new peak for increases.
 
 	Outputs:
 	 - fval (array): Returns an array of float values representing the scaling factor for each peak to be applied to each DER individually.
@@ -44,7 +44,7 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 
 	numerator = peak - adjusted_peak
 	denominator = DER_contribution
-	fval = np.zeros_like(peak) ## Initialize monthly array for fval as all zeros
+	fval = np.zeros_like(peak, dtype=float) ## Initialize monthly array for fval as all zeros
 	nonzero_case = denominator != 0 ## If the DER contribution is nonzero, then calculate Fval
 	fval[nonzero_case] = numerator[nonzero_case] / denominator[nonzero_case]
 
@@ -755,154 +755,37 @@ def work(modelDir, inputDict):
 	TESS_demand[TESS_demand == -0.0] = 0.0 
 	GEN_demand[GEN_demand == -0.0] = 0.0 
 
-	## Placeholders for total monthly demand savings for BESS, TESS, and GEN
-	BESS_monthly_demand_savings = np.zeros(12)
-	TESS_monthly_demand_savings = np.zeros(12)
-	GEN_monthly_demand_savings  = np.zeros(12)
+	# Each CSV rate is a single facility charge. Both tariff formats therefore
+	# use the same billed periods for the adjusted and unadjusted loads.
+	demand_tariff = response_file if useJSON else {
+		'flatdemandmonths': list(range(12)),
+		'flatdemandstructure': [[{'rate': rate}] for rate in peakDemandCharge]
+	}
+	base_cost, base_peak, base_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, demand, monthHours)
+	new_cost, new_peak, new_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, adjusted_demand, monthHours)
+	outData['monthlyPeakDemand'] = base_peak.tolist()
+	outData['monthlyPeakDemandCost'] = base_cost.tolist()
+	outData['monthlyAdjustedPeakDemand'] = new_peak.tolist()
+	outData['monthlyAdjustedPeakDemandCost'] = new_cost.tolist()
+	outData['monthlyPeakDemandSavings'] = (base_cost - new_cost).tolist()
 
-	if useJSON:  ## Use the JSON rate structure
-		## Peak demand charge cost ($) for the base demand curve (w/o DERs). 
-		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, period_max_dollar_indices_withoutDERs = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
-
-		## Peak demand charge cost ($) for the adjusted demand curve (with DERs)
-		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, period_max_dollar_indices_withDERs = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
-
-		# Attribute savings at the peak for each billed period, including any facility charge.
-		if period_max_dollar_indices_withoutDERs:
-			## Re-stack tuples into arrays
-			## max dollar indices for demand curve array, the max dollar amounts, and the demand rates ($/kW)
-			noDERs_restacked = list(zip(*period_max_dollar_indices_withoutDERs)) 
-			withDERs_restacked = list(zip(*period_max_dollar_indices_withDERs))
-
-			index_withDERs = np.array(withDERs_restacked[0])
-			dollar_withDERs = np.array(withDERs_restacked[1]) ##this is the total demand charge cost dollar amount including all DERs for each period window
-			rate_withDERs = np.array(withDERs_restacked[2])
-
-			index_noDERs = np.array(noDERs_restacked[0])
-			dollar_noDERs = np.array(noDERs_restacked[1])
-			rate_noDERs = np.array(noDERs_restacked[2])
-
-			## Stack all DER arrays and select out relevant indices
-			DERs = np.stack([BESS_demand, TESS_demand, GEN_demand]) ## shape = (3, 8760)
-			DERs_at_baseP = DERs[:, index_noDERs]
-			DERs_at_adjP = DERs[:, index_withDERs]
-
-			## Calculate linear scaling factor Fval to properly calculate individual DER peak demand savings due to peak shifting
-			demand_baseP = np.array(demand[index_noDERs]*rate_noDERs)
-			demand_adjP = np.array(adjusted_demand[index_withDERs]*rate_withDERs)
-			DERs_at_baseP_dollars = DERs_at_baseP*rate_noDERs
-			#DERs_at_adjP_dollars = DERs_at_adjP*rate_withDERs
-			totalDER_at_baseP_dollars = np.sum(DERs_at_baseP_dollars, axis=0)
-
-			fval_hourly = calculate_fval(demand_baseP, demand_adjP, totalDER_at_baseP_dollars)
-
-			## Apply Fval to each DER peak demand savings
-			DERs_peakDemand_savings_year = DERs_at_baseP_dollars * fval_hourly
-
-			## Assemble the monthly demand savings array for each DER technology using the fval-corrected hourly window demand costs
-			monthly_savings = np.zeros((3, 12)) ## (3 DERs × 12 months) 
-			for m, (month_first_index, month_last_index) in enumerate(monthHours):
-				mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
-				monthly_savings[:, m] = (DERs_peakDemand_savings_year[:, mask]).sum(axis=1)
-
-			BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
-			totalDERs_monthly_savings = monthly_savings.sum(axis=0)
-
-			## Assemble the yearly demand savings for each DER using the monthly demand savings arrays
-			BESS_yearly_demand_savings, TESS_yearly_demand_savings, GEN_yearly_demand_savings = monthly_savings.sum(axis=1)
-			totalDERs_yearly_savings = totalDERs_monthly_savings.sum()
-
-			## Calculate fval-corrected monthly savings for individual TESS technologies
-			## TODO: combine this code with the code above later in a more Pythonic way (list comprehension) and depends on how many TESS tech are selected - zero arrays if unselected?
-			for device_name in single_device_results:
-				## Apply Fval to the hourly demand for each thermal device
-				device_demand = thermal_device_savings[device_name]['demand']
-				device_demand[device_demand == -0.0] = 0.0 ## Convert negative zeros into positive zeros to avoid sign errors
-				device_demand_at_baseP = device_demand[index_noDERs]
-				device_demand_at_adjP = device_demand[index_withDERs]
-				device_at_baseP_dollars = device_demand_at_baseP * rate_noDERs
-				device_peakDemand_savings_year = device_at_baseP_dollars * fval_hourly
-				device_peakDemand_savings_monthly = np.zeros(12)
-				for m, (month_first_index, month_last_index) in enumerate(monthHours):
-					mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
-					device_peakDemand_savings_monthly[m] = np.sum(device_peakDemand_savings_year[mask])
-				
-				## Demand (kW) savings
-				## NOTE: For JSON tariff input, Savings Breakdown of Thermal Technologies plot variables: vbatResults_ac_peakDemand_savings_allyears, vbatResults_wh_peakDemand_savings_allyears, vbatResults_hp_peakDemand_savings_allyears
-				device_peakDemand_savings_monthly[device_peakDemand_savings_monthly == -0.0] = 0.0 ## avoid sign errors
-				device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
-				outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
-
-		## Calculate the monthly peak demand costs for the base demand curve (w/o DERs) and adjusted demand curve (w/ DERs)
-		outData['monthlyPeakDemand'] = monthly_total_kw_withoutDERs.tolist()
-		outData['monthlyPeakDemandCost'] = monthly_demand_charge_cost_withoutDERs.tolist()
-		outData['monthlyAdjustedPeakDemand'] = monthly_total_kw_withDERs.tolist()
-		outData['monthlyAdjustedPeakDemandCost'] = monthly_demand_charge_cost_withDERs.tolist()
-		outData['monthlyPeakDemandSavings'] = (monthly_demand_charge_cost_withoutDERs - monthly_demand_charge_cost_withDERs).tolist()
-
-	else: ## Use the user-provided .CSV demand charge file
-		
-		## Get the indices of each month's peak kW demand with respect to the annual demand curve arrays (8760 elements)
-		peak_demand_indices = [0]*12 ## demand curve w/o DERs
-		adjusted_demand_indices = [0]*12 ## demand curve w/ DERs
-		for month_number, (month_begin_index, month_end_index) in enumerate(monthHours):
-			demand_this_month = demand[month_begin_index:month_end_index] ## kW demand for each hour of the month
-			adjusted_demand_this_month = adjusted_demand[month_begin_index:month_end_index] ## adjusted kW demand for each hour of the month
-			index_of_peak_demand_this_month = np.argmax(demand_this_month) 
-			index_of_peak_adjusted_demand_this_month = np.argmax(adjusted_demand_this_month)
-			peak_demand_indices[month_number] = int(month_begin_index) + index_of_peak_demand_this_month ## indices of every monthly peak demand for the demand curve w/o DERs
-			adjusted_demand_indices[month_number] = int(month_begin_index) + index_of_peak_adjusted_demand_this_month ## indices of every monthly peak demand for the demand curve with DERs
-
-		## Calculate the fval-corrected monthly peak demand savings for individual BESS, TESS, and GEN technologies
-		peak_demand_at_monthly_baseP = demand[peak_demand_indices] ## baseP = monthly peaks of the baseline demand (without DERs)
-		peak_demand_at_monthly_adjP = adjusted_demand[adjusted_demand_indices] ## adjP = monthly peaks of the adjusted demand curve (with DERs)
-		
-		BESS_demand_at_monthly_baseP = BESS_demand[peak_demand_indices]
-		BESS_demand_at_monthly_adjP = BESS_demand[adjusted_demand_indices]
-		TESS_demand_at_monthly_baseP = TESS_demand[peak_demand_indices]
-		TESS_demand_at_monthly_adjP = TESS_demand[adjusted_demand_indices]
-		GEN_demand_at_monthly_baseP = GEN_demand[peak_demand_indices]
-		GEN_demand_at_monthly_adjP = GEN_demand[adjusted_demand_indices]
-
-		BESS_demand_at_baseP_cost = BESS_demand_at_monthly_baseP * peakDemandCharge ## e.g. 1000 kW x $50/kW 
-		TESS_demand_at_baseP_cost = TESS_demand_at_monthly_baseP * peakDemandCharge
-		GEN_demand_at_baseP_cost = GEN_demand_at_monthly_baseP * peakDemandCharge
-
-		allDER_at_baseP = BESS_demand_at_monthly_baseP + TESS_demand_at_monthly_baseP + GEN_demand_at_monthly_baseP
-		allDER_at_adjP = BESS_demand_at_monthly_adjP + TESS_demand_at_monthly_adjP + GEN_demand_at_monthly_adjP
-
-		## Calculate linear scaling factor Fval to properly calculate individual DER peak demand savings due to peak shifting
-		demand_without_DERs = np.array(peak_demand_at_monthly_baseP) 
-		demand_with_DERs = np.array(peak_demand_at_monthly_adjP) 
-		DERs_at_demand_peak = np.array(allDER_at_baseP)
-		fval_monthly = calculate_fval(demand_without_DERs, demand_with_DERs, DERs_at_demand_peak)
-
-		## Apply the monthly Fval correction to the monthly BESS, TESS, GEN peak demand savings
-		BESS_monthly_demand_savings = BESS_demand_at_baseP_cost*fval_monthly
-		TESS_monthly_demand_savings = TESS_demand_at_baseP_cost*fval_monthly
-		GEN_monthly_demand_savings = GEN_demand_at_baseP_cost*fval_monthly
-		#allDevices_peakDemand_savings_monthly = [a+b+c for a,b,c in zip(BESS_monthly_demand_savings,TESS_monthly_demand_savings,GEN_monthly_demand_savings)]
-
-		## Calculate the consumption and fval-corrected demand savings
-		for device_name in single_device_results:
-			device_demand = thermal_device_savings[device_name]['demand']
-			device_demand[device_demand == -0.0] = 0.0 ## avoid sign errors
-			device_demand_at_baseP = device_demand[peak_demand_indices]
-			device_demand_at_baseP_cost = device_demand_at_baseP * peakDemandCharge
-
-			## Demand (kW) savings
-			## NOTE: Assigns the following Savings Breakdown of Thermal Technologies plot variables: vbatResults_ac_peakDemand_savings_allyears, vbatResults_wh_peakDemand_savings_allyears, vbatResults_hp_peakDemand_savings_allyears
-			device_peakDemand_savings_monthly = device_demand_at_baseP_cost * fval_monthly
-			device_peakDemand_savings_monthly[device_peakDemand_savings_monthly == -0.0] = 0.0 ## avoid sign errors
-			device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
-			outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
-
-		## Output monthly peak demand costs and savings
-		outData['monthlyPeakDemand'] = demand[peak_demand_indices].tolist()
-		outData['monthlyPeakDemandCost'] = (peakDemandCharge*np.array(outData['monthlyPeakDemand'])).tolist()  ## peak demand charge before including DERs
-		outData['monthlyAdjustedPeakDemand'] = adjusted_demand[adjusted_demand_indices].tolist() ## monthly peak demand hours (including DERs)
-		outData['monthlyAdjustedPeakDemandCost'] = (peakDemandCharge * np.array(outData['monthlyAdjustedPeakDemand'])).tolist() ## peak demand charge after including all DERs
-		outData['monthlyPeakDemandSavings'] = (np.array(outData['monthlyPeakDemandCost']) - np.array(outData['monthlyAdjustedPeakDemandCost'])).tolist()
+	# Attribute reductions at the original peak and increases at the new
+	# peak. Devices may have been idle when the original peak occurred.
+	monthly_savings = np.zeros((3, 12))
+	if base_periods:
+		old_hours, old_costs, _ = map(np.asarray, zip(*base_periods))
+		new_hours, new_costs, _ = map(np.asarray, zip(*new_periods))
+		hours = np.where(adjusted_demand[new_hours] > demand[old_hours], new_hours, old_hours)
+		contributions = np.stack([BESS_demand, TESS_demand, GEN_demand])[:, hours]
+		dollars_per_kw = calculate_fval(old_costs, new_costs, contributions.sum(axis=0))
+		months = timestamps[hours].month - 1
+		for m in range(12):
+			mask = months == m
+			monthly_savings[:, m] = contributions[:, mask] @ dollars_per_kw[mask]
+		for name, device in thermal_device_savings.items():
+			savings = float(device['demand'][hours] @ dollars_per_kw)
+			outData[name + '_peakDemand_savings_allyears'] = [savings] * projectionLength
+	BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
 
 	########################################################################################################################
 	## Calculate the combined (energy cost + demand cost) savings between the base demand curve and adjusted demand curve

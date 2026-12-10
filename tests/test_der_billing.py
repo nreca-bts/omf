@@ -71,3 +71,16 @@ class BillingTests(unittest.TestCase):
         self.assertAlmostEqual(bill['savings_consumption_GEN_allyears'][0], .90)
         self.assertAlmostEqual(bill['savings_consumption_BESS_allyears'][0], -.40)
         self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], .50)
+
+    def test_battery_charging_sets_the_new_peak(self):
+        load, charge = np.zeros(8760), np.zeros(8760)
+        load[:2], charge[1] = [10, 9], 3
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .1}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 6}]])
+        for rates, expected in [(None, -100), (tariff, -12)]:
+            with self.subTest(json=bool(rates)):
+                bill = self.bill(der, load, np.zeros(8760), rates, charge=charge)
+                self.assertAlmostEqual(bill['monthlyPeakDemandSavings'][0], expected)
+                self.assertAlmostEqual(bill['savings_peakDemand_BESS_allyears'][0], expected)
