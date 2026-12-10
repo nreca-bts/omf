@@ -586,7 +586,8 @@ def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourl
 			if not d_type._is_valid(row):
 				end_row_index, next_valid_value = d_type._get_next_valid_value(rows, i)
 				if end_row_index is None:
-					end_row_index = len(rows) - 1
+					# The correction below stops just before the next valid row.
+					end_row_index = len(rows)
 					next_valid_value = _str_to_num(last_valid_row[d_type.data_index])
 				d_type._correct_data(rows, i, end_row_index - 1, _str_to_num(most_recent_valid_row[d_type.data_index]), next_valid_value)
 		most_recent_valid_row = row
