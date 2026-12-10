@@ -122,7 +122,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **GHI/DHI/DNI Estimation:**
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
   2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, one request per day. Hours with no Pirate Weather data use 0.
-  3. The model computes the solar zenith angle for each hour with NOAA's declination and equation-of-time approximation, in the station's time zone.
+  3. The model matches cloud cover and pressure by UTC hour. It converts that instant to station time for the hour, minute and solar zenith calculation, including daylight saving changes.
   4. A neural network stored at `omf/static/Neural_Net_National` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).
   6. The model returns the requested DHI or DNI series.
