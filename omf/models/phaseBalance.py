@@ -77,23 +77,29 @@ def parse_complex(x):
         return transformed
 
 def respect_pf(x, constant_pf):
-	"""
-	Perform respect pf processing for the phase balance model.
-	"""
-	m = parse_complex(x)
-	rating_VA = m.real
-	if constant_pf < 1:
-		# Lagging PF setting on inverters.
-		newWatts = constant_pf * rating_VA
-		newVARs = math.sqrt(rating_VA**2 - newWatts**2)
-		new_complex = complex(newWatts, newVARs)
-		return "{}+{}j".format(new_complex.real, new_complex.imag)
-	elif constant_pf > 1:
-		# Leaing PF setting on inverters.
-		newWatts = (2 - constant_pf) * rating_VA
-		newVARs = math.sqrt(rating_VA**2 - newWatts**2)
-		new_complex = complex(newWatts, newVARs)
-		return "{}{}j".format(new_complex.real, new_complex.imag)
+	"""Write the signed Delta PV load setpoint in GridLAB-D rectangular notation."""
+	if not 0 < constant_pf < 2:
+		raise ValueError('Constant power factor must be greater than 0 and less than 2.')
+	base = parse_complex(str(x).replace('i', 'j')).real
+	factor = constant_pf if constant_pf <= 1 else 2 - constant_pf
+	watts = base * factor
+	varsMagnitude = abs(base) * math.sqrt(1 - factor**2)
+	reactive = -varsMagnitude if constant_pf > 1 else varsMagnitude
+	return f'{watts}{reactive:+}j'
+
+
+def _setPVLoads(tree, strategy, setting):
+	"""Tag the Delta PV loads and apply a constant factor to each populated phase."""
+	for obj in tree.values():
+		if obj.get('object') != 'load' or 'PV' not in obj.get('groupid', ''):
+			continue
+		if strategy == 'constant':
+			for phase in 'ABC':
+				key = 'constant_power_' + phase
+				if obj.get(key, '') != '':
+					obj[key] = respect_pf(obj[key], float(setting))
+		obj['groupid'] = 'PV'
+
 
 def work(modelDir, ind):
 	''' Run the model in its directory. '''
@@ -156,20 +162,7 @@ def work(modelDir, ind):
 	with open(omdPath) as f:
 		tree_controlled = json.load(f)['tree']
 	
-	constant_pf = float(ind['constant_pf'])
-	for k, v in tree_controlled.items():
-		if ('PV' in v.get('groupid', '')) and v.get('object', '') == 'load':
-			if ind['strategy'] == 'constant':
-				if v.get('constant_power_C', '') != '':
-					v['constant_power_C'] = respect_pf(v['constant_power_C'], constant_pf)
-				elif v.get('constant_power_B', '') != '':
-					v['constant_power_B'] = respect_pf(v['constant_power_B'], constant_pf)
-				elif v.get('constant_power_A', '') != '':
-					v['constant_power_A'] = respect_pf(v['constant_power_A'], constant_pf)
-			
-			v['groupid'] = 'PV'
-
-
+	_setPVLoads(tree_controlled, ind['strategy'], ind.get('constant_pf'))
 	tree_controlled = _addCollectors(tree_controlled, suffix=controlled_suffix, pvConnection=ind['pvConnection'])
 	
 	with open(pJoin(modelDir, '_controlled.glm'), 'w') as f:
