@@ -455,18 +455,15 @@ def get_bus_kv_mappings(path_to_dss, logToFile=False, logFilePath=None):
 
 def get_bus_phasing_map(path_to_dss):
 	''' Returns a map {bus_name:phase_list} where phase list a list of all powered phases (e.g. [1,3]).'''
-	voltagePlot(path_to_dss)
 	path_to_dss = os.path.abspath(path_to_dss)
-	file_loc = os.path.dirname(path_to_dss)
-	volt_file_loc = f'{file_loc}/volts.csv'
-	volt_df = pd.read_csv(volt_file_loc).set_index('Bus')
-	bus_df = volt_df.transpose()
-	results = {bus:[] for bus in bus_df.columns}
-	for bus in bus_df.columns:
-		for i, pu in enumerate([' pu1', ' pu2', ' pu3']):
-			if bus_df[bus][pu] > 0:
-				results[bus].append(i + 1)
-	return results
+	voltagePlot(path_to_dss)
+	volt_file_loc = os.path.join(os.path.dirname(path_to_dss), 'volts.csv')
+	volt_df = pd.read_csv(volt_file_loc, dtype={'Bus': str}, keep_default_na=False)
+	volt_df.columns = volt_df.columns.str.strip()
+	# A C-only lateral has Node1=3. The column number is the position, not the phase.
+	return {row.Bus: [int(getattr(row, f'Node{i}')) for i in (1, 2, 3)
+			if getattr(row, f'pu{i}') > 0 and getattr(row, f'Node{i}') in (1, 2, 3)]
+		for row in volt_df.itertuples()}
 
 def get_meter_buses(dss_file):
 	''' return all bus names which have loads attached (i.e. meter buses.)'''
