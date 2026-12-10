@@ -4,6 +4,7 @@ then computes the SAIDI/SAIFI/MAIFI metrics of the system and graphs an outage t
 to better illustrate the fault data. It then can create a set of random faults from this
 outage data and graph a leaflet map of the original data, the new data, or both.
 """
+import calendar
 import random, re, datetime, json, os, tempfile, shutil, csv, math, html
 from os.path import join as pJoin
 import pandas as pd
@@ -36,12 +37,12 @@ def datetime_to_float(d):
 	return total_seconds
 
 def coordsFromString(entry):
-	'helper function to take a location string to two integer values'
-	p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
+	"""Parse longitude and latitude from an outage location."""
+	p = re.compile(r'-?\d+(?:\.\d+)?')
 	coord = [float(i) for i in p.findall(str(entry))]  # Convert strings to float
-	coordLat = coord[0]
-	coordLon = coord[1]
-	return coordLat, coordLon, coord
+	if len(coord) != 2:
+		raise ValueError('Each location needs a longitude and latitude.')
+	return coord[0], coord[1], coord
 
 def locationToName(location, lines):
 	'get the name of the line component associated with a given location (lat/lon)'
@@ -110,24 +111,6 @@ def nearestLine(location, lines, component):
 				trueLongitude = y
 		row += 1
 	return (str(trueLatitude) + ' ' + str(trueLongitude))
-
-def generateMultiple(mc):
-	"""
-	Perform generate multiple processing for the outage cost model.
-	"""
-	if 'Start' in mc.columns:
-		row = 0
-		row_count_mc = mc.shape[0]
-		date = [[] for _ in range(365)]
-		print(date)
-		while row < row_count_mc:
-			dt = datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')
-			day = int(dt.strftime('%j')) - 1
-			date[day].append(datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S')))
-			row += 1
-		dayDurations = [None] * 365
-	else:
-		print('"Start" is not present in the input data.')
 
 def generateDistribution(mc, test, faultsGenerated):
 	"""
@@ -777,140 +760,112 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	faults = pd.DataFrame(data)
 	return faults
 
+def _meters(value):
+	"""A blank meter list represents zero customer interruptions."""
+	return [] if pd.isna(value) else str(value).split()
+
+
 def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
-	''' calculate reliability metrics: SAIDI, SAIFI, CAIDI, MAIFI, ASAI. '''
-	customerInterruptionDurations = 0.0
-	numberOfCustomers = int(numberOfCustomers)
-	customersAffected = 0
-	customersAffectedMomentary = 0.0	
-	# number of years in dataset
-	years = set([x.year for x in pd.to_datetime(mc['Start']).dt.date])
-	count_years = len(years)
+	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
+	customers = float(numberOfCustomers)
+	threshold = float(sustainedOutageThresholdSeconds)
+	if not customers.is_integer() or customers <= 0:
+		raise ValueError('Number of customers must be a positive integer.')
+	if not math.isfinite(threshold) or threshold < 0:
+		raise ValueError('The sustained outage threshold must be nonnegative and finite.')
+	if mc.empty:
+		return 0, 0, 0, 0, 0
 
-	def parse_row(series):
-		nonlocal customerInterruptionDurations
-		nonlocal customersAffected
-		nonlocal customersAffectedMomentary
-		end = pd.to_datetime(series['Finish'])
-		start = pd.to_datetime(series['Start'])
-		outage_duration = end - start
-		# - If the outage didn't affect any meters, then don't count it
-		if not pd.isna(series['Meters Affected']):
-			meter_count = len(series['Meters Affected'].split())
-			if outage_duration.total_seconds() > int(sustainedOutageThresholdSeconds):
-				customerInterruptionDurations += (outage_duration.total_seconds() * meter_count) / 60
-				customersAffected += meter_count
+	start = pd.to_datetime(mc['Start'])
+	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
+	if seconds.isna().any() or (seconds < 0).any():
+		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	years = set(start.dt.year)
+	customerYears = customers * len(years)
+	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
+	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
+	sustained = seconds > threshold
+	interruptions = counts[sustained].sum()
+	minutes = (seconds[sustained] * counts[sustained]).sum() / 60
+	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
+	metrics = (minutes / customerYears, interruptions / customerYears,
+		minutes / interruptions if interruptions else 0, 1 - minutes / customerMinutes,
+		counts[~sustained].sum() / customerYears)
+	return tuple(round(float(value), 5) for value in metrics)
+
+
+def _afterFlisr(mc, pathToOmd, pathToTieLines):
+	"""Retain every event and remove only meters powered after a successful isolation."""
+	with open(pathToOmd) as feeder:
+		tree = json.load(feeder)['tree']
+	ties = flisr._readTies(pathToTieLines)
+	coverage = dict(isolated=0, unmatched=0, notIsolated=0, noMeters=0)
+	cache = {}
+	remaining = []
+	# Only cache the subset of energized nodes mentioned in this outage file.
+	meterLists = mc['Meters Affected'].map(_meters)
+	meterNames = {meter for meters in meterLists for meter in meters}
+	for name, meters in zip(mc.get('Object Name', [''] * len(mc)), meterLists):
+		if not meters:
+			coverage['noMeters'] += 1
+			remaining.append('')
+			continue
+		line = '' if pd.isna(name) else str(name).strip()
+		if line not in cache:
+			plan = flisr.switchingPlan(tree, ties, line) if line else None
+			if plan is None:
+				cache[line] = ('unmatched', set())
+			elif not plan['isolated']:
+				cache[line] = ('notIsolated', set())
 			else:
-				customersAffectedMomentary += meter_count
+				cache[line] = ('isolated', meterNames & plan['powered'])
+		status, powered = cache[line]
+		coverage[status] += 1
+		remaining.append(' '.join(meter for meter in meters if meter not in powered))
+	adjusted = mc.copy()
+	adjusted['Meters Affected'] = remaining
+	return adjusted, coverage
 
-	mc.apply(parse_row, axis=1)
-	# Calc stats
-	SAIDI = 0
-	SAIFI = 0
-	CAIDI = 0
-	ASAI = 0
-	MAIFI = 0
-	if count_years > 0:
-		SAIDI = round((customerInterruptionDurations / numberOfCustomers)/count_years, 5)
-		SAIFI = round((customersAffected / numberOfCustomers)/count_years, 5)
-		CAIDI = (0 if SAIDI == 0 else round(SAIDI / SAIFI, 5))
-		ASAI = round((numberOfCustomers * 8760 * count_years * 60 - customerInterruptionDurations) / (numberOfCustomers * count_years * 8760 * 60), 5)
-		MAIFI = round((customersAffectedMomentary / numberOfCustomers)/count_years, 5)
-	# And return
-	return SAIDI, SAIFI, CAIDI, ASAI, MAIFI
+
+_METRIC_UNITS = {
+	'SAIDI': 'min/customer/year', 'SAIFI': 'interruptions/customer/year',
+	'CAIDI': 'min/interruption', 'ASAI': 'fraction', 'MAIFI': 'interruptions/customer/year'
+}
+
+
+def _metricsHtml(metrics):
+	headings = ''.join(f'<th>{name}<br><small>{unit}</small></th>' for name, unit in _METRIC_UNITS.items())
+	values = ''.join(f'<td>{metrics[name]}</td>' for name in _METRIC_UNITS)
+	return f'<table><thead><tr>{headings}</tr></thead><tbody><tr>{values}</tr></tbody></table>'
+
 
 def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData, numberOfCustomers, sustainedOutageThreshold, causeFilter, componentTypeFilter, faultTypeFilter, timeMinFilter, timeMaxFilter, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter, gridLinesStr, faultsGeneratedStr, test, depDist, pathToTieLines):
-	' calculates outage metrics, plots a leaflet map of faults, and plots an outage timeline'
-	# check to see if work directory is specified; otherwise, create a temporary directory
+	"""Calculate reliability metrics and plot the faults and timeline."""
 	if not workDir:
 		workDir = tempfile.mkdtemp()
-		print('@@@@@@', workDir)
-	
-	# calculate outage stats
-	def statsCalc(saidi=None, saifi=None, caidi=None, asai=None, maifi=None):
-		'helper function to convert outage stats into a nice format to be output on the interface'
-		html_str = """
-			<div style="text-align:center">
-				<p style="padding-top:10px; padding-bottom:10px;"><b>SAIDI:</b><span style="padding-left:1em">"""+str(saidi)+"""</span><span style="padding-left:2em"><b>SAIFI:</b><span style="padding-left:1em">"""+str(saifi)+"""</span><span style="padding-left:2em"><b>MAIFI:</b><span style="padding-left:1em">"""+str(maifi)+"""</span><span style="padding-left:2em"><b>CAIDI:</b><span style="padding-left:1em">"""+str(caidi)+"""</span><span style="padding-left:2em"><b>ASAI:</b><span style="padding-left:1em">"""+str(asai)+"""</span></span></p>
-			</div>"""
-		return html_str
+	os.makedirs(workDir, exist_ok=True)
+	# Line and meter names are identifiers. Preserve leading zeroes and blank cells.
+	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
+	reliability = {}
+	metrics = flisrMetrics = 'Reliability metrics require outage rows with Start, Finish and Meters Affected.'
+	if {'Start', 'Finish', 'Meters Affected'}.issubset(mc.columns) and not mc.empty:
+		before = stats(mc, sustainedOutageThreshold, numberOfCustomers)
+		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines)
+		after = stats(adjusted, sustainedOutageThreshold, numberOfCustomers)
+		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
+			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage}
+		metrics = _metricsHtml(reliability['baseline'])
+		flisrMetrics = _metricsHtml(reliability['flisr']) + (
+			f"<p>FLISR isolated {coverage['isolated']} faults. "
+			f"No restoration credit for {coverage['unmatched']} unmatched lines or "
+			f"{coverage['notIsolated']} faults that could not be isolated. "
+			f"{coverage['noMeters']} events listed no meters.</p>"
+			"<p>This estimate assumes immediate switching and uses feeder connectivity only.</p>")
+	for filename, report in [('statsCalc.html', metrics), ('flisrStatsCalc.html', flisrMetrics)]:
+		with open(pJoin(workDir, filename), 'w') as statsFile:
+			statsFile.write(report)
 
-	def flisrStats(mc, pathToOmd, pathToTieLines):
-		# calculate SAIDI
-		customerInterruptionDurations = 0.0
-		row = 0
-		row_count_mc = mc.shape[0]
-		sumCustomersAffected = 0.0
-		totalInterruptions = 0.0
-		customersAffected = 0
-		while row < row_count_mc:
-			flisrDict = flisr.flisr(pathToOmd, pathToTieLines, mc.loc[row, 'Object Name'], workDir, 'True', 'False')
-			if (datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))) > int(sustainedOutageThreshold):
-				powered = flisrDict['powered']
-				entry = str(mc.loc[row, 'Meters Affected'])
-				meters = entry.split()
-				meters = [item for item in meters if item not in powered]
-				customerInterruptionDurations += (datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))) * len(meters) / 3600
-				customersAffected += len(meters)
-			if (datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))) <= int(sustainedOutageThreshold):
-				powered = flisrDict['powered']
-				entry = str(mc.loc[row, 'Meters Affected'])
-				meters = entry.split()
-				meters = [item for item in meters if item not in powered]
-				sumCustomersAffected += len(meters)
-			row += 1
-
-		SAIDI = round(customerInterruptionDurations / int(numberOfCustomers), 5)
-
-		# calculate SAIFI
-		SAIFI = round(float(customersAffected) / int(numberOfCustomers), 5)
-
-		# calculate MAIFI
-		MAIFI = round(sumCustomersAffected / int(numberOfCustomers), 5)
-
-		# calculate CAIDI
-		if (SAIDI != 0):
-			CAIDI = round(SAIDI / SAIFI)
-		else: CAIDI = 'Error: Check sustained outage threshold'
-	
-		# calculate ASAI
-		ASAI = round((int(numberOfCustomers) * 8760 - customerInterruptionDurations) / (int(numberOfCustomers) * 8760), 5)
-		
-		return SAIDI, SAIFI, CAIDI, ASAI, MAIFI
-
-	mc = pd.read_csv(pathToCsv)
-
-	if 'Start' in mc.columns:
-		SAIDI, SAIFI, CAIDI, ASAI, MAIFI = stats(mc, sustainedOutageThreshold, numberOfCustomers)
-		flisrSAIDI, flisrSAIFI, flisrCAIDI, flisrASAI, flisrMAIFI = flisrStats(mc, pathToOmd, pathToTieLines)
-
-		# make the format nice and save as .html
-		metrics = statsCalc(
-			saidi = SAIDI,
-			saifi = SAIFI,
-			caidi = CAIDI,
-			asai = ASAI,
-			maifi = MAIFI)
-
-		flisrMetrics = statsCalc(
-			saidi = flisrSAIDI,
-			saifi = flisrSAIFI,
-			caidi = flisrCAIDI,
-			asai = flisrASAI,
-			maifi = flisrMAIFI)
-		with open(pJoin(workDir, 'statsCalc.html'), 'w') as statsFile:
-			statsFile.write(metrics)
-		with open(pJoin(workDir, 'flisrStatsCalc.html'), 'w') as statsFile:
-			statsFile.write(flisrMetrics)
-	else:
-		for fileName in ['statsCalc.html', 'flisrStatsCalc.html']:
-			with open(pJoin(workDir, fileName), 'w') as statsFile:
-				statsFile.write('No outage stats are available given the input data provided by the user.')
-
-	# Draw a leaflet graph of the feeder with outages
 	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
-
-	mc = pd.read_csv(pathToCsv)
 
 	def pullFaultForGraph(mc, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter):
 		entry = mc.loc[row, 'Location']
@@ -920,8 +875,8 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		else:
 			cause = 'None'
 		if 'Meters Affected' in mc.columns:
-			lis = str(mc.loc[row, 'Meters Affected'])
-			meters = lis.split()
+			meters = _meters(mc.loc[row, 'Meters Affected'])
+			lis = ' '.join(meters)
 			meterCount = len(meters)
 		else:
 			lis = ''
@@ -929,7 +884,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 			meterCount = 0
 			meterMinFilter = -10e10
 			meterMaxFilter = 10e10
-		if 'Start' in mc.columns:
+		if 'Start' in mc.columns and 'Finish' in mc.columns:
 			duration = datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))
 			time = datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S'))
 			timeMin = datetime_to_float(datetime.datetime.strptime(timeMinFilter, '%Y-%m-%d %H:%M:%S'))
@@ -955,10 +910,13 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		return coords, coord1, coord2, duration, time, timeMin, timeMax, durationMinFilter, durationMaxFilter, start, cause, lis, meters, meterCount, meterMinFilter, meterMaxFilter, componentType, faultType
 
 	# Graph input fault data if the user requests
-	if (graphData == '0' or graphData == '1'):
+	if graphData in ('0', '1') and 'Location' in mc:
 		row = 0
 		row_count_mc = mc.shape[0]
 		while row < row_count_mc:
+			if not mc.loc[row, 'Location'].strip():
+				row += 1
+				continue
 			coords, coord1, coord2, duration, time, timeMin, timeMax, durationMinFilter, durationMaxFilter, start, cause, lis, meters, meterCount, meterMinFilter, meterMaxFilter, componentType, faultType = pullFaultForGraph(mc, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter)
 
 			Dict = {}
@@ -1034,44 +992,10 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 				print('Reliability Metrics for the new outages:\nSAIDI: ' + str(SAIDI1) + '\nSAIFI: ' + str(SAIFI1) + '\nCAIDI: ' + str(CAIDI1) + '\nASAI: ' + str(ASAI1) + '\nMAIFI: ' + str(MAIFI1))
 			else:
 				print('There is no data on number of meters affected for the new outages.')
-			row = 0
-			date = [[] for _ in range(365)]
-			while row < row_count_mc1:
-				dt = datetime.datetime.strptime(mc1.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')
-				day = int(dt.strftime('%j')) - 1
-				date[day].append(datetime_to_float(datetime.datetime.strptime(mc1.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc1.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S')))
-				row += 1
-			# convert array of durations into jagged numpy object
-			jaggedData = np.array(date, dtype=object)
-			# get lengths of each row of data
-			lens = np.array([len(i) for i in jaggedData])
-			# mask of valid places in each row to fill with zeros
-			mask = np.arange(lens.max()) < lens[:,None]
-			# setup output array and put elements from jaggedData into masked positions
-			data = np.zeros(mask.shape, dtype=jaggedData.dtype)
-			data[mask] = np.concatenate(jaggedData)
-			numCols = data.shape[1]
-			graphData = []
-			currCol = 0
-			while currCol < numCols:
-				graphData.append(go.Bar(name='Fault ' + str(currCol+1), x = list(range(365)), y = data[:,currCol]))
-				currCol += 1
-			timeline1 = go.Figure(data = graphData)
-			timeline1.layout.update(
-				barmode='stack',
-				showlegend=False,
-				xaxis=go.layout.XAxis(
-					title=go.layout.xaxis.Title(text='Day of the year')
-				),
-				yaxis=go.layout.YAxis(
-					title=go.layout.yaxis.Title(text='Outage time (seconds)')
-				)
-			)
+			timeline1 = _timeline(mc1)
 		else: timeline1 = None
 	else: timeline1 = None
 
-	if not os.path.exists(workDir):
-		os.makedirs(workDir)
 	shutil.copy(omf.omfDir + '/templates/geoJsonMap.html', workDir)
 	with open(pJoin(workDir,'geoJsonFeatures.js'),'w') as outFile:
 		outFile.write('var geojson =')
@@ -1081,54 +1005,31 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	with open(pJoin(workDir,'geoDict.js'),'w') as outFile:
 		json.dump(outageMap, outFile, indent=4)
 
-	# stacked bar chart to show outage timeline for input .csv data
-	if 'Start' in mc.columns:
-		row = 0
-		date = [[] for _ in range(365)]
-		row_count_mc = mc.shape[0]
-		while row < row_count_mc:
-			dt = datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')
-			day = int(dt.strftime('%j')) - 1
-			date[day].append(datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S')))
-			row += 1
-		# convert array of durations into jagged numpy object
-		jaggedData = np.array(date, dtype=object)
-		# get lengths of each row of data
-		lens = np.array([len(i) for i in jaggedData])
-		# mask of valid places in each row to fill with zeros
-		mask = np.arange(lens.max()) < lens[:,None]
-		# setup output array and put elements from jaggedData into masked positions
-		data = np.zeros(mask.shape, dtype=jaggedData.dtype)
-		data[mask] = np.concatenate(jaggedData)
-		numCols = data.shape[1]
-		graphData = []
-		currCol = 0
-		while currCol < numCols:
-			graphData.append(go.Bar(name='Fault ' + str(currCol+1), x = list(range(365)), y = data[:,currCol]))
-			currCol += 1
-		timeline = go.Figure(data = graphData)
-		timeline.layout.update(
-			barmode='stack',
-			showlegend=False,
-			xaxis=go.layout.XAxis(
-				title=go.layout.xaxis.Title(text='Day of the year')
-			),
-			yaxis=go.layout.YAxis(
-				title=go.layout.yaxis.Title(text='Outage time (seconds)')
-			)
-		)
-	else:
-		timeline = None
-		print('There is no time data for the new outages.')
+	return {'timeline': _timeline(mc), 'timeline1': timeline1, 'reliability': reliability}
 
-	return {'timeline': timeline, 'timeline1': timeline1}
+
+def _timeline(outages):
+	"""Stack outage durations in seconds by the one-based day of the finish time."""
+	from itertools import zip_longest
+
+	if 'Start' not in outages or 'Finish' not in outages:
+		return None
+	finish = pd.to_datetime(outages['Finish'])
+	seconds = (finish - pd.to_datetime(outages['Start'])).dt.total_seconds()
+	days = range(1, 367 if finish.dt.is_leap_year.any() else 366)
+	durations = [[] for _ in days]
+	for day, duration in zip(finish.dt.dayofyear, seconds):
+		durations[day - 1].append(duration)
+
+	# Each layer contributes at most one segment per day. Preserve the order in the file.
+	traces = [go.Bar(name=f'Fault {i}', x=list(days), y=layer)
+		for i, layer in enumerate(zip_longest(*durations, fillvalue=0), 1)]
+	return go.Figure(data=traces, layout=dict(barmode='stack', showlegend=False,
+		xaxis_title='Day of the year', yaxis_title='Outage time (seconds)'))
+
 
 def work(modelDir, inputDict):
-	# Copy specific climate data into model directory
-	"""
-	Run the outage cost model analysis and return the output data used by the OMF
-	interface.
-	"""
+	"""Run the outage cost model and return the report data used by the OMF interface."""
 	outData = {}
 
 	# Write in the feeder
@@ -1160,7 +1061,7 @@ def work(modelDir, inputDict):
 		inputDict['depDist'],
 		pathToData1)
 	
-	# Textual outputs of cost statistic
+	outData['reliability'] = plotOuts['reliability']
 	with open(pJoin(modelDir,'statsCalc.html'),'rb') as inFile:
 		outData['statsHtml'] = inFile.read().decode()
 	with open(pJoin(modelDir,'flisrStatsCalc.html'),'rb') as inFile:

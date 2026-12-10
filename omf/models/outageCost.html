@@ -6,7 +6,13 @@
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ), JSON.parse( graphLayout ) || {} )
+			const figure = JSON.parse(graphData)
+			const traces = figure && (figure.data || figure)
+			if (!traces || !traces.length) {
+				document.getElementById(graphTitle).textContent = "No outages to plot."
+				return
+			}
+			Plotly.newPlot(graphTitle, traces, figure.layout || JSON.parse(graphLayout) || {})
 		}
 	</script>
 	<!-- Leaflet -->
@@ -26,7 +32,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-outageCost" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
@@ -83,11 +89,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Number of Customers<span class="classic">The number of meters on the feeder system.</span></label>
-				<input type="text" id="numberOfCustomers" name="numberOfCustomers" value="{{allInputDataDict.numberOfCustomers}}">
+				<input type="text" id="numberOfCustomers" name="numberOfCustomers" required pattern="[1-9][0-9]*" value="{{allInputDataDict.numberOfCustomers}}">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Sustained Outage Threshold<span class="classic">The threshold for how many seconds an outage lasts before it is considered a sustained outage.</span></label>
-				<input type="text" id="sustainedOutageThreshold" name="sustainedOutageThreshold" value="{{allInputDataDict.sustainedOutageThreshold}}">
+				<label class="tooltip">Sustained Threshold (s)<span class="classic">Outages longer than this threshold in seconds are sustained. Shorter or equal durations are momentary.</span></label>
+				<input type="text" id="sustainedOutageThreshold" name="sustainedOutageThreshold" required pattern="[0-9]+([.][0-9]+)?" value="{{allInputDataDict.sustainedOutageThreshold}}">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Cause Filter<span class="classic">Filter the fault data shown by leaflet map based on a specific cause. Entering "0" will yield all causes being shown on the map.</span></label>
@@ -197,7 +203,7 @@
 		<div id="statsCalc" class="tightContent">
 			{{ allOutputDataDict['statsHtml'] | safe }}
 		</div>
-		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data (with FLISR Implemented)</p>
+		<p class="reportTitle" style="page-break-before:always">Estimated Reliability with FLISR</p>
 		<div id="flisrStatsCalc" class="tightContent">
 			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
@@ -227,6 +233,7 @@
 		console.log(geojson);
 
 		function filterFunction(feature, layer) {
+			if (feature.properties.meterCount === undefined) return true;
 			minMeter = feature.properties['meterMinFilter'];
 			maxMeter = feature.properties['meterMaxFilter'];
 			meterCount = feature.properties['meterCount'];
@@ -389,7 +396,9 @@
 		// Optional forcing of canvas renderer:
 		// var map = L.map('map', {renderer: L.canvas()}).fitBounds(bounds);
 		var bounds = geojsonLayer.getBounds();
-		var map = L.map('map').fitBounds(bounds);
+		var map = L.map('map');
+		if (bounds.isValid()) map.fitBounds(bounds);
+		else map.setView([0, 0], 2);
 
 		//geojson.features.forEach(function(feature1) {
 		//	if (feature1.properties['meters']) {
@@ -415,9 +424,9 @@
 		//	}
 		//});
 		
-		mapLink = '<a href="http://openstreetmap.org">OpenStreetMap</a>';
+		mapLink = '<a href="https://openstreetmap.org">OpenStreetMap</a>';
 		L.tileLayer(
-			'http://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+			'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 			attribution: '&copy; ' + mapLink + ' Contributors',
 			maxZoom: 18,
 			}).addTo(map);
