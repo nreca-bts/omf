@@ -135,3 +135,10 @@ class CymeTests(unittest.TestCase):
         self.assertEqual(first['configuration'], second['configuration'])
         self.assertAlmostEqual(float(first['length']) * 0.3048, 45, places=5)
         self.assertAlmostEqual(float(second['length']) * 0.3048, 75, places=5)
+
+    def test_thermal_rating_survives_import(self):
+        objects = self.convert_sections(
+            {'L632_633': 1}, CYMUNDERGROUNDLINE='DeviceNumber,NetworkId,CableId,Length\n'
+                                               'L632_633,650,DEFAULT,45\n')
+        self.assertEqual(float(objects['DEFAULTcond']['rating.summer.continuous']), 100)
+        self.assertEqual(float(objects['x4_0']['rating.summer.continuous']), 340)

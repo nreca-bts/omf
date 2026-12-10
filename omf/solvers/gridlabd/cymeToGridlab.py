@@ -1312,7 +1312,7 @@ def _readEqConductor(feederId, modelDir):
 	)  # Stores information found in CYMEQCONDUCTOR in the equipment database
 	struct = {
 		"name": None,  # Information structure for each object found in CYMEQCONDUCTOR
-		"rating.summer_continuous": None,
+		"rating.summer.continuous": None,
 		"geometric_mean_radius": None,
 		"resistance": None,
 	}
@@ -1330,7 +1330,7 @@ def _readEqConductor(feederId, modelDir):
 			if eq_id not in data_dict.keys():
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
-				data_dict[eq_id]["rating.summer_continuous"] = row["FirstRating"]
+				data_dict[eq_id]["rating.summer.continuous"] = row["FirstRating"]
 				data_dict[eq_id]["geometric_mean_radius"] = (
 					float(row["GMR"]) * m2ft / 100
 				)
@@ -1459,7 +1459,7 @@ def _readUgConfiguration(feederId, modelDir):
 	# Defaults, need defaults for all values
 	struct = {
 		"name": None,
-		"rating.summer_continuous": None,
+		"rating.summer.continuous": None,
 		"outer_diameter": 0.0640837,
 		"conductor_resistance": 14.87200,
 		"conductor_gmr": 0.020800,
@@ -1515,7 +1515,7 @@ def _readUgConfiguration(feederId, modelDir):
 			if eq_id not in data_dict.keys():
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
-				data_dict[eq_id]["rating.summer_continuous"] = row["FirstRating"]
+				data_dict[eq_id]["rating.summer.continuous"] = row["FirstRating"]
 				data_dict[eq_id]["outer_diameter"] = row.get(
 					"OverallDiameter", 0.0640837
 				)
@@ -2387,6 +2387,8 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 						cymeqconductor[olc]["geometric_mean_radius"]
 					),
 				}
+				if cymeqconductor[olc]["rating.summer.continuous"]:
+					ohl_conds[olc]["rating.summer.continuous"] = cymeqconductor[olc]["rating.summer.continuous"]
 			else:
 				print("There is no conductor spec for ", olc, " in the equipment database provided.\n")
 
@@ -2494,6 +2496,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				"object": "underground_line_conductor",
 				"name": ulc + "cond",
 			}
+
+			if cable_dict["rating.summer.continuous"]:
+				ugl_conds[ulc + "cond"]["rating.summer.continuous"] = cable_dict["rating.summer.continuous"]
 
 			to_copy = [
 				"conductor_resistance",
