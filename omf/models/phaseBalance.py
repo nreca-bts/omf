@@ -119,7 +119,15 @@ def work(modelDir, ind):
 	customColormapValue = True if ind.get("customColormap", "True") == "True" else False
 
 	# -------------------------- BASE CHART --------------------------- #
-	with open(pJoin(modelDir, [x for x in os.listdir(modelDir) if x.endswith('.omd')][0])) as f:
+	feeders = [name for name in os.listdir(modelDir)
+		if name.endswith('.omd') and name not in ('_controlled.omd', '_solar.omd')]
+	selected = ind.get('feederName1', '') + '.omd'
+	if selected not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for phase balance.')
+		selected = feeders[0]
+		ind['feederName1'] = selected[:-4]
+	with open(pJoin(modelDir, selected)) as f:
 		tree_base = json.load(f)['tree']
 	
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
