@@ -1083,7 +1083,8 @@ def _readShuntCapacitor(feederId, modelDir):
 					data_dict[device_no]["voltage_set_high"] = float(row["KVLN"]) * 1000
 					data_dict[device_no]["voltage_set_low"] = float(row["KVLN"]) * 1000
 
-				if float(row.get("SwitchedKVARA", 0)) == 0:
+				switched = {p: float(row.get("SwitchedKVAR" + p) or 0) for p in "ABC"}
+				if not any(switched.values()):
 					data_dict[device_no]["phases"] = "ABC"
 					# _convertPhase(int(row["Phase"]))
 					# JOHN FITZGERALD KENNEDY. Painful change.  Phase doesn't exist in my capacitor tables.
@@ -1123,11 +1124,8 @@ def _readShuntCapacitor(feederId, modelDir):
 					else:
 						print("could not find capacitor switching mode.  defaulting to INDIVIDUAL")
 						data_dict[device_no]["control_level"] = "INDIVIDUAL"
-					for p in "ABC":
-						if float(row["SwictchedKVAR" + p]) > 0:
-							data_dict[device_no]["capacitor_" + p] = (
-								float(row["SwitchedKVAR" + p]) * 1000
-							)
+					for p, kvar in switched.items():
+						data_dict[device_no]["capacitor_" + p] = kvar * 1000
 
 					if int(row["CapacitorControlType"]) == 2:
 						data_dict[device_no]["VAr_set_low"] = (
