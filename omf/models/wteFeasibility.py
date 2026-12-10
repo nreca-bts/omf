@@ -238,7 +238,8 @@ def work(modelDir, inputDict):
 	outData['adjustedDemand'] = list(adjusted_demand)
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
-	adjustedConsumptionCost = [float(a) * float(b) for a, b in zip(adjusted_demand, energy_rate_array)]
+	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if inputDict.get('useWholesaleJSONBool') else energy_rate_array
+	adjustedConsumptionCost = adjusted_demand * adjusted_rates
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
 	## Energy consumption savings ($) = Base Demand Cost - Adjusted Demand Cost
@@ -320,9 +321,8 @@ def work(modelDir, inputDict):
 	### Calculate the individual (GEN) contributions to the consumption and peak demand savings
 	#########################################################################################################################################################
 	## Calculate the monthly energy consumption savings for GEN technologies
-	GEN_consumption_savings_year1 = [float(a) * float(b) for a, b in zip(GEN_demand, energy_rate_array)]
-
-	GEN_consumption_savings_monthly = [sum(GEN_consumption_savings_year1[s:f]) for s, f in monthHours]
+	# A single generator accounts for the entire change in energy charges.
+	GEN_consumption_savings_monthly = monthlyEnergyConsumptionSavings
 
 	allDevices_consumption_savings_monthly = GEN_consumption_savings_monthly
 	allDevices_consumption_savings_total = sum(allDevices_consumption_savings_monthly)

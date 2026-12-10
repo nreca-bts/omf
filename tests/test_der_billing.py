@@ -45,3 +45,29 @@ class BillingTests(unittest.TestCase):
                 bill = self.bill(model, load, np.zeros(8760), tariff)
                 self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 10 * .10 + 5 * .30)
                 self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][1], 9 * .10)
+
+    def test_earlier_discharge_defers_a_later_tier_change(self):
+        load, generator = np.zeros(8760), np.zeros(8760)
+        load[:2], generator[0] = [9, 6], 3
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'max': 10, 'rate': .10}, {'rate': .30}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, generator, tariff)
+                self.assertAlmostEqual(bill['monthlyAdjustedEnergyConsumptionCost'][0], 10 * .10 + 2 * .30)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], .90)
+                self.assertAlmostEqual(bill['savings_consumption_GEN_allyears'][0], .90)
+
+    def test_tier_and_time_of_use_changes_reconcile_by_device(self):
+        load, generator, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[:2], generator[0], charge[1] = [9, 6], 3, 1
+        schedule = [[0] + [1] * 23] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'max': 10, 'rate': .10}, {'rate': .30}],
+                                           [{'max': 10, 'rate': .20}, {'rate': .40}]])
+        bill = self.bill(der, load, generator, tariff, charge=charge)
+        # Generation saves 3 kWh at 10 cents and moves 3 later kWh out of the 40-cent tier.
+        self.assertAlmostEqual(bill['savings_consumption_GEN_allyears'][0], .90)
+        self.assertAlmostEqual(bill['savings_consumption_BESS_allyears'][0], -.40)
+        self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], .50)

@@ -94,6 +94,28 @@ def _energy_rates(periods, demand, month_hours):
 	return rates
 
 
+def _avoided_energy_rates(periods, baseline, adjusted, month_hours):
+	"""Price each device's kWh at the tiers avoided by all devices together.
+
+	An hour's bill is the tier cost at the ending cumulative kWh minus the
+	tier cost at the starting cumulative kWh, both at this hour's prices.
+	A reduction in an earlier hour lowers both quantities. Work backwards
+	to include those later price differences in each earlier kWh's value.
+	"""
+	rates = np.zeros(len(baseline))
+	for start, stop in month_hours:
+		before = np.cumsum([0., *baseline[start:stop]])
+		after = np.cumsum([0., *adjusted[start:stop]])
+		later = 0.0
+		for i in reversed(range(start, stop)):
+			h = i - start
+			end_rate = _tier_rate(periods[i], before[h + 1], after[h + 1])
+			start_rate = _tier_rate(periods[i], before[h], after[h])
+			rates[i] = end_rate + later
+			later += end_rate - start_rate
+	return rates
+
+
 def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours):
 	"""Return monthly charges, peak kW and [hour, charge, rate] for each billed demand period."""
 	demand = np.asarray(demand)
@@ -669,10 +691,6 @@ def work(modelDir, inputDict):
 		#single_device_compensation_year1_total = np.sum(single_device_compensation_year1_array)
 		#single_device_compensation_allyears_array = np.full(projectionLength, single_device_compensation_year1_total)
 
-		## Calculate the consumption cost savings for each DER tech using the input rate structure (hourly data for the whole year)
-		single_device_consumption_cost_year1 = [float(a) * float(b) for a, b in zip(single_device_vbatPower, energy_rate_array)]
-		# Energy savings also apply to tariffs with no demand charges.
-		outData[device_result + '_consumption_savings_allyears'] = [sum(single_device_consumption_cost_year1)] * projectionLength
 		outData[device_result + '_peakDemand_savings_allyears'] = [0.0] * projectionLength
 		single_device_monthlyTESS_consumption_total = [sum(single_device_vbatPower[s:f]) for s, f in monthHours]
 
@@ -716,7 +734,8 @@ def work(modelDir, inputDict):
 	outData['adjustedDemand'] = list(adjusted_demand)
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
-	adjustedConsumptionCost = [float(a) * float(b) for a, b in zip(adjusted_demand, energy_rate_array)]
+	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if useJSON else energy_rate_array
+	adjustedConsumptionCost = adjusted_demand * adjusted_rates
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
 	## Energy consumption savings ($) = Base Demand Cost - Adjusted Demand Cost
@@ -896,9 +915,12 @@ def work(modelDir, inputDict):
 	### Calculate the individual (BESS, TESS, and GEN) contributions to the consumption and peak demand savings
 	#########################################################################################################################################################
 	## Calculate the monthly energy consumption savings for BESS, TESS, and GEN technologies
-	BESS_consumption_savings_year1 = [float(a) * float(b) for a, b in zip(BESS_demand, energy_rate_array)]
-	TESS_consumption_savings_year1 = [float(a) * float(b) for a, b in zip(TESS_demand, energy_rate_array)]
-	GEN_consumption_savings_year1 = [float(a) * float(b) for a, b in zip(GEN_demand, energy_rate_array)]
+	avoided_rates = _avoided_energy_rates(energy_periods, demand, adjusted_demand, monthHours) if useJSON else energy_rate_array
+	BESS_consumption_savings_year1 = BESS_demand * avoided_rates
+	TESS_consumption_savings_year1 = TESS_demand * avoided_rates
+	GEN_consumption_savings_year1 = GEN_demand * avoided_rates
+	for name, device in thermal_device_savings.items():
+		outData[name + '_consumption_savings_allyears'] = [float(np.dot(device['demand'], avoided_rates))] * projectionLength
 
 	BESS_consumption_savings_monthly = [sum(BESS_consumption_savings_year1[s:f]) for s, f in monthHours]
 	TESS_consumption_savings_monthly = [sum(TESS_consumption_savings_year1[s:f]) for s, f in monthHours]
