@@ -50,11 +50,18 @@ def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForReclo
 	if not workDir:
 		workDir = tempfile.mkdtemp()
 		print('@@@@@@', workDir)
+	# Both scenarios write the same report. Never read the previous scenario after a failed solve.
+	report = pJoin(workDir, 'Metrics_Output.csv')
+	if os.path.isfile(report):
+		os.remove(report)
 	gridlabOut = omf.solvers.gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
+	errors = gridlabOut.get('stderr', '')
+	if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not os.path.isfile(report):
+		raise RuntimeError('GridLAB-D did not produce a valid reliability report. ' + errors)
 
 	#Pull out number of customers
 	numberOfCustomers = 0.0
-	with open(workDir + '/Metrics_Output.csv', newline='') as csvfile:
+	with open(report, newline='') as csvfile:
 		file = csv.reader(csvfile)
 		for line in file:
 			k = 0
@@ -69,10 +76,10 @@ def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForReclo
 				k += 1
 
 	# return the Metrics_Output fault data for a year, without any extra data in a cvs format
-	footer_len = get_footer(workDir + '/Metrics_Output.csv')
-	with open(workDir + '/Metrics_Output.csv', newline='') as f:
+	footer_len = get_footer(report)
+	with open(report, newline='') as f:
 		row_count = sum(1 for row in csv.reader(f)) - footer_len - 8
-	mc = pd.read_csv(workDir + '/Metrics_Output.csv', skiprows=6, nrows=row_count, dtype={'Object Name': str}, keep_default_na=False)
+	mc = pd.read_csv(report, skiprows=6, nrows=row_count, dtype={'Object Name': str}, keep_default_na=False)
 	mc = mc.rename(columns={'Metric Interval Event #': 'Task', 'Starting DateTime (YYYY-MM-DD hh:mm:ss)': 'Start', 'Ending DateTime (YYYY-MM-DD hh:mm:ss)': 'Finish'})
 	
 	# find SAIDI/SAIFI/MAIFI measures by calculating manually based on a given sustained outage threshold
