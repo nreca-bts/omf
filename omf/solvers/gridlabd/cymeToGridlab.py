@@ -3142,7 +3142,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 								cymeq_dict[xfmrEq]["SecondaryVoltage"] * math.sqrt(3)
 							)
 
-						for phase in ph:
+						for phase in _cleanPhases(ph):
 							xfmr_cfgs[xfmrEq][
 								"power{:s}_rating".format(phase)
 							] = "{:0.6f}".format(
