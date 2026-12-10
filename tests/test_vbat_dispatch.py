@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import pulp
 
@@ -74,3 +75,12 @@ class StackedDispatchTests(unittest.TestCase):
         self.assertEqual(list(vbat.VB.run_okec(inputs, data)['Net load (kW)']), [90, 100])
         inputs.update(use_arbitrage='off')
         self.assertEqual(list(vbat.VB.run_okec(inputs, data)['Hour used']), [0, 0])
+
+
+class WaterHeaterTests(unittest.TestCase):
+    def test_unavailable_tanks_do_not_reappear_in_the_last_hour(self):
+        fleet = vbat.VB.WH(None, .4, 120, 4.5, 2, 3, 48.5, 1000, None, None)
+        theta = np.full((50, 120), 48.5)
+        theta[0, 59::60], theta[1, 59::60] = 41, 53
+        # 48 of 50 tanks available, each with 0.4 * 3 / (2 * COP) kWh.
+        np.testing.assert_allclose(fleet._hourly_energy(theta), [288, 288])

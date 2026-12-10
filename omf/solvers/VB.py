@@ -186,6 +186,13 @@ class WH(VirtualBattery):
         monthly = [month.mean() for month in np.split(daily, month_ends)]
         return float(daily.mean()), float(np.ptp(monthly))
 
+    def _hourly_energy(self, theta):
+        """Available equivalent electrical energy at the end of each hour."""
+        at_end = theta[:, 59::60]
+        available = np.abs(at_end - self.theta_s_wh) <= self.delta_wh / 2 + 0.5
+        kwh = self.C_wh * self.delta_wh / (2 * self.eta)
+        return (available * kwh).sum(axis=0) * self.N / self.N_wh
+
     def generate(self):
         # theta_a is the ambient temperature
         # theta_a = (72-32)*5.0/9*np.ones((365, 24*60))   # This is a hard-coded 72degF, converted to degCel
@@ -305,23 +312,15 @@ class WH(VirtualBattery):
             m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t+1] = m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t]
             Po_total_sim[t+1] = np.sum(m[:, t+1] * self.P_wh.reshape(-1))
 
-        index_available = np.ones((self.N_wh, T))
-
-        for t in range(T - 1):
-            index_available[(theta[:, t] < (theta_lower_wh-0.5).reshape(-1)) | (theta[:, t] > (theta_upper_wh+0.5).reshape(-1)), t] = 0
-
         # Virtual battery parameters
         p_upper_wh1 = np.sum(self.P_wh) - Po_total_sim
         p_lower_wh1 = Po_total_sim
-        e_ul_wh1 = np.sum((np.matmul(self.C_wh, np.ones((1, T))) * np.matmul(self.delta_wh, np.ones((1, T))) / (2 * self.eta) * index_available).transpose(), axis=1)
-
         # calculate hourly average data from minute output for power
         p_upper_wh1 = np.reshape(p_upper_wh1, [8760,60])			
         p_upper_wh = np.mean(p_upper_wh1, axis=1)*float(self.N)/float(self.N_wh)       
         p_lower_wh1 = np.reshape(p_lower_wh1, [8760,60])
         p_lower_wh = np.mean(p_lower_wh1, axis=1)*float(self.N)/float(self.N_wh)
-        # extract hourly data from minute output for energy
-        e_ul_wh = e_ul_wh1[59:len(e_ul_wh1):60]*float(self.N)/float(self.N_wh)
+        e_ul_wh = self._hourly_energy(theta)
         return p_lower_wh, p_upper_wh, e_ul_wh, wh_random_numbers
 
 # ------------------------STACKED CODE FROM PNNL----------------------------- #
