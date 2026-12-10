@@ -51,3 +51,35 @@ class SolarRecorderTests(unittest.TestCase):
         records = {'OH_line_current_phaseA.csv': {102.0: [4.0]},
                    'OH_line_cont_rating.csv': {102.0: [10]}}
         self.assertEqual(model._lineColors(graph, records, 0), ['green', 'lightgray'])
+
+
+class SolarReportTests(unittest.TestCase):
+    def report(self, **recorders):
+        """Use the actual recorder setup and report code with a small synthetic GridLAB-D run."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        stamps = ['2023-01-01 00:00:00 UTC', '2023-01-01 01:00:00 UTC']
+        records = {'aVoltDump.csv': {'# timestamp': stamps},
+                   'SwingKids_switch.csv': {'# timestamp': stamps, 'sum(power_in.real)': [5, 6]},
+                   'stderr': '', 'stdout': '', **recorders}
+        tree = {'1': dict(object='node', name='swing', bustype='SWING'),
+                '2': {'object': 'switch', 'from': 'swing', 'to': 'node2'}}
+        options = dict(simLengthUnits='hours', zipCode='59001', simLength='2', simStartDate='2023-01-01')
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(model.weather, 'zipCodeToClimateName', return_value='station'), \
+                patch.object(model.shutil, 'copy'), \
+                patch.object(model.gridlabd, 'runInFilesystem', return_value=records), \
+                patch.object(model, 'generateVoltChart', return_value=('', '')):
+            Path(folder, 'network.omd').write_text(json.dumps(dict(tree=tree, attachments={})))
+            Path(folder, 'aVoltDump.csv').touch()
+            Path(folder, 'subVoltsA.csv').write_text(''.join(f'{t},120,1,1\n' for t in stamps))
+            return model.work(folder, options)
+
+    def test_wind_speed_in_metres_per_second(self):
+        climate = dict(wind_speed=[10, 20], temperature=[50, 60], solar_direct=[0, 0],
+                       solar_global=[0, 0], snowdepth=[0, 0], rainfall=[0, 0])
+        report = self.report(**{'Climate_station.csv': climate})
+        self.assertEqual(report['climate']['Wind Speed (m/s)'], [4.4704, 8.9408])

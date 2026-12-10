@@ -114,7 +114,7 @@ The still below is from an earlier version without line coloring.
 
 **Solar Data.** Global horizontal irradiance from the climate object, in W/m^2.
 
-**Other Climate Variables.** Wind speed, temperature (degrees F) and snow depth (in) at each time step. The wind series is labeled m/s, but it is GridLAB-D's climate `wind_speed` value passed through unconverted, and GridLAB-D reports that property in mph.
+**Other Climate Variables.** Wind speed (m/s), temperature (degrees F) and snow depth (in) at each time step. The model multiplies GridLAB-D's wind speed in mph by 0.44704.
 
 **Study Details.** A US map marking the TMY2 weather city, next to the GridLAB-D console output.
 

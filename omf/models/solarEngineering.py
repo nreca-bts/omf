@@ -216,7 +216,7 @@ def work(modelDir, inputDict):
 		if key.startswith('Climate_') and key.endswith('.csv'):
 			outData['climate'] = {}
 			outData['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level)
-			outData['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level)
+			outData['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level)
 			outData['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level)
 			outData['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level)
 			outData['climate']['Direct Normal (W/sf)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level)
