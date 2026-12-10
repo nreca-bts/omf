@@ -449,12 +449,15 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		'lower_taps':'10', 'CT_phase':'ABC', 'PT_phase':'ABC', 'regulation':'0.10', 'Control':'MANUAL', 'control_level':'INDIVIDUAL',
 		'Type':'A', 'tap_pos_A':str(baselineTap), 'tap_pos_B':str(baselineTap), 'tap_pos_C':str(baselineTap)}
 	_attachRecorders(tree, swing, reg)
-	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12, written P+Qj.
+	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12.
 	for key in tree:
 		node = tree[key]
 		if node.get('object','') == 'triplex_node':
-			power = node.get('power_12','')
-			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':power[0:power.find('+')],
+			power = node.get('power_12')
+			if power in (None, ''):
+				continue
+			watts = complex(str(power).strip().replace('i', 'j')).real
+			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':str(watts),
 				'power_fraction_12':str(inputDict.get('p_percent')), 'impedance_fraction_12':str(inputDict.get('z_percent')),
 				'current_fraction_12':str(inputDict.get('i_percent')), 'power_pf_12':str(inputDict.get('power_factor')),
 				'impedance_pf_12':str(inputDict.get('power_factor')), 'current_pf_12':str(inputDict.get('power_factor')),
