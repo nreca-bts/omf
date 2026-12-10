@@ -1302,29 +1302,31 @@ function checkConversion(checkUrl) {
 	}, 5000);
 }
 
+let networkSaveInProgress = false
 function saveNetwork() {
-	// Start save process on user command.
-	gebi("fileOps").click();
-	savePoster({{ networkName | tojson }}, modelName, owner)
-	alert("Network saved to disk.")
-}
-
-function savePoster(name, modelName, user) {
-	// Do activity to save network over the web.
-	networkObject = {
-		mpcVersion: networkData.mpcVersion,
-		baseMVA: networkData.baseMVA,
-		bus: networkData.bus,
-		gen: networkData.gen,
-		branch: networkData.branch,
-	}
-	payload = {
-		'name': name,
-		'networkObjectJson': JSON.stringify(networkObject),
-		"_csrf_token": "{{ csrf_token() }}"
-	}
-	unsavedChanges=false
-	post_to_url("/saveNetwork/" + [user, modelName, name, {{ networkNum }}].map(encodeURIComponent).join("/"), payload)
+	gebi("fileOps").click()
+	if (networkSaveInProgress) return
+	networkSaveInProgress = true
+	const snapshot = JSON.stringify(networkData)
+	const saveFailed = () => alert("The network could not be saved. Your edits are still open. Please try again.")
+	$.ajax({
+		type: 'POST',
+		url: "/saveNetwork/" + [owner, modelName, lastNetworkName, {{ networkNum }}].map(encodeURIComponent).join("/"),
+		data: {
+			name: lastNetworkName,
+			networkObjectJson: snapshot,
+			_csrf_token: "{{ csrf_token() }}"
+		}
+	}).done(function(result) {
+		if (result !== 'Success') {
+			saveFailed()
+			return
+		}
+		unsavedChanges = JSON.stringify(networkData) !== snapshot
+		alert(unsavedChanges ? "Network saved. Newer changes still need saving." : "Network saved to disk.")
+	}).fail(saveFailed).always(function() {
+		networkSaveInProgress = false
+	})
 }
 
 function renameNetwork() {
