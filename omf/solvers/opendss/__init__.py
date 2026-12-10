@@ -60,6 +60,18 @@ def getCoords(dssFilePath):
 	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
+def _monitorPhases(frame, device, channels):
+	"""Move first-terminal conductor channels to their actual phase columns."""
+	dss.Circuit.SetActiveElement(device['object'])
+	nodes = dss.CktElement.NodeOrder()[:dss.CktElement.NumConductors()]
+	for template in channels:
+		# Read every source before replacing any columns (e.g. phases 3,1).
+		values = {node: frame[template.format(i)] for i, node in enumerate(nodes, 1)
+			if node in (1, 2, 3)}
+		for phase in (1, 2, 3):
+			frame[template.format(phase)] = values.get(phase, np.nan)
+
+
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
 	filePath = os.path.abspath(filePath)
@@ -143,47 +155,11 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
 		df = pd.read_csv(csv_path)
 		if name.startswith('monload-'):
-			the_object = mon_devices[name]
-			# create phase list, removing neutral phases
-			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
-			# print("phase_ids:", phase_ids)
-			# print("headings list:", df.columns)
-			if phase_ids == ['1']:
-				df[['V2']] = np.NaN
-				df[['V3']] = np.NaN
-			elif phase_ids == ['2']:
-				df[['V2']] = df[['V1']]
-				df[['V1']] = np.NaN
-				df[['V3']] = np.NaN
-			elif phase_ids == ['3']:
-				df[['V3']] = df[['V1']]
-				df[['V1']] = np.NaN
-				df[['V2']] = np.NaN
-			# # print("df after phase reassignment:")
-			# # print(df.head(10))
+			_monitorPhases(df, mon_devices[name], ('V{}', 'VAngle{}', 'I{}', 'IAngle{}'))
 			df['Name'] = name
 			all_load_df = pd.concat([all_load_df, df], ignore_index=True, sort=False)
-			#pd.set_option('display.max_columns', None)
-			# print("all_load_df:", df.head(50))
 		elif name.startswith('mongenerator-'):
-			the_object = mon_devices[name]
-			# create phase list, removing neutral phases
-			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
-			# print("phase_ids:", phase_ids)
-			# print("headings list:", df.columns)
-			if phase_ids == ['1']:
-				df[['P2 (kW)']] = np.NaN
-				df[['P3 (kW)']] = np.NaN
-			elif phase_ids == ['2']:
-				df[['P2 (kW)']] = df[['P1 (kW)']]
-				df[['P1 (kW)']] = np.NaN
-				df[['P3 (kW)']] = np.NaN
-			elif phase_ids == ['3']:
-				df[['P3 (kW)']] = df[['P1 (kW)']]
-				df[['P1 (kW)']] = np.NaN
-				df[['P2 (kW)']] = np.NaN
-			# # print("df after phase reassignment:")
-			# # print(df.head(10))
+			_monitorPhases(df, mon_devices[name], ('P{} (kW)', 'Q{} (kvar)'))
 			df['Name'] = name
 			all_gen_df = pd.concat([all_gen_df, df], ignore_index=True, sort=False)
 		elif name.startswith('monvsource-'):

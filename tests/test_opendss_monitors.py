@@ -34,3 +34,14 @@ new object=generator.gen-1 bus1=b.2 phases=1 kv=7.2 kw=3 pf=0.9""")
         gen = pd.read_csv(self.folder / 'timeseries_gen.csv')
         self.assertAlmostEqual(load['V3(PU)'][0], 1, places=3)
         self.assertEqual(gen['P2(kW)'].tolist(), [-3, -3])
+
+    def test_voltage_current_and_reactive_power_follow_their_conductors(self):
+        self.simulate("""new object=load.two bus1=b.3.1 phases=2 kv=12.47 kw=6 pf=1
+new object=generator.g bus1=b.2 phases=1 kv=7.2 kw=3 pf=0.8""")
+        load = pd.read_csv(self.folder / 'timeseries_load.csv')
+        gen = pd.read_csv(self.folder / 'timeseries_gen.csv')
+        self.assertAlmostEqual(load['VAngle3'][0], 120, places=1)
+        self.assertAlmostEqual(load['VAngle1'][0], 0, places=1)
+        self.assertTrue(load[['V2', 'I2', 'VAngle2', 'IAngle2']].isna().all().all())
+        self.assertAlmostEqual(gen['Q2(kvar)'][0], -2.25, places=3)
+        self.assertTrue(gen[['Q1(kvar)', 'Q3(kvar)']].isna().all().all())
