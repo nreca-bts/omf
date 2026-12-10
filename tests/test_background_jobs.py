@@ -136,6 +136,13 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_weather_file_failure_ends_polling_and_reports_the_error(self):
+        (self.model / 'f.omd').write_text('{"tree": {}, "attachments": {}}')
+        with patch.object(web.weather, 'zipCodeToClimateName', side_effect=FileNotFoundError(2, 'Missing station')):
+            self.post('/climateChange/owner/f', {'modelName': 'tx', 'climateImportOption': 'tmyImport'})
+        self.assertFalse((self.model / 'WPID.txt').exists())
+        self.assertIn('Missing station', self.client.get('/checkConversion/tx/owner').get_json()['error'])
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

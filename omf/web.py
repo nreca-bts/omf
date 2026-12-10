@@ -2840,8 +2840,8 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		if importOption is None:
-			raise Exception("Invalid weather import option selected.")
+		if importOption not in ('USCRNImport', 'tmyImport'):
+			raise ValueError("Invalid weather import option selected.")
 		if importOption == "USCRNImport":
 			try:
 				year = int(year_str)
@@ -2871,9 +2871,9 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 				json.dump(feederJson, f, indent=4)
 	except Exception as e:
 		with locked_open(error_filepath, 'w') as errorFile:
-			message = 'climateError' if len(e.args) == 0 else e.args[0]
-			errorFile.write(message)
-	os.remove(pid_filepath)
+			errorFile.write(str(e) or 'climateError')
+	finally:
+		Path(pid_filepath).unlink(missing_ok=True)
 
 
 @app.route("/anonymize/<owner>/<feederName>", methods=["POST"])
