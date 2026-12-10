@@ -197,7 +197,7 @@ Data table of value outputs from the MoHCA algorithm based on AMI data. Columns:
 
 ### Model-Based Outputs
 
-The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a 3-phase, unity power factor generator at that bus. The generator starts at 1 kW and doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is any bus voltage above 1.05 pu (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Each bus is tested on its own with no other added generation.
+The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a 3-phase, unity power factor generator at that bus. The generator starts at 1 kW and doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is a voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation.
 
 The runtime of the model-based calculation is shown first.
 
@@ -231,7 +231,6 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
 * Protection, fault current, substation and transmission impacts are not checked.
 * The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
-* In the model-based method, the maximum voltage on phase 3 is not read separately (the phase 2 value is used twice), so a phase 3 overvoltage may be missed.
 * The model-based test generator is always 3-phase at unity power factor; the DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
 * The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
 * If the model-based test fails at a bus (for example, OpenDSS cannot solve it), that bus is left out of the model-based chart and table without a message on the page.
