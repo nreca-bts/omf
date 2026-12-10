@@ -681,6 +681,10 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 		if kind not in ('load', 'generator', 'storage', 'pvsystem') or 'bus1' not in device:
 			continue
 		bus = device['bus1'].split('.')[0]
+		# DSS identifies equipment by class and name. A bare name can
+		# already refer to a bus or an unrelated device in another class.
+		if name in G:
+			name = device['object']
 		G.add_node(name, object=kind)
 		G.add_edge(bus, name)
 		if bus in pos:

@@ -192,7 +192,7 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 	downline_start_time = time.time()
 	nx_data = opendss.dss_to_nx_fulldata( os.path.join( modelDir, 'downlineLoad.dss') )
 	graph = nx_data[0]
-	buses = opendss.get_all_buses( os.path.join( modelDir, 'downlineLoad.dss') )
+	buses = [name for name, data in graph.nodes(data=True) if data.get('object') == 'bus']
 	buses_output = {}
 	objectTypesFromGraph = nx.get_node_attributes(graph, 'object')
 

@@ -23,3 +23,10 @@ new object=load.x bus1=001.1 kw=5
 new object=load.y bus1=002.1 kw=3
 """)
         self.assertEqual(result, {'source': 8, 'primary': 8, '001': 5, '002': 3})
+
+    def test_bus_load_and_generator_can_have_the_same_name(self):
+        result = downline("""new object=line.l bus1=source bus2=b
+new object=load.b bus1=b kw=5
+new object=generator.b bus1=b kw=2
+""")
+        self.assertEqual(result, {'source': 3, 'b': 3})
