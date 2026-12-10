@@ -63,3 +63,14 @@ class StackedDispatchTests(unittest.TestCase):
                 result = solver(inputs, *args, data)
                 self.assertEqual(list(result['Net load (kW)']), [90, 100])
                 self.assertEqual(list(result['Hour used']), [0, 1])
+
+    def test_peak_only_tariff_uses_the_limited_hour_at_the_peak(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='on',
+                      use_deferral='off', use_regulation='off', annual_peak_charge=100,
+                      avg_demand_charge=0, fuel_charge=0)
+        data = pd.DataFrame({'Load (kW)': [90., 105.], 'VB Power lower (kW)': -5.,
+                             'VB Power upper (kW)': 5., 'VB Energy lower (kWh)': -5.,
+                             'VB Energy upper (kWh)': 5.}, index=[1, 2])
+        self.assertEqual(list(vbat.VB.run_okec(inputs, data)['Net load (kW)']), [90, 100])
+        inputs.update(use_arbitrage='off')
+        self.assertEqual(list(vbat.VB.run_okec(inputs, data)['Hour used']), [0, 0])

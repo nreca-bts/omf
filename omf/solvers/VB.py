@@ -340,7 +340,7 @@ def _eligible_hours(ind, data, profits, limit):
     """Reserve hours needed for deferral before ranking optional hours by value."""
     if not 0 <= limit <= len(profits):
         raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
-    if not any(ind[key] == "on" for key in ("use_deferral", "use_arbitrage", "use_regulation")):
+    if "on" not in (ind["use_deferral"], ind["use_arbitrage"], ind["use_regulation"]):
         return set()
     overloads = set()
     if ind["use_deferral"] == "on":
@@ -516,12 +516,17 @@ def run_okec(ind, Input):
     regulation_option = ind["use_regulation"] == "on"
     deferral_option = ind["use_deferral"] == "on"
     
-    # calculate the predicted profits for all 8760 hours
+    # The eligibility screen must value the same tariff components as the LP.
+    hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
+    peak = Input["Load (kW)"].max()
     use_prft = []
     for hour in Input.index:
         temp = 0
-        if arbitrage_option or deferral_option:
-            temp += okec_avg_demand_charge/len(Input.index)*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
+        if arbitrage_option:
+            temp += hourly_rate * (Input.loc[hour, "VB Energy upper (kWh)"] - Input.loc[hour, "VB Energy lower (kWh)"])
+            if Input.loc[hour, "Load (kW)"] == peak:
+                shed = min(peak, -Input.loc[hour, "VB Power lower (kW)"], -Input.loc[hour, "VB Energy lower (kWh)"])
+                temp += okec_peak_charge * max(0, shed)
         if regulation_option:
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
@@ -564,7 +569,6 @@ def run_okec(ind, Input):
     # The average-demand and fuel charges both scale with the sum of hourly net load.
     objective = pulp.LpAffineExpression()
     if arbitrage_option:
-        hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
         objective += okec_peak_charge * PeakDemand
         objective += hourly_rate * pulp.lpSum(Input.loc[h, "Load (kW)"] + VBpower[h] for h in Input.index)
     if regulation_option:
