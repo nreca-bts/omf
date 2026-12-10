@@ -19,7 +19,7 @@ The **Network** input is an **Open Editor** button. It opens the OMF transmissio
 
 The editor's **File** menu (not shown to non-administrators on public models) has **Save**, **Rename**, **New Blank Network...**, **Download .omt File**, and two importers:
 
-- **MATPOWER case file (.m).** Give the network a name and choose the file. Only version 2 of the MATPOWER case format is supported; a file with no recognizable case data is rejected with "The .m file does not contain any valid data." A version 1 case can be converted to version 2 with MATPOWER's `loadcase` and `savecase` functions. An imported network replaces the existing one in the model.
+- **MATPOWER case file (.m).** Give the network a name and choose the file. Only version 2 of the MATPOWER case format is supported; a file with no recognizable case data is rejected with "The .m file does not contain any valid data." A version 1 case can be converted to version 2 with MATPOWER's `loadcase` and `savecase` functions. The importer reads literal bus, generator and branch matrices with space, tab or comma separators. It does not run MATLAB code or import generator cost data. An imported network replaces the existing one in the model.
 - **CGMES/CIM files** (`.xml`, `.rdf` or `.zip`; CGMES version 2.4.15 or 3.0). These are converted to the OMF network format through pandapower. If the files carry no bus coordinates, the OMF generates a layout for the network (MATPOWER imports are always given a generated layout).
 
 The model always runs the network (`.omt` file) that is stored in the model folder.

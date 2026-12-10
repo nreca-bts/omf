@@ -3,7 +3,7 @@ Read, write, lay out, and convert OMF transmission-network models, including CIM
 pandapower representations.
 """
 
-import os, json, tempfile, shutil, fileinput, webbrowser
+import os, json, re, tempfile, shutil, fileinput, webbrowser
 import networkx as nx
 import numpy as np
 import omf
@@ -42,11 +42,9 @@ def parseCim(inputFiles, cgmes_version='2.4.15'):
 		raise ValueError('CGMES/CIM files could not be converted by pandapower.') from err
 
 def write(inNet):
-	''' Turn an omf.network json object into a MAT-formatted string. '''
-	output = ''
-	for key in inNet:
-		output += _dictToString(inNet[key]) + '\n'
-	return output
+	"""Return the MATPOWER power flow case as a single string."""
+	return ''.join(netToMat(inNet, 'omf_case'))
+
 
 def save(inNet, outPath):
 	''' Write out an .omt for a inNet. '''
@@ -59,86 +57,66 @@ def layout(inNet):
 	inNet = latlonToNet(nxG, inNet)
 
 def _dictConversion(inputStr, filePath=True):
-	''' Turn a MAT file/string into a dictionary.
-
-	E.g. turn a string like this:
-	mpc.bus = [
-	1	3	0	0	0	0	1	1	0	135	1	1.05	0.95;
-	...
-	]
-
-	Into a Python dict like this:
-	{"baseMVA":"100.0","mpcVersion":"2.0","bus":[{"1": {"bus_i": 1,"type": 3,"Pd": 0,"Qd": 0,"Gs": 0,"Bs": 0,"area": 1,"Vm": 1,"Va": 0,"baseKV": 135,"zone": 1,"Vmax": 1.05,"Vmin": 0.95}}],"gen":[],
-	"branch":[]}
-
-	Raises ValueError if the MAT file/string does not contain valid data.
-	'''
-	# Wireframe for new network objects:
-	newNetworkWireframe = {"baseMVA":"100.0","mpcVersion":"2.0","bus":{},"gen":{}, "branch":{}}
+	"""Read literal MATPOWER v2 assignments without executing MATLAB code."""
 	if filePath:
-		with open(inputStr,'r') as matFile:
-			data = matFile.readlines()
+		with open(inputStr, encoding='utf-8-sig', errors='replace') as source:
+			text = source.read()
+	elif isinstance(inputStr, str):
+		text = inputStr
 	else:
-		data = inputStr
-	# Parse data.
-	todo = None
-	validData = False
-	for i,line in enumerate(data):
-		if todo!=None:
-			# Parse lines.
-			line = line.translate({
-				ord('\r'): None,
-				ord('\n'): None,
-				ord(';'): None
-			})
-			if "]" in line:
-				todo = None
-			if todo in ['bus','gen','bus','branch']:
-				line = line.split('\t')
+		text = '\n'.join(inputStr)
+	# Remove line comments before looking for assignments or splitting rows.
+	text = re.sub(r'%[^\r\n]*', '', text.lstrip('\ufeff'))
+	text = re.sub(r'\.\.\.[ \t]*\r?\n', ' ', text)
+	network = {'baseMVA': '100.0', 'mpcVersion': '2.0', 'bus': {}, 'gen': {}, 'branch': {}}
+	for field in ('version', 'baseMVA', *_MATPOWER_COLUMNS):
+		assignment = re.search(rf'(?im)(?:^|;)\s*mpc\.{field}\s*=\s*', text)
+		if not assignment:
+			continue
+		value = text[assignment.end():]
+		if field in ('version', 'baseMVA'):
+			literal = re.split(r'[;\r\n]', value, maxsplit=1)[0].strip().strip('"\'')
+			number = float(literal)
+			if field == 'version':
+				if number != 2:
+					raise ValueError('Only MATPOWER version 2 is supported.')
+			elif not np.isfinite(number) or number <= 0:
+				raise ValueError('MATPOWER baseMVA must be positive and finite.')
 			else:
-				line = line.split(' ')
-			line = [a for a in line if a != '']
-			if todo=="version":
-				version = float(line[-1][1])
-				if version < 2:
-					print("MATPOWER VERSION MUST BE 2: %s"%(version))
-					break
-				todo = None
-			elif todo=="mva":
-				mva = line[-1]
-				newNetworkWireframe['baseMVA'] = str(mva)
-				todo = None
-			elif todo=="bus":
-				maxKey = str(len(newNetworkWireframe['bus'])+1)
-				bus = {"bus_i":line[0],"type":line[1],"Pd": line[2],"Qd": line[3],"Gs": line[4],"Bs": line[5],"area": line[6],"Vm": line[7],"Va": line[8],"baseKV": line[9],"zone": line[10],"Vmax": line[11],"Vmin": line[12]}
-				newNetworkWireframe['bus'][maxKey] = bus
-			elif todo=="gen":
-				maxKey = str(len(newNetworkWireframe['gen'])+1)
-				gen = {"bus": line[0],"Pg": line[1],"Qg": line[2],"Qmax": line[3],"Qmin": line[4],"Vg": line[5],"mBase": line[6],"status": line[7],"Pmax": line[8],"Pmin": line[9],"Pc1": line[10],"Pc2": line[11],"Qc1min": line[12],"Qc1max": line[13],"Qc2min": line[14],"Qc2max": line[15],"ramp_agc": line[16],"ramp_10": line[17],"ramp_30": line[18],"ramp_q": line[19],"apf": line[20]}
-				newNetworkWireframe['gen'][maxKey] = gen
-			elif todo=='branch':
-				maxKey = str(len(newNetworkWireframe['branch'])+1)
-				branch =  {"fbus":line[0],"tbus":line[1],"r": line[2],"x": line[3],"b": line[4],"rateA": line[5],"rateB": line[6],"rateC": line[7],"ratio": line[8],"angle": line[9],"status": line[10],"angmin": line[11],"angmax": line[12]}
-				newNetworkWireframe['branch'][maxKey] = branch
-		else:
-			# Determine what type of data is coming up.
-			if "matpower case format" in line.lower():
-				todo = "version"
-			elif "system mva base" in line.lower():
-				todo = "mva"
-				validData = True
-			elif "mpc.bus = [" in line.lower():
-				todo = "bus"
-				validData = True
-			elif "mpc.gen = [" in line.lower():
-				todo = "gen"
-				validData = True
-			elif "mpc.branch = [" in line.lower():
-				todo = "branch"
-				validData = True
-	if validData == False:
-		raise ValueError('MAT file/string does not contain valid data.')
-	return newNetworkWireframe
+				network['baseMVA'] = literal
+			continue
+
+		matrix = re.match(r'\[([^\]]*)\][ \t]*(?:;|\r?\n|$)', value)
+		if not matrix:
+			raise ValueError(f'Expected a numeric matrix for mpc.{field}.')
+		keys = _MATPOWER_COLUMNS[field]
+		rows = network[field]
+		for line in re.split(r'[;\r\n]', matrix.group(1)):
+			if not line.strip():
+				continue
+			cells = re.split(r'\s*,\s*|\s+', line.strip())
+			# A generator may omit the trailing v2 capability and ramp columns.
+			minimum = 10 if field == 'gen' else len(keys)
+			if len(cells) < minimum or any(np.isnan(float(cell)) for cell in cells):
+				raise ValueError(f'Invalid mpc.{field} row {len(rows) + 1}.')
+			row = dict(zip(keys, cells + ['0'] * max(0, len(keys) - len(cells))))
+			# Keep graph keys identical when the same bus is written as 1, 1.0 or 1e0.
+			for key in ('bus_i', 'bus', 'fbus', 'tbus'):
+				if key in row:
+					bus = float(row[key])
+					if not bus.is_integer() or bus < 0:
+						raise ValueError(f'Invalid bus number in mpc.{field}.')
+					row[key] = str(int(bus))
+			rows[str(len(rows) + 1)] = row
+
+	buses = {bus['bus_i'] for bus in network['bus'].values()}
+	if not buses or len(buses) != len(network['bus']):
+		raise ValueError('MATPOWER needs a nonempty bus table with unique bus numbers.')
+	for field, refs in [('gen', ('bus',)), ('branch', ('fbus', 'tbus'))]:
+		if any(row[key] not in buses for row in network[field].values() for key in refs):
+			raise ValueError(f'Unknown bus number in mpc.{field}.')
+	return network
+
 
 def _get_pandapower_from_cim():
 	''' Return pandapower's from_cim callable across supported pandapower package layouts. '''
@@ -239,10 +217,6 @@ def _extract_pandapower_point(raw_geo):
 	except Exception:
 		return None
 
-def _dictToString(inDict):
-	''' Helper function: given a single dict representing a NETWORK, concatenate it into a string. '''
-	return ''
-
 def netToNxGraph(inNet):
 	''' Convert network.omt to networkx graph. '''
 	outGraph = nx.Graph()
@@ -282,22 +256,23 @@ def netToMat(inNet, networkName):
 	matStr.append('function mpc = '+networkName+'\n')
 	matStr.append('%'+networkName+'\tThis is an OMF.network() generated .m file created from the transmission network saved in '+networkName+'.omt'+'\n')
 	matStr.append('\n')
-	matStr.append('%% MATPOWER Case Format : Version '+inNet.get('mpcVersion','2')+'\n')
-	matStr.append('mpc.version = \''+inNet.get('mpcVersion','2')+'\';\n')
+	if float(inNet.get('mpcVersion', 2)) != 2:
+		raise ValueError('Only MATPOWER version 2 is supported.')
+	matStr.append("%% MATPOWER Case Format : Version 2\n")
+	matStr.append("mpc.version = '2';\n")
 	matStr.append('\n')
 	matStr.append('%%-----  Power Flow Data  -----%%\n')
 	# Write bus voltage.
 	matStr.append('%% system MVA base\n')
-	matStr.append('mpc.baseMVA = '+inNet.get('baseMVA','100')+';\n')
+	matStr.append('mpc.baseMVA = '+str(inNet.get('baseMVA','100'))+';\n')
 	matStr.append('\n')
 	# Write bus/gen/branch data.
 	for electrical, electricalKey in _MATPOWER_COLUMNS.items():
 		matStr.append('%% '+electrical+' data\n')
 		matStr.append('%\t'+'\t'.join(str(x) for x in electricalKey)+'\n')
 		matStr.append('mpc.'+electrical+' = [\n')
-		for j,electricalDict in enumerate(inNet[electrical]):
-			valueDict = inNet[electrical][str(electricalDict)]
-			electricalValues = '\t'.join(valueDict[val] for val in electricalKey)
+		for valueDict in inNet[electrical].values():
+			electricalValues = '\t'.join(str(valueDict[val]) for val in electricalKey)
 			matStr.append('\t'+electricalValues+';\n')
 		matStr.append('];\n')
 		matStr.append('\n')
