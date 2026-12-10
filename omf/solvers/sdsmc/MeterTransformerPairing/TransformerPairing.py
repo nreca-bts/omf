@@ -91,16 +91,9 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Data pre-processing
     # Convert CSV input files to numpy arrays
     # Open customerIDs file -> List
-    voltageInput = M2TUtils.ConvertCSVtoNPY( voltageData_AMI )
-    pDataInput = M2TUtils.ConvertCSVtoNPY( realPowerData_AMI )
-    qDataInput = M2TUtils.ConvertCSVtoNPY( reactivePowerData_AMI )
-    with open(customerIDs_AMI, 'r') as file:
-        custIDInput = [x.rstrip() for x in file]
-
-    transLabelsErrors = M2TUtils.ConvertCSVtoNPY( transLabelsErrors_csv )
-
-    if useTrueLabels:
-        transLabelsTrue = M2TUtils.ConvertCSVtoNPY(transLabelsTrue_csv)
+    voltageInput, pDataInput, qDataInput, custIDInput, transLabelsErrors, transLabelsTrue = M2TUtils.ReadPairingInputs(
+        voltageData_AMI, realPowerData_AMI, customerIDs_AMI, transLabelsErrors_csv,
+        transLabelsTrue_csv if useTrueLabels else None, reactivePath=reactivePowerData_AMI)
 
     ###############################################################################
 
@@ -108,6 +101,8 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Data pre-processing
     # Convert the raw voltage measurements into per unit and difference (delta voltage) representation
     vPU = M2TUtils.ConvertToPerUnit_Voltage(voltageInput)
+    if np.isscalar(vPU):
+        raise ValueError("Check the AMI voltage units and nominal levels. Supply readings in volts.")
     vDV = M2TUtils.CalcDeltaVoltage(vPU)
 
 
@@ -116,7 +111,7 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     #        Error Flagging Section - Correlation Coefficient Analysis
 
     # Calculate CC Matrix
-    ccMatrix,noVotesIndex,noVotesIDs = M2TUtils.CC_EnsMedian(vDV,windowSize=384,custID=custIDInput)
+    ccMatrix = M2TUtils.PairingCorrelation(vDV, custIDInput)
 
     # The function CC_EnsMedian takes the median CC across windows in the dataset. 
     # This is mainly done to deal with the issue of missing measurements in the dataset
