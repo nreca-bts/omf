@@ -234,7 +234,7 @@ The screenshot below is from an earlier example run; the rows are the same as to
 
 **VBAT Energy and Power Limits and Breakdown.** Hourly series:
 
-- VBAT energy: the fleet's stored-energy state (kWh), shown with its sign reversed.
+- VBAT energy: the fleet’s stored-energy state (kWh). Charging raises the state and load reduction lowers it relative to the decaying prior state.
 - VB Power upper, VB Power lower, VB Energy upper, VB Energy lower: the fleet's hourly limits (kW and kWh). Hidden by default; click the names in the legend to show them.
 - Regulation: regulation capacity offered each hour (kW).
 - Arbitrage: the fleet's scheduled power (kW). Negative values reduce load; positive values add load. The series has this name whatever service the power serves, so it also shows power scheduled for Deferral.

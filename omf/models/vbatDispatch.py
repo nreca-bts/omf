@@ -334,7 +334,7 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 	out["gt_demand"] = gt_demand
 	out["demand"] = output_df['Load (kW)'].tolist()
 	out["VBpower"] = output_df['VB power (kW)'].tolist()
-	out["VBenergy"] = [-x for x in output_df['VB energy (kWh)'].tolist()]
+	out["VBenergy"] = output_df['VB energy (kWh)'].tolist()
 	out["demandAdjusted"] = output_df['Net load (kW)'].tolist()
 	out["regulation"] = output_df['Regulation (kW)'].tolist() if 'Regulation (kW)' in output_df else [0] * len(output_df)
 
