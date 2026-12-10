@@ -36,3 +36,11 @@ class VoltageCapacityTests(unittest.TestCase):
             for meter in order:
                 name = meter.busname.iloc[0]
                 self.assertAlmostEqual(capacity[name], 126 - meter.v_reading[self.day].max())
+
+    def test_runs_log_to_independent_model_directories(self):
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as model:
+                self.folder = Path(model)
+                self.solve(self.meter('test', np.nan))
+                log = (self.folder / 'mohca_sandia.log').read_text()
+                self.assertEqual(log.count('HC calculated for: 1'), 1)

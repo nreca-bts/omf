@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from sklearn import linear_model
 import logging
+from contextlib import closing
 from pathlib import Path
 
 
@@ -54,12 +55,17 @@ def hosting_cap(
 
     """
 
-    # logging Setup
-    logging.basicConfig(filename=Path(input_csv_path).parent.absolute() / 'mohca_sandia.log',
-        encoding="utf-8",
-        level=logging.DEBUG,
-        format='%(asctime)s - %(levelname)s - %(message)s')
-    logger = logging.getLogger(__name__)
+    # Keep the model log local to this call. Multiple models can run in the
+    # same process, and the first model's directory may already be gone.
+    log_path = Path(input_csv_path).parent / 'mohca_sandia.log'
+    with closing(logging.FileHandler(log_path, encoding='utf-8')) as handler:
+        handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+        logger = logging.Logger(__name__, logging.DEBUG)
+        logger.addHandler(handler)
+        return _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_est, logger)
+
+
+def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_est, logger):
     logger.info('*** Start of Run')
 
     t1 = time.perf_counter()
@@ -419,7 +425,6 @@ def hosting_cap(
     logger.info("HC calculated for: %d", n_hc_est)
     logger.info("Skipped: %d", n_skipped)
     logger.info('*** End of Run')
-    logging.shutdown()
 
     return hc_results
 
