@@ -192,7 +192,7 @@ A graph of the voltage and thermal hosting capacity by bus computed by MoHCA alg
 The maximum hosting capacity is determined by the minimum between the voltage and thermal HC results.
 ![MoCHAByBus](images/hostingCapacity_modelFreeByBus.png) <br />
 
-Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). When there are no thermal results, `min_allowed_kW` equals `voltage_cap_kW`.
+Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). In a voltage-only run, `min_allowed_kW` equals `voltage_cap_kW`. For a combined run, the report matches the current voltage and thermal results by the exact bus name, including leading zeros. A missing, nonnumeric, negative or nonfinite limit makes the combined limit unknown. The table displays **Unknown**, the CSV leaves the value blank, and the map leaves that value uncolored. Duplicate bus names in either result file stop the run.
 ![MoCHADataTable](images/hostingCapacity_AMIDataTable.png) <br />
 
 ### Model-Based Outputs
@@ -237,7 +237,6 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * If the model-based test fails at a bus (for example, OpenDSS cannot solve it), that bus is left out of the model-based chart and table without a message on the page.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
 * The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
-* Thermal AMI-based results are added to the table by row order rather than matched by bus name. If the thermal results are in a different bus order than the voltage results (for example from a Completed labeling file in a different order), thermal values can appear on the wrong buses.
 * In the downline method, each PV system is subtracted as its kV rating times its power factor rather than its kW output.
 * The model writes `color.omd` into the model folder. Because the model uses the first `.omd` file it finds there as the circuit, a later run can pick up `color.omd` instead of the original circuit. `color.omd` is also kept between runs: when the AMI-based method is Off, the model-based and downline results are added to the existing `color.omd`, so the map can still list, and color on load by, AMI-based or other results from an earlier run, and a repeated model-based-only or downline-only run does not color the map on load.
 * If the meter data file has the wrong format, the error message links to an old wiki page; the format is described on this page under Input 3.
