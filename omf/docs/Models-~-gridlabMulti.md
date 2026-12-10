@@ -47,7 +47,7 @@ Technical Losses and DG Power are hidden until you click their names in the lege
 
 ![Power Consumption From Transmission System](images/gridlabMulti_PowerConsumption.jpg)
 
-**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total weights the plotted power by the hours recorded, including partial days. These chart estimates use the signed apparent-power series described below.
+**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total weights the plotted power by the hours recorded, including partial days. New runs use real power in watts. Rerun a saved comparison to replace older apparent-power estimates.
 
 **Triplex Meter Voltages.** One time-series chart per feeder showing the minimum, mean and maximum voltage over all triplex meters, on a 120 V base. Two gray lines, labeled StdDev and −StdDev, are drawn at the mean plus and minus one standard deviation. Dashed reference lines mark 114 V and 126 V (the ANSI C84.1 Range A limits), and a "Number of Meters" label is shown on the chart. The example below is from a different pair of feeders.
 
@@ -104,9 +104,9 @@ For each `.omd` file in the model folder, the model:
 
 Post-processing for each time step:
 
-- **Substation Powerflow** = the sum over SWING-connected link types of sign × sqrt(P² + Q²) of `power_in`, where the sign is that of sign(P)·P² + sign(Q)·Q². This is a signed apparent power, plotted in W.
-- **Technical Losses** = the sum over the four loss types and three phases of the signed magnitude of the losses.
-- **DG Power** = the sum over inverters of the signed magnitude of power on each phase, plus for each wind turbine −(|V|·|I|) summed over phases.
+- **Substation Powerflow** sums real power measured on the links connected to the SWING bus. Imports are positive and exports negative.
+- **Technical Losses** sums real power losses across all phases, line types and transformers.
+- **DG Power** sums real inverter generation and the real power injected by wind turbines. For each turbine phase this equals −Re(V × conj(I)) because the current points into the turbine.
 - **Meter voltages** = the `voltage_12` statistics divided by 2, giving a 120 V base.
 - **Number of Meters** counts the `triplex_meter` objects in the feeder tree. Each example feeder has three.
 
