@@ -7,6 +7,21 @@ import json, math, random, datetime, os
 from os.path import join as pJoin
 
 # DISTRIBUTION FEEDER FUNCTIONS
+def _updateEquipmentReferences(obj, newNameKey):
+	"""Follow renamed conductors, sensing nodes and calibrated load players."""
+	if obj.get('object') in ('line_configuration', 'triplex_line_configuration'):
+		for prop in ('conductor_A', 'conductor_B', 'conductor_C', 'conductor_1', 'conductor_2', 'conductor_N'):
+			if prop in obj:
+				obj[prop] = newNameKey[obj[prop]]
+	for prop in ('sense_node', 'remote_sense', 'remote_sense_B'):
+		if obj.get(prop) in newNameKey:
+			obj[prop] = newNameKey[obj[prop]]
+	for prop in ('base_power_A', 'base_power_B', 'base_power_C', 'base_power_12'):
+		if isinstance(obj.get(prop), str):
+			player, separator, scale = obj[prop].partition('.value*')
+			if separator and player in newNameKey:
+				obj[prop] = newNameKey[player] + separator + scale
+
 def distPseudomizeNames(inFeeder):
 	''' Replace all names in the inFeeder distribution system with pseudonames composed from the object type and a random ID. Return a key with name and ID pairs. '''
 	#Works, tested,
@@ -30,15 +45,7 @@ def distPseudomizeNames(inFeeder):
 			oldTo = inFeeder['tree'][key]['to']
 			inFeeder['tree'][key]['from'] = newNameKey[oldFrom]
 			inFeeder['tree'][key]['to'] = newNameKey[oldTo]
-		#Line Configs	
-		if inFeeder['tree'][key].get('object', '') == 'line_configuration':
-			print("activated")
-			for prop in inFeeder['tree'][key]:
-				slist = {'conductor_N', 'conductor_A', 'conductor_B', 'conductor_C'}
-				if prop in slist:
-					print("has detected a conductor")
-					oldCon = inFeeder['tree'][key][prop]
-					inFeeder['tree'][key][prop] = newNameKey[oldCon]
+		_updateEquipmentReferences(inFeeder['tree'][key], newNameKey)
 		#Replace Spacing
 		if 'spacing' in inFeeder['tree'][key]:
 			oldspace = inFeeder['tree'][key]['spacing']
@@ -84,16 +91,8 @@ def distRandomizeNames(inFeeder):
 			oldTo = inFeeder['tree'][key]['to']
 			inFeeder['tree'][key]['from'] = newNameKey[oldFrom]
 			inFeeder['tree'][key]['to'] = newNameKey[oldTo]
-		#Line configs
-		if inFeeder['tree'][key].get('object', '') == 'line_configuration':
-			print("activated")
-			for prop in inFeeder['tree'][key]:
-				slist = {'conductor_N', 'conductor_A', 'conductor_B', 'conductor_C'}
-				if prop in slist:
-					print("has detected a conductor")
-					oldCon = inFeeder['tree'][key][prop]
-					inFeeder['tree'][key][prop] = newNameKey[oldCon]
-	#Replace Spacing
+		_updateEquipmentReferences(inFeeder['tree'][key], newNameKey)
+		#Replace Spacing
 		if 'spacing' in inFeeder['tree'][key]:
 			oldspace = inFeeder['tree'][key]['spacing']
 			inFeeder['tree'][key]['spacing'] = newNameKey[oldspace]
