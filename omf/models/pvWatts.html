@@ -124,7 +124,10 @@
 				var jinjaInverterSizekW = parseFloat({{ allInputDataDict.inverterSize | default(0) | tojson }});
 				var jinjaSystemSizekW = parseFloat({{ allInputDataDict.systemSize | default(0) | tojson }});
 				var chartInverterkW = (jinjaInverterSizekW === 0) ? jinjaSystemSizekW : jinjaInverterSizekW;
-				power = allOutputData.Consumption.Power
+				const power = allOutputData.Consumption.Power
+				// Highcharts ignores plot lines while computing the range, especially on dark or averaged days.
+				const maxWatts = power.reduce((peak, sample) => Math.max(peak, sample),
+					Math.max(jinjaSystemSizekW, chartInverterkW) * 1000)
 				powerSeries = [{"marker":{"enabled":singlePoint},"dataLabels":{"enabled":false}, "color":"red","data":power,"name":"Power Generated"}]
 				new Highcharts.Chart({ "credits":{"enabled":false},
 					"plotOptions":{ "series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval, "animation": false}, "line":{"marker":{"enabled":singlePoint}}},
@@ -133,16 +136,16 @@
 					"series":powerSeries,
 					"tooltip": false,
 					"yAxis":{"title":{"text":"Power (W-AC)","style":{"color":"gray"}},
-						"min":0,
+						"min":0, "max":maxWatts * 1.05,
 						"plotLines":[{"color": "orange",
 							"dashStyle": "ShortDash",
 							"width": 2,
-							"label":{"text":"Panels Nameplate","align":"right","y":12,"x":0},
+							"label":{"text":"Panels (" + jinjaSystemSizekW + " kW DC)","align":"right","y":12,"x":0},
 							"value": (jinjaSystemSizekW*1000),"zIndex": 10},
 							{"color": "orange",
 							"dashStyle": "ShortDash",
 							"width": 2,
-							"label":{"text":"Inverter Nameplate","align":"left","y":12,"x":0},
+							"label":{"text":"Inverter (" + chartInverterkW + " kW AC)","align":"left","y":12,"x":0},
 							"value": (chartInverterkW*1000),"zIndex": 10} ] },
 					"chart":{"zoomType":"x","marginBottom":35,"width":1000,"height":250,"marginRight":20,"renderTo":"powerTimeSeries","type":"line"},
 					"legend":false } )
