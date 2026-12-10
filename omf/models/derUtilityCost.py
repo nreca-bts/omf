@@ -449,10 +449,15 @@ def work(modelDir, inputDict):
 		GENcheck = 'disabled'
 
 	## Add a Battery Energy Storage System (BESS) section to REopt input scenario, if enabled
-	if inputDict['enableBESS'] == 'Yes' and int(inputDict['number_devices_BESS']) > 0:
-		BESScheck = 'enabled'
+	batteryEnrolled = inputDict['enableBESS'] == 'Yes' and int(inputDict['number_devices_BESS']) > 0
+	BESS_fraction = 0
+	if batteryEnrolled:
 		utility_BESS_fraction = float(inputDict['utility_BESS_portion'])/100. ## convert percentage to decimal (e.g. 20% -> 0.20)
-		BESS_fraction = 1.0 - utility_BESS_fraction if member else utility_BESS_fraction ## The member keeps the rest of the battery
+		if not 0 <= utility_BESS_fraction <= 1:
+			raise ValueError("The utility battery share must be between 0% and 100%.")
+		BESS_fraction = 1.0 - utility_BESS_fraction if member else utility_BESS_fraction
+	# A member may still incur ownership costs when all capacity is reserved for the utility.
+	if BESS_fraction > 0:
 		scenario['ElectricStorage'] = {
 			'min_kw': float(inputDict['BESS_kw']) * int(inputDict['number_devices_BESS']) * BESS_fraction,
 			'max_kw': float(inputDict['BESS_kw']) * int(inputDict['number_devices_BESS']) * BESS_fraction,
@@ -472,8 +477,6 @@ def work(modelDir, inputDict):
 		if member: ## The member replaces its battery and inverter at its own cost
 			scenario['ElectricStorage'].update({'replace_cost_per_kw': float(inputDict['replace_cost_per_kw']), 'replace_cost_per_kwh': float(inputDict['replace_cost_per_kwh']),
 				'inverter_replacement_year': int(inputDict['inverter_replacement_year']), 'battery_replacement_year': int(inputDict['battery_replacement_year'])})
-	else:
-		BESScheck = 'disabled'
 	
 	## Save the scenario file
 	## NOTE: reopt_jl currently requires a path for the input file, so the file must be saved to a location - preferrably in the modelDir directory
@@ -506,7 +509,7 @@ def work(modelDir, inputDict):
 		raise Exception('REopt did not produce any results. An error may have occurred.')
 
 	## Check if DER technology is enabled by the user and define relevant variables from REopt
-	if BESScheck == 'enabled':
+	if 'ElectricStorage' in scenario:
 		try:
 			BESS = reoptResults['ElectricStorage']['storage_to_load_series_kw']
 		except KeyError:
@@ -1011,7 +1014,7 @@ def work(modelDir, inputDict):
 	######################################################################################################################################################
 
 	## If the DER tech is disabled or the discharge array is empty, then set all its subsidies equal to zero.
-	if BESScheck == 'enabled' and np.sum(BESS) > 0.0:
+	if batteryEnrolled and np.sum(BESS) > 0.0:
 		BESS_subsidy_ongoing = float(inputDict['BESS_subsidy_ongoing'])*int(inputDict['number_devices_BESS'])
 		BESS_subsidy_onetime = float(inputDict['BESS_subsidy_onetime'])*int(inputDict['number_devices_BESS'])
 	else:
@@ -1141,7 +1144,7 @@ def work(modelDir, inputDict):
 			outData['costs_allyears'+suffix] = list(-1.0*(costs_allyears_device))
 
 		## BESS retrofit cost, and battery and inverter replacement costs
-		if BESScheck == 'enabled':
+		if batteryEnrolled:
 			retrofit_cost_BESS = float(inputDict['BESS_retrofit_cost'])
 			costs_allyears_BESS[0] += retrofit_cost_BESS
 			retrofit_cost_total += retrofit_cost_BESS

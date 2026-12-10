@@ -523,7 +523,7 @@ Utility perspective only. Total number of residential chemical batteries to mode
 Default: `20000` (int) 
 
 ### Portion of Charge Used by Utility 
-The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. For the utility, the aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh, and the members' share is not modeled. For the member, REopt.jl dispatches the rest of one battery, (100% - this value), and the utility's share is not dispatched or credited.
+The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. For the utility, the aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh, and the members' share is not modeled. For the member, REopt.jl dispatches the rest of one battery, (100% - this value), and the utility's share is not dispatched or credited. A perspective with a zero share has no battery dispatch. Member retrofit and replacement costs still apply to the full enrolled battery.
 
 Field name: `utility_BESS_portion`. Default: `20.0` (decimal, unit: %) 
 
