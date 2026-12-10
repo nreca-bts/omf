@@ -526,16 +526,16 @@
 		    contentType: 'application/json; charset=utf-8',
 		    data: JSON.stringify(geojson),
 		    success: function(callback) {
-		    	console.log(callback.savemessage);
+				alert(callback.savemessage);
 		    },
-		    error: function() {
-		        $(this).html("error!");
+		    error: function(xhr) {
+				alert((xhr.responseJSON && xhr.responseJSON.savemessage) || 'Could not save the communications network.');
 		    }
 		});
 	}
 	var saveOmcFile = L.DomUtil.create('button');
 	L.DomEvent.disableClickPropagation(saveOmcFile);
-	saveOmcFile.id = 'gridRedisplay';
+	saveOmcFile.id = 'saveOmcFile';
 	saveOmcFile.classList.add('mapControl');
 	saveOmcFile.innerHTML = 'Save omc file';
 	document.getElementById('toolDiv').appendChild(saveOmcFile);
