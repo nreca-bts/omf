@@ -23,7 +23,7 @@ def load(inPath, attachPaths=[]):
 			return json.load(inFile)
 	elif inPath.endswith('.glm'):
 		tree = parse(inPath)
-		omd = dict(newFeederWireframe)
+		omd = copy.deepcopy(newFeederWireframe)
 		omd['tree'] = tree
 		for attPath in attachPaths:
 			fname = os.path.basename(attPath)
@@ -80,7 +80,7 @@ def sortedWrite(inTree):
 def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 	''' Read in a glm file and take a shot at writing an omd. '''
 	tree = parse(glmPath, filePath=True)
-	omd = dict(newFeederWireframe)
+	omd = copy.deepcopy(newFeederWireframe)
 	omd['tree'] = tree
 	# Add attachment files.
 	for attPath in attachFilePaths:
