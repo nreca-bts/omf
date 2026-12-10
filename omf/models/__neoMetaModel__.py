@@ -55,7 +55,8 @@ def checkFeederEngine(modelDir, modelType):
 	it takes in feederFormats; feeders of unclear format are allowed. '''
 	model = getattr(omf.models, modelType, None)
 	engine = getattr(model, 'feederEngine', None)
-	if engine is None:
+	# A comparison validates each feeder inside its own run so one failure leaves the others usable.
+	if engine is None or getattr(model, 'checksFeedersIndividually', False):
 		return
 	formats = getattr(model, 'feederFormats', [engine])
 	for fileName in sorted(os.listdir(modelDir)):
