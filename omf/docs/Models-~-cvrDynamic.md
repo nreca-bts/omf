@@ -163,7 +163,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
     - `control_method`: ACTIVE
     - `desired_pf`: 0.99
     - `d_max`: 0.6, `d_min`: 0.1
-    - `regulator_delay`: the `time_delay` of the feeder's regulator configuration (the last one in the feeder if there are several; 30 s if the feeder has none)
+    - `regulator_delay`: the substation regulator's configured `time_delay` (default 30 s)
     - `capacitor_delay`: 300 s
     - `substation_link`: the substation regulator
     - `regulator_list` and `capacitor_list`: all regulators and capacitors in the feeder
@@ -212,7 +212,6 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 - The default feeder (`ABEC Frank pre calib`) has constant loads, so its time series are flat apart from controller actions. Use a feeder with time-varying loads, such as `ABEC Frank Calibrated with Voltage`, for meaningful results.
 - Savings are not annualized. The yearly figure used for the lifetime chart is the total for the simulated hours only (100 hours by default). To get an annual estimate, simulate a full year (8760 hours, starting January 1).
 - The Voltage Node Name has no default and is not checked unless the feeder includes `subScadaCalibrated1.player`. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
-- The search for the substation regulator depends on object order in the feeder: a feeder can stop with "Invalid feeder selected" if any regulator is listed before the SWING bus. The Quick Estimate does not have this limitation.
 - Capacitors in MANUAL control are switched to VOLT control in both runs, so the No CVR case may differ from the feeder as built.
 - Only the first capacitor is charted; only the substation regulator is recorded.
 - Voltages are put on a 120 V base by fixed factors: substation voltage divided by 60 (assumes 7.2 kV phase-to-neutral) and meter `voltage_12` divided by 2 (assumes 240 V triplex service).
