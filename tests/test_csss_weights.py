@@ -32,3 +32,22 @@ class TuningTests(unittest.TestCase):
         np.testing.assert_allclose(convolve_cyc(values, [.5, .5]), [3, 2, 4])
         np.testing.assert_allclose(convolve_cyc(values, [.5, .5], left=False), [2, 4, 3])
         np.testing.assert_allclose(convolve_cyc(values, np.ones(12) / 12), [3, 3, 3])
+
+    def test_tuning_excludes_known_aggregate_load_without_losing_its_truth(self):
+        from omf.solvers.CSSS.SolarDisagg import SolarDisagg_IndvHome
+
+        # Supply the regression data directly so no optimization package is needed.
+        home = SolarDisagg_IndvHome.__new__(SolarDisagg_IndvHome)
+        home.solarRegressors = np.array([[0.], [1.], [2.], [0.]])
+        home.loadRegressors = home.tuningRegressors = np.ones((4, 1))
+        home.models = {'PV': {'regressor': home.solarRegressors}, 'AggregateLoad': {}}
+        home.trueValues = {'PV': np.array([0., -2., -4., 0.]), 'AggregateLoad': np.full(4, 5.)}
+        home.aggregateSignal = sum(home.trueValues.values())
+        home.netloads = {'PV': home.aggregateSignal}
+        home.fitTuneModels()
+        np.testing.assert_allclose(home.Solar_var_norm.predict(home.tuningRegressors), 0., atol=1e-12)
+        self.assertIn('AggregateLoad', home.trueValues)
+        del home.trueValues['PV']
+        for tune in (home.fitTuneModels, home.tuneAlphas_v1):
+            with self.assertRaisesRegex(ValueError, 'measured solar'):
+                tune()

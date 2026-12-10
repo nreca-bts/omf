@@ -151,16 +151,20 @@ class SolarDisagg_IndvHome(CSSS.CSSS):
         return(None)
 
 
+    def _tuningHomes(self, tuneSys):
+        """Only measured solar sources can train the solar variance model."""
+        homes = [name for name in (self.trueValues if tuneSys is None else tuneSys)
+                 if name != 'AggregateLoad']
+        if not homes:
+            raise ValueError('Tuning needs measured solar output for at least one home.')
+        return homes
+
     def tuneAlphas_v1(self, tuneSys = None, filter_vec = np.ones(12)/12.0, var_lb_fraction = 0.01):
         ## Function to autotune alphas given some true solar information.
         """
         Implement tune alphas v1 behavior for SolarDisagg_IndvHome instances.
         """
-        if tuneSys is None:
-            ## If no name for a tuning system is input, use all systems for which
-            # a truth is known.
-            tuneSys = self.trueValues.keys()
-            if 'AggregateLoad' in tuneSys: tuneSys.remove('AggregateLoad')
+        tuneSys = self._tuningHomes(tuneSys)
 
 
         ## For each system used for tuning, filter the square residuals.
@@ -235,11 +239,7 @@ class SolarDisagg_IndvHome(CSSS.CSSS):
         """
         firsttune = True
 
-        if tuneSys is None:
-            ## If no name for a tuning system is input, use all systems for which
-            # a truth is known.
-            tuneSys = self.trueValues.keys()
-            if 'AggregateLoad' in tuneSys: tuneSys.remove('AggregateLoad')
+        tuneSys = self._tuningHomes(tuneSys)
 
         ## Allow user to place new tuning regressors here.
         if tuningRegressors is not None:
