@@ -73,3 +73,12 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(pv['pmae_pos'], .5)
             self.assertEqual(pv['mbe'], -1)
             self.assertEqual(pv['mean'], -2)
+
+    def test_dropzeros_removes_matching_nighttime_estimates(self):
+        for pv in self.reports([0, -2, 0, -4], [-5, -2, -7, -4], dropzeros=True):
+            self.assertEqual(pv['rmse'], 0)
+            self.assertEqual(pv['mean'], -3)
+        for pv in self.reports([0, 0], [-1, -2], dropzeros=True):
+            self.assertTrue(pv.isna().all())
+        for pv in self.reports([0, -2, 0, -4], [-5, -2, -7, -4]):
+            self.assertAlmostEqual(pv['rmse'], np.sqrt(74 / 4))

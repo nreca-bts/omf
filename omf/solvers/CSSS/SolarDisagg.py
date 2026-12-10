@@ -445,6 +445,11 @@ def _performanceMetrics(models, trueValues, dropzeros):
     df = pd.DataFrame(index=pd.Index(list(models), name='models'), columns=columns, dtype=float)
     for name, truth in trueValues.items():
         estimate = np.asarray(models[name]['source'].value).reshape(-1)
+        if dropzeros:
+            keep = truth != 0
+            truth, estimate = truth[keep], estimate[keep]
+            if not truth.size:
+                continue
         active = np.abs(truth) > 0.05 * abs(np.mean(truth))
         for suffix, selected in [('', slice(None)), ('_pos', active)]:
             actual = truth[selected]
