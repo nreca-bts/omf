@@ -1552,45 +1552,34 @@ def phasingMismatchFix(tree, intermittent_drop_range=5):
 
 def missingPowerFix(tree):
 	'''Fixes incorrect power ratings on single phase transformers'''
-	from copy import deepcopy
 	namesToKeys = getNamesToKeys(tree)
-	incorrect_phases = dict() #maps configkey_phase to transformer keys
-
-	for k,v in tree.items():
-		if 'transformer' == v.get('object'):
-			config_key = namesToKeys[ v['configuration'] ]
-			for phase in v.get('phases'):
-				if phase in 'NS':
-					continue
-				if not tree[config_key].get('power{}_rating'.format(phase)):
-					key = str(config_key) + '_' + phase
-					try:
-						incorrect_phases[key].append(k)
-					except KeyError:
-						incorrect_phases[key] = [k]
-	#create clones of existing transformer configs with the phase of the power rating swapped
-	for config_key_phase, transformers in incorrect_phases.items():
-		config_key = int(config_key_phase.split('_')[0])
-		phase = config_key_phase.split('_')[1]
-		clone_key = config_key
-		while clone_key in tree.keys():
-			clone_key += 1
-		tree[clone_key] = deepcopy(tree[config_key])
-		tree[clone_key]['name'] += '_{}'.format(phase)
-		pr = None
-		for attr, value in tree[clone_key].items():
-			if attr != 'power_rating' and 'power' in attr and '_rating' in attr: #attr is 'power{}_rating'
-				pr = attr
-				break
-			if attr == 'power_rating':
-				pr = attr
-		if not pr:
+	clones = {}
+	next_key = max(map(int, tree), default=-1) + 1
+	for transformer in list(tree.values()):
+		if transformer.get('object') != 'transformer':
 			continue
-		tree[clone_key]['power{}_rating'.format(phase)] = tree[clone_key][pr]
-		if pr != 'power_rating':
-			del tree[clone_key][pr]
-		for transformer in transformers:
-			tree[transformer]['configuration'] = tree[clone_key]['name']
+		# An aggregate rating on a multiphase bank is not a rating for
+		# each phase. Only transpose a single winding onto its actual phase.
+		phases = set(transformer.get('phases', '')) & set('ABC')
+		if len(phases) != 1:
+			continue
+		phase = phases.pop()
+		key = namesToKeys[transformer['configuration']]
+		config = tree[key]
+		target = 'power' + phase + '_rating'
+		if config.get(target):
+			continue
+		available = ['power' + p + '_rating' for p in 'ABC' if config.get('power' + p + '_rating')]
+		if len(available) > 1 or (not available and not config.get('power_rating')):
+			continue
+		if (key, phase) not in clones:
+			clone = copy.deepcopy(config)
+			clone['name'] += '_' + phase
+			clone[target] = clone.pop(available[0]) if available else clone['power_rating']
+			tree[str(next_key) if isinstance(key, str) else next_key] = clone
+			next_key += 1
+			clones[key, phase] = clone['name']
+		transformer['configuration'] = clones[key, phase]
 	return tree
 
 def getRootKey(tree):
