@@ -296,14 +296,11 @@ def heatMap(mc, test):
 			
 			# location of the faults as well as the component type and meters affected, since the latter two are completely dependent on the former (if we have no locations for the components)
 			locationKey = (mc.loc[row, 'Location'], mc.loc[row, 'Component Type'], mc.loc[row, 'Meters Affected'])
-			if locationKey in location.keys():
-				location[locationKey] += 1
-				if ('Finish' in mc.columns and test == 'dependent'):
-					durLocation[str(mc.loc[row, 'Location'])] += (' ' + str(thisDuration))
-			else:
-				location[locationKey] = 1
-				if ('Finish' in mc.columns and test == 'dependent'):
-					durLocation[str(mc.loc[row, 'Location'])] = (str(thisDuration))
+			location[locationKey] = location.get(locationKey, 0) + 1
+			if 'Finish' in mc.columns and test == 'dependent':
+				# Location duration statistics span every meter group at this location.
+				key = str(mc.loc[row, 'Location'])
+				durLocation[key] = (durLocation[key] + ' ' if key in durLocation else '') + str(thisDuration)
 		row += 1
 	# create the heatmap
 	heatMap = createMap(cause, start, test, duration, compType)

@@ -37,3 +37,10 @@ class OutageGenerationTests(unittest.TestCase):
         self.records((5, 'overhead_line,,bird,TLG,001'))
         with self.assertRaisesRegex(ValueError, 'location'):
             outageCost.randomFault(self.csv, 1, '0', '0')
+
+    def test_location_conditioning_uses_all_outages_at_the_same_site(self):
+        self.records((10, 'overhead_line,-103 35,bird,TLG,001'),
+                     (30, 'overhead_line,-103 35,bird,TLG,002'))
+        with patch.object(outageCost.np.random, 'normal', side_effect=lambda loc, scale: loc):
+            result = outageCost.randomFault(self.csv, 1, 'dependent', '6')
+        self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:20:00')
