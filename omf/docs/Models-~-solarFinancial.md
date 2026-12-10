@@ -98,7 +98,7 @@ Both modes use Tilt, Azimuth and Annual Array Degradation. The remaining advance
 | Tilt (degrees) (`tilt`) | 45 | degrees | Tilt from horizontal, 0° to 90°. Use `-` for the absolute site latitude. For single-axis tracking this sets the axis tilt. |
 | Azimuth (degrees) (`azimuth`) | 180 | degrees | Direction the array faces, 0 to 360. 180 is due south. |
 | PV Module Derate (%) (`pvModuleDerate`) | 100 | % | Fraction of module output retained. |
-| Annual Array Degradation (%) (`degradation`) | 0.5 | % per year | Compounded decline in output starting in year 2 in both modes. |
+| Annual Array Degradation (%) (`degradation`) | 0.5 | % per year | Compounded decline in output starting in year 2 in both modes. Enter 0–100%. |
 | Mismatch Derate (%) (`mismatch`) | 98 | % | Losses from small differences between modules. |
 | Diodes/Connection Derate (%) (`diodes`) | 99.5 | % | Losses in diodes and electrical connections. |
 | DC Wiring Derate (%) (`dcWiring`) | 98 | % | Resistive losses in DC wiring. |
@@ -111,7 +111,7 @@ Both modes use Tilt, Azimuth and Annual Array Degradation. The remaining advance
 | Simulation Length (`simLength`) | 8760 | steps | Number of points on the power and weather charts. Annual results always use the full TMY. |
 | Length Units (`simLengthUnits`) | Hours | - | Minutes, Hours or Days. |
 
-Derates are entered as the percentage of output kept (100 means no loss). The model multiplies all nine derates together and passes the remainder to PVWatts as its total system loss. With the defaults, 0.98 x 0.995 x 0.98 x 0.99 x 0.95 = 0.899, a total loss of about 10.13%.
+Enter each derate as a percentage of output kept, from 0 to 100 (100 means no loss). PVWatts requires at least 1% of output to remain after combining all derates. The model multiplies all nine derates together and passes the remainder to PVWatts as its total system loss. With the defaults, 0.98 x 0.995 x 0.98 x 0.99 x 0.95 = 0.899, a total loss of about 10.13%.
 
 Before switching modes on a saved model, check the defaults for any previously missing inputs.
 
