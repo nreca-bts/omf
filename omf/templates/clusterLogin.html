@@ -28,12 +28,21 @@
 		#model-catalog h2 {margin:3rem 0 1rem; font-size:1.5rem; line-height:1.25}
 		#model-catalog h4 {margin:1.5rem 0 .25rem; font-size:1.125rem; line-height:1.25}
 		#model-catalog p {margin:0 0 .75rem}
-		#model-catalog img {display:block; box-sizing:border-box; width:100%; max-width:30rem; height:auto; aspect-ratio:4/3; padding:.5rem; border:1px solid #d7e0e5; border-radius:6px; background:#eef4f7; object-fit:contain}
+		#model-catalog img {display:block; box-sizing:border-box; width:100%; height:auto; aspect-ratio:4/3; padding:.5rem; border:1px solid #d7e0e5; border-radius:6px; background:#eef4f7; object-fit:contain}
 		#model-catalog a:hover img {border-color:mediumseagreen}
 		#model-catalog table {width:100%; table-layout:fixed; border-collapse:collapse; font:inherit}
 		#model-catalog th, #model-catalog td {padding:.6rem .75rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
 		#model-catalog th {background:#eef4f7}
 		#model-catalog th:first-child {width:10rem}
+		@media (width > 760px) {
+			/* Each README example renders as a heading, description and linked screenshot. */
+			#model-catalog {display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:1rem; grid-auto-flow:dense}
+			#model-catalog > :is(h2, table) {grid-column:1 / -1}
+			#model-catalog > :is(h4, p) {grid-column:1}
+			#model-catalog > h4:nth-of-type(even),
+			#model-catalog > h4:nth-of-type(even) + p,
+			#model-catalog > h4:nth-of-type(even) + p + p {grid-column:2}
+		}
 		@media (max-width:760px) {
 			div#pusherRobot {display:none}
 			div#container {display:flex; flex-direction:column; height:auto}
