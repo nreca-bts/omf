@@ -26,7 +26,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-networkStructure" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
@@ -96,24 +96,30 @@
 			<img id="actualGraphImage" style="width:980px" />
 			<script>gebi("actualGraphImage").src = "data:image/png;base64," + allOutputData["actual_graph.png"]</script>
 		</div>
-		<p class="reportTitle">Distance Connectivity Graph (generated solely with distance data)</p>
+		{% if allOutputDataDict.get('distance_graph.png') %}
+		<p class="reportTitle">Distance Connectivity Graph</p>
 		<div id="DistanceGraph" class="content" style="margin-top:0px">
 			<img id="DistanceGraphImage" style="width:980px" />
 			<script>gebi("DistanceGraphImage").src = "data:image/png;base64," + allOutputData["distance_graph.png"]</script>
 		</div>
+		{% endif %}
+		{% if allOutputDataDict.get('voltage_graph.png') %}
 		<p class="reportTitle">Voltage Connectivity Graph</p>
 		<div id="voltageGraph" class="content" style="margin-top:0px">
 			<img id="voltageGraphImage" style="width:980px" />
 			<script>gebi("voltageGraphImage").src = "data:image/png;base64," + allOutputData["voltage_graph.png"]</script>
 		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Connectivity Tests and Accuracy</p>
-		<div id="outageCostCalc" class="tightContent">
+		<div id="connectivityStats" class="tightContent">
 			{{ allOutputDataDict['statsCalc'] | safe }}
 		</div>
+		{% if allOutputDataDict.get('svmCalc') %}
 		<p class="reportTitle" style="page-break-before:always">Support Vector Machine Results</p>
-		<div id="outageCostCalc" class="tightContent">
+		<div id="svmStats" class="tightContent">
 			{{ allOutputDataDict['svmCalc'] | safe }}
 		</div>
+		{% endif %}
 		<!-- TODO: Remove? -->
 		<!-- <script type="text/javascript">
 			// Global Highcharts settings.
