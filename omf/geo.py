@@ -4,6 +4,7 @@ shapes, GeoJSON export, and geographic lookup helpers.
 """
 import json, os, shutil, math, tempfile, random, webbrowser, re
 import pathlib
+from copy import deepcopy
 from os.path import join as pJoin
 from pyproj import Proj, transform, Transformer # Remove this import when deprecating other functions
 import pyproj
@@ -773,7 +774,7 @@ def convert_omd_to_featurecollection(omd):
 	# - Add non-tree data
 	for k, v in omd.items():
 		if k != 'tree':
-			meta_feature['properties'][k] = v
+			meta_feature['properties'][k] = deepcopy(v)
 	# - Add tree data
 	name_to_treekey = NameToTreeKeyMap(omd)
 	for k, v in omd['tree'].items():
@@ -781,7 +782,8 @@ def convert_omd_to_featurecollection(omd):
 		feature = {'type': 'Feature', 'properties': {'treeKey': str(k)}}
 		# - The "geo_py_validation_status" property should be kept in the "treeProps" namespace so that the user can delete the property in the
 		#   front-end if they want. It's NOT a meta-property
-		feature['properties']['treeProps'] = v
+		feature['properties']['treeProps'] = {prop: deepcopy(value) for prop, value in v.items()
+			if prop not in ('latitude', 'longitude')}
 		if 'from' in v and 'to' in v:
 			src_key = name_to_treekey.get_key(v['from'], v)
 			src_lon = float(omd['tree'][src_key]['longitude'])
@@ -797,12 +799,6 @@ def convert_omd_to_featurecollection(omd):
 				coordinates = [float(v['longitude']), float(v['latitude'])]
 			feature['geometry'] = {'coordinates': coordinates, 'type': 'Point'}
 		feature_collection['features'].append(feature)
-	# - I iterate again at the end to remove "latitude" and "longitude" because a line may need to get coordinates from a node before I remove the
-	#   node's coordinates
-	for k, v in omd['tree'].items():
-		for prop in ['latitude', 'longitude']:
-			if prop in v:
-				del v[prop]
 	return feature_collection
 
 
@@ -821,21 +817,19 @@ def convert_featurecollection_to_omd(feature_collection):
 		if f['properties']['treeKey'] == 'omd':
 			for k, v in f['properties'].items():
 				if k != 'treeKey':
-					omd[k] = v
+					omd[k] = deepcopy(v)
 		# - Remove parent-child lines entirely in case they still exist
 		elif f['properties']['treeProps'].get('type') == 'parentChild':
 			continue
 		else:
-			# - Ignore 'latitude' and 'longitude' properties present in the <Feature>['properties]['treeProps'] dict
-			for p in ['latitude', 'longitude']:
-				if p in f['properties']['treeProps']:
-					del f['properties']['treeProps'][p]
-			# - Add coordinates if we should
-			if f['geometry']['type'] == 'Point':
-				if not _is_configuration_or_special_node(f['properties']['treeProps']):
-					f['properties']['treeProps']['latitude'] = float(f['geometry']['coordinates'][1])
-					f['properties']['treeProps']['longitude'] = float(f['geometry']['coordinates'][0])
-			omd['tree'][str(f['properties']['treeKey'])] = f['properties']['treeProps']
+			props = deepcopy(f['properties']['treeProps'])
+			# Geometry is authoritative. Leave the caller's feature collection intact.
+			props.pop('latitude', None)
+			props.pop('longitude', None)
+			if f['geometry']['type'] == 'Point' and not _is_configuration_or_special_node(props):
+				props['latitude'] = float(f['geometry']['coordinates'][1])
+				props['longitude'] = float(f['geometry']['coordinates'][0])
+			omd['tree'][str(f['properties']['treeKey'])] = props
 	return omd
 
 
