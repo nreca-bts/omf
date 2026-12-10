@@ -132,7 +132,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   - Each run requests the selected element from the NWS XML service over HTTPS. The request starts at run time and covers ten weeks. The service typically returns a shorter forecast.
   - The first hour starts at the first forecast time in UTC. A forecast can cross December 31. Each value applies until its specified end time, or until the next forecast starts if no end time is supplied. A final value without an end time occupies one hour.
   - A gap between periods or an explicit missing value in the forecast produces `-9999`. Zero and decimal values are valid. For example, forecasts of 2.5, 0 and 3 at three-hour intervals with no end times produce `2.5, 2.5, 2.5, 0, 0, 0, 3` across seven hourly rows.
-- **Copernicus:** when switched on, the model writes a Climate Data Store API key to `~/.cdsapirc` and downloads ERA5 single-level reanalysis data with the `cdsapi` package.
+- **Copernicus:** the model downloads ERA5 single-level reanalysis data with `cdsapi`. It uses the configured client credentials when available and OMF’s bundled settings otherwise.
 
 ## Assumptions and Limitations
 
@@ -148,8 +148,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **Forecast data.** Check the reporting period for variables such as multi-hour precipitation. Repeated hourly entries for an accumulation describe the same forecast amount. Summing them would overstate precipitation.
 - **Copernicus:**
   - It requires the `cdsapi` Python package, which is not installed by default.
-  - It overwrites the server user's `~/.cdsapirc` file.
-  - It creates `copernicusData/` in the model folder, and a second Copernicus run of the same model fails because that folder already exists.
+  - Rerunning a model refreshes its six archives after all requests succeed. A failed download leaves earlier archives in place.
   - The downloaded data is not shown on the page.
 
 ## Related Models
