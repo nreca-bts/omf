@@ -67,14 +67,12 @@ def parse_complex(x):
     """
     Parse complex data into an OMF-friendly representation.
     """
-    if 'd' not in x:
-        return complex(x) if x != '+0+0i' else complex(0)
-    else:
-        polar = complex(x.replace('d', 'j'))
-        h = polar.real
-        rad = math.radians(polar.imag)
-        transformed = complex(h*math.cos(rad), h*math.sin(rad))
-        return transformed
+    value = str(x).strip()
+    if value.endswith('d'):
+        polar = complex(value[:-1] + 'j')
+        radians = math.radians(polar.imag)
+        return polar.real * complex(math.cos(radians), math.sin(radians))
+    return complex(value.replace('i', 'j'))
 
 def respect_pf(x, constant_pf):
 	"""Write the signed Delta PV load setpoint in GridLAB-D rectangular notation."""
@@ -526,10 +524,8 @@ def _readCSV(filename, voltage=True):
 	"""
 	Internal helper for phase balance read csv processing.
 	"""
-	df = pd.read_csv(filename, skiprows=8)
-	df = df.T
-	if voltage:
-		df = df[df.columns[:-2]]
+	# Snapshot reports use the first reading even if the recorder writes only one row.
+	df = pd.read_csv(filename, skiprows=8, nrows=1).T
 	df = df[~df.index.str.startswith('#')]
 	df[0] = [parse_complex(i) for i in df[0]]
 	df['imag'] = df[0].to_numpy().imag
