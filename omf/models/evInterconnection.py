@@ -33,6 +33,23 @@ hidden = False
 EV_LOAD_FEEDER = 'Olin Barre Fault - evInterconnection.omd'
 
 
+def _setPeakLoad(load, watts):
+	"""Place the full site peak on the connected phases of the selected load."""
+	kind = load.get('object')
+	if kind in ('triplex_node', 'triplex_load'):
+		load['power_12_real'] = watts
+	elif kind in ('load', 'pqload'):
+		# Preserve the three-phase default when an older feeder omits phases.
+		phases = str(load.get('phases', 'ABC')).upper()
+		active = [phase for phase in 'ABC' if phase in phases]
+		if not active:
+			raise ValueError('The selected load must have at least one A, B or C phase.')
+		for phase in active:
+			load[f'constant_power_{phase}_real'] = watts / len(active)
+	else:
+		raise ValueError('Select a load, pqload, triplex_node or triplex_load for EV charging.')
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
@@ -220,17 +237,7 @@ def work(modelDir, inputDict):
 				#ccheck if the specified load name is in the tree
 				if loadName in nameToIndex:
 					key = nameToIndex[loadName]
-					obtype = tree[key].get("object", "")
-					if obtype in ['triplex_node', 'triplex_load']:
-						tree[key]['power_12_real'] = maxValueWatts
-						# tree[key]['power_12'] = maxValueWatts
-					elif obtype in ['load', 'pqload']:
-						# tree[key]['constant_power_A_real'] = maxValueWatts
-						tree[key]['constant_power_A_real'] = maxValueWatts/3
-						tree[key]['constant_power_B_real'] = maxValueWatts/3
-						tree[key]['constant_power_C_real'] = maxValueWatts/3
-					else:
-						raise Exception('Specified load name does not correspond to a load object. Make sure the object is of the following types: load, pqload, triplex_node, triplex_load.')
+					_setPeakLoad(tree[key], maxValueWatts)
 					# run gridlab-d simulation with specified load set to max value
 					omd['tree'] = tree
 					feederName2 = EV_LOAD_FEEDER
