@@ -143,6 +143,14 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertFalse((self.model / 'WPID.txt').exists())
         self.assertIn('Missing station', self.client.get('/checkConversion/tx/owner').get_json()['error'])
 
+    def test_matpower_import_keeps_unrelated_scripts(self):
+        other = self.model / 'analysis.m'
+        other.write_text('results = 1;')
+        response = self.post('/matpowerImport/owner', {'modelName': 'tx', 'networkNameM': 'case9',
+            'matFile': (io.BytesIO(b'case data'), 'case9.m')})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(other.read_text(), 'results = 1;')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

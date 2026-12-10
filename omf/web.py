@@ -2004,10 +2004,6 @@ def matpowerImport(owner):
 	if os.path.isfile(con_file_path):
 		return 'Another import into this model is still running', 423
 	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
-	# Delete existing .m files to not clutter model.
-	for filename in _safe_list_dir(model_dir):
-		if filename.endswith(".m"):
-			os.remove(os.path.join(model_dir, filename))
 	for error_path in error_paths:
 		if os.path.isfile(error_path):
 			os.remove(error_path)
