@@ -83,3 +83,11 @@ class SolarReportTests(unittest.TestCase):
                        solar_global=[0, 0], snowdepth=[0, 0], rainfall=[0, 0])
         report = self.report(**{'Climate_station.csv': climate})
         self.assertEqual(report['climate']['Wind Speed (m/s)'], [4.4704, 8.9408])
+
+    def test_capacitor_active_only_when_closed(self):
+        switches = {'switch' + phase: list(map(model.gridlabd._strClean, states))
+                    for phase, states in zip('ABC', [('CLOSED', 'OPEN'), ('OPEN', 'CLOSED'), ('OPEN', 'OPEN')])}
+        result = self.report(**{'Capacitor_bank.csv': dict(switches, phases=['ABC'] * 2)})
+        self.assertEqual(result['Capacitor_bank']['Cap1A'], [1, 0])
+        self.assertEqual(result['Capacitor_bank']['Cap1B'], [0, 1])
+        self.assertEqual(result['Capacitor_bank']['Cap1C'], [0, 0])

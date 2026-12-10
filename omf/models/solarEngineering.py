@@ -252,12 +252,9 @@ def work(modelDir, inputDict):
 			capName = key
 			newkey=capName.split(".")[0]
 			outData[newkey] ={}
-			outData[newkey]['Cap1A'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1B'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1C'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1A'] = rawOut[key]['switchA']
-			outData[newkey]['Cap1B'] = rawOut[key]['switchB']
-			outData[newkey]['Cap1C'] = rawOut[key]['switchC']
+			# The GridLAB-D CSV reader encodes OPEN as 1. The chart shows 1 when active (CLOSED).
+			for phase in 'ABC':
+				outData[newkey]['Cap1' + phase] = [1 - state for state in rawOut[key]['switch' + phase]]
 			outData[newkey]['CapPhases'] = rawOut[key]['phases'][0]
 	# The swing recorder follows the simulation step, including minute runs. Ignore
 	# optional blank lines and comments, retaining the last recorded measurement.
