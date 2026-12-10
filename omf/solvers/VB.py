@@ -230,7 +230,8 @@ class WH(VirtualBattery):
         random_numbers_2 = wh_random_numbers[:, 1].astype(int)
         random_numbers_3 = wh_random_numbers[:, 2].astype(float)
         for i in range(int(self.N_wh)):
-            water_draw[:, i] = (np.roll(m_water[:, random_numbers_1[i]], (1, random_numbers_2[i])) + m_water[:, random_numbers_1[i]] * 0.1 * (random_numbers_3[i] - 0.5))
+            profile = np.roll(m_water[:, random_numbers_1[i]], 1 + random_numbers_2[i])
+            water_draw[:, i] = profile * (1 + 0.1 * (random_numbers_3[i] - 0.5))
 
         first = -(
             np.matmul(theta_a, np.ones((1, self.N_wh)))
