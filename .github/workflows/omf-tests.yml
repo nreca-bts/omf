@@ -111,7 +111,6 @@ jobs:
 
 
   # Only runner-backed required platforms belong in this workflow.
-  # The optional macOS workflow runs independently after this workflow completes.
   summary:
     name: OMF test summary
     needs: [integration, windows]
@@ -129,6 +128,6 @@ jobs:
           | --- | --- |
           | Linux integration | $LINUX |
           | Windows smoke | $WINDOWS |
-          | macOS smoke | Advisory: [separate run history](https://github.com/${{ github.repository }}/actions/workflows/omf-macos.yml) |
+          | macOS smoke | Paused |
           EOF
           [[ "$LINUX" == success && "$WINDOWS" == success ]]
