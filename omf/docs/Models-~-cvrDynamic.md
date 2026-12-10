@@ -25,7 +25,7 @@ The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models o
 
 ### Inputs
 
-**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a `power_12` value written as `P+Qj` (for example `1607.04+635.894j`).
+**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a numeric or rectangular complex `power_12` value (for example `1607.04` or `1607.04-635.894j`).
 
 **Mode and costs**
 
@@ -180,7 +180,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 1. **Feeder preparation.**
     - The GridLAB-D clock is set to a single time step at 2013-01-01 00:00.
     - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
-    - Every `triplex_node` is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
+    - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
     - Recorders capture: real and reactive losses summed over overhead lines, underground lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
 2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.
 3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their total base power equals the level, and GridLAB-D solves the feeder at `baselineTap`.
