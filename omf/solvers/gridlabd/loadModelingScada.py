@@ -209,28 +209,22 @@ def _processScadaData(workDir, scadaPath, simStartDate, simLengthUnits):
 def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simStartDate, simLength, simLengthUnits):
 	'''read voltage vectors of 3 different phases, run gridlabd, and attach output to the feeder.'''
 	try:
-		timeStamp = [simStartDate['Date']]
-		for x in range (1, 8760):
-			timeStamp.append(timeStamp[x-1] + dt.timedelta(hours=1))
-		firstDateTime = timeStamp[1]
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseAVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorA[x]))+"+0j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseBVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorB[x]))+"-"+str("%0.4f"%float(random.uniform(6449,6460)))+"j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseCVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorC[x]))+"+"+str("%0.4f"%float(random.uniform(6449,6460)))+"j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
+		# GridLAB-D records hourly for day-based runs. Keep the entire
+		# supplied history for later reuse, including leap-day readings.
+		step = 'hours' if simLengthUnits == 'days' else simLengthUnits
+		interval = dt.timedelta(**{step: 1})
+		required = dt.timedelta(**{simLengthUnits: simLength}) / interval
+		count = len(voltVectorA)
+		if count < required or len(voltVectorB) != count or len(voltVectorC) != count:
+			raise ValueError("Each voltage phase must cover the same simulation interval.")
+		firstDateTime = simStartDate['Date']
+		timeStamp = [firstDateTime + i * interval for i in range(count)]
+		for phase, vector in zip('ABC', (voltVectorA, voltVectorB, voltVectorC)):
+			with open(pJoin(workDir, "gridlabD", f"phase{phase}Voltage.player"), "w") as voltFile:
+				for timestamp, value in zip(timeStamp, vector):
+					imaginary = '+0' if phase == 'A' else ('-' if phase == 'B' else '+') + f'{random.uniform(6449,6460):.4f}'
+					voltage = f'{float(value):.2f}{imaginary}j'
+					voltFile.write(f"{timestamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{voltage}\n")
 		with open(feederPath, "r") as jsonIn:
 			feederJson = json.load(jsonIn)
 			tree = feederJson.get("tree", {})

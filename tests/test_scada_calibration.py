@@ -59,6 +59,17 @@ class CalibrationTests(unittest.TestCase):
         saved = self.calibrate({'tree': self.tree})
         self.assertIn('PST,1.0', saved['attachments']['subScada.player'])
 
+    def test_voltage_players_and_clock_share_the_requested_start_and_step(self):
+        self.feeder.write_text(json.dumps({'tree': self.tree, 'attachments': {}}))
+        output, success = scada.attachVolts(self.path, self.feeder, [7200, 7190], [-3600] * 2,
+                                            [-3600] * 2, self.start, 2, 'minutes')
+        self.assertTrue(success)
+        saved = json.loads(Path(output).read_text())
+        self.assertEqual(saved['tree']['1']['starttime'], "'2020-01-01 00:00:00'")
+        self.assertEqual(saved['tree']['1']['stoptime'], "'2020-01-01 00:02:00'")
+        self.assertEqual(saved['attachments']['phaseAVoltage.player'].splitlines(),
+                         ['2020-01-01 00:00:00 PST,7200.00+0j', '2020-01-01 00:01:00 PST,7190.00+0j'])
+
     def test_recalibration_keeps_one_player_and_recorder(self):
         self.tree['3'] = dict(object='load', name='ld', phases='AN', constant_power_A='3+4j')
         self.tree['4'] = dict(object='player', name='another', property='value', file='a.csv')
