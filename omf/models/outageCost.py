@@ -351,15 +351,15 @@ def dependentDurationDistribution(depDist, durCause, causefault, durTime, start,
 	# duration dependence on cause
 	if (depDist == '0' or depDist == '1' or depDist == '2' or depDist == '4'):
 		avgDuration, med1, var1, stdDuration = depDistData(durCause, causefault, avgDuration, stdDuration)
-	else: med1, var1 = 0.0
+	else: med1, var1 = 0.0, 0.0
 	# duration dependence on time
 	if (depDist == '0' or depDist == '1' or depDist == '3' or depDist == '5'):
 		avgDuration, med2, var2, stdDuration = depDistData(durTime, start, avgDuration, stdDuration)
-	else: med2, var2 = 0.0
+	else: med2, var2 = 0.0, 0.0
 	# duration dependence on location
 	if (depDist == '0' or depDist == '2' or depDist == '3' or depDist == '6'):
 		avgDuration, med3, var3, stdDuration = depDistData(durLocation, location, avgDuration, stdDuration)
-	else: med3, var3 = 0.0
+	else: med3, var3 = 0.0, 0.0
 
 	# find the 'total' the average and standard deviation based on how many variables are dependent
 	if depDist == '0':
