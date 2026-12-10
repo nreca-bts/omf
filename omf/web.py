@@ -1671,14 +1671,15 @@ def shareModel():
 	''' Share a model with other users by granting them read-only access. '''
 	owner = request.form.get("user")
 	model_name = request.form.get("modelName")
-	# Parse and deduplicate the email list (None if empty)
-	raw_emails = request.form.getlist("email")
-	emails = list(set(raw_emails)) if raw_emails else None
-	# Validate all emails before proceeding — use a single generic error to prevent user enumeration
-	if emails is not None:
-		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not _is_storable_username(e) or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
-		if invalid_emails:
+	# Resolve the same account spelling as login before checking ownership or deduplicating.
+	emails = []
+	for address in request.form.getlist("email"):
+		account = _account_name(address)
+		if account is None or account in (owner, 'admin'):
 			return 'One or more emails are invalid or not registered', 400
+		if account not in emails:
+			emails.append(account)
+	emails = emails or None
 	# Reject sharing while the model is running
 	status = models.__neoMetaModel__.getStatus(path_manager.join('data', 'Model', owner, model_name))
 	if status == 'running':

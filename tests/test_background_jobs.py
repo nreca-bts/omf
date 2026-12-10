@@ -251,6 +251,14 @@ class BackgroundJobTests(unittest.TestCase):
         models = render.call_args.kwargs['models']
         self.assertEqual({(item['owner'], item['name']) for item in models}, {('owner', 'tx'), ('public', 'demo')})
 
+    def test_share_resolves_login_spelling_and_deduplicates_accounts(self):
+        (self.root / 'data/User/Some.One@example.com.json').write_text('{"username":"Some.One@example.com"}')
+        form = {'user': 'owner', 'modelName': 'tx',
+                'email': ['Some.One@example.com', 'some.one@EXAMPLE.COM']}
+        self.assertEqual(self.post('/shareModel', form).get_json(), ['Some.One@example.com'])
+        form['email'] = 'OWNER'
+        self.assertEqual(self.post('/shareModel', form).status_code, 400)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
