@@ -132,6 +132,8 @@ def work(modelDir, inputDict):
 	outData['numScenarios'] = numCols+1
 	totalLoad = np.zeros(numRows)
 	totalCriticalLoad = np.zeros(numRows)
+	workbook = Workbook()
+	workbook.active.title = "Results Summary and Inputs"
 	for i in range(0,1+numCols):
 		indexString = str(i+1)
 		if i == numCols:
@@ -633,9 +635,8 @@ def work(modelDir, inputDict):
 
 		#todo: decide on ProForma output type (excel, html, or both)
 
-		workbook = Workbook()
-		worksheet = workbook.active
-		worksheet.title = "Results Summary and Inputs"
+		# Keep the combined scenario on the original summary sheet for existing workbook users.
+		worksheet = workbook.active if numCols == 1 or i == numCols else workbook.create_sheet("Building " + indexString)
 
 		thin_side = Side(style='thin', color='000000')
 		cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
@@ -925,7 +926,6 @@ def work(modelDir, inputDict):
 		write_table(annual_values_proforma,"",excel_row,excel_col)
 		excel_row += len(annual_values_proforma) + 1
 
-		workbook.save(os.path.join(modelDir,"ProForma.xlsx"))
 
 		#helper function for generating output graphs
 		def makeGridLine(x,y,color,name):
@@ -1098,6 +1098,7 @@ def work(modelDir, inputDict):
 			#todo: test reopt.jl updates with multiple loads
 			break # if we only have a single load, don't run an additional combined load shape run.
 
+	workbook.save(os.path.join(modelDir, "ProForma.xlsx"))
 	return outData
 
 def runtimeEstimate(modelDir):
