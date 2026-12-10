@@ -1939,15 +1939,40 @@ def checkConversion(modelName, owner):
 	return jsonify(exists=False)
 
 
+def _conversion_job(marker):
+	'''Reserve the upload slot before touching source files or starting a worker.'''
+	def decorate(func):
+		@wraps(func)
+		def wrapper(owner, **kwargs):
+			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
+			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
+				abort(404)
+			path = Path(directory, marker)
+			try:
+				path.touch(exist_ok=False)
+			except FileExistsError:
+				return 'Another conversion is still running', 423
+			started = False
+			try:
+				_cleanup_error_files(directory)
+				response = func(owner, **kwargs)
+				started = response == 'Success'
+				return response
+			finally:
+				# The worker owns the marker once the route acknowledges startup.
+				if not started:
+					path.unlink(missing_ok=True)
+		return wrapper
+	return decorate
+
+
 @app.route("/milsoftImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def milsoftImport(owner):
 	''' API for importing a milsoft feeder. '''
 	modelName = request.form.get("modelName","")
-	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_filepath):
-		os.remove(error_filepath)
 	feederName = secure_filename(str(request.form.get('feederNameM', 'feeder'))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -1996,30 +2021,20 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 @app.route("/matpowerImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def matpowerImport(owner):
 	''' API for importing a MATPOWER network. '''
 	modelName = request.form.get('modelName', '')
-	model_dir, con_file_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'ZPID.txt')]
-	# Refuse a second import while one runs: it would delete the running import's file, and whichever finished first would remove the other's ZPID.txt.
-	if os.path.isfile(con_file_path):
-		return 'Another import into this model is still running', 423
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
-	for error_path in error_paths:
-		if os.path.isfile(error_path):
-			os.remove(error_path)
 	networkName = secure_filename(str(request.form.get('networkNameM', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')):
 		return 'Name already exists', 409
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	request.files['matFile'].save(network_filepath)
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
 	try:
 		importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
 		importProc.start()
 	except Exception:
-		Path(con_file_path).unlink(missing_ok=True)
 		app.logger.exception('Could not start MATPOWER import')
 		return 'Could not start MATPOWER import', 500
 	return 'Success'
@@ -2065,21 +2080,10 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 @app.route("/cimImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def cimImport(owner):
 	''' API for importing a CGMES/CIM network through pandapower. '''
 	modelName = request.form.get('modelName', '')
-	model_dir = path_manager.join('data', 'Model', owner, modelName)
-	con_file_path = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
-	# Refuse a second import while one runs, as matpowerImport does.
-	if os.path.isfile(con_file_path):
-		return 'Another import into this model is still running', 423
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
-	for filename in _safe_list_dir(model_dir):
-		if filename.startswith('cim_import_'):
-			os.remove(os.path.join(model_dir, filename))
-	for error_path in error_paths:
-		if os.path.isfile(error_path):
-			os.remove(error_path)
 	networkName = secure_filename(str(request.form.get('networkNameC', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	cgmes_version = request.form.get('cgmesVersion', '2.4.15')
@@ -2102,10 +2106,13 @@ def cimImport(owner):
 		cim_filepaths.append(filepath)
 	if len(cim_filepaths) == 0:
 		return 'No files provided', 400
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
-	importProc = Process(target=_cim_import_background, args=[owner, modelName, networkName, networkNum, cgmes_version, cim_filepaths])
-	importProc.start()
+	try:
+		importProc = Process(target=_cim_import_background, args=[owner, modelName, networkName, networkNum, cgmes_version, cim_filepaths])
+		importProc.start()
+	except Exception:
+		for path in cim_filepaths:
+			Path(path).unlink(missing_ok=True)
+		raise
 	return 'Success'
 
 
@@ -2161,12 +2168,10 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 @app.route("/gridlabdImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def gridlabdImport(owner):
 	'''This function is used for gridlabdImporting'''
 	modelName = request.form.get("modelName","")
-	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_path):
-		os.remove(error_path)
 	# Handle request objects
 	feederName = secure_filename(str(request.form.get("feederNameG",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
@@ -2210,12 +2215,10 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 @app.route("/opendssImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def dssImport(owner):
 	'''This function is used for opendss importing in distnetviz'''
 	modelName = request.form.get("modelName","")
-	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_path):
-		os.remove(error_path)
 	feederName = secure_filename(str(request.form.get("feederNameOpendss",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -2361,12 +2364,10 @@ def _background_load_modeling_ami(owner, modelName, feederName, loadName):
 @app.route("/cymeImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def cymeImport(owner):
 	''' API for importing a cyme feeder. '''
 	modelName = request.form.get("modelName","")
-	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_filepath):
-		os.remove(error_filepath)
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	feederName = secure_filename(str(request.form.get("feederNameC",""))) or 'feeder'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -2510,7 +2511,7 @@ def networkData(owner, modelName, networkName):
 
 def _cleanup_error_files(model_dir):
 	'''Remove leftover error files from previous runs.'''
-	for name in ['gridError.txt', 'error.txt', 'weatherError.txt']:
+	for name in ['gridError.txt', 'error.txt', 'weatherError.txt', 'matError.txt', 'cimError.txt']:
 		try:
 			os.remove(os.path.join(model_dir, name))
 		except FileNotFoundError:

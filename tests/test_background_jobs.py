@@ -173,6 +173,27 @@ class BackgroundJobTests(unittest.TestCase):
         web._cancel_pid_processes(self.model)
         kill.assert_called_once_with(12345678, web.signal.SIGTERM)
 
+    def test_feeder_upload_owns_its_slot_until_the_worker_finishes(self):
+        (self.model / 'error.txt').write_text('old AMI failure')
+        def upload(data):
+            return self.post('/gridlabdImport/owner', {'modelName': 'tx', 'feederNameG': 'first',
+                'glmFile': (io.BytesIO(data), 'first.glm')})
+        with patch.object(web, 'Process') as worker:
+            self.assertEqual(upload(b'original').status_code, 200)
+            self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
+            self.assertEqual(upload(b'second').status_code, 423)
+            worker.return_value.start.assert_called_once()
+        self.assertEqual((self.model / 'first.glm').read_bytes(), b'original')
+
+    def test_failed_conversion_start_releases_the_slot(self):
+        self.assertEqual(self.post('/opendssImport/owner', {'modelName': 'tx'}).status_code, 400)
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+        with patch.object(web, 'Process', side_effect=OSError('cannot start')), \
+                patch.dict(web.app.config, TESTING=True), self.assertRaises(OSError):
+            self.post('/cimImport/owner', {'modelName': 'tx', 'cimFiles': (io.BytesIO(b'<a/>'), 'in.xml')})
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+        self.assertEqual(list(self.model.glob('cim_import_*')), [])
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
