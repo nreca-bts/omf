@@ -117,6 +117,17 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
+def _curve(modelDir, inputs, key, label, count):
+	"""Read one finite value per period before computing limits or dispatch."""
+	lines = [line.strip() for line in inputText(modelDir, inputs, key).splitlines() if line.strip()]
+	if key == 'demandCurveDataFileName':
+		# Preserve the existing first-column convention for demand.
+		lines = [row[0] for row in csv.reader(lines)]
+	values = [float(value) for value in lines]
+	if len(values) != count or not np.isfinite(values).all():
+		raise ValueError(f"{label} must contain {count} finite values.")
+	return values
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. The stacked mode values the fleet across stacked services instead of monthly peak shaving. '''
 
@@ -125,13 +136,14 @@ def work(modelDir, inputDict):
 	# derConsumer pass neither key and run the dispatch.
 	stacked = inputDict.get('mode', 'stacked' if inputDict.get('modelType') == 'vbatStacked' else 'dispatch') == 'stacked'
 	
-	## Remove old input files if necessary, and the input copies (demand.csv, temperature.csv, inputCsv.csv) that older versions saved
-	inputFileNames = ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']
-	for FileName in inputFileNames:
-		try:
-			os.remove(pJoin(modelDir, FileName))
-		except OSError:
-			pass
+	# Older models may use these generated filenames for active inputs.
+	inputPaths = {os.path.realpath(pJoin(modelDir, name)) for key, name in inputDict.items()
+		if key.endswith('DataFileName') and name}
+	randomPath = pJoin(modelDir, 'water_heater_random_numbers.csv')
+	for name in ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']:
+		path = pJoin(modelDir, name)
+		if os.path.realpath(path) not in inputPaths and os.path.isfile(path):
+			os.remove(path)
 
 	if stacked:
 		## Get the hourly load and regulation prices and, for the G&T Peak Charge, the G&T system's hourly load
@@ -140,35 +152,28 @@ def work(modelDir, inputDict):
 			raise ValueError("Input CSV must contain hours 1 through 8760 in order.")
 		gt_demand = []
 		if inputDict["payment_structure"] == "gt":
-			lines = inputText(modelDir, inputDict, 'gt_demandCurveDataFileName').splitlines()
-			gt_demand = [float(line) for line in lines if line.strip()]
-			if len(gt_demand) != len(input_df):
-				raise ValueError("G&T Curve must contain 8760 hourly loads.")
+			gt_demand = _curve(modelDir, inputDict, 'gt_demandCurveDataFileName', 'G&T Curve', 8760)
 	else:
-		## Process the demand curve data
-		demand = [float(r[0]) for r in csv.reader(inputText(modelDir, inputDict, 'demandCurveDataFileName').splitlines())]
-		assert len(demand) == 8760
-
-		## Get the energy rate curve from the inputs
-		energy_rate_array = np.asarray([float(value) for value in inputText(modelDir, inputDict, 'energyRateCurveDataFileName').split('\n') if value.strip()])
-		out['energyRateCurve'] = energy_rate_array.tolist()
-
-		## Get the monthly demand charge array from the inputs
-		monthly_demand_charges = [float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()]
+		demand = _curve(modelDir, inputDict, 'demandCurveDataFileName', 'Demand Curve', 8760)
+		out['energyRateCurve'] = _curve(modelDir, inputDict, 'energyRateCurveDataFileName', 'Energy Rate Curve', 8760)
+		energy_rate_array = np.asarray(out['energyRateCurve'])
+		monthly_demand_charges = _curve(modelDir, inputDict, 'monthlyDemandChargesDataFileName', 'Monthly Demand Charges', 12)
 		out['monthlyDemandCharges'] = monthly_demand_charges
 
-	## Process the temperature curve data. A temperature of 999.0 is missing and becomes the setpoint.
-	lines = inputText(modelDir, inputDict, 'tempCurveDataFileName' if stacked else 'temperatureCurveDataFileName').split('\n')
-	temperatures = [float(x) if x != '999.0' else float(inputDict['setpoint']) for x in lines if x != '']
-	assert len(temperatures) == 8760
+	# Preserve the documented 999.0 missing-temperature marker.
+	tempKey = 'tempCurveDataFileName' if stacked else 'temperatureCurveDataFileName'
+	lines = inputText(modelDir, inputDict, tempKey).splitlines()
+	temperatures = [float(inputDict['setpoint']) if t == '999.0' else float(t) for t in lines if t.strip()]
+	if len(temperatures) != 8760 or not np.isfinite(temperatures).all():
+		raise ValueError('Temperature Curve must contain 8760 finite values.')
 
 	if inputDict['load_type'] == '4': ## Water Heater
 		## The water heater code in the VB solver will additionally return an array of random numbers used to describe the water draw rate
 		P_lower, P_upper, E_UL, wh_random_numbers = pyVbat(temperatures, modelDir, inputDict)
 		
 		## Save the random numbers to the model directory. This allows the user to reuse the same random numbers to reproduce the water heater results, if desired.
-		df_random_numbers = pd.DataFrame(wh_random_numbers)
-		df_random_numbers.to_csv(modelDir+'/water_heater_random_numbers.csv', index=False, header=False)
+		if os.path.realpath(randomPath) not in inputPaths:
+			pd.DataFrame(wh_random_numbers).to_csv(randomPath, index=False, header=False)
 	else:
 		P_lower, P_upper, E_UL = pyVbat(temperatures, modelDir, inputDict)
 
