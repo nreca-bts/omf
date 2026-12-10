@@ -11,9 +11,13 @@ import matplotlib.cm as cm
 import networkx as nx
 import numpy as np
 from pypower.api import ppoption, runpf
-from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS
+from pypower.ext2int import ext2int
+from pypower.int2ext import int2ext
+from pypower.makeYbus import makeYbus
+from pypower.pfsoln import pfsoln
+from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, QT
 from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
-from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN
+from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG
 from omf import transmission as network
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -43,6 +47,25 @@ def _solverOptions(inputs):
 	return options, int(limits) if mode == 'AC' else 0
 
 
+def _fixedVoltageSolution(case):
+	"""Evaluate AC injections when every energized bus has a fixed voltage and angle."""
+	# PYPOWER's iterative methods cannot take a norm of an empty mismatch
+	# vector. Use its usual network and dispatch calculations at the known V.
+	branch = case['branch']
+	branch = np.pad(branch, ((0, 0), (0, max(0, QT + 1 - branch.shape[1]))))
+	internal = ext2int({**case, 'branch': branch})
+	base, bus, gen, branch = (internal[key] for key in ('baseMVA', 'bus', 'gen', 'branch'))
+	bus[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
+	voltage = bus[:, VM] * np.exp(1j * np.deg2rad(bus[:, VA]))
+	admittance = makeYbus(base, bus, branch)
+	internal['bus'], internal['gen'], internal['branch'] = pfsoln(
+		base, bus, gen, branch, *admittance, voltage, np.arange(len(bus)), [], [])
+	results = int2ext(internal)
+	offline = results['order']['gen']['status']['off']
+	results['gen'][np.ix_(offline, [PG, QG])] = 0
+	return results
+
+
 def _solve(case, graph, options, limits):
 	"""Apply reactive limits to voltage-controlled buses, re-solving after each conversion."""
 	bus, gen = case['bus'], case['gen']
@@ -58,7 +81,11 @@ def _solve(case, graph, options, limits):
 			groups.setdefault(gen[i, GEN_BUS], []).append(i)
 	limited = []
 	while True:
-		results, success = runpf(case, options)
+		if (not options['PF_DC'] and np.isin(bus[:, BUS_TYPE], [REF, NONE]).all() and
+				np.isin(bus[bus[:, BUS_TYPE] == REF, BUS_I], gen[gen[:, GEN_STATUS] > 0, GEN_BUS]).all()):
+			results, success = _fixedVoltageSolution(case), True
+		else:
+			results, success = runpf(case, options)
 		if not success and not options['PF_DC']:
 			bus[:, VM], bus[:, VA] = 1, 0
 			results, success = runpf(case, options)
