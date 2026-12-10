@@ -304,7 +304,7 @@
 					{% for values in allOutputDataDict["AMI_tableValues"] %}
 					<tr>
 						{% for val in values %}
-						<td>{{ val }}</td>
+						<td>{{ 'Unknown' if val is none else val }}</td>
 						{% endfor %}
 					</tr>
 					{% endfor %}

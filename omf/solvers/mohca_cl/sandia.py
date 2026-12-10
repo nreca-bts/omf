@@ -63,7 +63,7 @@ def hosting_cap(
     logger.info('*** Start of Run')
 
     t1 = time.perf_counter()
-    input_data = pd.read_csv(input_csv_path)
+    input_data = pd.read_csv(input_csv_path, converters={'busname': str})
     t2 = time.perf_counter()
     logger.info("Elapsed Load Time: %f", t2-t1)
 
