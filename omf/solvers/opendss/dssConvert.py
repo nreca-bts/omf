@@ -493,7 +493,7 @@ def evilDssTreeToGldTree(dssTree):
 						'name': name
 					}
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','!CMD'])
-			elif ob.get('object','').split('.')[0]=='vsource':
+			elif ob.get('object','').split('.')[0]=='vsource' and 'bus1' in ob:
 				obtype, name = ob['object'].split('.')
 				conn, connCode = _splitBus(ob.get('bus1'))
 				gldTree[str(g_id)] = {
@@ -503,18 +503,17 @@ def evilDssTreeToGldTree(dssTree):
 					'!CONNCODE': connCode
 				}
 				_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus1'])
-			elif ob['!CMD'] in ['edit','open','close']:
-				#TODO: handle edited objects? maybe just extend the 'new' block (excluding vsource) because the functionality is basically the same.
-				warnings.warn(f"Ignored 'edit' command: {ob}")
-			elif ob['!CMD'] not in ['new', 'setbusxy', 'edit']:
+			else:
 				#command-like objects.
 				gldTree[str(g_id)] = {
 					'object': '!CMD',
 					'name': ob['!CMD']
 				}
+				# 'object' identifies the OMD row type. Keep the command's DSS
+				# target separately so edits and switch operations retain their order.
+				if 'object' in ob:
+					gldTree[str(g_id)]['!TARGET'] = ob['object']
 				_extend_with_exc(ob, gldTree[str(g_id)], ['!CMD', 'object', 'name'])
-			else:
-				warnings.warn(f"Ignored {ob}")
 			g_id += 1
 		except:
 			raise Exception(f"\n\nError encountered on parsing object {ob}\n")
@@ -817,7 +816,9 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				new_ob = {
 					'!CMD': ob['name'],
 				}
-				_extend_with_exc(ob, new_ob, ['!CMD', 'name', 'object','latitude','longitude'])
+				if '!TARGET' in ob:
+					new_ob['object'] = ob['!TARGET']
+				_extend_with_exc(ob, new_ob, ['!CMD', '!TARGET', 'name', 'object','latitude','longitude'])
 				dssTree.append(new_ob)
 			else:
 				print(f"Unprocessed object: {ob}")

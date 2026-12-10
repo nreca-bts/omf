@@ -16,3 +16,14 @@ new object=regcontrol.reg transformer=t bus=secondary
 new object=load.a bus1=secondary
 """
         self.assertEqual(round_trip(text), convert.dssToTree(text, is_path=False))
+
+    def test_edit_and_switch_commands_keep_their_targets_and_order(self):
+        text = """new object=circuit.test bus1=a
+edit object=vsource.source pu=1.04
+new object=line.a bus1=a bus2=b
+open object=line.a term=1
+close object=line.a term=1
+edit object=line.a normamps=50
+open object=line.a term=1
+"""
+        self.assertEqual(round_trip(text), convert.dssToTree(text, is_path=False))
