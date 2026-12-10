@@ -170,10 +170,11 @@ def chooseOpenSwitch(potentiallyViable):
 		openSwitch = None
 	return openSwitch
 
-def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSwitch, tieLines, bestTies, bestReclosers, workDir, goTo2, goTo3, terminate, index, radial):
+def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSwitch, tieLines, bestTies, bestReclosers, workDir, goTo2, goTo3, terminate, index, radial, faultEnd=None):
 	'Step 4: Close open switches and open closed switches to power unpowered connected components'
 	biggestKey = max([safeInt(x) for x in tree.keys()])
 	tree2 = tree.copy()
+	initialCuts = len(bestReclosers)
 	# continue the algorithm until there are no more switches in the subset of potentially viable open switches
 	if openSwitch != None:
 		# find the node of the switch in the unpowered subtree
@@ -186,7 +187,9 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 			adjacList, reclosers, vertices = adjacencyList(tree)
 			# check if the faulted node is in the same subtree as the node connected to the unpowered subtree
 			subtree = getMaxSubtree(adjacList, tieNode)
-			if tieNode == faultedNode:
+			# Trial cuts must leave both ends of the fault outside the tie's section.
+			if (tieNode == faultedNode or (faultEnd in subtree and faultedNode not in subtree)
+					or (radial == 'True' and len(bestReclosers) > initialCuts and faultedNode in subtree)):
 				goTo3 = True
 				del potentiallyViable[0]
 			elif faultedNode in subtree:
@@ -208,18 +211,7 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 									tree, bestReclosers, found = removeRecloser(tree, tree2, recloser, bestReclosers, found)
 									break
 						if found == True:
-							if radial == 'True':
-								goTo2 = True
-								bestTies.append(openSwitch)
-								index += 1
-								tree[str(biggestKey*10 + index)] = {'object':openSwitch.get('object',''), 'phases':openSwitch.get('phases',''), 'name':openSwitch.get('name',''), 'from':openSwitch.get('from',''), 'to':openSwitch.get('to','')}
-								entry = 0
-								while entry < tieLines.shape[0]:
-									if openSwitch.get('name', '') == tieLines.loc[entry, 'name']:
-										tieLines.drop(tieLines.index[[entry]], inplace=True)
-										tieLines = tieLines.reset_index(drop=True)
-										break
-									entry += 1
+							# Recheck connectivity before closing, even on nominally radial feeders.
 							break
 						row -= 1
 					break
@@ -240,6 +232,10 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 						tieLines = tieLines.reset_index(drop=True)
 						break
 					entry += 1
+		if goTo3:
+			# A rejected candidate must not change topology for the next one.
+			tree = tree2
+			del bestReclosers[initialCuts:]
 	# if the subset of potentially viable switches is empty, end the algorithm
 	else:
 		terminate = True
@@ -273,7 +269,7 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 		while viable:
 			tree, viable, tieLines, closed, opened, changed, _, _, index = addTieLines(
 				tree, fault, viable, unpowered, powered, chooseOpenSwitch(viable), tieLines,
-				closed, opened, None, False, False, False, index, radial)
+				closed, opened, None, False, False, False, index, radial, faultEnd=line['to'])
 			if changed:
 				break
 		else:

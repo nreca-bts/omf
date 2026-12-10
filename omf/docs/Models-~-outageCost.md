@@ -22,9 +22,9 @@ Click **Run Model**. With the default 200-second threshold, the example has 363 
 | SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.21875 |
 | CAIDI | Minutes per sustained customer interruption | 66.59780 | 84.68376 |
 | ASAI | Fraction of customer service time available | 0.99976 | 0.99980 |
-| MAIFI | Momentary interruptions per customer per year | 106.45833 | 41.44792 |
+| MAIFI | Momentary interruptions per customer per year | 106.45833 | 38.64583 |
 
-FLISR isolated 830 faults and could not isolate 218. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
+FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
 ### Inputs
 
@@ -124,8 +124,8 @@ A 10-minute sustained outage affecting 20 meters contributes 200 customer-minute
 
 The model estimates restoration independently for each fault. It reuses the result for repeated faults on the same line within a run.
 
-1. Match `Object Name` to a feeder line. Start with the original feeder topology and exclude links marked open.
-2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections and check that the fault stays isolated.
+1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Exclude links marked open or with all modeled phases open.
+2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
 3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. Keep any meter the model cannot match to a powered node.
 4. Recalculate all five indices using the remaining interruptions and the original reporting years.
 

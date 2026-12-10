@@ -39,3 +39,14 @@ class FlisrTopologyTests(unittest.TestCase):
         self.assertEqual(plan['powered'], {'s', 'c', 'd', 'n'})
         self.tree['3'].update(phases='C', phase_C_state='OPEN')
         self.assertFalse(flisr.switchingPlan(self.tree, self.ties, 'fault')['isolated'])
+
+    def test_tie_with_parallel_fault_path_is_rejected_without_trial_cuts(self):
+        self.tree['6'] = link('parallel', 'b', 'c', 'line')
+        for radial in ('True', 'False'):
+            plan = flisr.switchingPlan(self.tree, self.ties, 'fault', radial)
+            self.assertTrue(plan['isolated'])
+            self.assertEqual(plan['powered'], {'s'})
+            self.assertEqual(plan['bestTies'], [])
+            self.assertEqual(plan['bestReclosers'], [self.tree['2']])
+            self.assertIn('4', plan['tree'])
+            self.assertEqual(len(plan['tieLines']), 1)
