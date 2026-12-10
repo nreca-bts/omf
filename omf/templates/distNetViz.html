@@ -554,7 +554,6 @@
                     <form onsubmit="submitForm({formId:'blankFeederForm'}); return false;" action="{{ url_for('newBlankFeeder', owner=thisOwner) }}" id="blankFeederForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
-                        <input type="hidden" name="referrer" value="distribution"/>
                         <table>
                             <tbody>
                                 <tr><th colspan="2">New Blank Feeder</th></tr>
@@ -732,7 +731,6 @@
                     action="{{ url_for('loadModelingAmi', owner=thisOwner, feederName=thisFeederName) }}" id="amiForm">
                         <input type="hidden" id="feederNum" name="feederNum" value="{{thisFeederNum}}"/>
                         <input type="hidden" id="modelName" name="modelName" value="{{thisModelName}}"/>
-                        <!--<input type="hidden" name="referrer" value="distribution"/>-->
                         <table>
                             <tbody>
                                 <tr>
@@ -3238,17 +3236,12 @@ async function loadFeeder(serverFeederName, serverModelName, owner) {
     });
     if (submitForm === false) return;
     modal.clearAndAddMessage('Loading feeder from the server...');
-    let formData = new FormData();
-    formData.set('referrer', 'distribution');
     $.ajax({
         type: "POST",
         // {owner} is correct. {owner} is either "public" to load from public feeders or <current user> to load from the users feeders. {gThisOwner}
         // is correct because I am overwriting THIS feeder file, which is either publicly owned or owned by the current user. {gThisOwner} cannot be
         // {gCurrentUser} because then I can't overwrite public files as the admin.
         url: routeUrl('/loadFeeder', serverFeederName, serverModelName, gThisModelName, gThisFeederNum, owner, gThisOwner),
-        data: formData,
-        processData: false,
-        contentType: false,
     }).done(function() {
         if (!cancelled) { // This is to prevent this modal from overwriting the active save modal
             modal.clearAndAddMessage('Success. This feeder has been overwritten with the selected feeder.');

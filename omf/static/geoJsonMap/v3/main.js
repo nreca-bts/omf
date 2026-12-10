@@ -60,19 +60,23 @@ function main() {
  */
 /**
  * - Describe the simulation engine for the top bar: the engine the model runs, or the engine the feeder was built for, and a warning
- *   when the two differ, unless the model converts feeders of that format. gModelEngine, gModelFormats and gFeederFormat are set by the
- *   /displayMap route; other pages that load this script lack them.
+ *   when the model does not take feeders of that format: the formats it lists, else its engine's. gModelEngine, gModelFormats and
+ *   gFeederFormat are set by the /displayMap route; other pages that load this script lack them.
  * @returns {string}
  */
 function getEngineLabel() {
     const modelEngine = typeof gModelEngine === 'undefined' ? null : gModelEngine;
     const modelFormats = typeof gModelFormats === 'undefined' || gModelFormats === null ? [] : gModelFormats;
     const feederFormat = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
-    if (modelEngine && feederFormat && modelEngine !== feederFormat) {
-        if (modelFormats.includes(feederFormat)) {
+    if (modelEngine && feederFormat) {
+        const formats = modelFormats.length ? modelFormats : [modelEngine];
+        if (!formats.includes(feederFormat)) {
+            const takes = formats.includes(modelEngine) ? `runs ${modelEngine}` : `takes ${formats.join(' or ')} feeders`;
+            return ` (model ${takes}, but this feeder is in ${feederFormat} format)`;
+        }
+        if (modelEngine !== feederFormat) {
             return ` (model runs ${modelEngine} and converts this ${feederFormat} feeder)`;
         }
-        return ` (model runs ${modelEngine}, but this feeder is in ${feederFormat} format)`;
     }
     if (modelEngine) {
         return ` (${modelEngine})`;
@@ -394,7 +398,12 @@ function addGeocoding() {
 
 function createHelpMenu() {
     const anchor = document.createElement('a');
-    anchor.href = 'https://github.com/dpinney/omf/wiki/Tools-~-gridEdit';
+    // - A standalone map from omf.geo.map_omd opens from disk, where the app's /docs pages do not exist
+    if (location.protocol.startsWith('http')) {
+        anchor.href = '/docs/Other-~-gridEdit';
+    } else {
+        anchor.href = 'https://github.com/dpinney/omf2/blob/master/omf/docs/Other-~-gridEdit.md';
+    }
     anchor.textContent = 'Help';
     anchor.target = '_blank';
     const button = new IconLabelButton({text: anchor});

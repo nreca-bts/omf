@@ -5,7 +5,14 @@ pandapower representations.
 
 import os, json, tempfile, shutil, fileinput, webbrowser
 import networkx as nx
+import numpy as np
 import omf
+
+# The bus, gen and branch tables of a network, with each table's keys in MATPOWER column order.
+_MATPOWER_COLUMNS = {
+	'bus': ['bus_i', 'type', 'Pd', 'Qd', 'Gs', 'Bs', 'area', 'Vm', 'Va', 'baseKV', 'zone', 'Vmax', 'Vmin'],
+	'gen': ['bus', 'Pg', 'Qg', 'Qmax', 'Qmin', 'Vg', 'mBase', 'status', 'Pmax', 'Pmin', 'Pc1', 'Pc2', 'Qc1min', 'Qc1max', 'Qc2min', 'Qc2max', 'ramp_agc', 'ramp_10', 'ramp_30', 'ramp_q', 'apf'],
+	'branch': ['fbus', 'tbus', 'r', 'x', 'b', 'rateA', 'rateB', 'rateC', 'ratio', 'angle', 'status', 'angmin', 'angmax']}
 
 def parse(inputStr, filePath=True):
 	''' Parse a MAT into an omf.network json. This is so we can walk the json, change things in bulk, etc.
@@ -166,17 +173,9 @@ def _pandapower_net_to_omt(pp_net):
 		"gen": {},
 		"branch": {}
 	}
-	bus_keys = ['bus_i', 'type', 'Pd', 'Qd', 'Gs', 'Bs', 'area', 'Vm', 'Va', 'baseKV', 'zone', 'Vmax', 'Vmin']
-	gen_keys = ['bus', 'Pg', 'Qg', 'Qmax', 'Qmin', 'Vg', 'mBase', 'status', 'Pmax', 'Pmin', 'Pc1', 'Pc2',
-		'Qc1min', 'Qc1max', 'Qc2min', 'Qc2max', 'ramp_agc', 'ramp_10', 'ramp_30', 'ramp_q', 'apf']
-	branch_keys = ['fbus', 'tbus', 'r', 'x', 'b', 'rateA', 'rateB', 'rateC', 'ratio', 'angle', 'status',
-		'angmin', 'angmax']
-	for i, row in enumerate(mpc.get('bus', [])):
-		network['bus'][str(i + 1)] = _matpower_row_to_dict(row, bus_keys)
-	for i, row in enumerate(mpc.get('gen', [])):
-		network['gen'][str(i + 1)] = _matpower_row_to_dict(row, gen_keys)
-	for i, row in enumerate(mpc.get('branch', [])):
-		network['branch'][str(i + 1)] = _matpower_row_to_dict(row, branch_keys)
+	for table, keys in _MATPOWER_COLUMNS.items():
+		for i, row in enumerate(mpc.get(table, [])):
+			network[table][str(i + 1)] = _matpower_row_to_dict(row, keys)
 	if not network['bus']:
 		raise ValueError('CGMES/CIM files did not produce any buses.')
 	_add_pandapower_bus_coordinates(pp_net, network)
@@ -292,21 +291,24 @@ def netToMat(inNet, networkName):
 	matStr.append('mpc.baseMVA = '+inNet.get('baseMVA','100')+';\n')
 	matStr.append('\n')
 	# Write bus/gen/branch data.
-	electricalKey = [
-		['bus_i', 'type', 'Pd', 'Qd', 'Gs', 'Bs', 'area', 'Vm', 'Va', 'baseKV', 'zone', 'Vmax', 'Vmin'],
-		['bus', 'Pg', 'Qg', 'Qmax', 'Qmin', 'Vg', 'mBase', 'status', 'Pmax', 'Pmin', 'Pc1', 'Pc2', 'Qc1min', 'Qc1max', 'Qc2min', 'Qc2max', 'ramp_agc', 'ramp_10', 'ramp_30', 'ramp_q', 'apf'],
-		['fbus', 'tbus', 'r', 'x', 'b', 'rateA', 'rateB', 'rateC', 'ratio', 'angle', 'status', 'angmin', 'angmax']]
-	for i,electrical in enumerate(['bus','gen','branch']):
+	for electrical, electricalKey in _MATPOWER_COLUMNS.items():
 		matStr.append('%% '+electrical+' data\n')
-		matStr.append('%\t'+'\t'.join(str(x) for x in electricalKey[i])+'\n')
+		matStr.append('%\t'+'\t'.join(str(x) for x in electricalKey)+'\n')
 		matStr.append('mpc.'+electrical+' = [\n')
 		for j,electricalDict in enumerate(inNet[electrical]):
 			valueDict = inNet[electrical][str(electricalDict)]
-			electricalValues = '\t'.join(valueDict[val] for val in electricalKey[i])
+			electricalValues = '\t'.join(valueDict[val] for val in electricalKey)
 			matStr.append('\t'+electricalValues+';\n')
 		matStr.append('];\n')
 		matStr.append('\n')
 	return matStr
+
+def netToPpc(inNet):
+	''' Convert a network dict to a PYPOWER case: baseMVA and the bus, gen and branch tables as arrays in MATPOWER column order. '''
+	ppc = {'baseMVA': float(inNet.get('baseMVA', '100'))}
+	for table, keys in _MATPOWER_COLUMNS.items():
+		ppc[table] = np.array([[float(row[key]) for key in keys] for row in inNet[table].values()]).reshape(-1, len(keys))
+	return ppc
 
 def get_file_contents(filepath):
 	"""

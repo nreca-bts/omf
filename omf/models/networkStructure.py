@@ -311,7 +311,7 @@ def testingSimple(testPath, pathToCsv, workDir, useDist, useVolt):
 				elif 'parent' in item.keys() and obType not in reclDevices:
 					outGraph.add_edge(item['name'],item['parent'], attr_dict={'type':'parentChild','phases':1})
 					outGraph.nodes[item['name']]['type']=item['object']
-					# Note that attached houses via gridEdit.html won't have lat/lon values, so this try is a workaround.
+					# Note that houses attached without coordinates won't have lat/lon values, so this try is a workaround.
 					try: outGraph.nodes[item['name']]['pos']=(float(item.get('latitude',0)),float(item.get('longitude',0)))
 					except: outGraph.nodes[item['name']]['pos']=(0.0,0.0)
 				elif 'from' in item.keys():

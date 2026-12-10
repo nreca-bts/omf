@@ -133,5 +133,5 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 - [outageCost](Models-~-outageCost.md): computes the same reliability indices from historical outage records rather than simulated faults. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
-- [derInterconnection](Models-~-derInterconnection.md): also induces GridLAB-D reliability-module faults (SLG and TLG) to check fault currents and voltages with and without a new DER.
+- [derInterconnection](Models-~-derInterconnection.md): also places faults (SLG and TLG) at a new DER's point of interconnection, solved in OpenDSS, to check fault currents and voltages with and without the DER.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

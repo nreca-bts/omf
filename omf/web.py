@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, collections, codecs
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs
 from contextlib import contextmanager
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -49,6 +49,11 @@ app.config['REMEMBER_COOKIE_DURATION'] = dt.timedelta(days=7)  # Expire remember
 # caps form fields at 500 KB by default, which made saves fail for most feeders. Werkzeug holds a field in memory,
 # and the CSRF check reads the form before any login check, so keep the cap close to what the editor needs.
 app.config['MAX_FORM_MEMORY_SIZE'] = 32 * 1024 * 1024
+# Uploads are spooled to disk before any route runs, so bound the whole body too. The largest real upload, a
+# transformerPairing run that sends its three AMI files, is about 120 MB. Visitors who are not logged in only send
+# small forms (log in, sign up, password reset), so limit_request_size holds them to a much lower limit.
+app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
+ANONYMOUS_MAX_CONTENT_LENGTH = 1024 * 1024
 
 STRICT_TRANSPORT_SECURITY_HEADER = 'max-age=31536000'
 
@@ -69,6 +74,8 @@ COMPRESS_MIMETYPES = {
 OMF_STATS_LOG_NAMES = ('omf.access.log', 'omf.error.log')
 OMF_STATS_DEFAULT_LOG_LINES = 250
 OMF_STATS_MAX_LOG_LINES = 1000
+OMF_STATS_FILES = ('model_db_stats.png', 'traffic_log_stats.png', 'ipLoc.html')
+OMF_STATS_LOCK_NAME = 'omfStats.lock'
 
 
 def _add_vary_header(response, value):
@@ -106,6 +113,30 @@ def _bounded_log_line_count():
 	return max(1, min(line_count, OMF_STATS_MAX_LOG_LINES))
 
 
+def _read_last_lines(path, line_count):
+	'''
+	Return the last line_count lines of a file as reading it in text mode would give them (lines end at LF, CRLF or CR;
+	UTF-8 with bad bytes replaced), but read backward from the end, so a large log costs no more than its tail.
+	'''
+	with open(path, 'rb') as f:
+		end = f.seek(0, os.SEEK_END)
+		block = 64 * 1024
+		while True:
+			start = max(0, end - block)
+			f.seek(start)
+			data = f.read(end - start)
+			# More line breaks than lines wanted: the first, possibly partial, line can be dropped.
+			if start == 0 or data.count(b'\n') + data.count(b'\r') - data.count(b'\r\n') > line_count:
+				break
+			block *= 2
+	lines = data.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+	if lines[-1] == '':
+		lines.pop()
+	if start > 0:
+		lines.pop(0)
+	return lines[-line_count:]
+
+
 def _tail_log_file(log_name, line_count):
 	"""
 	Internal helper for web tail log file processing.
@@ -127,8 +158,7 @@ def _tail_log_file(log_name, line_count):
 		stat = os.stat(log_path)
 		log_info['size'] = stat.st_size
 		log_info['modified'] = dt.datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
-		with open(log_path, 'r', encoding='utf-8', errors='replace') as log_file:
-			log_info['lines'] = [line.rstrip('\n') for line in collections.deque(log_file, maxlen=line_count)]
+		log_info['lines'] = _read_last_lines(log_path, line_count)
 	except OSError as e:
 		log_info['error'] = str(e)
 	return log_info
@@ -143,6 +173,60 @@ def _get_omf_stats_logs():
 		'line_count': line_count,
 		'max_line_count': OMF_STATS_MAX_LOG_LINES,
 		'logs': [_tail_log_file(log_name, line_count) for log_name in OMF_STATS_LOG_NAMES]
+	}
+
+
+def _omf_stats_regen_started():
+	'''
+	Return when the running stats regeneration started, or None when none is running. The regeneration holds a lock on
+	OMF_STATS_LOCK_NAME, which every gunicorn worker can test and which goes away with the process, even if it dies.
+	'''
+	lock_path = os.path.join(_omfDir, OMF_STATS_LOCK_NAME)
+	try:
+		with open(lock_path) as lock_file:
+			fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+	except BlockingIOError:
+		return dt.datetime.fromtimestamp(os.path.getmtime(lock_path)).strftime('%Y-%m-%d %H:%M:%S')
+	except OSError:
+		pass
+	return None
+
+
+def _regen_omf_stats():
+	'''Regenerate the stats files while holding the lock that shows every worker a regeneration is running.'''
+	lock_path = os.path.join(_omfDir, OMF_STATS_LOCK_NAME)
+	with open(lock_path, 'a') as lock_file:
+		# A page load holds a shared lock for an instant to see whether a regeneration is running, so only a lock that
+		# stays taken for a second means another regeneration holds it.
+		for _ in range(100):
+			try:
+				fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+				break
+			except BlockingIOError:
+				time.sleep(0.01)
+		else:
+			return # Another worker started one first.
+		os.utime(lock_path) # Record when it started.
+		omfStats.genAllImages()
+
+
+def _get_omf_stats_images():
+	'''
+	Return URLs for the generated stats files that exist, cache-busted by modification time, when the newest was
+	written, and when a regeneration that is still running started.
+	'''
+	urls, generated = {}, None
+	for name in OMF_STATS_FILES:
+		try:
+			mtime = os.path.getmtime(os.path.join(_omfDir, name))
+		except OSError:
+			continue
+		urls[name] = url_for('omfStatsFile', name=name, v=int(mtime))
+		generated = max(generated or mtime, mtime)
+	return {
+		'stats_urls': urls,
+		'stats_generated': dt.datetime.fromtimestamp(generated).strftime('%Y-%m-%d %H:%M:%S') if generated else None,
+		'stats_regen_started': _omf_stats_regen_started()
 	}
 
 
@@ -479,6 +563,25 @@ def only_same_origin():
 	if request.method in ("POST", "PUT", "PATCH", "DELETE"):
 		if not _is_same_origin():
 			abort(403)
+
+
+@app.before_request
+def limit_request_size():
+	'''Answer 413 to a body over its limit. Hooks run in the order they are defined, so this runs before
+	protect_against_csrf reads the form, which spools uploads to disk. A chunked body declares no length, so a
+	visitor's is refused (browsers never send one), and Werkzeug 2.3 and later read a logged-in user's no further
+	than MAX_CONTENT_LENGTH.'''
+	length = request.content_length or 0
+	chunked = 'chunked' in request.headers.get('Transfer-Encoding', '').lower()
+	if (length > ANONYMOUS_MAX_CONTENT_LENGTH or chunked) and not _current_user_is_authenticated():
+		message = f'Upload too large. The limit is {ANONYMOUS_MAX_CONTENT_LENGTH // (1024 * 1024)} MB when you are not logged in.'
+	elif length > app.config['MAX_CONTENT_LENGTH']:
+		message = f'Upload too large. The limit is {app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)} MB.'
+	else:
+		return
+	if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+		return jsonify(error=message), 413
+	return message, 413, {'Content-Type': 'text/plain'}
 
 
 class PathManager:
@@ -1100,14 +1203,21 @@ def deleteUser():
 	if User.cu() != "admin":
 		return "You are not authorized to delete users"
 	username = request.form.get("username")
-	if username in ('admin', 'public'):
+	# A name the file layer would change could reach another account's files, and an empty one every user's models.
+	if not _is_storable_username(username):
+		return "Missing or invalid user name", 400
+	# Case-insensitive filesystems store Admin as admin.
+	if username.lower() in ('admin', 'public'):
 		return "Cannot delete protected system account", 400
+	user_filepath = path_manager.join('data', 'User', f'{username}.json')
+	if not os.path.isfile(user_filepath):
+		return "No such user", 404
 	# Clean up user data.
 	try:
 		shutil.rmtree(path_manager.join('data', 'Model', username))
 	except Exception as e:
 		print("USER DATA DELETION FAILED FOR", e)
-	os.remove(path_manager.join('data', 'User', f'{username}.json'))
+	os.remove(user_filepath)
 	print("SUCCESFULLY DELETE USER", username)
 	return "Success"
 
@@ -1257,18 +1367,33 @@ def omfStatsView():
 	'''Render log visualizations.'''
 	if User.cu() != "admin":
 		return redirect("/")
-	log_context = _get_omf_stats_logs()
-	return render_template("omfStats.html", **log_context)
+	return render_template("omfStats.html", **_get_omf_stats_logs(), **_get_omf_stats_images())
+
+
+@app.route("/omfStats/<name>")
+@login_required
+def omfStatsFile(name):
+	'''Serve a generated stats file. They are for the admin only: the map shows where visitors are.'''
+	if User.cu() != "admin":
+		return redirect("/")
+	if name not in OMF_STATS_FILES:
+		abort(404)
+	return send_from_directory(_omfDir, name)
 
 
 @app.route("/regenOmfStats", methods=["POST"])
 @login_required
 def regenOmfStats():
-	'''Regenarate stats images.'''
+	'''Regenerate the stats images in the background, unless that is already running.'''
 	if User.cu() != "admin":
 		return redirect("/")
-	genImagesProc = Process(target=omfStats.genAllImages, args=[])
-	genImagesProc.start()
+	if not _omf_stats_regen_started():
+		genImagesProc = Process(target=_regen_omf_stats, args=[])
+		genImagesProc.start()
+		# Give it a moment to take the lock, so the page we redirect to shows it running.
+		deadline = time.time() + 5
+		while genImagesProc.is_alive() and not _omf_stats_regen_started() and time.time() < deadline:
+			time.sleep(0.05)
 	return redirect("/omfStats")
 
 
@@ -1287,7 +1412,6 @@ def static_from_root():
 	return send_from_directory(app.static_folder, request.path[1:])
 
 
-@app.route("/docs")
 @app.route("/docs/")
 @app.route("/docs/<path:doc_path>")
 def docs(doc_path=""):
@@ -1489,7 +1613,7 @@ def duplicateModel(owner, modelName):
 	shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
 	# Remove transient PID and error files so the duplicate doesn't appear
 	# "running" and cancelling it won't kill the original model's process.
-	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt',
+	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
 			'gridError.txt', 'error.txt', 'weatherError.txt', 'matError.txt', 'cimError.txt']:
 		p = os.path.join(destination_path, name)
 		if os.path.isfile(p):
@@ -1654,21 +1778,6 @@ def _write_to_input(workDir, entry, key):
 		return "Failed"
 
 
-@app.route("/gridEdit/<owner>/<modelName>/<int:feederNum>")
-@login_required
-@read_permission_function
-def feederGet(owner, modelName, feederNum):
-	''' Editing interface for feeders. '''
-	allData = _get_data_names()
-	yourFeeders = allData["feeders"]
-	publicFeeders = allData["publicFeeders"]
-	feederName = _get_model_metadata(owner, modelName).get('feederName' + str(feederNum))
-	return render_template(
-		"gridEdit.html", feeders=yourFeeders, publicFeeders=publicFeeders, modelName=modelName, feederName=feederName,
-		feederNum=feederNum, is_admin=User.cu()=="admin",
-		public=owner=="public", currUser=User.cu(), owner=owner)
-
-
 @app.route("/network/<owner>/<modelName>/<int:networkNum>")
 @login_required
 @read_permission_function
@@ -1752,9 +1861,6 @@ def distribution_text_get(owner, modelName, fileName):
 		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec, showFileMenu=show_file_menu)
 
 
-@app.route("/getComponents/")
-@app.route("/getComponents/<schema>")
-@login_required
 def get_components(schema='gld'):
 	"""
 	Return the components needed by this workflow.
@@ -1865,7 +1971,10 @@ def matpowerImport(owner):
 	''' API for importing a MATPOWER network. '''
 	modelName = request.form.get('modelName', '')
 	model_dir, con_file_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'ZPID.txt')]
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt')]
+	# Refuse a second import while one runs: it would delete the running import's file, and whichever finished first would remove the other's ZPID.txt.
+	if os.path.isfile(con_file_path):
+		return 'Another import into this model is still running', 423
+	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	# Delete existing .m files to not clutter model.
 	for filename in _safe_list_dir(model_dir):
 		if filename.endswith(".m"):
@@ -1917,7 +2026,10 @@ def cimImport(owner):
 	modelName = request.form.get('modelName', '')
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	con_file_path = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt')]
+	# Refuse a second import while one runs, as matpowerImport does.
+	if os.path.isfile(con_file_path):
+		return 'Another import into this model is still running', 423
+	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
 	for filename in _safe_list_dir(model_dir):
 		if filename.startswith('cim_import_'):
 			os.remove(os.path.join(model_dir, filename))
@@ -2328,9 +2440,7 @@ def newBlankFeeder(owner):
 	_remove_feeder(owner, modelName, feederNum)
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
-	if request.form.get("referrer") == "distribution":
-		return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
-	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
+	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
@@ -2351,18 +2461,6 @@ def newBlankNetwork(owner):
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
-
-
-@app.route("/feederData/<owner>/<modelName>/<feederName>/")
-@login_required
-@read_permission_function
-def feederData(owner, modelName, feederName):
-	"""
-	Perform feeder data processing for OMF helper-library workflows.
-	"""
-	filepath = path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')
-	with locked_open(filepath) as feedFile:
-		return feedFile.read(), 200, {'Content-Type': 'application/json'}
 
 
 @app.route("/networkData/<owner>/<modelName>/<networkName>/")
@@ -2463,7 +2561,7 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @write_permission_function
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
-	# Validate the file path BEFORE writing metadata to prevent second-order injection. Check the name PathManager
+	# Validate the file path before changing anything. Check the name PathManager
 	# writes, not the posted one: it drops characters such as '<' and NUL, so "PID.txt<" would be stored as PID.txt.
 	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
 	if not _modelFileName(os.path.basename(file_file)):
@@ -2471,8 +2569,6 @@ def saveFile(owner, modelName, fileName):
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	if fileName.lower().endswith('.dss'):
-		_write_to_input(model_dir, fileName, 'circuitFileNameDSS') # TODO: Incorporate other files, not just dss
 	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode) as f:
@@ -2586,9 +2682,7 @@ def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 	with locked_open(destPath, mode) as outFile:
 		outFile.truncate(0)
 		outFile.write(feeder_string)
-	if request.form.get("referrer") == "distribution":
-		return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
-	return redirect(url_for('feederGet', owner=owner, modelName=modelName, feederNum=feederNum))
+	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
 @app.route("/loadFile/<frfileName>/<frmodelName>/<modelName>/<int:fileNum>/<frUser>/<owner>", methods=["POST"])
@@ -2716,10 +2810,10 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 			# Old calibration logic. Preserve for the sake of the 'tmyImport' option
 			with locked_open(omdPath) as inFile:
 				feederJson = json.load(inFile)
-			for key in feederJson['tree'].keys():
+			for key in list(feederJson['tree'].keys()):
 				if (feederJson['tree'][key].get('object') == 'climate') or (feederJson['tree'][key].get('name') == 'weatherReader'):
 					del feederJson['tree'][key]
-			for key in feederJson['attachments'].keys():
+			for key in list(feederJson['attachments'].keys()):
 				if (key.endswith('.tmy2')) or (key == 'weatherAirport.csv'):
 					del feederJson['attachments'][key]
 			# Old tmy2 weather operation
@@ -2908,11 +3002,16 @@ def anonymizeTran(owner, networkName):
 		'shuffleLoadGen': request.form.get('shuffleLoadGen'),
 		'addNoise': request.form.get('addNoise'),
 	}
-	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
-	importProc.start()
+	# Clear an error left by an earlier run, so checkAnonymizeTran reports this one.
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
+	if os.path.isfile(error_path):
+		os.remove(error_path)
+	# Create the PID file before the process starts, so the page's first check already sees this run and the process cannot remove the file before it exists.
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
 	with locked_open(pid_path, 'w') as outFile:
-		outFile.write(str(importProc.pid))
+		outFile.write('WORKING')
+	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
+	importProc.start()
 	return 'Success'
 
 
@@ -2920,44 +3019,49 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 	"""
 	Internal helper for web background anonymize tran processing.
 	"""
-	omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
-	with locked_open(omtPath, 'r') as inFile:
-		inNetwork = json.load(inFile)
-	# Name options
-	newBusKey = None
-	if options['nameOption'] == 'pseudonymize':
-		newBusKey = anonymization.tranPseudomizeNames(inNetwork)
-	elif options['nameOption'] == 'randomize':
-		anonymization.tranRandomizeNames(inNetwork)
-	# Location options
-	if options['locOption'] == 'translation':
-		anonymization.tranTranslateLocations(inNetwork, options['translationRight'], options['translationUp'], options['rotation'])
-	elif options['locOption'] == 'randomize':
-		anonymization.tranRandomizeLocations(inNetwork)
-	# Electrical properties
-	if options['shuffleLoadGen']:
-		anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
-	if options['addNoise']:
-		anonymization.tranAddNoise(inNetwork, options['noisePerc'])
-	with locked_open(omtPath, 'w') as outFile:
-		json.dump(inNetwork, outFile, indent=4)
-	os.remove(pid_path)
-	if newBusKey:
-		return newBusKey
+	try:
+		omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
+		with locked_open(omtPath, 'r') as inFile:
+			inNetwork = json.load(inFile)
+		# Name options
+		if options['nameOption'] == 'pseudonymize':
+			anonymization.tranPseudomizeNames(inNetwork)
+		elif options['nameOption'] == 'randomize':
+			anonymization.tranRandomizeNames(inNetwork)
+		# Location options
+		if options['locOption'] == 'translation':
+			anonymization.tranTranslateLocations(inNetwork, options['translationRight'], options['translationUp'], options['rotation'])
+		elif options['locOption'] == 'randomize':
+			anonymization.tranRandomizeLocations(inNetwork)
+		# Electrical properties
+		if options['shuffleLoadGen']:
+			anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
+		if options['addNoise']:
+			anonymization.tranAddNoise(inNetwork, options['noisePerc'])
+		with locked_open(omtPath, 'w') as outFile:
+			json.dump(inNetwork, outFile, indent=4)
+	except Exception:
+		app.logger.exception('Could not anonymize network %r in model %r', networkName, modelName)
+		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
+		with locked_open(error_path, 'w') as errorFile:
+			errorFile.write('anonymizeError')
+	finally:
+		if os.path.isfile(pid_path):
+			os.remove(pid_path)
 
 
 @app.route("/checkAnonymizeTran/<owner>/<modelName>", methods=["GET"])
 @login_required
 @read_permission_function
 def checkAnonymizeTran(owner, modelName):
-	# print 'Check conversion status:', os.path.exists(pidPath), 'for path', pidPath                                  
-    # checks to see if PID file exists, if theres no PID file process is done.         
-	"""
-	Perform check anonymize tran processing for OMF helper-library workflows.
-	"""
-	pidPath = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
-	return jsonify(exists=os.path.exists(pidPath))
+	''' Report a failed or running network anonymization the way checkConversion reports imports. Only the editor's anonymize()
+	polls this, so a TPPID.txt left behind by a killed process or an older version's failed run does not block the editor when it loads. '''
+	error_path, pid_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', 'TPPID.txt')]
+	if os.path.isfile(error_path):
+		with locked_open(error_path) as f:
+			return jsonify(error=f.read())
+	return jsonify(exists=os.path.isfile(pid_path))
 
 
 @app.route('/displayMap/<owner>/<modelName>/<int:feederNum>', methods=["GET"])

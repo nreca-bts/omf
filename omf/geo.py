@@ -132,7 +132,7 @@ def omdGeoJson(pathToOmdFile, conversion=False):
 			})
 		except KeyError:
 			print("!!! KeyError exception for edge " + str(edge))
-	# Add nodes 2nd so they show up on top of the z-order.
+	# Add nodes 2nd so they show up on top of the z-order. Name each one: nodes built from the omd's links have no name attribute.
 	for node in node_positions:
 		geoJsonDict['features'].append({
 			"type": "Feature", 
@@ -140,7 +140,7 @@ def omdGeoJson(pathToOmdFile, conversion=False):
 				"type": "Point",
 				"coordinates": [node_positions[node][1], node_positions[node][0]]
 			},
-			"properties": nxG.nodes[node]
+			"properties": {**nxG.nodes[node], 'name': node}
 		})
 	return geoJsonDict
 

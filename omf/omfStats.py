@@ -3,44 +3,42 @@ Generate operational statistics, model inventories, image summaries, and traffic
 summaries for an OMF deployment.
 """
 
-import os, csv, json, time, collections, zipfile
+import os, csv, json, collections, zipfile, io, tempfile
 from datetime import datetime
 import matplotlib
 from matplotlib import pyplot as plt
-try:
-	from geolite2 import geolite2
-except:
-	pass
 #from iso3166 import countries
 from omf.solvers import iso3166
-from dateutil.parser import parse as parseDt
 from jinja2 import Template
 import omf
 # from REPIC import REPIC
 
 # Template for map:
 template = Template(
-'''
+'''<!doctype html>
+<html lang="en">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<link rel="shortcut icon" type="image/x-icon" href="docs/images/favicon.ico">
+	<title>OMF Visitor Locations</title>
+	<link rel="shortcut icon" href="/static/favicon.ico">
 	<link rel="stylesheet" href="https://unpkg.com/leaflet@1.5.1/dist/leaflet.css" integrity="sha512-xwE/Az9zrjBIphAcBb3F6JVqxf46+CDLwfLMHloNu6KEQCAWi6HcDUbeOfBIptF7tcCzusKFjFw2yuvEpDL9wQ==" crossorigin="">
 	<script src="https://unpkg.com/leaflet@1.5.1/dist/leaflet.js" integrity="sha512-GffPMF3RvMeYyc1LWMHtK8EbPv0iNZ8/oTtHPx9/cc2ILxQ+u905qIwdpULaqDkyBKgOaB57QTMg7ztg8Jm2Og==" crossorigin=""></script>
+	<script src="https://unpkg.com/esri-leaflet@2.5.0/dist/esri-leaflet.js" integrity="sha512-ucw7Grpc+iEQZa711gcjgMBnmd9qju1CICsRaryvX7HJklK0pGl/prxKvtHwpgm5ZHdvAil7YPxI1oWPOWK3UQ==" crossorigin=""></script>
+	<style>html, body, #mapid {height: 100%; margin: 0;}</style>
 </head>
-<body style="margin:0px">
-	<div id="mapid" style="width:100%; height:100%"></div>
+<body>
+	<div id="mapid"></div>
 	<script>
-		var mymap = L.map('mapid').setView([3,0], 3);
-		L.tileLayer('https://api.tiles.mapbox.com/v4/{id}/{z}/{x}/{y}.png?access_token=pk.eyJ1IjoibWFwYm94IiwiYSI6ImNpejY4NXVycTA2emYycXBndHRqcmZ3N3gifQ.rJcFIG214AriISLbB6B5aw', {
-			maxZoom: 18,
-			id: 'mapbox.streets'
-		}).addTo(mymap);
-		L.marker([51.5, -0.09]).addTo(mymap).bindPopup("TBD");
-		{% for mark in markers %}L.marker({{mark}}).addTo(mymap).bindPopup("TBD");
-		{% endfor %}
+		// One circle per location, drawn on a canvas, so thousands of locations stay fast.
+		var mymap = L.map('mapid', {renderer: L.canvas()}).setView([3,0], 3);
+		L.esri.basemapLayer('Streets').addTo(mymap);
+		{{ locations|tojson }}.forEach(function(latLng) {
+			L.circleMarker(latLng, {radius: 4, weight: 1}).addTo(mymap);
+		});
 	</script>
 </body>
+</html>
 ''')
 
 def genModelDatabase(outPath):
@@ -65,12 +63,17 @@ def genModelDatabase(outPath):
 					pass #busted json
 
 def genAllImages():
-	'''Creates tsv database of models and images from log'''
+	'''Regenerate the stats images and the map of visitor locations from the models and the access log.'''
+	# Beside the logs, not in the public omf/static: web.py serves these files to the admin only.
 	path_prefix = os.path.dirname(__file__)
-	model_db_path = os.path.join(path_prefix, 'scratch/modelDatabase.tsv')
-	genModelDatabase(model_db_path)  # Overwrite is good.
-	modelDatabaseStats(model_db_path, os.path.join(path_prefix, 'static/model_db_stats.png'))
-	trafficLogStats(os.path.join(path_prefix, 'omf.access.log'), os.path.join(path_prefix, 'static/traffic_log_stats.png'))
+	# A temporary folder, since omf/scratch is not part of an installed package.
+	with tempfile.TemporaryDirectory() as tempDir:
+		model_db_path = os.path.join(tempDir, 'modelDatabase.tsv')
+		genModelDatabase(model_db_path)
+		modelDatabaseStats(model_db_path, os.path.join(path_prefix, 'model_db_stats.png'))
+	log_path = os.path.join(path_prefix, 'omf.access.log')
+	if os.path.exists(log_path): # Only gunicorn writes this log.
+		trafficLogStats(log_path, os.path.join(path_prefix, 'traffic_log_stats.png'))
 
 def modelDatabaseStats(dataFilePath, outFilePath):
 	# Last run:
@@ -106,10 +109,7 @@ def modelDatabaseStats(dataFilePath, outFilePath):
 		except:
 			return 'dateless'
 	earliestDates = {x: min([getYear(y['Created']) for y in models if y['Owner'] == x]) for x in users}
-	userDatePairs = zip(earliestDates.keys(), earliestDates.values())
-	years = set(earliestDates.values())
-	# REPIC(years)  #OUTPUT: set(['2014', '2017', '2018'])
-	yearUsers = {y: len([x for x in userDatePairs if x[1] == y]) for y in years}
+	yearUsers = collections.Counter(earliestDates.values())
 	# HACK: some models missing dates.
 	#yearUsers['2014'] += yearUsers['']; yearUsers.pop('')
 	# HACK: estimate 2017 number based on July data.
@@ -144,48 +144,39 @@ def modelDatabaseStats(dataFilePath, outFilePath):
 	plt.xticks([x + 0.4 for x in xRanges], list(modelCounts.keys()), rotation='vertical')
 	plt.subplots_adjust(bottom=0.2)
 	plt.savefig(outFilePath)
+	plt.close()
 
-def trafficLogStats(logsPath, outFilePath):
-	# Read in a file containing the full access log.
-	"""
-	Perform traffic log stats processing for OMF helper-library workflows.
-	"""
+def _logLines(logsPath):
+	'''Yield the lines of an access log, plain text or zipped, one at a time.'''
 	if logsPath.endswith('.zip'):
 		# Support for reading zipped logs.
 		with zipfile.ZipFile(logsPath, 'r') as zfile:
 			fname = [x for x in zfile.namelist() if '/' not in x][0]
 			with zfile.open(fname) as zcontent_file:
-				lines = zcontent_file.readlines()
+				yield from io.TextIOWrapper(zcontent_file, encoding='utf-8', errors='replace')
 	else:
 		# Support for plain text logs.
-		logfile = open(logsPath, 'r')
-		lines = logfile.readlines()
-		logfile.close()
+		with open(logsPath, encoding='utf-8', errors='replace') as logfile:
+			yield from logfile
+
+def trafficLogStats(logsPath, outFilePath):
+	"""
+	Plot traffic stats from an access log (plain text or zipped) to outFilePath, and write the map of IP locations,
+	ipLoc.html, beside it.
+	"""
 	# Create data structures for tracking metrics
 	recordCount = collections.Counter()
 	monthCount = collections.Counter()
 	browserCount = collections.Counter()
 	IPCount = collections.Counter()
 	userCount = collections.Counter()
-	users = set()  # Create set of users to prevent duplications.
-	locs = []
+	locs = set()
 	# Process the log file to generate hit and session counts.
-	# Filter out lines containing these strings.
-	for line in lines:
+	for line in _logLines(logsPath):
 		# Now split and define things.
 		words = line.split()
-		try:
-			ip = geolite2.lookup(words[0])
-		except:
-			ip = None
-		if ip is not None and ip.location is not None:
-			locs.append(ip.location)
-		if ip is not None and ip.country is not None:
-			if ip.country == 'XK':
-				IPCount["Kosovo"] += 1
-			else:
-				nation = iso3166.countries.get(ip.country)
-				IPCount[nation.name] += 1
+		if not words:
+			continue
 		# Browser Type
 		if "Chrome" in line:
 			browserCount["Chrome"] += 1
@@ -197,35 +188,43 @@ def trafficLogStats(logsPath, outFilePath):
 			browserCount["Internet Explorer"] += 1
 		else:
 			browserCount["Other"] += 1
-		browserCount["Other"] += 1
-		# Get date of access.
+		# Get the month of access from the gunicorn timestamp, like [10/Oct/2000:13:55:36. strptime is several times faster than dateutil.
 		try:
-			dtStr = words[3][1:].replace(':', ' ', 1)
-			dt = parseDt(dtStr)
-			accessDt = str(dt.year)[-2:] + '-' + str(dt.month).zfill(2)
-		except:
+			accessDt = datetime.strptime(words[3][1:12], '%d/%b/%Y').strftime('%y-%m')
+		except (IndexError, ValueError):
 			accessDt = '19-01'
 		# Is this is a unique viewer?
 		ipStr = words[0]
-		if ipStr not in users:
+		if ipStr not in userCount:
 			# Add another user to the count.
 			recordCount[accessDt] += 1
-			users.add(ipStr)
 		# No matter what, we update the monthly count.
 		monthCount[accessDt] += 1
 		userCount[ipStr] += 1
-	# Output any lat/lons we found
-	with open(os.path.join(os.path.dirname(__file__), 'scratch/ipLocDatabase.txt'), 'w') as iplFile:
-		for L in locs:
-			iplFile.write(str(L) + '\n')
-	# Read the IP locations and clean up their foramtting.
-	with open(os.path.join(os.path.dirname(__file__), 'scratch/ipLocDatabase.txt'), 'r') as locFile:
-		markers = locFile.readlines()
-		markers = list(set(markers))
-		markers = [x.replace('\n','').replace('(','[').replace(')',']') for x in markers]
+	try:
+		from geolite2 import geolite2
+	except ImportError:
+		geolite2 = None # The optional geoip extra. Without it there are no country stats or IP locations.
+	# Look up the country and location of each IP once, not on every hit.
+	if geolite2:
+		reader = geolite2.reader()
+		for ipStr, hits in userCount.items():
+			try:
+				ipInfo = reader.get(ipStr) or {}
+			except ValueError:
+				ipInfo = {} # Not an IP address.
+			location = ipInfo.get('location', {})
+			if 'latitude' in location:
+				locs.add((location['latitude'], location['longitude']))
+			country = ipInfo.get('country', {}).get('iso_code')
+			if country == 'XK':
+				IPCount["Kosovo"] += hits
+			elif country:
+				nation = iso3166.countries.get(country, None)
+				IPCount[nation.name if nation else country] += hits
 	# Render the HTML map of IP locations
-	with open(os.path.join(os.path.dirname(__file__), 'static/ipLoc.html'), 'w') as f2:
-		f2.write(template.render(markers=markers))
+	with open(os.path.join(os.path.dirname(outFilePath), 'ipLoc.html'), 'w') as f2:
+		f2.write(template.render(locations=sorted(locs)))
 	# Set up plotting:
 	matplotlib.use('Agg')
 	plt.style.use('ggplot')
@@ -240,7 +239,8 @@ def trafficLogStats(logsPath, outFilePath):
 	ax.set_title('Session Count By Month. Total: ' + totalSessions + '\nGenerated: ' + creationTime)
 	barRange = list(range(len(log)))
 	plt.bar(barRange, list(log.values()), align='center')
-	plt.xticks(barRange, [x.replace('/', '\n') for x in log.keys()])
+	step = max(1, len(log) // 24) # Label every month, or every step-th month of a long log, so the labels do not overlap.
+	plt.xticks(barRange[::step], list(log)[::step], rotation='vertical')
 	plt.axis('tight')
 	# Hit counts by month:
 	log = collections.OrderedDict(sorted(monthCount.items(), key=lambda x:x[0]))
@@ -249,25 +249,23 @@ def trafficLogStats(logsPath, outFilePath):
 	ax.set_title('Hit Count By Month. Total: ' + "{:,}".format(sum(log.values())))
 	barRange = list(range(len(log)))
 	plt.bar(barRange, list(log.values()), align='center')
-	plt.xticks(barRange, [x.replace('/', '\n') for x in log.keys()])
+	step = max(1, len(log) // 24)
+	plt.xticks(barRange[::step], list(log)[::step], rotation='vertical')
 	plt.axis('tight')
 	# Plot the hits per user histogram:
 	userElements = userCount.items()
-	browserElements = browserCount.items()
 	plt.subplot(3, 3, 7)
 	userValues = list(pair[1] for pair in userElements)
 	title = 'Histogram of Hits Per User'
 	plt.title(title)
 	plt.hist(userValues, bins=list(range(0, 50, 5)))
 	# Country hit counts:
-	log = collections.OrderedDict(sorted(IPCount.items(), key=lambda x: x[1], reverse=True))
-	countryTotal = str(len(log))
+	countryTotal = str(len(IPCount))
 	# Just look at top 10 countries:
-	for i, k in enumerate(log):
-		if i > 10: del log[k]
+	log = collections.OrderedDict(IPCount.most_common(10))
 	plt.subplot(3, 3, 8)
 	ax = plt.gca()
-	title = 'Hits by Country. Total Countries: ' + countryTotal
+	title = 'Hits by Country. Total Countries: ' + countryTotal if geolite2 else 'Hits by Country: GeoIP database not installed\n(install the omf[geoip] extra)'
 	ax.set_title(title)
 	people = [x[0:14] for x in log.keys()]
 	y_pos = list(range(len(people)))
@@ -290,17 +288,17 @@ def trafficLogStats(logsPath, outFilePath):
 	# 	removePeriods = ''.join(ip.split('.'))
 	# 	final = removePeriods.replace(':', '')
 	# 	return int((''.join(ip.split('.')).replace(':','')))
-	# Browser type breakdown:
-	b_label_list = list(x[0] for x in browserElements if x[0] != 'Other')
-	browserValues = list(int(x[1]) for x in browserElements if x[0] != 'Other')
+	# Browser type breakdown, leaving out Other:
+	browserElements = [x for x in browserCount.most_common() if x[0] != 'Other']
 	plt.subplot(3, 3, 9)
-	plt.pie(sorted(browserValues, reverse=True), colors=ggColors)
-	browserLabels = [(l, s) for l, s in zip(b_label_list, browserValues)]
-	plt.legend(labels=sorted(browserLabels, key=lambda x: x[1], reverse=True), shadow=True)
+	if browserElements: # matplotlib cannot draw an empty pie.
+		plt.pie([x[1] for x in browserElements], colors=ggColors)
+		plt.legend(labels=['{}: {:,}'.format(*x) for x in browserElements], loc='upper center', bbox_to_anchor=(0.5, 0), shadow=True)
 	plt.title('Browser Type Breakdown')
 	# Adjust and write out the image.
-	plt.subplots_adjust(left=0.1, right=0.9)
+	plt.subplots_adjust(left=0.1, right=0.9, hspace=0.35)
 	plt.savefig(outFilePath)
+	plt.close()
 
 if __name__ == '__main__':
 	genAllImages()

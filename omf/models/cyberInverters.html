@@ -4,10 +4,6 @@
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
 	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
 	<script type="text/javascript">
-		function editDSS(modelName, fileName) {
-			studyUser = {{allInputDataDict.user|tojson}}
-			window.open("/rawTextEdit/" + studyUser + "/" + modelName + "/" + fileName,  "_blank")
-		}
 		// Code to make the toggles work:
 		$(document).ready(function(){
 			$(".toggle").click(function(){
@@ -74,7 +70,6 @@
 					<option value="False" {% if allInputDataDict.batteryStatus == 'False' %}selected{% endif %}>No</option>
 				</select>
 			</div>
-<!--TODO: make circuitFileNameDSS also update when a file is uploaded through distNetViz-->
 			<div class="shortInput">
 				<label class="tooltip">Circuit Editor<span class="classic">Use a visual interface to upload, view, and manipulate a .dss circuit file.</span></label>
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
@@ -82,14 +77,6 @@
 			<div class="shortInput" style="display:none"><!--HACK:pass feeder name back and forth to backend.-->
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}">
 			</div>
-<!--TODO: make feederName1 also update when a file is uploaded through distText-->
-			<!--<div class="shortInput">
-				<label class="tooltip">Circuit Editor - Text<span class="classic">Manipulate a .dss circuit file directly in the definition file.</span></label>
-				<button id="OpenDSSButton" type="button" onclick="editDSS('{{allInputDataDict.modelName}}','{{allInputDataDict.circuitFileNameDSS}}')" style="display:block;width:125px;">Open Editor</button>
-			</div>
-			<div class="shortInput" style="display:none">
-				<input type="text" id="circuitFileNameDSS" name="circuitFileNameDSS" value="{{allInputDataDict.circuitFileNameDSS}}">
-			</div>-->
 			<div class="shortInput">
 				<label class="tooltip">Time-Series Data File Input<span class="classic">Import a .csv file that describes the power output of all loads and PV as well as the control schedules for batteries and switches.</span></label>
 				{{ file_chooser('loadSolarFileHandler', 'loadSolarFilename', data_file_name_id='loadSolarDataFileName', accept='.csv') }}
