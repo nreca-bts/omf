@@ -8,6 +8,13 @@ from omf import forecast
 
 
 class ForecastFeatureTests(unittest.TestCase):
+    def test_constant_features_do_not_poison_the_network(self):
+        dates = pd.date_range('2024-02-28', periods=72, freq='h')
+        history = pd.DataFrame({'dates': dates, 'load': 5., 'tempc': 10.})
+        features, actual = forecast.makeUsefulDf(history, noise=0)
+        self.assertTrue((features[['load_prev_n', 'l23', 'years_n', 'temp_n', 'temp_n^2']] == 0).all().all())
+        self.assertTrue((actual == 5).all())
+
     def test_sliced_history_retains_its_index(self):
         dates = pd.date_range('2023-12-31', periods=72, freq='h')
         history = pd.DataFrame({'dates': dates, 'load': np.arange(72), 'tempc': dates.hour},
