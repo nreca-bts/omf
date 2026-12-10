@@ -268,19 +268,6 @@ def hosting_cap(
 
         # fixed data may include nan - removing with this mask
         clean_df = fixed_data[~remaining_bad_data_mask].copy()
-        if ~has_input_q or has_static_pf:
-
-            # static_pf_val from static PF
-            if has_static_pf:
-                static_pf_val = fixed_data['pf_diff'].mean()
-
-            # skip processing
-            warning_str = (
-                f"Warning in hosting_cap():  busname '{bus_name}' " +
-                "- Processing as no input Q or static PF"
-            )
-            logger.warning(warning_str)
-
         if has_input_q and not has_static_pf:
             # Filter points to fit according to quantiles
             # only large changes in P (larger than 25 quantile)
@@ -336,8 +323,7 @@ def hosting_cap(
                 / (sigma_p + (sigma_q*np.tan(np.arccos(der_pf))))
 
         # Modifications for missing Q
-        # if has_static_pf: load_pf_est gets overwritten to the static PF
-        if ~has_input_q or has_static_pf:
+        if not has_input_q or has_static_pf:
 
             warning_str = (
                 f"Warning in hosting_cap():  kVAR measurements for busname '{bus_name}' " +
@@ -346,9 +332,9 @@ def hosting_cap(
             )
             logger.warning(warning_str)
 
-            if has_static_pf:
-                # use static pf as load pf estimate
-                load_pf_est = static_pf_val
+            # Differences detect a constant PF. Its level, not its rate of
+            # change, determines this meter's reactive-to-real load ratio.
+            meter_pf = fixed_data['PF'].mean() if has_static_pf else load_pf_est
 
             # Filter points to fit according to quantiles
             # only large changes in P (larger than 25 quantile)
@@ -377,7 +363,7 @@ def hosting_cap(
             filtered_v_dif_noq = clean_df.v_diff[filter_3_noq]
 
             # calculate the constant offset factor,
-            const_xrpf = (1+xr_est*np.tan(np.arccos(load_pf_est)))
+            const_xrpf = (1+xr_est*np.tan(np.arccos(meter_pf)))
 
             # apply to offset factor
             filtered_p_noq_offset = const_xrpf * filtered_p_noq

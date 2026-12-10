@@ -1,0 +1,38 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from omf.solvers.mohca_cl import sandia
+
+
+class VoltageCapacityTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.times = pd.date_range('2024-01-01', periods=100, freq='h')
+        self.kw = np.random.default_rng(10).uniform(1, 4, len(self.times))
+        self.day = (self.times.hour >= 9) & (self.times.hour < 15)
+
+    def meter(self, name, kvar):
+        # A known voltage response of 1 V/kW and 0.5 V/kvar.
+        return pd.DataFrame(dict(busname=name, datetime=self.times, kw_reading=self.kw,
+                                 kvar_reading=kvar, v_reading=120 - self.kw - .5 * np.nan_to_num(kvar)))
+
+    def solve(self, frame, der_pf=1):
+        source = self.folder / 'input.csv'
+        frame.to_csv(source, index=False)
+        result = sandia.hosting_cap(source, self.folder / 'out.csv', der_pf=der_pf, load_pf_est=1)
+        return result.set_index('busname')['kw_hostable']
+
+    def test_static_pf_does_not_change_the_next_meters_load_estimate(self):
+        static = self.meter('static', .75 * self.kw)
+        missing = self.meter('missing', np.nan)
+        for order in ([static, missing], [missing, static]):
+            capacity = self.solve(pd.concat(order))
+            for meter in order:
+                name = meter.busname.iloc[0]
+                self.assertAlmostEqual(capacity[name], 126 - meter.v_reading[self.day].max())
