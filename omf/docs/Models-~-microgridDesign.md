@@ -153,7 +153,7 @@ The rest of the page is repeated in each tab.
 
 **Solar Generation.** Stacked hourly PV output (kW): Solar used to meet Load, Solar exported to Grid, Solar power curtailed, and Solar used to charge Battery.
 
-**Wind Generation.** Stacked hourly wind output (kW) to load and to the battery. Wind is offered to REopt when Wind is Yes and Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero.
+**Wind Generation.** Stacked hourly wind power (kW) serving load, charging the battery, exported to the grid or curtailed. Wind is offered to REopt when Wind is Yes and Wind Maximum Power is above 0; if REopt then sizes no wind, the series are drawn at zero.
 
 **Fossil Generation.** Stacked hourly generator output (kW) to load and to the battery. Empty when no generator is sized.
 
