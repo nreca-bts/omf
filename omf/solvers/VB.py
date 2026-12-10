@@ -331,6 +331,16 @@ class WH(VirtualBattery):
 
 # ------------------------STACKED CODE FROM PNNL----------------------------- #
 
+def gt_hourly_rates(ind, gt_demand):
+    """Use the same coincident-peak prices for dispatch and billing, including ties."""
+    loads = np.asarray(gt_demand, dtype=float)
+    percentile = float(ind["peakPercentile"])
+    if not 0 <= percentile <= 1:
+        raise ValueError("Peak Percentile must be between 0 and 1.")
+    threshold = np.percentile(loads, percentile * 100)
+    return float(ind["electricityCost"]) * np.where(loads >= threshold, float(ind["peakMultiplier"]), 1.0)
+
+
 def run_fhec(ind, gt_demand, Input):
     
     """
@@ -339,27 +349,8 @@ def run_fhec(ind, gt_demand, Input):
     use_hour = int(ind["userHourLimit"]) # number of VB use hours specified by the user
     epsilon  = 1 #float(ind["energyReserve"]) # energy reserve parameter, range: 0 - 1
 
-    fhec_kwh_rate = float(ind["electricityCost"]) # $/kW
-    fhec_peak_mult = float(ind["peakMultiplier"])
-
-    s = sorted(gt_demand)
-
-    # peak hours calculation
-    perc = float(ind["peakPercentile"])
-    fhec_gt98 = s[int(perc*len(s))]
-
-    fhec_peak_hours = []
-    for idx, val in enumerate(gt_demand):
-        if  val > fhec_gt98:
-            fhec_peak_hours.extend([idx+1])
-            
-    fhec_off_peak_hours = []
-    for i in range(len(gt_demand)):
-        if  i not in fhec_peak_hours:
-            fhec_off_peak_hours.extend([i+1])
-
-    # read the input data, including load profile, VB profile, and regulation price
-    # Input = pd.read_csv(input_csv, index_col=['Hour'])
+    # Input uses one-based hour labels. Pair each hourly price with the corresponding row.
+    rates = dict(zip(Input.index, gt_hourly_rates(ind, gt_demand)))
 
     # VB model parameters
     C = float(ind["capacitance"]) # thermal capacitance
@@ -378,10 +369,7 @@ def run_fhec(ind, gt_demand, Input):
     for hour in Input.index:
         temp = 0
         if arbitrage_option or deferral_option:
-            if hour in fhec_peak_hours:
-                temp += fhec_peak_mult*fhec_kwh_rate*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
-            if hour in fhec_off_peak_hours:
-                temp += fhec_kwh_rate*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
+            temp += rates[hour] * (Input.loc[hour, "VB Energy upper (kWh)"] - Input.loc[hour, "VB Energy lower (kWh)"])
         if regulation_option:
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
@@ -390,9 +378,9 @@ def run_fhec(ind, gt_demand, Input):
     use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
     
     # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    use_list = []
-    for index in range(use_hour):
-        use_list.append(use_prft[index]['Hour'])
+    if not 0 <= use_hour <= len(use_prft):
+        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
+    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
     
     ###############################################################################
 
@@ -429,44 +417,17 @@ def run_fhec(ind, gt_demand, Input):
             reg_up[hour].upBound = 0
             reg_dn[hour].upBound = 0
 
-    # objective functions
-    if (arbitrage_option == False and regulation_option == False and deferral_option == False):
-        model += 0, "an arbitrary objective function"
+    # Charge each hour exactly once at its own rate.
+    objective = pulp.LpAffineExpression()
+    if arbitrage_option:
+        objective += pulp.lpSum(rates[h] * (Input.loc[h, "Load (kW)"] + VBpower[h]) for h in Input.index)
+    if regulation_option:
+        objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
+                                + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
+    if deferral_option:
+        objective += 1E03 * PeakDemand
+    model += objective
 
-    if (arbitrage_option == True and regulation_option == False and deferral_option == False):
-        model += pulp.lpSum([fhec_peak_mult*fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_peak_hours]
-                            + [fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_off_peak_hours])
-
-    if (arbitrage_option == False and regulation_option == True and deferral_option == False):
-        model += pulp.lpSum([-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index])
-
-    if (arbitrage_option == False and regulation_option == False and deferral_option == True):
-        model += pulp.lpSum(1E03*PeakDemand)
-
-    if (arbitrage_option == True and regulation_option == True and deferral_option == False):
-        model += pulp.lpSum([fhec_peak_mult*fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_peak_hours]
-                            + [fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_off_peak_hours]
-                            + [-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index])
-
-    if (arbitrage_option == True and regulation_option == False and deferral_option == True):
-        model += pulp.lpSum([fhec_peak_mult*fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_peak_hours]
-                            + [fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_off_peak_hours]
-                            + 1E03*PeakDemand)
-
-    if (arbitrage_option == False and regulation_option == True and deferral_option == True):
-        model += pulp.lpSum([-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index]
-                            + 1E03*PeakDemand)
-        
-    if (arbitrage_option == True and regulation_option == True and deferral_option == True):
-        model += pulp.lpSum([fhec_peak_mult*fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_peak_hours]
-                            + [fhec_kwh_rate*(Input.loc[hour, "Load (kW)"]+VBpower[hour]) for hour in fhec_off_peak_hours]
-                            + [-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index]
-                            + 1E03*PeakDemand)
-    
     # VB energy state as a function of VB power
     for hour in Input.index:
         if hour==1:
@@ -488,7 +449,8 @@ def run_fhec(ind, gt_demand, Input):
     for hour in Input.index:
         model += PeakDemand >= Input.loc[hour, "Load (kW)"] + VBpower[hour]
     
-    model.solve()
+    if model.solve() != pulp.LpStatusOptimal:
+        raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
 
     ###############################################################################
     
@@ -503,14 +465,14 @@ def run_fhec(ind, gt_demand, Input):
     for hour in Input.index:
         var_output = {
             'Hour': hour,
-            'VB energy (kWh)': int(100*VBenergy[hour].varValue)/100,
-            'VB power (kW)': int(100*VBpower[hour].varValue)/100,
-            'Load (kW)': int(100*Input.loc[hour, "Load (kW)"])/100,
-            'Net load (kW)': int(100*(VBpower[hour].varValue+Input.loc[hour, "Load (kW)"]))/100,
+            'VB energy (kWh)': VBenergy[hour].varValue,
+            'VB power (kW)': VBpower[hour].varValue,
+            'Load (kW)': Input.loc[hour, "Load (kW)"],
+            'Net load (kW)': VBpower[hour].varValue + Input.loc[hour, "Load (kW)"],
             'Hour used': use_hour_indicator[hour-1]['Use']
         }
         if regulation_option:
-            var_regulation = {'Regulation (kW)': int(100*reg_up[hour].varValue)/100}
+            var_regulation = {'Regulation (kW)': reg_up[hour].varValue}
             var_output.update(var_regulation)
         output.append(var_output)
     
@@ -560,9 +522,9 @@ def run_okec(ind, Input):
     use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
     
     # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    use_list = []
-    for index in range(use_hour):
-        use_list.append(use_prft[index]['Hour'])
+    if not 0 <= use_hour <= len(use_prft):
+        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
+    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
     # start demand charge reduction LP problem
     model = pulp.LpProblem("Demand charge minimization problem OKEC-Buffett", pulp.LpMinimize)
 
@@ -596,48 +558,19 @@ def run_okec(ind, Input):
             reg_up[hour].upBound = 0
             reg_dn[hour].upBound = 0
 
-    # objective function: sum of monthly demand charge
-    if (arbitrage_option == False and regulation_option == False and deferral_option == False):
-        model += 0, "an arbitrary objective function"
+    # The average-demand and fuel charges both scale with the sum of hourly net load.
+    objective = pulp.LpAffineExpression()
+    if arbitrage_option:
+        hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
+        objective += okec_peak_charge * PeakDemand
+        objective += hourly_rate * pulp.lpSum(Input.loc[h, "Load (kW)"] + VBpower[h] for h in Input.index)
+    if regulation_option:
+        objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
+                                + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
+    if deferral_option:
+        objective += 1E03 * PeakDemand
+    model += objective
 
-    if (arbitrage_option == True and regulation_option == False and deferral_option == False):
-        model += pulp.lpSum(okec_peak_charge*PeakDemand
-                            + [okec_avg_demand_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])/len(Input.index) for hour in Input.index]
-                            + [okec_fuel_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])*deltaT for hour in Input.index])
-
-    if (arbitrage_option == False and regulation_option == True and deferral_option == False):
-        model += pulp.lpSum([-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index])
-
-    if (arbitrage_option == False and regulation_option == False and deferral_option == True):
-        model += pulp.lpSum(1E03*PeakDemand)
-
-    if (arbitrage_option == True and regulation_option == True and deferral_option == False):
-        model += pulp.lpSum(okec_peak_charge*PeakDemand
-                            + [okec_avg_demand_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])/len(Input.index) for hour in Input.index]
-                            + [okec_fuel_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])*deltaT for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index])
-
-    if (arbitrage_option == True and regulation_option == False and deferral_option == True):
-        model += pulp.lpSum(okec_peak_charge*PeakDemand
-                            + [okec_avg_demand_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])/len(Input.index) for hour in Input.index]
-                            + [okec_fuel_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])*deltaT for hour in Input.index]
-                            + 1E03*PeakDemand)
-
-    if (arbitrage_option == False and regulation_option == True and deferral_option == True):
-        model += pulp.lpSum([-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index]
-                            + 1E03*PeakDemand)
-        
-    if (arbitrage_option == True and regulation_option == True and deferral_option == True):
-        model += pulp.lpSum(okec_peak_charge*PeakDemand
-                            + [okec_avg_demand_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])/len(Input.index) for hour in Input.index]
-                            + [okec_fuel_charge*(Input.loc[hour, "Load (kW)"]+VBpower[hour])*deltaT for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-up Price ($/MW)"]/1000*reg_up[hour] for hour in Input.index]
-                            + [-Input.loc[hour, "Reg-dn Price ($/MW)"]/1000*reg_dn[hour] for hour in Input.index]
-                            + 1E03*PeakDemand)
-    
     # VB energy state as a function of VB power
     for hour in Input.index:
         if hour==1:
@@ -659,7 +592,8 @@ def run_okec(ind, Input):
     for hour in Input.index:
         model += PeakDemand >= Input.loc[hour, "Load (kW)"] + VBpower[hour]
     
-    model.solve()
+    if model.solve() != pulp.LpStatusOptimal:
+        raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
 
     ###############################################################################
     
@@ -674,14 +608,14 @@ def run_okec(ind, Input):
     for hour in Input.index:
         var_output = {
             'Hour': hour,
-            'VB energy (kWh)': int(100*VBenergy[hour].varValue)/100,
-            'VB power (kW)': int(100*VBpower[hour].varValue)/100,
-            'Load (kW)': int(100*Input.loc[hour, "Load (kW)"])/100,
-            'Net load (kW)': int(100*(VBpower[hour].varValue+Input.loc[hour, "Load (kW)"]))/100,
+            'VB energy (kWh)': VBenergy[hour].varValue,
+            'VB power (kW)': VBpower[hour].varValue,
+            'Load (kW)': Input.loc[hour, "Load (kW)"],
+            'Net load (kW)': VBpower[hour].varValue + Input.loc[hour, "Load (kW)"],
             'Hour used': use_hour_indicator[hour-1]['Use']
         }
         if regulation_option:
-            var_regulation = {'Regulation (kW)': int(100*reg_up[hour].varValue)/100}
+            var_regulation = {'Regulation (kW)': reg_up[hour].varValue}
             var_output.update(var_regulation)
         output.append(var_output)
     
