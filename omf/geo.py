@@ -53,7 +53,7 @@ def latLonToStatePlane(lat, lon, epsg = None):
 	inProj = 'EPSG:4326'
 	outProj = 'EPSG:' + str(epsg)
 	transformer = Transformer.from_crs(inProj, outProj)
-	easting, northing = transformer.transform(lon, lat)
+	easting, northing = transformer.transform(lat, lon)
 	return (easting, northing)
 
 def dd2dms(dd):
