@@ -206,94 +206,23 @@ def distAddNoise(inFeeder, noisePerc):
 					continue
 
 def distShuffleLoads(inFeeder, shufPerc):
-	''' Shuffle the parent properties between all load objects in the inFeeder distribution system. '''
-	#Works, tested. even when add noise used
-	shufPerc = float(shufPerc)
-	houseParents = []
-	zipParents = []
-	tlParents = []
-	# tnParents = []
-	for key in inFeeder['tree']:
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'house'):
-			houseParents.append(inFeeder['tree'][key]['parent'])
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'ZIPload'):
-			zipParents.append(inFeeder['tree'][key]['parent'])
-		if ('from' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_line'):
-			tlParents.append(inFeeder['tree'][key].get('from'))
-		# if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_node'):
-		# 	tnParents.append(inFeeder['tree'][key]['parent'])
-		#shouldnt work for triplex lines, only work on triplex nodes, house, ziploads, triplex loads, and loads
-		#EDIT works on triplex lines because it looks for the froms and tos, which in fact are triplex_nodes
-	random.shuffle(houseParents)
-	random.shuffle(zipParents)
-	random.shuffle(tlParents)
-	# random.shuffle(tnParents)
-	houseIdx = 0
-	zipIdx = 0
-	tlIdx = 0
-	# tnIdx = 0
-	#Switch out parents in feeder with the first parent from the list. If same parent as before, go to second
-	#Then pop out parent from list. List is shuffled to begin with so no need to randomly select from list
-	#If an index error (because all selections in list removed), ignore and continue
-	#Works same way for each type of object
-	for key in inFeeder['tree']:
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'house'):
-			if random.randint(0,100) <= shufPerc:
-				houseIdx = 0
-				if inFeeder['tree'][key]['parent'] != houseParents[houseIdx]:
-					try:
-						houseIdx = 0
-						inFeeder['tree'][key]['parent'] = houseParents[houseIdx]
-						houseParents.pop(houseIdx)
-					except IndexError:
-						continue
-				elif inFeeder['tree'][key]['parent'] == houseParents[houseIdx]:
-					try:
-						houseIdx = houseIdx + 1
-						inFeeder['tree'][key]['parent'] = houseParents[houseIdx]
-						houseParents.pop(houseIdx)
-					except IndexError:
-						continue
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'ZIPload'):
-			zipIdx = 0
-			if random.randint(0,100) <= shufPerc:
-				zipIdx = 0
-				if inFeeder['tree'][key]['parent'] != zipParents[zipIdx]:
-			
-					try:
-						zipIdx = 0
-						inFeeder['tree'][key]['parent'] = zipParents[zipIdx]
-						#print(zipParents)
-						zipParents.pop(zipIdx)
-
-					except IndexError:
-						continue
-				elif (inFeeder['tree'][key]['parent']) == zipParents[zipIdx]:
-				
-					try:
-						zipIdx = zipIdx + 1
-						inFeeder['tree'][key]['parent'] = zipParents[zipIdx]
-						zipParents.pop(zipIdx)
-						
-					except IndexError:
-						continue
-		if ('from' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_line'):
-			if random.randint(0,100) <= shufPerc:
-				tlIdx = 0
-				if (inFeeder['tree'][key]['from']) != (tlParents[tlIdx]):
-					tlIdx = 0
-
-					inFeeder['tree'][key]['from'] = tlParents[tlIdx]
-					
-					tlParents.pop(tlIdx)
-				elif (inFeeder['tree'][key]['from']) == (tlParents[tlIdx]):
-					tlIdx = tlIdx + 1
-					inFeeder['tree'][key]['from'] = tlParents[tlIdx]
-					tlParents.pop(tlIdx)
-		# if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_node'):
-		# 	if random.randint(0,100) < shufPerc:
-		# 		inFeeder['tree'][key]['parent'] = tnParents[tnIdx]
-		# 		tnIdx += 1
+	"""Permute only the selected attachments within each object type and phase group."""
+	fraction = float(shufPerc) / 100
+	groups = {}
+	for obj in inFeeder['tree'].values():
+		kind = obj.get('object')
+		if kind not in ('house', 'ZIPload', 'triplex_line'):
+			continue
+		field = 'from' if kind == 'triplex_line' else 'parent'
+		if field in obj and random.random() < fraction:
+			groups.setdefault((kind, obj.get('phases'), field), []).append(obj)
+	for (_, _, field), items in groups.items():
+		if len(items) < 2:
+			continue
+		random.shuffle(items)
+		parents = [obj[field] for obj in items]
+		for obj, parent in zip(items, parents[1:] + parents[:1]):
+			obj[field] = parent
 
 def distModifyTriplexLengths(inFeeder):
 	''' Modifies triplex line length and diameter properties while preserving original impedance in the inFeeder distribution system. '''
