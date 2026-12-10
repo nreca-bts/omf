@@ -128,7 +128,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			action = actions.get(step)
 			if action != None:
 				print(f'Step {step} executing:', action)
-				dss_run_file += action
+				dss_run_file += action.rstrip() + '\n'
 			dss_run_file += 'solve\n'
 	# Export all monitors
 	for name in mon_names:
@@ -218,19 +218,19 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			all_control_df = pd.concat([all_control_df, df], ignore_index=True, sort=False)
 		if not keepAllFiles:
 			os.remove(csv_path)
-	# Collect switching actions
-	for key, ob in actions.items():
-		if ob.startswith('open'):
-			switch_ob = ob.split()
-			ob_name = switch_ob[1][7:]
-			new_row = {'hour':key, 't(sec)':0.0,'Tap(pu)':1,'Type':'Switch','Name':ob_name}
-			all_control_df = pd.concat([all_control_df, new_row], ignore_index=True, sort=False)
-	for key, ob in actions.items():
-		if ob.startswith('close'):
-			switch_ob = ob.split()
-			ob_name = switch_ob[1][7:]
-			new_row = {'hour':key, 't(sec)':0.0,'Tap(pu)':1,'Type':'Switch','Name':ob_name}
-			all_control_df = pd.concat([all_control_df, new_row], ignore_index=True, sort=False)
+	# Use the same hour and seconds fields as the monitor samples.
+	switch_rows = []
+	for step in range(1, numberOfSteps + 1):
+		for action in actions.get(step, '').splitlines():
+			parts = action.split()
+			if len(parts) < 2 or parts[0].lower() not in ('open', 'close'):
+				continue
+			hour, seconds = divmod(step * float(stepSizeInMinutes) * 60, 3600)
+			switch_rows.append({'hour': int(hour), 't(sec)': seconds,
+				'Tap(pu)': int(parts[0].lower() == 'close'), 'Type': 'Switch',
+				'Name': parts[1].split('=', 1)[-1]})
+	if switch_rows:
+		all_control_df = pd.concat([all_control_df, pd.DataFrame(switch_rows)], ignore_index=True)
 	# Write final aggregates
 	if not all_gen_df.empty:
 		all_gen_df.sort_values(['Name','hour'], inplace=True)
