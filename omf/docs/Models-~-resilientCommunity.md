@@ -224,12 +224,12 @@ Blockgroup outlines come from the Census TIGERweb service (`tigerWMS_ACS2021`). 
 * The model is hidden and under development.
 * Only US locations are supported, and the first run for a feeder needs internet access to the FCC, Census Data API and TIGERweb services. If a blockgroup cannot be found after 10 attempts, the run stops with an error.
 * Coastal flooding, riverine flooding, tornado, tsunami and volcanic activity from the NRI are not offered as hazards. A hazard value of -9999 in the NRI file is treated as not available, which removes that variable from the analysis (see 12.).
-* Any variable that is missing for even one blockgroup on the map is dropped from OIP for all blockgroups.
+* Any variable with a missing, nonnumeric or nonfinite value for even one blockgroup is dropped from OIP for all blockgroups. Ratios with a zero census population are treated as missing.
 * OIP Rating, OIP Index, BCI and LCI are relative to the feeder being analyzed and cannot be compared across models.
 * The feeder must have a bus named `source`; feeders without one (for example most GridLAB-D feeders) fail when distances are computed. Line lengths are truncated to whole numbers when computing distance from source.
 * Every load on the feeder must appear exactly once in the Customer Information file, even when only residential loads are analyzed or when all customer-variable weights are 0.
 * The Equipment Lifetime file cannot be left empty; upload a header-only file to skip it. Its values are shown in tooltips only.
 * No power flow is run. Scores depend only on load size, household size, blockgroup statistics and feeder topology.
-* At least one variable that is not removed for missing data must have a weight above 0. If all remaining weights are 0, the OIP calculation divides by zero and the run fails.
+* At least one variable that is not removed for missing data must have a weight above 0. If no positive weights remain after exclusions, the model asks for a positive weight on a variable available for all blockgroups.
 * If the Census data has no household size (`avg_Tot_Prns_in_HHD_ACS_16_20`) or land area (`LAND_AREA`) for a blockgroup, the run stops with an error instead of dropping a variable.
 * The Sections table uses `DataFrame.map`, so the model needs pandas 2.1 or later.

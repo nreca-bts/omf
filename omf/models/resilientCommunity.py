@@ -597,12 +597,8 @@ def useOipCustVars(oipInputDict):
 	''' Check if any of the OIP Customer Variables have nonzero weights. Return True if so, False otherwise.'''
 	# TODO: Add in 'oip_single_par' once the calc for that is corrected and it's added to the inputs
 	custVarList = ['oip_employed', 'oip_age65', 'oip_crowding', 'oip_poverty', 'oip_disabled', 'oip_lim_eng', 'oip_mobile', 'oip_multi', 'oip_no_vehicle', 'oip_nongrad', 'oip_below19', 'oip_income']
-	doLimit = False
-	for custVar in custVarList:
-		if float(oipInputDict[custVar]) != 0:
-			doLimit = True
-			break
-	return doLimit
+	return any(float(oipInputDict.get(key, 0)) != 0 for key in custVarList)
+
 
 def loadIsResidential(custInfoDF,loadName):
 	''' Checks if there's a single entry for a load in custInfoDF and if so, returns whether it's residential or not.'''
@@ -852,7 +848,13 @@ def buildBlockgroup(blockgroupFIPS):
 
 	def accountForNa(func, *args):
 		''' Helper function to just return 'Not Applicable' if any args are None, otherwise execute the given function '''
-		return 'Not Applicable' if None in args else func(*args)
+		if None in args:
+			return 'Not Applicable'
+		try:
+			return func(*args)
+		except ZeroDivisionError:
+			# Empty census populations have no defined proportion.
+			return 'Not Applicable'
 		
 	bgVarsDict = {
 		# socioeconomic vars
@@ -1031,39 +1033,33 @@ def addOipToBlockgroups(blockgroupDict, oipInputDict, oipAggMethod):
 			Input: oipAggMethod -> string containing which aggregation method to use for calculating OIP
 		Return: rmMsgs -> list of strings which are messages about which variables were removed from analysis and which blockgroups had 'Not Applicable' for those variables
 	'''
-	# Create a DF from blockgroupDict to easily operate on it
+	if not blockgroupDict:
+		raise ValueError('OIP analysis needs at least one blockgroup with eligible loads.')
 	bgDF = pd.DataFrame.from_dict(blockgroupDict, orient='index')
-	# Create dict of vars that have 'Not Applicable' for at least one blockgroup
 	rmVarsToNaBgs = {}
-	for varName in bgDF.columns:
-		varNaDF = bgDF[bgDF[varName] == 'Not Applicable']
-		naBgs = varNaDF['blockgroupFIPS'].tolist()
-		if len(naBgs) == bgDF.shape[0]:
-			rmVarsToNaBgs[varName] = 'all'
-		elif len(naBgs) != 0:
-			rmVarsToNaBgs[varName] = naBgs
-	# Create a version of bgDF with normalized columns, removing ones with 'Not Applicable' entries
-	normDict = {}
-	for varName in bgDF.drop(list(rmVarsToNaBgs.keys()), axis=1).columns:
-		if varName in oipInputDict:
-			doInvert = varName in ['oip_employed', 'oip_income']
-			normDict[varName] = minmaxNorm(list(bgDF[varName].apply(float)), doInvert)
-	normDF = pd.DataFrame(normDict)
-	# Create OIP Score and OIP Index
+	normalized, weights = {}, []
+	for name, weight in oipInputDict.items():
+		weight = float(weight)
+		if not math.isfinite(weight) or weight < 0:
+			raise ValueError(f'OIP weight for {name} must be finite and nonnegative.')
+		# Compare every blockgroup on the same set of indicators. Missing
+		# keys and non-finite numbers have the same meaning as Not Applicable.
+		values = pd.to_numeric(bgDF.get(name, pd.Series(index=bgDF.index, dtype=float)), errors='coerce')
+		missing = ~np.isfinite(values)
+		if missing.any():
+			rmVarsToNaBgs[name] = 'all' if missing.all() else bgDF.loc[missing, 'blockgroupFIPS'].tolist()
+		elif weight > 0:
+			normalized[name] = minmaxNorm(values.tolist(), name in ('oip_employed', 'oip_income'))
+			weights.append(weight)
+	if not weights:
+		raise ValueError('Give a positive OIP weight to at least one variable with data for every blockgroup.')
 	if oipAggMethod == 'Average of Min-Max-Normalized':
 		oipAggFunc = arithMean
 	elif oipAggMethod == 'RMS of Min-Max-Normalized':
 		oipAggFunc = rms
 	else:
-		raise Exception('ERROR: Unexpected value for oip Aggregation Method')
-	orderedVars = []
-	orderedWeights = []
-	for varName, weight in oipInputDict.items():
-		if varName not in rmVarsToNaBgs:
-			orderedVars.append(varName)
-			orderedWeights.append(weight)
-	oipSeries = normDF[orderedVars].agg(oipAggFunc, 1, orderedWeights)
-	bgDF['OIP Score'] = oipSeries.fillna(0).values
+		raise ValueError('Unknown OIP aggregation method.')
+	bgDF['OIP Score'] = [oipAggFunc(row, weights) for row in zip(*normalized.values())]
 	bgDF['OIP Index'] = bgDF['OIP Score'].rank(pct=True, method='max')
 	bgDF['OIP Rating'] = bgDF.apply(buildOIPRating, axis=1)
 	# Add OIP Score and OIP Index to blockgroupDict
@@ -1101,7 +1097,7 @@ def addOipToBlockgroups(blockgroupDict, oipInputDict, oipAggMethod):
 	}
 	rmMsgs = []
 	for varName, bgs in rmVarsToNaBgs.items():
-		msg = f'"{vars2Plaintext[varName]}" removed from analysis because the source data does not contain a value for the following blockgroups: {bgs}.'
+		msg = f'"{vars2Plaintext.get(varName, varName)}" removed from analysis because the source data does not contain a value for the following blockgroups: {bgs}.'
 		rmMsgs.append(msg)
 	return rmMsgs
 ############################## End Outage Impact Potential Code ##################################
