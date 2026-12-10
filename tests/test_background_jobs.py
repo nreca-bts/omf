@@ -151,6 +151,16 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(other.read_text(), 'results = 1;')
 
+    def test_missing_scada_output_leaves_the_original_in_place(self):
+        feeder = self.model / 'a.omd'
+        feeder.write_text('{"tree": {}}')
+        samples = [(web.dt.datetime(2024, 1, 1, hour), 20) for hour in range(6)]
+        with patch.object(web.loadModelingScada, 'readScadaSamples', return_value=samples), \
+                patch.object(web.loadModelingScada, 'omfCalibrate'):
+            self.post('/scadaLoadshape/owner/a', {'modelName': 'tx', 'scadaFile': (io.BytesIO(b''), 'in.csv')})
+        self.assertTrue((self.model / 'error.txt').exists())
+        self.assertEqual(feeder.read_text(), '{"tree": {}}')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},

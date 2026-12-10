@@ -2308,11 +2308,12 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		solver = 'FBS'
 		calibrateError = (0.05, 5)
 		loadModelingScada.omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver, calibrateError, trim)
-		# move calibrated file to model folder, old omd files are backedup
-		if feederPath.endswith('.omd'):
-			os.rename(feederPath, feederPath + '.backup')
-		os.rename(os.path.join(workDir, 'calibratedFeeder.omd'), feederPath)
-		# shutil.move(workDir+"/"+feederFileName, modelDirec)
+		# Keep the original in place until the calibration output is ready.
+		calibrated = os.path.join(workDir, 'calibratedFeeder.omd')
+		if not os.path.isfile(calibrated):
+			raise FileNotFoundError(calibrated)
+		shutil.copy2(feederPath, feederPath + '.backup')
+		os.replace(calibrated, feederPath)
 	except Exception as error:
 		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
