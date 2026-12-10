@@ -601,8 +601,11 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 	Perform neural net next day processing for OMF helper-library workflows.
 	"""
 	all_X_n, all_y_n = all_X[:-hours_prior], all_y[:-hours_prior]
-	X_train = all_X_n[:-8760]
-	y_train = all_y_n[:-8760]
+	# Consecutive 24-hour targets share 23 readings. Exclude windows
+	# crossing the test boundary so none of those loads train the network.
+	overlap = all_y_n.shape[1] - 1 if structure == '3D' else 0
+	X_train = all_X_n[:-(8760 + overlap)]
+	y_train = all_y_n[:-(8760 + overlap)]
 	X_test = all_X_n[-8760:]
 	y_test = all_y_n[-8760:]
 

@@ -1,5 +1,6 @@
 """Forecast feature and holdout checks without TensorFlow."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -8,6 +9,18 @@ from omf import forecast
 
 
 class ForecastFeatureTests(unittest.TestCase):
+    def test_train_and_test_targets_never_overlap(self):
+        windows = np.lib.stride_tricks.sliding_window_view(np.arange(9000), 24)
+        with patch.object(forecast, 'train_neural_net') as train:
+            network = train.return_value
+            network.predict.return_value = windows[-1:]
+            forecast.neural_net_next_day(windows[..., None], windows, structure='3D')
+        training = train.call_args.args[1]
+        test = network.evaluate.call_args_list[0].args[1]
+        self.assertEqual(len(test), 8760)
+        self.assertEqual(training.max() + 1, test.min())
+        self.assertEqual(test.max() + 1, windows[-1, 0])
+
     def test_constant_features_do_not_poison_the_network(self):
         dates = pd.date_range('2024-02-28', periods=72, freq='h')
         history = pd.DataFrame({'dates': dates, 'load': 5., 'tempc': 10.})
