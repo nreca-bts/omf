@@ -98,57 +98,8 @@ class SolarDisagg_IndvHome(CSSS.CSSS):
         return(None)
 
 
-    def calcPerformanceMetrics(self, dropzeros = False):
-        ## Function to calculate performance metrics
-        # Dropping zeros is intended to remove nightime solar.
-
-        """
-        Calculate performance metrics for this analysis.
-        """
-        df = pd.DataFrame()
-        df['models'] = self.models.keys()
-        df['rmse']   = np.zeros(df.shape[0]) * np.nan
-        df['cv']     = np.zeros(df.shape[0]) * np.nan
-        df['mae']    = np.zeros(df.shape[0]) * np.nan
-        df['pmae']   = np.zeros(df.shape[0]) * np.nan
-        df['mbe']    = np.zeros(df.shape[0]) * np.nan
-        df['mean']   = np.zeros(df.shape[0]) * np.nan
-
-        df['cv_pos']     = np.zeros(df.shape[0]) * np.nan
-        df['rmse_pos']   = np.zeros(df.shape[0]) * np.nan
-        df['mae_pos']    = np.zeros(df.shape[0]) * np.nan
-        df['pmae_pos']   = np.zeros(df.shape[0]) * np.nan
-        df['mbe_pos']    = np.zeros(df.shape[0]) * np.nan
-        df['mean_pos']   = np.zeros(df.shape[0]) * np.nan
-        df               = df.set_index('models')
-
-        for name in self.trueValues.keys():
-            truth   = self.trueValues[name]
-            est     = np.array(self.models[name]['source'].value).squeeze()
-
-            ## Calculate metrics.
-            df.loc[name,'mbe']  = np.mean((truth-est))
-            df.loc[name,'mean'] = np.mean((truth))
-            df.loc[name,'rmse'] = np.sqrt(np.mean((truth-est)**2))
-            df.loc[name,'mae']  = np.mean(np.abs((truth-est)))
-            if not (df.loc[name,'mean'] == 0):
-                df.loc[name,'cv']   = df.loc[name,'rmse'] / np.mean(truth)
-                df.loc[name,'pmae'] = df.loc[name,'mae']  / np.mean(truth)
-
-                ## Find metrics for  positive indices only
-                posinds = np.abs(truth) > (0.05 * np.abs(np.mean(truth)))
-                truth = truth[posinds]
-                est   = est[posinds]
-                df.loc[name,'rmse_pos'] = np.sqrt(np.mean((truth-est)**2))
-                df.loc[name,'mae_pos']  = np.mean(np.abs((truth-est)))
-                df.loc[name,'cv_pos']   = df.loc[name,'rmse_pos'] / np.mean(truth)
-                df.loc[name,'pmae_pos'] = df.loc[name,'mae_pos']  / np.mean(truth)
-                df.loc[name,'mbe_pos']  = np.mean((truth-est))
-                df.loc[name,'mean_pos'] = np.mean((truth))
-
-        self.performanceMetrics = df
-
-        return(None)
+    def calcPerformanceMetrics(self, dropzeros=False):
+        self.performanceMetrics = _performanceMetrics(self.models, self.trueValues, dropzeros)
 
 
     def _tuningHomes(self, tuneSys):
@@ -483,58 +434,35 @@ class SolarDisagg_IndvHome_Realtime(CSSS.CSSS):
         self.trueValues[name] = trueValue
         return(None)
 
-    def calcPerformanceMetrics(self, dropzeros = False):
-        ## Function to calculate performance metrics
-        # Dropping zeros is intended to remove nightime solar.
+    def calcPerformanceMetrics(self, dropzeros=False):
+        self.performanceMetrics = _performanceMetrics(self.models, self.trueValues, dropzeros)
 
-        """
-        Calculate performance metrics for this analysis.
-        """
-        df = pd.DataFrame()
-        df['models'] = self.models.keys()
-        df['rmse']   = np.zeros(df.shape[0]) * np.nan
-        df['cv']     = np.zeros(df.shape[0]) * np.nan
-        df['mae']    = np.zeros(df.shape[0]) * np.nan
-        df['pmae']   = np.zeros(df.shape[0]) * np.nan
-        df['mbe']    = np.zeros(df.shape[0]) * np.nan
-        df['mean']   = np.zeros(df.shape[0]) * np.nan
 
-        df['cv_pos']     = np.zeros(df.shape[0]) * np.nan
-        df['rmse_pos']   = np.zeros(df.shape[0]) * np.nan
-        df['mae_pos']    = np.zeros(df.shape[0]) * np.nan
-        df['pmae_pos']   = np.zeros(df.shape[0]) * np.nan
-        df['mbe_pos']    = np.zeros(df.shape[0]) * np.nan
-        df['mean_pos']   = np.zeros(df.shape[0]) * np.nan
-        df               = df.set_index('models')
-
-        for name in self.trueValues.keys():
-            truth   = self.trueValues[name]
-            est     = np.array(self.models[name]['source'].value).squeeze()
-
-            ## Calculate metrics.
-            df.loc[name,'mbe']  = np.mean((truth-est))
-            df.loc[name,'mean'] = np.mean((truth))
-            df.loc[name,'rmse'] = np.sqrt(np.mean((truth-est)**2))
-            df.loc[name,'mae']  = np.mean(np.abs((truth-est)))
-            if not (df.loc[name,'mean'] == 0):
-                df.loc[name,'cv']   = df.loc[name,'rmse'] / np.mean(truth)
-                df.loc[name,'pmae'] = df.loc[name,'mae']  / np.mean(truth)
-
-                ## Find metrics for  positive indices only
-                posinds = np.abs(truth) > (0.05 * np.abs(np.mean(truth)))
-                truth = truth[posinds]
-                est   = est[posinds]
-                df.loc[name,'rmse_pos'] = np.sqrt(np.mean((truth-est)**2))
-                df.loc[name,'mae_pos']  = np.mean(np.abs((truth-est)))
-                df.loc[name,'cv_pos']   = df.loc[name,'rmse_pos'] / np.mean(truth)
-                df.loc[name,'pmae_pos'] = df.loc[name,'mae_pos']  / np.mean(truth)
-                df.loc[name,'mbe_pos']  = np.mean((truth-est))
-                df.loc[name,'mean_pos'] = np.mean((truth))
-
-        self.performanceMetrics = df
-
-        return(None)
-
+def _performanceMetrics(models, trueValues, dropzeros):
+    """Calculate errors for all samples and the subset above 5% of the mean magnitude."""
+    columns = ['rmse', 'cv', 'mae', 'pmae', 'mbe', 'mean',
+               'cv_pos', 'rmse_pos', 'mae_pos', 'pmae_pos', 'mbe_pos', 'mean_pos']
+    df = pd.DataFrame(index=pd.Index(list(models), name='models'), columns=columns, dtype=float)
+    for name, truth in trueValues.items():
+        estimate = np.asarray(models[name]['source'].value).reshape(-1)
+        active = np.abs(truth) > 0.05 * abs(np.mean(truth))
+        for suffix, selected in [('', slice(None)), ('_pos', active)]:
+            actual = truth[selected]
+            if not actual.size:
+                continue
+            error = actual - estimate[selected]
+            mean = np.mean(actual)
+            rmse = np.sqrt(np.mean(error ** 2))
+            mae = np.mean(np.abs(error))
+            df.loc[name, 'mean' + suffix] = mean
+            df.loc[name, 'mbe' + suffix] = np.mean(error)
+            df.loc[name, 'rmse' + suffix] = rmse
+            df.loc[name, 'mae' + suffix] = mae
+            # Solar generation is negative by convention. Error magnitudes are unsigned.
+            if mean:
+                df.loc[name, 'cv' + suffix] = rmse / abs(mean)
+                df.loc[name, 'pmae' + suffix] = mae / abs(mean)
+    return df
 
 
 ## Function for a cyclic convolution filter, because apparantely there isn't one already in python

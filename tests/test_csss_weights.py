@@ -51,3 +51,25 @@ class TuningTests(unittest.TestCase):
         for tune in (home.fitTuneModels, home.tuneAlphas_v1):
             with self.assertRaisesRegex(ValueError, 'measured solar'):
                 tune()
+
+
+class PerformanceTests(unittest.TestCase):
+    def reports(self, measured, estimated, **options):
+        from types import SimpleNamespace
+        from omf.solvers.CSSS.SolarDisagg import SolarDisagg_IndvHome, SolarDisagg_IndvHome_Realtime
+
+        for estimator in (SolarDisagg_IndvHome, SolarDisagg_IndvHome_Realtime):
+            home = estimator.__new__(estimator)
+            home.models = {'PV': {'source': SimpleNamespace(value=np.asarray(estimated)[:, None])}}
+            home.trueValues = {'PV': np.asarray(measured)}
+            home.calcPerformanceMetrics(**options)
+            yield home.performanceMetrics.loc['PV']
+
+    def test_normalized_errors_of_negative_generation_are_unsigned(self):
+        for pv in self.reports([0, -2, -4], [0, -1, -2]):
+            self.assertAlmostEqual(pv['cv'], np.sqrt(5 / 3) / 2)
+            self.assertAlmostEqual(pv['cv_pos'], np.sqrt(5 / 2) / 3)
+            self.assertEqual(pv['pmae'], .5)
+            self.assertEqual(pv['pmae_pos'], .5)
+            self.assertEqual(pv['mbe'], -1)
+            self.assertEqual(pv['mean'], -2)
