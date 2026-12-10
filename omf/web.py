@@ -1978,12 +1978,10 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 		newFeeder["tree"] = milToGridlab.convert(stdString, seqString)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder['attachments'] = {'schedules.glm':schedFile.read()}
+		if len(newFeeder['tree']) < 12:
+			raise ValueError('Incomplete WindMil conversion')
 		with locked_open(feeder_filepath, 'w') as f:
 			json.dump(newFeeder, f, indent=4)
-		feederTree = newFeeder
-		if len(feederTree['tree']) < 12:
-			with locked_open(error_filepath, 'w') as errorFile:
-				errorFile.write('milError')
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
