@@ -479,7 +479,7 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][0]
 			subVolts = output['ZsubstationBottom.csv']
 			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
-				'subVoltage':(subVolts['voltage_A'][0] + subVolts['voltage_B'][0] + subVolts['voltage_C'][0])/3/60,
+				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][0]) for phase in 'ABC')/3,
 				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][0]/2,
 				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
 	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
@@ -606,31 +606,9 @@ def new(modelDir, **inputs):
 		return False
 	return creationCode
 
-def returnMag(complexStr):
-	''' real and imaginary parts of a complex number and returns magnitude
-	handles string if the string starts with a '+' or a '-'
-	handles negative or positive, real and imaginary parts'''
-	if complexStr[0] == '+' or complexStr[0] == '-':
-		complexStr1 = complexStr[1:len(complexStr)+1]
-		sign = complexStr[0] + '1'
-	else:
-		complexStr1 = complexStr
-		sign = 1
-	if complexStr1.find('+')>0:
-		real = float(complexStr1[0:complexStr1.find('+')])*float(sign)
-		imag = float(complexStr1[complexStr1.find('+')+1:-1])
-	else:
-		if complexStr1.find('-')>0:
-			real = float(complexStr1[0:complexStr1.find('-')])*float(sign)
-			imag = float(complexStr1[complexStr1.find('-')+1:-1])*-1
-		else:
-			if complexStr1.find('j')>0:
-				real = 0.0
-				imag = float(complexStr1[0:complexStr1.find('j')])*float(sign)
-			else:
-				real = float(complexStr1)*float(sign)
-				imag = 0.0
-	return (math.sqrt(real**2+imag**2))/60.0
+def returnMag(value):
+	"""Scale a GridLAB-D magnitude or rectangular phasor from 7200 V to a 120 V base."""
+	return abs(complex(str(value).replace('i', 'j'))) / 60.0
 
 @neoMetaModel_test_setup
 def _tests():
