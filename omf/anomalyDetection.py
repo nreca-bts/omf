@@ -24,8 +24,10 @@ def train_prophet(df, modelDir, confidence=0.99):
 	print("PREDICTING!")
 	future = m.make_future_dataframe(periods=0)
 	forecast = m.predict(future)
-	# Merge in the historical data.
-	forecast["y"] = df.y.astype(float)
+	# Prophet returns sorted, distinct timestamps. Match readings by time
+	# even when the caller filtered, reordered or repeated observations.
+	observations = pd.DataFrame({"ds": pd.to_datetime(df["ds"]), "y": df.y.astype(float)})
+	forecast = forecast.merge(observations, on="ds", how="left", validate="one_to_many")
 	# Backup the model.
 	forecast.to_csv(
 		pJoin(modelDir, "forecasted_{}.csv".format(confidence)), index=False
