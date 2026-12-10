@@ -17,7 +17,7 @@ Because the model is hidden, it is not offered in the New Model menu. A logged-i
 | Input | Default | Units | Description |
 |---|---|---|---|
 | EV Range Radius (miles) (`initialRangeMiles`) | 100 | miles | Straight-line radius drawn around every station. Enter a nonnegative number. Fractions of a mile are allowed. One value applies to all stations. A radius of 0 produces no coverage area. |
-| Refresh Cached Results (`refreshCachedResults`) | unchecked | - | When checked, the run downloads the current list of public electric stations from the Alternative Fuel Stations API and overwrites the stored station file before mapping. If the download or the save fails, the stored file is used instead; if the stored file is also missing, the run stops with an error. |
+| Refresh Cached Results (`refreshCachedResults`) | unchecked | - | Download public stations from the Alternative Fuel Stations API. If the download fails, the model uses the last valid stored list. If only the save fails, the map uses the new download for this run and the stored list stays unchanged. |
 
 There are no file uploads.
 
