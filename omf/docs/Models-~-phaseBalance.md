@@ -124,15 +124,15 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
    The code comments describe both formulas as curve fits to an NREL analysis. The previous version of this page cited the DOE motor guide listed under References.
 7. **Financial rows:**
-   - Energy Cost = productionCost × Load
-   - Energy Revenue = retailCost × Load − productionCost × Distributed Generation (this assumes net metering)
+   - Energy Cost ($/h) = productionCost × Load (W) / 1,000
+   - Energy Revenue ($/h) = (retailCost × Load (W) − productionCost × Distributed Generation (W)) / 1,000
    - PF Penalty = pf_penalty if the substation power factor is ≤ pf_threshold, otherwise 0
    - Motor Inefficiency = motor_value × the number of three-phase buses
 
 ## Assumptions and Limitations
 
 - Each case is a single snapshot. PV output is each inverter's fixed `P_Out` from the feeder file, not output based on weather or time of day, and loads are at their values at the snapshot time.
-- The financial rows multiply instantaneous power in watts by prices in $/kWh. They are not annual or hourly dollar amounts. Treat them as relative indicators between the three cases.
+- The energy rows assume one hour at the snapshot power levels. They do not estimate annual energy costs or revenue.
 - Strategy = constant only changes Delta-connected PV. With Wye connection the Controlled case always shows the controller's `Q_Out` setpoints.
 - Objective Function = Phase to Phase (I0) cannot be combined with PV Connection = Delta. The run stops with an error.
 - If you re-open a model after changing Objective Function to Phase to Phase, the dropdown may show a different value from the one saved. Check that dropdown before running again.
