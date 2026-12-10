@@ -13,7 +13,6 @@ import datetime
 from datetime import datetime as dt
 from datetime import timedelta, date
 from sklearn.model_selection import GridSearchCV
-import pickle
 from scipy.stats import zscore
 
 
@@ -496,34 +495,25 @@ class svmNextDayPeakTime:
 
 
 # --------------------------- Kevin's neural net code ----------------------- #
-# NERC6 holidays with inconsistent dates. Created with python holidays package
-# years 1990 - 2024
 
 def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	"""
 	Turn a dataframe of datetime and load data into a dataframe useful for
 	machine learning. Normalize values.
 	"""
-	def _isHoliday(holiday, df):
-		m1 = None
-		if holiday == "New Year's Day":
-			m1 = (df["dates"].dt.month == 1) & (df["dates"].dt.day == 1)
-		if holiday == "Independence Day":
-			m1 = (df["dates"].dt.month == 7) & (df["dates"].dt.day == 4)
-		if holiday == "Christmas Day":
-			m1 = (df["dates"].dt.month == 12) & (df["dates"].dt.day == 25)
-		m1 = df["dates"].dt.date.isin(nerc6[holiday]) if m1 is None else m1
-		m2 = df["dates"].dt.date.isin(nerc6.get(holiday + " (Observed)", []))
-		return m1 | m2
+	from pandas.tseries.holiday import USMemorialDay, USLaborDay, USThanksgivingDay, Holiday, nearest_workday
+
+	def holiday_dates(name, month, day):
+		# Preserve the training features for both the actual and observed dates.
+		actual = Holiday(name, month=month, day=day)
+		observed = Holiday(name, month=month, day=day, observance=nearest_workday)
+		return actual.dates(start, end).union(observed.dates(start, end))
+
 	def _data_transform_3d(data):
 		# Include the last possible window, which is midnight through 23:00 on the forecast day.
 		# A view avoids materializing 24 copies of each hourly feature row.
 		windows = np.lib.stride_tricks.sliding_window_view(data.to_numpy(dtype=np.float32), 24, axis=0)
 		return windows.swapaxes(1, -1)
-	# file loading
-	this_directory = os.path.dirname(os.path.realpath(__file__))
-	with open(pJoin(this_directory, 'static', 'testFiles', 'holidays.pickle'), 'rb') as f:
-		nerc6 = pickle.load(f, encoding='latin_1') # Is this the right codec? It might be cp1252
 	# add dates
 	if 'dates' not in df.columns:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
@@ -548,8 +538,15 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.hour, prefix='hour')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.dayofweek, prefix='day')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.month, prefix='month')], axis=1)
-	for holiday in ["New Year's Day", "Memorial Day", "Independence Day", "Labor Day", "Thanksgiving", "Christmas Day"]:
-		r_df[holiday] = _isHoliday(holiday, df)
+	# Keep the feature order expected by the bundled peak networks.
+	days = df["dates"].dt.tz_localize(None).dt.normalize()
+	start, end = days.min(), days.max()
+	r_df["New Year's Day"] = days.isin(holiday_dates("New Year's Day", 1, 1))
+	r_df["Memorial Day"] = days.isin(USMemorialDay.dates(start, end))
+	r_df["Independence Day"] = days.isin(holiday_dates("Independence Day", 7, 4))
+	r_df["Labor Day"] = days.isin(USLaborDay.dates(start, end))
+	r_df["Thanksgiving"] = days.isin(USThanksgivingDay.dates(start, end))
+	r_df["Christmas Day"] = days.isin(holiday_dates("Christmas Day", 12, 25))
 	# TEMP
 	temp_noise = df['tempc'] + np.random.normal(0, noise, df.shape[0])
 	r_df["temp_n"] = zscore(temp_noise)
