@@ -1011,6 +1011,8 @@ def work(modelDir, inputDict):
 		if 'Wind' in results:
 			powerWindToLoad = makeGridLine(x_values,outData['powerWindToLoad' + indexString],'purple','Wind used to meet Load')
 			plotData.append(powerWindToLoad)
+			plotData.append(makeGridLine(x_values, outData['powerWindToGrid' + indexString], 'blue', 'Wind exported to Grid'))
+			plotData.append(makeGridLine(x_values, outData['powerWindCurtailed' + indexString], 'red', 'Wind power curtailed'))
 
 			if 'ElectricStorage' in results:
 				powerWindToBattery = makeGridLine(x_values,outData['powerWindToBattery' + indexString],'gray','Wind used to charge Battery')
