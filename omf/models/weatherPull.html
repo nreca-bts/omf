@@ -7,157 +7,34 @@
 	</style>
 	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
 	<script>
-	function loadWeatherParameters(){
-		// var nodes = document.getElementsByTagName('input');
-		const source = document.getElementById('source').value;
-		if (source == 'USCRN'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = false;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = false;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-
+	function loadWeatherParameters() {
+		const source = gebi("source").value
+		const copernicus = gebi("pullCDSCoperData").value === "on"
+		const coordinates = copernicus || ["PirateWeather", "NSRDB", "tmy3", "ndfd"].includes(source)
+		const fields = {
+			stationASOS: source === "ASOS",
+			stationUSCRN: source === "USCRN",
+			year: source !== "ndfd" || copernicus,
+			LatInput: coordinates,
+			LonInput: coordinates,
+			weatherParameterASOS: source === "ASOS",
+			weatherParameterUSCRN: source === "USCRN",
+			weatherParameterPirateWeather: source === "PirateWeather",
+			weatherParameterNSRDB: source === "NSRDB",
+			weatherParameterTmy3: source === "tmy3",
+			easySolarStation: source.startsWith("easySolar"),
+			ndfdParam: source === "ndfd"
 		}
-		else if (source == 'ASOS'){
-			document.getElementById("stationASOS").disabled = false;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = false;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'PirateWeather'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = false;
-			document.getElementById("LonInput").disabled = false;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = false;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'NSRDB'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = false;
-			document.getElementById("LonInput").disabled = false;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = false;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'easySolarGhi')
-			{
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = false;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'easySolarDhi'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = false;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'easySolarDni'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = false;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'tmy3'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = false;
-			document.getElementById("LonInput").disabled = false;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = false;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-
-		}
-		else if (source == 'ndfd'){
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("year").disabled = true;
-			document.getElementById("LatInput").disabled = false;
-			document.getElementById("LonInput").disabled = false;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = false;
-		}
-		else {
-			document.getElementById("stationASOS").disabled = true;
-			document.getElementById("stationUSCRN").disabled = true;
-			document.getElementById("LatInput").disabled = true;
-			document.getElementById("LonInput").disabled = true;
-			document.getElementById("weatherParameterASOS").disabled = true;
-			document.getElementById("weatherParameterUSCRN").disabled = true;
-			document.getElementById("weatherParameterPirateWeather").disabled = true;
-			document.getElementById("weatherParameterNSRDB").disabled = true;
-			document.getElementById("weatherParameterTmy3").disabled = true;
-			document.getElementById("easySolarStation").disabled = true;
-			document.getElementById("ndfdParam").disabled = true;
-		}
-	}
-	function ensureLatLongParameters()
-	{
-		const cdsCoperData = document.getElementById('pullCDSCoperData').value;
-		if (cdsCoperData == 'on')
-		{
-			document.getElementById("LatInput").disabled = false;
-			document.getElementById("LonInput").disabled = false;
+		for (const [id, enabled] of Object.entries(fields)) {
+			const field = gebi(id)
+			field.disabled = !enabled
+			// The shared Safari validator checks patterns even on disabled inputs.
+			if (!enabled && field.hasAttribute("pattern")) {
+				field.dataset.pattern = field.pattern
+				field.removeAttribute("pattern")
+			} else if (enabled && field.dataset.pattern) {
+				field.pattern = field.dataset.pattern
+			}
 		}
 	}
 	</script>
@@ -201,7 +78,7 @@
 					<option value="PirateWeather" {{ 'selected' if allInputDataDict.source == 'PirateWeather' }}>PirateWeather</option>    
 					<option value="NSRDB" {{ 'selected' if allInputDataDict.source == 'NSRDB' }}>NSRDB</option>
 					<option value="tmy3" {{ 'selected' if allInputDataDict.source == 'tmy3' }}>tmy3</option>
-					<option value="easySolarGhi" {{ 'selected' if allInputDataDict.source == 'easySolarGhi' }}>GHI Estimation</option>
+					<option value="easySolarGhi" {{ 'selected' if allInputDataDict.source == 'easySolarGhi' }}>GHI Measurement</option>
 					<option value="easySolarDhi" {{ 'selected' if allInputDataDict.source == 'easySolarDhi' }}>DHI Estimation</option>
 					<option value="easySolarDni" {{ 'selected' if allInputDataDict.source == 'easySolarDni' }}>DNI Estimation</option>
 					<option value="ndfd" {{ 'selected' if allInputDataDict.source == 'ndfd' }}>NDFD Data</option>
@@ -209,7 +86,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Station - ASOS<span class="classic">ASOS Code, for USA codes (starting with K) exclude the first letter.</span></label>
-				<input type="text" id="stationASOS" name="stationASOS" value="{{allInputDataDict.stationASOS}}" value="LWD" pattern="[a-zA-Z]{3,4}" required="required"/>
+				<input type="text" id="stationASOS" name="stationASOS" value="{{allInputDataDict.stationASOS|default('LWD')}}" pattern="[a-zA-Z0-9]{3,4}" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Station - USCRN<span class="classic">USCRN: Dropdown menu of stations</span></label>
@@ -373,19 +250,19 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Year<span class="classic">Year, (2005 or before for tmy3, and after 2008 for GHI/DHI/DNI prediction)</span></label>
-				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="[1-2][0-9][0-9][0-9]" required="required"/>
+				<label class="tooltip">Year<span class="classic">For NDFD, the year applies only to the optional Copernicus download. Use a year after 2008 for DHI/DNI estimation.</span></label>
+				<input type="text" id="year" name="year" value="{{allInputDataDict.year|default('2013')}}" pattern="[1-2][0-9][0-9][0-9]" required="required"/>
 			</div>	
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Enter in Latitude of location</span></label>
-				<input type="text" id="LatInput" name="LatInput" value="{{allInputDataDict.LatInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
+				<input type="text" id="LatInput" name="LatInput" required="required" value="{{allInputDataDict.LatInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Enter in Longitude of location</span></label>
-				<input type="text" id="LonInput" name="LonInput" value="{{allInputDataDict.LonInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
+				<input type="text" id="LonInput" name="LonInput" required="required" value="{{allInputDataDict.LonInput}}" pattern="[\-+]?[0-9]*\.?[0-9]+"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Weather Parameter - ASOS<span class="classic">Data that should be pulled</span></label>
+				<label class="tooltip">Weather Parameter - ASOS<span class="classic">Only numeric observations can be charted. Text reports and cloud coverage codes are excluded.</span></label>
 				<select id="weatherParameterASOS" name="weatherParameterASOS" value="{{allInputDataDict.weatherParameterASOS}}" required="required">
 					<option value="tmpc" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'tmpc' }}>Temperature (Celsius)</option>
 					<option value="tmpf" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'tmpf' }}>Temperature (Fahrenheit)</option>
@@ -402,14 +279,9 @@
 					<option value="vsby" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'vsby' }}>Visibility (miles)</option>
 					<option value="gust" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'gust' }}>Wind Gust (knots)</option>
 					<option value="gust_mph" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'gust_mph' }}>Wind Gust (mph)</option>
-					<option value="skyc1" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyc1' }}>Cloud Coverage Level 1</option>
-					<option value="skyc2" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyc2' }}>Cloud Coverage Level 2</option>
-					<option value="skyc3" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyc3' }}>Cloud Coverage Level 3</option>
 					<option value="skyl1" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyl1' }}>Cloud Height Level 1 (ft)</option>
 					<option value="skyl2" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyl2' }}>Cloud Height Level 2 (ft)</option>
 					<option value="skyl3" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'skyl3' }}>Cloud Height Level 3 (ft)</option>
-					<option value="presentwx" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'presentwx' }}>Weather Codes</option>
-					<option value="asos" {{ 'selected' if allInputDataDict.weatherParameterASOS == 'asos' }}>Raw ASOS</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -439,7 +311,6 @@
 					<option value="SOIL_TEMP_100" {{ 'selected' if allInputDataDict.weatherParameterUSCRN == 'SOIL_TEMP_100' }}>Average soil temperature at 100 cm below the surface (Celsius)</option>					
 				</select>
 			</div>
-			<!-- NEED TO VERIFY UNITS FROM DARKSKY API -->
 			<div class="shortInput">
 				<label class="tooltip">Weather Parameter - PirateWeather<span class="classic">Data that should be pulled</span></label>
 				<select id="weatherParameterPirateWeather" name="weatherParameterPirateWeather" value="{{allInputDataDict.weatherParameterPirateWeather}}" required="required">
@@ -447,13 +318,13 @@
 					<option value="precipProbability" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'precipProbability' }}>Probability of Precipitation</option>
 					<option value="temperature" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'temperature' }}>Temperature (Celsius)</option>
 					<option value="apparentTemperature" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'apparentTemperature' }}>Apparent Temperature (Celsius)</option>
-					<option value="dewPoint" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'dewPoint' }}>Dew Point (Celcius)</option>
-					<option value="humidity" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'humidity' }}>Humidity (%)</option>
+					<option value="dewPoint" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'dewPoint' }}>Dew Point (Celsius)</option>
+					<option value="humidity" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'humidity' }}>Humidity (fraction)</option>
 					<option value="pressure" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'pressure' }}>Pressure (Hectopascals)</option>
-					<option value="windSpeed" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'windSpeed' }}>Wind Speed (kph)</option>
-					<option value="windGust" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'windGust' }}>Wind Gust (kph)</option>
+					<option value="windSpeed" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'windSpeed' }}>Wind Speed (m/s)</option>
+					<option value="windGust" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'windGust' }}>Wind Gust (m/s)</option>
 					<option value="windBearing" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'windBearing' }}>Wind Direction (degrees)</option>
-					<option value="cloudCover" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'cloudCover' }}>Cloud Cover (%)</option>
+					<option value="cloudCover" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'cloudCover' }}>Cloud Cover (fraction)</option>
 					<option value="uvIndex" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'uvIndex' }}>UV Index</option>
 					<option value="visibility" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'visibility' }}>Visibility (km)</option>
 					<option value="ozone" {{ 'selected' if allInputDataDict.weatherParameterPirateWeather == 'ozone' }}>Ozone (Dobsons)</option>
@@ -475,7 +346,7 @@
 					<option value="GHI" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'GHI' }}>GHI (w/m2)</option>
 					<option value="Relative Humidity" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Relative Humidity' }}>Relative Humidity (%)</option>
 					<option value="Solar Zenith Angle" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Solar Zenith Angle' }}>Solar Zenith Angle (deg)</option>
-					<option value="Surface Albedo Pressure" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Surface Albedo Pressure' }}>Surface Albedo</option>
+					<option value="Surface Albedo" {{ 'selected' if allInputDataDict.weatherParameterNSRDB in ['Surface Albedo', 'Surface Albedo Pressure'] }}>Surface Albedo</option>
 					<option value="Precipitable Water" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Precipitable Water' }}>Precipitable Water (cm)</option>
 					<option value="Wind Direction" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Wind Direction' }}>Wind Direction (Deg)</option>
 					<option value="Pressure" {{ 'selected' if allInputDataDict.weatherParameterNSRDB == 'Pressure' }}>Pressure (mbar)</option>
@@ -715,7 +586,7 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Weather Parameter - NDFD<span class="classic">Data that should be pulled</span></label>
+				<label class="tooltip">Weather Parameter - NDFD<span class="classic">Only numeric forecasts can be charted. Text, icon and advisory products are excluded.</span></label>
 				<select id="ndfdParam" name="ndfdParam" value="{{allInputDataDict.ndfdParam}}" required="required">
 					<option value="maxt" {{ 'selected' if allInputDataDict.ndfdParam == 'maxt' }}>Maximum Temperature</option>
 					<option value="mint" {{ 'selected' if allInputDataDict.ndfdParam == 'mint' }}>Minimum Temperature</option>
@@ -729,8 +600,6 @@
 					<option value="rh" {{ 'selected' if allInputDataDict.ndfdParam == 'rh' }}>Relative Humidity</option>
 					<option value="wspd" {{ 'selected' if allInputDataDict.ndfdParam == 'wspd' }}>Wind Speed</option>
 					<option value="wdir" {{ 'selected' if allInputDataDict.ndfdParam == 'wdir' }}>Wind Direction</option>
-					<option value="wx" {{ 'selected' if allInputDataDict.ndfdParam == 'wx' }}>Weather Zone</option>
-					<option value="icons" {{ 'selected' if allInputDataDict.ndfdParam == 'icons' }}>Weather Icons</option>
 					<option value="waveh" {{ 'selected' if allInputDataDict.ndfdParam == 'waveh' }}>Wave Height</option>
 					<option value="incw34" {{ 'selected' if allInputDataDict.ndfdParam == 'incw34' }}>Probabilistic Tropical Cyclone Wind Speed >34 Knots (Incremental)</option>
 					<option value="incw50" {{ 'selected' if allInputDataDict.ndfdParam == 'incw50' }}>Probabilistic Tropical Cyclone Wind Speed >50 Knots (Incremental)</option>
@@ -739,9 +608,6 @@
 					<option value="cumw50" {{ 'selected' if allInputDataDict.ndfdParam == 'cumw50' }}>Probabilistic Tropical Cyclone Wind Speed >50 Knots (Cumulative)</option>	
 					<option value="cumw64" {{ 'selected' if allInputDataDict.ndfdParam == 'cumw64' }}>Probabilistic Tropical Cyclone Wind Speed >64 Knots (Cumulative)</option>
 					<option value="wgust" {{ 'selected' if allInputDataDict.ndfdParam == 'wgust' }}>Wind Gust</option>
-					<option value="critfireo" {{ 'selected' if allInputDataDict.ndfdParam == 'critfireo' }}>Fire Weather From Wind and Relative Humidity</option>
-					<option value="dryfireo" {{ 'selected' if allInputDataDict.ndfdParam == 'dryfireo' }}>Fire Weather from Dry Thundrestorms</option>
-					<option value="conhazo" {{ 'selected' if allInputDataDict.ndfdParam == 'conhazo' }}>Convective Hazard Outlook</option>
 					<option value="ptornado" {{ 'selected' if allInputDataDict.ndfdParam == 'ptornado' }}>Probability of Tornadoes</option>
 					<option value="phail" {{ 'selected' if allInputDataDict.ndfdParam == 'phail' }}>Probability of Hail</option>
 					<option value="ptstmwinds" {{ 'selected' if allInputDataDict.ndfdParam == 'ptstmwinds' }}>Probability of Damaging Thunderstorm Winds</option>
@@ -768,7 +634,6 @@
 					<option value="temp_r" {{ 'selected' if allInputDataDict.ndfdParam == 'temp_r' }}>Real-time Mesoscale Analysis Temperature</option>
 					<option value="wdir_r" {{ 'selected' if allInputDataDict.ndfdParam == 'wdir_r' }}>Real-time Mesoscale Analysis Wind Direction</option>
 					<option value="wspd_r" {{ 'selected' if allInputDataDict.ndfdParam == 'wspd_r' }}>Real-time Mesoscale Analysis Wind Speed</option>
-					<option value="wwa" {{ 'selected' if allInputDataDict.ndfdParam == 'wwa' }}>Watches, Warnings, and Advisories</option>
 					<option value="iceaccum" {{ 'selected' if allInputDataDict.ndfdParam == 'iceaccum' }}>Ice Accumulation</option>
 					<option value="maxrh" {{ 'selected' if allInputDataDict.ndfdParam == 'maxrh' }}>Maximum Relative Humidity</option>
 					<option value="minrh" {{ 'selected' if allInputDataDict.ndfdParam == 'minrh' }}>Minimum Relative Humidity</option>
@@ -780,7 +645,7 @@
 			<hr>
 			<div class="shortInput">
 				<label>Pull Climate Data Store Copernicus Data</label>
-				<select id="pullCDSCoperData" name="pullCDSCoperData" value="{{allInputDataDict.pullCDSCoperData}}" onchange="ensureLatLongParameters()">
+				<select id="pullCDSCoperData" name="pullCDSCoperData" value="{{allInputDataDict.pullCDSCoperData}}" onchange="loadWeatherParameters()">
 					<option value="off" {% if allInputDataDict.pullCDSCoperData == 'off' %}selected{% endif %}>Off</option>
 					<option value="on" {% if allInputDataDict.pullCDSCoperData == 'on' %}selected{% endif %}>On</option>
 				</select>
@@ -796,19 +661,17 @@
 		<script>gebi('dTest').href = "/downloadModelData/" + encodeURIComponent(allInputData.user) + "/" + encodeURIComponent(allInputData.modelName) + "/weather.csv"</script>
 		<p id="errorDisplay"></p>
 		<script type="text/javascript">
-		var station = allInputData.source
-		if(allInputData.source == "ASOS"){
-			station = allInputData.stationASOS
-		}else if (allInputData.source == "USCRN"){
-			station = allInputData.stationUSCRN
-		}
-		else if (allInputData.source == "PirateWeather"){
-			station = "Dark Sky Entry"
-		}
-		if(allOutputData.errorCount !== 0){gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
-			" is completed. There were " + allOutputData.errorCount + " out of 8760, missing or corrupt values found in this set"}
-		else{gebi('errorDisplay').textContent = "Your search for " + allInputData.year + " " + station +
-			" is completed. There were no errors found in this data pull"}
+			const sourceName = gebi("source").selectedOptions[0].text
+			const site = allInputData.source === "ASOS" ? allInputData.stationASOS
+				: allInputData.source === "USCRN" ? allInputData.stationUSCRN
+				: allInputData.source.startsWith("easySolar") ? allInputData.easySolarStation
+				: [allInputData.LatInput, allInputData.LonInput].join(", ")
+			const dateLabel = allInputData.source === "ndfd"
+				? (allOutputData.startDate || "Forecast") : (allOutputData.year || allInputData.year)
+			const missing = new Set(allOutputData.missingCodes || [-9999, -99999, -999, -99])
+			const chartData = allOutputData.rawData.map(value => missing.has(value) ? null : value)
+			gebi("errorDisplay").textContent = sourceName + " · " + site + " · " + dateLabel +
+				" · " + allOutputData.errorCount + " of " + chartData.length + " values missing or invalid"
 		</script>
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Data Pulled Plot</p>	
@@ -819,7 +682,8 @@
 					"plotOptions":{
 						"series":{
 							"animation":false,
-							// "pointStart":Date.parse(allOutputData.startDate),
+							"pointStart":allOutputData.startDate ? Date.parse(allOutputData.startDate)
+								: Date.UTC(allOutputData.year || allInputData.year || new Date().getUTCFullYear(), 0, 1),
 							"shadow":false,
 							"pointInterval":3600000},
 						"line":{"marker":{"enabled":false}}},
@@ -833,18 +697,18 @@
 						"lineColor":"gray"
 					},
 					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
+						"title":{"text":null}
 					},
-					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
+					"title":{"text":null},
 					"series":[
-						{"name":"Data resquested","marker":{"enabled":false},"color":"blue","data":allOutputData.rawData}
+						{"name":sourceName,"marker":{"enabled":false},"color":"blue","data":chartData}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"dataChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"enabled":false}})// "legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+					"tooltip":{"xDateFormat":"%Y-%m-%d %H:%M" + (["ASOS", "NSRDB", "ndfd"].includes(allInputData.source) ? " UTC" : "")},
+					"legend":{"enabled":false}})
 		</script>
 	</div>
-	{{ rawOuputFiles }}
+	{{ rawOutputFiles }}
 	{% endif %}
 </body>
 <script type="text/javascript">loadWeatherParameters()</script>

@@ -69,28 +69,28 @@ Every section except the raw file list has a **Hide / Show** toggle. The section
 - Technical Losses: overhead, underground and triplex line losses plus transformer losses. Hidden by default; click the legend to show it.
 - DG Power: output of all inverters and wind turbines. Hidden by default.
 
-All three are computed as apparent power with the sign of the real power (see Methodology), so they are close to, but not exactly, real power.
+All three show signed real power. Reactive power does not contribute to the energy totals. Rerun saved studies to regenerate these series.
 
 **Transmission Voltage.** Phase A voltage magnitude at the swing bus (V). If the feeder has a volt-var controller, a second line shows the phase A voltage at the controller's measurement node ("First Node after Regulator"). Dashed lines mark the controller's minimum and maximum voltages.
 
-**Substation Power Factor.** |real power| / |apparent power| at the swing bus, on a 0 to 1 scale.
+**Substation Power Factor.** |real power| / |apparent power| at the swing bus, on a 0 to 1 scale. A gap indicates zero apparent power, where power factor is undefined.
 
 **Energy Balance.** Two stacked bars:
 
-- Source: FromGrid (energy imported from the substation), DGDirect (DG energy used on the feeder) and DG Exported (substation export, shown as a negative bar).
-- Destination: Losses and Loads.
+- The source bar shows imported grid energy and total DG output.
+- The destination bar shows energy exported to the grid, technical losses and loads.
 
 The totals are computed as follows:
 
-- Loads = substation energy + DG energy - losses.
-- FromGrid is the sum of the positive substation values. DG Exported is the sum of the negative ones.
-- DGDirect = Loads + Losses - FromGrid.
+- Loads = grid imports + DG output − exports − losses.
+- Positive substation readings measure imports. Negative readings contribute their magnitude to exports.
+- Each watt sample contributes one Wh in Hours mode and 1/60 Wh in Minutes mode.
 
-In Hours mode the totals are in Wh. The screenshot below is from an earlier run.
+The screenshot below is from an earlier run.
 
 ![solarEngineering energy balance](images/solarEngineering_EnergyBalance.png)
 
-**Regulator Tap Changes.** One line chart per regulator on the feeder, with the tap position of each phase (axis -17 to 17). If the feeder has no regulators, a "No Regulators were found on the feeder." message appears. See Limitations about this chart's time axis.
+**Regulator Tap Changes.** One line chart per regulator on the feeder, with the tap position of each phase (axis -17 to 17). If the feeder has no regulators, a "No Regulators were found on the feeder." message appears.
 
 ![solarEngineering regulator taps](images/solarEngineering_RegTap.png)
 
@@ -135,25 +135,18 @@ The still below is from an earlier version without line coloring.
    - hourly group recorders of node, triplex node and triplex meter voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
 3. **Clock.** The simulation runs from the start date for Simulation Length steps. All recorders and collectors use the step size (3,600 s for hours, 60 s for minutes). The map's group recorders always record hourly.
 4. **Power flow.** GridLAB-D runs the feeder with its attachments: the example feeder's three phase-voltage player files and `schedules.glm`. If GridLAB-D produces no voltage output, the run stops and shows GridLAB-D's error log.
-5. **Power, losses and DG.** For each element, real and reactive parts are combined as sqrt(P^2 + Q^2) and given the sign of P|P| + Q|Q|. Wind turbine output is |V| x |I| summed over phases. Inverter and wind values are summed into DG, and loss collectors into Losses.
+5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
 6. **Voltage normalization.** Node voltages above 999 V are scaled to a 120 V base using the swing bus nominal voltage. The phases present at a node are averaged.
-7. **Line loading.** For each line and hour, the model takes the largest phase current divided by the line's continuous rating. The value is negative when GridLAB-D reports reverse flow. On the map, lines are green, except for lines at or above the highest loading value in the first frame, which are red. The color scale is fixed from the first frame, so red does not mark a fixed percentage of the rating.
+7. **Line loading.** Each frame compares the largest phase current magnitude with the line’s continuous amp rating. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
 
 ## Assumptions and Limitations
 
 - Requires GridLAB-D and ffmpeg on the OMF server. Runtime grows with feeder size and the number of steps. The automated test of this model is not run on Windows.
 - Weather is a TMY2 typical year from the OMF's climate library, chosen by nearest city in the same state, not measured data for the simulated dates.
 - The model studies the feeder as given. It does not add solar, compare with a no-solar base case, or sweep penetration levels.
-- Feeder requirements that cause errors if not met:
-  - Overhead and underground line names must be integers; feeders with names like "line_632_671" fail while building the voltage map.
-  - The feeder needs a SWING bus.
-  - A feeder with underground lines but no overhead lines fails.
-- Only the first `.omd` file in the model folder is simulated.
-- Known display issues:
-  - The regulator and capacitor charts space points 18 minutes apart starting at January 1970, so their time axis labels do not match the simulation dates. The order of the points is correct.
-  - In Minutes mode the Energy Balance totals are sums of per-minute watts but are still labeled Wh, so they are 60 times the true Wh.
-  - The run fails with a division-by-zero error if apparent power at the swing bus is ever exactly zero, because the substation power factor is computed for every step.
-- The map animation always has hourly frames, even in Minutes mode.
+- The feeder needs a SWING bus.
+- Only the first .omd file in the model folder is simulated.
+- The voltage map uses hourly frames even in Minutes mode. The time-series charts use the selected step size and the simulation clock.
 
 ## Related Models
 

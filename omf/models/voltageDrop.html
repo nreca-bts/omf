@@ -60,7 +60,7 @@
 				<label class="tooltip">Line Coloring By<span class="classic">Select the simulation output value that will be used to color the lines in the circuit.</span></label>
 				<select id="edgeCol" name="edgeCol">
 					<option value="Current" {% if allInputDataDict.edgeCol == "Current" %}selected{% endif %}>Current (A)</option>
-					<option value="Power" {% if allInputDataDict.edgeCol == "Power" %}selected{% endif %}>Power (W)</option>
+					<option value="Power" {% if allInputDataDict.edgeCol == "Power" %}selected{% endif %}>Apparent Power (kVA)</option>
 					<option value="Rating" {% if allInputDataDict.edgeCol == "Rating" %}selected{% endif %}>Line Rating (A)</option>
 					<option value="PercentOfRating" {% if allInputDataDict.edgeCol == "PercentOfRating" %}selected{% endif %}>Current vs. Line Rating (%)</option>
 					<option value="None" {% if allInputDataDict.edgeCol == "None" %}selected{% endif %}>No Line Coloring</option>

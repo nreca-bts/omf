@@ -10,7 +10,7 @@ The model uses GridLAB-D. Each of the three cases is a short snapshot power flow
 
 Choose **phaseBalance** from the New Model menu on the OMF home page, give the model a name, and create it. The new model is loaded with the test feeder `omf/static/testFiles/phase_balance_test.omd`. This feeder has a SWING bus named `R1-12-47-1_node_617`, 20 load objects, 598 triplex meters, and 598 solar panels with GridLAB-D inverters on split phases AS, BS and CS. Every inverter has `rated_power` 10000 VA; the 415 on phases AS and BS have `P_Out` 5000 W and the 183 on phase CS have `P_Out` 10000 W. The default critical node is `R1-12-47-1_node_17`, a three-phase (ABCN) node.
 
-The defaults run with PV Connection = Delta, Objective Function = Phase to Ground (VUF), Strategy = constant and Constant Power Factor = 1.10. Under Limitations you will see that this default combination writes malformed inverter setpoints in the Controlled case, so for a clean comparison of controlled and uncontrolled solar, set Strategy to `decentralized` before clicking **Run Model**.
+The defaults run with PV Connection = Delta, Objective Function = Phase to Ground (VUF), Strategy = constant and Constant Power Factor = 1.10.
 
 The feeder can be viewed or edited with the **Open Editor** button next to **Feeder**. A second test feeder, `omf/static/testFiles/phase_balance_test_2.omd`, is in the repository. It was used with critical node `R1-12-47-2_node_28`, Wye connection and Force Directed layout, but it is not loaded by default.
 
@@ -41,7 +41,7 @@ The run usually takes a few minutes. GridLAB-D runs three times to solve and dra
 | Input | Default | Units / options | Description |
 |---|---|---|---|
 | Strategy (`strategy`) | constant | `constant`, `decentralized` | `decentralized`: the Controlled case uses the reactive power set by the Steinmetz controller. `constant`: after the controller runs, the PV in the Controlled case are reset to the Constant Power Factor. This works only with Delta connection (see Methodology). |
-| Constant Power Factor (`constant_pf`) | 1.10 | unitless | Used only when Strategy = constant. A value between 0 and 1 sets a lagging power factor equal to the value. A value between 1 and 2 sets a leading power factor equal to 2 minus the value, so 1.10 means 0.90 leading. A value of exactly 1.0 is not handled. |
+| Constant Power Factor (`constant_pf`) | 1.10 | unitless | Used only when Strategy = constant. A value between 0 and 1 sets a lagging power factor equal to the value. A value between 1 and 2 sets a leading power factor equal to 2 minus the value, so 1.10 means 0.90 leading. A value of 1.0 sets unity power factor and zero reactive power. |
 | Zip Code (`zipCode`) | 64735 | 5-digit zip code | Not used in any calculation. |
 | PV Connection (`pvConnection`) | Delta | `Wye`, `Delta` | `Wye`: the inverters stay as they are and the controller sets each one's `Q_Out`. `Delta`: each inverter and its panel are replaced with a delta-connected negative constant-power load at the nearest upstream three-phase node. Phase A PV goes to AB, phase B to BC and phase C to CA. |
 | Objective Function (`objectiveFunction`) | Phase to Ground (`VUF`) | `VUF` (Phase to Ground), `I0` (Phase to Phase) | `VUF` minimizes negative-sequence voltage unbalance at the critical node. `I0` minimizes zero-sequence current. `I0` is rejected when PV Connection is Delta. |
@@ -54,12 +54,12 @@ The run usually takes a few minutes. GridLAB-D runs three times to solve and dra
 |---|---|---|---|
 | Node Coloring By (`nodeCol`) | Per-Unit Voltage (`perUnitVoltage`) | Voltage (V), Voltage Imbalance (%), Per-Unit Voltage (unitless), 120 V Scaled Per-Unit Voltage (V), No Node Coloring | The value used to color nodes. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | Geospatial, Force Directed | Geospatial uses the feeder's coordinates. Force Directed spaces elements evenly and is useful for feeders without coordinates. |
-| Line Coloring By (`edgeCol`) | No Line Coloring (`None`) | Current (A), Power (W), Line Rating (A), Current vs. Line Rating (%), No Line Coloring | The value used to color lines. |
+| Line Coloring By (`edgeCol`) | No Line Coloring (`None`) | Current (A), Apparent Power (kVA), Line Rating (A), Current vs. Line Rating (%), No Line Coloring | The value used to color lines. Apparent power sums the phase kVA at the sending end. Line colors use their own automatic scale. |
 | Node Labels (`nodeLabs`) | No Label (`None`) | Component Name, Simulation Value, No Label | Text labels on nodes. |
 | Line Labels (`edgeLabs`) | No Label (`None`) | Component Name, Fault Location, Simulation Value, Protective Devices, No Label | Text labels on lines. Fault Location shows no labels because this model does not place a fault. Protective Devices marks fuses (F), switches (S), reclosers (R) and sectionalizers (X). Simulation Value needs a Line Coloring By choice other than No Line Coloring. |
 | Color Map (`customColormap`) | Viridis (`False`) | Viridis; Gray, Red, Blue | The color gradient. |
-| Color Min (`colorMin`) | 0.92 | number or `auto` (lower case) | The lower end of the color scale, in the units of the coloring value. |
-| Color Max (`colorMax`) | 1.08 | number or `auto` (lower case) | The upper end of the color scale. |
+| Color Min (`colorMin`) | 0.92 | number or `auto` (lower case) | The lower end of the node color scale, in the selected node units. |
+| Color Max (`colorMax`) | 1.08 | number or `auto` (lower case) | The upper end of the node color scale. |
 | Image Resolution (sq. in.) (`rezSqIn`) | 225 | 1 to 9999 | The map image size. |
 
 There are no file uploads.
@@ -114,7 +114,7 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
    The loop stops after Iterations passes or when the change in the objective (VUF in % or |I0| in A) falls below 1e-5. The controller saves the starting feeder (with PV, before any control) and the final feeder.
 3. **Solar case.** The controller's starting feeder is solved like the Base case.
-4. **Controlled case.** The controller's final feeder is solved like the Base case. When Strategy = constant, each Delta PV load is first changed before the run. Its real power is set to PF × its current real power (PF = 2 − value for leading settings), and its reactive power is set to sqrt(P₀² − P²), where P₀ is its current real power.
+4. **Controlled case.** The controller's final feeder is solved like the Base case. When Strategy = constant, each Delta PV load is first changed before the run. Its real power is set to PF × its current real power (PF = 2 − value for leading settings), and the magnitude of its reactive power is sqrt(P₀² − P²), where P₀ is its original real power. In the Delta load convention lagging settings use positive reactive power, and leading settings use negative reactive power.
 5. **Unbalance at each three-phase bus** comes from the voltage dump:
    - With VUF, unbalance = |V₂| / |V₁| × 100, where V₁ and V₂ are the positive- and negative-sequence voltages.
    - With I0, unbalance = max(|V_A − V_B|, |V_A − V_C|, |V_B − V_C|) / mean(V_A, V_B, V_C) × 100, using voltage magnitudes.
@@ -124,25 +124,22 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
    The code comments describe both formulas as curve fits to an NREL analysis. The previous version of this page cited the DOE motor guide listed under References.
 7. **Financial rows:**
-   - Energy Cost = productionCost × Load
-   - Energy Revenue = retailCost × Load − productionCost × Distributed Generation (this assumes net metering)
+   - Energy Cost ($/h) = productionCost × Load (W) / 1,000
+   - Energy Revenue ($/h) = (retailCost × Load (W) − productionCost × Distributed Generation (W)) / 1,000
    - PF Penalty = pf_penalty if the substation power factor is ≤ pf_threshold, otherwise 0
    - Motor Inefficiency = motor_value × the number of three-phase buses
 
 ## Assumptions and Limitations
 
 - Each case is a single snapshot. PV output is each inverter's fixed `P_Out` from the feeder file, not output based on weather or time of day, and loads are at their values at the snapshot time.
-- The financial rows multiply instantaneous power in watts by prices in $/kWh. They are not annual or hourly dollar amounts. Treat them as relative indicators between the three cases.
-- With the default Strategy = constant and a leading Constant Power Factor (any value above 1, including the default 1.10), the code writes the PV loads' complex power without a sign between the real and imaginary parts, for example `-4500.02179.4j`. GridLAB-D cannot read this as the intended value, so the Controlled case results are not valid. A Constant Power Factor of exactly 1.0 writes the setpoint as `None`. Lagging values (below 1) are written with a correct sign. Use Strategy = decentralized to see the Steinmetz controller's results.
+- The energy rows assume one hour at the snapshot power levels. They do not estimate annual energy costs or revenue.
 - Strategy = constant only changes Delta-connected PV. With Wye connection the Controlled case always shows the controller's `Q_Out` setpoints.
 - Objective Function = Phase to Phase (I0) cannot be combined with PV Connection = Delta. The run stops with an error.
-- If you re-open a model after changing Objective Function to Phase to Phase, or Line Coloring By to Current vs. Line Rating, the dropdown may show a different value from the one saved. Check those dropdowns before running again.
 - Zip Code and Discount Rate are not used.
 - "Avg motor value ($/MW)" is used as dollars per three-phase bus, not per MW. Every load or node object with phases A, B and C counts as a motor, including plain three-phase junction nodes. So Motor Inefficiency is the same in all three cases and does not depend on unbalance.
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.
 - The controller parses the GLM text line by line. `P_Out` and `rated_power` must be whole numbers, and inverter phases are read from the letters A, B or C in the `phases` field.
-- The base feeder is the first `.omd` file found in the model folder. The model writes `_solar.omd` and `_controlled.omd` into the same folder, so a re-run may pick up one of those files instead of the original feeder. To avoid this, create a new model rather than re-running a finished one.
-- The motor tables match names to power values by row order. If GridLAB-D writes the two outputs in a different order, a row's Watts and VARs may belong to another bus.
+- The model uses the selected feeder or the sole input feeder after a rename. It excludes the generated `_solar.omd` and `_controlled.omd` files on reruns.
 - The results tables load the DataTables library from cdn.datatables.net for sorting and searching. Without internet access the tables still display but cannot be sorted or searched.
 - GridLAB-D must be installed and on the system path.
 

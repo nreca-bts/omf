@@ -28,6 +28,16 @@ tooltip = ('The derInterconnection model runs the key modelling and analysis ste
 # GridLAB-D's regulator Control settings, which a feeder can also write as numbers.
 _CONTROLS = {'1': 'MANUAL', '2': 'OUTPUT_VOLTAGE', '3': 'REMOTE_NODE', '4': 'LINE_DROP_COMP'}
 
+def _setMinimumLoads(tree):
+	"""Scale both components of each triplex load with one sample of the load factor."""
+	for node in tree.values():
+		if node.get('object') != 'triplex_node' or node.get('power_12', '') == '':
+			continue
+		peak = gldToDss._cplx(node, 'power_12', 'VA')
+		minimum = peak * (1 / 3 + 0.1 * random.triangular(-1, 1))
+		node['power_12'] = f'{minimum.real}{minimum.imag:+}j'
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	
@@ -130,17 +140,9 @@ def work(modelDir, inputDict):
 						val = data.split(',')[1]
 						tree[key]['power_12'] = val
 		
-			else: # if no min load file is provided set min load to be 1/3 of peak + noise				
-				for key in tree.keys():
-					obtype = tree[key].get('object','')
-					if obtype == 'triplex_node':
-						load = tree[key].get('power_12','')
-						if load != '':
-							load = float(load)
-							minLoad = (load/3)+(load*0.1*random.triangular(-1,1))
-							tree[key]['power_12'] = str(minLoad)
+			else:
+				_setMinimumLoads(tree)
 
-		# initialize variables
 		flicker, derOnFaultCurrents = {}, {}
 		[maxFlickerLocation, maxFlickerVal] = ['',0]
 

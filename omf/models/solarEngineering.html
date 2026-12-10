@@ -5,11 +5,14 @@
 	<!-- Global Functions -->
 	<script type="text/javascript">
 		// Global setting of Highcharts
-		Highcharts.setOptions({global: {useUTC: false}})
+		Highcharts.setOptions({global: {useUTC: true}})
 		// Clean up the non-ISO date strings we get.
-		function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
+		function dateOb(inStr) {
+			// Preserve GridLAB-D's wall clock in every browser timezone.
+			return Date.parse(inStr.slice(0, 19).replace(" ", "T") + "Z")
+		}
 		pointStart = allOutputData && dateOb(allOutputData.timeStamps[0])
-		pointInterval = allOutputData && dateOb(allOutputData.timeStamps[1]) - pointStart
+		pointInterval = allInputData.simLengthUnits === "minutes" ? 60000 : 3600000
 		highChartsTemplate = {
 			"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 			"title":{"text":null},
@@ -119,6 +122,9 @@
 					"visible": false
 				}
 				var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+				if (allOutputData.Consumption.timeStamps) {
+					localHighChart.plotOptions.series.pointStart = dateOb(allOutputData.Consumption.timeStamps[0])
+				}
 				localHighChart["chart"]["renderTo"] = "powerTimeSeries"
 				localHighChart["chart"]["type"] = "line"
 				localHighChart["chart"]["width"] = 1000
@@ -133,7 +139,7 @@
 			<div id="voltageTimeSeries"></div>
 			<script type="text/javascript">
 				swingPointStart = dateOb(allOutputData.swingTimestamps[0])
-				swingPointInterval = dateOb(allOutputData.swingTimestamps[1]) - pointStart
+				swingPointInterval = pointInterval
 				swingHighChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 				"title":{"text":null},
@@ -179,7 +185,7 @@
 			<div id="powerFactorTimeSeries"></div>
 			<script type="text/javascript">
 				swingPointStart = dateOb(allOutputData.swingTimestamps[0])
-				swingPointInterval = dateOb(allOutputData.swingTimestamps[1]) - pointStart
+				swingPointInterval = pointInterval
 				swingHighChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 				"title":{"text":null},
@@ -212,38 +218,27 @@
 		<p class="reportTitle " style="page-break-before:always">Energy Balance <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="newEnergyBalanceReport" class="tightContent ">
 			<script type="text/javascript">
-				function arrSum(arr) {
-					myVal = eval(arr.join("+"))
-					if (typeof myVal == "undefined") {return 0} else {return myVal}
-				}
-				tPower = eval(allOutputData.Consumption.Power.join("+"))
-				tLosses = eval(allOutputData.Consumption.Losses.join("+"))
-				tDG = eval(allOutputData.Consumption.DG.join("+"))
-				tLoads = tPower + tDG - tLosses
-				dgExported = []
-				fromGrid = []
-				for (i = 0; i < allOutputData.Consumption.Power.length; i++) {
-					curVal = allOutputData.Consumption.Power[i]
-					if (curVal < 0) {dgExported.push(curVal)} else {fromGrid.push(curVal)}
-				}
-				tDGExported = arrSum(dgExported)
-				tFromGrid = arrSum(fromGrid)
-				tDGDirect = tLoads + tLosses - tFromGrid
-				// Series formatting.
-				tLossesSeries = {"pointWidth": 40,  "color":"orangered", "data":[0,tLosses], "type":"bar", "name":"Losses"}
-				tLoadsSeries = {"pointWidth": 40, "color":"darkorange", "data":[0,tLoads], "type":"bar", "name":"Loads"}
-				tDGSeries = {"pointWidth": 40, "color":"seagreen", "data":[], "type":"bar", "name":"DG"}
-				tFromGridSeries = {"pointWidth": 40,  "color":"Red", "data":[tFromGrid,0], "type":"bar", "name":"FromGrid"}
-				tDGDirectSeries = {"pointWidth": 40, "color":"RoyalBlue", "data":[tDGDirect,0], "type":"bar", "name":"DGDirect"}
-				tDGExportedSeries = {"pointWidth": 40, "color":"LightSeaGreen", "data":[tDGExported,0], "type":"bar", "name":"DG Exported"}
-				tDGSeries["data"].push(tDG)
+				// Integrate real watts for the duration of each step to obtain Wh.
+				const hoursPerStep = pointInterval / 3600000
+				const energy = watts => watts.reduce((sum, w) => sum + w, 0) * hoursPerStep
+				const {Power, Losses, DG} = allOutputData.Consumption
+				const tFromGrid = energy(Power.map(w => Math.max(w, 0)))
+				const tExported = energy(Power.map(w => Math.max(-w, 0)))
+				const tLosses = energy(Losses)
+				const tDG = energy(DG)
+				const tLoads = tFromGrid + tDG - tExported - tLosses
+				const tFromGridSeries = {pointWidth: 40, color: "red", data: [tFromGrid, 0], type: "bar", name: "From Grid"}
+				const tDGSeries = {pointWidth: 40, color: "seagreen", data: [tDG, 0], type: "bar", name: "DG"}
+				const tExportedSeries = {pointWidth: 40, color: "LightSeaGreen", data: [0, tExported], type: "bar", name: "Exported"}
+				const tLossesSeries = {pointWidth: 40, color: "orangered", data: [0, tLosses], type: "bar", name: "Losses"}
+				const tLoadsSeries = {pointWidth: 40, color: "darkorange", data: [0, tLoads], type: "bar", name: "Loads"}
 				localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
 				localHighChart["chart"]["renderTo"] = "newEnergyBalanceReport"
 				localHighChart["chart"]["inverted"] = false
 				localHighChart["chart"]["height"] = 250
 				localHighChart["chart"]["width"] = 1000
 				localHighChart["chart"]["marginBottom"] = 50
-				localHighChart["series"] = [tFromGridSeries,tDGDirectSeries,tDGExportedSeries,tLossesSeries,tLoadsSeries]
+				localHighChart["series"] = [tFromGridSeries,tDGSeries,tExportedSeries,tLossesSeries,tLoadsSeries]
 				localHighChart["xAxis"] = {
 					"tickColor":"gray",
 					"lineColor":"gray",
@@ -285,7 +280,7 @@
 						
 						var reg1ATSeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"RoyalBlue",
 							"data":allOutputData[reg].RegTapA,
 							"name":"A",
@@ -293,14 +288,14 @@
 
 						var reg1BTSeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"Red",
 							"data":allOutputData[reg].RegTapB,
 							"name":"B",
 						}
 						var reg1CTSeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"Green",
 							"data":allOutputData[reg].RegTapC,
 							"name":"C",
@@ -376,21 +371,21 @@
 							.attr("id", "capacitorSeries_" + cap)
 						var cap1BSeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"Red",
 							"data":allOutputData[cap].Cap1B,
 							"name":"B"
 						}
 						var cap1ASeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"RoyalBlue",
 							"data":allOutputData[cap].Cap1A,
 							"name":"A"
 						}
 						var cap1CSeries = {
 							"pointWidth": 40,
-							"pointInterval": 3 * 3600 * 100,
+							"pointStart": pointStart, "pointInterval": pointInterval,
 							"color":"Green",
 							"data":allOutputData[cap].Cap1C,
 							"name":"C"
@@ -438,6 +433,7 @@
 					}
 				</script>
 			</div>
+		{% if allOutputDataDict.get('allMeterVoltages') %}
 		<p class="reportTitle " style="">Triplex Meter Voltages <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="triplexMeterVoltageReport" class="tightContent ">
 			<div id="triplexMeterVoltageChart"></div>
@@ -447,6 +443,9 @@
 						{"marker":{"enabled":false}, "color":"blue", "data":allOutputData.allMeterVoltages.Mean, "name":"Mean"},
 						{"marker":{"enabled":false}, "color":"LightBlue", "data":allOutputData.allMeterVoltages.Max, "name":"Max"}]
 					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+					if (allOutputData.allMeterVoltages.timeStamps?.length) {
+						localHighChart.plotOptions.series.pointStart = dateOb(allOutputData.allMeterVoltages.timeStamps[0])
+					}
 					localHighChart["chart"]["renderTo"] = "triplexMeterVoltageChart"
 					localHighChart["chart"]["width"] = 1000
 					localHighChart["chart"]["height"] = 200
@@ -461,6 +460,7 @@
 					new Highcharts.Chart(localHighChart)
 			</script>
 		</div>
+		{% endif %}
 		<p class="reportTitle " style="page-break-before:always">System Voltage Map <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="systemVoltageMap" class="tightContent " style="height:1030px">
 			<video width="1000" height="1000" controls preload="auto" style="border-radius:8px">

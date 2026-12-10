@@ -79,8 +79,6 @@ def convert(stdString, seqString, rescale=True):
 		return x_a, x_b, y_a, y_b
 	if rescale:
 		[x_scale, x_b, y_scale, y_b] = _convertToPixel()
-	else:
-		[x_scale, x_b, y_scale, y_b] = [1.0, 0.0, 1.0, 0.0]
 	def obConvert(objectList):
 		''' take a row in the milsoft .std and turn it into a gridlab-type dict'''
 		def _convertGenericObject(objectList):
@@ -104,10 +102,14 @@ def convert(stdString, seqString, rescale=True):
 				# Need to replace invalid characters in names:
 				newOb['name'] = objectList[0].replace('.','x')
 				newOb['object'] = gridlabFields[int(objectList[1])]
-				# Convert lat-lon if we have them.
-				# convert to the relative pixel position f(x) = a * x + b
-				newOb['latitude'] = str(x_scale * float(objectList[5]) + x_b)
-				newOb['longitude'] = str(800 - (y_scale * float(objectList[6]) + y_b))
+				x, y = float(objectList[5]), float(objectList[6])
+				if rescale:
+					newOb['latitude'] = str(x_scale * x + x_b)
+					newOb['longitude'] = str(800 - (y_scale * y + y_b))
+				else:
+					# Preserve easting and northing for rewriteStatePlaneToLatLon.
+					newOb['longitude'] = str(x)
+					newOb['latitude'] = str(y)
 				# Some non-Gridlab elements:
 				newOb['guid'] = objectList[49].replace('{','').replace('}','')
 				newOb['parentGuid'] = objectList[50].replace('{','').replace('}','')
@@ -256,19 +258,19 @@ def convert(stdString, seqString, rescale=True):
 				capacitor['control'] = 'MANUAL'
 			#MAYBEFIX: Handle the other control types in WindMil Properly
 			if 'A' in capacitor['phases']:
-				capacitor['capacitor_A'] = str(float(_safeGet(capList, 8, '500'))/1000.0)
+				capacitor['capacitor_A'] = str(float(_safeGet(capList, 8, '500'))*1000.0)
 				if capList[13] == '1':
 					capacitor['switchA'] = 'CLOSED'
 				else:
 					capacitor['switchA'] = 'OPEN'
 			if 'B' in capacitor['phases']:
-				capacitor['capacitor_B'] = str(float(_safeGet(capList, 9, '500'))/1000.0)
+				capacitor['capacitor_B'] = str(float(_safeGet(capList, 9, '500'))*1000.0)
 				if capList[13] == '1':
 					capacitor['switchB'] = 'CLOSED'
 				else:
 					capacitor['switchB'] = 'OPEN'
 			if 'C' in capacitor['phases']:
-				capacitor['capacitor_C'] = str(float(_safeGet(capList, 10, '500'))/1000.0)
+				capacitor['capacitor_C'] = str(float(_safeGet(capList, 10, '500'))*1000.0)
 				if capList[13] == '1':
 					capacitor['switchC'] = 'CLOSED'
 				else:
@@ -933,7 +935,8 @@ def convert(stdString, seqString, rescale=True):
 								+ 'j'
 							)
 						del glm_dict[y]['distributed_load_' + ph]
-				glm_dict[last_key*subObCount] = load
+				last_key += subObCount
+				glm_dict[last_key] = load
 		return glm_dict
 
 	# WARNING: this code creates broken GLMs. Disabled by default.
@@ -1227,7 +1230,14 @@ def convert(stdString, seqString, rescale=True):
 	for headId in range(len(genericHeaders)):
 		glmTree[headId] = genericHeaders[headId]
 
-	# Go through and put lat/lons on meters and loads.
+	def placeChild(child, parent, offset):
+		for axis in ('latitude', 'longitude'):
+			if rescale:
+				child[axis] = str(float(parent[axis]) + random.uniform(-offset, offset))
+			else:
+				# Keep measured positions. Generated secondaries inherit their parent's coordinates.
+				child.setdefault(axis, parent[axis])
+
 	nameToIndex = {glmTree[key].get('name',''):key for key in glmTree}
 	for key in glmTree:
 		thisOb = glmTree[key]
@@ -1235,15 +1245,13 @@ def convert(stdString, seqString, rescale=True):
 			fromOb = glmTree.get(nameToIndex.get(thisOb.get('from',''),0),{})
 			toOb = glmTree.get(nameToIndex.get(thisOb.get('to',''),0),{})
 			if toOb.get('object','') == 'triplex_meter' and 'latitude' in fromOb and 'longitude' in fromOb:
-				toOb['latitude'] = str(float(fromOb['latitude']) + random.uniform(-10,10))
-				toOb['longitude'] = str(float(fromOb['longitude']) + random.uniform(-10,10))
+				placeChild(toOb, fromOb, 10)
 	for key in glmTree:
 		thisOb = glmTree[key]
 		if thisOb.get('object','') in ['triplex_node','load']:
 			parentOb = glmTree.get(nameToIndex.get(thisOb.get('parent',''),0),{})
 			if 'latitude' in parentOb and 'longitude' in parentOb:
-				thisOb['latitude'] = str(float(parentOb['latitude']) + random.uniform(-5,5))
-				thisOb['longitude'] = str(float(parentOb['longitude']) + random.uniform(-5,5))
+				placeChild(thisOb, parentOb, 5)
 	# 8B research fixes
 	glmTree = phasingMismatchFix(glmTree)
 	glmTree = missingConductorsFix(glmTree)
@@ -1689,7 +1697,6 @@ def rewriteStatePlaneToLatLon(tree, epsg = None):
 	''' For the input tree, convert state plane coordinates to latLon.
 	Note that we need the tree to come from convert(stdString, seqString, rescale=False). Please see the wiki at https://github.com/dpinney/omf/wiki/Other-~-Windmil-Data-Import#transforming-to-latitude-and-longitude-coordinates for the way to get the epsg code; if you don't choose an epsg, we locate the map near the geographical center of the USA.
 	'''
-	#TODO: double check the x/y order.
 	for key in tree:
 		if 'latitude' in tree[key] and 'longitude' in tree[key]:
 			newCoords = geo.statePlaneToLatLon(tree[key]['longitude'], tree[key]['latitude'], epsg = epsg)

@@ -17,7 +17,7 @@
 			<div class="shortInput">
 				<label>Feeder</label>
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
-				<input type="text" id="feederName1" name="feederName1" style="display:none">
+				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -36,19 +36,19 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Fiber Bandwidth<span class="classic">Bandwidth capacity for fiber on the network (kbps)</span></label>
+				<label class="tooltip">Fiber Bandwidth (kbps)<span class="classic">Bandwidth capacity for fiber on the network (kbps)</span></label>
 				<input type="text" id="fiberCapacity" name="fiberCapacity" value="{{allInputDataDict.fiberCapacity}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">RF Bandwidth<span class="classic">Bandwidth capacity of each rf collector on the network (kbps)</span></label>
+				<label class="tooltip">RF Bandwidth (kbps)<span class="classic">Bandwidth capacity of each rf collector on the network (kbps)</span></label>
 				<input type="text" id="rfCapacity" name="rfCapacity" value="{{allInputDataDict.rfCapacity}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Meter Packet Size<span class="classic">Size of the data packet from each meter (kbps)</span></label>
+				<label class="tooltip">Meter Rate (kbps)<span class="classic">Data rate from each smart meter during simultaneous transmission.</span></label>
 				<input type="text" id="meterPacket" name="meterPacket" value="{{allInputDataDict.meterPacket}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Fiber Cost<span class="classic">Cost of fiber per meter</span></label>
+				<label class="tooltip">Fiber Cost ($/ft)<span class="classic">Cost per foot. Explicit line lengths are converted to feet.</span></label>
 				<input type="text" id="fiber_cost" name="fiber_cost" value="{{allInputDataDict.fiber_cost}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -67,6 +67,11 @@
 	<div id="output">
 		<p class="reportTitle">Communications Network Analysis</p>
 		<div id="bandwidthAnalysis" class="content" style="margin-top:0px">
+			{% if allOutputDataDict.totalBandwidth is defined %}
+			<p>Total meter traffic: {{allOutputDataDict.totalBandwidth | round(8)}} kbps</p>
+			<p>Highest fiber segment traffic: {{allOutputDataDict.peakFiberBandwidth | round(8)}} kbps</p>
+			<p>Highest RF collector traffic: {{allOutputDataDict.peakCollectorBandwidth | round(8)}} kbps</p>
+			{% endif %}
 			<p>Fiber status: {{allOutputDataDict.fiberStatus}}</p>
 			<p>Overloaded Fiber: {{allOutputDataDict.overloadedFiber}}</p>
 			<p>RF status: {{allOutputDataDict.collectorStatus}}</p>
@@ -76,7 +81,6 @@
 			<p>Smart Meter Cost: <span class="currency">{{allOutputDataDict.smart_meter_cost}}</span></p>
 			<p>Total Equipment Cost: <span class="currency">{{allOutputDataDict.total_cost}}</span></p>
 			<button id="tester" type="button" onclick="javascript:commsMap(allInputData.modelName,1);" style="display:block;width:125px;">Communications Map</button>
-			<input type="text" id="feederName1" name="feederName1" style="display:none">
 		</div>
 		{{ rawOutputFiles }}
 		<script>

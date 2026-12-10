@@ -55,16 +55,16 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Tracking Mode<span class="classic">Type of tracking system the PV array will use if any.</span></label>
-				<select id="trackingMode" name="trackingMode"/>
-					<option value="0" {% if allInputDataDict.trackingMode == '0' %}selected{% endif %}>Fixed Open Rack</option>
-					<option value="1" {% if allInputDataDict.trackingMode == '1' %}selected{% endif %}>Fixed Roof Rack</option>
-					<option value="2" {% if allInputDataDict.trackingMode == '2' %}selected{% endif %}>1 Axis Tracking</option>
-					<option value="2" {% if allInputDataDict.trackingMode == '3' %}selected{% endif %}>1 Axis Back Tracking</option>
-					<option value="3" {% if allInputDataDict.trackingMode == '4' %}selected{% endif %}>2 Axis Tracking</option>
+				<select id="trackingMode" name="trackingMode">
+					<option value="0" {% if allInputDataDict.trackingMode|string == '0' %}selected{% endif %}>Fixed Open Rack</option>
+					<option value="1" {% if allInputDataDict.trackingMode|string == '1' %}selected{% endif %}>Fixed Roof Rack</option>
+					<option value="2" {% if allInputDataDict.trackingMode|string == '2' %}selected{% endif %}>1 Axis Tracking</option>
+					<option value="3" {% if allInputDataDict.trackingMode|string == '3' %}selected{% endif %}>1 Axis Back Tracking</option>
+					<option value="4" {% if allInputDataDict.trackingMode|string == '4' %}selected{% endif %}>2 Axis Tracking</option>
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Azimuth (degrees)<span class="classic">Cardinal direction the PV system will face. 180 in the northenr hemisphere is due South.</span></label>
+				<label class="tooltip">Azimuth (degrees)<span class="classic">Direction the panels face, measured clockwise from north. 180 degrees is due south.</span></label>
 				<input type="text" id="azimuth" name="azimuth" value="{{allInputDataDict.azimuth}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -72,29 +72,28 @@
 				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 		<div class="shortInput">
-				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. If '-' is entered, the latitude of the zipcode will be used.</span></label>
-				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(90|[1-8]\d|\d)?$|-" required="required"/>
+				<label class="tooltip">Tilt (degrees)<span class="classic">Tilt from horizontal, 0 to 90 degrees. Enter '-' for the absolute value of the site latitude.</span></label>
+				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(-|90(\.0*)?|[0-8]?\d(\.\d*)?)$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Inverter Efficiency (%)<span class="classic">Inverter Efficiency in converting DC power to AC power. It can be obtained from the Weighted Efficiency (CEC) Method.</span></label>
-				<input type="text" id="inverterEfficiency" name="inverterEfficiency" value="{{allInputDataDict.inverterEfficiency}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+				<label class="tooltip">Inverter Efficiency (%)<span class="classic">DC to AC conversion efficiency, from 90 to 99.5 percent.</span></label>
+				<input type="number" min="90" max="99.5" step="any" id="inverterEfficiency" name="inverterEfficiency" value="{{allInputDataDict.inverterEfficiency}}" required="required"/>
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Simulation Specifications</p>
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">1998-2024 accepted</span></label>
+				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">The simulation starts at midnight UTC. The year labels the results. Weather comes from a typical year.</span></label>
 				<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate}}" pattern="^\d\d\d\d-\d\d-\d\d$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>Simulation Length</label>
-				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength}}" pattern="^\d+$" required="required" >
+				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength}}" pattern="^[1-9]\d*$" required="required" >
 			</div>
 			<div class="shortInput">
 				<label>Length Units</label>
 				<select id="simLengthUnits" name="simLengthUnits" value="{{allInputDataDict.simLengthUnits}}">
-					<!--<option value="minutes">Minutes</option> -->
 					<option value="hours" {% if allInputDataDict.simLengthUnits == 'hours' %}selected{% endif %}>Hours</option>
 					<option value="days" {% if allInputDataDict.simLengthUnits == 'days' %}selected{% endif %}>Days</option>
 				</select>
@@ -111,42 +110,42 @@
 			<p id="dataLocation">Showing data for longitude and latitude {{allOutputDataDict.longitude}}, {{allOutputDataDict.latitude}} </p>
 		</div>
 		<script type="text/javascript">
-			// Global Highcharts settings.
 			Highcharts.setOptions({global:{useUTC:true}})
-			// Clean up the non-ISO date strings we get.
-			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb({{allOutputDataDict.timeStamps[0]|tojson}})
-			pointInterval = dateOb({{allOutputDataDict.timeStamps[1]|tojson}}) - pointStart
+			const pointStart = Date.parse(allOutputData.timeStamps[0].replace(" ", "T").replace(" UTC", "Z"))
+			const pointInterval = {minutes:60000, hours:3600000, days:86400000}[allInputData.simLengthUnits] || 3600000
+			const singlePoint = allOutputData.timeStamps.length === 1
 		</script>
-		<p class="reportTitle">Hourly Solar Generation</p>
+		<p class="reportTitle">{{ 'Daily Average' if allInputDataDict.simLengthUnits == 'days' else 'Hourly' }} Solar Generation</p>
 		<div id="powerGenerationReport" class="tightContent">
 			<div id="powerTimeSeries"></div>
 			<div id="energyBalance"></div>
 			<script>
 				// Handle special case for inverter sizing:
-				console.log("Inside Script")
 				var jinjaInverterSizekW = parseFloat({{ allInputDataDict.inverterSize | default(0) | tojson }});
 				var jinjaSystemSizekW = parseFloat({{ allInputDataDict.systemSize | default(0) | tojson }});
 				var chartInverterkW = (jinjaInverterSizekW === 0) ? jinjaSystemSizekW : jinjaInverterSizekW;
-				power = {{allOutputDataDict.Consumption['Power']|tojson}}
-				powerSeries = [{"marker":{"enabled":false},"dataLabels":{"enabled":false}, "color":"red","data":power,"name":"Power Generated"}]
+				const power = allOutputData.Consumption.Power
+				// Highcharts ignores plot lines while computing the range, especially on dark or averaged days.
+				const maxWatts = power.reduce((peak, sample) => Math.max(peak, sample),
+					Math.max(jinjaSystemSizekW, chartInverterkW) * 1000)
+				powerSeries = [{"marker":{"enabled":singlePoint},"dataLabels":{"enabled":false}, "color":"red","data":power,"name":"Power Generated"}]
 				new Highcharts.Chart({ "credits":{"enabled":false},
-					"plotOptions":{ "series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval, "animation": false}, "line":{"marker":{"enabled":false}}},
+					"plotOptions":{ "series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval, "animation": false}, "line":{"marker":{"enabled":singlePoint}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},
 					"title":{"text":null},
 					"series":powerSeries,
 					"tooltip": false,
 					"yAxis":{"title":{"text":"Power (W-AC)","style":{"color":"gray"}},
-						"min":0,
+						"min":0, "max":maxWatts * 1.05,
 						"plotLines":[{"color": "orange",
 							"dashStyle": "ShortDash",
 							"width": 2,
-							"label":{"text":"Panels Nameplate","align":"right","y":12,"x":0},
+							"label":{"text":"Panels (" + jinjaSystemSizekW + " kW DC)","align":"right","y":12,"x":0},
 							"value": (jinjaSystemSizekW*1000),"zIndex": 10},
 							{"color": "orange",
 							"dashStyle": "ShortDash",
 							"width": 2,
-							"label":{"text":"Inverter Nameplate","align":"left","y":12,"x":0},
+							"label":{"text":"Inverter (" + chartInverterkW + " kW AC)","align":"left","y":12,"x":0},
 							"value": (chartInverterkW*1000),"zIndex": 10} ] },
 					"chart":{"zoomType":"x","marginBottom":35,"width":1000,"height":250,"marginRight":20,"renderTo":"powerTimeSeries","type":"line"},
 					"legend":false } )
@@ -156,20 +155,20 @@
 		<div id="irradianceReport" class="tightContent">
 			<div id="irradianceChartDiv"></div>
 			<script>
-				poai = {{allOutputDataDict["climate"]["Plane of Array Irradiance (W/m^2)"]|tojson}}
-				bni = {{allOutputDataDict["climate"]["Beam Normal Irradiance (W/m^2)"]|tojson}}
-				di = {{allOutputDataDict["climate"]["Diffuse Irradiance (W/m^2)"]|tojson}}
+				const weather = allOutputData.climate
+				const ghi = weather["Global Horizontal Radiation (W/m^2)"] || weather["Global Horizonal Irradiance (W/m^2)"] || []
 				irradianceSeriesData = [
-					{"name":"Plane of Array Irradiance (W/m^2)","marker":{"enabled":false},"color":"yellow","data":poai},
-					{"name":"Beam Normal Irradiance (W/m^2)","marker":{"enabled":false},"color":"gold","data":bni},
-					{"name":"Diffuse Irradiance (W/m^2)","marker":{"enabled":false},"color":"lemonchiffon","data":di}
+					{"name":"Plane of Array Irradiance","color":"gold","data":weather["Plane of Array Irradiance (W/m^2)"]},
+					{"name":"Global Horizontal Radiation","color":"steelblue","data":ghi},
+					{"name":"Beam Normal Irradiance","color":"darkorange","data":weather["Beam Normal Irradiance (W/m^2)"]},
+					{"name":"Diffuse Irradiance","color":"slategray","data":weather["Diffuse Irradiance (W/m^2)"]}
 				]
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},
+					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":singlePoint}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},
 					"title":{"text":null},
 					"series":irradianceSeriesData,
-					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}, "min":0},
+					"yAxis":{"title":{"text":"Irradiance (W/m²)","style":{"color":"gray"}}, "min":0},
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"irradianceChartDiv","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -179,17 +178,14 @@
 		<div id="climateReport" class="tightContent">
 			<div id="climateChartDiv"></div>
 			<script>
-				amt = {{allOutputDataDict["climate"]["Ambient Temperature (F)"]|tojson}}
-				ct = {{allOutputDataDict["climate"]["Cell Temperature (F)"]|tojson}}
-				ws = {{allOutputDataDict["climate"]["Wind Speed (m/s)"]|tojson}}
 				climateSeriesData = [
-					{"name":"Ambient Temperature (F)","marker":{"enabled":false},"color":"dimgray","data":amt},
-					{"name":"Cell Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":ct},
-					{"name":"Wind Speed (m/s)","marker":{"enabled":false},"color":"darkgray","data":ws}
+					{"name":"Ambient Temperature (°F)","color":"dimgray","data":weather["Ambient Temperature (F)"]},
+					{"name":"Cell Temperature (°F)","color":"gainsboro","data":weather["Cell Temperature (F)"]},
+					{"name":"Wind Speed (m/s)","color":"darkgray","data":weather["Wind Speed (m/s)"]}
 				]
 				new Highcharts.Chart(
 					{"credits":{"enabled":false},
-					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},
+					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":singlePoint}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},
 					"title":{"text":null},
 					"series":climateSeriesData,

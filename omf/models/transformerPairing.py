@@ -5,12 +5,10 @@ It is based on code and results developed by Logan Blakely and Matthew Reno at S
 National Laboratory.
 """
 
-import warnings
-# warnings.filterwarnings("ignore")
+import filecmp
 
 # Import Python libraries
 import shutil
-import numpy as np
 from pathlib import Path
 import pandas as pd
 import base64
@@ -29,57 +27,66 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 hidden = False
 
 
+def _labelFiles(modelDir, inputDict, measurements):
+	"""The bundled labels are valid only for the original example, in its original order."""
+	demo = Path(omf.omfDir, 'static', 'testFiles', 'transformerPairing')
+	labels = inputPath(modelDir, inputDict, 'transformerLabelsDataFileName')
+	verified = inputPath(modelDir, inputDict, 'verifiedLabelsDataFileName')
+	if labels:
+		return Path(labels), Path(verified) if verified else None, False
+	if not all((demo / name).is_file() and filecmp.cmp(path, demo / name, shallow=False)
+			for path, name in measurements):
+		raise ValueError('Upload the current transformer labels for these customers in AMI column order.')
+	return demo / 'TransformerLabelsErrors_AMI.csv', Path(verified) if verified else demo / 'TransformerLabelsTrue_AMI.csv', True
+
+
 def work(modelDir, inputDict):
+	"""Predict meter groups using the entered labels and score only against known assignments."""
+	folder = Path(modelDir)
+	algorithm = inputDict['algorithm']
+	if algorithm not in ('reactivePower', 'customerLatLong'):
+		raise ValueError('Choose Reactive Power or Customer LatLong.')
 
-	"""
-	Run the transformer pairing model analysis and return the output data used by the OMF
-	interface.
-	"""
-	outData = {}
-	useTrueLabels = True
-	saveResultsPath = modelDir
-	test_data_file_path = Path(omf.omfDir,'static','testFiles', 'transformerPairing')
+	def required(key):
+		path = inputPath(folder, inputDict, key)
+		if not path:
+			raise ValueError(f'Upload the {key.removesuffix("DataFileName")} file for this algorithm.')
+		return Path(path)
 
-	outData["useTrueLabels"] = useTrueLabels	
-
-	voltageInputPathCSV = Path( modelDir, inputDict['voltageDataFileName'])
-	realPowerInputPathCSV = Path( modelDir, inputDict['realPowerDataFileName'])
-	custIDInputPathCSV = Path( modelDir, inputDict['customerIDDataFileName'])
-	reactivePowerInputPathCSV = Path( modelDir, inputDict['reactivePowerDataFileName'])
-	custLatLongInputPathCSV = Path( modelDir, inputDict['customerLatLongDataFileName'])
-
-	transformer_labels_errors_file_name = 'TransformerLabelsErrors_AMI.csv'
-	transformerLabelsErrorsPathCSV = Path( modelDir, transformer_labels_errors_file_name )
-
-	if useTrueLabels:
-		transformer_labels_true_file_name = 'TransformerLabelsTrue_AMI.csv'
-		shutil.copyfile( Path( test_data_file_path, transformer_labels_true_file_name ), Path(modelDir, transformer_labels_true_file_name) )
-		transformerLabelsTruePath = Path(modelDir, transformer_labels_true_file_name)
-
-	if inputDict['algorithm'] == 'reactivePower':
-		sdsmc.MeterTransformerPairing.TransformerPairing.run( voltageInputPathCSV, realPowerInputPathCSV, reactivePowerInputPathCSV, custIDInputPathCSV, transformerLabelsErrorsPathCSV, transformerLabelsTruePath, saveResultsPath, useTrueLabels )
-
-	elif inputDict['algorithm'] == 'customerLatLong':
-		sdsmc.MeterTransformerPairing.TransformerPairingWithDist.run( voltageInputPathCSV, realPowerInputPathCSV, custIDInputPathCSV, transformerLabelsErrorsPathCSV, custLatLongInputPathCSV, transformerLabelsTruePath, saveResultsPath, useTrueLabels )
-
+	ids = required('customerIDDataFileName')
+	voltage = required('voltageDataFileName')
+	power = required('realPowerDataFileName')
+	measurements = [(ids, 'CustomerIDs_AMI.csv'), (voltage, 'voltageData_AMI.csv'), (power, 'realPowerData_AMI.csv')]
+	if algorithm == 'reactivePower':
+		extra = required('reactivePowerDataFileName')
+		measurements.append((extra, 'reactivePowerData_AMI.csv'))
 	else:
-		errorMessage = "Algorithm Choice Error"
-		raise Exception(errorMessage)
+		extra = required('customerLatLongDataFileName')
+		measurements.append((extra, 'CustomerLatLon.csv'))
+	labels, verified, demo = _labelFiles(folder, inputDict, measurements)
+	outData = {'useTrueLabels': verified is not None, 'demoLabels': demo}
+	stats = folder / 'outputs_ImprovementStats.csv'
+	# Avoid stale scores or full label tables left over from a different algorithm.
+	stats.unlink(missing_ok=True)
+	pairing = sdsmc.MeterTransformerPairing
+	if algorithm == 'reactivePower':
+		(folder / 'outputsAll_M2T_NoQ.csv').unlink(missing_ok=True)
+		pairing.TransformerPairing.run(voltage, power, extra, ids, labels, verified, folder, verified is not None)
+	else:
+		(folder / 'outputs_PredictedTransformerLabels.csv').unlink(missing_ok=True)
+		pairing.TransformerPairingWithDist.run(voltage, power, ids, labels, extra, verified, folder, verified is not None)
 
-	# The outputs for the customerLatLong version have _NoQ at the end of the output files. I removed it for outputs_ChangedCustomers_M2T
-
-	changedCustomersDF = pd.read_csv( Path(modelDir, "outputs_ChangedCustomers_M2T.csv") )
-	outData['customerTableHeadings'] = changedCustomersDF.columns.values.tolist()
-	outData['customerTableValues'] = ( list(changedCustomersDF.sort_values( by="customer ID", ascending=True, ignore_index=True ).itertuples(index=False, name=None)))
-
-	improvementStats = pd.read_csv( Path(modelDir, "outputs_ImprovementStats.csv") )
-	outData['improvementTableHeadings'] = improvementStats.columns.values.tolist()
-	outData['improvementTableValues'] = (list(improvementStats.itertuples(index=False, name=None)))
+	changes = pd.read_csv(folder / 'outputs_ChangedCustomers_M2T.csv', dtype={'customer ID': str}, keep_default_na=False)
+	outData['customerTableHeadings'] = list(changes.columns)
+	outData['customerTableValues'] = list(changes.sort_values('customer ID').itertuples(index=False, name=None))
+	if verified is not None:
+		improvement = pd.read_csv(stats, keep_default_na=False)
+		outData['improvementTableHeadings'] = list(improvement.columns)
+		outData['improvementTableValues'] = list(improvement.itertuples(index=False, name=None))
 
 	with open( Path(modelDir,"CCThresholdSweep_NumFlaggedTrans_LINE.png"),"rb") as inFile:
 		outData["correlationCoefficientPic"] = base64.standard_b64encode(inFile.read()).decode('ascii')
 	
-	# Delete output file every run if it exists
 	outData['stdout'] = "Success"
 	outData['stderr'] = ""
 	return outData
@@ -91,7 +98,6 @@ def runtimeEstimate(modelDir):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 
-	test_data_file_path = Path(omf.omfDir,'static','testFiles', 'transformerPairing')
 
 	# Default file names from static/testFiles/
 	voltage_file_name = 'voltageData_AMI.csv'
@@ -100,7 +106,6 @@ def new(modelDir):
 	customer_latlong_file_name = 'CustomerLatLon.csv'
 	reactive_power_file_name = 'reactivePowerData_AMI.csv'
 
-	transformer_labels_errors_file_name = 'TransformerLabelsErrors_AMI.csv'
 
 	# Default options: reactivePower, customerLatLong
 	defaultAlgorithm = "reactivePower"
@@ -117,7 +122,9 @@ def new(modelDir):
 		"userInputCustLatLongDisplayName": customer_latlong_file_name,
 		"customerLatLongDataFileName": customer_latlong_file_name,
 		"userInputReactiveDisplayName": reactive_power_file_name,
-		"reactivePowerDataFileName": reactive_power_file_name
+		"reactivePowerDataFileName": reactive_power_file_name,
+		"transformerLabelsDataFileName": "input_transformerLabels.csv",
+		"verifiedLabelsDataFileName": "input_verifiedLabels.csv"
 	}
 
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
@@ -126,7 +133,6 @@ def new(modelDir):
 		'customerIDDataFileName': 'transformerPairing/' + customer_ids_file_name,
 		'customerLatLongDataFileName': 'transformerPairing/' + customer_latlong_file_name,
 		'reactivePowerDataFileName': 'transformerPairing/' + reactive_power_file_name})
-	shutil.copyfile( Path( test_data_file_path, transformer_labels_errors_file_name ), Path(modelDir, transformer_labels_errors_file_name) )
 	return creationCode
 
 @neoMetaModel_test_setup

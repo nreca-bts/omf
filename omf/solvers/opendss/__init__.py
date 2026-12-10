@@ -49,15 +49,15 @@ def runDSS(dssFilePath, logToFile=False, logFilePath=None):
 
 def getCoords(dssFilePath):
 	'''Takes in an OpenDSS circuit definition file and outputs the bus coordinates as a dataframe.'''
-	dssFileLoc = os.path.dirname(dssFilePath)
-	runDSS(dssFilePath)
-	runDssCommand(f'export buscoords "{dssFileLoc}/coords.csv"')
-	coords = pd.read_csv(dssFileLoc + '/coords.csv', header=None)
-	coords.columns = ['Element', 'X', 'Y', 'radius']
-	hyp = []
-	for index, row in coords.iterrows():
-		hyp.append(math.sqrt(row['X']**2 + row['Y']**2))
-	coords['radius'] = hyp
+	# Resolve once before OpenDSS changes the working directory.
+	circuit = os.path.abspath(dssFilePath)
+	output = os.path.join(os.path.dirname(circuit), 'coords.csv')
+	runDSS(circuit)
+	runDssCommand(f'export buscoords "{output}"')
+	# Some exports include a trailing comma. Only bus name, X and Y are data.
+	coords = pd.read_csv(output, header=None, usecols=[0, 1, 2], dtype={0: str}, keep_default_na=False)
+	coords.columns = ['Element', 'X', 'Y']
+	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
 def _getByName(tree, name):
@@ -71,7 +71,8 @@ def _getByName(tree, name):
 
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
-	dssFileLoc = os.path.dirname(os.path.abspath(filePath))
+	filePath = os.path.abspath(filePath)
+	dssFileLoc = os.path.dirname(filePath)
 	dss_run_file = ''
 	dss_run_file += f'redirect "{filePath}"\n'
 	dss_run_file += f'set datapath="{dssFileLoc}"\n'
@@ -101,7 +102,10 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		elif ob.get('object','').startswith('load.'):
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
 			mon_names.append(mon_name)
-			new_kv = pd.DataFrame({'kv':[float(ob.get('kv',1.0))],'Name':['monload-' + name]})
+			# Monitors report node-to-ground volts. Multiphase load kV is line-to-line.
+			kv = float(ob.get('kv', 1.0))
+			phase_kv = kv / math.sqrt(3) if int(ob.get('phases', 3)) > 1 else kv
+			new_kv = pd.DataFrame({'kv': [kv], 'phase_kv': [phase_kv], 'Name': [mon_name]})
 			base_kvs = pd.concat([base_kvs,new_kv])
 		elif ob.get('object','').startswith('capacitor.'):
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=6\n'
@@ -124,7 +128,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			action = actions.get(step)
 			if action != None:
 				print(f'Step {step} executing:', action)
-				dss_run_file += action
+				dss_run_file += action.rstrip() + '\n'
 			dss_run_file += 'solve\n'
 	# Export all monitors
 	for name in mon_names:
@@ -133,7 +137,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	with open(f'{dssFileLoc}/dss_run_file.dss', 'w') as run_file:
 		run_file.write(dss_run_file)
 	# Run in the right directory and suppress the output
-	runDSS('dss_run_file.dss')
+	runDSS(os.path.join(dssFileLoc, 'dss_run_file.dss'))
 	# Aggregate monitors
 	all_gen_df = pd.DataFrame()
 	all_load_df = pd.DataFrame()
@@ -141,7 +145,7 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	all_control_df = pd.DataFrame()
 	for name in mon_names:
 		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
-		df = pd.read_csv(f'{circ_name}_Mon_{name}_1.csv')
+		df = pd.read_csv(csv_path)
 		if name.startswith('monload-'):
 			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
 			# three phase print out should work fine as is
@@ -214,19 +218,19 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			all_control_df = pd.concat([all_control_df, df], ignore_index=True, sort=False)
 		if not keepAllFiles:
 			os.remove(csv_path)
-	# Collect switching actions
-	for key, ob in actions.items():
-		if ob.startswith('open'):
-			switch_ob = ob.split()
-			ob_name = switch_ob[1][7:]
-			new_row = {'hour':key, 't(sec)':0.0,'Tap(pu)':1,'Type':'Switch','Name':ob_name}
-			all_control_df = pd.concat([all_control_df, new_row], ignore_index=True, sort=False)
-	for key, ob in actions.items():
-		if ob.startswith('close'):
-			switch_ob = ob.split()
-			ob_name = switch_ob[1][7:]
-			new_row = {'hour':key, 't(sec)':0.0,'Tap(pu)':1,'Type':'Switch','Name':ob_name}
-			all_control_df = pd.concat([all_control_df, new_row], ignore_index=True, sort=False)
+	# Use the same hour and seconds fields as the monitor samples.
+	switch_rows = []
+	for step in range(1, numberOfSteps + 1):
+		for action in actions.get(step, '').splitlines():
+			parts = action.split()
+			if len(parts) < 2 or parts[0].lower() not in ('open', 'close'):
+				continue
+			hour, seconds = divmod(step * float(stepSizeInMinutes) * 60, 3600)
+			switch_rows.append({'hour': int(hour), 't(sec)': seconds,
+				'Tap(pu)': int(parts[0].lower() == 'close'), 'Type': 'Switch',
+				'Name': parts[1].split('=', 1)[-1]})
+	if switch_rows:
+		all_control_df = pd.concat([all_control_df, pd.DataFrame(switch_rows)], ignore_index=True)
 	# Write final aggregates
 	if not all_gen_df.empty:
 		all_gen_df.sort_values(['Name','hour'], inplace=True)
@@ -239,34 +243,36 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	if not all_source_df.empty:
 		all_source_df.sort_values(['Name','hour'], inplace=True)
 		all_source_df.columns = all_source_df.columns.str.replace(r'[ "]','',regex=True)
-		all_source_df["P1(kW)"] = all_source_df["V1"].astype(float) * all_source_df["I1"].astype(float) / 1000.0
-		all_source_df["P2(kW)"] = all_source_df["V2"].astype(float) * all_source_df["I2"].astype(float) / 1000.0
-		all_source_df["P3(kW)"] = all_source_df["V3"].astype(float) * all_source_df["I3"].astype(float) / 1000.0
+		# Monitor currents point into the source. Report real kW delivered to the feeder.
+		for phase in (1, 2, 3):
+			if f'V{phase}' not in all_source_df:
+				continue
+			angle = all_source_df[f'VAngle{phase}'] - all_source_df[f'IAngle{phase}']
+			va = all_source_df[f'V{phase}'] * all_source_df[f'I{phase}']
+			all_source_df[f'P{phase}(kW)'] = -va * np.cos(np.deg2rad(angle)) / 1000
 		all_source_df.to_csv(f'{dssFileLoc}/{filePrefix}_source.csv', index=False)
 	if not all_load_df.empty:
 		all_load_df.sort_values(['Name','hour'], inplace=True)
 		all_load_df.columns = all_load_df.columns.str.replace(r'[ "]','',regex=True)
 		all_load_df = all_load_df.join(base_kvs.set_index('Name'), on='Name')
 		# TODO: insert ANSI bands here based on base_kv?  How to not display two bands per load with the appended CSV format?
-		all_load_df['V1(PU)'] = all_load_df['V1'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
+		all_load_df['V1(PU)'] = all_load_df['V1'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
 		# HACK: reassigning 0V to "NaN" as below does not removes 0V phases but could impact 2 phase systems
 		#all_load_df['V2'][(all_load_df['VAngle2']==0) & (all_load_df['V2']==0)] = "NaN"
-		all_load_df['V2(PU)'] = all_load_df['V2'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
-		all_load_df['V3(PU)'] = all_load_df['V3'].astype(float) / (all_load_df['kv'].astype(float) * 1000.0)
-		all_load_df.to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
+		all_load_df['V2(PU)'] = all_load_df['V2'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
+		all_load_df['V3(PU)'] = all_load_df['V3'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
+		all_load_df.drop(columns='phase_kv').to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
 
 def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float):
 	'''
 	- Return the maximum hosting capacity at a single bus that is possible before a thermal violation or voltage violation is reached
-		- E.g. if a violation occurs at 4 kW, then this function will return 3.5 kW with thermally_limited == False and voltage_limited == False
+		- Report the limiting flags at the smallest tested size that violated either constraint.
 	- Special case: if a single bus experiences a violation at 1 kW, then this function will return 1 kW with thermally_limited == True and/or
 		voltage_limited == True. In this case, the hosting capacity isn't known. We only know it's < 1 kW
 	'''
 	# - Get lower and upper bounds for the hosting capacity of a single bus
 	thermally_limited = False
 	voltage_limited = False
-	thermally_limited_precise = False
-	voltage_limited_precise = False
 	lower_kw_bound = 1
 	upper_kw_bound = 1
 	while True:
@@ -291,23 +297,16 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 	#   - E.g. a reported hosting capacity of 139.5 kW means that a violation probably occurred at 140 kW
 	while not kw_step < .1:
 		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, kw)
-		thermally_limited_precise = results['thermally_limited']
-		voltage_limited_precise = results['voltage_limited']
-		if not thermally_limited_precise and not voltage_limited_precise:
-			lower_kw_bound = kw
-		else:
+		if results['thermally_limited'] or results['voltage_limited']:
 			upper_kw_bound = kw
+			# Keep the flags from the tightest violating upper bound.
+			thermally_limited = results['thermally_limited']
+			voltage_limited = results['voltage_limited']
+		else:
+			lower_kw_bound = kw
 		kw_step = (upper_kw_bound - lower_kw_bound) / 2
 		kw = lower_kw_bound + kw_step
 
-	# This should catch if both were true in the first check and we need to narrow it down to the right one.
-	if thermally_limited and voltage_limited:
-		# If in the second stage, it was a thermal violation, then make sure voltage violation is false and its not both.
-		if thermally_limited_precise:
-			voltage_limited = False
-		# Else, the opposite
-		else:
-			thermally_limited = False
 	return {'bus': BUS_NAME, 'max_kw': lower_kw_bound, 'reached_max': True, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited}
 
 def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float):
@@ -320,23 +319,29 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	# Error cleanly on invalid bus.
 	if BUS_NAME not in kv_mappings:
 		raise Exception(f'BUS_NAME {BUS_NAME} not found in circuit.')
-	# Get insertion bus; should always be safe to insert above makebuslist.
+	# The base case is still active. Connect only to energized phase nodes.
+	dss.Circuit.SetActiveBus(BUS_NAME)
+	phases = [node for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2])
+		if node in (1, 2, 3) and pu > 0]
+	if not phases:
+		raise ValueError(f'Bus {BUS_NAME} has no energized phases.')
+	# OpenDSS wye generators use line-to-line kV when there is more than one phase.
+	kv = kv_mappings[BUS_NAME] * (math.sqrt(3) if len(phases) > 1 else 1)
 	tree = dssConvert.dssToTree(fullpath)
-	for i, ob in enumerate(tree):
-		if ob.get('!CMD', None) == 'makebuslist':
-			insertion_index = i
+	insertion_index = next((i for i, ob in enumerate(tree)
+		if ob['!CMD'] in ('makebuslist', 'calcvoltagebases', 'solve')), len(tree))
 	# Step through generator sizes, add to circuit, measure voltages.
 	new_tree = deepcopy(tree)
 	# Insert generator.
 	new_gen = {
 		'!CMD': 'new',
 		'object': f'generator.hostcap_{BUS_NAME}',
-		'bus1': f'{BUS_NAME}.1.2.3',
+		'bus1': BUS_NAME + ''.join(f'.{node}' for node in phases),
 		'kw': kwValue,
 		'pf': '1.0',
 		'conn': 'wye',
-		'phases': '3',
-		'kv': kv_mappings[BUS_NAME],
+		'phases': str(len(phases)),
+		'kv': kv,
 		'model': '1' }
 	# Make DSS and run.
 	new_tree.insert(insertion_index, new_gen)
@@ -345,9 +350,12 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 	# Calc max voltages.
 	runDssCommand(f'export voltages "{filedir}/volts.csv"', logToFile=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')
-	v_max_pu1, v_max_pu2, v_max_pu3 =  volt_df[' pu1'].max(), volt_df[' pu2'].max(), volt_df[' pu2'].max()
-	v_max_pu_all = float(max(v_max_pu1, v_max_pu2, v_max_pu3))
-	volt_violation = True if np.greater(v_max_pu_all, ansi_a_max_pu) else False
+	# OpenDSS exports one pu column per node position. Some buses lack a phase.
+	phaseColumns = [column for column in volt_df if column.strip().lower() in ('pu1', 'pu2', 'pu3')]
+	v_max_pu_all = volt_df[phaseColumns].max().max()
+	if not np.isfinite(v_max_pu_all):
+		raise ValueError('OpenDSS did not return any usable phase voltages.')
+	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
 	# Calc number of thermal violations.
 	runDssCommand(f'export overloads "overloads.csv"', logToFile=True)
 	over_df = pd.read_csv(f'overloads.csv')
@@ -453,7 +461,7 @@ def get_bus_kv_mappings(path_to_dss, logToFile=False, logFilePath=None):
 	runDssCommand('export voltages volts.csv', logToFile=logToFile, logFilePath=logFilePath)
 	file_loc = os.path.dirname(os.path.abspath(path_to_dss))
 	volt_file_loc = f'{file_loc}/volts.csv'
-	volt_df = pd.read_csv(volt_file_loc)
+	volt_df = pd.read_csv(volt_file_loc, dtype={"Bus": str}, keep_default_na=False)
 	volt_df['kv_ln'] = volt_df[' BasekV']/math.sqrt(3)
 	out_data = volt_df[['Bus','kv_ln']].values.tolist()
 	out_dict = {x[0].lower():x[1] for x in out_data}
@@ -461,18 +469,15 @@ def get_bus_kv_mappings(path_to_dss, logToFile=False, logFilePath=None):
 
 def get_bus_phasing_map(path_to_dss):
 	''' Returns a map {bus_name:phase_list} where phase list a list of all powered phases (e.g. [1,3]).'''
-	voltagePlot(path_to_dss)
 	path_to_dss = os.path.abspath(path_to_dss)
-	file_loc = os.path.dirname(path_to_dss)
-	volt_file_loc = f'{file_loc}/volts.csv'
-	volt_df = pd.read_csv(volt_file_loc).set_index('Bus')
-	bus_df = volt_df.transpose()
-	results = {bus:[] for bus in bus_df.columns}
-	for bus in bus_df.columns:
-		for i, pu in enumerate([' pu1', ' pu2', ' pu3']):
-			if bus_df[bus][pu] > 0:
-				results[bus].append(i + 1)
-	return results
+	voltagePlot(path_to_dss)
+	volt_file_loc = os.path.join(os.path.dirname(path_to_dss), 'volts.csv')
+	volt_df = pd.read_csv(volt_file_loc, dtype={'Bus': str}, keep_default_na=False)
+	volt_df.columns = volt_df.columns.str.strip()
+	# A C-only lateral has Node1=3. The column number is the position, not the phase.
+	return {row.Bus: [int(getattr(row, f'Node{i}')) for i in (1, 2, 3)
+			if getattr(row, f'pu{i}') > 0 and getattr(row, f'Node{i}') in (1, 2, 3)]
+		for row in volt_df.itertuples()}
 
 def get_meter_buses(dss_file):
 	''' return all bus names which have loads attached (i.e. meter buses.)'''
@@ -513,19 +518,15 @@ def networkPlot(filePath, figsize=(20,20), output_name='networkPlot.png', show_l
 	''' Plot the physical topology of the circuit.
 	Returns a networkx graph of the circuit as a bonus. '''
 	dssFileLoc = os.path.dirname(os.path.abspath(filePath))
-	runDSS(filePath)
 	coords = getCoords(filePath)
 	runDssCommand(f'export voltages "{dssFileLoc}/volts.csv"')
-	volts = pd.read_csv(dssFileLoc + '/volts.csv')
+	volts = pd.read_csv(dssFileLoc + '/volts.csv', dtype={'Bus': str}, keep_default_na=False)
 	coords.columns = ['Bus', 'X', 'Y', 'radius']
 	G = nx.Graph()
 	# Get the coordinates.
 	pos = {}
 	for index, row in coords.iterrows():
-		try:
-			bus_name = str(int(row['Bus']))
-		except:
-			bus_name = row['Bus']
+		bus_name = row['Bus'].upper()
 		G.add_node(bus_name)
 		pos[bus_name] = (float(row['X']), float(row['Y']))
 	# Get the connecting edges using Pandas.
@@ -546,9 +547,10 @@ def networkPlot(filePath, figsize=(20,20), output_name='networkPlot.png', show_l
 	volt_values = {}
 	labels = {}
 	for index, row in volts.iterrows():
-		if row['Bus'].upper() in [x.upper() for x in pos]:
-			volt_values[row['Bus']] = row[' pu1']
-			labels[row['Bus']] = row['Bus']
+		bus_name = row['Bus'].upper()
+		if bus_name in pos:
+			volt_values[bus_name] = row[' pu1']
+			labels[bus_name] = row['Bus']
 	colorCode = [volt_values.get(node, 0.0) for node in G.nodes()]
 	# Start drawing.
 	plt.figure(figsize=figsize) 
@@ -639,13 +641,12 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 			bus1_full_conn_name = buses_full_conn[1]
 			transformer_edges.append ( (bus0, bus1, {'object': 'transformer', 'transformer_name': transformer_name, 'transformer_1': bus1_full_conn_name }) )
 		elif len(buses_name_only) == 3:
-			bus0 = buses_name_only[0]
-			bus1 = buses_name_only[1]
-			bus1_full_conn_name = buses_full_conn[1]
-			bus2_full_conn_name = buses_full_conn[2]
-			transformer_edges.append ( (bus0, bus1, {'object': 'transformer', 'transformer_name': transformer_name,
-																						'transformer_1': bus2_full_conn_name,
-																						'transformer_2': bus2_full_conn_name}) )
+			# A center-tapped service shares a secondary bus. A tertiary can have its own.
+			primary, secondary, tertiary = buses_name_only
+			for bus in dict.fromkeys((secondary, tertiary)):
+				transformer_edges.append((primary, bus, {
+					'object': 'transformer', 'transformer_name': transformer_name,
+					'transformer_1': buses_full_conn[1], 'transformer_2': buses_full_conn[2]}))
 		# Need to make this bullet proof for any number of transformers
 	G.add_edges_from( transformer_edges )
 
@@ -665,108 +666,22 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 	# 			print( "t_edge_nodes: ", t_edge_nodes )
 	# 	nx.set_edge_attributes( G, transformer_edges_with_attributes )
 	
-	loads = [x for x in tree if x.get('object', 'N/A').startswith('load.')] # This is an orderedDict
-	load_names = [x['object'].split('.')[1] for x in loads if 'object' in x and x['object'].startswith('load.')]
-	load_bus = [x.split('.')[0] for x in [x['bus1'] for x in loads if 'bus1' in x]]
-	for load, bus in zip(load_names, load_bus):
-		pos_tuple_of_bus = pos[bus]
-		G.add_node(load, pos=pos_tuple_of_bus, object='load' )
-		# Lines between buses and loads
-		G.add_edge( bus, load )
-		pos[load] = pos_tuple_of_bus
-	if fullData:
-		# Attributes for all loads
-		load_phases = [x['phases'] for x in loads if 'phases' in x]
-		load_conn = [x['conn'] for x in loads if 'conn' in x]
-		load_kv = [x['kv'] for x in loads if 'kv' in x]
-		load_kw = [x['kw'] for x in loads if 'kw' in x]
-		load_kvar = [x['kvar'] for x in loads if 'kvar' in x]
-		for load, bus, phases, conn, kv, kw, kvar in zip( load_names, load_bus, load_phases, load_conn, load_kv, load_kw, load_kvar):
-			G.nodes[load]['bus1'] = bus
-			G.nodes[load]['phases'] = phases
-			G.nodes[load]['conn'] = conn
-			G.nodes[load]['kv'] = kv
-			G.nodes[load]['kw'] = kw
-			G.nodes[load]['kvar'] = kvar
-
-	# Need to add data for transformers
-	# Some have windings.
-
-	# Generators
-	# Are there generators? If so, find them and add them as nodes. Their location is the same as their bus.
-	generators = [x for x in tree if x.get('object', 'N/A').startswith('generator.')]
-	gen_names = [x['object'].split('.')[1] for x in generators if 'object' in x and x['object'].startswith('generator.')]
-	gen_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in generators if 'bus1' in x]]
-	for gen, bus_for_positioning, in zip( gen_names, gen_bus1, ):
-		G.add_node( gen, pos=pos[bus_for_positioning], object='generator')
-		pos[gen] = pos[bus_for_positioning]
-		G.add_edge( bus_for_positioning, gen )
-		# Need to add gen betwen bus and node.
-		# but if what is between them is a transformer, then it'll get removed. then there would be an edge between a deleted node and the generator node.. it has to between the bus.. now im confused.
-	# Generator FullData
-	if fullData:
-		gen_phases = [x['phases'] for x in generators if 'phases' in x]
-		gen_kv = [x['kv'] for x in generators if 'kv' in x]
-		gen_kw = [x['kw'] for x in generators if 'kw' in x]
-		gen_pf = [x['pf'] for x in generators if 'pf' in x]
-		gen_yearly = [x['yearly'] for x in generators if 'yearly' in x]
-		for gen, phases, kv, kw, pf, yearly in zip( gen_names, gen_phases, gen_kv, gen_kw, gen_pf, gen_yearly ):
-			G.nodes[gen]['bus1'] = bus_for_positioning
-			G.nodes[gen]['phases'] = phases
-			G.nodes[gen]['kv'] = kv
-			G.nodes[gen]['kw'] = kw
-			G.nodes[gen]['pf'] = pf
-			G.nodes[gen]['yearly'] = yearly
-	# Storage
-	# Are there storage objects? If so, find them and add them as nodes. Their location is the same as their bus.
-	storage = [x for x in tree if x.get('object', 'N/A').startswith('storage.')]
-	storage_names = [x['object'].split('.')[1] for x in storage if 'object' in x and x['object'].startswith('storage.')]
-	storage_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in storage if 'bus1' in x]]
-	for stor_name, bus in zip(storage_names, storage_bus1):
-		G.add_node( stor_name, pos=pos[bus], object='storage')
-		pos[stor_name] = pos[bus]
-		G.add_edge( bus, stor_name)
-	# Storage FullData
-	if fullData: 
-		storage_phases = [x['phases'] for x in storage if 'phases' in x]
-		storage_kv = [x['kv'] for x in storage if 'kv' in x]
-		storage_kwrated = [x['kwrated'] for x in storage if 'kwrated' in x]
-		storage_dispmode = [x['dispmode'] for x in storage if 'dispmode' in x]
-		storage_kwhstored = [x['kwhstored '] for x in storage if 'kwhstored ' in x]
-		storage_kwhrated = [x['kwhrated'] for x in storage if 'kwhrated' in x]
-		for stor_name, phase, kv, kwr, dispmode, kwhs, kwhr in zip( storage_names, storage_phases, storage_kv, storage_kwrated, storage_dispmode, storage_kwhstored, storage_kwhrated):
-			G.nodes[stor_name]['bus1'] = bus
-			G.nodes[stor_name]['phases'] = phase
-			G.nodes[stor_name]['kv'] = kv
-			G.nodes[stor_name]['kwrated'] = kwr
-			G.nodes[stor_name]['dispmode'] = dispmode
-			G.nodes[stor_name]['kwhstored'] = kwhs
-			G.nodes[stor_name]['kwhrated'] = kwhr
-	# PVSystem
-	# Are there pvsystem objects? If so, find them and add them as nodes. Their location is the same as their bus.
-	pvsystem = [x for x in tree if x.get('object', 'N/A').startswith('pvsystem.')]
-	pvsystem_names = [x['object'].split('.')[1] for x in pvsystem if 'object' in x and x['object'].startswith('pvsystem.')]
-	pvsystem_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in pvsystem if 'bus1' in x]]
-	for pvs_name, bus in zip(pvsystem_names, pvsystem_bus1):
-		G.add_node( pvs_name, pos=pos[bus], object='pvsystem')
-		pos[pvs_name] = pos[bus]
-		G.add_edge( bus, pvs_name )
-	# PVSystem FullData
-	if fullData:
-		pvsystem_phases = [x['phases'] for x in pvsystem if 'phases' in x]
-		pvsystem_kv = [x['kv'] for x in pvsystem if 'kv' in x]
-		pvsystem_kva = [x['kva'] for x in pvsystem if 'kva' in x]
-		pvsystem_irradiance = [x['irradiance'] for x in pvsystem if 'irradiance' in x]
-		pvsystem_pmpp = [x['pmpp'] for x in pvsystem if 'pmpp' in x]
-		pvsystem_pf = [x['pf'] for x in pvsystem if 'pf' in x]
-		for pvs_name, phase, kv, kva, irra, pmpp, pf in zip( pvsystem_names, pvsystem_phases, pvsystem_kv, pvsystem_kva, pvsystem_irradiance, pvsystem_pmpp, pvsystem_pf):
-			G.nodes[pvs_name]['bus1'] = bus
-			G.nodes[pvs_name]['phases'] = phase
-			G.nodes[pvs_name]['kv'] = kv
-			G.nodes[pvs_name]['kva'] = kva
-			G.nodes[pvs_name]['irradiance'] = irra
-			G.nodes[pvs_name]['pmpp'] = pmpp
-			G.nodes[pvs_name]['pf'] = pf
+	# Read each device as a unit. Zipping per-property lists silently shifts
+	# the values to another device whenever an optional property is absent.
+	for device in tree:
+		kind, _, name = device.get('object', '').partition('.')
+		if kind not in ('load', 'generator', 'storage', 'pvsystem') or 'bus1' not in device:
+			continue
+		bus = device['bus1'].split('.')[0]
+		G.add_node(name, object=kind)
+		G.add_edge(bus, name)
+		if bus in pos:
+			pos[name] = pos[bus]
+			G.nodes[name]['pos'] = pos[bus]
+		if fullData:
+			G.nodes[name].update({k: v for k, v in device.items()
+				if k not in ('object', 'bus1') and not k.startswith('!')})
+			G.nodes[name]['bus1'] = bus
 	return G, pos
 
 def THD(filePath):
@@ -890,8 +805,7 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 	bvolts = memins[foob]
 	# merge bvolts into avolts
 	cols = bvolts.columns
-	bvolts.columns = ["b_" + x for x in cols]
-	ins = avolts.join(bvolts)
+	ins = avolts.join(bvolts.add_prefix('b_'))
 	del avolts
 	del bvolts
 	ins = ins.dropna()
@@ -913,8 +827,11 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		for row in ins.index:
 			ina = ins.loc[row,col]
 			inb = ins.loc[row,"b_" + col]
-			resultErrP.loc[row,colsP[i]] = 100*(ina - inb)/ina if ina!=0 else 0
-			resultErrD.loc[row,colsD[i]] = ina - inb
+			difference = ina - inb
+			if col.strip().lower().startswith('angle'):
+				difference = (difference + 180) % 360 - 180
+			resultErrP.loc[row,colsP[i]] = 100 * difference / ina if ina != 0 else 0
+			resultErrD.loc[row,colsD[i]] = difference
 	# Construct results
 	resultSummP = pd.DataFrame(index=['Max %Err', 'Avg %Err', 'Min %Err', 'RMSPE'], columns=colsP)
 	resultSummD = pd.DataFrame(index=['Max Diff', 'Avg Diff', 'Min Diff', 'RMSE'], columns=colsD)
@@ -928,8 +845,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		resultSummD.loc['Avg Diff',cd] = resultErrD.loc[:,cd].mean(skipna=True)
 		resultSummD.loc['Min Diff',cd] = resultErrD.loc[:,cd].min(skipna=True)
 		resultSummD.loc['RMSE',cd] = math.sqrt((resultErrD.loc[:,cd]**2).mean())
+	outroot = os.path.join(outdir, outfilebase)
 	if saveascsv:
-		outroot = outdir + '/' + outfilebase
 
 		resultErrP.dropna(inplace=True)
 		resultSummP.to_csv(outroot + '_Perc.csv', header=True, index=True, mode='w')
@@ -953,8 +870,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		figM, axM = plt.subplots()
 		axM.set_title('Boxplot of Residuals: Voltage Magnitude (V)')
 		plt.xticks(rotation=45)
-		axM.set_xticklabels(magcols)
 		axM.boxplot(bxpltM)
+		axM.set_xticklabels(magcols)
 		figM.savefig(outroot + '_boxplot_Mag.png', bbox_inches='tight')
 		plt.close()
 		angcols = [c for c in colsD if c.lower().startswith(' angle')]
@@ -965,8 +882,8 @@ def voltageCompare(in1, in2, saveascsv=False, with_plots=False, outdir='', outfi
 		figA, axA = plt.subplots()
 		axA.set_title('Boxplot of Residuals: Voltage Angle (deg)')
 		plt.xticks(rotation=45)
-		axA.set_xticklabels(angcols)
 		axA.boxplot(bxpltA)
+		axA.set_xticklabels(angcols)
 		figA.savefig(outroot + '_boxplot_Ang.png', bbox_inches='tight')
 		plt.close()
 		for i,c in enumerate(cols):

@@ -53,16 +53,11 @@
 			"tooltip":{"valueDecimals":1},
 			"series":[]
 		}
-		studyList = []
-		for (key in allOutputData){
-			if (key.substring(0,10) === "feederName"){
-				feederKey = "feeder_" + allOutputData[key]
-				if (allOutputData[feederKey] != undefined){
-					studyList.push(feederKey)
-					studyList.sort()
-				}
-			}
-		}
+		const studyList = Object.keys(allOutputData || {})
+			.filter(key => /^feederName\d+$/.test(key))
+			.sort((a, b) => Number(a.substring(10)) - Number(b.substring(10)))
+			.map(key => "feeder_" + allOutputData[key])
+			.filter(study => allOutputData[study])
 
 		function init() {
 			// If we have input, put it back.
@@ -257,27 +252,14 @@
 			gebi('errorText').textContent = 'MODEL ENCOUNTERED AN ERROR AS FOLLOWS: \n\n' + allInputData.stderr}
 		</script>
 	</div>
-	<script type="text/javascript">
-		/* Highlight failed feeders */
-		$(window).bind("load", function(){
-			if (allOutputData != null) {
-				$("select[id*='feederName']").each(function() {
-					study = $(this).val().split("___")[1]
-					name = "feeder_" + study
-					if (allOutputData[name] == undefined) {
-						// highlight feeders in input form
-						$(this).parent("div").css("background-color", "#FFF000");
-						// render stderr to runtimeStatsReport
-						$("<pre/>").appendTo("#runtimeStatsReport")
-							.attr("id", "stderr_" + study)
-							.attr("class", "stdoutBlock")
-						gebi("stderr_" + study).textContent = study + "\n\n" + allOutputData["failures"][name]["stderr"]
-					}
-				})
-			}
-		})
-
-	</script>
+	{% if allOutputDataDict and allOutputDataDict.get("failures") %}
+	<div id="failedFeeders" class="content">
+		<p>These feeders failed and are excluded from the comparison.</p>
+		{% for name, failure in allOutputDataDict.failures.items() %}
+		<details><summary>{{ name[7:] }}</summary><pre>{{ failure.stderr }}</pre></details>
+		{% endfor %}
+	</div>
+	{% endif %}
 	{% if modelStatus == "finished" %}
 	<div id="output" class="postRun">
 		<p class="reportTitle postRun" style="page-break-before:always">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
@@ -417,6 +399,10 @@
 						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
 					$("<div/>").appendTo("#triplexMeterVoltageReport .studyContainer:last")
 						.attr("id", "triplexMeterVoltageChart_"+study)
+					if (!allOutputData[study].allMeterVoltages.Mean) {
+						gebi("triplexMeterVoltageChart_" + study).textContent = "No triplex meter voltage readings."
+						continue
+					}
 					triplexSeriesData = [{
 						"marker":{
 							"enabled":false
@@ -728,8 +714,9 @@
 							<script type="text/javascript">
 								pieData = []
 								for (index in studyList){
-									size = parseInt(allOutputData[studyList[index]]["stdout"].split("\n")[3].split(/[ ]+/)[2])
-									pieData.push([studyList[index], size])
+									const line = allOutputData[studyList[index]].stdout.split("\n")[3]
+									const size = line && parseInt(line.split(/[ ]+/)[2], 10)
+									if (Number.isFinite(size)) pieData.push([studyList[index], size])
 								}
 								$(function(){
 									$("#comparisonPieChart").highcharts({
@@ -765,13 +752,12 @@
 				/*
 				 * HighChart for climate data.
 				 */
-				for (index in studyList) {
-					study = studyList[index]
+				if (Object.keys(allOutputData.climate).length) {
 					$("<div/>").appendTo("#climateReport")
 						.attr("id", "climateChartDiv")
 					climateSeriesData = [
 						{"name":"Wind Speed (m/s)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Wind Speed (m/s)"]},
-						{"name":"Direct Insolation (W/ft^2)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Direct Insolation (W/m^2)"]},
+						{"name":"Direct Insolation (W/ft^2)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Direct Insolation (W/ft^2)"] || allOutputData.climate["Direct Insolation (W/m^2)"]},
 						{"name":"Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Temperature (F)"]},
 						{"name":"Snow Depth (in)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Snow Depth (in)"]}]
 					new Highcharts.Chart({"credits":{"enabled":false},"plotOptions":{"series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},"title":{"text":null},"series":climateSeriesData,"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},"tooltip":{"valueDecimals":1},"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -793,7 +779,6 @@
 						.attr("style", "margin:5 0 5 0")
 					gebi("stdout_"+study).textContent = study + "\n"+allOutputData[study].stdout
 				}
-				// TODO: add stderr if some failed feeders exist.
 			</script>
 		</div>
 	</div>

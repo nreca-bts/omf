@@ -2,6 +2,7 @@
 The hostingCapacity model calculates hosting capacity for DERs.
 """
 import shutil
+from tempfile import TemporaryDirectory
 import plotly.express as px
 import pandas as pd
 import numpy as np
@@ -60,7 +61,7 @@ def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 	outData['hideMap'] = False
 	if inputDict['runAmiAlgorithm'] == 'on':
 		modelFreeData = Path(modelDir, 'output_modelFreeFull.csv')
-		modelFreeData_df = pd.read_csv(modelFreeData)
+		modelFreeData_df = pd.read_csv(modelFreeData, converters={'busname': str})
 		with open(pathToOmd) as f:
 			omd = json.load(f)
 		omdTreeBuses = []
@@ -197,7 +198,6 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 
 	kwFromGraph = nx.get_node_attributes(graph, 'kw') #Load, generator attribute have kw
 	kwRatedFromGraph = nx.get_node_attributes( graph, 'kwrated') # Storage attribute have kwrated
-	kvFromGraph = nx.get_node_attributes( graph, 'kv' )
 	# Check if they are buses
 	for bus in buses:
 		if bus in graph.nodes:
@@ -210,11 +210,14 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 					kwSum -= float( kwFromGraph[dependent] )
 				elif dependent in kwRatedFromGraph.keys() and objectTypesFromGraph[dependent] == 'storage':
 					kwSum -= float( kwRatedFromGraph[dependent] )
-				elif dependent in kvFromGraph.keys() and objectTypesFromGraph[dependent] == 'pvsystem':
-					pfFromGraph = nx.get_node_attributes(graph, 'pf')
-					# pvsystem has kv, not kw
-					kwForPVSys = kvFromGraph[dependent] * pfFromGraph[dependent]
-					kwSum -= kwForPVSys
+				elif objectTypesFromGraph.get(dependent) == 'pvsystem':
+					# Static estimate at the specified irradiance, before conversion losses.
+					pv = graph.nodes[dependent]
+					if 'pmpp' in pv:
+						kw = float(pv['pmpp']) * float(pv.get('irradiance', 1))
+						if 'kva' in pv:
+							kw = min(kw, float(pv['kva']) * abs(float(pv.get('pf', 1))))
+						kwSum -= kw
 			buses_output[bus] = kwSum
 	downline_output = pd.DataFrame(list(buses_output.items()), columns=['bus', 'kw'] )
 	downline_end_time = time.time()
@@ -254,6 +257,20 @@ def getBool( string ) -> bool:
 	return retVal
 
 
+def _busCapacity(path, column):
+	"""Read one capacity per exact bus ID. An unusable capacity is unknown."""
+	frame = pd.read_csv(path, converters={'busname': str})
+	if frame['busname'].str.strip().eq('').any():
+		raise ValueError(f'Missing bus ID in {path.name}')
+	duplicates = frame.loc[frame['busname'].duplicated(), 'busname']
+	if not duplicates.empty:
+		raise ValueError(f'Duplicate bus ID {duplicates.iloc[0]!r} in {path.name}')
+	if column == 'kw_hostable' and column not in frame:
+		column = 'kW_hostable'  # Iowa State's voltage output header
+	values = pd.to_numeric(frame.set_index('busname')[column], errors='coerce')
+	return values.where(np.isfinite(values) & values.ge(0))
+
+
 def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	''' mohca data-driven hosting capacity
 
@@ -274,6 +291,12 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	
 	'''
 
+	# Only these invocation-local files can supply limits for this report.
+	with TemporaryDirectory(dir=modelDir) as resultDir:
+		_runAmiWithOutputs(modelDir, inputDict, outData, Path(resultDir))
+
+
+def _runAmiWithOutputs(modelDir, inputDict, outData, resultDir):
 	inputPathAMIData = Path(modelDir, inputDict['AmiDataFileName'])
 	try:
 		csvValidateAndLoad(inputPathAMIData, header=0, nrows=None, ncols=None, dtypes=[], return_type='df', ignore_nans=True, ignore_errors=False )
@@ -282,11 +305,9 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	except:
 		errorMessage = "AMI-Data CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-hostingCapacity#meter-data-input-csv-file-format"
 		raise Exception(errorMessage)
-	outputPathVoltageHC = Path(modelDir, 'outputMohcaVoltageHC.csv')
-	outputPathThermalHC = Path(modelDir, 'outputMohcaThermalHC.csv')
 	custTransPairing = inputDict["custTransPairingPresent"]
 	hasKvar = checkKvar( inputPathAMIData )
-	processThermal = True
+	processThermal = inputDict['algorithm'] == 'sandia1'
 	if hasKvar == False:
 		outData["reactivePowerWarningFlag"] = True
 		outData["reactivePowerWarningInfo"] = f"Reactive power not present in Meter Data Input File. Model-free voltage-constrained results will be estimated. No model-free thermal-constrained results available."
@@ -322,7 +343,7 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 				completed_xfmrCustFlag = False
 		elif custTransPairing == "completed":
 			completed_xfmrCustPath = Path(modelDir, inputDict['completed_xfmrCustDataFileName'])
-			completed_xfmrCustDF = pd.read_csv( completed_xfmrCustPath )
+			completed_xfmrCustDF = pd.read_csv(completed_xfmrCustPath, converters={'busname': str})
 			completed_xfmrCustFlag = False # We assume it has not been calculated
 			if completed_xfmrCustDF.empty == False:
 				# If it's not empty, then it has been completed and we do not need to calculate it
@@ -332,6 +353,8 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 				outData["completedCustTransPairingWarningFlag"] = True
 				outData["completedCustTransPairingWarningInfo"] = f"User selected 'completed' for customer transformer pairing but the file inputted was empty. Will compute voltage-constrained hosting capacity only"
 	# end if processThermal
+	outputPathVoltageHC = resultDir / 'outputMohcaVoltageHC.csv'
+	outputPathThermalHC = resultDir / 'outputMohcaThermalHC.csv'
 	amiStartTime = time.time()
 	if inputDict[ "algorithm" ] == "sandia1":
 		if inputDict["dgInverterSetting"] == 'constantPF':
@@ -381,13 +404,19 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 		errorMessage = "Algorithm name error"
 		raise Exception(errorMessage)
 	amiEndTime = time.time()
-	modelFreeResults = pd.read_csv( outputPathVoltageHC, index_col=False)
-	modelFreeResults.rename(columns={'kw_hostable': 'voltage_cap_kW'}, inplace=True)
-	modelFreeResultsSorted = modelFreeResults.sort_values(by='busname')
-	if hasKvar == True and processThermal:
-		modelFreeThermalResults = pd.read_csv( outputPathThermalHC )
-		thermalKwResults = modelFreeThermalResults['TCHC (kW)']
-		modelFreeResultsSorted['thermal_cap_kW'] = thermalKwResults
+	limits = _busCapacity(outputPathVoltageHC, 'kw_hostable').to_frame('voltage_cap_kW')
+	savedThermalPath = Path(modelDir, outputPathThermalHC.name)
+	if processThermal and outputPathThermalHC.is_file():
+		thermal = _busCapacity(outputPathThermalHC, 'TCHC (kW)').rename('thermal_cap_kW')
+		limits = limits.join(thermal, how='outer')
+		outputPathThermalHC.replace(savedThermalPath)
+	else:
+		savedThermalPath.unlink(missing_ok=True)
+		if processThermal:
+			limits['thermal_cap_kW'] = np.nan
+	outputPathVoltageHC.replace(Path(modelDir, outputPathVoltageHC.name))
+	modelFreeResultsSorted = limits.sort_index().reset_index()
+	if processThermal:
 		histogramFigure = px.histogram( modelFreeResultsSorted, x=['voltage_cap_kW', 'thermal_cap_kW'], template="simple_white", color_discrete_sequence=["lightblue", "MediumPurple"] )
 		histogramFigure.update_layout(bargap=0.5)
 		modelFreeResultsSorted['min_allowed_kW'] = np.minimum( modelFreeResultsSorted['voltage_cap_kW'], modelFreeResultsSorted['thermal_cap_kW'])
@@ -414,11 +443,13 @@ def run_AMIAlgorithm( modelDir, inputDict: dict, outData: dict ):
 			x=1
 		) )
 	modelFreeResultsSorted.to_csv( Path(modelDir, "output_modelFreeFull.csv"), index=False )
+	barChartFigure.update_xaxes(type='category')
 	barChartFigure.add_traces( list(px.line(modelFreeResultsSorted, x='busname', y='min_allowed_kW', markers=True).select_traces()) )
 	outData['histogramFigure'] = plotlyJson(histogramFigure)
 	outData['barChartFigure'] = plotlyJson(barChartFigure)
 	outData['AMI_tableHeadings'] = modelFreeResultsSorted.columns.values.tolist()
-	outData['AMI_tableValues'] = ( list(modelFreeResultsSorted.itertuples(index=False, name=None)) )
+	table = modelFreeResultsSorted.astype(object).where(modelFreeResultsSorted.notna(), None)
+	outData['AMI_tableValues'] = list(table.itertuples(index=False, name=None))
 	outData['AMI_runtime'] = convertTime( amiEndTime - amiStartTime )
 
 def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):

@@ -25,13 +25,13 @@ Click **Run Model**. The run needs internet access for the two NSRDB downloads. 
 
 ![Input form](images/hostingExpansion_inputs.png)
 
-This screenshot comes from an older version of the form. It does not show the **Optimal Upgrades Specifications** section, and the section it labels "PV Details" is now titled "PV Specifications". The Tilt value in the screenshot (39.1) is the latitude, which was written over the user's tilt by an earlier run (see Limitations).
+This screenshot comes from an older version of the form. It does not show the **Optimal Upgrades Specifications** section, and the section it labels "PV Details" is now titled "PV Specifications". The current form preserves the entered tilt when you run the model.
 
 **Initial Inputs**
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Circuit (`feederName1`) | `iowa240.clean.dss` | - | Circuit opened with the **Open Editor** button. Use **File > OpenDSS Conversion** in the editor to import an OpenDSS circuit. The model only uses it to add up the `kw` of any `pvsystem.` and `battery.` objects (see Methodology). |
+| Circuit (`feederName1`) | `iowa240.clean.dss` | - | Circuit opened with the **Open Editor** button. Use **File > OpenDSS Conversion** in the editor to import an OpenDSS circuit. The chart uses the circuit to total the enabled storage ratings. |
 | AMI Data Input File (`AmiDataFileName`) | `input_mackelroy.csv` | kW | Hourly load per meter or load. The columns are summed into the total load. See Input file formats. |
 | SCADA Data Input File (`ScadaDataFileName`) | `input_ScadaData.csv` | - | Placeholder. The model does not read it. |
 | DER Pipeline Input File (`derPipelineDataFileName`) | `input_derPipelineData.csv` | - | Placeholder. The model does not read it. |
@@ -41,12 +41,12 @@ This screenshot comes from an older version of the form. It does not show the **
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| year (`year`) | 2024 | year | Year of NSRDB weather to download. The form accepts 1998-1999, 2000-2004, 2010-2014 and 2020-2024. |
+| year (`year`) | 2024 | year | NSRDB weather year from 1998 through 2024. |
 | Latitude (`latitude`) | 39.10 | degrees | Location of the PV system and the NSRDB weather point. |
 | Longitude (`longitude`) | -94.67 | degrees | Location of the PV system and the NSRDB weather point. |
 | System Capacity (kWp-DC) (`systemCapacity`) | 800 | kW DC | PV nameplate. Must be a positive whole number. |
 | Azimuth (degrees) (`azimuth`) | 180.0 | degrees | Direction the array faces. 180 is due south. |
-| Tilt (degrees) (`tilt`) | 45 | degrees | Panel tilt from horizontal, 0 to 90. Used for the "Solar Output" run only. |
+| Tilt (degrees) (`tilt`) | 45 | degrees | Panel tilt from horizontal, 0 to 90 including decimals. Enter `-` to use the absolute site latitude. |
 | Losses (`losses`) | 15.5 | % | DC system losses. |
 
 **Optimal Upgrades Specifications**
@@ -58,13 +58,11 @@ This screenshot comes from an older version of the form. It does not show the **
 
 ### Input file formats
 
-**AMI Data Input File.** A CSV with a header row:
+**AMI Data Input File.** Upload a CSV with a header row.
 
-- The first column is a time index. The model ignores its values.
-- Every other column is the load of one meter or load in kW. The model adds these columns in each row to get the total load.
-- Use one row per hour, starting at the beginning of the year. The file should have no more than one year of rows (8,760). Load rows are matched by position to the solar rows, which start at January 1, 00:00 UTC.
-
-The on-page tooltip describes a different, long format (busname, datetime, v, kW, kVAR). The code does not read that format.
+- Use hour numbers 1 through 8760 in the first column. Hour 1 begins at 00:00 UTC on January 1. If the file includes a zero, hour numbers run from 0 through 8759. You can also use timestamps on the hour, such as `2024-03-01T00:00:00Z`. Timestamps without an offset are treated as UTC.
+- Each remaining column gives the hourly average kW of one meter. Supply a numeric reading for every meter in each row.
+- Use one row per distinct hour in the weather year. Partial years are supported. The model sorts by UTC hour and matches solar output to each supplied hour. Omit February 29 to match the NSRDB calendar.
 
 Example from `omf/static/testFiles/hostingExpansion/input_mackelroy.csv` (first columns only):
 
@@ -87,10 +85,10 @@ hour,load_1003,load_1004,load_1005,load_1006,load_1007,load_1008,...
 This is a time-series chart in watts. Drag across it to zoom, as in the second screenshot. It has five traces:
 
 - **Total Load (W):** the sum of all AMI load columns, converted from kW to W.
-- **Solar Output (W):** PVWatts AC output for the entered system, using the actual weather for the chosen year, plus the Storage Output value.
-- **Max Solar Output (W)** (dashed green): PVWatts AC output using NSRDB clear-sky irradiance, with wind speed and air temperature set to 0 and tilt set equal to the latitude, plus the Storage Output value. This is an upper envelope for solar output.
+- **Solar Output (W)** shows hourly average PVWatts AC power using the entered tilt and historical weather.
+- **Clear-Sky Solar Output (W)** shows the dashed green reference curve using clear-sky irradiance, zero wind speed and air temperature, and tilt equal to the absolute latitude.
 - **DC Nameplate Capacity (W)** (dashed red): the System Capacity input as a flat line.
-- **Storage Output (W)** (shaded green): a flat line equal to the summed `kw` of the `pvsystem.` and `battery.` objects in the circuit. The example circuit has none, so this trace is 0. The screenshots above come from a version without this trace.
+- **Storage Rating (W)** shows the total stated power rating of enabled batteries as a flat green line. Both solar traces exclude storage. This model has no battery dispatch schedule.
 
 **Optimal Upgrades Warning / Note.** If the planner cannot reach the target, a red warning shows the reason, and the upgrade tables and chart below are not shown. If the baseline hosting capacity already meets the target, a note says no upgrades are needed.
 
@@ -122,7 +120,7 @@ The table starts sorted by Rank. Click any column header to sort by that column,
 
 **Binding Constraints Relieved by Each Upgrade.** For each upgrade, this table lists the constraints that limited hosting capacity just before that upgrade (up to 200 per upgrade). Its columns are Rank and Asset ID (of the upgrade), Constraint Family (Voltage or Thermal), Hour (the hour-of-year index of the critical hour) and Constraint. Voltage constraints are named like `upper_margin__bus1003.1` or `lower_margin__bus1003.1` (bus and phase). Thermal constraints are named by asset type, asset and phase, like `primary_transformer__sub_xfmr.1`.
 
-The raw output files are listed below the outputs. They include `output_LoadvsPySAM.csv` (the chart data), `output_optiUpgrResults.json` (the full planner result), the two NSRDB downloads, and `circuit.dss`.
+The raw output files are listed below the outputs. They include `output_LoadvsPySAM.csv` (the chart data), `output_optiUpgrResults.json` (the full planner result), the two NSRDB downloads, and `circuit.dss`. The storage column in the CSV is now called `storage_rating_w` (formerly `storage_output_w`).
 
 ## Methodology
 
@@ -134,9 +132,9 @@ The raw output files are listed below the outputs. They include `output_LoadvsPy
     - thin-film module (`module_type` 2)
     - 96% inverter efficiency
     - rotation limit of 45 degrees
-3. A second PVWatts run uses the clear-sky irradiance with wind speed and temperature set to 0 and tilt set to the latitude. This gives the "Max Solar Output" curve.
-4. Both solar series are cut to the number of rows in the AMI file. They are then placed next to the summed AMI load (kW × 1000) by row position.
-5. The circuit is converted to OpenDSS objects. The `kw` attributes of any `pvsystem.` and `battery.` objects are added up to give the Storage Output line.
+3. A second PVWatts run uses clear-sky irradiance with wind speed and temperature set to 0 and tilt set to the absolute site latitude. This reference run leaves the entered tilt unchanged.
+4. The model averages each hour’s PVWatts AC power samples in watts. It matches both hourly series to the summed meter readings converted to watts by UTC timestamp.
+5. The storage trace sums explicit `kwrated` values on enabled OpenDSS `storage.` elements and ratings from legacy `battery.` elements (`kwrated` or `kw`). OpenDSS storage `kw` controls dispatch and does not count as a rating.
 
 **Optimal upgrades (decaf_cl)**
 
@@ -175,13 +173,6 @@ The steps are:
 - **Partial plans are hidden.** When the target is not achieved, only the warning is shown. The partial plan and the fallback hosting capacity are saved only in `output_optiUpgrResults.json`.
 - **Stored input files are reused.** A file chosen with **Choose File** is saved in the model folder when you run the model. With no new file, the run reuses the stored copy, which for a new model is the default `input_mackelroy.csv`.
 - **Placeholder files.** The SCADA, DER pipeline and new interconnection files are not used.
-- **AMI format.** The AMI tooltip describes a long format (busname, datetime, v, kW, kVAR), but the code needs the wide hourly format described above.
-- **Load and solar are matched by row, not by timestamp.** NSRDB timestamps are UTC. The AMI time column is ignored.
-- **Tilt is overwritten after a run.** The clear-sky run sets `tilt` equal to the latitude, and this value is saved back to the model inputs. After one run, the Tilt field shows the latitude (for example 39.1). A decimal value fails the Tilt field's pattern, so you must enter a whole-number tilt again before you can rerun the model.
-- **Southern-hemisphere sites fail.** Because the clear-sky run sets tilt equal to the latitude, a negative latitude gives a negative tilt, which the PVWatts setup rejects (tilt must be 0 to 90). The run then fails.
-- **Tilt "-" does not work.** The Tilt tooltip says "-" uses the latitude. The form accepts "-", but the run then fails.
-- **Year field.** The year field rejects 2005-2009 and 2015-2019, even though its tooltip says 1998-2024.
-- **Storage Output trace.** This trace only counts `kw` attributes on `pvsystem.` and `battery.` objects. OpenDSS storage elements (`storage.`) and PV systems rated by `pmpp` or `kva` are not counted. The trace is also added to both solar curves.
 - **Fixed PV settings.** The PV system is always modeled as a 1-axis tracker with thin-film modules and 96% inverter efficiency.
 
 ## Related Models

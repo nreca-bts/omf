@@ -1,16 +1,10 @@
-"""
-This model enables users to pull weather data at an hourly resolution for an entire year
-from two sets. The first set is NOAA's USCRN. The second is from Iowa State University's
-Iowa Environmental Mesonet. By selecting the set, year, station, and parameter, users
-can pull that information, obtain the validity of the data and download a .csv file
-based on their inputs.
-"""
-import shutil, csv
+"""Download an hourly weather history or forecast and export it as a one-column CSV."""
+import csv, json, math, shutil
 from os.path import isdir, join as pJoin
 from omf import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from datetime import timedelta, datetime
+from datetime import timedelta, datetime, timezone
 
 
 # Model metadata:
@@ -18,12 +12,76 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "Download historical weather data for a given location for use in other models."
 hidden = False
 
+def _hourlyForecast(response):
+	"""Expand one numeric DWML parameter on its UTC timeline, including explicit missing intervals."""
+	def items(value):
+		return value if isinstance(value, list) else [value]
+
+	def text(value):
+		return value.get('#text') if isinstance(value, dict) else value
+
+	def timestamp(value):
+		parsed = datetime.fromisoformat(text(value).replace('Z', '+00:00'))
+		return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+	data = response['dwml']['data']
+	# DWML can include more than one time layout. Use the one named by the requested variable.
+	series = [entry for group in data['parameters'].values() for entry in items(group)
+		if isinstance(entry, dict) and 'value' in entry]
+	if len(series) != 1:
+		raise ValueError("NDFD did not return a single numeric forecast series.")
+	parameter = series[0]
+	layouts = items(data['time-layout'])
+	key = parameter.get('@time-layout')
+	layout = next((item for item in layouts if item.get('layout-key') == key), None)
+	if layout is None and key is None and len(layouts) == 1:
+		layout = layouts[0]
+	if not layout or not layout.get('start-valid-time'):
+		raise ValueError("NDFD response is missing the forecast time layout.")
+	starts = [timestamp(raw) for raw in items(layout['start-valid-time'])]
+	hour = timedelta(hours=1)
+	ends = ([timestamp(raw) for raw in items(layout['end-valid-time'])]
+		if 'end-valid-time' in layout else starts[1:] + [starts[-1] + hour])
+	values = items(parameter['value'])
+	if not len(starts) == len(ends) == len(values):
+		raise ValueError("NDFD time periods and forecast readings have different lengths.")
+	if any(b <= a for a, b in zip(starts, starts[1:])) or any(b <= a for a, b in zip(starts, ends)):
+		raise ValueError("NDFD returned invalid forecast periods.")
+
+	# A valid zero is a measurement. Only nil values and gaps are missing.
+	result = []
+	for i, (start, end, raw) in enumerate(zip(starts, ends, values)):
+		value = text(raw)
+		number = float(value) if value not in (None, '') else -9999.0
+		if i + 1 < len(starts):
+			end = min(end, starts[i + 1])
+		while starts[0] + len(result) * hour < start:
+			result.append(-9999.0)
+		while starts[0] + len(result) * hour < end:
+			result.append(number)
+	return starts[0], result
+
+
+def _nsrdb(year, latitude, longitude, parameter):
+	"""Read the requested NSRDB column after the metadata rows, keyed by its UTC calendar fields."""
+	from omf.solvers.pysam import NLR_KEY
+	if parameter == 'Surface Albedo Pressure':  # Saved models used this label.
+		parameter = 'Surface Albedo'
+	frame = weather.nlr_get_nsrdb_data('goes_aggregated', float(longitude), float(latitude),
+		year, NLR_KEY, interval=60, leap_day='true')
+	if parameter not in frame:
+		raise ValueError(f"NSRDB did not return the requested {parameter} column.")
+	rows = frame.iloc[3:][['Year', 'Month', 'Day', 'Hour', parameter]]
+	return weather.hourlyWeatherYear(year, (
+		(datetime(int(y), int(m), int(d), int(h)), value)
+		for y, m, d, h, value in rows.itertuples(index=False, name=None)))
+
+
 def work(modelDir, inputDict):
-	''' Run the model in its directory.
-		Model takes in parameters from inputDict, and returns a list of data points of type float.
-		'''
-	print(inputDict)
+	"""Download one numeric weather series and write its hourly values to weather.csv."""
 	source = inputDict['source']
+	if source != 'ndfd':
+		start = datetime(int(inputDict['year']), 1, 1, tzinfo=timezone.utc)
 	if source =='ASOS':
 		station = inputDict['stationASOS']
 		parameter = inputDict['weatherParameterASOS']
@@ -38,30 +96,14 @@ def work(modelDir, inputDict):
 		long = inputDict['LonInput']
 		data = weather.pullPirateWeather(inputDict['year'], lat, long, parameter, units='si')
 	elif source == 'NSRDB':
-		print("nsrdb")
-		nsrdbkey = 'rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56'
-		year = inputDict['year']
-		param = inputDict['weatherParameterNSRDB']
-		lat = inputDict['LatInput']
-		long = inputDict['LonInput']
-		data = weather.nlr_get_nsrdb_data('goes_aggregated', float(long), float(lat), year, nsrdbkey, interval=60)
-		#Data must be a list. Extract correct column from returned pandas df, return this column as array of int
-		data = list(data[param].values[3:].astype(float))
-		print(f"NSRDB: {data}")
-	elif source in ['easySolarGhi', 'easySolarDhi','easySolarDni'] :
-		print("EASYSOLAR FOUND")
-		station = inputDict['easySolarStation']
-		year = inputDict['year']
-		data = weather.get_synth_dhi_dni(station, year)
-		if source == 'easySolarDhi':
-			data = list([i[0] for i in data])
-			print(data)
-		elif source == 'easySolarGhi':
-			data = list([i[1] for i in data])
-			print(data)
-		elif source == 'easySolarDni':
-			data = list([i[2] for i in data])
-			print(data)
+		data = _nsrdb(inputDict['year'], inputDict['LatInput'], inputDict['LonInput'], inputDict['weatherParameterNSRDB'])
+	elif source == 'easySolarGhi':
+		# GHI is the station measurement used as input to the DHI/DNI estimates.
+		data = weather.pullUscrn(inputDict['year'], inputDict['easySolarStation'], 'SOLARAD')
+	elif source in ('easySolarDhi', 'easySolarDni'):
+		estimates = weather.get_synth_dhi_dni(inputDict['easySolarStation'], inputDict['year'])
+		column = 0 if source == 'easySolarDhi' else 2
+		data = [row[column] for row in estimates]
 	elif source == 'tmy3':
 		param = inputDict['weatherParameterTmy3']
 		year = int(inputDict['year'])
@@ -72,63 +114,18 @@ def work(modelDir, inputDict):
 		# Should I change this to tmy from nsrdb?
 		#Now get data for the year in question
 		data = data.loc[data['year']==year]
-		print(data)
 		if len(data) == 0:
 			raise Exception("No data for the year and location")
 		#Extract param from data, convert to int, and pass in values not pandas series
 		data = list(data[param].astype(float).values)
 	elif source == 'ndfd':
-		#This will just just current date for forecast, as it does not support historical forecasts
-		#and future forcasts are limited
-		param = [inputDict['ndfdParam']]
-		lat = inputDict['LatInput']
-		long = inputDict['LonInput']
-		d = weather.get_ndfd_data(lat, long, param)
-		#data is now an json-like object. Parse it, and get the data ready for presentation
-		#get timestamps, to unix times
-		# print(f"d: {d}")
-		timestamps = (d['dwml']['data']['time-layout']['start-valid-time'])
-		timestamps = [datetime.fromisoformat(i).timestamp() for i in timestamps]
-		#get the parameter in question
-		param = list(d['dwml']['data']['parameters'].keys())[-1]
-		#get the values for that parameter
-		values = d['dwml']['data']['parameters'][param]['value']
-		# print(f"values: {values}")
-		c = zip(timestamps, values)
-		#Date dictionary creation
-		start_year=(datetime.today().strftime("%Y"))
-		start_year = datetime(int(start_year),1,1,0)
-		dateAndDataDict = {}
-		for i in range(8761): #Because ghiData is leneth 8760, one for each hour of a year
-				time = start_year + timedelta(minutes=60*i)
-				tstamp = float(datetime.timestamp(time))
-				# time = time.isoformat()
-				dateAndDataDict[tstamp] = 0
-		#Add in existing values
-		for i, j in c:
-			dateAndDataDict[i] = int(j)
-		#Now for filler
-		#for 0 values between readings, fill in last read value. 
-		#All other 0 values leave at zero
-
-		#get ordered values
-		data = list(dateAndDataDict.values())
-		#print(f"dateAndData: {data}")
-		#set left and right boundaries at right positions
-		left = 0
-		right = len(data)-1
-		while data[left] == 0 and left < right:
-				left+=1
-		while data[right] ==0 and right>left:
-			right-=1
-
-		#now for filler
-		last = data[left]
-		for i in range(left,right):
-			if data[i] != 0:
-				last = int(data[i])
-			else:
-				data[i] = last
+		parameter = inputDict['ndfdParam']
+		if parameter in ('wx', 'icons', 'wwa', 'critfireo', 'dryfireo', 'conhazo'):
+			raise ValueError("Choose a numeric NDFD element for hourly output.")
+		response = weather.get_ndfd_data(inputDict['LatInput'], inputDict['LonInput'], [parameter])
+		start, data = _hourlyForecast(response)
+	else:
+		raise ValueError(f"Unknown weather source: {source}")
 
 	if inputDict["pullCDSCoperData"] == 'on':
 		year = int( inputDict['year'] )
@@ -138,15 +135,16 @@ def work(modelDir, inputDict):
 		if (successful == False):
 			raise Exception("CDS Copernicus Weather Pulling Code Failed")
 
-	# station = inputDict['stationASOS'] if source == 'ASOS' else inputDict['stationUSCRN']
-	# parameter = inputDict['weatherParameterASOS'] if source == 'ASOS' else inputDict['weatherParameterUSCRN']
-	# inputs = [inputDict['year'], station, parameter]
-	# data = weather.pullAsos(*inputs) if source == 'ASOS' else weather.pullUscrn(*inputs)
-	with open(pJoin(modelDir,'weather.csv'), 'w', newline='') as f:
-		csv.writer(f).writerows([[x] for x in data])
+	# Keep missing readings in the one-column export while letting the chart display gaps.
+	missing = [-9999, -99999, -999, -99] if source in ('USCRN', 'easySolarGhi') else [-9999]
+	data = [float(x) if x is not None and math.isfinite(float(x)) else -9999.0 for x in data]
+	with open(pJoin(modelDir, 'weather.csv'), 'w', newline='') as f:
+		csv.writer(f).writerows([x] for x in data)
 	return {
 		'rawData': data,
-		'errorCount': len([e for e in data if e in [-9999.0, -99999.0, -999.0, -99.0]]),
+		'startDate': start.isoformat().replace('+00:00', 'Z'),
+		'missingCodes': missing,
+		'errorCount': sum(x in missing for x in data),
 		'stdout': 'Success' }
 
 
@@ -193,10 +191,14 @@ def _tests():
 		shutil.rmtree(modelLoc)
 	new(modelLoc) # Create New.
 	__neoMetaModel__.renderAndShow(modelLoc) # Pre-run.
-	try:
-		__neoMetaModel__.runForeground(modelLoc) # Run the model.
-	except:
-		pass # Just ignore errors because sometimes HTTP requests fail.
+	from unittest.mock import patch
+	from types import SimpleNamespace
+	sample = SimpleNamespace(status_code=200, text='station,valid,tmpc\nLWD,2013-01-01 00:55,0.5\n')
+	with patch.object(weather.requests, 'get', return_value=sample):
+		__neoMetaModel__.runForeground(modelLoc)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as output:
+		results = json.load(output)
+	assert results['rawData'][0] == 0.5 and results['errorCount'] == 8759
 	__neoMetaModel__.renderAndShow(modelLoc) # Show the output.
 
 if __name__ == '__main__':

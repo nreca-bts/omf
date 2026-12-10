@@ -112,22 +112,18 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, customerIDs_AMI: str, tra
             outputs_RankedFlaggedTransformers: CSV - TBD
             outputs_ChangedCustomers_M2T_NoQ: CSV - TBD
     """    
-    voltageInput = M2TUtils.ConvertCSVtoNPY( voltageData_AMI )
-    pDataInput = M2TUtils.ConvertCSVtoNPY( realPowerData_AMI )
-    with open(customerIDs_AMI, 'r') as file:
-        custIDInput = [x.rstrip() for x in file]   
-    transLabelsErrors = M2TUtils.ConvertCSVtoNPY( transLabelsErrors_csv )    
-    latLonInput = M2TUtils.ConvertCSVtoNPY( customerLatLon_csv )
+    voltageInput, pDataInput, latLonInput, custIDInput, transLabelsErrors, transLabelsTrue = M2TUtils.ReadPairingInputs(
+        voltageData_AMI, realPowerData_AMI, customerIDs_AMI, transLabelsErrors_csv,
+        transLabelsTrue_csv if useTrueLabels else None, coordinatePath=customerLatLon_csv)
 
-    if useTrueLabels:
-        transLabelsTrue = M2TUtils.ConvertCSVtoNPY(transLabelsTrue_csv)       
-    
     ###############################################################################
 
     ###############################################################################
     # Data pre-processing
     # Convert the raw voltage measurements into per unit and difference (delta voltage) representation
     vPU = M2TUtils.ConvertToPerUnit_Voltage(voltageInput)
+    if np.isscalar(vPU):
+        raise ValueError("Check the AMI voltage units and nominal levels. Supply readings in volts.")
     vDV = M2TUtils.CalcDeltaVoltage(vPU)
 
     # Create lat/lon dictionary
@@ -144,7 +140,7 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, customerIDs_AMI: str, tra
     #        Error Flagging Section - Correlation Coefficient Analysis
 
     # Calculate CC Matrix
-    ccMatrix,noVotesIndex,noVotesIDs = M2TUtils.CC_EnsMedian(vDV,windowSize=384,custID=custIDInput)
+    ccMatrix = M2TUtils.PairingCorrelation(vDV, custIDInput)
     # The function CC_EnsMedian takes the median CC across windows in the dataset. 
     # This is mainly done to deal with the issue of missing measurements in the dataset
     # If your data does not have missing measurements you could use numpy.corrcoef directly

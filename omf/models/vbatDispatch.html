@@ -155,11 +155,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings.</span></label>
-				<input type="text" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" pattern="^\d+\.?\d*?$" required="required">
+				<input type="text" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" pattern="^[1-9]\d*$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
+				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="^\d+(\.\d+)?$" required="required">
 			</div>
 			<div class="shortInput dispatch">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
@@ -190,7 +190,7 @@
 			</div>
 			<div class="shortInput stacked">
 				<label class="tooltip">Dispatch Limit<span class="classic">Maximum number of hours per year that Direct Load Control can be implemented.</span></label>
-				<input type="text" id="userHourLimit" name="userHourLimit" value="{{allInputDataDict.userHourLimit|default('2400')}}" required="required">
+				<input type="number" min="0" max="8760" step="1" id="userHourLimit" name="userHourLimit" value="{{allInputDataDict.userHourLimit|default('2400')}}" required="required">
 			</div>
 			<div class="shortInput stacked">
 				<label class="tooltip">Input CSV (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
@@ -202,7 +202,7 @@
 			</div>
 			<div class="shortInput stacked">
 				<label>Power Cost</label>
-				<select id="payment_structure" onchange="loadDefaultParameters()" name="payment_structure">
+				<select id="payment_structure" name="payment_structure">
 					<option value="gt" {{ 'selected' if allInputDataDict.payment_structure == 'gt' }}>G&T Peak Charge</option>
 					<option value="ppm" {{ 'selected' if allInputDataDict.payment_structure|default('ppm') == 'ppm' }}>Peak Percentile Multiplier</option>
 				</select>
@@ -216,7 +216,7 @@
 				{{ file_chooser('gt_demandCurveFile', 'gt_demandCurveFileName', data_file_name_id='gt_demandCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput stacked">
-				<label class="tooltip">Peak Multiplier<span class="classic">Cost multiplies when above yearly percentile</span></label>
+				<label class="tooltip">Peak Multiplier<span class="classic">Cost multiplies at or above the yearly percentile</span></label>
 				<input type="text" id="peakMultiplier" name="peakMultiplier" value="{{allInputDataDict.peakMultiplier|default('5')}}" pattern="^\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shortInput stacked">
@@ -283,18 +283,17 @@
 		<div id="powerReport" class="tightContent">
 			<div id="powerChart"></div>
 			<script>
-				for (var i = 0; i < allOutputData.dispatchDates.length; i++) { //casting these to Highcharts-friendly formats
-					v = new Date(allOutputData.dispatchDates[i][0]);
-					allOutputData.dispatchDates[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1, v.getMinutes()) 
-					allOutputData.dispatchDates[i][1] = 0.0;
-				}
+				// The three hourly charts and dispatch markers use the same nominal UTC year.
+				const startUTC = Date.UTC(2001, 0, 1)
+				const dispatchDays = allOutputData.dispatchDates.map(function(day) {
+					return [Date.parse(day[0].slice(0, 10) + "T12:00:00Z"), 0]
+				})
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{
 						"series":{
 							"animation":false,
-							"pointStart":Date.parse(allOutputData.startDate),
 							"shadow":false,
-							"pointInterval":3600000},
+							"pointStart":startUTC, "pointInterval":3600000},
 						"line":{"marker":{"enabled":false}}},
 					"xAxis":{
 						"maxZoom":108000000,
@@ -314,7 +313,7 @@
 					"series":[
 						{"name":"Demand","marker":{"enabled":false},"color":"gray","data":allOutputData.demand},
 						{"name":"Demand after VBAT","marker":{"enabled":false},"color":"blue","data":allOutputData.demandAdjusted},
-						{"name":"Days dispatched","color":"black", "data":allOutputData.dispatchDates, "type": "scatter", "marker": {"radius": 1}}
+						{"name":"Days dispatched","color":"black", "data":dispatchDays, "type": "scatter", "marker": {"radius": 1}}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"powerChart","type":"line","marginRight":20, "height":500,"width":1000},
 					"tooltip":{"valueDecimals":1},
@@ -331,7 +330,7 @@
 						"series":{
 							"animation":false,
 							"shadow":false,
-							"pointInterval":3600000},
+							"pointStart":startUTC, "pointInterval":3600000},
 						"line":{"marker":{"enabled":false}}},
 					"xAxis":{
 						"maxZoom":108000000,
@@ -352,7 +351,7 @@
 						{"name":"VB Power lower","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.minPowerSeries || allOutputData.vbpl,"pointPlacement": -0.2},
 						{"name":"VB Energy upper","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.maxEnergySeries || allOutputData.vbeu,"pointPlacement": -0.2},
 						{"name":"VB Energy lower","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.minEnergySeries || allOutputData.vbel,"pointPlacement": -0.2},
-						{"name":"Regulation","marker":{"enabled":false},"color":"grey","data":allOutputData.regulation,"pointPlacement": -0.2},
+						{"name":"Regulation","marker":{"enabled":false},"color":"grey","data":allOutputData.regulation || [],"pointPlacement": -0.2},
 						{"name":"Arbitrage","marker":{"enabled":false},"color":"red","data":allOutputData.VBpower,"pointPlacement": +0.1}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"vbatLimits","type":"line","marginRight":20, "height":500,"width":1000},
@@ -370,7 +369,7 @@
 							"series":{
 								"animation":false,
 								"shadow":false,
-								"pointInterval":3600000},
+								"pointStart":startUTC, "pointInterval":3600000},
 							"line":{"marker":{"enabled":false}}},
 						"xAxis":{
 							"maxZoom":108000000,
@@ -395,7 +394,7 @@
 				</script>
 			</div>
 		</div>
-		<p class="reportTitle" style="page-break-before:always">Annual Savings Breakdown</p>
+		<p class="reportTitle" style="page-break-before:always">First-Year Savings Breakdown</p>
 		<div class="tightContent tableContainer" style="max-height:250px; overflow-y: scroll;">
 			<table id="costTable" style="padding: 10px;">
 				<thead>
@@ -424,7 +423,6 @@
 					"plotOptions":{
 						"series":{
 							"animation":false,
-							// "pointStart":Date.parse(allOutputData.startDate),
 							"shadow":false,
 							"pointInterval":3600000},
 						"line":{"marker":{"enabled":false}}},
@@ -514,7 +512,7 @@
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"NPV:$" + delimitNumbers(allOutputData.NPV.toFixed(0)) + "; SPP:" + allOutputData.SPP.toFixed(3), "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"NPV:$" + delimitNumbers(allOutputData.NPV.toFixed(0)) + ", SPP " + (Number.isFinite(allOutputData.SPP) ? allOutputData.SPP.toFixed(3) + " years" : "N/A"), "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[{"name":"Net Benefits", "data":allOutputData.netCashflow},
 						{"name":"Cumulative Return", "type":"spline", "data":allOutputData.cumulativeCashflow}
 					],

@@ -13,7 +13,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle"><b>Model Input</b></p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<!-- Required Inputs -->
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-phaseId" target="_blank">Help?</a></label>
@@ -45,12 +45,12 @@
 				{{ file_chooser('amiMeterFile', 'amiMeterDataName', data_file_name_id='amiMeterDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Clusters<span class="classic">Meters are assigned to clusters based on similar voltage. 7 is a good default, or set to to 3 * number of regulators + 2 on the system. Between 3 and 25 clusters is recommended.</span></label>
-				<input type="text" id="kFinal" name="kFinal" value="{{allInputDataDict.kFinal}}"/>
+				<label class="tooltip">Clusters<span class="classic">Meters are assigned to clusters based on similar voltage. 7 is a good default, or set to 3 * number of regulators + 2 on the system. Between 3 and 25 clusters is recommended.</span></label>
+				<input type="number" required min="2" step="1" id="kFinal" name="kFinal" value="{{allInputDataDict.kFinal}}"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Window Size<span class="classic">Number of samples to compare. Please set to number of samples in 5 days of data. If set to 'default' then we use 3% of the data as the window.</span></label>
-				<input type="text" id="windowSize" name="windowSize" value="{{allInputDataDict.windowSize}}"/>
+				<label class="tooltip">Window Size<span class="classic">The default uses 384 consecutive voltage differences. Each window needs one additional reading.</span></label>
+				<input type="text" required pattern="default|[1-9][0-9]*" id="windowSize" name="windowSize" value="{{allInputDataDict.windowSize}}"/>
 			</div>
 			<!-- Required Buttons -->
 			{{ omfModelButtons }}
@@ -66,14 +66,11 @@
 					<table>
 						<tr>
 							<th> Predicted Phase </th>
-							<th> Percentage of Total Meters Under Predicted Phase </th>
+							<th> Share of classified meters </th>
 						</tr>
-						<tr>
-							{% for key, value in allOutputDataDict['warningData'].items() %}
-								<td> {{ key }} </td>
-								<td> {{ value }} </td>
-							{% endfor %}
-						</tr>
+						{% for key, value in allOutputDataDict['warningData'].items() %}
+							<tr><td>{{ key }}</td><td>{{ value }}%</td></tr>
+						{% endfor %}
 					</table>
 				</div>
 			</p>
@@ -93,8 +90,12 @@
 			<img id="PercentagePlotImg" style="width:100%; border-radius:8px"/>
 			<script type="text/javascript">gebi("PercentagePlotImg").src = "data:image/png;base64," + allOutputData.PercentagePlotImg</script>
 		</div> -->
-		<p class="reportTitle" style="page-break-before:always"><b>Predicted Phases (Phasing Errors in Red)</b></p>
+		<p class="reportTitle" style="page-break-before:always"><b>Predicted Phases (Proposed Changes in Red)</b></p>
 		<div id="predictedPhases" class="tightContent">
+			{% if allOutputDataDict.classifiedCount is defined %}
+			<p>{{ allOutputDataDict.classifiedCount }} classified meters, {{ allOutputDataDict.changedCount }} proposed changes.
+				{{ allOutputDataDict.unclassifiedCount }} meters lacked enough data for a prediction (N/A).</p>
+			{% endif %}
 			<table style="width:100%">
 				<tr>
 					{% for header in allOutputDataDict['phasingResultsTableHeadings'] %}
@@ -102,9 +103,9 @@
 					{% endfor %}
 				</tr>
 				{% for row in allOutputDataDict['phasingResults'] %}
-				<tr style="{% if row[1] != row[2] and row[0] != 'customer ID' %}color:red{% endif %}">
+				<tr style="{% if row[2] in [1, 2, 3] and row[1] != row[2] %}color:red{% endif %}">
 					{% for td in row %}
-					<td>{{td}}</td>
+					<td>{{ 'N/A' if row[2] == -99 and loop.index0 >= 2 else td | e }}</td>
 					{% endfor %}
 				</tr>
 				{% endfor %}

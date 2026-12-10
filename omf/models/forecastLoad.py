@@ -2,14 +2,14 @@
 The various load forecasters in forecastLoad take in some combination of forecasted
 temperature, date, and historical demand data to predict future demand data. Its Peak
 Likelihood mode, which replaces the forecastTool model, forecasts the next three days'
-hourly load with neural networks and gives the statistical likelihood that tomorrow will
-be the monthly peak.
+hourly load with neural networks and gives the likelihood that tomorrow beats the month's
+recorded peak and the other forecast days in that month.
 """
 import json
 from os.path import join as pJoin
-from datetime import datetime as dt
 import numpy as np
 import pandas as pd
+from scipy.integrate import quad
 from scipy.stats import norm
 from omf import forecast as loadForecast
 from omf.models import __neoMetaModel__
@@ -17,7 +17,7 @@ from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Forecasts hourly load day-ahead using multiple methods, or the next three days' load and the likelihood that tomorrow sets the monthly peak"
+tooltip = "Forecasts hourly load day-ahead using multiple methods, or the next three days' load and the likelihood that tomorrow sets a new peak within that month's forecast window"
 hidden = False
 
 # The Peak Likelihood load chart's band around the 72 forecast hours, in percent of the forecast. It is fixed, not estimated.
@@ -27,40 +27,31 @@ _UNCERTAINTY = [2.02, 2.41, 2.78, 2.91, 3.48, 4.02, 4.2, 3.96, 3.63, 3.68, 4.19,
 def work(modelDir, inputDict):
 	""" Run the model in its directory. The peakLikelihood mode runs _peakLikelihood instead."""
 	# Saved forecastTool models, an alias of this model, have no mode and run the peak likelihood forecast.
-	if inputDict.get('mode', 'peakLikelihood' if inputDict['modelType'] == 'forecastTool' else 'backtest') == 'peakLikelihood':
+	if inputDict.get('mode', 'peakLikelihood' if inputDict.get('modelType') == 'forecastTool' else 'backtest') == 'peakLikelihood':
 		return _peakLikelihood(modelDir, inputDict)
 	outData = {}
-	rawData = []
-	actual = []
+	# A regression needs two weekly observations and at least one hour to predict.
+	try:
+		weeks = int(str(inputDict.get("rollingWindow", 4)))
+	except ValueError as exc:
+		raise ValueError("Rolling Window must be a whole number of weeks.") from exc
+	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
+	if demand.shape[1] != 2:
+		raise ValueError("The demand and temperature CSV needs two columns.")
+	if weeks < 2 or len(demand) <= 168 * weeks:
+		raise ValueError("Use at least two weeks for Rolling Window and provide more hourly rows than the window covers.")
+	rawData = demand.fillna(0).to_numpy(dtype=float).tolist()
+	actual = [row[0] for row in rawData]
 
-	# neural net time
+	# Validate the selected window before training the separate neural network.
 	df = _history(modelDir, inputDict, 'nnDataFileName', "Neural Net CSV file is incorrect format.")
 	all_X, all_y = loadForecast.makeUsefulDf(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
-
-	# read it in as a list of lists
-	try:
-		df = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
-		df.columns = ["load", "tempc"]
-		df["dates"] = pd.date_range(
-			start=inputDict["simStartDate"], freq="h", periods=df.shape[0]
-		)
-		print(df.shape[0])
-	except ZeroDivisionError:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-storagePeakShave#demand-file-csv-format"
-		raise Exception(errorMessage)
-
-
-	rawData = df[["load", "tempc"]].fillna(0).values.tolist()
-	del df
-
-	# populate actual list
-	for x in range(len(rawData)):
-		actual.append(float(rawData[x][0]))
+	outData["startDate_nn"] = df['dates'].iloc[-8760].strftime('%Y-%m-%dT%H:%M:%SZ')
 
 	(forecasted, MAPE) = loadForecast.rollingDylanForecast(
-		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"])
+		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"]), rolling_window=weeks
 	)
 
 	(exp, exp_MAPE) = loadForecast.exponentiallySmoothedForecast(
@@ -91,9 +82,8 @@ def work(modelDir, inputDict):
 	outData["forecasted"] = forecasted
 	outData["doubleExp"] = exp
 	outData["neuralNet"] = nn_pred
-	outData["MAPE"] = "%0.2f%%" % (MAPE*100)
-	outData["MAPE_exp"] = "%0.2f%%" % (exp_MAPE*100)
-	outData["MAPE_nn"] = "%0.2f%%" % nn_accuracy["test"]
+	for key, percent in [("MAPE", MAPE*100), ("MAPE_exp", exp_MAPE*100), ("MAPE_nn", nn_accuracy["test"])]:
+		outData[key] = f"{percent:.2f}%" if np.isfinite(percent) else "N/A"
 	outData["peakDemand"] = pred_demand
 	if prophet_partitions > 1:
 		outData["prophet"] = prophet
@@ -106,85 +96,138 @@ def _history(modelDir, inputDict, key, error):
 	''' Read the stored multi-year hourly history that inputDict[key] names, with load, tempc, year, month, day and hour columns, and date its rows. '''
 	try:
 		df = pd.read_csv(pJoin(modelDir, inputDict[key]))
-		assert df.shape[0] >= 26280 # must be longer than 3 years
-		if 'dates' not in df.columns:
-			df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
-	except:
-		raise Exception(error)
+		if len(df) < 26280 or not {'load', 'tempc'}.issubset(df):
+			raise ValueError(error)
+		# The year/month/day/hour fields are authoritative, even if a CSV also has a dates column.
+		if not df['hour'].between(0, 23).all():
+			raise ValueError(error)
+		df['dates'] = pd.to_datetime(df[['year', 'month', 'day', 'hour']])
+	except (OSError, KeyError, TypeError, ValueError) as exc:
+		raise ValueError(error) from exc
 	return df
 
 
-def _highestPeak(df, day):
-	''' The highest load in day's month, other than on day itself, or 0 when there is none. '''
-	peak = df[(df['year'] == day.year) & (df['month'] == day.month) & (df['day'] != day.day)]['load'].max()
-	return 0 if np.isnan(peak) else peak
+def _peakProbability(previous, peaks, std):
+	"""Probability that the first peak strictly exceeds the record and every later peak."""
+	# Conditional on tomorrow's value, the comparisons are independent. Marginally they
+	# share the same random peak, so multiplying pairwise probabilities would undercount.
+	floor = previous if previous is not None else -np.inf
+	others = []
+	for peak, sigma in zip(peaks[1:], std[1:]):
+		if sigma == 0:
+			floor = max(floor, peak)
+		else:
+			others.append(norm(peak, sigma))
+
+	def beatsOthers(value):
+		return np.prod([other.cdf(value) for other in others])
+
+	if std[0] == 0:
+		return float(beatsOthers(peaks[0])) if peaks[0] > floor else 0.
+	tomorrow = norm(peaks[0], std[0])
+	if not others:
+		return tomorrow.sf(floor)
+	# Integrate over tomorrow's percentiles above the record, including a possible zero floor.
+	return quad(lambda q: beatsOthers(tomorrow.ppf(q)), tomorrow.cdf(floor), 1)[0]
+
+
+def _loadPeakNetwork(path):
+	"""Load either a user-supplied model or the original Keras 2 networks on newer Keras."""
+	from tensorflow import keras
+
+	try:
+		model = keras.models.load_model(path, compile=False)
+	except ValueError as exc:
+		# Keras 3 can lose the first Dense layer's legacy batch_input_shape. The layer
+		# after Flatten then has an undefined input size. Restore the fixed architecture.
+		if 'fully-defined' not in str(exc) or 'shape' not in str(exc).lower():
+			raise
+		model = loadForecast.peak_network(24, 53)
+		model.load_weights(path)
+	# Report MAPE even when a user-supplied network was trained with a different loss.
+	model.compile(loss='mape')
+	return model
 
 
 def _peakLikelihood(modelDir, inputDict):
-	''' Forecast the next three days' hourly load with a neural network for each day ahead, and the likelihood that tomorrow sets the monthly peak. '''
-	import tensorflow as tf
-	epochs = int(inputDict['epochs'])
+	"""Forecast three complete days and compare the peaks in tomorrow's calendar month."""
 	newModel = inputDict['newModel'] == 'True'
-	df = _history(modelDir, inputDict, 'histCurveDataFileName', 'Load CSV file is incorrect format.')
+	epochs = int(inputDict['epochs']) if newModel else 0
+	history = _history(modelDir, inputDict, 'histCurveDataFileName', 'Load CSV file is incorrect format.')
 	weatherText = inputText(modelDir, inputDict, 'tempCurveDataFileName')
 	try:
-		weather = [float(i) for i in weatherText.split('\n') if i != '']
-		assert len(weather) == 72
-	except:
-		raise Exception('The Weather Forecast file needs 72 hourly temperatures, one number per line.')
-	# Keep only the days with all 24 hours.
-	df = df.sort_values(by='dates')
-	d = dict(df.groupby(df.dates.dt.date)['dates'].count())
-	df = df[df['dates'].dt.date.apply(lambda x: d[x] == 24)]
-	# Append each forecast day's temperatures, then forecast its load with that day's network: a new one trained on the
-	# history and saved over the stored one, or the stored one. Days in the next month are not forecast.
-	loads, accuracies = [], []
+		weather = [float(i) for i in weatherText.splitlines() if i.strip()]
+		if len(weather) != 72 or not np.isfinite(weather).all():
+			raise ValueError
+	except ValueError as exc:
+		raise ValueError('The Weather Forecast file needs 72 hourly temperatures, one number per line.') from exc
+
+	# Discard partial days, including days with 24 rows but a duplicated or missing hour.
+	history = history.sort_values('dates')
+	days = history.groupby(history.dates.dt.normalize())['dates']
+	history = history[(days.transform('size') == 24) & (days.transform('nunique') == 24)]
+	if history.empty:
+		raise ValueError('The history needs complete days with one load for each hour.')
+	df = history
+	loads, accuracies, forecastDays = [], [], []
 	for day, (network, noise) in enumerate([('one_day_model', 2.5), ('two_day_model', 5), ('three_day_model', 15)]):
 		df, forecastDay = loadForecast.add_day(df, weather[24*day:24*day + 24])
-		if day == 0:
-			tomorrow = forecastDay
-		elif forecastDay.month != tomorrow.month:
-			break
+		forecastDays.append(forecastDay)
 		all_X, all_y = loadForecast.makeUsefulDf(df, hours_prior=24*(day + 1), noise=noise, structure='3D')
 		path = pJoin(modelDir, inputDict[network + 'DataFileName'])
 		load, _, accuracy = loadForecast.neural_net_next_day(all_X, all_y, epochs=epochs, hours_prior=24*(day + 1),
-			save_file=path if newModel else None, model=None if newModel else tf.keras.models.load_model(path), structure='3D')
+			save_file=path if newModel else None, model=None if newModel else _loadPeakNetwork(path), structure='3D')
 		loads.append(load)
 		accuracies.append(accuracy)
+
+	tomorrow = forecastDays[0]
 	peaks = [max(load) for load in loads]
-	# Daily peaks of this month in earlier years. Known bug, kept from forecastTool: add_day drops the dates column, so when
-	# day 2 or 3 falls in the next month the run fails here.
-	hourly = df[(df['month'] == tomorrow.month) & (df['year'] != tomorrow.year)]
-	daily = hourly.groupby(hourly.dates.dt.date)['load'].max()
+	std = [abs(peak)*accuracy['test']*.01 for peak, accuracy in zip(peaks, accuracies)]
+	# Compare only actuals from the original history, never the network's placeholder rows.
+	month = history[history['month'] == tomorrow.month]
+	earlier = month[month['year'] < tomorrow.year]
+	current = month[month['year'] == tomorrow.year]
+	previous = float(current['load'].max()) if not current.empty else None
+	daily = earlier.groupby(earlier.dates.dt.date)['load'].max()
+	if daily.empty:
+		raise ValueError("The history needs complete days in tomorrow's month in an earlier year.")
+	horizon = sum(day.month == tomorrow.month for day in forecastDays)
+	probability = _peakProbability(previous, peaks[:horizon], std[:horizon])
 	outData = {
 		'tomorrow_load': loads[0],
-		'month_start': dt(tomorrow.year, tomorrow.month, 1).strftime("%A, %B %-d, %Y"),
-		'forecast_start': tomorrow.strftime("%A, %B %-d, %Y"),
-		'quantile': round(daily[daily < peaks[0]].shape[0]/float(daily.shape[0])*100, 2),
-		'predicted_peak': [daily.median(), _highestPeak(df, tomorrow)] + peaks,
-		'predicted_peak_limits': [[daily.min(), daily.max()], [0, 0]] + [[peak*(1 + accuracy['test']*.01), peak*(1 - accuracy['test']*.01)] for peak, accuracy in zip(peaks, accuracies)]}
-	# The load chart: this month in earlier years in grey, this year's load before the forecast in black, the forecast in
-	# blue, and the fixed band around it, stacked on a transparent series below it.
+		'month_start': tomorrow.replace(day=1).strftime('%Y-%m-%d'),
+		'forecast_start': tomorrow.strftime(f"%A, %B {tomorrow.day}, %Y"),
+		'peak_comparison_end': forecastDays[horizon-1].strftime(f'%B {tomorrow.day + horizon - 1}, %Y'),
+		'peak_percent_chance': round(100 * probability, 2),
+		'quantile': round(100 * (daily < peaks[0]).mean(), 2),
+		'predicted_peak': [float(daily.median()), previous] + peaks,
+		'predicted_peak_limits': [[float(daily.min()), float(daily.max())], [None, None]] +
+			[[peak - sigma, peak + sigma] for peak, sigma in zip(peaks, std)]}
+
+	# Plot each measurement in its own day/hour slot. Missing days must not shift the
+	# forecast, and last year's February 29 must not appear on this year's March 1.
+	def monthSeries(year, rows, length, color):
+		values = [None] * length
+		for date, load in zip(rows.dates, rows.load):
+			index = (date.day - 1) * 24 + date.hour
+			if index < length:
+				values[index] = float(load)
+		return {'name': int(year), 'color': color, 'data': values, 'type': 'line'}
+
 	forecast = sum(loads, [])
-	thisMonth = df[(df['month'] == tomorrow.month) & (df['year'] == tomorrow.year)]['load'].tolist()
-	before = [None]*(len(thisMonth) - 72)
-	outData['previous_months'] = [{'name': year.item(), 'color': 'lightgrey', 'data': hourly[hourly['year'] == year]['load'].tolist(), 'type': 'line', 'opacity': .05, 'enableMouseTracking': False} for year in hourly.year.unique()] + [
-		{'name': tomorrow.year, 'color': 'black', 'data': thisMonth[:-72], 'type': 'line'},
+	before = [None] * ((tomorrow.day - 1) * 24)
+	outData['previous_months'] = [
+		dict(monthSeries(year, rows, tomorrow.days_in_month * 24, 'lightgrey'), opacity=.05, enableMouseTracking=False)
+		for year, rows in earlier.groupby('year')] + [
+		monthSeries(tomorrow.year, current, len(before), 'black'),
 		{'name': 'forecast', 'color': 'blue', 'data': before + forecast, 'type': 'line', 'zIndex': 5},
 		{'name': 'uncertainty', 'color': '#b3b3ff', 'data': before + [x*u*.01*2 for u, x in zip(_UNCERTAINTY, forecast)]},
 		{'id': 'transparent', 'color': 'rgba(255,255,255,0)', 'data': before + [x*(1 - u*.01) for u, x in zip(_UNCERTAINTY, forecast)]}]
-	# Each network's train and test MAPE. The page's Load and Peak columns both show tomorrow's.
+	# Keep the legacy load accuracy fields for readers of saved model results.
 	for name, accuracy in zip(['tomorrow', 'two_day_peak', 'three_day_peak'], accuracies):
 		outData[name + '_train_accuracy'], outData[name + '_test_accuracy'] = round(accuracy['train'], 2), round(accuracy['test'], 2)
 	outData['load_train_accuracy'], outData['load_test_accuracy'] = outData['tomorrow_train_accuracy'], outData['tomorrow_test_accuracy']
-	# Each peak is normal, with its test MAPE as a percent standard deviation. Tomorrow sets the monthly peak if its peak
-	# beats the highest load so far this month and the day-2 and day-3 peaks.
-	std = [peak*accuracy['test']*.01 for peak, accuracy in zip(peaks, accuracies)]
-	beatsMonth = 1 - norm(peaks[0], std[0]).cdf(_highestPeak(df[:-48], tomorrow))
-	beatsDay2, beatsDay3 = [1 - norm(0, 1).cdf(-(peaks[0] - peak) / ((std[0]**2 + s**2)**.5)) for peak, s in zip(peaks[1:], std[1:])]
-	outData['peak_percent_chance'] = round(beatsMonth*beatsDay2*beatsDay3*100, 2)
-	# Known bug, kept from forecastTool: New Model? is saved as a list, so the page then shows True and the next run trains new networks.
-	inputDict['newModel'] = ['False']
+	inputDict['newModel'] = 'False'
 	return outData
 
 

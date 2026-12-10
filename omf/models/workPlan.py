@@ -28,25 +28,40 @@ def isPrimary(baseVolts):
 	''' True for a distribution primary bus (1 kV to 35 kV class), given its line-to-neutral base in volts. '''
 	return 600 <= baseVolts <= 21000
 
-def solveYear(dssPath, loadMult, newLoads):
+def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	''' Compile the circuit fresh, so regulator taps never carry over from another year, then scale every load, add the new loads in service, and solve. '''
 	dss = opendss.dss
-	opendss.runDSS(dssPath)
-	opendss.runDssCommand(f'set loadmult={loadMult}')
+	# A failed redirect can leave a smaller circuit that still converges.
+	# Stop at the offending command before using that circuit for any projections.
+	path = Path(dssPath).resolve()
+	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
+			'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+		opendss.runDssCommand(command, strict=True)
+	loadNames = {name.lower() for name in dss.Loads.AllNames()}
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
 			raise Exception(f'New load bus "{bus}" is not in the feeder.')
 		nodes = [n for n in dss.Bus.Nodes() if 1 <= n <= 3]
-		kv = dss.Bus.kVBase() * (math.sqrt(3) if len(nodes) > 1 else 1)
+		base = dss.Bus.kVBase()
+		if not nodes or base <= 0:
+			raise ValueError(f'New load bus "{bus}" needs an energized phase and a voltage base.')
+		kv = base * (math.sqrt(3) if len(nodes) > 1 else 1)
+		# A new primary customer may be the first service point at this bus.
+		if voltageBuses is not None and isPrimary(base * 1000):
+			voltageBuses.add(dss.Bus.Name().lower())
+		name = f'newload{i}'
+		while name in loadNames:
+			name += '_'
+		loadNames.add(name)
 		# status=fixed holds a known new load at its stated kW instead of growing it with loadmult.
-		opendss.runDssCommand(f'new load.newload{i} bus1={dss.Bus.Name()}.{".".join(map(str, nodes))} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed')
-	opendss.runDssCommand('solve')
+		opendss.runDssCommand(f'new load.{name} bus1={dss.Bus.Name()}.{".".join(map(str, nodes))} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed', strict=True)
+	opendss.runDssCommand('solve', strict=True)
 	return dss.Solution.Converged() and dss.Circuit.NumBuses() > 0
 
 def readCircuit(tree):
 	''' Facts that do not change with load: bus base volts, rated primary lines, and the power transformers and regulators. '''
 	dss = opendss.dss
-	baseVolts = {n.split('.')[0]: v / p for n, p, v in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu(), dss.Circuit.AllBusVMag()) if p > 0.1}
+	baseVolts = {n.split('.')[0].lower(): v / p for n, p, v in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu(), dss.Circuit.AllBusVMag()) if p > 0.1}
 	rated = {x.get('object', '').lower() for x in tree if 'normamps' in x} # lines and linecodes that state an ampacity
 	lines, unrated = {}, 0
 	for _, r in dss.utils.lines_to_dataframe().iterrows():
@@ -85,7 +100,7 @@ def checkYear(voltageBuses, lines, equipment, limits):
 	dss = opendss.dss
 	low, high = {}, {}
 	for node, p in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu()):
-		bus = node.split('.')[0]
+		bus = node.split('.')[0].lower()
 		if p > 0.1 and bus in voltageBuses: # skip dead phases
 			low[bus], high[bus] = min(120 * p, low.get(bus, 999)), max(120 * p, high.get(bus, 0))
 	loading = {('Line', k.split('.', 1)[1].lower()): v for k, v in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm()) if k.split('.', 1)[1].lower() in lines and k.lower().startswith('line.')}
@@ -125,8 +140,17 @@ def planProjects(first, worst, lines, equipment, limits, costs):
 	if lows:
 		year, volts, bus = lows[0]
 		rows.append([year, 604, bus, f'Voltage regulation near {bus}; the engineer chooses a regulator, capacitors, conversion or reconductoring', 1, 'each', round(costs['Regulator']),
-			f'{len(lows)} transformer primaries below {limits["Low voltage"]:g} V; {bus} {volts:.1f} V'])
+			f'{len(lows)} primary service buses below {limits["Low voltage"]:g} V; {bus} {volts:.1f} V'])
 	return sorted(rows, key=lambda x: (x[0], x[1], x[2]))
+
+def _totalCost(amounts):
+	'''Keep an estimate incomplete when any of its projects cannot be priced.'''
+	total = 0
+	for amount in amounts:
+		if amount == '':
+			return ''
+		total += amount
+	return total
 
 def violationMap(modelDir, omdName, first):
 	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files. '''
@@ -147,6 +171,10 @@ def work(modelDir, inputDict):
 	modelDir, cwd = os.path.abspath(modelDir), os.getcwd() # runDSS changes the working directory, so every path must be absolute.
 	baseYear, cwpYears, lastYear = int(inputDict['baseYear']), int(inputDict['cwpYears']), int(inputDict['projectionLength'])
 	growth = float(inputDict['loadGrowth']) / 100
+	if lastYear < 0 or cwpYears < 0:
+		raise ValueError('Planning periods must be nonnegative.')
+	if not math.isfinite(growth) or growth < -1:
+		raise ValueError('Annual load growth must be finite and at least -100%.')
 	limits = {'Low voltage': float(inputDict['lowVoltsThreshold']), 'High voltage': float(inputDict['highVoltsThreshold']), 'Line': float(inputDict['lineThreshold']),
 		'Power transformer': float(inputDict['transformerThreshold']), 'Regulator': float(inputDict['regulatorThreshold'])}
 	if any(not math.isfinite(limit) or limit <= 0 for limit in limits.values()):
@@ -154,22 +182,33 @@ def work(modelDir, inputDict):
 	if limits['Low voltage'] >= limits['High voltage']:
 		raise ValueError('The low voltage limit must be below the high voltage limit.')
 	costs = {'Line': float(inputDict['reconductorCost']), 'Transformer': float(inputDict['transformerCost']), 'Regulator': float(inputDict['regulatorCost'])}
+	if any(not math.isfinite(cost) or cost < 0 for cost in costs.values()):
+		raise ValueError('Unit costs must be finite and nonnegative.')
 	# Feeder to OpenDSS. The editor can rename the feeder, so find it by listing the folder. Drop the feeder's export, show and plot
 	# commands, which would add report files to the model folder or open a viewer. This does not make a hostile feeder safe:
 	# OpenDSS also takes abbreviated commands and has others that write files.
-	omdName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
+	feeders = [x for x in os.listdir(modelDir) if x.endswith('.omd')]
+	omdName = inputDict.get('feederName1', '') + '.omd'
+	if omdName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single feeder for the work plan.')
+		omdName = feeders[0]
 	inputDict['feederName1'] = omdName[:-4]
 	tree = [x for x in opendss.dssConvert.omdToTree(Path(modelDir, omdName)) if str(x.get('!CMD')).lower() not in ('export', 'show', 'plot')]
 	dssPath = str(Path(modelDir, 'circuit.dss'))
 	opendss.dssConvert.treeToDss(tree, dssPath)
 	# Known new loads, uploaded with the file chooser. Clearing the file deletes it, which means no new loads.
 	newLoadsPath = inputPath(modelDir, inputDict, 'newLoadsDataFileName')
-	newLoads = pd.read_csv(newLoadsPath) if newLoadsPath else pd.DataFrame(columns=['year', 'bus', 'kw', 'pf'])
+	newLoads = pd.read_csv(newLoadsPath, dtype={'bus': str}, keep_default_na=False) if newLoadsPath else pd.DataFrame(columns=['year', 'bus', 'kw', 'pf'])
 	if not {'year', 'bus', 'kw', 'pf'} <= set(newLoads.columns):
 		raise Exception('The new loads file needs the columns year, bus, kw and pf.')
+	# Preserve identifiers like 0012 and NA. Converting to a number can connect a load to a different bus.
+	newLoads['bus'] = newLoads['bus'].str.strip()
+	if (newLoads['bus'] == '').any():
+		raise ValueError('Every new load needs a bus name.')
 	# kw and pf go into an OpenDSS command, where a line break in a cell would start another command. solveYear writes OpenDSS's own name for each bus.
 	newLoads[['year', 'kw', 'pf']] = newLoads[['year', 'kw', 'pf']].apply(pd.to_numeric, errors='coerce')
-	if not newLoads[['year', 'kw', 'pf']].map(math.isfinite).all(axis=None):
+	if not all(math.isfinite(value) for value in newLoads[['year', 'kw', 'pf']].to_numpy().flat):
 		raise Exception('The new loads file needs a number in every year, kw and pf cell.')
 	if (newLoads['year'] % 1 != 0).any():
 		raise ValueError('New load years must be whole calendar years.')
@@ -183,12 +222,13 @@ def work(modelDir, inputDict):
 		# Solve each year's peak. Keep the first year and the worst value of every failed check.
 		for year in range(lastYear + 1):
 			mult, due = (1 + growth) ** year, newLoads[newLoads['year'] <= baseYear + year]
-			if not solveYear(dssPath, mult, due[['bus', 'kw', 'pf']].values.tolist()):
+			yearBuses = voltageBuses.copy()
+			if not solveYear(dssPath, mult, due[['bus', 'kw', 'pf']].values.tolist(), yearBuses):
 				if year == 0:
 					raise Exception('The feeder did not solve with the base-year new loads.')
 				notes.append(f'The power flow did not converge in {baseYear + year}, so the study stops at {baseYear + year - 1}.')
 				break
-			found, low, high, loading = checkYear(voltageBuses, lines, equipment, limits)
+			found, low, high, loading = checkYear(yearBuses, lines, equipment, limits)
 			for k, v in found.items():
 				first.setdefault(k, (year, v))
 				worst[k] = min(v, worst.get(k, v)) if k[0] == 'Low voltage' else max(v, worst.get(k, v))
@@ -216,15 +256,20 @@ def work(modelDir, inputDict):
 		(any(k[0] == 'High voltage' for k in first), 'High primary voltage at peak is listed but not priced. Check regulator settings and generation first.'),
 		(any(0 < r[7] < 114 for r in yearRows), 'Some primary voltages fall below 114 V (0.95 pu), where OpenDSS loads switch to constant impedance, so those values understate the drop.'),
 		(yearRows[0][4] < 0, 'The circuit exports power at the base-year peak. Load growth scales loads only, not generation.')] if test]
+	for plan in ('CWP', 'Long-range'):
+		amounts = [row[7] for row in projects if row[1] == plan]
+		if '' in amounts:
+			known = sum(amount for amount in amounts if amount != '')
+			notes.append(f'{plan} includes unpriced work. The priced subtotal is ${known:,}. Affected totals are blank.')
 	# Tables and download files.
 	limitText = {'Low voltage': f'{limits["Low voltage"]:g} V min', 'High voltage': f'{limits["High voltage"]:g} V max', **{k: f'{v:g}%' for k, v in limits.items() if 'voltage' not in k}}
-	codeRows = [[c, RUS_CODES[c]] + [sum(p[7] or 0 for p in projects if p[2] == c and p[1] == plan) for plan in ('CWP', 'Long-range')] for c in sorted({p[2] for p in projects})]
+	codeRows = [[c, RUS_CODES[c]] + [_totalCost(p[7] for p in projects if p[2] == c and p[1] == plan) for plan in ('CWP', 'Long-range')] for c in sorted({p[2] for p in projects})]
 	shown = sorted({0, len(yearRows) - 1} | set(range(1, min(cwpYears, len(yearRows) - 1) + 1))) # loading table: base year, each CWP year and the last year solved
 	outData = {
 		'notes': notes,
 		'summaryHeadings': ['Feeder', 'Base year', 'Circuit kW at base', 'Growth (%/yr)', 'CWP projects', 'CWP cost ($)', 'Long-range projects', 'Long-range cost ($)'],
-		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], growth * 100, sum(p[1] == 'CWP' for p in projects), sum(r[2] for r in codeRows),
-			sum(p[1] == 'Long-range' for p in projects), sum(r[3] for r in codeRows)]],
+		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], growth * 100, sum(p[1] == 'CWP' for p in projects), _totalCost(r[2] for r in codeRows),
+			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows)]],
 		'projectHeadings': ['Year needed', 'Plan', 'RUS code', 'Element', 'Action', 'Quantity', 'Unit', 'Cost ($)', 'Justification'],
 		'projectValues': projects,
 		'codeHeadings': ['RUS code', 'Description', 'CWP cost ($)', 'Long-range cost ($)'],
@@ -279,6 +324,7 @@ def _tests():
 	rows = planProjects({('Line', n): (1, 90) for n in lines}, {('Line', 'a'): 96, ('Line', 'b'): 120},
 		lines, {}, {'Line': 80}, {'Line': 1000})
 	assert rows[0][3:7] == ['Reconductor 2 section(s) to at least 300 A', 3, 'mi', 3000], rows
+	assert _totalCost([3000, '']) == '' and _totalCost([3000, 0]) == 3000
 	modelLoc = Path(__neoMetaModel__._omfDir, 'data', 'Model', 'admin', 'Automated Testing of ' + modelName)
 	try:
 		shutil.rmtree(modelLoc)
@@ -295,6 +341,7 @@ def _tests():
 	assert {tuple(p[:3]) for p in out['projectValues']} == {(2028, 'CWP', 300), (2028, 'CWP', 604), (2034, 'Long-range', 500)}, out['projectValues']
 	assert out['summaryValues'][0][4:7] == [3, 521098, 4], 'Two reconductoring runs (2.26 mi) and one voltage project in the CWP; substation work in the long-range plan.'
 	assert 125 < max(r[5] for r in out['violationValues'] if r[1] == 'sub_xfmr') < 135, 'sub_xfmr loading is % of nameplate kVA (about 119% on OpenDSS normhkva).'
+	assert any(r[:2] == ['Low voltage', 'bus3118'] and r[3] == 2028 for r in out['violationValues']), 'Check the new data center at bus3118 from its first year in service.'
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
 	assert set(out['fileNames']) == {'PPID.txt', 'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv'}, out['fileNames']

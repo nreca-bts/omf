@@ -17,9 +17,8 @@ Choose **transformerPairing** from the New Model menu and give the model a name.
 | `reactivePowerData_AMI.csv` | Reactive power, 11,520 × 200 |
 | `CustomerIDs_AMI.csv` | 200 customer IDs, `customer_0` to `customer_199` |
 | `CustomerLatLon.csv` | 200 coordinate pairs in projected units |
-| `TransformerLabelsErrors_AMI.csv` | The current transformer label for each customer (74 transformers), with two deliberate errors: `customer_2` is labeled 449 instead of 1, and `customer_33` is labeled 124 instead of 59 |
 
-On every run the model also copies `TransformerLabelsTrue_AMI.csv` (the correct labels for the demo) into the model folder.
+With the example inputs unchanged, the model reads current assignments from `TransformerLabelsErrors_AMI.csv` and verified assignments from `TransformerLabelsTrue_AMI.csv` in the example folder. Two assignments in the current file are deliberately wrong. Customer 2 has label 449 instead of 1 and customer 33 has 124 instead of 59.
 
 The default algorithm is **Reactive Power**. Click **Run Model**.
 
@@ -30,13 +29,15 @@ The default algorithm is **Reactive Power**. Click **Run Model**.
 | Voltage AMI - Data Input File (`voltageDataFileName`) | `voltageData_AMI.csv` | V | Voltage time series for each customer. |
 | Real Power - AMI Data Input File (`realPowerDataFileName`) | `realPowerData_AMI.csv` | W | Real power time series for each customer. |
 | Customer ID Data - AMI Data Input File (`customerIDDataFileName`) | `CustomerIDs_AMI.csv` | - | Customer IDs, in the same order as the data columns. |
+| Current Transformer Labels (`transformerLabelsDataFileName`) | blank | integer | Required for custom data. Provide one assignment for each customer in the same order as the AMI columns. |
+| Verified Labels (`verifiedLabelsDataFileName`) | blank | integer | Optional reference assignments for measuring accuracy. |
 | Choose Algorithm: Customer Distance Based or Reactive Power Based (`algorithm`) | Reactive Power (`reactivePower`) | - | **Reactive Power** uses voltage, real power and reactive power. **Customer LatLong** (`customerLatLong`) uses voltage, real power and customer coordinates. |
-| Customer Latitude & Longitutde - AMI Data Input File (`customerLatLongDataFileName`) | `CustomerLatLon.csv` | coordinate units | Customer locations. Used only by Customer LatLong. |
+| Customer Coordinates - AMI Data Input File (`customerLatLongDataFileName`) | `CustomerLatLon.csv` | coordinate units | Customer locations. Used only by Customer LatLong. |
 | Reactive Power - AMI Data Input File (`reactivePowerDataFileName`) | `reactivePowerData_AMI.csv` | VAr | Reactive power time series for each customer. Used only by Reactive Power. |
 
 The form always shows both the coordinate and reactive power uploads, whichever algorithm is selected. An uploaded file replaces the copy of the default file in the model folder.
 
-The current transformer labels (`TransformerLabelsErrors_AMI.csv`) and the ground-truth labels (`TransformerLabelsTrue_AMI.csv`) are not form inputs. They always come from the demo data set.
+Leave both label uploads blank to run the example. The model uses the bundled assignments only if the customer IDs and each measurement file for the selected algorithm match the example byte for byte. After you upload current labels, scoring requires a separate verified label file. Clear any previous verified file when switching to new data.
 
 ### Input file formats
 
@@ -47,7 +48,7 @@ All files are CSVs **without a header row**. Each customer must be in the same p
 - row *i* of the coordinate file
 - entry *i* of the transformer label file
 
-The model does not check file shapes. Mismatched files cause errors during the run.
+The model checks dimensions and customer ID uniqueness before running. It cannot detect a different customer order in files with matching dimensions. Include at least two customers and 385 time steps for a full window of 384 voltage differences.
 
 **Voltage, real power and reactive power files.** Each row is one time step and each column is one customer. All three files must have the same number of rows and columns. Voltages must be in volts, not per unit. Each customer's average voltage is matched to the nearest of 120 V, 240 V or 7,200 V. The run fails if the rounded average differs from that nearest level by more than 80% of it (for example, a 507 V average or a per-unit value near 1.0). Missing readings can be left as empty cells; the demo voltage file has 4,375 of them. The demo files have 11,520 rows. Example (first values of `voltageData_AMI.csv`):
 
@@ -61,7 +62,7 @@ Example (first values of `realPowerData_AMI.csv`):
 542.9478327238178,901.852451341497,553.5699190844781,989.0825117271427,...
 ```
 
-**Customer ID file.** One ID per line, in column order. Example from `CustomerIDs_AMI.csv`:
+**Customer ID file.** One unique, nonempty ID per line, in column order. Leading zeros are preserved. Example from `CustomerIDs_AMI.csv`:
 
 ```text
 customer_0
@@ -77,7 +78,7 @@ customer_2
 291283.39,2237805.37
 ```
 
-**Transformer label file (demo only).** A single row of integer transformer labels, one per customer. Example from `TransformerLabelsErrors_AMI.csv`:
+**Current and verified transformer labels.** Use one row of nonnegative integer labels per file, one label per customer. Customers on the same transformer share a label. The following values come from `TransformerLabelsErrors_AMI.csv`.
 
 ```text
 1,1,449,511,511,511,511,449,449,449,182,182,...
@@ -106,15 +107,15 @@ Only customers whose label changed are listed. A **negative** predicted label (-
 - `Total transformer improvement`
 - `Improvement percentage`
 
-The numbers come from comparing the original and predicted groupings with the demo ground-truth labels. This table is always shown.
+This table appears only when verified labels are available. If the original grouping was correct, the counts still appear and the percentage is `N/A` because the starting error count is zero.
 
 The raw output files listed below the outputs include:
 
 - `outputs_ChangedCustomers_M2T.csv`
-- `outputs_ImprovementStats.csv`
+- `outputs_ImprovementStats.csv` when verified labels are available
 - `outputs_RankedFlaggedTransformers.csv`: the transformers flagged at the 0.7 threshold, in label order (despite the name, not ranked)
 - `CCThresholdSweep_NumFlaggedTrans_LINE.png`
-- the full label table: `outputs_PredictedTransformerLabels.csv` for Reactive Power, or `outputsAll_M2T_NoQ.csv` for Customer LatLong. This table also has an `Actual Transformer Labels` column.
+- the full label table: `outputs_PredictedTransformerLabels.csv` for Reactive Power, or `outputsAll_M2T_NoQ.csv` for Customer LatLong. The `Actual Transformer Labels` column appears only when verified labels are available.
 - pickled regression matrices (`r2AffinityMatrix.pkl`, `regRDistMatrix.pkl`, `mseMatrix.pkl` and others)
 
 ## Methodology
@@ -122,12 +123,12 @@ The raw output files listed below the outputs include:
 Both algorithms share the first three steps.
 
 1. **Per unit and differencing.** Each customer's voltage is divided by the nearest base voltage (120, 240 or 7,200 V). The model then takes the change from one time step to the next.
-2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. The median over all windows is used for each pair, and customers with missing data in a window are left out of that window.
+2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. Each window excludes customers with missing or constant voltage changes. Each customer must share at least one usable window with another customer. The model takes the median correlation for each pair over the usable windows.
 3. **Flagging.** The model sweeps thresholds from 0.25 to 0.91 and counts flagged transformers at each one (the plot). At the fixed threshold of 0.7, every transformer with a customer pair correlated below 0.7 is flagged. A transformer with only one customer is never flagged.
 4. **Reassignment.**
     - **Reactive Power.** For each pair of customers, a linear regression of the difference between their voltages on their real and reactive currents (P/V and Q/V) estimates the resistance and reactance "distance" between them, along with a mean squared error (MSE). Pairs whose MSE is more than 0.02 above the smallest MSE are treated as far apart.
         - On each flagged transformer, a customer that correlates with none of its labeled neighbors is either given its own new transformer or grouped with the customers within a reactance distance of 0.046.
-        - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
+        - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, or no other transformer exists, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
         - The majority group keeps its label.
     - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. Each customer on a flagged transformer is paired with the customer that has the lowest MSE and takes that customer's transformer label. The move is rejected if:
         - the two customers' voltage correlation is below 0.7, or
@@ -135,7 +136,7 @@ Both algorithms share the first three steps.
 
         When a move is rejected, the customer gets a new negative label. The exception is a customer who is the last one left on its original transformer, who keeps the original label.
 
-5. **Scoring.** The predicted labels and the original labels are each compared with the ground-truth labels to count incorrectly grouped transformers.
+5. **Optional scoring.** When verified labels are available, the model compares each original and predicted group with the verified groups and counts incorrectly grouped transformers.
 
 These parameters are fixed in the solver code and cannot be changed from the form:
 
@@ -147,8 +148,7 @@ These parameters are fixed in the solver code and cannot be changed from the for
 
 ## Assumptions and Limitations
 
-- **Only the demo data gives meaningful results.** The current transformer labels and the ground truth cannot be uploaded. The model always uses the demo files `TransformerLabelsErrors_AMI.csv` and `TransformerLabelsTrue_AMI.csv`. Your own AMI data is checked against the demo's 200-customer labels, so a different number of customers causes an error. The same number of customers gives results that do not describe your system.
-- **Improvement Stats always use the demo ground truth.** The table does not measure accuracy for user data.
+- **Customer order matters.** Use the same customer order for all inputs. The label files identify customers by position.
 - **Simultaneous data needed.** Every customer needs data at the same time steps. The demo has 11,520 time steps for 200 customers.
 - **Voltage levels.** Voltages must be close to 120, 240 or 7,200 V, or the run fails.
 - **Distance units.** The 300-unit distance limit assumes projected coordinates such as feet or meters. Coordinates in degrees make the limit ineffective.

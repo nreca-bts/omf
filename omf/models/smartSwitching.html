@@ -135,15 +135,19 @@
 				<input type="text" id="maxFaultLength" name="maxFaultLength" value="{{allInputDataDict.maxFaultLength}}">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">KWH Cost<span class="classic">KWH cost parameter for calculating outage costs.</span></label>
+				<label class="tooltip">Customer Load (kW)<span class="classic">Average kW per interrupted customer. Leave blank to omit lost sales and totals when load is unknown.</span></label>
+				<input type="text" id="average_load_kw" name="average_load_kw" value="{{allInputDataDict.average_load_kw | default('')}}" pattern="^\d+\.?\d*$">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Energy Price ($/kWh)<span class="classic">Revenue per kWh of interrupted sales.</span></label>
 				<input type="text" id="kwh_cost" name="kwh_cost" value="{{allInputDataDict.kwh_cost}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Restoration Cost<span class="classic">Restoration cost parameter for calculating outage costs.</span></label>
+				<label class="tooltip">Restoration Cost ($/s)<span class="classic">Labor cost per second of outage, including momentary events.</span></label>
 				<input type="text" id="restoration_cost" name="restoration_cost" value="{{allInputDataDict.restoration_cost}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Average Hardware Cost<span class="classic">Average hardware cost parameter for calculating outage costs.</span></label>
+				<label class="tooltip">Hardware Cost ($/event)<span class="classic">Average hardware cost per outage event.</span></label>
 				<input type="text" id="average_hardware_cost" name="average_hardware_cost" value="{{allInputDataDict.average_hardware_cost}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
@@ -164,7 +168,7 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
-		<p class="reportTitle">Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dotted Lines)</p>
+		<p class="reportTitle">Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dashed Lines)</p>
 		<div id="feederChart" class="content" style="margin-top:0px">
 			<img id="feederChartImage" style="width:980px" />
 			<script>gebi("feederChartImage").src = "data:image/png;base64," + allOutputData["feeder_chart.png"]</script>

@@ -35,14 +35,15 @@ All inputs are under **Model Specifications**.
 | Restoration Dist. Param. 1 (`restorationDistParam1`) | 1.0 | depends on distribution | `eventgen` `restoration_dist_param_1`. |
 | Restoration Dist. Param. 2 (`restorationDistParam2`) | 1.0002778 | depends on distribution | `eventgen` `restoration_dist_param_2`. |
 | Maximum Fault Length (`maxFaultLength`) | 10000 | seconds | Upper limit on the length of any generated outage (`eventgen` `max_outage_length`). Random mode only. |
-| KWH Cost (`kwh_cost`) | 1 | intended as $/kWh | Not used by the current calculation. See Limitations. |
+| Customer Load (`average_load_kw`) | blank | kW per interrupted customer | Enter an estimated average load to price lost sales. |
+| Energy Price (`kwh_cost`) | 1 | $/kWh | Revenue per kWh of interrupted sales. |
 | Restoration Cost (`restoration_cost`) | 1 | $ per second of outage | Multiplied by the total outage duration in seconds. |
 | Average Hardware Cost (`average_hardware_cost`) | 1 | $ per outage event | Multiplied by the number of outage events. |
 | Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The simulation stops 12 months and 1 week later, at midnight. |
 | Fault type (`faultType`) | `TLG` | - | GridLAB-D fault type applied to every event, for example `SLG-A`, `DLG-AB`, `LL-BC`, `TLG` or `OC-A`. This is a free-text field. The same codes are listed in the Fault Type Filter of the [outageCost](Models-~-outageCost.md) model. |
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 60 | seconds | Events longer than this count as sustained interruptions (SAIDI, SAIFI). Events at or below it count as momentary interruptions (MAIFI). |
 
-KWH Cost, Restoration Cost, Average Hardware Cost and Sustained Outage Threshold must be non-negative numbers. The four distribution parameters are required.
+Enter nonnegative values for the prices, customer load and sustained outage threshold. Fractional seconds are allowed. The four distribution parameters are required.
 
 ### Input file formats
 
@@ -50,7 +51,7 @@ KWH Cost, Restoration Cost, Average Hardware Cost and Sustained Outage Threshold
 
 - `Start`: outage start, `YYYY-MM-DD HH:MM:SS`.
 - `Finish`: outage end, `YYYY-MM-DD HH:MM:SS`.
-- `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. Both numbers must include a decimal point. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
+- `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
 
 Each row is matched to the line it lies on, then replayed as a manual GridLAB-D outage on that line. Events must fall inside the simulated period that starts at Simulation Start Time.
 
@@ -64,14 +65,14 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 ### Outputs
 
-**Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dotted Lines).** A PNG drawing of the feeder network with the recloser in place. The layout is a force-directed (Kamada-Kawai) layout, not the feeder's geographic coordinates. In the current version all edges are drawn the same way (black, dashed) and the added recloser is not highlighted in pink. See Limitations.
+**Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dashed Lines).** A PNG drawing of the feeder network with the recloser in place. The layout is a force-directed (Kamada-Kawai) layout, not the feeder's geographic coordinates.
 
-**Outage Cost Comparison.** A table with a No-Recloser column and a Recloser column. Values are whole numbers with no currency symbol:
+**Outage Cost Comparison.** The two columns compare each scenario in dollars, rounded to cents for display.
 
-- **Lost kWh Sales:** SAIDI (hours) x number of customers x average meter nominal voltage. See Methodology.
-- **Restoration Labor Cost:** total duration in seconds of all events in that run, except events on the recloser line, x Restoration Cost.
-- **Restoration Hardware Cost:** number of events in the with-recloser run x Average Hardware Cost.
-- **Outage Cost:** the sum of the three rows above.
+- **Lost kWh Sales** equals sustained customer-hours interrupted × Customer Load × Energy Price.
+- **Restoration Labor Cost** equals the total event duration in seconds × Restoration Cost.
+- **Restoration Hardware Cost** equals that scenario’s event count × Average Hardware Cost.
+- **Outage Cost** sums the three components before rounding.
 
 **Change in SAIDI/SAIFI and MAIFI Values.** Two bar charts. The left chart shows `noRecl-SAIDI`, `noRecl-SAIFI`, `recl-SAIDI` and `recl-SAIFI`. The right chart shows `noRecl-MAIFI` and `recl-MAIFI`. SAIDI is in hours per customer. SAIFI and MAIFI are interruptions per customer over the analyzed year. A lower `recl-` bar means the recloser reduced the index.
 
@@ -85,7 +86,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 *An earlier screenshot of this chart. The current chart has no legend, and it adds the subplot titles Failure Distribution and Restoration Distribution and the axis titles listed above.*
 
-**Outage Timeline.** A stacked bar chart of the events in the with-recloser run. The x axis is the day of the year (0 to 364) of each event's finish time. The y axis is outage duration in seconds, with one stacked segment per event.
+**Outage Timeline.** The stacked bars group events in the with-recloser run by the day of year they end. January 1 is day 1. In a leap year December 31 is day 366. Each segment gives the event duration in seconds.
 
 **Raw output files.** These include the GridLAB-D reliability report `Metrics_Output.csv` (the event log of the last run), `costStatsCalc.html`, `feeder_chart.png`, the generated `.glm` files, and voltage, current and device-state recorder files.
 
@@ -93,31 +94,22 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 1. **Feeder preparation.** The model converts the feeder `.omd` to a GridLAB-D `.glm`. It adds a meter (group `METERTEST`) to every load with no parent, and puts every meter and triplex meter in that group, which defines the customers. Weather and schedule objects are removed. It adds the GridLAB-D reliability module (`maximum_event_length` 18000 s), a `metrics` object (SAIFI, SAIDI, CAIDI, ASAI, MAIFI; `report_interval` 1 yr), a `power_metrics` object (1 h base) and a `fault_check` object (`strictly_radial` true). The clock runs from Simulation Start Time to 12 months and 1 week later.
 2. **Random-fault mode, Run A (no recloser).** An `eventgen` object targets every object of the chosen line class with the chosen fault type, distributions, parameters and Maximum Fault Length. A random seed between 1 and 999 is set for each model run.
-3. **Random-fault mode, Run B (with recloser).** The line named in Recloser Location is replaced by a `recloser` object with `retry_time` 1 s and `max_number_of_tries` 3. Every Run A event that was not on that line is replayed as a manual `eventgen` outage with the same line, start and finish. Both runs therefore see the same faults, and only the number of customers each fault interrupts can change.
-4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row not on the recloser line becomes a manual `eventgen` outage. Run A is simulated without the recloser and Run B with it.
+3. **Random-fault mode, Run B (with recloser).** The line named in Recloser Location is replaced by a `recloser` object with `retry_time` 1 s and `max_number_of_tries` 3. Every Run A event that was not on that line is replayed as a manual `eventgen` outage with the same line, start and finish. If there are no eligible faults, the model skips the replay and reports zero interruptions in both scenarios.
+4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row is required. Run A is simulated without the recloser and Run B with it.
 5. **Indices.** For each run, the model reads the events in the first annual block of `Metrics_Output.csv`. N is the "Number of customers" reported by GridLAB-D. Events on the recloser line are excluded. Duration is finish minus start, in seconds.
    - SAIDI = sum over sustained events of (duration in hours x customers affected) / N
    - SAIFI = sum over sustained events of customers affected / N
    - MAIFI = sum over momentary events of customers affected / N
    - Sustained means duration > Sustained Outage Threshold. Momentary means duration <= threshold.
-6. **Costs.** Lost kWh Sales = SAIDI x N x (mean `nominal_voltage` of all meters and triplex meters). Restoration Labor Cost = (sum of event durations in seconds) x Restoration Cost. Restoration Hardware Cost = (number of Run B events) x Average Hardware Cost. Each value is truncated to an integer.
+6. **Costs.** Both runs exclude the replaced line. Labor and hardware include momentary events. Sales count only sustained events. For example, five customers interrupted for two hours at 1.5 kW each and $0.25/kWh yield $3.75 in lost sales. With Customer Load blank, the table shows N/A for lost sales and total cost unless sustained customer-hours or the price are zero.
 
 ## Assumptions and Limitations
 
 - One candidate recloser per run. The recloser replaces the whole named line, so that line's impedance is removed from the with-recloser case. Only `retry_time` and `max_number_of_tries` are set. There are no other coordination settings.
-- If Recloser Location does not match a line name exactly, no recloser is added and no warning is shown. The two runs are then the same circuit.
+- Recloser Location must identify an overhead, underground or triplex line by its exact name. A missing line or a bus name stops the comparison before simulation.
 - In random-fault mode, results are stochastic. A new random seed is drawn each run, there is no seed input, and there is no averaging over multiple runs.
-- With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser.
-- If no event is longer than the Sustained Outage Threshold, SAIFI is zero and the run fails with a division-by-zero error.
-- Sustained Outage Threshold must be a whole number of seconds. The form accepts a decimal such as `60.5`, but the run then fails.
+- With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser. Runs with only momentary interruptions have zero SAIDI and SAIFI.
 - Only events in the first GridLAB-D annual report interval are analyzed. That interval is 365 days long (with the default start it ends at 2000-12-31 00:00:00), so the extra week of simulation is not used.
-- The outage timeline has 365 day bins. An analyzed event that finishes on December 31 of a leap year (day 366) stops the run. This can happen when Simulation Start Time is in a leap year but later than January 1 at 00:00:00.
-- Cost calculation defects:
-  - KWH Cost is not used.
-  - Lost kWh Sales multiplies SAIDI by the average meter nominal voltage in volts, not by an energy quantity, so it is not a dollar value.
-  - Restoration Cost is applied per second of outage, not per hour, and includes momentary events.
-  - Restoration Hardware Cost uses the with-recloser event count in both columns, so the two values are always equal.
-- Feeder diagram defect: the code that marks the added recloser does not set edge types under the current networkx version. All edges are drawn black and dashed, and the added recloser is not shown in pink.
 - Outage Distribution Data chart defects:
   - Choosing Bernoulli or Beta for either distribution makes the run fail.
   - Uniform, Normal, Lognormal, Weibull and Triangle produce no usable curve.
@@ -125,8 +117,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
   - The Pareto curve treats Param. 1 as the shape and Param. 2 as the scale.
   - The Gamma curve uses 1/Param. 2 as its location, so Param. 2 = 0 makes the run fail.
 - CSV mode limitations:
-  - Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. A row that matches no line is passed to GridLAB-D with the line name `None`.
-  - Node coordinates are looked up by partial name match, which can pick the wrong node when one node name contains another.
+  - The model uses exact node names for line endpoints. Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. An unmatched location stops the run and appears in the error message.
 - The feeder must work with GridLAB-D's radial `fault_check` and must contain meters or parent-less loads. Otherwise the run stops with "No meters detected on the circuit".
 
 ## Related Models

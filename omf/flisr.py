@@ -1,9 +1,9 @@
 """
 Fault location, isolation, and service restoration (FLISR) on a GridLAB-D feeder: isolate a
 faulted line, then close tie switches to restore power to the isolated sections. The
-outageCost model uses flisr() for its after-FLISR reliability metrics.
+outageCost model uses switchingPlan() for its after-FLISR reliability metrics.
 """
-import re, json, os, tempfile, shutil
+import json, os, tempfile, shutil
 from os.path import join as pJoin
 import pandas as pd
 import networkx as nx
@@ -25,10 +25,10 @@ def getMaxSubtree(graph, start):
 	'helper function that returns all the nodes connected to a starting node in a graph'
 	visited, stack = set(), [start]
 	while stack:
-		vertex = str(stack.pop())
+		vertex = stack.pop()
 		if vertex not in visited:
 			visited.add(vertex)
-			stack.extend(graph[vertex] - visited)
+			stack.extend(graph.get(vertex, set()) - visited)
 	return visited
 
 def findPathToFault(graph, start, finish):
@@ -36,35 +36,31 @@ def findPathToFault(graph, start, finish):
 	stack = [(start, [start])]
 	while stack:
 		(vertex, path) = stack.pop()
-		for next in graph[(vertex)] - set(path):
+		for next in graph.get(vertex, set()) - set(path):
 			if next == finish:
 				yield path + [next]
 			else:
 				stack.append((next, path + [next]))
 
 def adjacencyList(tree):
-	'helper function which creates an adjacency list representation of graph connectivity'
-	adjacList = {}
+	"""Return the conducting links, available switches and vertices of the feeder."""
+	adjacency = {}
 	reclosers = []
-	vertices = set()
-	for key in tree.keys():
-		obtype = tree[key].get('object','')
-		if obtype.startswith('underground_line') or obtype.startswith('overhead_line') or obtype.startswith('triplex_line') or obtype.startswith('switch') or obtype.startswith('recloser') or obtype.startswith('transformer') or obtype.startswith('fuse') or obtype.startswith('regulator') or obtype.startswith('relay') or obtype.startswith('link') or obtype.startswith('fromTo') or obtype.startswith('line'):
-			if obtype.startswith('recloser'):
-				reclosers.append(tree[key])
-			if 'switch' in tree[key]:
-				if tree[key].get('switch','').startswith('y'):
-					reclosers.append(tree[key])
-			if 'from' in tree[key].keys() and 'to' in tree[key].keys():
-				if not tree[key]['from'] in adjacList.keys():
-					adjacList[tree[key]['from']] = set()
-					vertices.add(tree[key].get('from', ''))
-				if not tree[key]['to'] in adjacList.keys():
-					adjacList[tree[key]['to']] = set()
-					vertices.add(tree[key].get('to', ''))
-				adjacList[tree[key]['from']].add(tree[key]['to'])
-				adjacList[tree[key]['to']].add(tree[key]['from'])
-	return adjacList, reclosers, vertices
+	linkTypes = ('underground_line', 'overhead_line', 'triplex_line', 'switch', 'recloser',
+		'transformer', 'fuse', 'regulator', 'relay', 'link', 'fromTo', 'line')
+	for obj in tree.values():
+		kind = obj.get('object', '')
+		if 'from' not in obj or 'to' not in obj or not kind.startswith(linkTypes):
+			continue
+		if str(obj.get('status', '')).upper() == 'OPEN':
+			continue
+		if kind.startswith(('recloser', 'switch')) or str(obj.get('switch', '')).lower().startswith('y'):
+			reclosers.append(obj)
+		start, end = obj['from'], obj['to']
+		adjacency.setdefault(start, set()).add(end)
+		adjacency.setdefault(end, set()).add(start)
+	return adjacency, reclosers, set(adjacency)
+
 
 def removeRecloser(tree, treeCopy, recloser, bestReclosers, found):
 	'helper function which removes a recloser (closed switch) from the tree'
@@ -76,6 +72,9 @@ def removeRecloser(tree, treeCopy, recloser, bestReclosers, found):
 	
 	return tree, bestReclosers, found
 
+def _isSource(obj):
+	return obj.get('bustype') in ('SWING', 'SWING_PQ') or obj.get('name') == 'sourcebus'
+
 def cutoffFault(tree, faultedNode, bestReclosers, workDir, radial, buses):	
 	'Step 1: isolate the fault from all power sources'
 	tree2 = tree.copy()
@@ -83,7 +82,7 @@ def cutoffFault(tree, faultedNode, bestReclosers, workDir, radial, buses):
 		buses = []
 		# create a list of all power sources
 		for key in tree2.keys():
-			if bool(tree2[key].get('bustype','')) is True:
+			if _isSource(tree2[key]):
 				buses.append(tree[key]['name'])
 	# for each power source
 	# create a list to hold all the buses that cannot be isolated from the fault
@@ -94,13 +93,16 @@ def cutoffFault(tree, faultedNode, bestReclosers, workDir, radial, buses):
 		bus = buses[0]
 		# check to see if there is a path between the power source and the fault 
 		subtree = getMaxSubtree(adjacList, bus)
-		if faultedNode in subtree:
+		if faultedNode == bus:
+			badBuses.append(buses.pop(0))
+		elif faultedNode in subtree:
 			# find a path to the fault
+			found = False
 			path = findPathToFault(adjacList, bus, faultedNode)
 			for lis in path:
 				row = len(lis) - 1
 				# for each path, remove the recloser nearest to the fault
-				while row > -1:
+				while row > 0:
 					found = False
 					for recloser in reclosers:
 						if recloser['from'] == lis[row]:
@@ -119,7 +121,6 @@ def cutoffFault(tree, faultedNode, bestReclosers, workDir, radial, buses):
 				break
 			# if there is no way to isolate the fault, notify the user!
 			if found == False:
-				print('This system is unsolvable with respect to FLISR!')
 				badBuses.append(buses[0])
 				del (buses[0])
 		else:
@@ -133,24 +134,17 @@ def listPotentiallyViable(tree, tieLines, workDir):
 	# create the powered and unpowered subtrees
 	powered = set()
 	for key in tree.keys():
-		if (bool(tree[key].get('bustype','')) is True or tree[key].get('name','') == 'sourcebus'):
+		if _isSource(tree[key]):
 			powered |= getMaxSubtree(adjacList, tree[key]['name'])
-	print(powered)
 	unpowered = vertices - powered
-	print(unpowered)
 	
-	# create a list of dict objects that represents the subset of potentially viable open switches
+	# Preserve CSV order when several ties can reconnect an unpowered section.
 	potentiallyViable = []
-	tie_row_count = tieLines.shape[0]
-	print(tie_row_count)
-	entry = 0
-	while entry < tie_row_count:
-		if (str(tieLines.loc[entry, 'to']) in unpowered) and (str(tieLines.loc[entry, 'from']) in powered):
-			potentiallyViable.append({'object':tieLines.loc[entry, 'object'], 'phases':tieLines.loc[entry, 'phases'], 'name':tieLines.loc[entry, 'name'], 'from':tieLines.loc[entry, 'from'], 'to':tieLines.loc[entry, 'to']})
-		if (str(tieLines.loc[entry, 'from']) in unpowered and str(tieLines.loc[entry, 'to']) in powered):
-			potentiallyViable.append({'object':tieLines.loc[entry, 'object'], 'phases':tieLines.loc[entry, 'phases'], 'name':tieLines.loc[entry, 'name'], 'from':tieLines.loc[entry, 'from'], 'to':tieLines.loc[entry, 'to']})
-		entry += 1
-
+	for values in tieLines.itertuples(index=False, name=None):
+		tie = dict(zip(tieLines.columns, values))
+		start, end = tie['from'], tie['to']
+		if (start in powered and end in unpowered) or (end in powered and start in unpowered):
+			potentiallyViable.append(tie)
 	return unpowered, powered, potentiallyViable
 
 def chooseOpenSwitch(potentiallyViable):
@@ -177,13 +171,17 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 			adjacList, reclosers, vertices = adjacencyList(tree)
 			# check if the faulted node is in the same subtree as the node connected to the unpowered subtree
 			subtree = getMaxSubtree(adjacList, tieNode)
-			if faultedNode in subtree:
+			if tieNode == faultedNode:
+				goTo3 = True
+				del potentiallyViable[0]
+			elif faultedNode in subtree:
 				# find a path between the switch and the fault
+				found = False
 				path = findPathToFault(adjacList, tieNode, faultedNode)
 				for lis in path:
 					row = len(lis) - 1
 					# open the recloser nearest to the fault
-					while row > -1:
+					while row > 0:
 						found = False
 						for recloser in reclosers:
 							if recloser['to'] == lis[row]:
@@ -232,22 +230,43 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 		terminate = True
 	return tree, potentiallyViable, tieLines, bestTies, bestReclosers, goTo2, goTo3, terminate, index
 
-def coordsFromString(entry):
-	'helper function to take a location string to two integer values'
-	p = re.compile(r'-?\d+\.\d+')  # Compile a pattern to capture float values
-	coord = [float(i) for i in p.findall(str(entry))]  # Convert strings to float
-	coordLat = coord[0]
-	coordLon = coord[1]
-	return coordLat, coordLon, coord
+def _readTies(path):
+	"""Treat names and endpoints as identifiers, including numeric strings with leading zeroes."""
+	return pd.read_csv(path, dtype=str, keep_default_na=False)
 
-def nodeToCoords(outageMap, nodeName):
-	'get the latitude and longitude of a given node in string format'
-	coords = ''
-	for key in outageMap['features']:
-		if (nodeName in key['properties'].get('name','')):
-			current = key['geometry']['coordinates']
-			coord1, coord2, coords = coordsFromString(current)
-	return coords
+def switchingPlan(tree, tieLines, faultedLine, radial='True'):
+	"""Run the switching topology calculation without I/O or a power flow.
+	The caller can reuse the original feeder and ties for independent faults.
+	"""
+	line = next((obj for obj in tree.values() if 'from' in obj and 'to' in obj
+		and obj.get('name') is not None and str(obj['name']) == str(faultedLine)), None)
+	if line is None:
+		return None
+	fault = line['from']
+	# Switching removes or inserts links but does not mutate their attributes.
+	if str(line.get('status', '')).upper() == 'OPEN':
+		tree, opened, badBuses = tree.copy(), [], []
+	else:
+		tree, opened, badBuses = cutoffFault(tree.copy(), fault, [], None, radial, None)
+	tieLines = tieLines.copy()
+	closed = []
+	index = 0
+	while True:
+		unpowered, powered, viable = listPotentiallyViable(tree, tieLines, None)
+		if not opened or badBuses or fault in powered:
+			break
+		while viable:
+			tree, viable, tieLines, closed, opened, changed, _, _, index = addTieLines(
+				tree, fault, viable, unpowered, powered, chooseOpenSwitch(viable), tieLines,
+				closed, opened, None, False, False, False, index, radial)
+			if changed:
+				break
+		else:
+			break
+	# A missing cut or a remaining path from a source cannot justify restoration credit.
+	isolated = bool(opened) and not badBuses and fault not in powered and line['to'] not in powered
+	return {'tree': tree, 'tieLines': tieLines, 'line': line, 'bestReclosers': opened,
+		'bestTies': closed, 'powered': powered, 'isolated': isolated}
 
 def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 	'''Run the FLISR algorithm to isolate the fault and restore power.
@@ -260,50 +279,14 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
 
-	# find a node associated with the faulted line
-	faultedNode = ''
-	faultedNode2 = ''
-	for key in tree.keys():
-		if tree[key].get('name','') == faultedLine:
-			faultedNode = tree[key]['from']
-			faultedNode2 = tree[key]['to']
-
-	busNodes = []
-	for key in tree.keys():
-		if tree[key].get('bustype','') == 'SWING':
-			busNodes.append(tree[key]['name'])
-
-	# initialize the list of ties closed and reclosers opened
-	bestTies = []
-	bestReclosers = []
-
-	# Step 1
-	tree, bestReclosers, badBuses = cutoffFault(tree, faultedNode, bestReclosers, workDir, radial, None)
-
-	# read in the set of tie lines in the system as a dataframe
-	tieLines = pd.read_csv(pathToTieLines)
-
-	# start the restoration piece of the algorithm
-	index = 0
-	terminate = False
-	goTo4 = False
-	goTo3 = False
-	goTo2 = True
-	while terminate == False:
-		# Step 2
-		if goTo2 == True:
-			goTo2 = False
-			goTo3 = True
-			unpowered, powered, potentiallyViable = listPotentiallyViable(tree, tieLines, workDir)
-		# Step 3
-		if goTo3 == True:
-			goTo3 = False
-			goTo4 = True
-			openSwitch = chooseOpenSwitch(potentiallyViable)
-		# Step 4
-		if goTo4 == True:
-			goTo4 = False
-			tree, potentiallyViable, tieLines, bestTies, bestReclosers, goTo2, goTo3, terminate, index = addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSwitch, tieLines, bestTies, bestReclosers, workDir, goTo2, goTo3, terminate, index, radial)
+	plan = switchingPlan(tree, _readTies(pathToTieLines), faultedLine, radial)
+	if plan is None:
+		raise ValueError(f"Faulted line {faultedLine!r} was not found in the feeder.")
+	tree, tieLines = plan['tree'], plan['tieLines']
+	bestTies, bestReclosers = plan['bestTies'], plan['bestReclosers']
+	powered = plan['powered']
+	busNodes = [obj['name'] for obj in tree.values() if _isSource(obj)]
+	index = len(bestTies)
 	# Run powerflow on the optimal solution
 	biggestKey = max([safeInt(x) for x in tree.keys()])
 	tree[str(biggestKey*10 + index + 1)] = {'module':'powerflow','solver_method':'FBS'}
@@ -353,7 +336,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 		for key in bestReclosers:
 			print(key)
 			index += 1
-			tree[str(biggestKey*10 + index)] = {'object':key.get('object',''), 'phases':key.get('phases',''), 'name':key.get('name',''), 'from':key.get('from',''), 'to':key.get('to','')}
+			tree[str(max(map(safeInt, tree)) + 1)] = key.copy()
 		# type: (dict) -> None
 		"""Insert additional latitude and longitude data into the dictionary."""
 		print("Force laying out the graph...")
@@ -421,70 +404,44 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 			})
 		outageMap = geoJsonDict
 
-		# outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
+		# Use exact node IDs from the base geometry. Names on later line
+		# overlays can contain node IDs, and coordinates can be integers.
+		coordinates = {str(node): [pos[1], pos[0]] for node, pos in node_positions.items()}
 
-		Dict = {}
-		Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(faultedNode)), nodeToCoords(outageMap, str(faultedNode2))]}
-		Dict['type'] = 'Feature'
-		Dict['properties'] = {'name': 'faultedLine',
-							  'edgeColor': 'red'}
-		outageMap['features'].append(Dict)
+		def addLine(link, color, name=None):
+			start = coordinates.get(str(link.get('from')))
+			end = coordinates.get(str(link.get('to')))
+			if start is None or end is None:
+				return
+			outageMap['features'].append({
+				'type': 'Feature',
+				'geometry': {'type': 'LineString', 'coordinates': [start, end]},
+				'properties': {'name': name or link.get('name', ''), 'edgeColor': color}
+			})
 
-		row = 0
-		while row < len(bestTies):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(bestTies[row]['from'])), nodeToCoords(outageMap, str(bestTies[row]['to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': bestTies[row]['name'],
-								  'edgeColor': 'yellow'}
-			outageMap['features'].append(Dict)
-			row += 1
+		def addPoint(node, color, name):
+			if str(node) in coordinates:
+				outageMap['features'].append({
+					'type': 'Feature',
+					'geometry': {'type': 'Point', 'coordinates': coordinates[str(node)]},
+					'properties': {'name': name, 'pointColor': color}
+				})
 
-		row = 0
-		while row < len(tieLines):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(tieLines.loc[row, 'from'])), nodeToCoords(outageMap, str(tieLines.loc[row, 'to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': str(tieLines.loc[row, 'name']),
-								  'edgeColor': 'purple'}
-			outageMap['features'].append(Dict)
-			row += 1
-
-		row = 0
-		while row < len(bestReclosers):
-			Dict = {}
-			Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(bestReclosers[row]['from'])), nodeToCoords(outageMap, str(bestReclosers[row]['to']))]}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': bestReclosers[row]['name'],
-								  'edgeColor': 'cyan'}
-			outageMap['features'].append(Dict)
-			row += 1
-
-		for key in tree:
-			if tree[key].get('object','') == 'recloser':
-				Dict = {}
-				Dict['geometry'] = {'type': 'LineString', 'coordinates': [nodeToCoords(outageMap, str(tree[key].get('from', ''))), nodeToCoords(outageMap, str(tree[key].get('from', '')))]}
-				Dict['type'] = 'Feature'
-				Dict['properties'] = {'name': str(tree[key].get('name', '')),
-								  'edgeColor': 'blue'}
-				outageMap['features'].append(Dict)
-			if tree[key].get('name', '') in powered:
-				Dict = {}
-				Dict['geometry'] = {'type': 'Point', 'coordinates': nodeToCoords(outageMap, str(tree[key].get('name', '')))}
-				Dict['type'] = 'Feature'
-				Dict['properties'] = {'name': tree[key].get('name', ''),
-								  'pointColor': 'silver'}
-				outageMap['features'].append(Dict)
-
-		row = 0
-		while row < len(busNodes):
-			Dict = {}
-			Dict['geometry'] = {'type': 'Point', 'coordinates': nodeToCoords(outageMap, str(busNodes[row]))}
-			Dict['type'] = 'Feature'
-			Dict['properties'] = {'name': 'swingbus' + str(row+1),
-								  'pointColor': 'orange'}
-			outageMap['features'].append(Dict)
-			row += 1
+		addLine(plan['line'], 'red', 'faultedLine')
+		for tie in bestTies:
+			addLine(tie, 'yellow')
+		for tie in tieLines.to_dict('records'):
+			addLine(tie, 'purple')
+		for device in bestReclosers:
+			addLine(device, 'cyan')
+		openedNames = {device.get('name') for device in bestReclosers}
+		for obj in tree.values():
+			if obj.get('object') == 'recloser' and obj.get('name') not in openedNames:
+				addLine(obj, 'blue')
+			if obj.get('name') in powered:
+				addPoint(obj['name'], 'silver', obj['name'])
+		for index, bus in enumerate(busNodes, 1):
+			addPoint(bus, 'orange', 'swingbus' + str(index))
 
 		if not os.path.exists(workDir):
 			os.makedirs(workDir)
@@ -497,7 +454,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 		with open(pJoin(workDir,'geoDict.js'),'w') as outFile:
 			json.dump(outageMap, outFile, indent=4)
 
-	return {'bestReclosers':bestReclosers, 'bestTies':bestTies, 'switchStatsHtml': switchStatsHtml, 'powered': powered}
+	return {'bestReclosers':bestReclosers, 'bestTies':bestTies, 'switchStatsHtml': switchStatsHtml, 'powered': powered, 'isolated': plan['isolated']}
 
 def _tests():
 	''' Isolate a fault on the Olin Barre test feeder and check that tie switches restore power. '''

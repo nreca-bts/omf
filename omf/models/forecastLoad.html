@@ -10,7 +10,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<!-- Required Inputs -->
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-forecastLoad" target="_blank">Help?</a></label>
@@ -33,7 +33,7 @@
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Mode<span class="classic">Backtest compares several day-ahead forecasting methods with the actual load over your history. Peak Likelihood forecasts the three days after your history with neural networks and estimates the likelihood that tomorrow sets the month's peak.</span></label>
+				<label class="tooltip">Mode<span class="classic">Backtest compares several day-ahead forecasting methods with the actual load over your history. Peak Likelihood forecasts the three days after your history with neural networks and compares tomorrow’s peak with the month so far and any later forecast days in the same month.</span></label>
 				<select id="mode" name="mode" onchange="showMode()">
 					<option value="backtest">Backtest</option>
 					<option value="peakLikelihood" {% if peak %}selected{% endif %}>Peak Likelihood</option>
@@ -92,7 +92,7 @@
 				</div>
 				<div class="shortInput">
 					<label>Rolling Window (number of weeks)</label>
-					<input type="text" id="rollingWindow" name="rollingWindow" value="{{allInputDataDict.rollingWindow|default(4)}}" pattern="[1-9][0-9]{0,8}" required="required">
+					<input type="number" min="2" step="1" id="rollingWindow" name="rollingWindow" value="{{allInputDataDict.rollingWindow|default(4)}}" required="required">
 				</div>
 			</div>
 			<div class="peakLikelihood">
@@ -116,7 +116,7 @@
 					<label class="tooltip">New Model?<span class="classic">Would you like to run new neural net models (True) or use the model loaded?</span></label>
 					<select id="newModel" name="newModel">
 						<option value="True" {{ 'selected' if allInputDataDict.newModel == 'True' }}>True</option>
-						<option value="False" {{ 'selected' if allInputDataDict.newModel|default('False') == 'False' }}>False</option>
+						<option value="False" {{ 'selected' if allInputDataDict.newModel != 'True' }}>False</option>
 					</select>
 				</div>
 				{% for day in ['one', 'two', 'three'] %}
@@ -145,11 +145,14 @@
 	<div class="tightContent">
 		<div id="loadPredictions"></div>
 		<script>
-			// Show local times, as month_start is read as local midnight.
-			Highcharts.setOptions({global:{useUTC:false}})
+			// These are fixed 24-hour days. Local daylight saving changes must not shift them.
+			// Older results store a display date rather than an ISO date.
+			const month = allOutputData.month_start
+			const monthStart = Date.parse(/^\d{4}-/.test(month) ? month : month + ' UTC')
+			Highcharts.setOptions({global:{useUTC:true}})
 			new Highcharts.Chart({"credits":{"enabled":false},
 				"plotOptions":{
-					"series":{"animation":false, "shadow":false, "pointStart":Date.parse(allOutputData.month_start), "pointInterval":3600000},
+					"series":{"animation":false, "shadow":false, "pointStart":monthStart, "pointInterval":3600000},
 					"line":{"marker":{"enabled":false}},
 					"area":{"stacking":true, "lineWidth":0, "shadow":false, "marker":{"enabled":false}, "enableMouseTracking":false, "showInLegend":false}},
 				"xAxis":{"tickColor":"#D3D3D3", "lineColor":"gray", "type":"datetime", "dateTimeLabelFormats":{"month":'%b', "year":''}},
@@ -179,22 +182,22 @@
 		</script>
 	</div>
 	<div class="content detailsContainer" style="margin-top:0px">
-		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">{{allOutputDataDict.peak_percent_chance}}% likelihood that tomorrow is a local peak</p>
+		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">{{allOutputDataDict.peak_percent_chance}}% chance that tomorrow sets a new peak for the month through {{allOutputDataDict.peak_comparison_end|default("the forecast window")}}.</p>
 	</div>
 	<div class="content detailsContainer" style="margin-top:0px">
-		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">Tomorrow's peak is higher than {{allOutputDataDict.quantile}}% of all other historical loads for this month.</p>
+		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">Tomorrow's forecast exceeds {{allOutputDataDict.quantile}}% of historical daily peaks for this month.</p>
 	</div>
-	<p class="reportTitle" style="page-break-before:always">Forecast Dispatch Accuracy and Effectiveness</p>
+	<p class="reportTitle" style="page-break-before:always">Mean Absolute Percentage Error (MAPE)</p>
 	<div class="content detailsContainer" style="margin-top:0px">
 		<table style="width: 100%">
 			<tr style="font-weight: bold;">
 				<td style="border-bottom: 1px solid black; border-right: 1px solid black;"></td>
-				{% for column in ['Load', 'Peak', '2-Day Peak', '3-Day Peak'] %}<td style="border-bottom: 1px solid black">{{column}}</td>{% endfor %}
+				{% for column in ['1-Day Forecast', '2-Day Forecast', '3-Day Forecast'] %}<td style="border-bottom: 1px solid black">{{column}}</td>{% endfor %}
 			</tr>
 			{% for row in ['Train', 'Test'] %}
 			<tr>
 				<td style="font-weight: bold; border-right: 1px solid black; text-align: center;">{{row}}</td>
-				{% for network in ['load', 'tomorrow', 'two_day_peak', 'three_day_peak'] %}<td>{{allOutputDataDict[network ~ '_' ~ row|lower ~ '_accuracy']}}%</td>{% endfor %}
+				{% for network in ['tomorrow', 'two_day_peak', 'three_day_peak'] %}<td>{{allOutputDataDict[network ~ '_' ~ row|lower ~ '_accuracy']}}%</td>{% endfor %}
 			</tr>
 			{% endfor %}
 		</table>
@@ -206,11 +209,10 @@
 	{{ rawOutputFiles }}
 	{% elif modelStatus == 'finished' %}
 	<script>
-		// An hourly chart from the simulation start. Its title, if any, is a method's MAPE, at the bottom right.
-		function hourlyChart(renderTo, series, title) {
+		function hourlyChart(renderTo, series, title, startDate = allOutputData.startDate) {
 			new Highcharts.Chart({"credits":{"enabled":false},
 				"plotOptions":{
-					"series":{"animation":false, "pointStart":Date.parse(allOutputData.startDate), "shadow":false, "pointInterval":3600000},
+					"series":{"animation":false, "pointStart":Date.parse(startDate), "shadow":false, "pointInterval":3600000},
 					"line":{"marker":{"enabled":false}}},
 				"xAxis":{"maxZoom":108000000, "tickColor":"gray", "dateTimeLabelFormats":{"month":'%b %e'}, "type":"datetime", "lineColor":"gray"},
 				"yAxis":{"title":{"enabled":false}},
@@ -229,7 +231,7 @@
 	<p class="reportTitle" style="page-break-before:always">Neural Network Forecast</p>
 	<div class="tightContent">
 		<div id="kevinChart"></div>
-		<script>hourlyChart("kevinChart", forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn), "MAPE = " + allOutputData.MAPE_nn)</script>
+		<script>hourlyChart("kevinChart", forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn), "MAPE = " + allOutputData.MAPE_nn, allOutputData.startDate_nn)</script>
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Doubly Exponentially Smoothed Forecast Plot</p>
 	<div class="tightContent">
@@ -245,13 +247,11 @@
 	<div class="tightContent">
 		<div id="katChart"></div>
 		<script>
-			for (var i = 0; i < allOutputData.peakDemand.length; i++) { //casting these to Highcharts-friendly formats
-				v = new Date(allOutputData.peakDemand[i][0]);
-				allOutputData.peakDemand[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1, v.getMinutes())
-				allOutputData.peakDemand[i][1] = parseFloat(allOutputData.peakDemand[i][1]);
-			}
+			// Plot the same hourly clock as the input series, regardless of browser timezone.
+			const predictedPeaks = allOutputData.peakDemand.map(([time, load]) =>
+				[Date.parse(time + 'Z'), Number(load)])
 			hourlyChart("katChart", [{"name":"Actual Data (kW)", "marker":{"enabled":false}, "color":"red", "data":allOutputData.actual},
-				{"name":"Predicted Peaks (kW)", "color":"blue", "data":allOutputData.peakDemand, "type":"scatter"}])
+				{"name":"Predicted Peaks (kW)", "color":"blue", "data":predictedPeaks, "type":"scatter"}])
 		</script>
 	</div>
 	{% if 'prophet' in allOutputDataDict %}

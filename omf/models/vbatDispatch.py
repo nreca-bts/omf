@@ -95,7 +95,7 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	VBdispatch = pulp.LpVariable.dicts("NumberTimesDispatched", range(8760), lowBound=0) #upBound=1.5)
 
 	for i in range(8760):
-		VBpower[i].lowBound = -1*P_lower[i]
+		VBpower[i].lowBound = -min(P_lower[i], max(0, demand[i]))
 		VBpower[i].upBound = P_upper[i]
 		VBenergy[i].lowBound = -1*E_UL[i]
 		VBenergy[i].upBound = E_UL[i]
@@ -117,6 +117,17 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
+def _curve(modelDir, inputs, key, label, count):
+	"""Read one finite value per period before computing limits or dispatch."""
+	lines = [line.strip() for line in inputText(modelDir, inputs, key).splitlines() if line.strip()]
+	if key == 'demandCurveDataFileName':
+		# Preserve the existing first-column convention for demand.
+		lines = [row[0] for row in csv.reader(lines)]
+	values = [float(value) for value in lines]
+	if len(values) != count or not np.isfinite(values).all():
+		raise ValueError(f"{label} must contain {count} finite values.")
+	return values
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. The stacked mode values the fleet across stacked services instead of monthly peak shaving. '''
 
@@ -125,43 +136,44 @@ def work(modelDir, inputDict):
 	# derConsumer pass neither key and run the dispatch.
 	stacked = inputDict.get('mode', 'stacked' if inputDict.get('modelType') == 'vbatStacked' else 'dispatch') == 'stacked'
 	
-	## Remove old input files if necessary, and the input copies (demand.csv, temperature.csv, inputCsv.csv) that older versions saved
-	inputFileNames = ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']
-	for FileName in inputFileNames:
-		try:
-			os.remove(pJoin(modelDir, FileName))
-		except OSError:
-			pass
+	# Older models may use these generated filenames for active inputs.
+	inputPaths = {os.path.realpath(pJoin(modelDir, name)) for key, name in inputDict.items()
+		if key.endswith('DataFileName') and name}
+	randomPath = pJoin(modelDir, 'water_heater_random_numbers.csv')
+	for name in ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']:
+		path = pJoin(modelDir, name)
+		if os.path.realpath(path) not in inputPaths and os.path.isfile(path):
+			os.remove(path)
 
 	if stacked:
 		## Get the hourly load and regulation prices and, for the G&T Peak Charge, the G&T system's hourly load
 		input_df = pd.read_csv(pJoin(modelDir, inputDict['inputCsvDataFileName']), index_col=['Hour'])
-		gt_demand = [float(x) for x in inputText(modelDir, inputDict, 'gt_demandCurveDataFileName').split('\n')] if inputDict["payment_structure"] == "gt" else []
+		if not input_df.index.equals(pd.RangeIndex(1, 8761)):
+			raise ValueError("Input CSV must contain hours 1 through 8760 in order.")
+		gt_demand = []
+		if inputDict["payment_structure"] == "gt":
+			gt_demand = _curve(modelDir, inputDict, 'gt_demandCurveDataFileName', 'G&T Curve', 8760)
 	else:
-		## Process the demand curve data
-		demand = [float(r[0]) for r in csv.reader(inputText(modelDir, inputDict, 'demandCurveDataFileName').splitlines())]
-		assert len(demand) == 8760
-
-		## Get the energy rate curve from the inputs
-		energy_rate_array = np.asarray([float(value) for value in inputText(modelDir, inputDict, 'energyRateCurveDataFileName').split('\n') if value.strip()])
-		out['energyRateCurve'] = energy_rate_array.tolist()
-
-		## Get the monthly demand charge array from the inputs
-		monthly_demand_charges = [float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()]
+		demand = _curve(modelDir, inputDict, 'demandCurveDataFileName', 'Demand Curve', 8760)
+		out['energyRateCurve'] = _curve(modelDir, inputDict, 'energyRateCurveDataFileName', 'Energy Rate Curve', 8760)
+		energy_rate_array = np.asarray(out['energyRateCurve'])
+		monthly_demand_charges = _curve(modelDir, inputDict, 'monthlyDemandChargesDataFileName', 'Monthly Demand Charges', 12)
 		out['monthlyDemandCharges'] = monthly_demand_charges
 
-	## Process the temperature curve data. A temperature of 999.0 is missing and becomes the setpoint.
-	lines = inputText(modelDir, inputDict, 'tempCurveDataFileName' if stacked else 'temperatureCurveDataFileName').split('\n')
-	temperatures = [float(x) if x != '999.0' else float(inputDict['setpoint']) for x in lines if x != '']
-	assert len(temperatures) == 8760
+	# Preserve the documented 999.0 missing-temperature marker.
+	tempKey = 'tempCurveDataFileName' if stacked else 'temperatureCurveDataFileName'
+	lines = inputText(modelDir, inputDict, tempKey).splitlines()
+	temperatures = [float(inputDict['setpoint']) if t == '999.0' else float(t) for t in lines if t.strip()]
+	if len(temperatures) != 8760 or not np.isfinite(temperatures).all():
+		raise ValueError('Temperature Curve must contain 8760 finite values.')
 
 	if inputDict['load_type'] == '4': ## Water Heater
 		## The water heater code in the VB solver will additionally return an array of random numbers used to describe the water draw rate
 		P_lower, P_upper, E_UL, wh_random_numbers = pyVbat(temperatures, modelDir, inputDict)
 		
 		## Save the random numbers to the model directory. This allows the user to reuse the same random numbers to reproduce the water heater results, if desired.
-		df_random_numbers = pd.DataFrame(wh_random_numbers)
-		df_random_numbers.to_csv(modelDir+'/water_heater_random_numbers.csv', index=False, header=False)
+		if os.path.realpath(randomPath) not in inputPaths:
+			pd.DataFrame(wh_random_numbers).to_csv(randomPath, index=False, header=False)
 	else:
 		P_lower, P_upper, E_UL = pyVbat(temperatures, modelDir, inputDict)
 
@@ -223,15 +235,27 @@ def work(modelDir, inputDict):
 		out["savings"] = [tot-tota for tot, tota in zip(out["totalCost"], out["totalCostAdjusted"])]
 		annualEarnings = sum(out["savings"]) - upkeepCost
 
-	## Cash flow: the devices' cost in year 0, then the annual savings less upkeep in each year of the projection
-	cellCost = float(inputDict["unitDeviceCost"])*float(inputDict["number_devices"])
-	cashFlowList = [annualEarnings] * int(inputDict["projectionLength"])
-	cashFlowList.insert(0, -1*cellCost)
-
+	# Installation is paid at year zero. Transformer carrying costs are avoided only
+	# during the delay, with a partial final year for fractional replacement times.
+	cellCost = float(inputDict["unitDeviceCost"]) * float(inputDict["number_devices"])
+	years = int(inputDict["projectionLength"])
+	if years < 1:
+		raise ValueError("Financial Projection Length must be at least one year.")
+	deferral = out.get("annualDeferralSavings", 0)
+	delay = out.get("deferralYears", 0)
+	recurring = annualEarnings - deferral * min(delay, 1)
+	cashFlowList = [-cellCost] + [recurring + deferral * min(1, max(0, delay - i)) for i in range(years)]
 	out["NPV"] = npv(float(inputDict["discountRate"])/100, cashFlowList)
-	out["SPP"] = cellCost / annualEarnings
+	# Interpolate the simple payback before or after the finite deferral period.
+	withDeferral = recurring + deferral
+	if withDeferral > 0 and cellCost <= withDeferral * delay:
+		out["SPP"] = cellCost / withDeferral
+	elif recurring > 0:
+		out["SPP"] = delay + (cellCost - withDeferral * delay) / recurring
+	else:
+		out["SPP"] = None
 	out["netCashflow"] = cashFlowList
-	out["cumulativeCashflow"] = [sum(cashFlowList[:i+1]) for i, d in enumerate(cashFlowList)]
+	out["cumulativeCashflow"] = np.cumsum(cashFlowList).tolist()
 
 	out["stdout"] = "Success"
 	return out
@@ -239,7 +263,7 @@ def work(modelDir, inputDict):
 def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 	'''
 	Schedule the fleet across the stacked services with PNNL's linear program, add the schedule, the dispatch days and the
-	annual savings table to out, and return the annual savings less upkeep.
+	first-year savings table to out, and return first-year savings less upkeep.
 	'''
 	input_df['VB Power upper (kW)'] = out["maxPowerSeries"]
 	input_df['VB Power lower (kW)'] = out["minPowerSeries"]
@@ -253,39 +277,42 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 		
 	out["show_gt"] = "none" if len(gt_demand) == 0 else ""
 
+	load = output_df["Load (kW)"]
+	net = output_df["Net load (kW)"]
 	if ind["payment_structure"] == "gt":
-		threshold = np.percentile(gt_demand, float(ind["peakPercentile"])*100)
-		indexes = [i for i, l in enumerate(gt_demand) if l >= threshold]
-		
-		mult = float(ind["peakMultiplier"])
-		rate = float(ind["electricityCost"])
-		
-		price_structure_before = sum([l*rate*mult if i in indexes else l*rate for i, l in enumerate(output_df["Load (kW)"])])
-		price_structure_after = sum([l*rate*mult if i in indexes else l*rate for i, l in enumerate(output_df["Net load (kW)"])])
-	if ind["payment_structure"] == "ppm":
-		price_structure_before = (output_df['Load (kW)'].max()*float(ind["annual_peak_charge"]) + 
-			output_df['Load (kW)'].mean()*float(ind["avg_demand_charge"]))
-		price_structure_after = (output_df['Net load (kW)'].max()*float(ind["annual_peak_charge"]) + 
-			output_df['Net load (kW)'].mean()*float(ind["avg_demand_charge"]))
-	
-	## Known bugs: only the reg-up price is paid, and the two tables' indexes pair each hour's regulation with the previous hour's price and drop the first hour.
+		rates = VB.gt_hourly_rates(ind, gt_demand)
+		price_structure_before = float(np.dot(load, rates))
+		price_structure_after = float(np.dot(net, rates))
+	else:
+		def annual_cost(kw):
+			return (kw.max() * float(ind["annual_peak_charge"])
+				+ kw.mean() * float(ind["avg_demand_charge"])
+				+ kw.sum() * float(ind["fuel_charge"]))
+		price_structure_before = annual_cost(load)
+		price_structure_after = annual_cost(net)
+
+	# Both LPs reserve equal up/down capacity. Match by hour, not by the
+	# solver's zero-based DataFrame index versus the CSV's 1-based Hour.
+	regulation_after = 0
 	if ind["use_regulation"] == "on":
-		regulation_after = (output_df['Regulation (kW)']*input_df['Reg-up Price ($/MW)']/1000).sum()
-	else:
-		regulation_after = 0
+		prices = input_df["Reg-up Price ($/MW)"] + input_df["Reg-dn Price ($/MW)"]
+		regulation_after = float(np.dot(output_df["Regulation (kW)"], prices) / 1000)
+	out["regulationRevenue"] = regulation_after
 
-	if ind['use_deferral'] == "on":
-		not_surpassed = all([x <= float(ind['transformerThreshold']) for x in output_df['Net load (kW)'].tolist()])
-		deferral_before = -1*(float(ind['carryingCost'])/100)*float(ind['yearsToReplace'])*float(ind['avoidedCost'])
-		deferral_after = 0 if not_surpassed else deferral_before
-	else:
-		deferral_before = 0
-		deferral_after = 0
+	# Only a binding baseline overload that dispatch eliminates earns the credit.
+	deferral_before = deferral_after = 0
+	out["deferralYears"] = out["annualDeferralSavings"] = 0
+	if ind["use_deferral"] == "on" and load.max() > float(ind["transformerThreshold"]):
+		delay = max(0.0, float(ind["yearsToReplace"]))
+		carrying = float(ind["carryingCost"]) / 100 * float(ind["avoidedCost"])
+		deferral_before = carrying * min(delay, 1)
+		if net.max() <= float(ind["transformerThreshold"]):
+			out["deferralYears"] = delay
+			out["annualDeferralSavings"] = carrying if delay else 0
+		else:
+			deferral_after = deferral_before
 
-	cost_before = price_structure_before - deferral_before
-	cost_after = price_structure_after - regulation_after - deferral_after
-	
-	gross_savings = cost_before - cost_after
+	gross_savings = price_structure_before - price_structure_after + regulation_after + deferral_before - deferral_after
 	money_saved = gross_savings - upkeepCost
 
 	n = "${:,.2f}".format
@@ -294,9 +321,9 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 	out['cost_table'] = (
 			"<tr><td style='font-weight: bold;'>Price Structure</td><td>{0}</td><td>{1}</td><td>{2}</td></tr>"
 			"<tr><td style='font-weight: bold;'>Deferral</td><td>{3}</td><td>{4}</td><td>{5}</td></tr>"
-			"<tr {6}><td style='font-weight: bold; border-bottom: 3px solid black;'>Regulation</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td></tr>"
+			"<tr><td style='font-weight: bold; border-bottom: 3px solid black;'>Regulation</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td></tr>"
 		).format(n(price_structure_before), n(price_structure_after), n(price_structure_before - price_structure_after),
-				n(deferral_before), n(deferral_after), n(deferral_after - deferral_before),
+				n(deferral_before), n(deferral_after), n(deferral_before - deferral_after),
 				n(0), n(regulation_after), n(regulation_after), 
 				styling) + (
 				"<tr><td colspan='2'>&nbsp;</td><td style='font-weight: bold;'>Gross Savings</td><td>{0}</td></tr>"
@@ -307,9 +334,9 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 	out["gt_demand"] = gt_demand
 	out["demand"] = output_df['Load (kW)'].tolist()
 	out["VBpower"] = output_df['VB power (kW)'].tolist()
-	out["VBenergy"] = [-x for x in output_df['VB energy (kWh)'].tolist()]
+	out["VBenergy"] = output_df['VB energy (kWh)'].tolist()
 	out["demandAdjusted"] = output_df['Net load (kW)'].tolist()
-	out["regulation"] = output_df['Regulation (kW)'].tolist() if 'Regulation (kW)' in output_df else 0
+	out["regulation"] = output_df['Regulation (kW)'].tolist() if 'Regulation (kW)' in output_df else [0] * len(output_df)
 
 	out['startDate'] = str(dt(2001, 1, 1))
 	days_dispatched_arbitrage = [not all([x == 0 for x in out["VBpower"][i:i+24]]) for i in range(0, len(out["VBpower"]), 24)]
@@ -318,7 +345,7 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 	
 	days_dispatched = [a or b for a, b in zip(days_dispatched_regulation, days_dispatched_arbitrage)]
 
-	out['dispatchDates'] = [[str(dt(2001, 1, 1, 12, 0, 0) + timedelta(days=i)), 0] for i in range(365) if days_dispatched[i]]
+	out['dispatchDates'] = [[str(dt(2001, 1, 1, 12, 0, 0) + timedelta(days=i)), 0] for i, used in enumerate(days_dispatched) if used]
 	out['totalDispatches'] = len(out['dispatchDates'])
 
 	out['transformerThreshold'] = float(ind['transformerThreshold']) if ind['use_deferral'] == 'on' else None

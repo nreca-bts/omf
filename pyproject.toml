@@ -37,7 +37,7 @@ dependencies = [
   "requests>=2.20",
   "pandas>=0.24.2",
   "pytz",
-  "pulp>=1.6.8",
+  "pulp>=1.6.8,<4",  # VB dispatch uses LpVariable.dicts and the bundled CBC solver.
   "scipy>=1.4.1",
   "plotly>=4.0.0",
   "scikit-learn>=0.23.0",
@@ -57,6 +57,7 @@ dependencies = [
 [project.optional-dependencies]
 ml = [
   "tensorflow",
+  "keras!=3.16.0",  # HDF5 export in 3.16.0 passes copy=None to NumPy 1.x.
   "prophet",
 ]
 geoip = [

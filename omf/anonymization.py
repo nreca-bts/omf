@@ -7,6 +7,21 @@ import json, math, random, datetime, os
 from os.path import join as pJoin
 
 # DISTRIBUTION FEEDER FUNCTIONS
+def _updateEquipmentReferences(obj, newNameKey):
+	"""Follow renamed conductors, sensing nodes and calibrated load players."""
+	if obj.get('object') in ('line_configuration', 'triplex_line_configuration'):
+		for prop in ('conductor_A', 'conductor_B', 'conductor_C', 'conductor_1', 'conductor_2', 'conductor_N'):
+			if prop in obj:
+				obj[prop] = newNameKey[obj[prop]]
+	for prop in ('sense_node', 'remote_sense', 'remote_sense_B'):
+		if obj.get(prop) in newNameKey:
+			obj[prop] = newNameKey[obj[prop]]
+	for prop in ('base_power_A', 'base_power_B', 'base_power_C', 'base_power_12'):
+		if isinstance(obj.get(prop), str):
+			player, separator, scale = obj[prop].partition('.value*')
+			if separator and player in newNameKey:
+				obj[prop] = newNameKey[player] + separator + scale
+
 def distPseudomizeNames(inFeeder):
 	''' Replace all names in the inFeeder distribution system with pseudonames composed from the object type and a random ID. Return a key with name and ID pairs. '''
 	#Works, tested,
@@ -30,15 +45,7 @@ def distPseudomizeNames(inFeeder):
 			oldTo = inFeeder['tree'][key]['to']
 			inFeeder['tree'][key]['from'] = newNameKey[oldFrom]
 			inFeeder['tree'][key]['to'] = newNameKey[oldTo]
-		#Line Configs	
-		if inFeeder['tree'][key].get('object', '') == 'line_configuration':
-			print("activated")
-			for prop in inFeeder['tree'][key]:
-				slist = {'conductor_N', 'conductor_A', 'conductor_B', 'conductor_C'}
-				if prop in slist:
-					print("has detected a conductor")
-					oldCon = inFeeder['tree'][key][prop]
-					inFeeder['tree'][key][prop] = newNameKey[oldCon]
+		_updateEquipmentReferences(inFeeder['tree'][key], newNameKey)
 		#Replace Spacing
 		if 'spacing' in inFeeder['tree'][key]:
 			oldspace = inFeeder['tree'][key]['spacing']
@@ -84,16 +91,8 @@ def distRandomizeNames(inFeeder):
 			oldTo = inFeeder['tree'][key]['to']
 			inFeeder['tree'][key]['from'] = newNameKey[oldFrom]
 			inFeeder['tree'][key]['to'] = newNameKey[oldTo]
-		#Line configs
-		if inFeeder['tree'][key].get('object', '') == 'line_configuration':
-			print("activated")
-			for prop in inFeeder['tree'][key]:
-				slist = {'conductor_N', 'conductor_A', 'conductor_B', 'conductor_C'}
-				if prop in slist:
-					print("has detected a conductor")
-					oldCon = inFeeder['tree'][key][prop]
-					inFeeder['tree'][key][prop] = newNameKey[oldCon]
-	#Replace Spacing
+		_updateEquipmentReferences(inFeeder['tree'][key], newNameKey)
+		#Replace Spacing
 		if 'spacing' in inFeeder['tree'][key]:
 			oldspace = inFeeder['tree'][key]['spacing']
 			inFeeder['tree'][key]['spacing'] = newNameKey[oldspace]
@@ -139,37 +138,31 @@ def distTranslateLocations(inFeeder, translationRight, translationUp, rotation):
 	translationUp = float(translationUp)
 	#convert from degreeas to radians
 	rotation = math.radians(float(rotation))
-	biggestLat, biggestLon, smallestLat, smallestLon = 0, 0, 0, 0
+	biggestLat = biggestLon = -math.inf
+	smallestLat = smallestLon = math.inf
 	inFeeder['nodes'] = []
 	inFeeder['links'] = []
 	inFeeder['hiddenNodes'] = []
 	inFeeder['hiddenLinks'] = []
 	
 	for key in inFeeder['tree']:
-		if ('longitude' in inFeeder['tree'][key]) or ('latitude' in inFeeder['tree'][key]):
+		if ('longitude' in inFeeder['tree'][key]) and ('latitude' in inFeeder['tree'][key]):
 			longitude = float(inFeeder['tree'][key]['longitude'])
 			latitude = float(inFeeder['tree'][key]['latitude'])
 			#Translate Feeder
 			inFeeder['tree'][key]['longitude']=longitude+translationRight
 			inFeeder['tree'][key]['latitude']=latitude+translationUp
-	#Find composite midpoint to rotate around. It is the average point of the feeder's extrema
-	#Find greatest Lat, least lat, great lon, least lon, then midpoint
-	for key, value1 in inFeeder['tree'].items():
-		if 'latitude' in value1:
-			if value1['latitude']>biggestLat:
-				biggestLat = value1['latitude']
-			if value1['latitude'] < smallestLat:
-				smallestLat = value1['latitude']
-		if 'longitude' in value1:
-			if value1['longitude']>biggestLon:
-				biggestLon = value1['longitude']
-			if value1['longitude'] < smallestLon:
-				smallestLat = value1['longitude']
+			biggestLat = max(biggestLat, latitude + translationUp)
+			smallestLat = min(smallestLat, latitude + translationUp)
+			biggestLon = max(biggestLon, longitude + translationRight)
+			smallestLon = min(smallestLon, longitude + translationRight)
+	if not rotation or smallestLat == math.inf:
+		return
 	midLon = (biggestLon + smallestLon) / 2
 	midLat = (biggestLat + smallestLat) / 2
 	#Rotate
 	for key in inFeeder['tree']:
-		if ('longitude' in inFeeder['tree'][key]) or ('latitude' in inFeeder['tree'][key]):
+		if ('longitude' in inFeeder['tree'][key]) and ('latitude' in inFeeder['tree'][key]):
 			#Rotate about composite origin (midpoint)
 			#qx = ox + math.cos(angle) * (px - ox) - math.sin(angle) * (py - oy)
     		#qy = oy + math.sin(angle) * (px - ox) + math.cos(angle) * (py - oy)
@@ -184,8 +177,8 @@ def distAddNoise(inFeeder, noisePerc):
 	''' Add random noise to properties with numeric values for all objects in the inFeeder distribution system based on a noisePerc magnitude. '''
 	#Works with certain parameters mentioned in brackets below. Others need to check so they don't break machine
 	noisePerc = float(noisePerc)
-	distModifyTriplexLengths(inFeeder)
-	distModifyConductorLengths(inFeeder)
+	if noisePerc == 0:
+		return
 	for key in inFeeder['tree']:
 		for prop in inFeeder['tree'][key]:
 			# Scramble valid properties
@@ -212,94 +205,23 @@ def distAddNoise(inFeeder, noisePerc):
 					continue
 
 def distShuffleLoads(inFeeder, shufPerc):
-	''' Shuffle the parent properties between all load objects in the inFeeder distribution system. '''
-	#Works, tested. even when add noise used
-	shufPerc = float(shufPerc)
-	houseParents = []
-	zipParents = []
-	tlParents = []
-	# tnParents = []
-	for key in inFeeder['tree']:
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'house'):
-			houseParents.append(inFeeder['tree'][key]['parent'])
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'ZIPload'):
-			zipParents.append(inFeeder['tree'][key]['parent'])
-		if ('from' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_line'):
-			tlParents.append(inFeeder['tree'][key].get('from'))
-		# if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_node'):
-		# 	tnParents.append(inFeeder['tree'][key]['parent'])
-		#shouldnt work for triplex lines, only work on triplex nodes, house, ziploads, triplex loads, and loads
-		#EDIT works on triplex lines because it looks for the froms and tos, which in fact are triplex_nodes
-	random.shuffle(houseParents)
-	random.shuffle(zipParents)
-	random.shuffle(tlParents)
-	# random.shuffle(tnParents)
-	houseIdx = 0
-	zipIdx = 0
-	tlIdx = 0
-	# tnIdx = 0
-	#Switch out parents in feeder with the first parent from the list. If same parent as before, go to second
-	#Then pop out parent from list. List is shuffled to begin with so no need to randomly select from list
-	#If an index error (because all selections in list removed), ignore and continue
-	#Works same way for each type of object
-	for key in inFeeder['tree']:
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'house'):
-			if random.randint(0,100) <= shufPerc:
-				houseIdx = 0
-				if inFeeder['tree'][key]['parent'] != houseParents[houseIdx]:
-					try:
-						houseIdx = 0
-						inFeeder['tree'][key]['parent'] = houseParents[houseIdx]
-						houseParents.pop(houseIdx)
-					except IndexError:
-						continue
-				elif inFeeder['tree'][key]['parent'] == houseParents[houseIdx]:
-					try:
-						houseIdx = houseIdx + 1
-						inFeeder['tree'][key]['parent'] = houseParents[houseIdx]
-						houseParents.pop(houseIdx)
-					except IndexError:
-						continue
-		if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'ZIPload'):
-			zipIdx = 0
-			if random.randint(0,100) <= shufPerc:
-				zipIdx = 0
-				if inFeeder['tree'][key]['parent'] != zipParents[zipIdx]:
-			
-					try:
-						zipIdx = 0
-						inFeeder['tree'][key]['parent'] = zipParents[zipIdx]
-						#print(zipParents)
-						zipParents.pop(zipIdx)
-
-					except IndexError:
-						continue
-				elif (inFeeder['tree'][key]['parent']) == zipParents[zipIdx]:
-				
-					try:
-						zipIdx = zipIdx + 1
-						inFeeder['tree'][key]['parent'] = zipParents[zipIdx]
-						zipParents.pop(zipIdx)
-						
-					except IndexError:
-						continue
-		if ('from' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_line'):
-			if random.randint(0,100) <= shufPerc:
-				tlIdx = 0
-				if (inFeeder['tree'][key]['from']) != (tlParents[tlIdx]):
-					tlIdx = 0
-
-					inFeeder['tree'][key]['from'] = tlParents[tlIdx]
-					
-					tlParents.pop(tlIdx)
-				elif (inFeeder['tree'][key]['from']) == (tlParents[tlIdx]):
-					tlIdx = tlIdx + 1
-					inFeeder['tree'][key]['from'] = tlParents[tlIdx]
-					tlParents.pop(tlIdx)
-		# if ('parent' in inFeeder['tree'][key]) and (inFeeder['tree'][key].get('object') == 'triplex_node'):
-		# 	if random.randint(0,100) < shufPerc:
-		# 		inFeeder['tree'][key]['parent'] = tnParents[tnIdx]
-		# 		tnIdx += 1
+	"""Permute only the selected attachments within each object type and phase group."""
+	fraction = float(shufPerc) / 100
+	groups = {}
+	for obj in inFeeder['tree'].values():
+		kind = obj.get('object')
+		if kind not in ('house', 'ZIPload', 'triplex_line'):
+			continue
+		field = 'from' if kind == 'triplex_line' else 'parent'
+		if field in obj and random.random() < fraction:
+			groups.setdefault((kind, obj.get('phases'), field), []).append(obj)
+	for (_, _, field), items in groups.items():
+		if len(items) < 2:
+			continue
+		random.shuffle(items)
+		parents = [obj[field] for obj in items]
+		for obj, parent in zip(items, parents[1:] + parents[:1]):
+			obj[field] = parent
 
 def distModifyTriplexLengths(inFeeder):
 	''' Modifies triplex line length and diameter properties while preserving original impedance in the inFeeder distribution system. '''
@@ -416,105 +338,74 @@ def distModifyConductorLengths(inFeeder):
 				inFeeder['tree'][key]['geometric_mean_radius'] = oLookup[oLine].get('geometric_mean_radius')
 
 def distSmoothLoads(inFeeder):
-	''' Reduce the resolution of load shapes by taking all sub-hourly load dispatch data in the inFeeder distribution system and aggregating to the hour level. ''' 
-	#FIX THIS FIX THIS FIX THIS. Ask david for help. subScadacalibrate1.player? thing not foundon current data atructure
-	agList = []
-	outList = []
-	scadaFile = inFeeder['attachments']['subScadaCalibrated1.player']
-	scadaLines = scadaFile.split('\n')
-	scadaPairs = [x.split(',') for x in scadaLines] # [[ts,val],[ts,val],[ts,val],...]
-	for pair in scadaPairs:
-		s = pair[0]
-		s = s[:19]
-		try:
-			timestamp = datetime.datetime.strptime(s, '%Y-%m-%d %H:%M:%S')
-		except:
-			pass # print 'BAD DATAPOINT:', s
-		agAmount = 0
-		agHour = timestamp.hour
-		if (timestamp.minute == 0) and (timestamp.second == 0) and (timestamp.hour == agHour):
-			year = str(timestamp.year)
-			month = str(timestamp.month)
-			day = str(timestamp.day)
-			if len(month) == 1:
-				month = '0' + month
-			if len(day) == 1:
-				day = '0' + day
-			agDate = year + '-' + month + '-' + day
-			try:
-				agAmount = float(pair[1])
-			except:
+	"""Average evenly spaced AMI and substation load readings within each local hour."""
+	updates = {}
+	for name, text in inFeeder['attachments'].items():
+		ami = name.startswith('player_') and name.endswith(('_A.csv', '_B.csv', '_C.csv', '_S.csv'))
+		scada = name.startswith('subScada') and name.endswith('.player')
+		if not (ami or scada):
+			continue
+		hours = {}
+		for row in text.splitlines():
+			if not row.strip():
 				continue
-			agList.append([agDate, agHour, agAmount])
-	agZip = list(zip(*agList))
-	for i in range(len(agZip[0])):
-		date = str(agZip[0][i])
-		hr = str(agZip[1][i])
-		val = str(agZip[2][i])
-		if len(hr) == 1:
-			hr = '0' + hr
-		scadaPoint = date + ' ' + hr + ':00:00 PST,' + val
-		outList.append(scadaPoint)
-	scadaAttach = '\n'.join(outList)
-	inFeeder['attachments']['subScadaCalibrated1.player'] = scadaAttach
+			stamp, raw = row.split(',', 1)
+			time = datetime.datetime.strptime(stamp[:19], '%Y-%m-%d %H:%M:%S')
+			# Keep the player's time zone, including distinct hours at the DST transition.
+			hour = time.strftime('%Y-%m-%d %H:00:00') + stamp[19:]
+			value = complex(raw.strip()) if ami else float(raw)
+			if not math.isfinite(value.real) or not math.isfinite(value.imag):
+				raise ValueError(f'Invalid reading in {name} at {stamp}.')
+			hours.setdefault(hour, []).append(value)
+		rows = []
+		for hour, readings in hours.items():
+			mean = sum(readings) / len(readings)
+			power = f'{mean.real:.15g}{mean.imag:+.15g}j' if ami else str(mean)
+			rows.append(f'{hour},{power}')
+		updates[name] = '\n'.join(rows)
+	if not updates:
+		raise ValueError('No AMI or substation load players to smooth.')
+	inFeeder['attachments'].update(updates)
 
 # TRANSMISSION NETWORK FUNCTIONS 
 def tranPseudomizeNames(inNetwork):
-	#Works totally fine
-	''' Replace all names in the inNetwork transmission system with pseudonames composed of the object type and a random ID. Return a key with name and ID pairs. '''
-	newBusKey = {}
-	randomID = random.randint(0,100)
-	# Create busKey dictionary
-	for i in list(inNetwork['bus'].keys()):
-		if 'bus_i' in inNetwork['bus'][i]:
-			oldBus = inNetwork['bus'][i]['bus_i']
-			newBus = str(randomID)
-			newBusKey.update({oldBus:newBus})
-			inNetwork['bus'][i]['bus_i'] = newBus
-			inNetwork['bus'][newBus] = inNetwork['bus'].pop(i)
-			randomID += 1
-# Replace busNames in generators
-	for i in inNetwork['gen']:
-		if 'bus' in inNetwork['gen'][i]:
-			oldBus = inNetwork['gen'][i]['bus']
-			inNetwork['gen'][i]['bus'] = newBusKey[oldBus]
-# # Replace busNames in branches
-	for i in inNetwork['branch']:
-		if 'fbus' in inNetwork['branch'][i]:
-			oldFrom = inNetwork['branch'][i]['fbus']
-			inNetwork['branch'][i]['fbus'] = newBusKey[oldFrom]
-		if 'tbus' in inNetwork['branch'][i]:
-			oldTo = inNetwork['branch'][i]['tbus']
-			inNetwork['branch'][i]['tbus'] = newBusKey[oldTo]
-	return newBusKey
+	"""Rename buses and their references without overwriting buses that still need renaming."""
+	buses = inNetwork['bus']
+	start = random.randint(1, 100)
+	mapping = {}
+	by_id = {}
+	for index, bus in enumerate(buses.values(), start):
+		old = bus['bus_i']
+		if str(old) in by_id:
+			raise ValueError(f'Duplicate transmission bus ID {old}.')
+		mapping[old] = by_id[str(old)] = str(index)
+
+	# Validate all references before changing the network. JSON keys and bus IDs
+	# can differ in type, even when they refer to the same bus.
+	updates = []
+	for group, fields in [('gen', ('bus',)), ('branch', ('fbus', 'tbus'))]:
+		for item in inNetwork[group].values():
+			for field in fields:
+				if field in item:
+					old = str(item[field])
+					if old not in by_id:
+						raise ValueError(f'Unknown transmission bus {old} in {group}.{field}.')
+					updates.append((item, field, by_id[old]))
+
+	renamed = {mapping[bus['bus_i']]: bus for bus in buses.values()}
+	for key, bus in renamed.items():
+		bus['bus_i'] = key
+	buses.clear()
+	buses.update(renamed)
+	for item, field, value in updates:
+		item[field] = value
+	return mapping
+
+
 def tranRandomizeNames(inNetwork):
-	#Works Totally fine
-	''' Replace all names in the inNetwork transmission system with pseudonames composed of the object type and a random ID. '''
-	'''pretty sure this makes no sense at all, current data structure has no object types'''
-	newBusKey = {}
-	randomID = random.randint(0,100)
-	# Create busKey dictionary
-	for i in list(inNetwork['bus'].keys()):
-		if 'bus_i' in inNetwork['bus'][i]:
-			oldBus = inNetwork['bus'][i]['bus_i']
-			newBus = str(randomID)
-			newBusKey.update({oldBus:newBus})
-			inNetwork['bus'][i]['bus_i'] = newBus
-			inNetwork['bus'][newBus] = inNetwork['bus'].pop(i)
-			randomID += 1
-# Replace busNames in generators
-	for i in inNetwork['gen']:
-		if 'bus' in inNetwork['gen'][i]:
-			oldBus = inNetwork['gen'][i]['bus']
-			inNetwork['gen'][i]['bus'] = newBusKey[oldBus]
-# # Replace busNames in branches
-	for i in inNetwork['branch']:
-		if 'fbus' in inNetwork['branch'][i]:
-			oldFrom = inNetwork['branch'][i]['fbus']
-			inNetwork['branch'][i]['fbus'] = newBusKey[oldFrom]
-		if 'tbus' in inNetwork['branch'][i]:
-			oldTo = inNetwork['branch'][i]['tbus']
-			inNetwork['branch'][i]['tbus'] = newBusKey[oldTo]
+	"""Rename transmission buses in place, without returning the ID mapping."""
+	tranPseudomizeNames(inNetwork)
+
 
 def tranRandomizeLocations(inNetwork):
 	#FIXED, tested
@@ -545,34 +436,28 @@ def tranTranslateLocations(inNetwork, translationRight, translationUp, rotation)
 	translationUp = float(translationUp)
 	#convert from degreeas to radians
 	rotation = math.radians(float(rotation))
-	biggestLat, biggestLon, smallestLat, smallestLon = 0, 0, 0, 0
+	biggestLat = biggestLon = -math.inf
+	smallestLat = smallestLon = math.inf
 
 	#Translate First
 	for i in inNetwork['bus']:
-		if ('longitude' in inNetwork['bus'][i]) or ('latitude' in inNetwork['bus'][i]):
+		if ('longitude' in inNetwork['bus'][i]) and ('latitude' in inNetwork['bus'][i]):
 			longitude = float(inNetwork['bus'][i]['longitude'])
 			latitude = float(inNetwork['bus'][i]['latitude'])
 			#Translate Feeder
 			inNetwork['bus'][i]['longitude']=longitude+translationRight
 			inNetwork['bus'][i]['latitude']=latitude+translationUp
-	#Find composite midpoint to rotate around. It is the average point of the feeder's extrema
-	#Find greatest Lat, least lat, great lon, least lon, then midpoint
-	for key, value1 in inNetwork['bus'].items():
-		if 'latitude' in value1:
-			if value1['latitude']>biggestLat:
-				biggestLat = value1['latitude']
-			if value1['latitude'] < smallestLat:
-				smallestLat = value1['latitude']
-		if 'longitude' in value1:
-			if value1['longitude']>biggestLon:
-				biggestLon = value1['longitude']
-			if value1['longitude'] < smallestLon:
-				smallestLat = value1['longitude']
+			biggestLat = max(biggestLat, latitude + translationUp)
+			smallestLat = min(smallestLat, latitude + translationUp)
+			biggestLon = max(biggestLon, longitude + translationRight)
+			smallestLon = min(smallestLon, longitude + translationRight)
+	if not rotation or smallestLat == math.inf:
+		return
 	midLon = (biggestLon + smallestLon) / 2
 	midLat = (biggestLat + smallestLat) / 2
 	#Rotate
 	for i in inNetwork['bus']:
-		if ('longitude' in inNetwork['bus'][i]) or ('latitude' in inNetwork['bus'][i]):
+		if ('longitude' in inNetwork['bus'][i]) and ('latitude' in inNetwork['bus'][i]):
 			#Rotate about composite origin (midpoint)
 			#qx = ox + math.cos(angle) * (px - ox) - math.sin(angle) * (py - oy)
     		#qy = oy + math.sin(angle) * (px - ox) + math.cos(angle) * (py - oy)
@@ -590,7 +475,7 @@ def tranAddNoise(inNetwork, noisePerc):
 			arrayId = 0
 			for i in inNetwork[array]:
 				for key in inNetwork[array][i].keys():
-					if ('bus' not in key) and ('status' not in key) and ('type' not in key):
+					if ('bus' not in key) and ('status' not in key) and ('type' not in key) and key not in ('area', 'zone'):
 						# print key, inNetwork[array][i][key]
 						val = inNetwork[array][i][key]
 						try:
@@ -604,50 +489,15 @@ def tranAddNoise(inNetwork, noisePerc):
 			arrayId += 1
 
 def tranShuffleLoadsAndGens(inNetwork, shufPerc):
-	#Fixed, tested
-	''' Shuffle the parent properties between all load and gen objects in the inNetwork transmission system. '''
-	shufPerc = float(shufPerc)
-	# Shuffle Qd and Pd
-	qParents = []
-	pParents = []
-	busId = 0
-	for i in inNetwork['bus'].keys():
-		if 'Qd' in inNetwork['bus'][i].keys():
-			qParents.append(inNetwork['bus'][i]['Qd'])
-		if 'Pd' in inNetwork['bus'][i].keys():
-			pParents.append(inNetwork['bus'][i]['Pd'])
-		busId += 1
-	random.shuffle(qParents)
-	random.shuffle(pParents)
-	qIdx = 0
-	pIdx = 0
-	busId = 0
-	for i in inNetwork['bus'].keys():
-		if random.randint(0,100) < shufPerc:
-			if 'Qd' in inNetwork['bus'][i].keys():
-				inNetwork['bus'][i]['Qd'] = qParents[qIdx]
-				qIdx += 1
-			if 'Pd' in inNetwork['bus'][i].keys():
-				inNetwork['bus'][i]['Pd'] = pParents[pIdx]
-				pIdx += 1
-		busId += 1
-	# Shuffle Generators
-	genParents = []
-	genId = 0
-	for i in inNetwork['gen'].keys():
-		if 'bus' in inNetwork['gen'][i].keys():
-			genParents.append(inNetwork['gen'][i]['bus'])
-		genId += 1
-	random.shuffle(genParents)
-	genId = 0
-	genIdx = 0
-	for i in inNetwork['gen'].keys():
-			if 'bus' in inNetwork['gen'][i].keys():
-				if random.randint(0,100) < shufPerc:
-					inNetwork['gen'][i]['bus'] = genParents[genIdx]
-					genIdx += 1
-			genId += 1
-
+	"""Permute selected demand pairs and generator assignments in place."""
+	fraction = float(shufPerc) / 100
+	for table, fields in [('bus', ('Pd', 'Qd')), ('gen', ('bus',))]:
+		selected = [row for row in inNetwork[table].values()
+			if all(k in row for k in fields) and random.random() < fraction]
+		values = [tuple(row[k] for k in fields) for row in selected]
+		random.shuffle(values)
+		for row, assignment in zip(selected, values):
+			row.update(zip(fields, assignment))
 
 def _tests():
 	'''TODO: Possible issues with distSmoothLoads()?'''

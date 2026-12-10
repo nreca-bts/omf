@@ -7,12 +7,12 @@ import math, pulp
 import numpy as np
 import pandas as pd
 import os
+import tempfile
 from os.path import join as pJoin
 import datetime
 from datetime import datetime as dt
 from datetime import timedelta, date
 from sklearn.model_selection import GridSearchCV
-import pickle
 from scipy.stats import zscore
 
 
@@ -26,33 +26,16 @@ class suppress_stdout_stderr(object):
 	exited (at least, I think that is why it lets exceptions through).
 	"""
 
-	def __init__(self):
-		# Open a pair of null files
-		"""
-		Internal helper for forecast init processing.
-		"""
-		self.null_fds = [os.open(os.devnull, os.O_RDWR) for x in range(2)]
-		# Save the actual stdout (1) and stderr (2) file descriptors.
-		self.save_fds = (os.dup(1), os.dup(2))
-
 	def __enter__(self):
-		# Assign the null pointers to stdout and stderr.
-		"""
-		Internal helper for forecast enter processing.
-		"""
-		os.dup2(self.null_fds[0], 1)
-		os.dup2(self.null_fds[1], 2)
+		self.save_fds = (os.dup(1), os.dup(2))
+		with open(os.devnull, "w") as sink:
+			os.dup2(sink.fileno(), 1)
+			os.dup2(sink.fileno(), 2)
 
 	def __exit__(self, *_):
-		# Re-assign the real stdout/stderr back to (1) and (2)
-		"""
-		Internal helper for forecast exit processing.
-		"""
-		os.dup2(self.save_fds[0], 1)
-		os.dup2(self.save_fds[1], 2)
-		# Close the null files
-		os.close(self.null_fds[0])
-		os.close(self.null_fds[1])
+		for target, saved in enumerate(self.save_fds, start=1):
+			os.dup2(saved, target)
+			os.close(saved)
 
 
 # source: https://www.energygps.com/HomeTools/PowerCalendar
@@ -92,32 +75,27 @@ def rollingDylanForecast(rawData, upBound, lowBound, rolling_window=5, hist_wind
 	The second column rawData[:][1] holds the hourly temperature for one year
 	upBound is the upper limit for forecasted data to not exceed as sometimes the forecasting is wonky
 	lowBound is the lower limit for forecasted data to not exceed as sometimes the forecasting is wonky
-	when values exceed upBound or go below lowBound they are set to None
+	Predictions are clamped to the scaled range of historical loads. Warm-up hours are None.
 	"""
-	forecasted = np.repeat(np.nan, 168 * rolling_window)
-	rawData = np.asarray(rawData)
+	rawData = np.asarray(rawData, dtype=float)
 	actual = rawData[:, 0]
 	temps = rawData[:, 1]
-	for w in range(168 * rolling_window, len(rawData)):
-		# need to start at 4 weeks+1 hour to get enough data to train so 4*7*24 = 672, the +1 is not necessary due to indexing starting at 0
-		training_indices = [w - 168 * (i + 1) for i in range(rolling_window)]
-		x = temps[training_indices]
-		y = actual[training_indices]
-		z = np.polyfit(x, y, 1)
-		p = np.poly1d(z)
-		# goodbye out of bounds
-		hist_indices = [w - 168 * (i + 1) for i in range(rolling_window)]
-		hist_data = actual[hist_indices]
-		hist_min = np.min(hist_data)
-		hist_max = np.max(hist_data)
-		floor = lowBound * hist_min
-		ceiling = upBound * hist_max
-		# make our prediction
-		pred = float(p(temps[w]))
-		pred = pred if pred > floor else floor
-		pred = pred if pred < ceiling else ceiling
-		forecasted = np.append(forecasted, pred)
-	MAPE = np.nanmean(np.abs(forecasted - actual)/actual)
+	first = 168 * rolling_window
+	if rolling_window < 1 or len(actual) <= first:
+		raise ValueError("The rolling forecast needs a positive window and at least one later reading.")
+	forecasted = np.full(len(actual), np.nan)
+	offsets = 168 * np.arange(1, rolling_window + 1)
+	for w in range(first, len(actual)):
+		x = temps[w - offsets]
+		y = actual[w - offsets]
+		# With no temperature variation the intercept is identifiable but the slope is not.
+		if np.ptp(x) == 0:
+			pred = y.mean()
+		else:
+			slope, intercept = np.polyfit(x, y, 1)
+			pred = slope * temps[w] + intercept
+		forecasted[w] = np.clip(pred, lowBound * y.min(), upBound * y.max())
+	MAPE = _mape_fraction(forecasted[first:], actual[first:])
 	nan_indices = np.where(np.isnan(forecasted))
 	forecasted = forecasted.tolist()
 	for i in nan_indices[0]:
@@ -136,32 +114,22 @@ def exponentiallySmoothedForecast(rawData, alpha, beta):
 	smotted = [None] * 2 * 24
 	tronds = [None] * 2 * 24
 
-	# initialize the boi
-
 	for w in range(2 * 24, len(rawData)):
-		# need to start at 4 weeks+1 hour to get enough data to train so 4*7*24 = 672, the +1 is not necessary due to indexing starting at 0
-		actual.append((rawData[w][0]))
-		old_smot = (
-			smotted[w - 24]
-			if smotted[w - 24]
-			else np.mean([actual[w - 24], actual[w - 2 * 24]])
-		)
-		old_trond = (
-			tronds[w - 24] if tronds[w - 24] else (actual[w - 24] - actual[w - 2 * 24])
-		)
+		actual.append(rawData[w][0])
+		# Start each hour with the second day's level and the daily change.
+		# A zero level or trend is a valid state on later days.
+		old_smot = smotted[w - 24]
+		old_trond = tronds[w - 24]
+		if old_smot is None:
+			old_smot = actual[w - 24]
+			old_trond = actual[w - 24] - actual[w - 2 * 24]
 		lovel = alpha * actual[w - 24] + (1 - alpha) * old_smot
 		trond = beta * (lovel - old_smot + old_trond) + (1 - beta) * old_trond
 		smot = lovel + trond
 		tronds.append(trond)
 		smotted.append(smot)
 		forecasted.append(smot)
-	MAPE = 0  # Mean Average Error calculation
-	denom = 0
-	for i in range(len(forecasted)):
-		if forecasted[i] != None:
-			MAPE += abs(forecasted[i] - actual[i])/actual[i]
-			denom += 1
-	MAPE = MAPE / denom
+	MAPE = _mape_fraction(forecasted[48:], actual[48:])
 	return (forecasted, MAPE)
 	"""
 	forecasted is an 8760 list of demand values
@@ -224,55 +192,38 @@ def nextDayPeakKatrinaForecast(
 	df["tmr_afternoon_peak_bool"] = afternoon_peak_bool.shift(-1)
 
 	# cache it and dropNaN
-	df = df.dropna()
+	complete = de.resample('D').count().eq(24)
+	df = df.loc[complete & complete.shift(-1, fill_value=False)].dropna()
+	if len(df) < 3:
+		raise ValueError("Daily peak cross-validation requires at least four full days of hourly load and temperature.")
 	df.to_csv(pJoin(modelDir, "train_data.csv"))
 
 	# initiate my model bois
-	params, gridsearch = _cleanse_params(params)
-	time_model = svmNextDayPeakTime()
-	if not gridsearch:
-		size_model = SVR(**params["peakSize"])
-	else:
-		size_model = GridSearchCV(SVR(), param_grid=params["peakSize"])
+	time_model = svmNextDayPeakTime(params)
+	params, _ = _cleanse_params(params)
+	size_model = _peak_estimator(SVR, params["peakSize"])
 
-		# get cross-validated time predictions over the full interval
-	forecasted_peak_time = list(time_model._cv_predict(df=df).hour_pred.shift(1))[
-		1:
-	]  # shift(1) shifts from tmr to tdy
-
-	# convert these float hour values into ISO formatted dates and times
-	dates = list(df.index.to_pydatetime())
-	dates = dates[1:]
-	for i in range(len(dates)):
-		dates[i] += timedelta(hours=forecasted_peak_time[i])
-	forecasted_peak_time = [date.isoformat() for date in dates]
-
-	# get cross-validated demand predictions over the full interval
-	forecasted_peak_demand = list(
-		cross_val_predict(
-			size_model,
-			X=df[["tdy_peak_demand", "tdy_temp", "tmr_temp"]],
-			y=df.tmr_peak_demand,
-			cv=3,
-		)
-	)[
-		1:
-	]  # shifting from tmr to tdy
-
+	# Each training row predicts the following day. Keep its time, size and
+	# measurements together, including the last day with a complete target.
+	target_days = df.index + pd.Timedelta(days=1)
+	peak_hours = time_model._cv_predict(df=df).hour_pred.clip(0, 23)
+	forecasted_peak_time = [
+		(day + timedelta(hours=hour)).isoformat()
+		for day, hour in zip(target_days.to_pydatetime(), peak_hours)
+	]
+	forecasted_peak_demand = list(cross_val_predict(
+		size_model,
+		X=df[["tdy_peak_demand", "tdy_temp", "tmr_temp"]],
+		y=df.tmr_peak_demand,
+		cv=3,
+	))
 	if returnActuals:
-		dates = list(df.index.to_pydatetime())
-		dates = dates[: len(peak_time)]
-		for i in range(len(dates)):
-			dates[i] += timedelta(hours=peak_time.iloc[i])
-		actual_peak_time = [date.isoformat() for date in dates]
-		return (
-			forecasted_peak_time,
-			forecasted_peak_demand,
-			actual_peak_time[1:],
-			list(df.tdy_peak_demand)[1:],
-		)
-	else:
-		return (forecasted_peak_time, forecasted_peak_demand)
+		actual_peak_time = [
+			(day + timedelta(hours=hour)).isoformat()
+			for day, hour in zip(target_days.to_pydatetime(), df.tmr_peak_time)
+		]
+		return forecasted_peak_time, forecasted_peak_demand, actual_peak_time, list(df.tmr_peak_demand)
+	return forecasted_peak_time, forecasted_peak_demand
 
 
 def prophetForecast(rawData, startDate, modelDir, partitions):
@@ -313,29 +264,22 @@ def prophetForecast(rawData, startDate, modelDir, partitions):
 
 def _cleanse_params(params):
 	"""Fills in default values for a single model's params"""
-	has_lists = False
-	ret = _default_params.copy()
-	for k, v in params.items():
-		if k == "peakTimeRegressor":
-			# overwrite morning & afternoon
-			for kwarg, kwvalue in v.items():
-				if type(kwvalue) is list:
-					has_lists = True
-				ret["peakTimeRegressorMorning"][kwarg] = kwvalue
-				ret["peakTimeRegressorAfternoon"][kwarg] = kwvalue
+	ret = {name: values.copy() for name, values in _default_params.items()}
+	for name, values in params.items():
+		if name == "peakTimeRegressor":
+			ret["peakTimeRegressorMorning"].update(values)
+			ret["peakTimeRegressorAfternoon"].update(values)
 		else:
-			for kwarg, kwvalue in v.items():
-				if type(kwvalue) is list:
-					has_lists = True
-				ret[k][kwarg] = kwvalue
+			ret[name].update(values)
+	return ret, any(isinstance(v, list) for spec in ret.values() for v in spec.values())
 
-	if has_lists:
-		for k, v in params.items():
-			for l, w in v.items():
-				if type(w) is not list:
-					ret[k][l] = [w]
 
-	return ret, has_lists
+def _peak_estimator(estimator, params):
+	"""Only search a model whose own specification includes a grid."""
+	if not any(isinstance(v, list) for v in params.values()):
+		return estimator(**params)
+	grid = {k: v if isinstance(v, list) else [v] for k, v in params.items()}
+	return GridSearchCV(estimator(), param_grid=grid)
 
 
 class svmNextDayPeakTime:
@@ -348,21 +292,10 @@ class svmNextDayPeakTime:
 		"""
 		from sklearn.svm import SVC, SVR
 
-		params, gridSearch = _cleanse_params(params)
-		if not gridSearch:
-			self.classifier = SVC(**params["peakTimeClassifier"])
-			self.morning_regressor = SVR(**params["peakTimeRegressorMorning"])
-			self.afternoon_regressor = SVR(**params["peakTimeRegressorAfternoon"])
-		else:
-			self.classifier = GridSearchCV(
-				SVC(), param_grid=params["peakTimeClassifier"]
-			)
-			self.morning_regressor = GridSearchCV(
-				SVR(), param_grid=params["peakTimeRegressorMorning"]
-			)
-			self.afternoon_regressor = GridSearchCV(
-				SVR(), param_grid=params["peakTimeRegressorAfternoon"]
-			)
+		params, _ = _cleanse_params(params)
+		self.classifier = _peak_estimator(SVC, params["peakTimeClassifier"])
+		self.morning_regressor = _peak_estimator(SVR, params["peakTimeRegressorMorning"])
+		self.afternoon_regressor = _peak_estimator(SVR, params["peakTimeRegressorAfternoon"])
 
 	def fit(self, csv):
 		"""Fits using all of the given data in csv"""
@@ -371,7 +304,10 @@ class svmNextDayPeakTime:
 		y = df.tmr_afternoon_peak_bool.astype("bool")
 
 		# fit the models
-		self.classifier.fit(x, y)
+		# Many feeders peak in the same half of every training day.
+		self._constant_afternoon = bool(y.iloc[0]) if y.nunique() == 1 else None
+		if self._constant_afternoon is None:
+			self.classifier.fit(x, y)
 		self.morning_regressor.fit(x, df.tmr_morning_peak)
 		self.afternoon_regressor.fit(x, df.tmr_afternoon_peak)
 
@@ -383,8 +319,10 @@ class svmNextDayPeakTime:
 		indices = []
 		hour_pred = []
 		for index, row in x.iterrows():
-			classifier_prediction = self.classifier.predict([row])
-			if classifier_prediction:
+			afternoon = self._constant_afternoon
+			if afternoon is None:
+				afternoon = self.classifier.predict([row])[0]
+			if afternoon:
 				hour_prediction = self.afternoon_regressor.predict([row])
 			else:
 				hour_prediction = self.morning_regressor.predict([row])
@@ -422,15 +360,15 @@ class svmNextDayPeakTime:
 		y = df.tmr_peak_time
 		metric = metric_string_to_function.get(metric, np.nan)
 		results = self._cv_predict(
-			csv, random_state=random_state, splits=splits if splits else 3
+			df=df, random_state=random_state, splits=splits if splits else 3
 		)
-		return metric(y, results, **kwargs)
+		return metric(y, results["hour_pred"], **kwargs)
 
 	def _cv_predict(
 		self, csv=None, df=None, random_state=None, splits=3
 	):  # cross-validated predict
 		"""Returns cross validated prediction as column of pandas dataframe"""
-		from sklearn.model_selection import StratifiedKFold
+		from sklearn.model_selection import KFold, StratifiedKFold
 
 		self._cv_classifiers = []
 		self._cv_morning_regressors = []
@@ -453,6 +391,9 @@ class svmNextDayPeakTime:
 
 		hourpred = pd.Series(index=df.index)
 		# loop over the splits, training and predicting appropiately
+		# Small histories may have too few members of either class to stratify.
+		if y.value_counts().min() < splits:
+			self.skf = KFold(n_splits=splits, shuffle=True, random_state=random_state)
 		for train_index, test_index in self.skf.split(ks, y):
 			ks_train, ks_test, y_train, y_test = (
 				ks.iloc[train_index, :],
@@ -466,14 +407,16 @@ class svmNextDayPeakTime:
 			)
 
 			###FITTING ON TRAINING DATA
-			self.classifier.fit(x_train, y_train)
+			if y_train.nunique() == 1:
+				# All observed peaks in this fold fall in the same half of the day.
+				classifier_predictions = np.full(len(x_test), y_train.iloc[0], dtype=bool)
+			else:
+				self.classifier.fit(x_train, y_train)
+				classifier_predictions = self.classifier.predict(x_test)
 			self.morning_regressor.fit(x_train, ks_train.tmr_morning_peak)
 			self.afternoon_regressor.fit(x_train, ks_train.tmr_afternoon_peak)
 
 			###PREDICTING ON TESTING DATA
-			classifier_predictions = self.classifier.predict(
-				x_test
-			)  # returns True if afternoon
 			x_morning = x_test[~classifier_predictions]
 			x_afternoon = x_test[classifier_predictions]
 
@@ -509,46 +452,25 @@ class svmNextDayPeakTime:
 
 
 # --------------------------- Kevin's neural net code ----------------------- #
-# NERC6 holidays with inconsistent dates. Created with python holidays package
-# years 1990 - 2024
 
 def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	"""
 	Turn a dataframe of datetime and load data into a dataframe useful for
 	machine learning. Normalize values.
 	"""
-	def _isHoliday(holiday, df):
-		m1 = None
-		if holiday == "New Year's Day":
-			m1 = (df["dates"].dt.month == 1) & (df["dates"].dt.day == 1)
-		if holiday == "Independence Day":
-			m1 = (df["dates"].dt.month == 7) & (df["dates"].dt.day == 4)
-		if holiday == "Christmas Day":
-			m1 = (df["dates"].dt.month == 12) & (df["dates"].dt.day == 25)
-		m1 = df["dates"].dt.date.isin(nerc6[holiday]) if m1 is None else m1
-		m2 = df["dates"].dt.date.isin(nerc6.get(holiday + " (Observed)", []))
-		return m1 | m2
-	def _data_transform_3d(data, timesteps=24, var='x'):
-		m = []
-		s = data.to_numpy()
-		for i in range(s.shape[0]-timesteps):
-			m.append(s[i:i+timesteps].tolist())
-		if var == 'x':
-			t = np.zeros((len(m), len(m[0]), len(m[0][0])))
-			for i, x in enumerate(m):
-				for j, y in enumerate(x):
-					for k, z in enumerate(y):
-						t[i, j, k] = z
-		else:
-			t = np.zeros((len(m), len(m[0])))
-			for i, x in enumerate(m):
-				for j, y in enumerate(x):
-					t[i, j] = y
-		return t
-	# file loading
-	this_directory = os.path.dirname(os.path.realpath(__file__))
-	with open(pJoin(this_directory, 'static', 'testFiles', 'holidays.pickle'), 'rb') as f:
-		nerc6 = pickle.load(f, encoding='latin_1') # Is this the right codec? It might be cp1252
+	from pandas.tseries.holiday import USMemorialDay, USLaborDay, USThanksgivingDay, Holiday, nearest_workday
+
+	def holiday_dates(name, month, day):
+		# Preserve the training features for both the actual and observed dates.
+		actual = Holiday(name, month=month, day=day)
+		observed = Holiday(name, month=month, day=day, observance=nearest_workday)
+		return actual.dates(start, end).union(observed.dates(start, end))
+
+	def _data_transform_3d(data):
+		# Include the last possible window, which is midnight through 23:00 on the forecast day.
+		# A view avoids materializing 24 copies of each hourly feature row.
+		windows = np.lib.stride_tricks.sliding_window_view(data.to_numpy(dtype=np.float32), 24, axis=0)
+		return windows.swapaxes(1, -1)
 	# add dates
 	if 'dates' not in df.columns:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
@@ -558,10 +480,11 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df["load_prev_n"] = r_df["load_n"].shift(hours_prior)
 	r_df["load_prev_n"] = r_df["load_prev_n"].bfill()
 	if structure != '3D':
-		def _chunks(l, n):
-			return [l[i : i + n] for i in range(0, len(l), n)]
-		pre_n = [val for val in _chunks(list(r_df["load_n"]), 24) for _ in range(24)]
-		n = np.array(pre_n)
+		# Keep a partial last day in the backtest. Only the feature matrix
+		# needs rectangular days, and the lag keeps padding out of the inputs.
+		loads = r_df["load_n"].to_numpy()
+		days = np.pad(loads, (0, -len(loads) % 24), constant_values=np.nan).reshape(-1, 24)
+		n = np.repeat(days, 24, axis=0)[:len(loads)]
 		l = ["l" + str(i) for i in range(24)]
 		for i, s in enumerate(l):
 			r_df[s] = n[:, i]
@@ -573,20 +496,49 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.hour, prefix='hour')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.dayofweek, prefix='day')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.month, prefix='month')], axis=1)
-	for holiday in ["New Year's Day", "Memorial Day", "Independence Day", "Labor Day", "Thanksgiving", "Christmas Day"]:
-		r_df[holiday] = _isHoliday(holiday, df)
+	# Keep the feature order expected by the bundled peak networks.
+	days = df["dates"].dt.tz_localize(None).dt.normalize()
+	start, end = days.min(), days.max()
+	r_df["New Year's Day"] = days.isin(holiday_dates("New Year's Day", 1, 1))
+	r_df["Memorial Day"] = days.isin(USMemorialDay.dates(start, end))
+	r_df["Independence Day"] = days.isin(holiday_dates("Independence Day", 7, 4))
+	r_df["Labor Day"] = days.isin(USLaborDay.dates(start, end))
+	r_df["Thanksgiving"] = days.isin(USThanksgivingDay.dates(start, end))
+	r_df["Christmas Day"] = days.isin(holiday_dates("Christmas Day", 12, 25))
 	# TEMP
 	temp_noise = df['tempc'] + np.random.normal(0, noise, df.shape[0])
 	r_df["temp_n"] = zscore(temp_noise)
 	r_df['temp_n^2'] = zscore([x*x for x in temp_noise])
-	return (r_df, df['load']) if structure != '3D' else (_data_transform_3d(r_df, var='x'), _data_transform_3d(df['load'], var='y'))
+	return (r_df, df['load']) if structure != '3D' else (_data_transform_3d(r_df), _data_transform_3d(df['load']))
+
+def _mape_fraction(predictions, answers):
+	"""Exclude zero observations, whose percentage error is undefined."""
+	predicted = np.asarray(predictions, dtype=float)
+	actual = np.asarray(answers, dtype=float)
+	if predicted.shape != actual.shape:
+		raise ValueError("Expected one forecast per observation.")
+	valid = actual != 0
+	if not valid.any():
+		return np.nan
+	return np.mean(np.abs((predicted[valid] - actual[valid]) / actual[valid]))
+
 
 def MAPE(predictions, answers):
-	"""
-	Perform mape processing for OMF helper-library workflows.
-	"""
-	assert len(predictions) == len(answers)
-	return sum([abs(x-y)/(y+1e-5) for x, y in zip(predictions, answers)])/len(answers)*100
+	"""Mean absolute percentage error in percent."""
+	return 100 * _mape_fraction(predictions, answers)
+
+def peak_network(hours, features):
+	"""Build the three-dimensional network used by forecastLoad and its bundled HDF5 weights."""
+	from tensorflow import keras
+
+	return keras.Sequential([
+		keras.Input(shape=(hours, features)),
+		*[keras.layers.Dense(features, activation='relu') for _ in range(5)],
+		keras.layers.Flatten(),
+		keras.layers.Dense(features * hours // 2, activation='relu'),
+		keras.layers.Dense(hours)
+	])
+
 
 def train_neural_net(X_train, y_train, epochs, HOURS_AHEAD=24, structure=None):
 	"""
@@ -605,16 +557,7 @@ def train_neural_net(X_train, y_train, epochs, HOURS_AHEAD=24, structure=None):
 			layers.Dense(1)
 		])
 	else:
-		model = tf.keras.Sequential([
-			layers.Dense(X_train.shape[2], activation=tf.nn.relu, input_shape=(HOURS_AHEAD, X_train.shape[2])),
-			layers.Dense(X_train.shape[2], activation=tf.nn.relu),
-			layers.Dense(X_train.shape[2], activation=tf.nn.relu),
-			layers.Dense(X_train.shape[2], activation=tf.nn.relu),
-			layers.Dense(X_train.shape[2], activation=tf.nn.relu),
-			layers.Flatten(),
-			layers.Dense(X_train.shape[2]*HOURS_AHEAD//2, activation=tf.nn.relu),
-			layers.Dense(HOURS_AHEAD)
-		])
+		model = peak_network(HOURS_AHEAD, X_train.shape[2])
 
 	nadam = tf.keras.optimizers.Nadam(learning_rate=0.002, beta_1=0.9, beta_2=0.999)
 	model.compile(optimizer=nadam, loss='mape')
@@ -668,39 +611,33 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 		predictions = [float(f) for f in model.predict(np.asarray(all_X[-24:].values.tolist()), verbose=0)]
 	else:
 		accuracy = {
-			'test': model.evaluate(X_test, y_test),
-			'train': model.evaluate(X_train, y_train)
+			'test': model.evaluate(X_test, y_test, verbose=0),
+			'train': model.evaluate(X_train, y_train, verbose=0)
 		}
 		predictions = [float(f) for f in model.predict(np.array([all_X[-1]]), verbose=0)[0]]
 
-	if save_file != None:
-		model.save(save_file)
-	
+	if save_file is not None:
+		# A failed HDF5 export can truncate the file. Replace the stored model only after a successful write.
+		with tempfile.TemporaryDirectory(dir=os.path.dirname(save_file) or '.') as directory:
+			staged = pJoin(directory, os.path.basename(save_file))
+			model.save(staged)
+			os.replace(staged, save_file)
+
 	return predictions, model, accuracy
 
 def add_day(df, weather):
-	"""
-	Perform add day processing for OMF helper-library workflows.
-	"""
-	lr = df.iloc[-1]
-	if 'dates' in df.columns:
-		last_day = lr.dates
-		df.drop(['dates'], axis=1, inplace=True)
-	else:
-		last_day = date(int(lr.year), int(lr.month), int(lr.day))
-	predicted_day = last_day + datetime.timedelta(days=1)
-
-	d_24 = [{
-		'load': -999999,
-		'tempc': w,
-		'year': predicted_day.year,
-		'month': predicted_day.month,
-		'day': predicted_day.day,
-		'hour': i } for i, w in enumerate(weather)]
-	
-	df = pd.concat([df, pd.DataFrame(d_24)], ignore_index=True)
-
-	return df, predicted_day
+	"""Append a full day of forecast temperatures, preserving historical dates."""
+	last = df.iloc[-1]
+	last_day = last.dates if 'dates' in df else dt(int(last.year), int(last.month), int(last.day))
+	tomorrow = pd.Timestamp(last_day).normalize() + timedelta(days=1)
+	hours = pd.date_range(tomorrow, periods=24, freq='h')
+	# The supplied networks were trained with this placeholder in the load normalization.
+	# The lagged features and train/test targets exclude the forecast loads.
+	next_day = pd.DataFrame({'load': -999999, 'tempc': weather, 'year': hours.year,
+		'month': hours.month, 'day': hours.day, 'hour': hours.hour})
+	if 'dates' in df:
+		next_day['dates'] = hours
+	return pd.concat([df, next_day], ignore_index=True), tomorrow
 
 
 def _tests():
@@ -719,6 +656,6 @@ def _tests():
 		raw_data = data[['load', 'tempc']].to_numpy().tolist()
 		_, _, actual_times, actual_demands = nextDayPeakKatrinaForecast(
 			raw_data, dates[0], model_dir, {}, returnActuals=True)
-	expected_times = [date.isoformat() for date in dates[dates.hour == peak_hours][1:-1]]
+	expected_times = [date.isoformat() for date in dates[dates.hour == peak_hours][1:]]
 	assert actual_times == expected_times, 'Daily peaks must retain their measured timestamps.'
 	assert actual_demands == [100.0] * len(expected_times)

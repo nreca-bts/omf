@@ -1,15 +1,12 @@
 """
-This model takes in historical demand data (hourly for a year) and calculates what
-demand changes in residential customers could be expected due to demand response
-programs. Program types the model can calculate are time of use pricing (TOU), peak time
-rebates (PTR), direct load control (DLC) or critical peak pricing (CPP). These
-calculations are done using the Brattle Group's PRISM model.
+Estimate residential load response to critical peak pricing, peak time rebates or
+hourly time-of-use rates with PRISM, and compare the utility's costs and revenues.
 """
 
-import json, shutil, datetime, csv, calendar, math, operator, copy
+import shutil, csv, calendar, math, copy
+from itertools import accumulate
 from pathlib import Path
 from os.path import join as pJoin
-#from dateutil.parser import parse
 from numpy_financial import npv
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -19,362 +16,220 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The demandResponse model takes in historical demand data (hourly for a year) and calculates what demand changes in residential customers could be expected due to demand response programs. "
 
 def work(modelDir, inputDict):
-	''' Run the model in its directory. '''
-	outData = {}
-	# Get variables.
-	lifeSpan = int(inputDict.get('lifeSpan',25))
-	lifeYears = list(range(1, 1 + lifeSpan))
-	hours = list(range(0, 24))
-	DrTechCost = float(inputDict.get('DrPurchInstallCost'))
-	demandCharge = float(inputDict.get('demandCharge'))
-	retailCost = float(inputDict.get('retailCost'))
-	AnnDROM = float(inputDict.get('AnnualDROperationCost'))
-	SubElas = float(inputDict.get('SubstitutionPriceElasticity'))
-	DayElas = float(inputDict.get('DailyPriceElasticity'))
-	wholesaleCost = float(inputDict.get('WholesaleEnergyCost'))
-	ManagLoad = float(inputDict.get('LoadunderManagement')) / 100.0
-	DiscountRate = float(inputDict.get('DiscountRate')) / 100
-	ScalingAnnual = float(inputDict.get('ScalingAnnual'))/ 100
-	PeakRate = float(inputDict.get('PeakRate'))
-	OffPeakRate = float(inputDict.get('OffPeakRate'))
-	startmonth= int(inputDict.get('startMonth'))
-	stopmonth = int(inputDict.get('stopMonth'))
-	starthour = int(inputDict.get('startHour'))
-	stophour = int(inputDict.get('stopHour'))
-	rateCPP = float(inputDict.get('rateCPP'))
-	rate24hourly = [float(x) for x in inputDict.get('rate24hourly').split(',')]
-	ratePTR = float(inputDict.get('ratePTR'))
-	numCPPDays = int(inputDict.get('numCPPDays'))
-	rateStruct = inputDict.get('rateStruct')
-	# Price vector creation.
-	OffPeakDailyPrice1 = [OffPeakRate for x in hours[0:starthour]]
-	PeakDailyPrice = [PeakRate for x in hours[starthour-1:stophour]]
-	OffPeakDailyPrice2 = [OffPeakRate for x in hours[stophour+1:24]]
-	ProgramPrices =[]
-	ProgramPrices.extend(OffPeakDailyPrice1)
-	ProgramPrices.extend(PeakDailyPrice)
-	ProgramPrices.extend(OffPeakDailyPrice2)
-	# Setting up the demand curve.
-	demandFile = Path(modelDir, inputDict['demandCurveDataFileName'])
-	try:
-		demandList = []
-		with open(demandFile, newline='') as inFile:
-			reader = csv.reader(inFile)
-			for row in reader:
-				demandList.append(row) #######demandList.append({'datetime': parse(row['timestamp']), 'power': float(row['power'])})
-			if len(demandList)!=8760: raise Exception
-	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough"
-		raise Exception(errorMessage)
+	"""Estimate program load, bills and the utility's incremental cash flow."""
+	demand = _readDemand(Path(modelDir, inputDict['demandCurveDataFileName']))
+	share = float(inputDict['LoadunderManagement']) / 100
+	if not 0 <= share <= 1:
+		raise ValueError("Load Managed by the Program must be between 0 and 100 percent.")
+	flat = float(inputDict['retailCost'])
+	wholesale = float(inputDict['WholesaleEnergyCost'])
+	charge = float(inputDict['demandCharge'])
+	program = inputDict['rateStruct']
+	substitution = float(inputDict['SubstitutionPriceElasticity'])
+	daily = float(inputDict['DailyPriceElasticity'])
+	params = {
+		'origLoad': demand, 'rateStructure': program, 'rateFlat': flat,
+		'startMonth': int(inputDict['startMonth']), 'stopMonth': int(inputDict['stopMonth']),
+		'elasticitySubWOCPP': substitution, 'elasticityDailyWOCPP': daily,
+		'elasticitySubWCPP': substitution, 'elasticityDailyWCPP': daily,
+	}
+	if program == '24hourly':
+		params['rate24hourly'] = [float(x) for x in inputDict['rate24hourly'].split(',')]
+	else:
+		params.update(startHour=int(inputDict['startHour']), stopHour=int(inputDict['stopHour']),
+			rateOnPeak=float(inputDict['PeakRate']), rateOffPeak=float(inputDict['OffPeakRate']),
+			numCPPDays=int(inputDict['numCPPDays']))
+		if program == 'PTR':
+			params['ratePTR'] = float(inputDict['ratePTR'])
+		elif program == '2tierCPP':
+			params['rateCPP'] = float(inputDict['rateCPP'])
+	response = prism(params)
 
-	demandCurve = [float(x[0]) for x in demandList]
-	outData['startDate'] = '2011-01-01'######demandList[0]['datetime'].isoformat()
-	# Run the PRISM model.
-	allPrismOutput = prism({
-		'rateStructure': rateStruct, # options: 2tier, 2tierCPP, PTR, 3tier, 24hourly
-		'elasticitySubWOCPP': SubElas, # Substitution elasticty during non-CPP days.
-		'elasticityDailyWOCPP': DayElas, # Daily elasticity during non-CPP days.
-		'elasticitySubWCPP': SubElas, # Substitution elasticty during CPP days. Only required for 2tierCPP
-		'elasticityDailyWCPP': DayElas, # Daily elasticity during non-CPP days. Only reuquired for 2tierCPP
-		'startMonth': startmonth, # 1-12. Beginning month of the cooling season when the DR program will run.
-		'stopMonth': stopmonth, # 1-12. Ending month of the cooling season when the DR program will run.
-		'startHour': starthour, # 0-23. Beginning hour for on-peak and CPP rates.
-		'stopHour': stophour, # 0-23. Ending hour for on-peak and CPP rates.
-		'rateFlat': retailCost, # pre-DR Time-independent rate paid by residential consumers.
-		'rateOffPeak': OffPeakRate,
-		'rateOnPeak': PeakRate, # Peak hour rate on non-CPP days.
-		'rateCPP': rateCPP, # Peak hour rate on CPP days. Only required for 2tierCPP
-		'rate24hourly': rate24hourly, #Hourly energy price, only needed for 24hourly
-		'ratePTR': ratePTR, # Only required for PTR. $/kWh payment to customers for demand reduction on PTR days. Value is entered as a positive value, just like the other rate values, even though it is a rebate.
-		'numCPPDays': numCPPDays, # Number of CPP days in a cooling season. Only required for 2tierCPP
-		'origLoad': demandCurve }) # 8760 load values
-	fullParticipationModLoad = allPrismOutput['modLoad']
-	modifiedLoad = [x*ManagLoad+y*(1-ManagLoad) for x,y in zip(fullParticipationModLoad,demandCurve)]
-	# with open('modifiedLoad.csv', 'wb') as outFile:
-	# 	for row in modifiedLoad:
-	# 		outfile.write(str(row) + '\n')
-	diff = [y-x for x,y in zip(modifiedLoad,demandCurve)]
-	# Demand Before and After Program Plot
-	outData['modifiedLoad'] = modifiedLoad
-	outData['demandLoad'] = demandCurve
-	outData['difference'] = diff
-	outData['differenceMax'] = round(max(diff),0)
-	outData['differenceMin'] = round(min(diff),0)
-	# Getting the hourly prices for the whole year (8760 prices)
-	ProgPricesArrayYear = ProgramPrices*365
-	OneYearwholesaleCost = [wholesaleCost for x in range(8760)]
-	AnnualEnergy = sum(demandCurve)
-	demandCurveJanuary = max(demandCurve[0:744])
-	demandCurveFebruary = max(demandCurve[745:1416])
-	demandCurveMarch = max(demandCurve[1417:2160])
-	demandCurveApril = max(demandCurve[2161:2880])
-	demandCurveMay = max(demandCurve[2881:3624])
-	demandCurveJune = max(demandCurve[3625:4344])
-	demandCurveJuly = max(demandCurve[4345:5088])
-	demandCurveAugust = max(demandCurve[5089:5832])
-	demandCurveSeptember = max(demandCurve[5833:6552])
-	demandCurveOctober = max(demandCurve[6553:7296])
-	demandCurveNovmber = max(demandCurve[6553:7296])
-	demandCurveDecember = max(demandCurve[7297:8760])
-	maxMontlyDemand = [demandCurveJanuary,demandCurveFebruary,demandCurveMarch,
-		demandCurveApril,demandCurveMay,demandCurveJune,demandCurveJuly,
-		demandCurveAugust,demandCurveSeptember,demandCurveOctober,
-		demandCurveNovmber,demandCurveDecember]
-	annualDemandCost = demandCharge * sum(maxMontlyDemand)
-	PowerCost = - (AnnualEnergy * wholesaleCost + annualDemandCost)
-	# Calculating the maximum montly peaks after applying DR
-	modifiedLoadJanuary = max(modifiedLoad[0:744])
-	modifiedLoadFebruary = max(modifiedLoad[745:1416])
-	modifiedLoadMarch = max(modifiedLoad[1417:2160])
-	modifiedLoadApril = max(modifiedLoad[2161:2880])
-	modifiedLoadMay = max(modifiedLoad[2881:3624])
-	modifiedLoadJune = max(modifiedLoad[3625:4344])
-	modifiedLoadJuly = max(modifiedLoad[4345:5088])
-	modifiedLoadAugust = max(modifiedLoad[5089:5832])
-	modifiedLoadSeptember = max(modifiedLoad[5833:6552])
-	modifiedLoadOctober = max(modifiedLoad[6553:7296])
-	modifiedLoadNovmber = max(modifiedLoad[6553:7296])
-	modifiedLoadDecember = max(modifiedLoad[7297:8760])
-	maxMontlyDemandDR = [modifiedLoadJanuary,modifiedLoadFebruary,modifiedLoadMarch,
-		modifiedLoadApril,modifiedLoadMay,modifiedLoadJune,modifiedLoadJuly,
-		modifiedLoadAugust,modifiedLoadSeptember,modifiedLoadOctober,
-		modifiedLoadNovmber,modifiedLoadDecember]
-	# Calculating the Base Case Profit
-	EnergySale = sum(demandCurve) * retailCost
-	EnergyCost = sum(demandCurve) * wholesaleCost
-	PeakDemandCharge = sum([x*demandCharge for x in maxMontlyDemand])
-	BaseCaseProfit = EnergySale - EnergyCost - PeakDemandCharge
-	# Calculating the DR Case Profit
-	EnergySaleDR = sum([z[0]*z[1] for z in zip(modifiedLoad,ProgPricesArrayYear)])
-	PeakDemandChargeDR = sum([x*demandCharge for x in maxMontlyDemandDR])
-	energyCostDR = sum(modifiedLoad) * wholesaleCost
-	DRCaseProfit = EnergySaleDR - PeakDemandChargeDR
-	# Outputs of First Year Financial Impact table.
-	outData["BaseCase"] = [AnnualEnergy, EnergySale, abs(EnergyCost), PeakDemandCharge, 0]
-	outData["DRCase"] = [sum(modifiedLoad),EnergySaleDR, abs(energyCostDR), PeakDemandChargeDR, DrTechCost]
-	# Calculating the Benefit Cashflow and Total benefit
-	energySaleDRyear = [x*y for x,y in zip(ProgPricesArrayYear, demandCurve)]
-	oneYearRetail = [retailCost for x in range(8760)]
-	energySaleArray = [x*y for x,y in zip(oneYearRetail, demandCurve)]
-	energySaleChange = sum(energySaleDRyear) - sum(energySaleArray)
-	peakDemandRed = PeakDemandCharge - PeakDemandChargeDR
-	# Calculating the Purchase Cost, Operation and Maint. Cost and Total Cost
-	outData["AnnualOpCost"] = [- AnnDROM for x in lifeYears[0:]]
-	LifetimeOperationCost = (sum(outData["AnnualOpCost"]))
-	outData["LifetimeOperationCost"] = abs(LifetimeOperationCost)
-	outData["lifePurchaseCosts"] = [-1.0 * DrTechCost] + [0 for x in lifeYears[1:]]
-	outData["TotalCost"] = abs(outData["LifetimeOperationCost"] + DrTechCost)
-	# Outputs of the Program Lifetime Cash Flow figure
-	outData["EnergySaleChangeBenefit"] = [energySaleChange * ScalingAnnual ** x for x in range(lifeSpan)]
-	outData["PeakDemandReduction"] = [peakDemandRed * ScalingAnnual ** x for x in range(lifeSpan)]
-	BenefitCurve = [x+y for x,y in zip(outData["EnergySaleChangeBenefit"], outData["PeakDemandReduction"])]
-	outData["TotalBenefit"] = sum(BenefitCurve)
-	outData["BenefittoCostRatio"] = float(outData["TotalBenefit"] / outData["TotalCost"])
-	netBenefit = [x+y+z for x,y,z in zip(outData["AnnualOpCost"],outData["lifePurchaseCosts"],BenefitCurve)]
-	outData["npv"] = npv(DiscountRate, netBenefit)
-	outData["cumulativeNetBenefit"] = [sum(netBenefit[0:i+1]) for i,d in enumerate(netBenefit)]
-	outData["SimplePaybackPeriod"] = DrTechCost / (outData["TotalBenefit"] / lifeSpan)
-	# Stdout/stderr.
-	outData["stdout"] = "Success"
-	outData["stderr"] = ""
+	# Only participating load responds to the new prices or gets a rebate.
+	participants = response['modLoad']
+	modified = [old + share * (new - old) for old, new in zip(demand, participants)]
+	difference = [old - new for old, new in zip(demand, modified)]
+	rebates = 0
+	if program == 'PTR':
+		rebates = params['ratePTR'] * math.fsum(max(difference[i], 0) for start, end in response['cppHours']
+			for i in range(start, end + 1))
+	salesChange = share * math.fsum(new * rate - old * flat for old, new, rate in
+		zip(demand, participants, response['billingRates'])) - rebates
+	before, after = math.fsum(demand), math.fsum(modified)
+	peakCost = charge * sum(max(demand[a:b]) for a, b in MONTHS)
+	newPeakCost = charge * sum(max(modified[a:b]) for a, b in MONTHS)
+	startup = float(inputDict['DrPurchInstallCost'])
+	upkeep = float(inputDict['AnnualDROperationCost'])
+	outData = {
+		'startDate': '2011-01-01', 'demandLoad': demand, 'modifiedLoad': modified,
+		'difference': difference, 'differenceMax': max(difference), 'differenceMin': min(difference),
+		'eventHours': response['cppHours'], 'rebateCost': rebates,
+		'BaseCase': [before, before * flat, before * wholesale, peakCost, 0],
+		'DRCase': [after, before * flat + salesChange, after * wholesale, newPeakCost, startup]
+	}
+
+	# Purchase at time zero. Annual margins and fixed O&M arrive at each year end.
+	years = int(inputDict.get('lifeSpan', 25))
+	if years < 1:
+		raise ValueError("Program life must be at least one year.")
+	growth = float(inputDict['ScalingAnnual']) / 100
+	benefits = {
+		'EnergySaleChangeBenefit': salesChange,
+		'WholesaleEnergySavings': (before - after) * wholesale,
+		'PeakDemandReduction': peakCost - newPeakCost,
+	}
+	for key, value in benefits.items():
+		outData[key] = [0] + [value * growth**year for year in range(years)]
+	annual = [sum(items) for items in zip(*(outData[key] for key in benefits))]
+	net = [-startup] + [value - upkeep for value in annual[1:]]
+	totalCost = startup + years * upkeep
+	outData['AnnualOpCost'] = [0] + [-upkeep] * years
+	outData['LifetimeOperationCost'] = years * upkeep
+	outData['lifePurchaseCosts'] = [-startup] + [0] * years
+	outData['TotalCost'] = totalCost
+	outData['TotalBenefit'] = sum(annual)
+	outData['BenefittoCostRatio'] = outData['TotalBenefit'] / totalCost if totalCost > 0 else None
+	outData['npv'] = npv(float(inputDict['DiscountRate']) / 100, net)
+	outData['cumulativeNetBenefit'] = list(accumulate(net))
+	outData['SimplePaybackPeriod'] = startup / net[1] if net[1] > 0 else None
+	outData['stdout'] = 'Success'
+	outData['stderr'] = ''
 	return outData
 
+
+# Demand curves contain exactly one non-leap year. Each pair is [start, stop).
+_MONTH_STARTS = list(accumulate((calendar.monthrange(2011, m)[1] * 24 for m in range(1, 13)), initial=0))
+MONTHS = list(zip(_MONTH_STARTS, _MONTH_STARTS[1:]))
+
+
+def _readDemand(path):
+	"""Read the first column of a headerless hourly demand file."""
+	with path.open(encoding='utf-8-sig', newline='') as source:
+		try:
+			demand = [float(row[0]) for row in csv.reader(source)]
+		except (ValueError, IndexError, csv.Error) as exc:
+			raise ValueError("Demand Curve must contain a numeric kW value in column one of each row.") from exc
+	if len(demand) != 8760 or not all(math.isfinite(x) and x >= 0 for x in demand):
+		raise ValueError("Demand Curve must contain 8760 finite, nonnegative hourly kW values.")
+	return demand
+
+
+def _multipliers(on, off, peakRate, offRate, flat, substitution, daily):
+	"""PRISM's peak and off-peak usage ratios, expressed using group energy totals."""
+	total = on + off
+	if not total or peakRate == offRate == flat:
+		return 1, 1
+	# The substitution elasticity scales the ratio of peak to off-peak usage.
+	# Normalize that split to the daily response without dividing by an empty group.
+	ratio = (peakRate / offRate) ** substitution
+	averageRate = (on * peakRate + off * offRate) / total
+	newTotal = total * (averageRate / flat) ** daily
+	offFactor = newTotal / (on * ratio + off)
+	return ratio * offFactor, offFactor
+
+
 def prism(prismDRDict):
-	''' Calculate demand changes based on Brattle's PRISM. '''
-	# Calculate times.
-	startDate = datetime.date(2009,prismDRDict['startMonth'],1)
-	lastDay = calendar.monthrange(2009, prismDRDict['stopMonth'])
-	stopDate = datetime.date(2009,prismDRDict['stopMonth'],lastDay[1])
-	dayCount = stopDate - startDate
-	startIndex = startDate - datetime.date(2009,1,1)
-	stopIndex = stopDate  - datetime.date(2009,1,1)
-	prismDRDict['startIndex'] = (startIndex.days * 24)
-	if (startDate <= stopDate):
-		prismDRDict['dayCount'] = dayCount.days + 1
-		prismDRDict['stopIndex'] = (stopIndex.days * 24) + 23
-		prismDRDict['numMonths'] = prismDRDict['stopMonth'] - prismDRDict['startMonth'] + 1
-	else:
-		prismDRDict['dayCount']= 365 - dayCount.days + 1
-		prismDRDict['stopIndex'] = (stopIndex.days * 24) + 23
-		prismDRDict['numMonths'] = (12 - prismDRDict['startMonth'] + 1) + prismDRDict['startMonth']
-	if prismDRDict['rateStructure'] != '24hourly':
-		prismDRDict['numHoursOn'] = prismDRDict['stopHour'] - prismDRDict['startHour'] + 1
-		prismDRDict['numHoursOff'] = (24 - prismDRDict['numHoursOn'])
-	if prismDRDict['rateStructure'] == '2tierCPP'  or prismDRDict['rateStructure'] == 'PTR':
-		prismDRDict['hrsOnPeakWCPP'] = prismDRDict['numHoursOn'] * prismDRDict['numCPPDays']
-		prismDRDict['hrsOffPeakWCPP'] = prismDRDict['numHoursOff'] * prismDRDict['numCPPDays']
-		prismDRDict['hrsOnPeakWOCPP'] = ((prismDRDict['stopHour'] - prismDRDict['startHour'] + 1) * prismDRDict['dayCount']) - prismDRDict['hrsOnPeakWCPP']
-		prismDRDict['hrsOffPeakWOCPP'] = ((prismDRDict['dayCount'] * 24) - prismDRDict['hrsOnPeakWOCPP']) - prismDRDict['hrsOffPeakWCPP']
-		prismDRDict['hrsOnPeakPerMonthWCPP'] = float(prismDRDict['hrsOnPeakWCPP']) / float(prismDRDict['numMonths'])
-		prismDRDict['hrsOffPeakPerMonthWCPP'] = float(prismDRDict['hrsOffPeakWCPP']) / float(prismDRDict['numMonths'])
-	elif prismDRDict['rateStructure'] == '24hourly':
-		prismDRDict['hrsOn'] = 1 * prismDRDict['dayCount'] #Only one hour per day at a given price
-		prismDRDict['hrsOff'] = 23 * prismDRDict['dayCount']
-		prismDRDict['numHoursOn'] = 1 #Only one hour at a given price each day
-		prismDRDict['numHoursOff'] = 23
-	if prismDRDict['rateStructure'] != '24hourly':
-		prismDRDict['hrsOnPeakPerMonthWOCPP'] = float(prismDRDict['hrsOnPeakWOCPP']) / float(prismDRDict['numMonths'])
-		prismDRDict['hrsOffPeakPerMonthWOCPP'] = float(prismDRDict['hrsOffPeakWOCPP']) / float(prismDRDict['numMonths'])
-	# Do 2tierCPP. Finds largest load days and designate them CPP days.
-	if prismDRDict['rateStructure'] == '2tierCPP' or prismDRDict['rateStructure'] == 'PTR':
-		prismDRDict['cppHours'] = []
-		prismDRDict['cppDayIdx'] = []
-		maxCount = 0
-		tempLoad = list(prismDRDict['origLoad'])
-		while maxCount < prismDRDict['numCPPDays']:
-			maxIndex, maxLoad = max(enumerate(tempLoad), key=operator.itemgetter(1))
-			maxIndex = (maxIndex // 24) * 24 #First hour of day.
-			tempLoad[maxIndex:maxIndex + 24] = list([0] * 24) #Zero-ing out so that we don't consider this day again
-			if prismDRDict['startIndex'] <= prismDRDict['stopIndex']:
-				if maxIndex >= prismDRDict['startIndex'] and maxIndex <= prismDRDict['stopIndex']: #max day was in DR season
-					prismDRDict['cppHours'].append([maxIndex+prismDRDict['startHour'], maxIndex+prismDRDict['stopHour']])
-					for idx in range(0,24):
-						prismDRDict['cppDayIdx'].append(maxIndex + idx)
-					maxCount+=1
-			else:
-				if maxIndex >= prismDRDict['startIndex'] or maxIndex <= prismDRDict['stopIndex']: #max day was in DR season
-					prismDRDict['cppHours'].append([maxIndex+prismDRDict['startHour'], maxIndex+prismDRDict['stopHour']])
-					for idx in range(0,24):
-						prismDRDict['cppDayIdx'].append(maxIndex + idx)
-					maxCount+=1
-	# Calculate energy.
-	prismDRDict['onPeakWOCPPEnergy'] = 0.0
-	prismDRDict['offPeakWCPPEnergy'] = 0.0
-	prismDRDict['offPeakWOCPPEnergy'] = 0.0
-	prismDRDict['impactFactorOnPeakWOCPP'] = 0.0
-	prismDRDict['impactFactorOffPeakWOCPP'] = 0.0
-	prismDRDict['onPeakWCPPEnergy'] = 0.0
-	hourlyEnergy = list([0] * 24)
-	for idx, load in enumerate(prismDRDict['origLoad']):
-		if prismDRDict['startIndex'] <= prismDRDict['stopIndex']:
-			if idx >= prismDRDict['startIndex'] and idx <= prismDRDict['stopIndex']: #is hour of year in the DR season?
-				inDRSeason = 1
-			else:
-				inDRSeason = 0
-		else:
-			if idx >= prismDRDict['startIndex'] or idx <= prismDRDict['stopIndex']: #is hour of year in the DR season?
-				inDRSeason = 1
-			else:
-				inDRSeason = 0
-		if inDRSeason == 1:
-			hourOfDay = idx % 24
-			if prismDRDict['rateStructure'] == '2tierCPP' or prismDRDict['rateStructure'] == 'PTR':
-				if idx in prismDRDict['cppDayIdx']:
-					if (hourOfDay >= prismDRDict['startHour']) and (hourOfDay <= prismDRDict['stopHour']):
-						prismDRDict['onPeakWCPPEnergy'] += load
-					else:
-						prismDRDict['offPeakWCPPEnergy'] += load
-				else:
-					if (hourOfDay >= prismDRDict['startHour']) and (hourOfDay <= prismDRDict['stopHour']):
-						prismDRDict['onPeakWOCPPEnergy'] += load
-					else:
-						prismDRDict['offPeakWOCPPEnergy'] += load
-			elif prismDRDict['rateStructure'] == '24hourly':
-				hourlyEnergy[hourOfDay] += load
-			else:
-				if (hourOfDay >= prismDRDict['startHour']) and (hourOfDay <= prismDRDict['stopHour']):
-					prismDRDict['onPeakWOCPPEnergy'] += load
-				else:
-					prismDRDict['offPeakWOCPPEnergy'] += load
-		# else: #Load outside of cooling season not used
-	if prismDRDict['rateStructure'] == '2tierCPP' or prismDRDict['rateStructure'] == 'PTR':
-		prismDRDict['totalEnergy'] = prismDRDict['offPeakWOCPPEnergy'] + prismDRDict['onPeakWOCPPEnergy'] + prismDRDict['offPeakWCPPEnergy'] + prismDRDict['onPeakWCPPEnergy']
-		prismDRDict['onPeakWCPPMonAvgkWh'] = prismDRDict['onPeakWCPPEnergy']/prismDRDict['numMonths']
-		prismDRDict['offPeakWCPPMonAvgkWh'] = prismDRDict['offPeakWCPPEnergy']/prismDRDict['numMonths']
-	elif prismDRDict['rateStructure'] == '24hourly':
-		prismDRDict['totalEnergy'] = sum(hourlyEnergy)
-		prismDRDict['hourlyMonAvgkWh'] = list([0]*24)
-		for hour, energy in enumerate(hourlyEnergy):
-			prismDRDict['hourlyMonAvgkWh'][hour] = energy/prismDRDict['numMonths']
-		prismDRDict['offPeakMonAvgkWh'] = sum(prismDRDict['hourlyMonAvgkWh'])/prismDRDict['numMonths'] #For PRISM computation, defining the off-peak energy (used as elasticity baseline reference) as the average of the total energy.
-	else:
-		prismDRDict['totalEnergy'] = prismDRDict['offPeakWOCPPEnergy'] + prismDRDict['onPeakWOCPPEnergy']
-	prismDRDict['onPeakWOCPPMonAvgkWh'] = prismDRDict['onPeakWOCPPEnergy']/prismDRDict['numMonths']
-	prismDRDict['offPeakWOCPPMonAvgkWh'] = prismDRDict['offPeakWOCPPEnergy']/prismDRDict['numMonths']
-	prismDRDict['totalMonAvgkWh'] = prismDRDict['totalEnergy']/prismDRDict['numMonths']
-	#Calculate impact factors for Non-CPP days.
-	if prismDRDict['rateStructure'] != '24hourly':
-		kWhPerHrOldOnPeakWOCPP = prismDRDict['onPeakWOCPPMonAvgkWh']/prismDRDict['hrsOnPeakPerMonthWOCPP'] # B30
-		kWhPerHrOldOffPeakWOCPP = prismDRDict['offPeakWOCPPMonAvgkWh']/prismDRDict['hrsOffPeakPerMonthWOCPP'] #C30
-		logFactorWOCPP = math.log(kWhPerHrOldOnPeakWOCPP/kWhPerHrOldOffPeakWOCPP) + prismDRDict['elasticitySubWOCPP'] * (math.log(prismDRDict['rateOnPeak']/prismDRDict['rateOffPeak'] - math.log(prismDRDict['rateFlat']/prismDRDict['rateFlat']))) #B28
-		kWhPerHrOldDailyWOCPP = ((kWhPerHrOldOnPeakWOCPP * prismDRDict['numHoursOn']) + (kWhPerHrOldOffPeakWOCPP * prismDRDict['numHoursOff']))/24 #D30
-		dailyNewPeakWOCPP = ((prismDRDict['rateOnPeak'] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWOCPP) + (prismDRDict['rateOffPeak'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWOCPP)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWOCPP)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWOCPP)) #D24
-		dailyOldPeakWOCPP = ((prismDRDict['rateFlat'] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWOCPP) + (prismDRDict['rateFlat'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWOCPP)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWOCPP)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWOCPP)) #D23
-		kWhPerHrNewDailyWOCPP = math.exp(math.log(kWhPerHrOldDailyWOCPP) - (prismDRDict['elasticityDailyWOCPP'] * (math.log(dailyOldPeakWOCPP) - math.log(dailyNewPeakWOCPP)))) #D31
-		kWhPerHrNewOffPeakWOCPP =  ((24/float(prismDRDict['numHoursOff'])) * kWhPerHrNewDailyWOCPP) / (1+((prismDRDict['numHoursOn']/float(prismDRDict['numHoursOff'])) * math.exp(logFactorWOCPP))) #C31
-		kWhPerHrNewOnPeakWOCPP  = kWhPerHrNewOffPeakWOCPP * math.exp(logFactorWOCPP) #B31
-		kWhDeltaOnPeakWOCPP = kWhPerHrNewOnPeakWOCPP - kWhPerHrOldOnPeakWOCPP #B32
-		kWhDeltaOffPeakWOCPP = kWhPerHrNewOffPeakWOCPP - kWhPerHrOldOffPeakWOCPP #C32
-		prismDRDict['impactFactorOnPeakWOCPP'] = kWhDeltaOnPeakWOCPP/kWhPerHrOldOnPeakWOCPP #B33
-		prismDRDict['impactFactorOffPeakWOCPP'] = kWhDeltaOffPeakWOCPP/kWhPerHrOldOffPeakWOCPP #C33
-	if prismDRDict['rateStructure'] == '24hourly':
-		prismDRDict['impactFactor24hourly'] = list([0] * 24)
-		prismDRDict['rateOffPeak'] = prismDRDict['rateFlat']
-		kWhPerHrOldOffPeak = prismDRDict['offPeakMonAvgkWh']/prismDRDict['hrsOff']
-		for hour,energy in enumerate(hourlyEnergy):
-			kWhPerHrOldOnPeak = prismDRDict['hourlyMonAvgkWh'][hour]/prismDRDict['hrsOn']
-			logFactor = math.log(kWhPerHrOldOnPeak/kWhPerHrOldOffPeak) + prismDRDict['elasticitySubWOCPP'] * (math.log(prismDRDict['rate24hourly'][hour]/prismDRDict['rateOffPeak'] - math.log(prismDRDict['rateFlat']/prismDRDict['rateFlat'])))
-			kWhPerHrOldDaily = ((kWhPerHrOldOnPeak * prismDRDict['numHoursOn']) + (kWhPerHrOldOffPeak * prismDRDict['numHoursOff']))/24
-			dailyNewPeak = ((prismDRDict['rate24hourly'][hour] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeak) + (prismDRDict['rateOffPeak'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeak)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeak)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeak))
-			dailyOldPeak = ((prismDRDict['rateFlat'] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeak) + (prismDRDict['rateFlat'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeak)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeak)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeak))
-			kWhPerHrNewDaily = math.exp(math.log(kWhPerHrOldDaily) - (prismDRDict['elasticityDailyWOCPP'] * (math.log(dailyOldPeak) - math.log(dailyNewPeak))))
-			kWhPerHrNewOffPeak =  ((24/float(prismDRDict['numHoursOff'])) * kWhPerHrNewDaily) / (1+((prismDRDict['numHoursOn']/float(prismDRDict['numHoursOff'])) * math.exp(logFactor)))
-			kWhPerHrNewOnPeak  = kWhPerHrNewOffPeak * math.exp(logFactor)
-			kWhDeltaOnPeak = kWhPerHrNewOnPeak - kWhPerHrOldOnPeak
-			prismDRDict['impactFactor24hourly'][hour] = kWhDeltaOnPeak/kWhPerHrOldOnPeak
-	# Calculate CPP days.
-	if prismDRDict['rateStructure'] == '2tierCPP' or prismDRDict['rateStructure'] == 'PTR':
-		if prismDRDict['rateStructure'] == 'PTR':
-			prismDRDict['rateCPP'] = prismDRDict['ratePTR'] + prismDRDict['rateFlat'] #Total value for consumer during PTR periods
-		kWhPerHrOldOnPeakWCPP = prismDRDict['onPeakWCPPMonAvgkWh']/prismDRDict['hrsOnPeakPerMonthWCPP'] # B14
-		kWhPerHrOldOffPeakWCPP = prismDRDict['offPeakWCPPMonAvgkWh']/prismDRDict['hrsOffPeakPerMonthWCPP'] #C14
-		logFactorWCPP = math.log(kWhPerHrOldOnPeakWCPP/kWhPerHrOldOffPeakWCPP) + prismDRDict['elasticitySubWCPP'] * (math.log(prismDRDict['rateCPP']/prismDRDict['rateOffPeak'] - math.log(prismDRDict['rateFlat']/prismDRDict['rateFlat']))) #B12
-		kWhPerHrOldDailyWCPP = ((kWhPerHrOldOnPeakWCPP * prismDRDict['numHoursOn']) +
-								 (kWhPerHrOldOffPeakWCPP * prismDRDict['numHoursOff']))/24 #D14
-		dailyNewPeakWCPP = ((prismDRDict['rateCPP'] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWCPP) + (prismDRDict['rateOffPeak'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWCPP)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWCPP)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWCPP)) #D8
-		dailyOldPeakWCPP = ((prismDRDict['rateFlat'] * prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWCPP) + (prismDRDict['rateFlat'] * prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWCPP)) / ((prismDRDict['numHoursOn'] * kWhPerHrOldOnPeakWCPP)+(prismDRDict['numHoursOff'] * kWhPerHrOldOffPeakWCPP)) #D7
-		kWhPerHrNewDailyWCPP = math.exp(math.log(kWhPerHrOldDailyWCPP) - (prismDRDict['elasticityDailyWCPP'] * (math.log(dailyOldPeakWCPP) - math.log(dailyNewPeakWCPP)))) #D15
-		kWhPerHrNewOffPeakWCPP =  ((24/float(prismDRDict['numHoursOff'])) * kWhPerHrNewDailyWCPP) / (1+((prismDRDict['numHoursOn']/float(prismDRDict['numHoursOff'])) * math.exp(logFactorWCPP))) #C15
-		kWhPerHrNewOnPeakWCPP  = kWhPerHrNewOffPeakWCPP * math.exp(logFactorWCPP) #B15
-		kWhDeltaOnPeakWCPP = kWhPerHrNewOnPeakWCPP - kWhPerHrOldOnPeakWCPP #B16
-		kWhDeltaOffPeakWCPP = kWhPerHrNewOffPeakWCPP - kWhPerHrOldOffPeakWCPP #C16
-		prismDRDict['impactFactorOnPeakWCPP'] = kWhDeltaOnPeakWCPP/kWhPerHrOldOnPeakWCPP #B17
-		prismDRDict['impactFactorOffPeakWCPP'] = kWhDeltaOffPeakWCPP/kWhPerHrOldOffPeakWCPP #C17
-	# Make the modified load curve.
-	prismDRDict['modLoad'] = list(prismDRDict['origLoad'])
-	for idx, load in enumerate(prismDRDict['origLoad']):
-		if prismDRDict['startIndex'] <= prismDRDict['stopIndex']:
-			if idx >= prismDRDict['startIndex'] and idx <= prismDRDict['stopIndex']: #is hour of year in the DR season?
-				inDRSeason = 1
-			else:
-				inDRSeason = 0
-		else:
-			if idx >= prismDRDict['startIndex'] or idx <= prismDRDict['stopIndex']: #is hour of year in the DR season?
-				inDRSeason = 1
-			else:
-				inDRSeason = 0
-		if inDRSeason == 1:
-			hourOfDay  = idx % 24
-			if prismDRDict['rateStructure'] == '2tierCPP' or prismDRDict['rateStructure'] == 'PTR':
-				if idx in prismDRDict['cppDayIdx']:
-					if (hourOfDay >= prismDRDict['startHour']) and (hourOfDay <= prismDRDict['stopHour']):
-						prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOnPeakWCPP'])
-					else:
-						prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOffPeakWCPP'])
-				else:
-					if (hourOfDay >= prismDRDict['startHour']) and (hourOfDay <= prismDRDict['stopHour']):
-						prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOnPeakWOCPP'])
-					else:
-						prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOffPeakWOCPP'])
-			elif prismDRDict['rateStructure'] == '24hourly':
-				prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactor24hourly'][hourOfDay])
-			else:
-				if (hourOfDay < prismDRDict['startHour']) or (hourOfDay > prismDRDict['stopHour']):
-					prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOffPeakWOCPP'])
-				else:
-					prismDRDict['modLoad'][idx] = prismDRDict['origLoad'][idx] * (1 + prismDRDict['impactFactorOnPeakWOCPP'])
-		#else: #Load outside of cooling season not modified
-	return prismDRDict
+	"""Compute full-participation load and customer billing rates on the same calendar."""
+	p = prismDRDict
+	load = p['origLoad']
+	program = p['rateStructure']
+	flat = p['rateFlat']
+	first, last = p['startMonth'], p['stopMonth']
+	if not (1 <= first <= 12 and 1 <= last <= 12):
+		raise ValueError("Starting and ending months must be between 1 and 12.")
+	if len(load) != 8760:
+		raise ValueError("PRISM requires 8760 hourly loads.")
+	if program not in ('2tierCPP', 'PTR', '24hourly', '2tier'):
+		raise ValueError("Unknown demand response program.")
+	p['startIndex'], p['stopIndex'] = MONTHS[first - 1][0], MONTHS[last - 1][1] - 1
+	p['numMonths'] = (last - first) % 12 + 1
+	# Keep chronological order within the input file, including winter seasons.
+	season = sorted((first - 1 + i) % 12 for i in range(p['numMonths']))
+	days = [day for m in season for day in range(*MONTHS[m], 24)]
+	p['dayCount'] = len(days)
+	p['modLoad'] = list(load)
+	p['billingRates'] = [flat] * len(load)
+	p['cppHours'], p['cppDayIdx'] = [], []
+	p['totalEnergy'] = math.fsum(sum(load[d:d + 24]) for d in days)
+	p['totalMonAvgkWh'] = p['totalEnergy'] / p['numMonths']
+	if not 0 < flat < math.inf:
+		raise ValueError("Retail Energy Cost must be positive.")
+
+	if program == '24hourly':
+		rates = p['rate24hourly']
+		if len(rates) != 24 or not all(0 < r < math.inf for r in rates):
+			raise ValueError("TOU requires 24 positive hourly rates.")
+		# Allocate one daily energy response among all 24 prices. For two prices this
+		# reduces to the on/off ratios used by the two-tier model.
+		p['numHoursOn'], p['numHoursOff'] = 1, 23
+		p['hrsOn'], p['hrsOff'] = len(days), len(days) * 23
+		energy = [math.fsum(load[day + hour] for day in days) for hour in range(24)]
+		p['hourlyMonAvgkWh'] = [e / p['numMonths'] for e in energy]
+		total = math.fsum(energy)
+		factors = [1.0] * 24
+		if total and any(rate != flat for rate in rates):
+			average = math.fsum(e * rate for e, rate in zip(energy, rates)) / total
+			target = total * (average / flat) ** p['elasticityDailyWOCPP']
+			weights = [(rate / flat) ** p['elasticitySubWOCPP'] for rate in rates]
+			scale = target / math.fsum(e * weight for e, weight in zip(energy, weights))
+			factors = [weight * scale for weight in weights]
+		p['impactFactor24hourly'] = [factor - 1 for factor in factors]
+		for hour, (rate, factor) in enumerate(zip(rates, factors)):
+			for day in days:
+				i = day + hour
+				p['modLoad'][i] = load[i] * factor
+				p['billingRates'][i] = rate
+		return p
+
+	start, stop = p['startHour'], p['stopHour']
+	if not 0 <= start <= stop <= 23:
+		raise ValueError("Peak hours must be in order from 0 through 23, inclusive.")
+	p['numHoursOn'] = stop - start + 1
+	p['numHoursOff'] = 24 - p['numHoursOn']
+	events = []
+	if program in ('2tierCPP', 'PTR'):
+		count = p['numCPPDays']
+		if not 1 <= count <= len(days):
+			raise ValueError(f"Event Days must be between 1 and {len(days)} for this season.")
+		# Rank each eligible day once. Ties go to the earliest day in the load file.
+		events = sorted(days, key=lambda d: max(load[d:d + 24]), reverse=True)[:count]
+		p['cppHours'] = [[d + start, d + stop] for d in events]
+		p['cppDayIdx'] = [i for d in events for i in range(d, d + 24)]
+	if program == 'PTR':
+		if not 0 <= p['ratePTR'] < math.inf:
+			raise ValueError("PTR Rebate must be nonnegative.")
+		# Forgoing a rebate changes the marginal price, not the rate billed on usage.
+		p['rateCPP'] = flat + p['ratePTR']
+	eventSet = set(events)
+	ordinary = [d for d in days if d not in eventSet]
+	for suffix, group in [('WOCPP', ordinary), ('WCPP', events)]:
+		peakRate = p['rateCPP'] if group and suffix == 'WCPP' else p['rateOnPeak']
+		offRate = p['rateOffPeak']
+		if not (0 < peakRate < math.inf and 0 < offRate < math.inf):
+			raise ValueError("Peak and off-peak energy rates must be positive.")
+		on = math.fsum(sum(load[d + start:d + stop + 1]) for d in group)
+		off = math.fsum(sum(load[d:d + start]) + sum(load[d + stop + 1:d + 24]) for d in group)
+		for label, hours, energy in [('On', p['numHoursOn'], on), ('Off', p['numHoursOff'], off)]:
+			p[f'hrs{label}Peak{suffix}'] = hours * len(group)
+			p[f'hrs{label}PeakPerMonth{suffix}'] = hours * len(group) / p['numMonths']
+			key = label.lower() + 'Peak' + suffix
+			p[key + 'Energy'] = energy
+			p[key + 'MonAvgkWh'] = energy / p['numMonths']
+		if not group:
+			continue
+		onFactor, offFactor = _multipliers(on, off, peakRate, offRate, flat,
+			p['elasticitySub' + suffix], p['elasticityDaily' + suffix])
+		p['impactFactorOnPeak' + suffix] = onFactor - 1
+		p['impactFactorOffPeak' + suffix] = offFactor - 1
+		billedPeak = flat if program == 'PTR' and suffix == 'WCPP' else peakRate
+		for day in group:
+			for hour in range(24):
+				i = day + hour
+				isPeak = start <= hour <= stop
+				p['modLoad'][i] = load[i] * (onFactor if isPeak else offFactor)
+				p['billingRates'][i] = billedPeak if isPeak else offRate
+	return p
+
 
 def DLC(DLCDict):
 	# Estimate load reduction from direct load control.

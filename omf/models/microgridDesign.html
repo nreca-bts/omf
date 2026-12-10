@@ -10,7 +10,9 @@
 				let id = list[i].id;
 				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
 				let data = id in allOutputData ? allOutputData[id] : '';
-				int_data = parseFloat(data); //parseInt(data);
+				if (id.startsWith("reductionElectricBillFraction") && data === null) data = "N/A";
+				if (id.startsWith("degradationRatePVFraction") && data !== '') data *= 100;
+				const int_data = parseFloat(data);
 				if (!isNaN(int_data)) {
 					list[i].innerHTML = int_data.toLocaleString();
 				} else {
@@ -50,14 +52,14 @@
 						'<tr>'+
 							'<th></th>'+
 							'<th>Total Savings ($ over analysis period)</th>'+
-							'<th>Average Load (kWh)</th>'+
+							'<th>Average Load (kW)</th>'+
 							'<th class="solarDisplay">Total Solar (kW)</th>'+
 							'<th class="windDisplay">Total Wind (kW)</th>'+
 							'<th class="batteryDisplay">Total Battery Power (kW)</th>'+
 							'<th class="batteryDisplay">Total Battery Capacity (kWh)</th>'+
 							'<th>Total Fossil Generation (kW)</th>'+
 							'<th>Average length of survived Outage (hours)</th>'+
-							'<th>Fossil Fuel consumed during specified Outage (diesel gal equiv)</th>'+
+							'<th>Annual generator fuel consumption (gal)</th>'+
 						'</tr>';
 
 			for (var i = 0; i < numCols ; i++) {
@@ -260,19 +262,19 @@
 								'<th colspan="2">ANNUAL RESULTS</th>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Business as Usual electric utility bill ($/year)</th>'+
+								'<th>Year 1 business-as-usual utility bill before tax ($)</th>'+
 								'<td id="yearOneBillBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Business as Usual export credits ($/year)</th>'+
+								'<th>Year 1 business-as-usual export credits before tax ($)</th>'+
 								'<td id="yearOneExportBenefitBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Optimal electric utility bill($/year)</th>'+
+								'<th>Year 1 optimal utility bill before tax ($)</th>'+
 								'<td id="yearOneBill' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Optimal export credits ($/year)</th>'+
+								'<th>Year 1 optimal export credits before tax ($)</th>'+
 								'<td id="yearOneExportBenefit' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
@@ -302,11 +304,11 @@
 							'</tr>'+
 							//skipping boiler, CHP, steam turbine
 							'<tr>'+
-								'<th>Percent electricity from on-site renewable resources</th>'+
+								'<th>Percent of load served by on-site and grid renewables</th>'+
 								'<td id="yearOnePercentRenewable' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Percent reduction in annual electricity bill</th>'+
+								'<th>Year 1 utility bill reduction (%)</th>'+
 								'<td id="reductionElectricBillFraction' + indexString + '"></td>'+ 
 							'</tr>'+
 							//skipping fuels bill (summation of boiler & chp bills)
@@ -801,7 +803,7 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
+				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Choose Yes above to use this file. Supply one column per site in the same order as the load file.</span></label>
 				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', data_file_name_id='criticalLoadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">

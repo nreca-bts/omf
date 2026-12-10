@@ -43,13 +43,13 @@
 	<h2>Change Password</h2>
 	<p id="Success" class="success">Your password has been changed!</p>
 	<form class="submitty">
-		<input type="password" name="old_pwd" placeholder="Old Password">
+		<input type="password" required name="old_pwd" placeholder="Old Password">
 		<span id="not_auth"  class="error">Your old password is not correct</span>
 		<br />
-		<input  type="password" name="new_pwd" placeholder="New Password" />
-		<span id="not_match" class="error">Your new passwords do not match</span>
+		<input  type="password" required name="new_pwd" placeholder="New Password" />
+		<span id="not_match" class="error">Enter matching, nonempty passwords</span>
 		<br>
-		<input type="password" name="conf_pwd" placeholder="Confirm New Password" />
+		<input type="password" required name="conf_pwd" placeholder="Confirm New Password" />
 		<br>
 		<input class="submitty" type="submit" value="Submit">
 	</form>

@@ -3,6 +3,7 @@ Install, configure, and run local Julia REopt workflows for OMF optimization mod
 """
 
 import json, time
+import math
 import os, platform, shutil, tempfile
 import random
 import subprocess
@@ -335,18 +336,27 @@ def check_key(key, to_jl_dict, not_included_in_jl):
 		return True
 	
 # 
-def check_input(key,var,to_jl_dict):
-	''' returns data value if it is the correct data type or converts if feasible '''
-	if key in to_jl_dict:
-		var_type = to_jl_dict[key][2]
-		if var_type == type(var) or var_type == None:
-			return var
-		elif var_type == int:
-			return int(var)
-		elif var_type == float:
-			return float(var)
-	else:
+def check_input(key, var, to_jl_dict):
+	"""Convert supported JSON values or identify the offending field."""
+	if key not in to_jl_dict:
 		raise ValueError(f"Key not found in API -> Julia JSON translator: {key}")
+	expected = to_jl_dict[key][2]
+	if expected is None:
+		return var
+	if expected in (float, int) and not isinstance(var, bool):
+		try:
+			number = expected(var)
+			if expected is float and math.isfinite(number):
+				return number
+			if expected is int and (not isinstance(var, float) or var.is_integer()):
+				return number
+		except (TypeError, ValueError, OverflowError):
+			pass
+	elif isinstance(var, expected):
+		return var
+	elif expected is bool and isinstance(var, str) and var.strip().lower() in ('true', 'false'):
+		return var.strip().lower() == 'true'
+	raise ValueError(f"Invalid {key} in REopt input. Expected {expected.__name__}.")
 
 def get_section(key,section,to_jl_dict):
 	''' returns converted section name if used in REopt.jl '''
@@ -354,7 +364,7 @@ def get_section(key,section,to_jl_dict):
 	new_sections = to_jl_dict[key][1]
 	if section_to_jl in new_sections:
 		return section_to_jl
-	elif len(new_sections) == 1:
+	elif len(new_sections) == 1 and None not in new_sections:
 		return list(new_sections)[0]
 	else:
 		raise ValueError(f"No sections found for key: {key} in API -> Julia JSON translator")
@@ -374,22 +384,20 @@ def convert_to_jl(reopt_json):
 			REopt.jl json: { Site: { lat, lon }, ElectricTariff:{}, LoadProfile:{}, etc. } '''
 	(to_jl_dict,not_included_in_jl) = init_reopt_to_julia_dict()
 	new_jl_json = {}
-	try:
-		scenario = reopt_json["Scenario"]["Site"]
-		for key in scenario:
-			if not check_key(key,to_jl_dict,not_included_in_jl):
-				continue 
-			value = scenario[key]
-			if not type(value) == dict:
-				new_jl_json = add_variable("Site",key,value,new_jl_json,to_jl_dict)
-			else:
-				for sub_key in value:
-					if not check_key(sub_key,to_jl_dict,not_included_in_jl): 
-							continue
-					else:
-						new_jl_json = add_variable(key,sub_key,value[sub_key],new_jl_json,to_jl_dict)
-	except Exception as e:
-		print(e)
+	# Reject incomplete translations. Returning a partial scenario can discard loads or cost limits.
+	if not isinstance(reopt_json, dict) or not isinstance(reopt_json.get('Scenario'), dict):
+		raise ValueError("REopt input requires a Scenario object.")
+	scenario = check_input('Site', reopt_json['Scenario'].get('Site'), to_jl_dict)
+	for key, value in scenario.items():
+		if not check_key(key, to_jl_dict, not_included_in_jl):
+			continue
+		if to_jl_dict[key][2] is dict:
+			section = check_input(key, value, to_jl_dict)
+			for sub_key, sub_value in section.items():
+				if check_key(sub_key, to_jl_dict, not_included_in_jl):
+					add_variable(key, sub_key, sub_value, new_jl_json, to_jl_dict)
+		else:
+			add_variable("Site", key, value, new_jl_json, to_jl_dict)
 	return new_jl_json
 
 ##########################################################################

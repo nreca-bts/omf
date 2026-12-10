@@ -54,7 +54,7 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Residential Customers With Solar (%)<span class="classic">Percentage of residential customers who own PV systems. A value of five percent is entered as a "5".</span></label>
-				<input type="text" id="resPenetration" name="resPenetration" value="{{allInputDataDict.resPenetration}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required">
+				<input type="number" id="resPenetration" name="resPenetration" value="{{allInputDataDict.resPenetration}}" min="0" max="100" step="any" required="required">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Variables</p>
@@ -336,7 +336,7 @@
 					"xAxis":{"type":"category","tickColor":"gray","lineColor":"gray"},
 					"title":{"text":null},
 					"series":[{"name":"From Solar", "color":"orange", "data":allOutputData.monthlySolarkWhGenerated, "dataLabels":{"enabled":false}},{"name":"From G&T", "color":"green", "data":allOutputData.totalsolarmonthly, "dataLabels":{"enabled":false}}],
-					"yAxis":[{"title":{"text":"Energy (Wh)","style":{"color":"gray"}}}],
+					"yAxis":[{"title":{"text":"Energy (kWh)","style":{"color":"gray"}}}],
 					"chart":{"marginBottom":40,"zoomType":"disabled","renderTo":"monthlyPerformanceDiv","type":"column","marginRight":20,"height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -394,13 +394,11 @@
 					<text id="currentRate" fill="darkgray" x="500" y="280" text-anchor="middle"></text>
 					<text id="costofService" fill="darkgray" x="500" y="300" text-anchor="middle"></text>
 					<script type="text/javascript">
-						function convertunits(nStr, places){
-							// Divide nStr by 10^places and return the integer.
-							nStr += ''
-							x = nStr.split('.')
-							x1 = x[0]
-							xint = parseInt(x1) / (Math.pow(10, places))
-							return xint
+						function convertunits(value, places){
+							return value / Math.pow(10, places)
+						}
+						function formatMetric(value, decimals, unit){
+							return value == null ? "N/A" : delimitNumbers(value.toFixed(decimals)) + " " + unit
 						}
 						gebi("patronageCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.patCapital.toFixed(0))
 						gebi("lossesEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.losses, 3).toFixed(0)) +" MWh"
@@ -416,10 +414,10 @@
 						gebi("commConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.nonResRev.toFixed(0))
 						gebi("panelsEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.annualSolarGen, 3).toFixed(0)) + " MWh"
 						gebi("panelsCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.costSolarGen.toFixed(0))
-						gebi("avgNonSolarBill").textContent = "Avg Bill " + delimitNumbers(allOutputData.Solar.avgMonthlyBillNonSolarCus.toFixed(0)) + " $/Month"
-						gebi("avgSolarBill").textContent = "Avg Bill " + delimitNumbers(allOutputData.Solar.avgMonthlyBillSolarCus.toFixed(0)) + " $/Month"
+						gebi("avgNonSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillNonSolarCus, 0, "$/Month")
+						gebi("avgSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillSolarCus, 0, "$/Month")
 						gebi("currentRate").textContent = "BAU Costs " + delimitNumbers(allOutputData.BAU.costofService.toFixed(3)) + " $/kWh"
-						gebi("costofService").textContent = "Solar Costs " + delimitNumbers(allOutputData.Solar.costofService.toFixed(3)) + " $/kWh"
+						gebi("costofService").textContent = "Solar Costs " + formatMetric(allOutputData.Solar.costofService, 3, "$/kWh")
 					</script>
 				</g>
 			</svg>
@@ -496,7 +494,7 @@
 			<script>
 				irradianceSeriesData = [
 					{"name":"Plane of Array Irradiance","marker":{"enabled":false},"color":"gold","data":allOutputData.climate["Plane of Array Irradiance (W/m^2)"],"visible":true},
-					{"name":"Global Horizontal Irradiance","marker":{"enabled":false},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Irradiance (W/m^2)"],"visible":true} ]
+					{"name":"Global Horizontal Irradiance","marker":{"enabled":false},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Radiation (W/m^2)"] || allOutputData.climate["Global Horizontal Irradiance (W/m^2)"],"visible":true} ]
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":true}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray",
@@ -523,7 +521,7 @@
 						"dateTimeLabelFormats":{ month: '%b', year: ''}},
 					"title":{"text":null},
 					"series":climateSeriesData,
-					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}, "min":0},
+					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})

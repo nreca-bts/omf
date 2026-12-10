@@ -37,7 +37,7 @@
 			<hr>
 			<div class="shortInput">
 				<label>Demand Charge Cost ($/kW)</label>
-				<input type="text" id="demandCharge" name="demandCharge" value="{{allInputDataDict.demandCharge}}" required="required" pattern="^\d+$"/>
+				<input type="text" id="demandCharge" name="demandCharge" value="{{allInputDataDict.demandCharge}}" required="required" pattern="^\d*\.?\d+$"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Retail Energy Cost ($/kWh)<span class="classic">Retail rate for residential consumers.</span></label>
@@ -48,7 +48,7 @@
 				<input type="text" id="WholesaleEnergyCost" name="WholesaleEnergyCost" value="{{allInputDataDict.WholesaleEnergyCost}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Annual Load Growth (%)<span class="classic">Expected annual load growth. Used to project costs and benefits out 25 years to estimate lifetime value of the demand response program.</span></label>
+				<label class="tooltip">Annual Load Multiplier (% of prior year)<span class="classic">Enter 102 for 2% annual growth in benefits, or 100 for no growth. Operating costs stay fixed.</span></label>
 				<input type="text" id="ScalingAnnual" name="ScalingAnnual" value="{{allInputDataDict.ScalingAnnual}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class="shortInput">
@@ -65,7 +65,7 @@
 			<hr>
 			<div class="shortInput">
 				<label>Program Type</label>
-				<select id="rateStruct" name="rateStruct" value="{{allInputDataDict.rateStruct}}"/>
+				<select id="rateStruct" name="rateStruct" onchange="showTariff()">
 					<option value="PTR" {% if allInputDataDict.rateStruct == 'PTR' %}selected{% endif %}>Peak Time Rebate (PTR)</option>
 					<option value="2tierCPP" {% if allInputDataDict.rateStruct == '2tierCPP' %}selected{% endif %}>Critical Peak Pricing (CPP)</option>
 					<option value="24hourly" {% if allInputDataDict.rateStruct == '24hourly' %}selected{% endif %}>Time of Use Hourly Pricing (TOU)</option>
@@ -81,26 +81,26 @@
 			</div>
 			<div class="shortInput">
 				<label>Load Managed by the Program (%)</label>
-				<input type="text" id="LoadunderManagement" name="LoadunderManagement" value="{{allInputDataDict.LoadunderManagement}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="LoadunderManagement" name="LoadunderManagement" value="{{allInputDataDict.LoadunderManagement}}" required="required" pattern="^(100(\.0*)?|\d{1,2}(\.\d*)?|\.\d+)$"/>
 			</div>
-			<div class="shortInput">
-				<label>CPP Critical Peak Rate ($)</label>
+			<div class="shortInput cpp">
+				<label>CPP Event Rate ($/kWh)</label>
 				<input type="text" id="rateCPP" name="rateCPP" value="{{allInputDataDict.rateCPP}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
-				<label>Number of CPP Days</label>
-				<input type="text" id="numCPPDays" name="numCPPDays" value="{{allInputDataDict.numCPPDays}}" required="required" pattern="^\d+\.?\d*?$"/>
+			<div class="shortInput events">
+				<label>Event Days</label>
+				<input type="text" id="numCPPDays" name="numCPPDays" value="{{allInputDataDict.numCPPDays}}" required="required" pattern="^[1-9]\d*$"/>
 			</div>
-			<div class="shortInput">
-				<label>CPP Non-Critical Peak Rate ($)</label>
+			<div class="shortInput events">
+				<label>Non-Event Peak Rate ($/kWh)</label>
 				<input type="text" id="PeakRate" name="PeakRate" value="{{allInputDataDict.PeakRate}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
-				<label>CPP Off-Peak Rate ($)</label>
+			<div class="shortInput events">
+				<label>Off-Peak Rate ($/kWh)</label>
 				<input type="text" id="OffPeakRate" name="OffPeakRate" value="{{allInputDataDict.OffPeakRate}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
-			<div class="shortInput">
-				<label>PTR Rate ($)</label>
+			<div class="shortInput ptr">
+				<label>PTR Rebate ($/kWh)</label>
 				<input type="text" id="ratePTR" name="ratePTR" value="{{allInputDataDict.ratePTR}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class= "shortInput">
@@ -113,24 +113,34 @@
 			</div>
 			<div class="shortInput">
 				<label>Starting Month</label>
-				<input type="text" id="startMonth" name="startMonth" value="{{allInputDataDict.startMonth}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="startMonth" name="startMonth" value="{{allInputDataDict.startMonth}}" required="required" pattern="^(0?[1-9]|1[0-2])$"/>
 			</div>
 			<div class="shortInput">
 				<label>Ending Month</label>
-				<input type="text" id="stopMonth" name="stopMonth" value="{{allInputDataDict.stopMonth}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="stopMonth" name="stopMonth" value="{{allInputDataDict.stopMonth}}" required="required" pattern="^(0?[1-9]|1[0-2])$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput events">
 				<label>Starting Peak Hour</label>
-				<input type="text" id="startHour" name="startHour" value="{{allInputDataDict.startHour}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="startHour" name="startHour" value="{{allInputDataDict.startHour}}" required="required" pattern="^([01]?\d|2[0-3])$"/>
 			</div>
-			<div class="shortInput">
+			<div class="shortInput events">
 				<label>Ending Peak Hour</label>
-				<input type="text" id="stopHour" name="stopHour" value="{{allInputDataDict.stopHour}}" required="required" pattern="^\d+$"/>
+				<input type="text" id="stopHour" name="stopHour" value="{{allInputDataDict.stopHour}}" required="required" pattern="^([01]?\d|2[0-3])$"/>
 			</div>
-			<div class="shortInput" style="width:100%">
-				<label>TOU 24 Hourly Rates ($ CSV)</label>
-				<input type="text" id="rate24hourly" name="rate24hourly" value="{{allInputDataDict.rate24hourly}}" pattern="^(\d*\.?\d*)(,\s*\d*\.?\d*){23}$" required="required" />
+			<div class="shortInput tou" style="width:100%">
+				<label>TOU Hourly Rates ($/kWh)</label>
+				<input type="text" id="rate24hourly" name="rate24hourly" value="{{allInputDataDict.rate24hourly}}" pattern="^\s*\d*\.?\d+(\s*,\s*\d*\.?\d+){23}\s*$" required="required" />
 			</div>
+			<script>
+				function showTariff() {
+					const tariff = gebi("rateStruct").value
+					showInputs(".events", tariff !== "24hourly")
+					showInputs(".tou", tariff === "24hourly")
+					showInputs(".cpp", tariff === "2tierCPP")
+					showInputs(".ptr", tariff === "PTR")
+				}
+				showTariff()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -166,7 +176,7 @@
 							{"color": "lightgray",
 							"dashStyle": "ShortDash",
 							"width": 2,
-							"label":{"text":"Max Difference:" + allOutputData.differenceMax + "kW", "align":"right","y":-5,"x":-730, "style":{"color":"gray", "fontsize":"12px"}},
+							"label":{"text":"Max Difference " + delimitNumbers(allOutputData.differenceMax.toFixed(2)) + " kW", "align":"right","y":-5,"x":-730, "style":{"color":"gray", "fontsize":"12px"}},
 							"value": allOutputData.differenceMax,"zIndex": 10}
 							]},
 					"title":{"text":null},
@@ -185,10 +195,10 @@
 				<thead>
 					<th></th>
 					<th>Annual Demand (kWh)</th>
-					<th>Energy Sales ($)</th>
+					<th>Energy Sales, Net of Rebates ($)</th>
 					<th>Energy Cost ($)</th>
 					<th>Peak Demand Cost ($)</th>
-					<th>DR Program Cost ($)</th>
+					<th>Startup Cost ($)</th>
 				</thead>
 			</table>
 			<script>
@@ -199,7 +209,7 @@
 					newRow.insertCell().innerHTML = "<div id=\"metric\">" + name + "</div>"
 					for (i=0; i<vector.length; i++) {
 						cell = newRow.insertCell()
-						cell.innerHTML = delimitNumbers(vector[i].toFixed(0))
+						cell.textContent = delimitNumbers(vector[i].toFixed(2))
 					}
 				}
 				insertMetric("firstYearSummaryTable","Base Case", allOutputData.BaseCase)
@@ -210,15 +220,25 @@
 		<div id="cashFlowReport" class="tightContent">
 			<div id="cashFlowChartDiv" style="border-radius:8px"></div>
 			<script>
+				const payback = Number.isFinite(allOutputData.SimplePaybackPeriod) ? allOutputData.SimplePaybackPeriod.toFixed(2) + " years" : "N/A"
+				const ratio = Number.isFinite(allOutputData.BenefittoCostRatio) ? allOutputData.BenefittoCostRatio.toFixed(2) : "N/A"
+				const cashFlow = [
+					{name:"O&M", data:allOutputData.AnnualOpCost},
+					{name:"Startup", data:allOutputData.lifePurchaseCosts},
+					{name:"Net sales change", data:allOutputData.EnergySaleChangeBenefit},
+					{name:"Demand savings", data:allOutputData.PeakDemandReduction}
+				]
+				// Older results did not report the change in wholesale energy cost.
+				if (allOutputData.WholesaleEnergySavings) {
+					cashFlow.push({name:"Wholesale savings", data:allOutputData.WholesaleEnergySavings})
+				}
+				cashFlow.push({name:"Cumulative", type:"spline", data:allOutputData.cumulativeNetBenefit})
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"minorTickColor":"gray", "minorTickInterval":5,"lineColor":"gray", "min":0},
-					"title":{"text":"NPV:$" + delimitNumbers(allOutputData.npv.toFixed(0)) + ";  Payback:" + parseFloat(allOutputData.SimplePaybackPeriod).toFixed(2) + " years;  Benefit/Cost:" + parseFloat(allOutputData.BenefittoCostRatio).toFixed(2), "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
-					"series":[{"name":"Op. and Maint. Costs", "data":allOutputData.AnnualOpCost},
-						{"name":"Purchase Costs", "data":allOutputData.lifePurchaseCosts},
-						{"name":"Energy Sale Change Benefit", "type":"column", "data":allOutputData.EnergySaleChangeBenefit},
-						{"name":"Peak Demand Reduction Benefit", "type":"column", "data":allOutputData.PeakDemandReduction},
-						{"name":"Cumulative", "type":"spline", "data":allOutputData.cumulativeNetBenefit}],
+					"title":{"text":"NPV $" + delimitNumbers(allOutputData.npv.toFixed(0)) + " · Payback " + payback + " · Benefit/Cost " + ratio,
+						"verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"series":cashFlow,
 					"yAxis":{"title":{"text":"Income ($)","style":{"color":"gray"}}},
 					"chart":{"marginBottom":55,"zoomType":"x","renderTo":"cashFlowChartDiv","type":"column","marginRight":25, "height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},

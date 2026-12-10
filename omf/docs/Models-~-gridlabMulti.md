@@ -25,7 +25,7 @@ Each feeder in the model is listed with its name and an **Open Editor** button. 
 | Simulation Length (`simLength`) | 24 | whole number of steps | The length of the simulation, in Length Units. |
 | Length Units (`simLengthUnits`) | Hours | Minutes, Hours, Days | Minutes records every minute. Hours and Days record hourly. Days groups displayed power and voltage readings by calendar day. |
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2012-04-01 | date | The simulation start time (midnight on that date). |
-| Enable Email Update (`emailStatus`) | unchecked | checkbox | Meant to send an email when the run finishes. It does not send email, and checking it makes the run end with an error (see Limitations). |
+| Enable Email Update (`emailStatus`) | unchecked | checkbox | Request a status message at the signed-in account’s email address. Delivery requires configured email service. Failed delivery leaves results intact. |
 
 The weather location is fixed. A hidden field (`zipCode` = 64735) selects the Kansas City, MO TMY2 file, which is copied into each feeder's run folder as `climate.tmy2`. A feeder's weather comes from this file only if its climate object reads `climate.tmy2`, as the two default feeders do.
 
@@ -47,9 +47,9 @@ Technical Losses and DG Power are hidden until you click their names in the lege
 
 ![Power Consumption From Transmission System](images/gridlabMulti_PowerConsumption.jpg)
 
-**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total weights the plotted power by the hours recorded, including partial days. These chart estimates use the signed apparent-power series described below.
+**Energy Balance.** A column chart with one column per feeder, stacking total **Losses** and total **Loads** (Loads = Substation Powerflow + DG − Losses), plus a **DG** point for total DG. Each total weights the plotted power by the hours recorded, including partial days. New runs use real power in watts. Rerun a saved comparison to replace older apparent-power estimates.
 
-**Triplex Meter Voltages.** One time-series chart per feeder showing the minimum, mean and maximum voltage over all triplex meters, on a 120 V base. Two gray lines, labeled StdDev and −StdDev, are drawn at the mean plus and minus half a standard deviation. Dashed reference lines mark 114 V and 126 V (the ANSI C84.1 Range A limits), and a "Number of Meters" label is shown on the chart. The example below is from a different pair of feeders.
+**Triplex Meter Voltages.** One time-series chart per feeder showing the minimum, mean and maximum voltage over all triplex meters, on a 120 V base. Two gray lines, labeled StdDev and −StdDev, are drawn at the mean plus and minus one standard deviation. Dashed reference lines mark 114 V and 126 V (the ANSI C84.1 Range A limits), and a "Number of Meters" label is shown on the chart. The example below is from a different pair of feeders.
 
 ![Triplex Meter Voltages](images/gridlabMulti_MeterVoltages.jpg)
 
@@ -77,12 +77,12 @@ The screenshot predates the current calculator. The baseline row now shows zero 
 **Study Details.** This section has two parts:
 
 - **Simulation Location**: a US map with a dot at the weather station used (Kansas City, MO).
-- **Grid Components**: a pie chart comparing the feeders by a size figure taken from the fourth line of each feeder's GridLAB-D output.
+- **Grid Components** compares feeder sizes when the fourth line of GridLAB-D output includes a component count.
 
-**Climate.** Weather over the simulation, recorded from the climate object of the last feeder processed. One chart is drawn, with these series:
+**Climate.** Weather over the simulation, recorded from the climate object of the last successful feeder with climate data. One chart is drawn, with these series:
 
 - Wind Speed (m/s), converted from GridLAB-D’s mph
-- Direct Insolation (W/ft^2)
+- Direct Insolation (W/ft^2), averaged over recorded samples in Days mode. The rainfall rate (in/h) in the output file uses the same averaging.
 - Temperature (°F)
 - Snow Depth (in)
 
@@ -104,11 +104,11 @@ For each `.omd` file in the model folder, the model:
 
 Post-processing for each time step:
 
-- **Substation Powerflow** = the sum over SWING-connected link types of sign × sqrt(P² + Q²) of `power_in`, where the sign is that of sign(P)·P² + sign(Q)·Q². This is a signed apparent power, plotted in W.
-- **Technical Losses** = the sum over the four loss types and three phases of the signed magnitude of the losses.
-- **DG Power** = the sum over inverters of the signed magnitude of power on each phase, plus for each wind turbine −(|V|·|I|) summed over phases.
+- **Substation Powerflow** sums real power measured on the links connected to the SWING bus. Imports are positive and exports negative.
+- **Technical Losses** sums real power losses across all phases, line types and transformers.
+- **DG Power** sums real inverter generation and the real power injected by wind turbines. For each turbine phase this equals −Re(V × conj(I)) because the current points into the turbine.
 - **Meter voltages** = the `voltage_12` statistics divided by 2, giving a 120 V base.
-- **Number of Meters** = the number of occurrences of a legacy `"objectType": "triplex_meter"` entry in the feeder file. It is not a count of triplex meter objects.
+- **Number of Meters** counts the `triplex_meter` objects in the feeder tree. Each example feeder has three.
 
 Cost/benefit calculations, done in the browser:
 
@@ -123,12 +123,10 @@ Cost/benefit calculations, done in the browser:
 
 - Weather is always Kansas City, MO (zip code 64735). There is no location input.
 - The substation collector can start one recording interval after the simulation begins. Billing uses the samples actually recorded, including hourly readings in Days mode.
-- Every feeder must contain triplex meters. A feeder without them fails during post-processing.
-- A feeder that fails is left out of the results without any message on the page. Its error is written to `stderr.txt` in that feeder's subfolder of the model folder. A feeder is also left out if GridLAB-D's own error output for it contains the word ERROR or FATAL. If every feeder fails, the page shows an error message instead of results.
-- The Number of Meters label shows how many times a legacy entry appears in the feeder file, not how many triplex meters the feeder has. For example, it shows 9 for Simple Market System and 11 for Simple Market System Indy Solar, which each have 3 triplex meters, and 0 for feeders without the legacy entries.
+- When a feeder has no triplex voltage readings, the report labels that chart as unavailable and keeps power and billing data.
+- The report lists failed feeders above the comparison. Expand a feeder name to see its error. A malformed OMD or an OpenDSS feeder leaves the other GridLAB-D results available. If all feeders fail, the model shows the errors and clears previous results.
 - Feeders cannot be added or removed on the model page.
-- The feeder numbering (`feederName1`, `feederName2`, ...) follows the order in which files are found in the model folder, so it can change between runs.
-- The Enable Email Update option does not send email. When it is checked, the code fails while looking up the user's email address after all feeders have run; this error deletes the combined results, so the page shows an error message instead of results. Leave it unchecked.
+- The model preserves configured feeder order, appends new .omd files by name and uses the first successful study as the default baseline.
 - Calculator inputs return to their defaults when the page is reloaded.
 - The climate chart uses weather from the last successful feeder.
 - GridLAB-D run time grows with feeder size and simulation length. A year-long simulation of a large feeder may take several hours, once per feeder.

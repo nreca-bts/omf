@@ -65,7 +65,7 @@ def hosting_cap_tchc(
 
     """
     # read in the smart meter data
-    input_data = pd.read_csv(input_csv_path)
+    input_data = pd.read_csv(input_csv_path, converters={'busname': str})
     # convert to category for more performant masking...
     input_data['busname'] = input_data['busname'].astype('category')
 

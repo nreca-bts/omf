@@ -51,33 +51,47 @@ def _to_percentage( val ):
     percentage = val * 100
     return "{:.4g}%".format(percentage)
 
-def predicted_phase_labels_warning( df ):
-	''' Returns a list whether a warning present and if so, which predicted meter label(s) caused the warning.
+def predicted_phase_labels_warning(df):
+	"""Report every underrepresented or dominant phase among classified meters."""
+	predicted = df['Predicted Phase Labels']
+	counts = predicted[predicted.isin([1, 2, 3])].value_counts().reindex([1, 2, 3], fill_value=0)
+	if not counts.sum():
+		return [False]
+	percentages = 100 * counts / counts.sum()
+	flagged = {phase: round(float(percent), 2) for phase, percent in percentages.items()
+		if percent < 5 or percent >= 80}
+	return [True, flagged] if flagged else [False]
 
-	If the first value is False, there is no warning.
-	If the first value is True, second value contains information regarding which phase label and its percentage.
-	'''
-	retVal = [False]
-	values = df['Predicted Phase Labels'].value_counts()
-	for val in values.index:
-		if val < 0: # One of the outputs has a meter that's -99
-			values = values.drop(labels=[val])
-	total_meters = len(df)
-	percentages_total = ( values / total_meters ) * 100
-	if (percentages_total < 5).any():
-		percentages_total.to_dict()
-		# These are int64, need to convert to python standard int/float
-		filtered_values = { int(key): round( float(value), 2) for key, value in percentages_total.items() if value < 5}
-		retVal = [True, filtered_values]
-	if percentages_total.iloc[0] >= 80:
-		retVal = [True, { int(percentages_total.index[0]): round( float(percentages_total.iloc[0]), 2) }]
-	return retVal
+
+def _phaseReport(df):
+	"""Keep unavailable predictions distinct from proposed phase changes."""
+	warning = predicted_phase_labels_warning(df)
+	classified = df['Predicted Phase Labels'].isin([1, 2, 3])
+	report = {
+		'warningFlag': warning[0],
+		'classifiedCount': int(classified.sum()),
+		'unclassifiedCount': int((~classified).sum()),
+		'changedCount': int((classified & df['Original Phase Labels (with errors)'].ne(df['Predicted Phase Labels'])).sum()),
+	}
+	if warning[0]:
+		report['warningData'] = warning[1]
+		report['warningInfo'] = ('A phase accounts for less than 5% or at least 80% of classified meters. '
+			'Check coverage and confirm the phase of a meter in each cluster before updating records.')
+
+	table = df.copy()
+	table['Confidence Score'] = table['Confidence Score'].map(_to_percentage)
+	table.loc[~classified, 'Confidence Score'] = 'N/A'
+	for column in ['Predicted Phase Labels', 'Final Cluster Label']:
+		table[column] = table[column].astype(object)
+		table.loc[~classified, column] = 'N/A'
+	report['phasingResultsTableHeadings'] = list(table.columns)
+	report['phasingResults'] = list(table.itertuples(index=False, name=None))
+	return report
+
 
 def work(modelDir, inputDict):
 	""" Run the model in its directory."""
-	outData = {}
-	# run core algorithm
-	# Jenny
+	# Run the Sandia clustering algorithm.
 	phaseLabelsTrueFile = Path(omf.omfDir, 'static', 'testFiles', 'phaseID', 'PhaseLabelsTrue_AMI.csv')
 	numPhasesFile = Path(omf.omfDir, 'static', 'testFiles', 'phaseID', 'NumPhases.csv')
 	outputPath = Path( modelDir, 'outputs_PI_CAEns.csv')
@@ -92,29 +106,17 @@ def work(modelDir, inputDict):
 		useNumPhasesField=False
 	)
 	# generate "confusion matrix"
-	df_final = pd.read_csv( outputPath )
+	df_final = pd.read_csv(outputPath, index_col=0, dtype={'customer ID': str}, keep_default_na=False)
+	outData = _phaseReport(df_final)
 	y_true = df_final['Original Phase Labels (with errors)']
 	y_pred = df_final['Predicted Phase Labels']
 	classes=[1,2,3]
 	cnf_matrix = confusion_matrix(y_true, y_pred, labels=classes)
-	np.set_printoptions(precision=2)
 	plt.figure(dpi=200, figsize=(10,5))
 	plt.grid(False)
 	plot_confusion_matrix(cnf_matrix, classes=classes)
 	plt.savefig(pJoin(modelDir,'output-conf-matrix.png'))
-	# write our outData
-	warning = predicted_phase_labels_warning( df=df_final )
-	if warning[0] == False:
-		outData['warningFlag'] = warning[0]
-	else:
-		outData['warningFlag'] = warning[0]
-		outData['warningData'] = warning[1]
-		outData['warningInfo'] = f" Meter distribution is resulting in over 80% of meters falling under a single phase and/or a phase has less than 5% of all total meters. Could potentially be due to small or insufficient input file.\nIn order to determine correct phase, you need to determine the real phase for 1 meter in each cluster and use that to determine the actual final phasing."
-
-	df_final['Confidence Score'] = df_final['Confidence Score'].apply(_to_percentage)
-	df_final = df_final.iloc[:, 1:]
-	outData["phasingResults"] = ( list(df_final.itertuples(index=False, name=None)) )
-	outData["phasingResultsTableHeadings"] = df_final.columns.values.tolist()
+	plt.close()
 	with open(pJoin(modelDir,"output-conf-matrix.png"),"rb") as inFile:
 		outData["confusionMatrixImg"] = base64.standard_b64encode(inFile.read()).decode()
 	with open(pJoin(modelDir,"ModifiedSC_HIST.png"),"rb") as inFile:

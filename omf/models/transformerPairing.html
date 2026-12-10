@@ -57,13 +57,23 @@
 			</div>
 			<br>
 			<div class="shortInput" id="customerLatLong"> 
-				<label class="tooltip">Customer Latitude & Longitutde - AMI Data Input File <span class="classic">File type: .csv</span></label>
+				<label class="tooltip">Customer Coordinates - AMI Data Input File <span class="classic">File type: .csv</span></label>
 				{{ file_chooser('customerLatLongDataFile', 'userInputCustLatLongDisplayName', data_file_name_id='customerLatLongDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput" id="reactivePower"> 
 				<label class="tooltip">Reactive Power - AMI Data Input File <span class="classic">File type: .csv</span></label>
 				{{ file_chooser('reactivePowerDataFile', 'userInputReactiveDisplayName', data_file_name_id='reactivePowerDataFileName', accept='.csv') }}
 			</div>	
+			<br>
+			<div class="shortInput">
+				<label class="tooltip">Current Transformer Labels<span class="classic">One row of integer labels in customer order. Required for custom AMI data.</span></label>
+				{{ file_chooser('transformerLabelsFile', 'transformerLabelsName', data_file_name_id='transformerLabelsDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Verified Labels (optional)<span class="classic">One row of verified labels in the same order, for scoring only.</span></label>
+				{{ file_chooser('verifiedLabelsFile', 'verifiedLabelsName', data_file_name_id='verifiedLabelsDataFileName', accept='.csv') }}
+			</div>
+			<p class="wideInput">For your own data, upload current transformer labels. Leave both label fields blank to run the unchanged example.</p>
 			<hr>
 			{{ omfModelButtons }}
 		</form>
@@ -74,6 +84,7 @@
 	<style>td, th {padding:7 0 5 20;text-align: left;font-size:0.8em; border: 1px solid #cccccc;} </style>
 	<div id="output">
 		<p class="reportTitle">Meter to Transformer Pairing Algorithm Results</p>
+		{% if allOutputDataDict.demoLabels %}<p>Using example transformer assignments.</p>{% endif %}
 		<div id="correlationCoefficient" class="tightContent">
 			<img id="correlationCoefficientPNG" style="width:1000px;" src="data:image/png;base64,{{allOutputDataDict.correlationCoefficientPic}}" style="border-radius:8px" />
 		</div>
@@ -89,7 +100,7 @@
 				{% for values in allOutputDataDict["customerTableValues"] %}
 				<tr>
 					{% for val in values %}
-					<td>{{ val }}</td>
+					<td>{{ val | e }}</td>
 					{% endfor %}
 				</tr>
 				{% endfor %}
@@ -108,12 +119,14 @@
 					{% for values in allOutputDataDict["improvementTableValues"] %}
 					<tr>
 						{% for val in values %}
-						<td>{{ val }}</td>
+						<td>{{ val | e }}</td>
 						{% endfor %}
 					</tr>
 					{% endfor %}
 				</table> 
 			</div>
+		{% else %}
+			<p>Upload verified labels to measure the change in grouping accuracy.</p>
 		{% endif %}
 		{{ rawOutputFiles }}
 	</div>

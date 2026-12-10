@@ -49,11 +49,11 @@
 			</div>
             <div class="shortInput">
                 <label>EV Range Radius (miles)</label>
-                <input id="initialRangeMiles" name="initialRangeMiles" type="number" value="{{allInputDataDict.initialRangeMiles}}" min="0">
+                <input id="initialRangeMiles" name="initialRangeMiles" type="number" value="{{allInputDataDict.initialRangeMiles}}" min="0" step="any" required>
             </div>
             <div class="shortInput">
                 <label>Refresh Cached Results</label>
-                <input type="checkbox" id="refreshCachedResults" name="refreshCachedResults" value="true" {% if allInputDataDict.refreshCachedResults %}checked{% endif %}>
+                <input type="checkbox" id="refreshCachedResults" name="refreshCachedResults" value="true" {% if allInputDataDict.get('refreshCachedResults', '')|lower in ['true','on','1'] %}checked{% endif %}>
             </div>
             {% if modelStatus == 'finished' %}
             <div class="shortInput">
@@ -69,6 +69,7 @@
     <div id="output">
         <p class="reportTitle">EV Range Map</p>
         <div class="modifiedTightContent">
+            <p style="padding: 12px">{{ allOutputDataDict.cache_message }} Stations: {{ allOutputDataDict.fuel_stations|length }} · {{ allOutputDataDict.initial_range_miles }} miles straight-line range</p>
             <div id="outputMap" style="height: 800px; border-radius: 8px;"></div>
         </div>
         {{ rawOutputFiles }}
@@ -82,7 +83,6 @@
         const streetsLayer = L.esri.basemapLayer("Streets");
         streetsLayer.addTo(map);
         
-        let currentRangeMiles = allOutputData.initial_range_miles;
 
         // Marker cluster group for individual stations.
         const markerCluster = L.markerClusterGroup({

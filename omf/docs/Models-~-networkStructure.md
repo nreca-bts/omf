@@ -16,7 +16,7 @@ The model reads the feeder file directly and does not run a power flow. It uses 
    - Voltage Data: `omf/static/testFiles/smartswitch_volt1.csv`, one voltage snapshot for the feeder's nodes, stored in the model as `input_voltage.csv`.
    - Training Data: `omf/static/testFiles/smartswitch_training.csv`, stored as `input_training.csv`. Its single training case is the same feeder and voltage file.
    - Use Distance?, Use Voltage? and Use Support Vector Machine? all set to Yes.
-3. Click **Run Model**. The stored automated-test run of this example (in `omf/data/Model/admin/Automated Testing of networkStructure/`) reports Distance Test Passed, Voltage Test Passed, Distance Percent Similar 83 and Voltage Percent Similar 63, and SVM accuracy 0.971, precision 0.441 and recall 0.417.
+3. Click **Run Model**. The distance tree matches 30 of 36 connections (83.33%) and the voltage tree matches 23 (63.89%). Both pass the random tree test. The SVM scores 0.982 accuracy, 0.833 precision and 0.833 recall on 666 distinct pairs. This is an in-sample example because the training and test data are identical.
 
 ### Inputs
 
@@ -24,21 +24,21 @@ All inputs are under **Model Specifications**.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | The feeder to check. Nodes are objects of type node, load, capacitor, meter, triplex_node and triplex_meter. Connections are underground, overhead and triplex lines, switches, reclosers, transformers and fuses. |
+| Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | Check the endpoints of underground, overhead and triplex lines, switches, reclosers, transformers, regulators and fuses. |
 | Voltage Data (.csv file) (stored as `input_voltage.csv`, named in `voltageDataFileName`; name shown in `voltageFileName`) | smartswitch_volt1.csv | volts | One complex voltage per phase for each node of the feeder. Format below. |
 | Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainingFileName`) | smartswitch_training.csv | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
-| Use Distance? (`useDist`) | Yes (`True`) | - | Build the distance spanning tree. If No, the Distance Test shows Failed and Distance Percent Similar shows 0. |
-| Use Voltage? (`useVolt`) | Yes (`True`) | - | Build the voltage spanning tree. If No, the Voltage Test shows Failed and Voltage Percent Similar shows 0. At least one of Use Distance? and Use Voltage? must be Yes. |
-| Use Support Vector Machine? (`useSVM`) | Yes (`True`) | - | Train an SVM on the training cases and test it on this feeder. See Limitations: No does not currently work. |
+| Use Distance? (`useDist`) | Yes (`True`) | - | Build a spanning tree from the longitude and latitude of each endpoint. |
+| Use Voltage? (`useVolt`) | Yes (`True`) | - | Build a spanning tree from a voltage snapshot. At least one of Use Distance? and Use Voltage? must be Yes. |
+| Use Support Vector Machine? (`useSVM`) | Yes (`True`) | - | Train an SVM on the training cases and test it on this feeder. |
 
 ### Input file formats
 
-**Voltage Data (.csv).** One row per node, with a leading unnamed index column (as written by pandas `to_csv`) followed by these columns:
+**Voltage Data (.csv).** Provide one row per endpoint. The model reads seven columns by name.
 
 - `node_name`: the node's name exactly as in the feeder.
 - `voltA_real`, `voltA_imag`, `voltB_real`, `voltB_imag`, `voltC_real`, `voltC_imag`: real and imaginary parts of each phase voltage, in volts. Use 0.0 for phases a node does not have.
 
-The file must have exactly these eight columns. Nodes that are not connected to anything in the feeder are dropped; feeder nodes missing from the file are added with zero voltages when Use Distance? is Yes. The start of the example file `omf/static/testFiles/smartswitch_volt1.csv`:
+The leading index column in the example is optional. The model ignores extra rows for nodes outside the network. Missing or duplicate endpoint readings and nonfinite phase values stop the run. Voltage data is only required for voltage analysis.
 
 ```
 ,node_name,voltA_real,voltA_imag,voltB_real,voltB_imag,voltC_real,voltC_imag
@@ -56,46 +56,26 @@ omd_path,csv_path
 
 ### Outputs
 
-1. **Actual Connectivity Graph.** Image of the spanning tree of the feeder's actual connections.
-2. **Distance Connectivity Graph (generated solely with distance data).** Image of the actual tree with the distance spanning tree's edges added. Where the two trees differ, the extra edges form loops.
-3. **Voltage Connectivity Graph.** The same, for the voltage spanning tree.
+The **Actual Connectivity Graph** shows every recorded connection between distinct endpoints. Each enabled method adds a graph in the same schematic layout. Dark lines mark matches, dashed orange lines mark feeder connections missing from the estimate and teal lines mark connections found only in the estimate.
 
-   All three images also include any parent-child links and recloser connections found in the feeder. The three graphs use an automatic (Kamada-Kawai) layout, not map coordinates. All edges are drawn in the same dashed style, so actual and inferred edges cannot be told apart by color or style; look for loops instead. Node name labels are drawn at a 0.25-point font size, so names are not readable in the images.
-4. **Connectivity Tests and Accuracy.**
-   - Distance Test and Voltage Test: Passed or Failed, from the randomness check described under Methodology.
-   - Distance Percent Similar and Voltage Percent Similar: the percentage of the actual tree's edges that also appear in the inferred tree, truncated to a whole number.
-5. **Support Vector Machine Results.** Accuracy, Precision and Recall of the SVM's predictions over all node pairs of this feeder. Because almost all node pairs are unconnected, accuracy is high even for weak predictions; precision and recall are more informative.
-6. **Raw Input and Output Files.** Download links for the model's files, including `nodes.csv`, `nodes1.csv`, `connectivity.csv`, `volt2.csv`, `statsCalc.html`, `svmCalc.html` and the three graph images.
+**Connectivity Tests and Accuracy** reports the number and percentage of recorded connections recovered by each tree. The probability column gives the chance that a uniformly random labeled spanning tree would match at least this many connections. A probability below 3 × 10⁻⁷ passes the test. Passing establishes agreement beyond this random baseline. Individual connections can still be wrong.
+
+**Support Vector Machine Results** reports accuracy, precision and recall when enabled. Most node pairs on radial feeders are unconnected, so accuracy alone can overstate predictive performance. **Raw Input and Output Files** contains the input files, aligned measurements, connections, graphs and reports.
 
 ## Methodology
 
-1. **Collect data.**
-   - Node coordinates come from the OMF's GeoJSON conversion of the feeder.
-   - The actual connections come from the `from` and `to` fields of the connection objects listed under Inputs.
-   - Nodes with no connection are dropped. The remaining nodes are sorted by name and numbered.
-2. **Build three complete weighted graphs** over the nodes:
-   - Distance: straight-line distance between node coordinates, in the feeder's coordinate units (degrees for a feeder with geographic coordinates; plain map units for `ieee37nodeFaultTester`).
-   - Voltage: for each pair of nodes, the sum over phases A, B and C of the magnitude of the complex voltage difference.
-   - Actual: weight 1 for pairs that are connected in the feeder, 100 otherwise.
-
-   Pairs with zero distance or zero voltage difference are treated as having no edge.
-3. **Find a minimum spanning tree** of each graph with Prim's algorithm, starting from the first node in name order.
-4. **Percent Similar** = 1 - (number of actual-tree edges not found in the inferred tree) / (number of actual-tree edges). Edges are compared as ordered pairs, so an edge found in the opposite direction counts as a miss.
-5. **Test.** With n nodes and k = floor(n x Percent Similar) edges matched, the test passes when the sum over i = 0 to n - k - 1 of (n - i)^i / n^(n-2) is below 3 x 10^-7. The code describes this as a 5-sigma check that the match is not random.
-6. **SVM.**
-   - Each ordered node pair is one sample. Its two features are whether the pair is in the distance tree and whether it is in the voltage tree; its label is whether the pair is in the actual tree.
-   - The model trains scikit-learn's `SVC` with a sigmoid kernel on every case in the training CSV, then predicts the pairs of the current feeder.
+1. Read each supported object's `from` and `to` fields. Match exact names and count each unordered pair once. Retain cycles and disconnected components in the reference topology.
+2. For distance analysis, use Euclidean distance in the feeder's coordinate units. Geographic coordinates yield distances in degrees. Every endpoint needs finite coordinates. For voltage analysis, sum the magnitudes of the three complex phase differences for each pair.
+3. Calculate a minimum spanning tree for each selected method with Prim's algorithm. Include zero-weight edges. Start from the first node in lexical order and break ties in that order.
+4. Count edges in common with the reference topology. To calculate the random overlap distribution, let n be the node count and λ the eigenvalues of the reference graph Laplacian excluding one zero. By the matrix-tree theorem the probability of exactly k matches is the coefficient of zᵏ in the product of `1 + (z − 1)λ/n` over those eigenvalues. Sum the probabilities for the observed count and above.
+5. For the optional SVM, form one example per unordered pair of distinct nodes. Each feature indicates membership in one enabled tree. The label indicates whether the feeder connects those nodes. Fit scikit-learn's sigmoid-kernel SVC on the supplied training cases, which must include examples of both classes.
 
 ## Assumptions and Limitations
 
-- Needs a complex voltage for every phase of every node at one moment in time. Such data usually comes from a simulation, not from field meters.
-- Assumes the feeder is radial. Regulators and object types not listed under Inputs are not treated as connections; a line whose end node is of another type can make the run fail.
-- Runtime and memory grow quickly with the number of nodes (the spanning-tree code is roughly cubic in the node count), so only feeders with tens to low hundreds of nodes are practical.
-- **Use Support Vector Machine? = No does not work.** The model always reads the SVM results file (`svmCalc.html`) at the end of a run, so the run fails on a model that has never run the SVM, and shows the results of an earlier run otherwise.
-- With the defaults, the SVM is trained and tested on the same feeder and voltage file, so its scores do not measure performance on a new feeder.
-- Node names are matched by substring when looking up coordinates and connections, so names that are part of other names (for example `node1` and `node12`) can be confused.
-- The graphs cannot distinguish edge types (see Outputs).
-- No internet connection is needed.
+- The reference topology represents installed connections regardless of switch state. It excludes parent references and collapses parallel connections into one pair.
+- Each inferred tree connects all n endpoints with n − 1 edges. It cannot exactly recover a disconnected or meshed reference graph.
+- The example uses simulated phase voltages. A meaningful out-of-sample SVM evaluation requires independent training cases.
+- Pairwise distances use quadratic memory. Computing the eigenvalues takes roughly cubic time. Use small feeders.
 
 ## Related Models
 

@@ -431,7 +431,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         }
         return new Promise(function(resolve, reject) {
             Papa.parse(file, {
-                dynamicTyping: true,
+                dynamicTyping: column => column !== 0,
                 complete: function(results, file) {
                     resolve(results);
                 },
@@ -531,7 +531,7 @@ class ColorFile {
         if (typeof text !== 'string') {
             throw TypeError('The "text" argument must be typeof string.');
         }
-        const results = Papa.parse(text, {dynamicTyping: true});
+        const results = Papa.parse(text, {dynamicTyping: column => column !== 0});
         const headerRow = results.data[0];
         // - i = 1 because the first column contains names, not numeric values
         for (let i = 1; i < headerRow.length; i++) {
@@ -541,7 +541,9 @@ class ColorFile {
         for (let i = 1; i < results.data.length; i++) {
             const row = results.data[i];
             for (let j = 1; j < row.length; j++) {
-                this.#colorMaps[j].mapNameToValue(row[0].toString(), {color: null, value: row[j]});
+                if (row[j] !== null && row[j] !== '') {
+                    this.#colorMaps[j].mapNameToValue(row[0], {color: null, value: row[j]});
+                }
             }
         }
         Object.values(this.#colorMaps).forEach(cm => cm.generateColorsFromValues());

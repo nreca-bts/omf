@@ -284,7 +284,6 @@ def CorrectFlaggedTransErrors(flaggedTrans,transLabelsInput,custIDInput,
                 continue
             pairedIndices = np.where(pupMatrix[custCtr,:] == 1)[0]
             sortedXDist = np.sort(xDistAdjusted[flaggedIndices[custCtr],:])
-            argsortedXDist = np.argsort(xDistAdjusted[flaggedIndices[custCtr],:])
             
             #If the customer is not paired with any of the customers on the transformer it was originally labeled on
             if len(pairedIndices) == 1:
@@ -304,23 +303,15 @@ def CorrectFlaggedTransErrors(flaggedTrans,transLabelsInput,custIDInput,
             # This is the case where the customer is paired with other customers on that transformer but they are in the minority
             # In the majority case we do nothing
             elif len(pairedIndices) <= (len(flaggedIndices)/2):
-                continueFlag = True
-                ctr = 1
-                while continueFlag:
-                    if argsortedXDist[ctr] not in set(flaggedIndices):
-                        continueFlag = False
-                        # If there is not another customer (not labeled on this transformer) which pairs well with the current customer
-                        # Thus the paired, minority, customers on this transformer are given a new transformer label
-                        if sortedXDist[ctr] >= reactanceThreshold:
-                            predictedTransLabels[0,flaggedIndices[pairedIndices]] = newTransLabel
-                            newTransLabel = newTransLabel-1
-                        # If there is another customer (not labeled on this transformer) which pairs well with the current customer
-                        # Thus the paired, minority customers on this transformer are given the transformer label of the closest paired customer
-                        else:
-                            allPossibleMatchIndices = np.where(xDistAdjusted[flaggedIndices[custCtr],:]<reactanceThreshold)[0]
-                            predictedTransLabels[0,allPossibleMatchIndices] = newTransLabel
-                            newTransLabel = newTransLabel - 1
-                    ctr = ctr + 1
+                # A single labeled transformer has no outside candidate.
+                distances = xDistAdjusted[flaggedIndices[custCtr], :]
+                nearby = np.flatnonzero(distances < reactanceThreshold)
+                if np.any(transLabelsInput[0, nearby] != currentTrans):
+                    group = nearby
+                else:
+                    group = flaggedIndices[pairedIndices]
+                predictedTransLabels[0, group] = newTransLabel
+                newTransLabel -= 1
         changeIndices = np.where(predictedTransLabels != transLabelsInput)[1]
         allChangedIndices.append(changeIndices)
         allChangedOrgTrans.append(transLabelsInput[0,changeIndices])

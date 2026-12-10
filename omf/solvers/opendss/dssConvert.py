@@ -304,26 +304,21 @@ def dssToTree(pathToDssOrString, is_path=True):
 			contents = dssFile.readlines()
 	else:
 		contents = pathToDssOrString.splitlines()
-	# Lowercase everything. OpenDSS is case insensitive.
-	contents = [x.lower() for x in contents]
-	# Clean up the file.
-	for i, line in enumerate(contents):
-		# Remove whitespace.
-		contents[i] = line.strip()
-		# Comment removal
-		bangLoc = line.find('!') #NOTE: we don't remove // style quotes, which is a BUG but is also a feature if it's a single line comment and it's still structured as a valid DSS object in our style.
-		if bangLoc != -1:
-			contents[i] = line[:bangLoc]
-		# Join using the tilde (~) syntax
+	# Preserve the first physical line number of each command for lexer errors.
+	commands = {}
+	previous = None
+	for i, raw in enumerate(contents):
+		line = raw.partition('!')[0].strip().lower()
+		if not line:
+			continue
 		if line.startswith('~'):
-			# Look back to find the first line with content.
-			for j in range(i - 1, 0, -1):
-				if contents[j] != '':
-					contents[j] = contents[j] + contents[i].replace('~', ' ')
-					contents[i] = ''
-					break
-	# Capture original line numbers and drop blanks
-	contents = dict([(c,x) for (c, x) in enumerate(contents) if x != ''])
+			if previous is None:
+				raise ValueError(f'OpenDSS continuation on line {i + 1} has no preceding command.')
+			commands[previous] += ' ' + line[1:].lstrip()
+		else:
+			commands[i] = line
+			previous = i
+	contents = commands
 	# Lex it
 	for i, line in contents.items():
 		jpos = 0

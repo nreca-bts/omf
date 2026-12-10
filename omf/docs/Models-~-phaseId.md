@@ -20,7 +20,7 @@ The inputs are under "Simulation Specs".
 |---|---|---|---|
 | AMI Meter Data (.csv file) (stored as `input_amiMeter.csv`, named in `amiMeterDataFileName`; name shown in `amiMeterDataName`) | `sandia_test_data_2k_readings.csv` | volts | Meter IDs, recorded phases and voltage time series. See [Input file formats](#input-file-formats). |
 | Clusters (`kFinal`) | `7` | count | The number of final groups the meters are sorted into. Each group is assigned one phase. Seven is a good starting point. On feeders with voltage regulators, try 3 × (number of regulators) + 2. Values from 3 to 25 are recommended. Enter a whole number. |
-| Window Size (`windowSize`) | `default` | number of readings | The number of consecutive readings in each window of the ensemble. `default` means 384 readings, which is 4 days of 15-minute data. You can also enter a whole number; the page tooltip suggests about 5 days of readings. |
+| Window Size (`windowSize`) | `default` | consecutive voltage differences | Enter a positive whole number or `default` for 384 differences (four days at 15-minute intervals). |
 
 ### Input file formats
 
@@ -30,7 +30,7 @@ The inputs are under "Simulation Specs".
 - **Row 2:** the current recorded phase for each meter, as the integer `1`, `2` or `3` (phase A, B or C).
 - **Rows 3 onward:** voltage magnitude readings in volts. All meters must be read at the same times, so each row is one time step. Leave a cell blank where a reading is missing.
 
-The model works out each meter's base voltage automatically. It picks whichever of 120, 208, 240, 277, 480 or 7,200 V is closest to the meter's mean reading (rounded to the nearest volt). If the mean differs from that nearest base voltage by more than 80% of it, the run stops with a Python error rather than a clear message. A meter whose readings are all blank is kept, but it cannot be analysed (see the `-99` rows under [Outputs](#outputs)).
+The model works out each meter's base voltage automatically. It picks whichever of 120, 208, 240, 277, 480 or 7,200 V is closest to the meter's mean reading (rounded to the nearest volt). If the mean differs from that nearest base voltage by more than 80% of it, the run stops with a request to check the voltage units and nominal levels. A meter whose readings are all blank is kept, but it cannot be analysed (see the `N/A` rows under [Outputs](#outputs)).
 
 Example (the first rows and five columns of the example file):
 
@@ -45,7 +45,7 @@ Data length:
 
 - At least 2,880 readings per meter is recommended, which is one month of 15-minute data. A year of hourly readings (8,760 points) should also be enough.
 - The method is an ensemble, so more data generally helps, especially when the data has missing values.
-- The data must contain at least one full window (Window Size readings).
+- A window needs one more reading than the number of differences. For the default, at least seven meters must have 385 complete readings in the same window.
 - 15-minute readings are preferred; 30- and 60-minute readings also work.
 
 Three-phase loads:
@@ -55,7 +55,7 @@ Three-phase loads:
 
 ### Outputs
 
-**Results Analysis** (appears only when triggered): a red warning. It appears when one predicted phase holds 80% or more of the meters, or when a phase that some meters are predicted on holds fewer than 5% of them. Either can mean the input file is too small or the Clusters value does not suit the feeder. A table below the warning lists the phase numbers and their percentages of all meters.
+**Results Analysis** lists every phase that contains fewer than 5% or at least 80% of the classified meters. A missing phase is shown as 0%. If you expect all three phases, check coverage and confirm the phase of a meter in each cluster before updating records.
 
 **Meter Phase Identification Overview:** a confusion matrix.
 
@@ -66,7 +66,7 @@ Three-phase loads:
 
 **Confidence Scores Overview:** a histogram of the confidence score of every analysed meter. The score is a modified silhouette coefficient, from -1 to 1. It compares how strongly a meter is grouped with the other meters in its own cluster against the nearest cluster that was assigned a different phase. Larger values mean higher confidence. Values below 0.2 should be treated as low confidence.
 
-**Predicted Phases (Phasing Errors in Red):** one row per meter (column of the input file). Rows where the predicted phase differs from the original phase are shown in red. The columns are:
+**Predicted Phases (Proposed Changes in Red)** lists one row per meter. A red row indicates a prediction that differs from the recorded phase.
 
 - **customer ID**: the ID from row 1 of the input.
 - **Original Phase Labels (with errors)**: the recorded phase from row 2 of the input.
@@ -74,7 +74,7 @@ Three-phase loads:
 - **Confidence Score**: the modified silhouette coefficient, shown as a percentage (multiplied by 100, so the 0.2 low-confidence threshold is 20%).
 - **Final Cluster Label**: the cluster the meter was placed in.
 
-Meters that could not be analysed because of missing data appear at the end of the table. Their predicted phase and final cluster label are `-99`, and their confidence score is shown as `-9900%`. Because `-99` differs from the original phase, these rows are also shown in red.
+Meters that could not be analysed appear at the end of the table. Their prediction, cluster and confidence are shown as `N/A`. The summary counts these meters separately from proposed changes. The raw CSV uses `-99` for unavailable values.
 
 **Raw output files:**
 
@@ -89,25 +89,18 @@ Meters that could not be analysed because of missing data appear at the end of t
 1. **Convert to per unit.** Each meter's voltages are divided by the base voltage nearest its mean: 120, 208, 240, 277, 480 or 7,200 V.
 2. **Filter bad data.** Readings at or above 1.1 pu, or at or below 0.8 pu, are treated as missing.
 3. **Take differences.** Each time series becomes the change in voltage from one reading to the next.
-4. **Cluster each window.** The data is split into consecutive windows of Window Size readings. In each window, meters with any missing value are left out. The remaining meters are grouped by spectral clustering four times, with 6, 12, 15 and 30 clusters. A clustering is skipped when there are not more meters than clusters.
+4. **Cluster each window.** The data is split into consecutive windows of Window Size voltage differences. In each window, meters with any missing value are left out. The remaining meters are grouped by spectral clustering four times, with 6, 12, 15 and 30 clusters. A clustering is skipped when there are not more meters than clusters.
 5. **Build the co-association matrix.** The model counts how often each pair of meters lands in the same cluster, across all windows and all four clusterings.
 6. **Find the final clusters.** Spectral clustering of the co-association matrix gives Clusters (`kFinal`) final groups.
 7. **Assign phases.** Each final group is assigned the most common original phase label among its meters. Every meter in the group gets that phase as its predicted phase.
-8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The comparison cluster is the nearest cluster assigned a different phase, not simply the nearest cluster.
+8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The within-cluster mean excludes the meter itself. The comparison uses the nearest cluster assigned a different phase. A singleton cluster, no alternative phase or two zero distances give a score of zero.
 9. **Omit meters with no data.** Meters that were left out of every window because of missing data get the value -99.
 
 ## Assumptions and Limitations
 
 - **The predicted phase depends on the existing labels.** The model assumes most of the original labels in each group are correct. If half or more of a group is mislabelled, its predicted phase will be wrong, even though the grouping itself should still be right. To confirm the actual phasing, field-verify the phase of one meter in each cluster (see the Final Cluster Label column).
-- **Inputs are not checked.** Clusters must be a whole number. Window Size must be a whole number or `default`. The page accepts other text, but the run then fails.
-- **The Window Size tooltip is inaccurate.** It says `default` uses 3% of the data. The code uses a fixed 384 readings.
 - **Ground truth and phase counts are not used.** The model has no input for ground-truth labels or for the number of phases per meter, so it reports no accuracy figure.
 - **Regulator-heavy feeders.** Sandia's sensor-based method for feeders with voltage regulators [Blakely 2021] is not used. Feeders with regulators are handled only by raising Clusters.
-- **The Results Analysis warning has quirks.**
-  - When both conditions apply, only the 80%-or-more phase is listed.
-  - The percentages count meters that could not be analysed (-99) in the total.
-  - A phase that no meter is predicted on does not trigger the warning.
-  - When several phases are listed, they appear side by side in one table row.
 - **The model ignores the time stamps of readings.** All columns must already be aligned in time.
 - The model needs no internet access.
 

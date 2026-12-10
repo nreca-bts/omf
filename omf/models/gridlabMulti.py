@@ -5,11 +5,11 @@ installing a new technology) and then see how that change impacts feeder power f
 model also performs a simple cost/benefit analysis.
 """
 
-import json, os, sys, time, shutil, datetime, subprocess, math, multiprocessing, traceback
+import json, os, shutil, datetime, math, multiprocessing, traceback
 from os.path import join as pJoin
-from os.path import split as pSplit
+from pathlib import Path
 from functools import reduce
-from flask import session
+from flask import has_request_context, session
 
 # OMF imports
 from omf import weather, web
@@ -21,57 +21,12 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
+checksFeedersIndividually = True
 tooltip = "The gridlabMulti model allows you to run multiple instances of GridLAB-D and compare their output visually."
 
 # Locational variables so we don't have to rely on OMF being in the system path.
 _myDir = os.path.dirname(os.path.abspath(__file__))
 _omfDir = os.path.dirname(_myDir)
-
-def getStatus(modelDir):
-	''' Is the model stopped, running or finished? '''
-	try:
-		modFiles = os.listdir(modelDir)
-	except:
-		modFiles = []
-	hasInput = "allInputData.json" in modFiles
-	hasPID = "PPID.txt" in modFiles
-	hasOutput = "allOutputData.json" in modFiles
-	if hasInput and not hasOutput and not hasPID:
-		return "stopped"
-	elif hasInput and not hasOutput and hasPID:
-		return "running"
-	elif hasInput and hasOutput and not hasPID:
-		return "finished"
-	else:
-		# Broken! Make the safest choice:
-		return "stopped"
-
-def cancel(modelDir):
-	''' Try to cancel a currently running model. '''
-	# Kill GLD process if already been created
-	try:
-		with open(pJoin(modelDir,"PID.txt"),"r") as pidFile:
-			pid = int(pidFile.read())
-			# print "pid " + str(pid)
-			os.kill(pid, 15)
-			print("PID KILLED")
-	except:
-		pass
-	# Kill runForeground process
-	try:
-		with open(pJoin(modelDir, "PPID.txt"), "r") as pPidFile:
-			pPid = int(pPidFile.read())
-			os.kill(pPid, 15)
-			print("PPID KILLED")
-	except:
-		pass
-	# Remove PID, PPID, and allOutputData file if existed
-	for fName in ["PID.txt","PPID.txt","allOutputData.json"]:
-		try: 
-			os.remove(pJoin(modelDir,fName))
-		except:
-			pass
-	print("CANCELED", modelDir)
 
 def roundSig(x, sig=3):
 	''' Round to a given number of sig figs. '''
@@ -82,54 +37,73 @@ def roundSig(x, sig=3):
 	else: return roundPosSig(x, sig)
 
 def run(modelDir):
-	''' Run the model in a separate process. web.py calls this to run the model.
-	This function will return fast, but results take a while to hit the file system.'''
-	# Check whether model exist or not
-	with open(pJoin(modelDir, 'allInputData.json')) as f:
-		inputDict = json.load(f)
-	# If we are re-running, remove output:
-	try:
-		os.remove(pJoin(modelDir,"allOutputData.json"))
-	except:
-		pass
-	backProc = multiprocessing.Process(target = runForeground, args = (modelDir,))
+	"""Capture the requesting user before starting a worker without a Flask context."""
+	with web.locked_open(pJoin(modelDir, 'allInputData.json')) as f:
+		inputs = json.load(f)
+	recipient = None
+	if inputs.get('emailStatus') == 'on' and has_request_context():
+		recipient = session.get('_user_id')
+	Path(modelDir, 'allOutputData.json').unlink(missing_ok=True)
+	backProc = multiprocessing.Process(target=runForeground, args=(modelDir,), kwargs={'recipient': recipient})
 	backProc.start()
-	print("SENT TO BACKGROUND", modelDir)
-	with open(pJoin(modelDir, "PPID.txt"),"w+") as pPidFile:
+	with web.locked_open(pJoin(modelDir, "PPID.txt"), "w+") as pPidFile:
 		pPidFile.write(str(backProc.pid))
 
-def runForeground(modelDir, test_mode=False):
-	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
-	with open(pJoin(modelDir, 'allInputData.json')) as f:
-		inputDict = json.load(f)
-	print("STARTING TO RUN", modelDir)
-	beginTime = datetime.datetime.now()
-	# Get prepare of data and clean workspace if re-run, If re-run remove all the data in the subfolders
-	for dirs in os.listdir(modelDir):
-		if os.path.isdir(pJoin(modelDir, dirs)):
-			shutil.rmtree(pJoin(modelDir, dirs))
-	# Get the names of the feeders from the .omd files:
-	feederNames = [x[0:-4] for x in os.listdir(modelDir) if x.endswith(".omd")]
-	for i, key in enumerate(feederNames):
-		inputDict['feederName' + str(i + 1)] = feederNames[i]
-	# Run GridLAB-D once for each feeder:
+
+def runForeground(modelDir, test_mode=False, recipient=None):
+	"""Publish the comparison through the shared model runner before optional notification."""
+	heavyProcessing(modelDir, test_mode=test_mode)
+	if recipient and '@' in recipient:
+		status = "finished" if Path(modelDir, "allOutputData.json").is_file() else "failed"
+		try:
+			web._send_email(recipient, "OMF model status", f"Your model {Path(modelDir).name} {status}.")
+		except Exception as error:
+			print("Could not send gridlabMulti status update:", error)
+
+
+def work(modelDir, inputDict):
+	"""Run each active feeder in isolation and report only this run's results."""
+	modelPath = Path(modelDir)
+	available = {p.name[:-4] for p in modelPath.glob('*.omd') if p.is_file() and not p.is_symlink()}
+	if not available or available.intersection({'', '.', '..'}):
+		raise ValueError("Expected named .omd feeder files in the model folder.")
+	# The first study is the default cost baseline. Preserve configured order across reruns.
+	feederNames = []
+	keys = [key for key in inputDict if key.startswith('feederName') and key[10:].isdigit()]
+	for key in sorted(keys, key=lambda item: int(item[10:])):
+		name = inputDict.pop(key)
+		if name in available:
+			feederNames.append(name)
+			available.remove(name)
+	feederNames.extend(sorted(available))
+	output = {'failures': {}, 'numOfFeeders': 0}
+	for i, name in enumerate(feederNames, 1):
+		inputDict[f'feederName{i}'] = output[f'feederName{i}'] = name
+	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
 	for feederName in feederNames:
+		folder = modelPath / feederName
+		prepared = False
 		try:
-			os.remove(pJoin(modelDir, feederName, "allOutputData.json"))
-		except Exception as e:
-			pass
-		if not os.path.isdir(pJoin(modelDir, feederName)):
-			os.makedirs(pJoin(modelDir, feederName)) # create subfolders for feeders
-		shutil.copy(pJoin(modelDir, feederName + ".omd"),
-			pJoin(modelDir, feederName, "feeder.omd"))
-		inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
-		shutil.copy(pJoin(_omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
-			pJoin(modelDir, feederName, "climate.tmy2"))
-		try:
+			# Never clear unrelated folders or include their saved results in this comparison.
+			if folder.exists():
+				if folder.is_symlink() or not (folder / "feeder.omd").is_file():
+					raise FileExistsError(f"Cannot overwrite existing path {feederName}")
+				shutil.rmtree(folder)
+			folder.mkdir()
+			shutil.copy(modelPath / (feederName + ".omd"), folder / "feeder.omd")
+			prepared = True
+			shutil.copy(Path(_omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
+				folder / "climate.tmy2")
 			startTime = datetime.datetime.now()
 			with open(pJoin(modelDir, feederName, "feeder.omd")) as f:
 				feederJson = json.load(f)
+			if not isinstance(feederJson, dict) or not isinstance(feederJson.get('tree'), dict):
+				raise ValueError('Expected an OMD file with a feeder tree.')
+			engine = feederFormat(feederJson)
+			if engine is not None and engine != feederEngine:
+				raise ValueError(f'This feeder uses {engine}. Import it in {feederEngine} format for this comparison.')
 			tree = feederJson["tree"]
+			meterCount = sum(obj.get('object') == 'triplex_meter' for obj in tree.values())
 			# Set up GLM with correct time and recorders:
 			feeder.attachRecorders(tree, "Regulator", "object", "regulator")
 			feeder.attachRecorders(tree, "Capacitor", "object", "capacitor")
@@ -147,10 +121,10 @@ def runForeground(modelDir, test_mode=False):
 			# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
 			rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"],
 				keepFiles=True, workDir=pJoin(modelDir, feederName))
-			cleanOut = {}
-			# Std Err and Std Out
-			cleanOut['stderr'] = rawOut['stderr']
-			cleanOut['stdout'] = rawOut['stdout']
+			stderr = rawOut.get('stderr', '')
+			if any(marker in stderr for marker in ('ERROR', 'FATAL', 'Traceback')):
+				raise RuntimeError(stderr)
+			cleanOut = {'stderr': stderr, 'stdout': rawOut.get('stdout', '')}
 			# Collectors can start one interval later than climate and inverter recorders.
 			stamps = alignRecorders(rawOut)
 			cleanOut['timeStamps'] = stamps
@@ -162,90 +136,47 @@ def runForeground(modelDir, test_mode=False):
 			for key in rawOut:
 				if key.startswith('Climate_') and key.endswith('.csv'):
 					cleanOut['climate'] = {}
-					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level, stamps)
+					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), avg, level, stamps)
 					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level, stamps)
 					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
 					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
-					cleanOut['climate']['Direct Insolation (W/m^2)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level, stamps)
-			# Voltage Band
+					cleanOut['climate']['Direct Insolation (W/ft^2)'] = hdmAgg(rawOut[key].get('solar_direct'), avg, level, stamps)
+			# A feeder can have power readings without a triplex voltage collector.
+			voltage = cleanOut['allMeterVoltages'] = {'triplexMeterCount': meterCount}
 			if 'VoltageJiggle.csv' in rawOut:
-				cleanOut['allMeterVoltages'] = {}
-				cleanOut['allMeterVoltages']['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
-				cleanOut['allMeterVoltages']['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
-				cleanOut['allMeterVoltages']['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level, stamps)
-				cleanOut['allMeterVoltages']['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
-			cleanOut['allMeterVoltages']['stdDevPos'] = [(x+y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
-			cleanOut['allMeterVoltages']['stdDevNeg'] = [(x-y/2) for x,y in zip(cleanOut['allMeterVoltages']['Mean'], cleanOut['allMeterVoltages']['StdDev'])]
-			# Total # of meters
-			count = 0
-			with open(pJoin(modelDir, feederName, "feeder.omd")) as f:
-				for line in f:
-					if "\"objectType\": \"triplex_meter\"" in line:
-						count+=1
-			# print "count=", count
-			cleanOut['allMeterVoltages']['triplexMeterCount'] = float(count)
+				voltage['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
+				voltage['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
+				voltage['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level, stamps)
+				voltage['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
+				# Both the mean and the standard deviation are already on the 120 V base.
+				voltage['stdDevPos'] = [x + y for x, y in zip(voltage['Mean'], voltage['StdDev'])]
+				voltage['stdDevNeg'] = [x - y for x, y in zip(voltage['Mean'], voltage['StdDev'])]
 			# Power Consumption
 			cleanOut['Consumption'] = {}
 			# Set default value to be 0, avoiding missing value when computing Loads
 			if level in ('days', 'months'):
 				cleanOut['Consumption']['sampleHours'] = hdmAgg(stamps, len, level, stamps)
 			sampleCount = len(cleanOut['Consumption'].get('sampleHours', stamps))
-			cleanOut['Consumption']['Power'] = [0] * sampleCount
-			cleanOut['Consumption']['Losses'] = [0] * sampleCount
-			cleanOut['Consumption']['DG'] = [0] * sampleCount
-			for key in rawOut:
-				if key.startswith('SwingKids_') and key.endswith('.csv'):
-					oneSwingPower = hdmAgg(vecPyth(rawOut[key]['sum(power_in.real)'],rawOut[key]['sum(power_in.imag)']), avg, level, stamps)
-					if 'Power' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['Power'] = oneSwingPower
-					else:
-						cleanOut['Consumption']['Power'] = vecSum(oneSwingPower,cleanOut['Consumption']['Power'])
-				elif key.startswith('Inverter_') and key.endswith('.csv'):
-					realA = rawOut[key]['power_A.real']
-					realB = rawOut[key]['power_B.real']
-					realC = rawOut[key]['power_C.real']
-					imagA = rawOut[key]['power_A.imag']
-					imagB = rawOut[key]['power_B.imag']
-					imagC = rawOut[key]['power_C.imag']
-					oneDgPower = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
-					if 'DG' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['DG'] = oneDgPower
-					else:
-						cleanOut['Consumption']['DG'] = vecSum(oneDgPower,cleanOut['Consumption']['DG'])
+			consumption = cleanOut['Consumption']
+			consumption['Power'] = hdmAgg(watts, avg, level, stamps)
+			consumption['Losses'] = [0] * sampleCount
+			consumption['DG'] = [0] * sampleCount
+			for key, readings in rawOut.items():
+				if key.startswith('Inverter_') and key.endswith('.csv'):
+					component = 'DG'
+					realPower = vecSum(*(readings[f'power_{phase}.real'] for phase in 'ABC'))
 				elif key.startswith('Windmill_') and key.endswith('.csv'):
-					vrA = rawOut[key]['voltage_A.real']
-					vrB = rawOut[key]['voltage_B.real']
-					vrC = rawOut[key]['voltage_C.real']
-					viA = rawOut[key]['voltage_A.imag']
-					viB = rawOut[key]['voltage_B.imag']
-					viC = rawOut[key]['voltage_C.imag']
-					crB = rawOut[key]['current_B.real']
-					crA = rawOut[key]['current_A.real']
-					crC = rawOut[key]['current_C.real']
-					ciA = rawOut[key]['current_A.imag']
-					ciB = rawOut[key]['current_B.imag']
-					ciC = rawOut[key]['current_C.imag']
-					powerA = vecProd(vecPyth(vrA,viA),vecPyth(crA,ciA))
-					powerB = vecProd(vecPyth(vrB,viB),vecPyth(crB,ciB))
-					powerC = vecProd(vecPyth(vrC,viC),vecPyth(crC,ciC))
-					# HACK: multiply by negative one because turbine power sign is opposite all other DG:
-					oneDgPower = [-1.0 * x for x in hdmAgg(vecSum(powerA,powerB,powerC), avg, level, stamps)]
-					if 'DG' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['DG'] = oneDgPower
-					else:
-						cleanOut['Consumption']['DG'] = vecSum(oneDgPower,cleanOut['Consumption']['DG'])
-				elif key in ['OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv']:
-					realA = rawOut[key]['sum(power_losses_A.real)']
-					imagA = rawOut[key]['sum(power_losses_A.imag)']
-					realB = rawOut[key]['sum(power_losses_B.real)']
-					imagB = rawOut[key]['sum(power_losses_B.imag)']
-					realC = rawOut[key]['sum(power_losses_C.real)']
-					imagC = rawOut[key]['sum(power_losses_C.imag)']
-					oneLoss = hdmAgg(vecSum(vecPyth(realA,imagA),vecPyth(realB,imagB),vecPyth(realC,imagC)), avg, level, stamps)
-					if 'Losses' not in cleanOut['Consumption']:
-						cleanOut['Consumption']['Losses'] = oneLoss
-					else:
-						cleanOut['Consumption']['Losses'] = vecSum(oneLoss,cleanOut['Consumption']['Losses'])
+					component = 'DG'
+					# Current points into the turbine, so generation is -Re(V * conj(I)).
+					absorbed = vecSum(*(vecProd(readings[f'voltage_{phase}.{part}'], readings[f'current_{phase}.{part}'])
+						for phase in 'ABC' for part in ('real', 'imag')))
+					realPower = [-value for value in absorbed]
+				elif key in ('OverheadLosses.csv', 'UndergroundLosses.csv', 'TriplexLosses.csv', 'TransformerLosses.csv'):
+					component = 'Losses'
+					realPower = vecSum(*(readings[f'sum(power_losses_{phase}.real)'] for phase in 'ABC'))
+				else:
+					continue
+				consumption[component] = vecSum(consumption[component], hdmAgg(realPower, avg, level, stamps))
 			# Aggregate up the timestamps:
 			if level=='days':
 				cleanOut['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:10], 'days')
@@ -259,93 +190,26 @@ def runForeground(modelDir, test_mode=False):
 			inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
 			with open(pJoin(modelDir, feederName, "allInputData.json"),"w") as inFile:
 				json.dump(inputDict, inFile, indent=4)
-			# Clean up the PID file.
-			os.remove(pJoin(modelDir, feederName,"PID.txt"))
-			print("DONE RUNNING GRIDLABMULTI", modelDir, feederName)
-		except Exception as e:
-			if test_mode == True:
-				raise e
-			print("MODEL CRASHED GRIDLABMULTI", e, modelDir, feederName)
-			cancel(pJoin(modelDir, feederName))
-			with open(pJoin(modelDir, feederName, "stderr.txt"), "a+") as stderrFile:
-				traceback.print_exc(file = stderrFile)
-	finishTime = datetime.datetime.now()
-	inputDict["runTime"] = str(datetime.timedelta(seconds = int((finishTime - beginTime).total_seconds())))
-	with open(pJoin(modelDir, "allInputData.json"),"w") as inFile:
-		json.dump(inputDict, inFile, indent = 4)
-	# Integrate data into allOutputData.json, if error happens, cancel it
-	try:
-		output = {}
-		output["failures"] = {}
-		numOfFeeders = 0
-		for root, dirs, files in os.walk(modelDir):
-			# dump error info into dict
-			if "stderr.txt" in files:
-				with open(pJoin(root, "stderr.txt"), "r") as stderrFile:
-					tempString = stderrFile.read()
-					if "ERROR" in tempString or "FATAL" in tempString or "Traceback" in tempString:
-						output["failures"]["feeder_" + str(os.path.split(root)[-1])] = {"stderr": tempString}
-						continue
-			# dump simulated data into dict
-			if root != os.fspath(modelDir) and "allOutputData.json" in files:
-				with open(pJoin(root, "allOutputData.json"), "r") as feederOutputData:
-					numOfFeeders += 1
-					feederOutput = json.load(feederOutputData)
-					# TODO: a better feeder name
-					output["feeder_"+str(os.path.split(root)[-1])] = {}
-					output["feeder_"+str(os.path.split(root)[-1])]["Consumption"] = feederOutput["Consumption"]
-					output["feeder_"+str(os.path.split(root)[-1])]["billing"] = feederOutput["billing"]
-					output["feeder_"+str(os.path.split(root)[-1])]["allMeterVoltages"] = feederOutput["allMeterVoltages"]
-					output["feeder_"+str(os.path.split(root)[-1])]["stderr"] = feederOutput["stderr"]
-					output["feeder_"+str(os.path.split(root)[-1])]["stdout"] = feederOutput["stdout"]
-					# output[root] = {feederOutput["Consumption"], feederOutput["allMeterVoltages"], feederOutput["stdout"], feederOutput["stderr"]}
-		output["numOfFeeders"] = numOfFeeders
-		output["timeStamps"] = feederOutput.get("timeStamps", [])
-		output["climate"] = feederOutput.get("climate", [])
-		# Add feederNames to output so allInputData feederName changes don't cause output rendering to disappear.
-		for key, feederName in inputDict.items():
-			if 'feederName' in key:
-				output[key] = feederName
-		with open(pJoin(modelDir,"allOutputData.json"),"w") as outFile:
-			json.dump(output, outFile, indent=4)
-		try:
-			os.remove(pJoin(modelDir, "PPID.txt"))
-		except:
-			pass
-		# Send email to user on model success.
-		emailStatus = inputDict.get('emailStatus', 0)
-		if (emailStatus == "on"):
-			print("\n    EMAIL ALERT ON")
-			email = session['user_id']
-			try:
-				with open("data/User/" + email + ".json") as f:
-					user = json.load(f)
-				modelPath, modelName = pSplit(modelDir)
-				message = "The model " + "<i>" + str(modelName) + "</i>" + " has successfully completed running. It ran for a total of " + str(inputDict["runTime"]) + " seconds from " + str(beginTime) + ", to " + str(finishTime) + "."
-				return web.send_link(email, message, user)
-			except Exception as e:
-				print("ERROR: Failed sending model status email to user: ", email, ", with exception: \n", e)
-	except Exception as e:
-		# If input range wasn't valid delete output, write error to disk.
-		cancel(modelDir)
-		thisErr = traceback.format_exc()
-		print('ERROR IN MODEL', modelDir, thisErr)
-		inputDict['stderr'] = thisErr
-		with open(os.path.join(modelDir,'stderr.txt'),'w') as errorFile:
-			errorFile.write(thisErr)
-		with open(pJoin(modelDir,"allInputData.json"),"w") as inFile:
-			json.dump(inputDict, inFile, indent=4)
-		# Send email to user on model failure.
-		email = 'NoEmail'
-		try:
-			email = session['user_id']
-			with open("data/User/" + email + ".json") as f:
-				user = json.load(f)
-			modelPath, modelName = pSplit(modelDir)
-			message = "The model " + "<i>" + str(modelName) + "</i>" + " has failed to complete running. It ran for a total of " + str(inputDict["runTime"]) + " seconds from " + str(beginTime) + ", to " + str(finishTime) + "."
-			return web.send_link(email, message, user)
-		except Exception as e:
-			print("Failed sending model status email to user: ", email, ", with exception: \n", e)
+			output['feeder_' + feederName] = {key: cleanOut[key] for key in
+				('Consumption', 'billing', 'allMeterVoltages', 'stderr', 'stdout')}
+			output['numOfFeeders'] += 1
+			output['timeStamps'] = cleanOut['timeStamps']
+			if cleanOut.get('climate'):
+				output['climate'] = cleanOut['climate']
+		except Exception:
+			error = traceback.format_exc()
+			output['failures']['feeder_' + feederName] = {'stderr': error}
+			if prepared:
+				(folder / 'stderr.txt').write_text(error)
+		finally:
+			if prepared:
+				(folder / 'PID.txt').unlink(missing_ok=True)
+	if not output['numOfFeeders']:
+		errors = "\n".join(f"{key[7:]}: {report['stderr']}" for key, report in output['failures'].items())
+		raise RuntimeError("No feeders completed.\n" + errors)
+	output.setdefault('climate', {})
+	return output
+
 
 def alignRecorders(raw):
 	"""Align model series to the instants at which the swing collectors measured power."""
@@ -490,6 +354,7 @@ def _tests():
 	# Compare the published timestamps and real-power series with the raw collector, including its delayed first record.
 	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
 		out = json.load(f)
+	assert not out['failures'], out['failures']
 	for i in range(1, out['numOfFeeders'] + 1):
 		name = out['feederName' + str(i)]
 		bill = out['feeder_' + name]['billing']

@@ -63,7 +63,7 @@ def hosting_cap(
     logger.info('*** Start of Run')
 
     t1 = time.perf_counter()
-    input_data = pd.read_csv(input_csv_path)
+    input_data = pd.read_csv(input_csv_path, converters={'busname': str})
     t2 = time.perf_counter()
     logger.info("Elapsed Load Time: %f", t2-t1)
 
@@ -472,34 +472,20 @@ def sanity_check(model_free_result_path, external_result_path):
 
 # Error checking functionality modifed from TEA
 def get_consistent_time_index(index_col):
-    """
-    Return consistent and full date range based on passed in column
-    where the time step is determined by the time delta between the
-    first and second data point, and total length based on first and
-    last points.
+    """Restore missing intervals without dropping any observed timestamp."""
+    times = pd.DatetimeIndex(index_col)
+    if len(times) < 2 or times.hasnans:
+        raise ValueError("At least two valid timestamps are required.")
+    if not times.is_monotonic_increasing or not times.is_unique:
+        raise ValueError("Meter timestamps must be strictly increasing.")
 
-    Modified from TEA to accomodate timedelta64 types and UTC requirement
-
-    ASSERT time index is sorted in ascending time order
-    """
-    if len(index_col) < 2:
-        raise ValueError("** datetime is less than 2 in length")
-
-    first_step = index_col[0]
-    second_step = index_col[1]
-    last_step = index_col[-1]
-    time_step = second_step - first_step
-
-    if time_step < 1:
-        raise ValueError("** time_step < 1")
-
-    time_step = int(time_step / np.timedelta64(1, 's'))
-    freq = str(time_step) + 's'
-    duration = (last_step - first_step) / np.timedelta64(1, 's')
-
-    n_periods = int(duration / time_step + 1)
-
-    return pd.date_range(first_step, periods=n_periods, freq=freq, tz='UTC')
+    # The first gap may span missing readings. A regular sampling interval
+    # must divide every gap exactly, including the last one.
+    gaps = times[1:] - times[:-1]
+    step = pd.Series(gaps).mode().iloc[0]
+    if step < pd.Timedelta(seconds=1) or (gaps % step != pd.Timedelta(0)).any():
+        raise ValueError("Meter readings do not share a consistent sampling interval.")
+    return pd.date_range(times[0], times[-1], freq=step, tz='UTC')
 
 
 def fix_inconsistent_time_index(input_data):

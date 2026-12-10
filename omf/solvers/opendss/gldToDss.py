@@ -51,10 +51,20 @@ def gldTreeToDss(tree, outputPath, values=None):
 	links = [ob for ob in obs.values() if ob['object'] in _LINKS]
 	roots, buses, busNames, names = {}, {}, set(), set()
 	for name in nodes:
+		if name in roots:
+			continue
 		root = name
-		while nodes[root].get('parent') in nodes:
+		path = {}
+		while root not in roots and nodes[root].get('parent') in nodes:
+			if root in path:
+				cycle = list(path)[path[root]:] + [root]
+				raise ValueError('GridLAB-D node parent cycle: ' + ' -> '.join(cycle))
+			path[root] = len(path)
 			root = nodes[root]['parent']
-		roots[name] = root
+		root = roots.get(root, root)
+		roots[root] = root
+		for child in path:
+			roots[child] = root
 		buses[root] = buses.get(root) or _dssName(root, busNames)
 	busOf = {name: buses[root] for name, root in roots.items()}
 	# Line-to-neutral voltage bases, spread from the swing bus through transformer turns ratios.

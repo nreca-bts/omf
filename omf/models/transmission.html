@@ -13,19 +13,6 @@
 			studyUser = allInputData.user
 			window.open("/network/" + [studyUser, modelName, networkNum].map(encodeURIComponent).join("/"), "_blank")
 		}
-		function parseEqualDict(volt, real, react) {
-			htmlCollector = ""
-			var i = 0
-			for(i = 0; i < real[0].length; i++) {
-				if (i < volt[0].length) {
-				htmlCollector = htmlCollector + "<tr><td>" + real[0][i]+ "</td><td>" + volt[1][i] + "</td><td>" + real[1][i] + "</td><td>" + react[1][i] + "</td></tr>";
-				}
-				else {
-					htmlCollector = htmlCollector + "<tr><td>" + real[0][i]+ "</td><td>-</td><td>" + real[1][i] + "</td><td>" + react[1][i] + "</td></tr>";
-				}
-			}
-			return htmlCollector;
-		}
 		// // Update network name from editor.
 		$(document).ready(function(){
 			$(document).bind('mainWindow', function(e, modelName, networkNum, networkName){
@@ -96,18 +83,18 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tolerance<span class="classic">The termination tolerance for powerflow, in units P and Q dispatch per unit.</span></label>
-				<input type="text" id="tolerance" name="tolerance" value="{{allInputDataDict.tolerance}}" value="0.00000001" pattern="^\d+\.?\d*?$" required="required">
+				<input type="number" step="any" min="0" id="tolerance" name="tolerance" value="{{allInputDataDict.tolerance}}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Iteration<span class="classic">The maximum number of iterations for the solver algorithm specified above.</span></label>
-				<input type="text" id="iteration" name="iteration" value="{{allInputDataDict.iteration}}" value="1000" required="required" pattern="^(\d{2,}|[1-9])(\.\d+)?$">
+				<input type="number" min="1" step="1" id="iteration" name="iteration" value="{{allInputDataDict.iteration}}" required>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Generation Limit<span class="classic">Whether or not to set power limits on the generators in the system.</span></label>
-				<select id="model" name="model" value="{{allInputDataDict.model}}">
-					<option value="0" {% if allInputDataDict.model == '0' %}selected{% endif %}>Do not enforce</option>
-					<option value="1" {% if allInputDataDict.model == '1' %}selected{% endif %}>Enforce with simultaneous bus type conversion</option>
-					<option value="2" {% if allInputDataDict.model == '2' %}selected{% endif %}>Enforce with one-at-a-time bus type conversion</option>
+				<label class="tooltip">Reactive Power Limits<span class="classic">Enforce combined generator reactive limits at each AC voltage-controlled bus. DC ignores this setting.</span></label>
+				<select id="genLimits" name="genLimits">
+					<option value="0" {% if allInputDataDict.genLimits|string == '0' %}selected{% endif %}>Do not enforce</option>
+					<option value="1" {% if allInputDataDict.genLimits|string == '1' %}selected{% endif %}>Enforce with simultaneous bus type conversion</option>
+					<option value="2" {% if allInputDataDict.genLimits|string == '2' %}selected{% endif %}>Enforce with one-at-a-time bus type conversion</option>
 				</select>
 			</div>
 			{{ omfModelButtons }}
@@ -117,7 +104,7 @@
 	{% if modelStatus == 'finished' %}
 	<!-- Output tables, graphs, etc. -->
 	<div id="output">
-		<p class="reportTitle">Powerflow Voltage (P.U.) Map</p>
+		<p class="reportTitle">{% if allOutputDataDict.model == 'DC' %}DC Voltage Angle Map (degrees){% else %}AC Voltage Map (pu){% endif %}</p>
 		<div class="tightContent" style="overflow: auto">
 			<img id="transmissionChart" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; max-height: 100%;"/>
 			<script>gebi("transmissionChart").src = "data:image/png;base64," + allOutputData.chart</script>
@@ -125,15 +112,28 @@
 		<p class="reportTitle">Detailed Powerflow Results</p>
 		<div class="tightContent" style="overflow: auto">
 			<div id="tables">
-				<table id="resultsTable" style="width:100%"></table>
-				<script>
-					var htmlCollector = "<tr><th>Component Name</th><th>Voltage (PU)</th><th>Real Power (MW)</th><th>Reactive Power (MVARS)</th></tr>";
-					htmlCollector = htmlCollector + parseEqualDict(allOutputData.tableData['volts'], allOutputData.tableData['powerReal'], allOutputData.tableData['powerReact'])
-					gebi("resultsTable").innerHTML = htmlCollector; 
-				</script>
+				{% if allOutputDataDict.model == 'DC' %}
+				<p>DC assumes 1 pu voltage magnitude and does not solve reactive power. The AC solver settings do not apply.</p>
+				{% elif allOutputDataDict.limitedBuses %}
+				<p>Reactive limits reached at MATPOWER buses {{ allOutputDataDict.limitedBuses|join(', ') }}.</p>
+				{% endif %}
+				<table id="resultsTable" style="width:100%">
+					<thead><tr><th>Component Name</th><th>Voltage (pu)</th>
+					{% if allOutputDataDict.tableData.angles %}<th>Angle (degrees)</th>{% endif %}
+					<th>Real Power (MW)</th><th>Reactive Power (MVAr)</th></tr></thead>
+					<tbody>
+					{% set data = allOutputDataDict.tableData %}
+					{% for label in data.volts[0] %}
+						{% set i = loop.index0 %}
+						<tr><td>{{ label|e }}</td><td>{{ data.volts[1][i] if data.volts[1][i] is not none else '—' }}</td>
+						{% if data.angles %}<td>{{ data.angles[1][i] if data.angles[1][i] is not none else '—' }}</td>{% endif %}
+						<td>{{ data.powerReal[1][i] }}</td><td>{{ data.powerReact[1][i] if data.powerReact[1][i] is not none else '—' }}</td></tr>
+					{% endfor %}
+					</tbody>
+				</table>
 			</div>
 		</div>
-		{{ rawOuputFiles }}
+		{{ rawOutputFiles }}
 	</div>
 	{% endif %}
 </body>

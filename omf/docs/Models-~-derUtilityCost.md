@@ -22,7 +22,7 @@ Modeling resources used in this model include the National Laboratory of the Roc
 3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the demand curve and the tariff. The battery has zero installed cost and may charge from the grid. The generator may run at any time (not only during outages). For the utility the battery has zero replacement cost, and the Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost. For the member, REopt.jl also gets the battery, inverter and generator replacement costs and years, and fuel is a member cost.
 4. **Thermal devices (vbatDispatch).** For each enabled thermal device type the model runs the OMF vbatDispatch model once, with that type's Number of Devices (one for the member) and against the original demand curve (not the demand after the BESS and generator). vbatDispatch dispatches the devices as a virtual battery with a linear program (PuLP/CBC) that minimizes the sum of monthly peak demands. Temperatures, setpoints and deadbands are converted from degF to degC first. When two thermal types charge in the same hour, only the highest priority type keeps its charge (Water Heater > Air Conditioner > Heat Pump); the other types lose that hour's charge and the same amount of their later discharge (see [Prioritization of Water Heater, Air Conditioner, and Heat Pump](#prioritization-of-water-heater-air-conditioner-and-heat-pump)).
 5. **Savings.** Energy and demand charges are computed for the original and adjusted demand (see [Table: Monthly Cost Comparison](#table-monthly-cost-comparison)). Demand savings are split between BESS, TESS and GEN with a linear scaling factor (Fval) so that the per-DER savings add up to the total demand savings.
-6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
+6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the battery, generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
 7. **Cash flow.** Year 1 savings and recurring costs are repeated for every year of the [Financial Projection Length](#financial-projection-length).
 
 The estimated runtime of the model (for the first time; including building and compiling the REopt Julia system image) is about 8.5 minutes for MacOS running with an Apple M2 CPU. On a Windows machine, the first run can take about 1.5 hours. Fortunately after the first run, the model should compile much faster (e.g. on the order of 30 seconds to 1 min for the same MacOS system). Runtimes may vary depending on computer specifications.
@@ -257,7 +257,7 @@ Utility perspective only. This is a .json file describing the wholesale energy a
 
 The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
-- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Only the first tier of each demand period is used. Without `demandratestructure`, the demand rows of the Monthly Cost Comparison are 0 and the per-device thermal savings are not produced.
+- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Only the first tier of each demand period is used. Use `flatdemandstructure` and `flatdemandmonths` for a facility charge.
 
 Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
 
@@ -268,7 +268,7 @@ An example of a valid .json file (this is the default file):
 ```
 The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
 
-Although the REopt Web Tool provides options to include more information (e.g. Fixed monthly charge, facility demand charge), the derUtilityCost model currently does not handle that information. If monthly demand charges are desired, then it's suggested to use the optional Monthly Demand Charges (.csv) input along with the optional Wholesale Energy Rate Curve (.csv) input, and un-selecting the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) input to allow these optional inputs to be used.
+For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model omits fixed customer charges.
 
 ### (Optional) Wholesale Energy Rate Curve
 Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
@@ -360,9 +360,9 @@ Member perspective only. The residential rate structure input accepts a .json fi
 
 The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
-- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Only the first tier of each demand period is used. Flat monthly demand charges (`flatdemandstructure`, `flatdemandmonths`) are not used.
+- Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. If `demandratestructure` is present, both demand schedules are required. Only the first tier of each demand period is used. Flat monthly demand charges use `flatdemandstructure` and `flatdemandmonths`.
 - The numbers in the schedules are used directly as positions (starting at 0) in the matching rate structure list. The example below uses periods 1 and 2 in its schedules, so its rate structures start with a placeholder period 0.
-- Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh. If `demandratestructure` is missing, all demand charge rows are 0 and the per-device thermal savings in [Plot: Savings Breakdown of Thermal Technologies](#plot-savings-breakdown-of-thermal-technologies) are not produced.
+- Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh.
 
 Field name: `residentialRateStructureDataFileName` (stored as `input_residentialRateStructure.json`; name shown in `residentialRateStructureFileName`). Default: `example_residential_tariff.json` (.json file) 
 
@@ -523,7 +523,7 @@ Utility perspective only. Total number of residential chemical batteries to mode
 Default: `20000` (int) 
 
 ### Portion of Charge Used by Utility 
-The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. For the utility, the aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh, and the members' share is not modeled. For the member, REopt.jl dispatches the rest of one battery, (100% - this value), and the utility's share is not dispatched or credited.
+The maximum percentage of full charge per home chemical BESS that is available for the utility to use at any time. For the utility, the aggregate battery that REopt.jl dispatches is this percentage of (Number of Home Chemical Batteries x Home Battery Power Capacity) in kW and of (Number of Home Chemical Batteries x Home Battery Energy Capacity) in kWh, and the members' share is not modeled. For the member, REopt.jl dispatches the rest of one battery, (100% - this value), and the utility's share is not dispatched or credited. A perspective with a zero share has no battery dispatch. Member retrofit and replacement costs still apply to the full enrolled battery.
 
 Field name: `utility_BESS_portion`. Default: `20.0` (decimal, unit: %) 
 
@@ -739,7 +739,7 @@ This plot shows the breakdown of all DER serving the load and charging from the 
 ![DER Serving Load Overview Plot zoomed into a two-day window](./images/derUtilityCost_outputs_derServingLoadOverview_dayscale.png)
 This shows a zoom-in on a two-day window.
 
-Note that the Grid Serving Load series is REopt's grid-to-load result, which is calculated before the thermal devices are added. The Home TESS Serving Load series is stacked on top of it, so the stacked total can be higher than the actual load by the amount of thermal discharge.
+Grid Serving Load subtracts thermal discharge from the grid supply calculated before thermal dispatch. Charging appears in separate traces. The overview uses net thermal dispatch, while the detailed chart subtracts the discharge of each device it displays.
 
 ## Plot: Thermal DER Serving Load Overview
 ![Thermal DER Serving Load Overview plot](./images/derUtilityCost_outputs_thermalServingLoadOverview.png)
@@ -795,21 +795,15 @@ In the Member perspective the title says Consumer Portion and 100% is the member
 This table shows a detailed monthly overview of all the energy, demand, and financial variables. Below is a detailed explanation of each row in this table. The Utility perspective ends with the rows from [Total Consumer Compensation](#total-consumer-compensation) to [Net Utility Savings](#net-utility-savings); the Member perspective ends with the rows from [Utility Subsidies Paid](#utility-subsidies-paid) to [Net Consumer Savings](#net-consumer-savings) instead.
 
 ### Total Peak Demand (kW)
-This is the total peak demand (kW) for each month. If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is selected and the user provides demand rate structure information in that .json file, the [Total Peak Demand (kW)](#total-peak-demand-kw) is the sum, over every rate period window in that month, of the highest hourly kW in that window. A rate period window is a run of consecutive hours in the month that have the same demand period number, so a window can span midnight or a weekend. 
-
-For example, if the `demandratestructure` in the .json file has rates of 0, 0.01, 1, this corresponds Rate Periods numbered 0, 1, 2. For the month of January, let's say Rate Period 1 is applied every day from 12am-12pm, and Rate Period 2 is applied every day from 12pm - 12am. Within each rate period, the hourly kW in January from the [Demand Curve](#demand-curve) is multiplied by the demand rate for that rate period (e.g. at 1am on Jan 1 if the kW is 2.4 kW, then the demand charge dollar amount is equal to $2.4 \rm{kW} \times \$0.01/\rm{kW} = \$0.024$). The highest dollar amount in the Period 1 window on Jan 1 is added to the [Demand Charge](#demand-charge), and the highest kW in that window is added to the [Total Peak Demand (kW)](#total-peak-demand-kw). The same is done for Period 2 on Jan 1, Period 1 on Jan 2, Period 2 on Jan 2, and so on. Every rate period window is included, so the value is a sum of many window peaks when the demand schedule changes during the day. With the default JSON tariff there is a single demand period, so each month is one window and the value is the monthly peak.
-
-If the CSV option is used (the checkbox is not selected), the Total Peak Demand is simply the highest hourly kW of the [Demand Curve](#demand-curve) in each month. The member's residential tariff is always a JSON tariff (the uploaded file or the URDB response), so its Total Peak Demand is the per-window sum, or 0 if the tariff has no demand rate structure.
+This is the highest hourly demand in each month for both CSV and JSON demand tariffs. A JSON tariff with no demand charges reports zero.
 
 ### Total Adjusted Peak Demand (kW): 
 This is similar to the [Total Peak Demand (kW)](#total-peak-demand-kw) but performed e for the demand curve that has been adjusted by the DERs discharging and charging.
 
 ### Demand Charge: 
-If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is selected and the user provides demand rate structure information in that .json file, then the demand charge is calculated as the total monthly peak demand cost ($\$$). If the demand rate structure uses a single period for every hour of the month (as in the default JSON file), the whole month is one window and this is simply the maximum dollar amount for the month when each hour's demand (kW) is multiplied by that period's $\$/\rm{kW}$. Flat monthly demand charges (`flatdemandstructure`) in the JSON file are not used. If the demand rate tariff is more complex (e.g. a weekday window of 2-8pm is charged at some $\$/\rm{kW}$ rate, whereas a weekend window could be 5-10pm at a different $\$/\rm{kW}$ rate, and so on), then the maximum peak dollar amount ($\$$) is the sum of all the maximum peak dollar amounts in each rate period window of that month (i.e. in each 2-8pm window there is a maximum $\$$ amount found by multiplying each hour kW by the corresponding $\$/\rm{kW}$ rate and taking the maximum $\$$. All maximum $\$$ amounts in each 2-8pm window in that month is added together to get the total monthly $\$$ for that window. If there are any other windows such as the 5-10pm weekend rate example, those are calculated similarly and added together for the month. All total maximum $\$$ for all rate period windows are added together to give the total monthly demand charge).
+The JSON calculation finds the highest hourly kW in each distinct demand period across the month. It multiplies each peak by the period’s first-tier $/kW rate. A $5/kW period covering weekday mornings and evenings with a 10 kW monthly peak costs $50 for that month. A facility demand rate applies separately to the highest kW across all hours in the month.
 
-If the [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is NOT selected and the user provides demand rate structure information in the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file, then the demand charge is the monthly peak kW (the highest hourly demand in the month) times that month's $/kW rate from the [(Optional) Monthly Demand Charges (.csv)](#optional-monthly-demand-charges) file. The per-DER demand savings use the same Fval method, applied once per month at the monthly peak hour.
-
-Note that the per-window method used for the JSON option is not how most demand charges are billed (usually the highest kW in each demand period in the month times that period's rate). For a tariff whose demand periods change during the day, the per-window sum can be many times larger than the conventional charge. For example, with the member example (the residential example tariff, $5/kW in weekday 7-10am and 5-8pm windows, and `example_load_consumer_10kW.csv`), the January Demand Charge is about $2,708 and the Total Peak Demand is about 1,097 kW, while the home's highest hourly demand in January is about 14.5 kW. REopt.jl bills the same tariff in the conventional way when it dispatches the BESS and generator.
+With CSV rates the monthly peak kW is multiplied by that month's demand rate.
 
 ### Adjusted Demand Charge: 
 Similar to the [Demand Charge](#demand-charge) calculation, but performed for the demand curve that has been adjusted by DERs discharging and charging.
@@ -860,10 +854,10 @@ This is the sum total dollar amount paid to the member-consumer for all subsidie
 The cost to the consumer for all fossil fuel consumption used in the program. For this table the monthly fuel is estimated from the generator's monthly kWh: kWh x 3412 BTU/kWh / (Efficiency x fuel energy content), times the Fuel Cost. The fuel energy contents used are 1030 BTU/cu.ft. for natural gas, 92,000 BTU/gal for propane, 138,000 BTU/gal for diesel and 120,214 BTU/gal for gasoline. The yearly fuel cost in the [Plot: Cash Flow Projection](#plot-cash-flow-projection) is calculated differently: REopt's annual fuel consumption times the Fuel Cost. The two values can differ.
 
 ### Total Consumer Savings ($\$$): 
-This is the total savings for the consumer given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings) + [Utility Subsidies Paid](#utility-subsidies-paid). The demand part is the sum of the per-DER demand savings from the Fval split (step 5 of [How the model works](#how-the-model-works)). It equals the Demand Cost Savings row except in demand windows where the DERs had no output at the original peak hour; those windows contribute 0.
+This is the total savings for the consumer given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings) + [Utility Subsidies Paid](#utility-subsidies-paid). The demand component uses the full change in demand charges, including added costs when charging creates a higher peak. The per-device breakdown can omit this increase if the devices had no output at the original peak.
 
 ### Total Consumer Costs ($\$$): 
-For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1. The BESS Retrofit Cost is not included (see [Caveats](#caveats)).
+For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the battery, generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1.
 
 ### Net Consumer Savings ($\$$): 
 This is the net savings for the consumer given by [Total Consumer Savings](#total-consumer-savings) - [Total Consumer Costs](#total-consumer-costs).
@@ -886,9 +880,9 @@ Note the Net Present Value (NPV) and Simple Payback Period (SPP) are shown in th
 ### Net Present Value 
 The NPV is the value of all future cash flows over an investment’s lifetime, discounted to the present. This is represented by the equation:
 
-$\displaystyle\sum_{t=0}^{M-1} \frac{values_t}{(1+rate)^t}$ [[5]](#references)
+$\displaystyle\sum_{t=0}^{M} \frac{values_t}{(1+rate)^t}$ [[5]](#references)
 
-Where `rate` is the [Discount Rate](#discount-rate) given in the Financial Inputs (divided by 100), and `values` are the projected cash flows = (`Utility Savings` – `Utility Costs`)$_t$ for each year, $t$, up to a total projection length of $M$ years.
+The rate is the [Discount Rate](#discount-rate) divided by 100. Time zero includes upfront costs and one-time subsidies. The model discounts recurring net savings at the end of years 1 through $M$ and replacement costs at the end of each equipment lifetime. The chart groups the first year with installation for display.
 
 `Utility Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$)
 
@@ -898,7 +892,7 @@ For the member, `values` = (`Member Savings` – `Member Costs`)$_t$, where:
 
 `Member Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$) + all subsidies ($\$$)
 
-`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + generator and thermal device retrofit costs ($\$$, year 0 only)
+`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
 
 ### Simple Payback Period
 The SPP is the number of years it takes to recover all initial costs based on the first year’s cash flows. It is represented by the following equation:
@@ -911,14 +905,12 @@ Where `Initial Investment` = startup costs ($\$$) + one-time operational costs (
 
 `Utility Costs` = ongoing operational costs in Year 1 + all DER ongoing subsidies in Year 1
 
-For the member, the model computes it as:
+For the member, divide the net upfront cost by recurring annual savings.
 
-$\frac{\rm{Initial \ Investment}}{\rm{Year \ 1 \ Member \ Savings}}$
+- The net upfront cost includes the battery, generator, air conditioner, heat pump and water heater retrofit costs, less one-time subsidies.
+- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel costs. Future replacements affect NPV and cash flow only.
 
-Where `Initial Investment` = the generator, air conditioner, heat pump and water heater retrofit costs ($\$$). The BESS Retrofit Cost is not included.
-
-`Year 1 Member Savings` = all DER kW Demand Savings ($\$$) in Year 1 + all DER kWh Consumption Savings ($\$$) in Year 1 + all subsidies ($\$$) in Year 1, including the upfront subsidies. Fuel and other recurring costs are not subtracted.
-
+Both perspectives show N/A when recurring net savings are zero or negative. With positive annual savings, the payback is zero if subsidies cover the entire upfront cost.
 
 ## Plot: Savings Breakdown Per Technology
 ![Savings Breakdown Per Technology Plot](./images/derUtilityCost_outputs_savingsBreakdown.png)
@@ -935,7 +927,7 @@ In the Member perspective the incentives are replaced by each technology's costs
 
 ## Plot: Savings Breakdown of Thermal Technologies
 ![TESS Savings Breakdown Plot](./images/derUtilityCost_outputs_savingsBreakdownTESS.png)
-This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. With the JSON option, the per-device Peak Demand Savings and Consumption Savings series are only produced when the tariff has a `demandratestructure`. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device's retrofit cost in year 0, as negative values.
+This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. Energy-only tariffs show each device’s consumption savings and zero demand savings. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device's retrofit cost in year 0, as negative values.
 
 This is useful for evaluating the individual thermal DER. If no thermal device is enabled, the plot is replaced by the message "No thermal technologies were specified or built by the model."
 
@@ -966,7 +958,7 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 - input_demandCurve.csv
 - input_randomNumbers.csv
 - input_residentialRateStructure.json (Member perspective)
-- vbat_monthly_demand_charges.csv (Member perspective)
+- vbat_monthly_demand_charges.csv (JSON tariffs only, twelve zeros for the thermal solver’s report. The model bills demand from the selected tariff.)
 - urdbLabel_responseFile_input_derUtilityCost.json (Member perspective, when [Use URDB Label?](#use-urdb-label) is checked)
 - Plot_ThermalDERServingLoadOverview.html
 - allInputData.json
@@ -976,17 +968,13 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 This model is limited in scope. Below are some considerations for users:
 - Leap years. If demand curve data correspond to a leap year, it is recommended to remove Dec 31 before uploading data to the model. The corresponding temperature curve should also reflect this change.
 - Real time market fluctuations. This model does not currently consider real time data or anaylses.
-- When using the Use Wholesale Energy & Demand Rate Structure (.json) file input, any information about `fixed monthly charge ($/day)` or `facility demand charges` are not considered in the current state of this model.
+- The model omits fixed customer charges and uses the first tier for each JSON demand rate.
 - Thermal DER dispatch schedule optimized with tariff information. All thermal DERs considered in this model use the omf.models.vbatDispatch model to simulate the thermal DER virtual battery dispatch schedule. It creates this schedule using the demand curve and temperature curve information, but not information of the demand or energy rate structure. This can sometimes lead to negative demand savings in the outputs if the thermal DER is dispatching when the $/kW tariff is more expensive.
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
-- For JSON tariffs, demand charges are calculated per rate period window, which can overstate them for tariffs with daily demand windows (see [Demand Charge](#demand-charge)).
-- With a JSON tariff that has no `demandratestructure`, all demand rows are 0 and the per-device thermal savings are not produced.
-- SPP is not meaningful when year 1 net savings (savings minus ongoing costs) are zero or negative; the model does not check for this. The member's SPP divides by gross year 1 savings and does not subtract recurring costs.
-- The member's battery and generator have no capital cost, only retrofit and replacement costs. The BESS Retrofit Cost is shown in the BESS Costs series of the Savings Breakdown Per Technology plot, but it is not added to the Initial Investment, the Total Consumer Costs row, the Cash Flow Projection, NPV or SPP.
+- The member's battery and generator have no capital cost, only retrofit and replacement costs.
 - The member's generator fuel cost is computed two ways (see [Generator Fuel Cost](#generator-fuel-cost)). The Efficiency input affects only the monthly table, not REopt's dispatch. For natural gas, the $/cu.ft. price and cu.ft. of available fuel are passed to REopt in its per-gallon fields.
 - When [Use URDB Label?](#use-urdb-label) is checked and the URDB request fails, the model stops with an error.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.
-- In the DER Serving Load Overview, the Grid Serving Load series does not account for the thermal devices.
 - Be mindful of bias among the thermal DER dispatch/charging. The dispatch and charging of thermal DER are prioritized in order of highest to lowest priority as follows: 1. Water heaters 2. Air Conditioners 3. Heat Pump. This prioritization is in place to prevent a new, more expensive peak demand from forming that is the result of the underlying thermal model (vbatDispatch) not currently able to account for a simultaneous mix of technologies in its optimization. 
 
 # References

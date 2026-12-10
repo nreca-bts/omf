@@ -361,24 +361,10 @@ function showInputs(selector, show) {
 }
 
 function isFormValid() {
-	// Form Validation for Safari browsers
-	var inputForm = document.getElementsByTagName('form')[0]
-	var inputs = document.getElementsByTagName('input')
-	var errors = 0
-	for (var i = 0; i < inputs.length; i++) {
-		var patt = new RegExp(inputs[i].pattern)
-		if (!patt.test(inputs[i].value)) {
-			inputs[i].style.backgroundColor = 'red'
-			inputs[i].focus()
-			errors++
-		} else {
-			inputs[i].style.backgroundColor = 'gainsboro'
-		}
-	}
-	console.log(errors)
-	if (errors) {
-		alert("Found [" + errors + "] errors, Please fix inputs in red.")
-	} else {
+	// Model forms prevent the default submit. Check this form's native constraints
+	// so empty optional controls and disabled settings cannot block a run.
+	var inputForm = document.forms.namedItem('inputForm') || document.forms[0]
+	if (inputForm.reportValidity()) {
 		inputForm.submit()
 	}
 }
@@ -424,6 +410,7 @@ var omfFileChooser = (function() {
 	var MAX_EDIT_CHARS = 5000000
 	var BINARY_EXTENSIONS = ['h5', 'hdf5', 'keras', 'xlsx', 'xls', 'zip', 'gz', 'tar', 'pkl', 'pickle', 'npy', 'npz', 'mat', 'png', 'jpg', 'jpeg', 'gif', 'pdf', 'docx', 'parquet', 'sqlite', 'db']
 	var modal = null
+	var pendingRead = null
 
 	function findIn(root, attributeName) {
 		// Look up the chooser's own elements inside it, so duplicate ids elsewhere on the page do not matter.
@@ -496,7 +483,19 @@ var omfFileChooser = (function() {
 		return saved && typeof saved === 'object' ? JSON.stringify(saved) : saved
 	}
 
-	function loadText(p, done) {
+	function loadText(p, callback) {
+		// View and Edit share a dialog. Only the latest request may open it, and
+		// only while the chooser still points at the file that started the read.
+		pendingRead = p
+		var selected = p.fileInput.files[0]
+		var nameAtStart = p.nameInput.value
+		function done(error, text) {
+			if (pendingRead !== p) return
+			pendingRead = null
+			if (p.fileInput.files[0] !== selected || p.nameInput.value !== nameAtStart) return
+			callback(error, text)
+		}
+
 		// Get the file's text: the newly chosen file, a saved model's text, or else the copy stored with the model.
 		var name = displayName(p), saved = savedText(p)
 		if (deleteMarker(p)) {

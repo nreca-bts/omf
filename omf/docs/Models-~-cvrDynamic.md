@@ -25,7 +25,7 @@ The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models o
 
 ### Inputs
 
-**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a `power_12` value written as `P+Qj` (for example `1607.04+635.894j`).
+**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a numeric or rectangular complex `power_12` value (for example `1607.04` or `1607.04-635.894j`).
 
 **Mode and costs**
 
@@ -110,7 +110,7 @@ Each mode shows its own results, in the order below. Both show the lifetime savi
 
 **Substation Voltages.** Two charts (With CVR, No CVR) of the phase A, B and C voltage magnitude at the output (`to` node) of the substation regulator, divided by 60 to put a 7.2 kV phase-to-neutral voltage on a 120 V base.
 
-**Projected Savings From CVR by Month.** A table with one row (January) and three columns:
+**Projected Savings From CVR by Month.** The table shows one row per simulated calendar month with three dollar amounts.
 
 - Peak Reduction ($): reduction in the month's peak demand (kW) times the seasonal demand charge.
 - Losses Reduction ($): reduction in real losses (kWh) times the wholesale energy cost.
@@ -128,7 +128,7 @@ The lifetime savings chart follows. The Raw Input and Output Files section lists
 
 **One Line Diagram.** An image of the feeder network, colored by component type, to confirm the model ran on the intended feeder.
 
-**Projected Savings by Month.** Stacked columns of utility savings in dollars for each month: Energy Reduction, Loss Reduction and Peak Reduction. Energy Reduction is normally negative because reduced energy sales lose the retail-minus-wholesale margin. With the default inputs the energy and loss bars are very small compared with the peak bar (see Limitations).
+**Projected Savings by Month.** Stacked columns of utility savings in dollars for each month: Energy Reduction, Loss Reduction and Peak Reduction. Energy Reduction is normally negative because reduced energy sales lose the retail-minus-wholesale margin.
 
 ![cvrDynamic_QuickEstimateSavings](images/cvrDynamic_QuickEstimateSavings.jpg)
 
@@ -136,7 +136,7 @@ The lifetime savings chart follows. The Raw Input and Output Files section lists
 
 The lifetime savings chart follows, then two tables:
 
-**Power Flows at Various Loads.** Despite its title, this table lists the monthly results, one row per month, with these columns: `monthId`, `monthName`, `histAverage` (W), `histPeak` (W), `season`, `peakReduction` (W), `energyReduction` (W), `lossReduction` (VA), `energyReductionDollars`, `peakReductionDollars`, `lossReductionDollars`.
+**Power Flows at Various Loads.** Despite its title, this table lists the monthly results, one row per month, with these columns: `monthId`, `monthName`, `histAverage` (W), `histPeak` (W), `season`, `peakReduction` (W), `energyReduction` (average delivered W), `lossReduction` (average real W), `energyReductionDollars`, `peakReductionDollars`, `lossReductionDollars`.
 
 **Savings at Various Loads.** The same monthly table from the `season` column onward.
 
@@ -150,8 +150,6 @@ The per-load-level power flow results are not shown on the page. They are in the
 
 *Example from an older quick estimate with different inputs.*
 
-In a quick estimate on `ABEC Columbia` with the default inputs, annual savings were about $761, below the $1,000 O&M cost, so cumulative savings fell each year and no Simple Payback line was drawn.
-
 ## Methodology
 
 ### Hourly Simulation
@@ -163,7 +161,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
     - `control_method`: ACTIVE
     - `desired_pf`: 0.99
     - `d_max`: 0.6, `d_min`: 0.1
-    - `regulator_delay`: the `time_delay` of the feeder's regulator configuration (the last one in the feeder if there are several; 30 s if the feeder has none)
+    - `regulator_delay`: the substation regulator's configured `time_delay` (default 30 s)
     - `capacitor_delay`: 300 s
     - `substation_link`: the substation regulator
     - `regulator_list` and `capacitor_list`: all regulators and capacitors in the feeder
@@ -171,7 +169,7 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 
     GridLAB-D then runs the same period again.
 5. **Energy totals.** Substation energy is the sum of hourly regulator `power_in.real`. Losses are the sum of hourly real losses from lines and transformers. Delivered load = substation energy minus losses. All are reported in MWh.
-6. **Monthly savings.** Hours are grouped into months starting at the first simulated hour, with each month's length taken from the calendar (leap years handled). For each month:
+6. **Monthly savings.** Hourly regulator timestamps identify each calendar month, including partial months and leap days. Runs spanning years include the year in the month labels.
     - Peak savings ($) = (maximum hourly substation kW without CVR - maximum with CVR) x seasonal demand charge.
     - Loss savings ($) = (loss kWh without CVR - loss kWh with CVR) x wholesale cost.
     - Energy savings ($) = (delivered kWh without CVR - delivered kWh with CVR) x (wholesale cost - retail price).
@@ -182,21 +180,21 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 1. **Feeder preparation.**
     - The GridLAB-D clock is set to a single time step at 2013-01-01 00:00.
     - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
-    - Every `triplex_node` is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
+    - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
     - Recorders capture: real and reactive losses summed over overhead lines, underground lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
-2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. Ten evenly spaced levels are taken from that range. With the defaults the range is 700,000 W to 7,000,000 W in steps of 630,000 W (700,000 W to 6,370,000 W).
+2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.
 3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their total base power equals the level, and GridLAB-D solves the feeder at `baselineTap`.
 4. **CVR runs.** For each load level, the CVR tap is chosen from that level's baseline minimum meter voltage Vmin (120 V base):
     - lower = floor((Vmin / 114 - 1) x 100) - 1
     - If lower is negative, the CVR tap equals `baselineTap`; otherwise CVR tap = `baselineTap` - lower.
 
     This lowers voltage in 1% steps while aiming to keep the lowest meter voltage at or above about 114 V. GridLAB-D then solves the feeder again at the CVR tap.
-5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total losses (sum of the magnitudes of complex losses over all lines and transformers), average of the three phase voltage magnitudes at the regulator output divided by 60, and minimum and maximum meter voltage divided by 2.
-6. **Monthly reductions.** For each month, the peak reduction (baseline minus CVR substation real power) is linearly interpolated between two load levels around Peak Load. The energy reduction (same quantity) and loss reduction are interpolated around Avg Load.
-7. **Dollars.**
-    - Energy ($) = energy reduction (kW) x (wholesale cost - retail price)
+5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total real losses (W) from lines and transformers, average of the three phase voltage magnitudes at the regulator output divided by 60, and minimum and maximum meter voltage divided by 2.
+6. **Monthly reductions.** For each month, the peak reduction (baseline minus CVR substation real power) is linearly interpolated between two load levels around Peak Load. At Avg Load the model subtracts the real loss reduction from the substation reduction to obtain the reduction in delivered power.
+7. **Dollars.** The quick estimate uses the hours in each month of its 2013 simulation year (8,760 hours total).
+    - Energy ($) = delivered power reduction (kW) x hours in month x (wholesale cost - retail price)
     - Peak ($) = peak reduction (kW) x seasonal demand charge
-    - Loss ($) = loss reduction (kW) x wholesale cost
+    - Loss ($) = real loss reduction (kW) x hours in month x wholesale cost
 8. **Lifetime savings.** Annual savings A = sum of the 36 monthly dollar values. Cumulative savings in year n = (A - O&M cost) x n - capital cost, for n = 0 to 30.
 
 ## Assumptions and Limitations
@@ -204,19 +202,14 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 ### Both modes
 
 - The feeder must have a regulator whose `from` end is the SWING bus; a feeder without one fails.
-- If the yearly savings equal the O&M cost, the payback calculation divides by zero and the run fails.
-- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Its savings then change, because cvrStatic paired each load level with the other level's reduction: the public demo's yearly savings go from $1,698 to $3,047, and its payback from year 21 to year 11.
+- A saved cvrStatic model keeps its inputs and results. Running it again from its page saves it as a cvrDynamic model in Quick Estimate mode. Rerunning recomputes the savings using monthly energy in kWh and real losses.
 - The model needs no internet access. It requires GridLAB-D, which is installed with the OMF.
 
 ### Hourly Simulation
 
 - The default feeder (`ABEC Frank pre calib`) has constant loads, so its time series are flat apart from controller actions. Use a feeder with time-varying loads, such as `ABEC Frank Calibrated with Voltage`, for meaningful results.
 - Savings are not annualized. The yearly figure used for the lifetime chart is the total for the simulated hours only (100 hours by default). To get an annual estimate, simulate a full year (8760 hours, starting January 1).
-- The monthly savings table always shows only January. Months after January are calculated but not displayed, and if the simulation does not include January the row shows no valid values.
-- The first month's hours are counted from the simulation start, not from the start of the calendar month, so a run that starts mid-month assigns hours to the wrong months.
-- A simulation that extends past December 31 of its start year fails.
 - The Voltage Node Name has no default and is not checked unless the feeder includes `subScadaCalibrated1.player`. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
-- The search for the substation regulator depends on object order in the feeder: a feeder can stop with "Invalid feeder selected" if any regulator is listed before the SWING bus. The Quick Estimate does not have this limitation.
 - Capacitors in MANUAL control are switched to VOLT control in both runs, so the No CVR case may differ from the feeder as built.
 - Only the first capacitor is charted; only the substation regulator is recorded.
 - Voltages are put on a 120 V base by fixed factors: substation voltage divided by 60 (assumes 7.2 kV phase-to-neutral) and meter `voltage_12` divided by 2 (assumes 240 V triplex service).
@@ -227,12 +220,10 @@ In a quick estimate on `ABEC Columbia` with the default inputs, annual savings w
 - Each load level is a single static power flow; time-of-day load shape and controller dynamics are not modeled.
 - The 114 V minimum-voltage target and the regulator settings (10 taps each way, 10% regulation, all phases moved together) are fixed. The CVR tap is not limited to the -10 to +10 range.
 - Only `triplex_node` loads are converted and scaled. Three-phase `load` objects stay at their original values at every load level.
-- Known calculation defects that affect the monthly and payback results:
+- Earlier quick estimates used different interpolation rules. Rerunning a saved model can change its reductions. Older versions used the following method.
     - For a value between two load levels, the bracketing levels are the level below and the second level above, skipping the nearest level above. Values below the lowest level use the first two levels, and values above the ninth level use the last two levels.
-    - Energy and loss dollars multiply a kW reduction by a $/kWh rate without multiplying by the hours in the month, so they amount to roughly one hour of savings per month. This is why energy and loss bars are very small compared with peak savings, and why annual savings and payback are dominated by peak reduction.
-    - Losses are summed as apparent-power magnitudes (VA) and valued at an energy rate. The energy reduction is measured at the substation and already includes the loss reduction, so loss savings are counted in both terms.
 - The ZIP, power factor and Baseline Tap fields are not validated. Z + I + P is not checked to equal 1.
-- The run fails if any `triplex_node` lacks `power_12`, if a `power_12` value has a negative reactive part (for example `100-50j`), if any monthly value is 0, or if the rounded minimum and maximum monthly values are equal (the load-level step becomes zero). A `power_12` value with no reactive part (for example `100`) does not fail, but its last character is dropped.
+- The load levels require positive monthly averages and peaks.
 
 ## Related Models
 

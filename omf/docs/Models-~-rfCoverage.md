@@ -16,9 +16,9 @@ Height (Meters) (`towerHeight`, default 50 m): height of the transmitting antenn
 
 Frequency (MHz) (`frequency`, default 900 MHz): Enter a frequency between 20MHz and 20GHz. A lower frequency will propagate further and experience less path loss.
 
-Polarization (`polarization`, default 0): This model uses linear polarization for the antenna and can be set to 0 for a horizontal plane and 1 for a vertical plane. Other numbers are accepted by the form but are not valid.
+Polarization (`polarization`, default 0): This model uses linear polarization for the antenna and can be set to 0 for a horizontal plane and 1 for a vertical plane. The form and model reject other values.
 
-Analysis Type (`analysisType`, default Recieved Power): There are four types of analysis that can be run.
+Analysis Type (`analysisType`, default Received Power): There are four types of analysis that can be run.
 
 Line of sight analysis displays a geometric line of sight coverage map - that is to say where the signal path is not blocked. With Sea Level topography only the curvature of the earth is considered; terrain is considered only with Digital Elevation Model.
 
@@ -31,9 +31,9 @@ Received power analysis displays the power level contours in decibels over one m
 Topography (`elevation`, default Sea Level): there are two topography options.
 Sea Level: This options does not take into account terrain interference on the signal. It runs more quickly than the Digital Elevation Model and is a good check to run first. 
 
-Digital Elevation Model: This option does take into account terrain interference on the signal. This option takes longer and pulls in terrain information for the geographic area covered based on the latitude and longitude inputs. On each run the model downloads USGS SRTM3 (version 2.1, North America) elevation tiles covering about 2 degrees of latitude and 3 degrees of longitude on each side of the tower (a block of 5 x 7 one-degree tiles), limited to 10-60 degrees N and 43-180 degrees W. A tile the USGS server does not return is skipped without a message, so if no tiles are returned the result is the same as Sea Level. If the server cannot be reached at all, the run stops with an error.
+Digital Elevation Model: This option does take into account terrain interference on the signal. This option takes longer and pulls in terrain information for the geographic area covered based on the latitude and longitude inputs. On each run the model downloads USGS SRTM3 (version 2.1, North America) elevation tiles covering about 2 degrees of latitude and 3 degrees of longitude on each side of the tower (a block of 5 x 7 one-degree tiles), limited to 10-60 degrees N and 43-180 degrees W. The page reports the number of missing tiles if only part of the area has terrain. A run stops if all tiles are missing, the download fails, or a conversion fails. To intentionally ignore terrain, select Sea Level.
 
-Effective Radiated Power (Watts) (`erp`, default 30000 W) is used in calculations for field strength and received power calculations. It has no effect on line of sight or path loss.
+Effective Radiated Power (Watts) (`erp`, default 30000 W) must be positive for field strength and received power. It has no effect on line of sight or path loss.
 
 The following settings are fixed and cannot be changed on the form:
 
@@ -44,7 +44,7 @@ The following settings are fixed and cannot be changed on the form:
 * Reliability: 50% of locations, 90% of the time
 
 ##### Outputs:
-The model generates a coverage map image and displays it on top of a map, centered on the tower, at 75% opacity. Path loss, field strength, and received power analysis will also generate a scale to reference in the bottom left (dB, dBuV/m or dBm). Line of sight has no scale; a broken image may appear in the scale position. A distance scale bar is also shown in the bottom left. The map is interactive. Use the +/- buttons in the top left to zoom. Click and drag with the mouse to pan around the map.
+The model generates a coverage map image and displays it on top of a map, centered on the tower, at 75% opacity. Path loss, field strength, and received power analysis will also generate a scale to reference in the bottom left (dB, dBuV/m or dBm). Line of sight has no scale. The model validates the solver exit code and requires new map and bounds files on each run.
 
 The model's output files include `siteLocation.qth` (tower site), `siteLocation.lrp` (propagation settings), `coverageMap.ppm` and `coverageMap.png` (coverage image), `coverageMap.kml` (image bounds), and for the three scaled analyses `coverageMap-ck.ppm` and `rfScale.png` (the scale).
 
@@ -56,7 +56,7 @@ Line of sight
 Path loss
 ![](images/RFpathLoss.png)
 
-Recieved power
+Received power
 ![](images/RFrecievedPower.png)
 
 Field strength

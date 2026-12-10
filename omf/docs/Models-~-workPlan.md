@@ -16,15 +16,15 @@ The model assists the engineer; it does not replace the study. As the bulletin s
    - New Loads File: `omf/static/testFiles/workPlan/input_newLoads.csv`, an illustrative 250 kW single-phase irrigation load in 2027, a 6 MW data center in 2028 and a 3 MW grain plant in 2034.
 3. Click Run Model. A run takes a few seconds.
 
-With the defaults the model lists three CWP projects for 2028 costing $521,098: two reconductoring runs totaling 2.26 miles and one voltage project. It lists four long-range projects for 2034 costing $835,150, because by 2046 the substation transformer reaches 131% of nameplate and the three substation regulators reach 116% to 122%. The example is illustrative: its new loads are far larger than the feeder's base load, and the unit costs are placeholders.
+With the defaults the model lists three CWP projects for 2028 costing $521,098: two reconductoring runs totaling 2.26 miles and one voltage project. It lists four long-range projects for 2034 costing $835,150, because by 2046 the substation transformer reaches 131% of nameplate and the three substation regulators reach 116% to 122%. The 6 MW data center on bus3118 enters service at 113.8 V in 2028 and reaches 112.8 V by 2046. The example is illustrative: its new loads are far larger than the feeder's base load, and the unit costs are placeholders.
 
 ### Inputs
 
 | Input | Default | Units | Description |
 | --- | --- | --- | --- |
-| Circuit (Open Editor button; `feederName1`) | `iowa240.clean.dss` | - | The OpenDSS circuit. Its loads must equal the base-year peak. The model runs only on OpenDSS feeders. |
+| Circuit (Open Editor button; `feederName1`) | `iowa240.clean.dss` | - | The OpenDSS circuit. Its loads must equal the base-year peak. The model runs only on OpenDSS feeders. If OpenDSS reports a circuit compilation error, the study stops to avoid projecting loads on a partially loaded circuit. |
 | Base Year (`baseYear`) | 2026 | year | The year whose peak the circuit's loads represent. |
-| Load Growth (%/yr) (`loadGrowth`) | 2 | %/year | Compound yearly growth of every existing load, from the RUS-approved power requirements study (load forecast). Negative values are allowed. |
+| Load Growth (%/yr) (`loadGrowth`) | 2 | %/year | Compound yearly growth of every existing load, from the RUS-approved power requirements study (load forecast). Growth may be as low as -100%. |
 | CWP Years (`cwpYears`) | 4 | years | Projects needed in the years after the base year up to this many are labeled CWP; later ones are labeled Long-range. |
 | Long-Range Years (`projectionLength`) | 20 | years | The last study year, counted from the base year. |
 | New Loads File (`newLoadsDataFileName`; name shown in `newLoadsUIDisplay`) | `input_newLoads.csv` | - | Optional known new loads. See Input file formats. Clear it to study load growth alone. |
@@ -46,18 +46,18 @@ The New Loads File is a CSV with a header row and one row per known new load:
 | Column | Description |
 | --- | --- |
 | `year` | Calendar year the load connects. It is in service from that year on. |
-| `bus` | OpenDSS bus the load connects to. It must exist in the circuit. |
+| `bus` | OpenDSS bus the load connects to. It must exist in the circuit. Bus names preserve leading zeros. |
 | `kw` | Peak demand in kW. It stays at this value; load growth does not scale it. |
 | `pf` | Power factor. |
 
-The load connects to every phase present at the bus, at the bus's voltage.
+The load connects to every phase present at the bus, at the bus's voltage. New primary service points enter the voltage checks in their first year of service.
 
 ### Outputs
 
 - **Notes.** The study basis (growth, CWP years and the long-range end), a reminder that costs are placeholders and that a licensed PE must review the study, and any of these when they apply: nothing fails; primary lines without a stated ampacity were skipped; distribution transformers and secondaries were not checked; some lines have no length units, so their cost is blank; high voltage is listed but not priced; primary voltages fell below 114 V; the circuit exports power at the base-year peak; the power flow stopped converging.
 - **Summary.** Feeder, base year, circuit kW at the base-year peak, growth, and the number and cost of CWP and long-range projects.
 - **First-Pass Projects.** Year needed, plan (CWP or Long-range), suggested RUS code, element, action with its minimum rating, quantity, unit, cost and the justification (worst value against the limit). Also saved as `output_projects.csv`.
-- **Cost by RUS Construction Code.** CWP and long-range cost for each code used.
+- **Cost by RUS Construction Code.** CWP and long-range cost for each code used. If a project lacks line length units, the affected code and plan totals stay blank. The notes give the subtotal for priced work.
 - **Map.** The feeder, colored by the year each bus, line or transformer first fails. Elements that never fail are gray. Shown only when something fails.
 - **Substation Transformer and Regulator Loading.** Percent of nameplate in the base year, each CWP year and the last year, as in the bulletin's loading tables.
 - **Failed Checks.** Every check that fails: element, limit, first year failing, the value that year and the worst value. Also saved as `output_violations.csv`.

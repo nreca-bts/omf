@@ -49,48 +49,36 @@ def treeToNxGraph(inTree):
 
 
 def treeToCommsDiNxGraph(inTree):
-	''' Convert feeder tree to a DIRECTED networkx graph. '''
-	outGraph = nx.DiGraph()
-	network_objects = ['regulator', 'overhead_line', 'underground_line', 'transformer', 'fuse', 'switch', 'triplex_line', 'node', 'triplex_node', 'meter', 'triplex_meter', 'load', 'triplex_load', 'series_reactor']
-	for key in inTree:
-		item = inTree[key]
-		if 'object' in item:
-			if item['object'] == 'switch':
-				if 'OPEN' in item.values(): #super hacky
-					continue
-		if 'name' in item.keys():#sometimes network objects aren't named!
-			if 'parent' in item.keys():
-				outGraph.add_edge(item['parent'], item['name'], type='parentChild', length=0) # jfk. swapped from,to
-				outGraph.nodes[item['name']]['type'] = item['object']
-				outGraph.nodes[item['name']]['pos'] = (float(item.get('latitude', 0)), float(item.get('longitude', 0)))
-				if 'bustype' in item.keys():
-					outGraph.nodes[item['name']]['substation'] = True
-			elif 'from' in item.keys():
-				outGraph.add_edge(item['from'], item['to'], type=item['object'], length=float(item.get('length', 0)))
-				if 'bustype' in item.keys():
-					outGraph.nodes[item['name']]['substation'] = True
-			elif item['name'] in outGraph:
-				# Edge already led to node's addition, so just set the attributes:
-				outGraph.nodes[item['name']]['type'] = item['object']
-				if 'bustype' in item.keys():
-					outGraph.nodes[item['name']]['substation'] = True
-			else:
-				outGraph.add_node(item['name'], type=item['object'])
-			if 'latitude' in item.keys() and 'longitude' in item.keys():
-				if 'from' not in item.keys(): # Ignore lines that have "latitude" and "longitude" properties
-					outGraph.nodes[item['name']]['pos'] = (float(item['latitude']), float(item['longitude']))
-			if 'bustype' in item.keys():
-					outGraph.nodes[item['name']]['substation'] = True
-		elif 'object' in item.keys() and item['object'] in network_objects: # when name doesn't exist
-			if 'from' in item.keys():
-				outGraph.add_edge(item['from'], item['to'], type=item['object'], length=float(item.get('length', 0)))
-			if 'latitude' in item.keys() and 'longitude' in item.keys():
-				# This line of code is wrong. How can we look up a node inside of outGraph if 1) it doesn't have a name 2) it was never added to
-				# the outGraph in the first place? This line returns an empty dict and does nothing. Hopefully this code should never be invoked.
-				outGraph.nodes.get(item['name'], {})['pos'] = (float(item['latitude']), float(item['longitude']))
-			if 'bustype' in item.keys():
-				outGraph.nodes[item['name']]['substation'] = True
-	return outGraph
+	"""Build the directed circuit, retaining unnamed links and identifying actual swing buses."""
+	graph = nx.DiGraph()
+	for item in inTree.values():
+		kind = item.get('object', '')
+		if 'from' in item and 'to' in item:
+			if kind == 'switch' and any(str(item.get(k, '')).upper() == 'OPEN'
+				for k in ('status', 'phase_A_state', 'phase_B_state', 'phase_C_state')):
+				continue
+			graph.add_edge(item['from'], item['to'], type=kind, length=float(item.get('length', 0)))
+			continue
+		if 'name' not in item:
+			continue
+		name = item['name']
+		graph.add_node(name, type=kind)
+		if 'parent' in item:
+			graph.add_edge(item['parent'], name, type='parentChild', length=0)
+		if 'latitude' in item and 'longitude' in item:
+			graph.nodes[name]['pos'] = (float(item['latitude']), float(item['longitude']))
+		if item.get('bustype') in ('SWING', 'SWING_PQ'):
+			graph.nodes[name]['substation'] = True
+	# Propagate each known position through nested attachments in any input order.
+	# A node enters the stack only once, including in malformed parent cycles.
+	positioned = list(nx.get_node_attributes(graph, 'pos'))
+	while positioned:
+		parent = positioned.pop()
+		for child, edge in graph[parent].items():
+			if edge['type'] == 'parentChild' and 'pos' not in graph.nodes[child]:
+				graph.nodes[child]['pos'] = graph.nodes[parent]['pos']
+				positioned.append(child)
+	return graph
 
 
 def createGraph(pathToOmdFile):
@@ -104,8 +92,11 @@ def createGraph(pathToOmdFile):
 
 
 def getSubstation(nxG):
-	'''Get the substation node from a feeder'''
-	return [sub for sub in nx.get_node_attributes(nxG, 'substation') if nxG.nodes[sub].get('substation', False)][0]
+	"""Return the designated source, even if a load bus was listed first."""
+	for node, data in nxG.nodes(data=True):
+		if data.get('substation'):
+			return node
+	raise ValueError('The communications network requires a SWING or SWING_PQ substation.')
 
 
 def getDistance(nxG, start, end):
@@ -114,10 +105,18 @@ def getDistance(nxG, start, end):
 	return dist
 
 
+_GEOD = Geod(ellps='WGS84')
+
+
 def findNearestPoint(nxG, smartMeter, rfCollectors):
-	'''Find the nearest point for a smartMeter based on a list of rfCollectors'''
-	nearest = min(rfCollectors, key = lambda rfCollector: getDistance(nxG, smartMeter, rfCollector))
-	return nearest
+	"""Compare ground distances. A degree of longitude varies with latitude."""
+	if not rfCollectors:
+		raise ValueError('The communications network needs at least one RF collector. Check for closed switches.')
+	lat, lon = nxG.nodes[smartMeter]['pos']
+	def distance(collector):
+		otherLat, otherLon = nxG.nodes[collector]['pos']
+		return _GEOD.inv(lon, lat, otherLon, otherLat)[2]
+	return min(rfCollectors, key=distance)
 
 
 def setSmartMeters(nxG):
@@ -134,21 +133,18 @@ def setSmartMeterBandwidth(nxG, packetSize=10):
 		if nxG.nodes[meter].get('smartMeter', False):
 			nxG.nodes[meter]['bandwidthCapacity'] = packetSize
 			nxG.nodes[meter]['bandwidthUse'] = packetSize
+			if nxG.nodes[meter].get('substation') or nxG.nodes[meter].get('rfCollector'):
+				nxG.nodes[meter]['meterUse'] = packetSize
 
 
 def setRFCollectors(nxG, edgeType='switch'):
-	'''Set fiber on path between certain edgeType (switch is the defualt for now) and the substation'''
-	node_positions = {nodewithPosition: nxG.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(nxG, 'pos')}
-	edge_types = {edge: nxG[edge[0]][edge[1]]['type'] for edge in nx.get_edge_attributes(nxG, 'type')}
-	substation = getSubstation(nxG)
-	#collector position will validate that only one collector is added at each position
-	collector_positions = []
-	for node in node_positions:
-		for edge in nxG.out_edges(node):
-			if edge_types.get(edge, '') == edgeType:
-				if nxG.nodes[node]['pos'] not in collector_positions:
-					collector_positions.append(nxG.nodes[node]['pos']) 
-					nxG.nodes[node]['rfCollector'] = True
+	"""Place a collector at each distinct upstream switch location."""
+	locations = set()
+	for node, data in nxG.nodes(data=True):
+		if 'pos' in data and data['pos'] not in locations and any(
+			link.get('type') == edgeType for link in nxG[node].values()):
+			locations.add(data['pos'])
+			data['rfCollector'] = True
 
 
 def setRFCollectorCapacity(nxG, rfBandwidthCap=1000):
@@ -161,50 +157,66 @@ def setRFCollectorCapacity(nxG, rfBandwidthCap=1000):
 
 
 def setFiber(nxG):
-	'''Set fiber between rfcollectors and substation'''
-	substation = getSubstation(nxG)
-	for rfCollector in nx.get_node_attributes(nxG, 'rfCollector'):
-		if nxG.nodes[rfCollector].get('rfCollector', False):
-			shortestPath = nx.bidirectional_shortest_path(nxG, substation, rfCollector)
-			for i in range(len(shortestPath)-1):
-				nxG[shortestPath[i]][shortestPath[i+1]]['fiber'] = True
-				nxG[shortestPath[i]][shortestPath[i+1]]['bandwidthUse'] = 0
+	"""Route collectors on circuit links only. An RF connection cannot carry fiber traffic."""
+	clearFiber(nxG)
+	source = getSubstation(nxG)
+	circuit = nx.subgraph_view(nxG, filter_edge=lambda u, v: not nxG[u][v].get('rf'))
+	for node, data in nxG.nodes(data=True):
+		if data.get('rfCollector'):
+			try:
+				path = nx.shortest_path(circuit, source, node)
+			except nx.NetworkXNoPath as exc:
+				raise ValueError(f'No circuit path from substation {source} to collector {node}.') from exc
+			for u, v in zip(path, path[1:]):
+				nxG[u][v].update(fiber=True, bandwidthUse=0)
 
 
 def setFiberCapacity(nxG, fiberBandwidthCap=1000000, setSubstationBandwidth=False):
-	'''Set fiber capacity'''
-	substation = getSubstation(nxG)
-	#fiber capacity for line is stored in the substation bansdwidth capacity
+	"""Save the segment capacity for redisplay, preserving any local collector limit."""
+	source = nxG.nodes[getSubstation(nxG)]
 	if setSubstationBandwidth:
-		nxG.nodes[substation]['bandwidthCapacity'] = fiberBandwidthCap
-	fiberCapacity = nxG.nodes[substation].get('bandwidthCapacity', 0)
-	for edge in nx.get_edge_attributes(nxG, 'fiber'):
-		if nxG[edge[0]][edge[1]].get('fiber', False): 
-			nxG[edge[0]][edge[1]]['bandwidthCapacity'] = fiberCapacity
-			#print(nxG[edge[0]][edge[1]])
+		key = 'fiberCapacity' if source.get('rfCollector') else 'bandwidthCapacity'
+		source[key] = fiberBandwidthCap
+	capacity = source.get('fiberCapacity', source.get('bandwidthCapacity', fiberBandwidthCap))
+	for _, _, edge in nxG.edges(data=True):
+		if edge.get('fiber'):
+			edge['bandwidthCapacity'] = capacity
+
+
+def _addRFLink(nxG, collector, meter, link):
+	# A DiGraph has one edge per node pair. Keep a parallel radio link separate
+	# so redisplay never deletes a circuit link or overwrites fiber bandwidth.
+	if nxG.has_edge(collector, meter) and not nxG[collector][meter].get('rf'):
+		nxG[collector][meter]['rfLink'] = link
+	else:
+		nxG.add_edge(collector, meter, **link)
+
+
+def _rfLinks(nxG, collector):
+	for meter, edge in nxG[collector].items():
+		if edge.get('rf'):
+			yield meter, edge
+		elif 'rfLink' in edge:
+			yield meter, edge['rfLink']
 
 
 def setRF(nxG):
-	'''Add rf edges between smartMeters and the nearest rfCollector'''
-	rfCollectors = [rfCollector for rfCollector  in nx.get_node_attributes(nxG, 'rfCollector') if nxG.nodes[rfCollector].get('rfCollector', False)]
-	for smartMeter in nx.get_node_attributes(nxG, 'smartMeter'):
-		if nxG.nodes[smartMeter].get('smartMeter', False):
-			rfCollector = findNearestPoint(nxG, smartMeter, rfCollectors)
-			nxG.add_edge(rfCollector, smartMeter, rf=True, type='rf')
+	"""Connect each smart meter to the closest collector."""
+	clearRFEdges(nxG)
+	collectors = [n for n, data in nxG.nodes(data=True) if data.get('rfCollector')]
+	for meter, data in nxG.nodes(data=True):
+		if data.get('smartMeter'):
+			collector = findNearestPoint(nxG, meter, collectors)
+			_addRFLink(nxG, collector, meter, dict(rf=True, type='rf'))
 
 
 def setRFEdgeCapacity(nxG):
-	'''Calculate bandwidth use for all rf collectors and '''
-	rfCollectors = [rfCollector for rfCollector in nx.get_node_attributes(nxG, 'rfCollector') if nxG.nodes[rfCollector].get('rfCollector', False)]
-	for rfCollector in rfCollectors:
-		#reset bandwidth calculation to 0
-		nxG.nodes[rfCollector]['bandwidthUse'] = 0
-		#calculate bandwidth use of each rf connection edge between rfcollectors and smartMeters
-		if len(list(nxG.successors(rfCollector))) > 0:
-			splitCapacity = nxG.nodes[rfCollector].get('bandwidthCapacity', 0) / len(list(nxG.successors(rfCollector)))
-			for smartMeter in nxG.successors(rfCollector):
-				if nxG[rfCollector][smartMeter].get('rf', False):
-					nxG[rfCollector][smartMeter]['bandwidthCapacity'] = splitCapacity
+	"""Share collector capacity among the connected meters only."""
+	for collector, data in nxG.nodes(data=True):
+		if data.get('rfCollector'):
+			links = list(_rfLinks(nxG, collector))
+			for _, link in links:
+				link['bandwidthCapacity'] = data['bandwidthCapacity'] / len(links)
 
 
 def calcEdgeLengths(nxG):
@@ -233,38 +245,59 @@ def getsmartMetersCost(nxG, smartMeterCost):
 
 
 def calcBandwidth(nxG):
-	#go through rfCollectors and smartMeters
-	#adust later to accept different lengh of rfCollectors
-	"""
-	Calculate bandwidth for this analysis.
-	"""
-	substation = getSubstation(nxG)
-	nxG.nodes[substation]['bandwidthUse'] = 0
-	rfCollectors = [rfCollector for rfCollector in nx.get_node_attributes(nxG, 'rfCollector') if nxG.nodes[rfCollector].get('rfCollector', False)]
-	for rfCollector in rfCollectors:
-		#reset bandwidth calculation to 0
-		nxG.nodes[rfCollector]['bandwidthUse'] = 0
-		#calculate bandwidth use of each rf connection edge between rfcollectors and smartMeters
-		for smartMeter in nxG.successors(rfCollector):
-			if nxG[rfCollector][smartMeter].get('rf', False):
-				nxG[rfCollector][smartMeter]['bandwidthUse'] = nxG.nodes[smartMeter]['bandwidthUse']
-				nxG.nodes[rfCollector]['bandwidthUse'] += nxG.nodes[smartMeter]['bandwidthUse']
-		shortestPath = nx.bidirectional_shortest_path(nxG, substation, rfCollector)
-		for i in range(len(shortestPath)-1):
-			nxG[shortestPath[i]][shortestPath[i+1]]['bandwidthUse'] += nxG.nodes[rfCollector]['bandwidthUse']
-		nxG.nodes[substation]['bandwidthUse'] += nxG.nodes[rfCollector]['bandwidthUse']
+	"""Aggregate meter rates once per RF link and along each collector's fiber route."""
+	source = getSubstation(nxG)
+	fiber = nx.subgraph_view(nxG, filter_edge=lambda u, v: nxG[u][v].get('fiber', False))
+	# The map editor can change a meter's role between calculations. Save its
+	# own rate before any collector total overwrites bandwidthUse.
+	for _, node in nxG.nodes(data=True):
+		if not node.get('smartMeter'):
+			continue
+		if node.get('rfCollector') or node.get('substation'):
+			if 'meterUse' not in node:
+				node['meterUse'] = node['bandwidthUse']
+		elif 'meterUse' in node:
+			node['bandwidthUse'] = node['bandwidthCapacity'] = node.pop('meterUse')
+	collectorLoads = []
+	segmentLoads = defaultdict(list)
+	for collector, data in nxG.nodes(data=True):
+		if not data.get('rfCollector'):
+			continue
+		meterLoads = []
+		for meter, link in _rfLinks(nxG, collector):
+			node = nxG.nodes[meter]
+			link['bandwidthUse'] = node['meterUse'] if 'meterUse' in node else node['bandwidthUse']
+			meterLoads.append(link['bandwidthUse'])
+		traffic = math.fsum(meterLoads)
+		data['bandwidthUse'] = traffic
+		collectorLoads.append(traffic)
+		path = nx.shortest_path(fiber, source, collector)
+		for u, v in zip(path, path[1:]):
+			segmentLoads[u, v].append(traffic)
+	for u, v, edge in fiber.edges(data=True):
+		edge['bandwidthUse'] = math.fsum(segmentLoads[u, v])
+	# A collector located at the source has its own local RF demand and limit.
+	key = 'substationUse' if nxG.nodes[source].get('rfCollector') else 'bandwidthUse'
+	nxG.nodes[source][key] = math.fsum(collectorLoads)
 
 
 def clearRFEdges(nxG):
-	'''Delete all rf edges'''
-	nxG.remove_edges_from(edge for edge in nx.get_edge_attributes(nxG, 'rf') if nxG[edge[0]][edge[1]].get('rf', False))
+	"""Remove the previous radio overlay, preserving the underlying circuit."""
+	for u, v, link in list(nxG.edges(data=True)):
+		if link.get('rf'):
+			nxG.remove_edge(u, v)
+		else:
+			link.pop('rfLink', None)
 
 
 def clearFiber(nxG):
-	'''Set all fiber to false in prep for recalculation'''
-	for edge in nx.edges(nxG):
-		if nxG[edge[0]][edge[1]].get('fiber', False):
-			nxG[edge[0]][edge[1]]['fiber'] = False
+	"""Clear fiber markings and any stale results before a new routing pass."""
+	for _, _, edge in nxG.edges(data=True):
+		if edge.get('fiber'):
+			edge['fiber'] = False
+			edge.pop('bandwidthUse', None)
+			edge.pop('bandwidthCapacity', None)
+
 
 '''Mesh network calculations'''
 
@@ -427,6 +460,9 @@ def convexDiff(nxG):
 	#get points that are connected onward (marking off in addMeshLevel)
 
 
+_SHARED_NODE_FIELDS = ('meterUse', 'fiberCapacity', 'substationUse')
+
+
 def graphGeoJson(nxG):
 	'''Create geojson dict for omc file type for communications network'''
 	geoJsonDict = {
@@ -449,28 +485,31 @@ def graphGeoJson(nxG):
 				"rfCollector": nxG.nodes[node].get('rfCollector', False),
 				"smartMeter": nxG.nodes[node].get('smartMeter', False),
 				"bandwidthUse": nxG.nodes[node].get('bandwidthUse', ''),
-				"bandwidthCapacity": nxG.nodes[node].get('bandwidthCapacity', '')
+				"bandwidthCapacity": nxG.nodes[node].get('bandwidthCapacity', ''),
+				**{key: nxG.nodes[node][key] for key in _SHARED_NODE_FIELDS if key in nxG.nodes[node]}
 			}
 		})
-	#Add edges to geoJSON
-	edge_types = {edge: nxG[edge[0]][edge[1]]['type'] for edge in nx.get_edge_attributes(nxG, 'type')}
-	for edge in nx.edges(nxG):
-		geoJsonDict['features'].append({
-			"type": "Feature", 
-			"geometry":{
-				"type": "LineString",
-				"coordinates": [[node_positions[edge[0]][1], node_positions[edge[0]][0]],[node_positions[edge[1]][1], node_positions[edge[1]][0]]]
-			},
-			"properties":{
-				"edgeType": edge_types.get(edge, ''),
-				"fiber": nxG[edge[0]][edge[1]].get('fiber', False),
-				"rf": nxG[edge[0]][edge[1]].get('rf', False),
-				"bandwidthUse": nxG[edge[0]][edge[1]].get('bandwidthUse', ''),
-				"bandwidthCapacity": nxG[edge[0]][edge[1]].get('bandwidthCapacity', ''),
-				"source": edge[0],
-				"target": edge[1]
-			}
-		})
+	# Output separate features when one pair of nodes has both a circuit and RF link.
+	for u, v, edge in nxG.edges(data=True):
+		links = (edge, edge['rfLink']) if 'rfLink' in edge else (edge,)
+		for link in links:
+			geoJsonDict['features'].append({
+				"type": "Feature",
+				"geometry": {
+					"type": "LineString",
+					"coordinates": [list(reversed(node_positions[u])), list(reversed(node_positions[v]))]
+				},
+				"properties": {
+					"edgeType": link.get('type', ''),
+					**({'length': link['length']} if 'length' in link else {}),
+					"fiber": link.get('fiber', False),
+					"rf": link.get('rf', False),
+					"bandwidthUse": link.get('bandwidthUse', ''),
+					"bandwidthCapacity": link.get('bandwidthCapacity', ''),
+					"source": u,
+					"target": v
+				}
+			})
 	return geoJsonDict
 
 
@@ -494,8 +533,9 @@ def omcToNxg(omc, fromFile=False):
 			'bandwidthUse': node['properties']['bandwidthUse'],
 			'pos': tuple(reversed(node['geometry']['coordinates']))
 		}
+		node_attrs.update({key: node['properties'][key] for key in _SHARED_NODE_FIELDS if key in node['properties']})
 		outGraph.add_node(node['properties']['name'], **node_attrs)
-	for edge in geoEdges:
+	for edge in sorted(geoEdges, key=lambda e: e['properties']['rf']):
 		edge_attrs = {
 			'type': edge['properties']['edgeType'],
 			'fiber': edge['properties']['fiber'],
@@ -503,7 +543,13 @@ def omcToNxg(omc, fromFile=False):
 			'bandwidthUse': edge['properties']['bandwidthUse'],
 			'bandwidthCapacity': edge['properties']['bandwidthCapacity']
 		}
-		outGraph.add_edge(edge['properties']['source'],edge['properties']['target'], **edge_attrs)
+		source, target = edge['properties']['source'], edge['properties']['target']
+		if edge_attrs['rf']:
+			_addRFLink(outGraph, source, target, edge_attrs)
+		else:
+			# Older OMC files have no length. Match the feeder import's zero-length default.
+			edge_attrs['length'] = float(edge['properties'].get('length', 0))
+			outGraph.add_edge(source, target, **edge_attrs)
 	return outGraph
 
 

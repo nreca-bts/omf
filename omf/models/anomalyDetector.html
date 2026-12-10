@@ -29,7 +29,7 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-anomalyDetector" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
@@ -60,7 +60,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Is the format of this file forecastLoad compliant?</label>
-				<input type="checkbox"  id="demandTempBool" name="demandTempBool" {% if allInputDataDict.demandTempBool %}checked{% endif %}/>
+				<input type="checkbox"  id="demandTempBool" name="demandTempBool" {% if allInputDataDict.get('demandTempBool', '')|lower in ['on', 'true', '1'] %}checked{% endif %}/>
 			</div>
 			<div class="shortInput">
 				<label>Prophet - Dependent Variable Name</label>
@@ -68,43 +68,43 @@
 			</div>
 			<div class="shortInput">
 				<label>Prophet - Start Date (YYYY-MM-DD)</label>
-				<input type="text"  id="startDate" name="startDate" value="{{allInputDataDict.startDate}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
+				<input type="text"  id="startDate" name="startDate" required value="{{allInputDataDict.startDate}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
 			</div>
 			<div class="shortInput">
-				<label>Elliptic - Gaussian Level (&lt; 1)</label>
-				<input type="number"  id="norm_confidence" name="norm_confidence" value="{{allInputDataDict.norm_confidence}}" min="0.01" max="1" step="any"/>
+				<label>Elliptic - Gaussian Level (≤ 1)</label>
+				<input type="number" required id="norm_confidence" name="norm_confidence" value="{{allInputDataDict.norm_confidence}}" min="0.01" max="1" step="any"/>
 			</div>
 			<div class="shortInput">
-				<label>T-Test - Confidenc Level (&lt; 1)</label>
-				<input type="number"  id="confidence" name="confidence" value="{{allInputDataDict.confidence}}" min="0.5" max="1" step="any"/>
+				<label>T-Test - Confidence Level (&lt; 1)</label>
+				<input type="number" required id="confidence" name="confidence" value="{{allInputDataDict.confidence}}" min="0.5" max="1" step="any" oninput="this.setCustomValidity(this.valueAsNumber < 1 ? '' : 'Confidence must be less than one.')"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Local Outlier Factor - Contamination Level<span class="classic">The percent of data expected to be anomalous. value must be between 0 and 0.5; if the value is set to 0 the contamination level is determined automatically.</span></label>
-				<input type="number"  id="contaminationLof" name="contaminationLof" value="{{allInputDataDict.contaminationLof}}" min="0" max="0.5" step="0.01"/>
+				<input type="number" required id="contaminationLof" name="contaminationLof" value="{{allInputDataDict.contaminationLof}}" min="0" max="0.5" step="0.01"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Local Outlier Factor - Neighbors<span class="classic">The number of neighbors to use to determine whether a point is an outlier or not; If the number of neighbors provided is larger than the number of samples provided, all samples will be used.</span></label>
-				<input type="number"  id="neighbors" name="neighbors" value="{{allInputDataDict.neighbors}}" min="0" step="1"/>
+				<input type="number" required id="neighbors" name="neighbors" value="{{allInputDataDict.neighbors}}" min="1" step="1"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Isolation Forest - Contamination Level<span class="classic">The percent of data expected to be anomalous. value must be between 0 and 0.5; if the value is set to 0 the contamination level is determined automatically.</span></label>
-				<input type="number"  id="contaminationIso" name="contaminationIso" value="{{allInputDataDict.contaminationIso}}" min="0" max="0.5" step="0.01"/>
+				<input type="number" required id="contaminationIso" name="contaminationIso" value="{{allInputDataDict.contaminationIso}}" min="0" max="0.5" step="0.01"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Isolation Forest - Number of Estimators<span class="classic">The number of trees to generate within the ensemble to determine whether a point is an outlier or not.</span></label>
-				<input type="number"  id="estimators" name="estimators" value="{{allInputDataDict.estimators}}" min="0" step="1"/>
+				<input type="number" required id="estimators" name="estimators" value="{{allInputDataDict.estimators}}" min="1" step="1"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Isolation Forest - Sample Percentage<span class="classic">The percentage of datapoints sampled to generate each tree in the ensemble.</span></label>
-				<input type="number"  id="samples" name="samples" value="{{allInputDataDict.samples}}" min="0" max="1" step="any"/>
+				<label class="tooltip">Isolation Forest - Sample Fraction<span class="classic">The fraction of observations per tree, greater than 0 and at most 1.</span></label>
+				<input type="number" required id="samples" name="samples" value="{{allInputDataDict.samples}}" min="0" max="1" step="any" oninput="this.setCustomValidity(this.valueAsNumber > 0 ? '' : 'Sample fraction must be positive.')"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">SAX - Normailzation Window Size<span class="classic">The number of datapoints to consider for normalizing data shapes.</span></label>
-				<input type="number"  id="windowSize" name="windowSize" value="{{allInputDataDict.windowSize}}" min="1" step="1"/>
+				<label class="tooltip">SAX - Normalization Window Size<span class="classic">The number of datapoints to consider for normalizing data shapes.</span></label>
+				<input type="number" required id="windowSize" name="windowSize" value="{{allInputDataDict.windowSize}}" min="1" step="1"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">SAX - Alphabet Size<span class="classic">The number of symbols to use to approximate the signal, the larger the number the less the algorithm with generalize (must be between 3 and 20)</span></label>
-				<input type="number"  id="alphabetSize" name="alphabetSize" value="{{allInputDataDict.alphabetSize}}" min="3" max="20" step="1"/>
+				<input type="number" required id="alphabetSize" name="alphabetSize" value="{{allInputDataDict.alphabetSize}}" min="3" max="20" step="1"/>
 			</div>
 			{{ omfModelButtons }}
 		</form>
@@ -187,7 +187,8 @@
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Elliptic Envelope</p>
 	<div id="ellipticPlot" class="tightContent">
-		{% if allOutputDataDict.elliptic_outlier is not defined %}Warning: input data is not Gaussian, so elliptic envelope method is invalid.{% else %}
+		{% if allOutputDataDict.ellipticWarning %}{{ allOutputDataDict.ellipticWarning }}
+		{% elif allOutputDataDict.elliptic_outlier is not defined %}Elliptic Envelope needs at least eight observations and a nonconstant column that passes the normality test.{% else %}
 		<div id="ellipticChart"></div>
 		<script>
 			var ellipticOutliers = [];
@@ -253,11 +254,9 @@
 		{% if allOutputDataDict.katrina_outlier is not defined %}Peak forecast t-test method was not run, as the checkbox indicating that the input data conforms to the forecastLoad data formatting requirements was not checked.{% else %}
 		<div id="katChart"></div>
 		<script>
-			for (var i = 0; i < allOutputData.katrina_outlier.length; i++) { //casting these to Highcharts-friendly formats
-				v = new Date(allOutputData.katrina_outlier[i][0]);
-				allOutputData.katrina_outlier[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1)
-				allOutputData.katrina_outlier[i][1] = parseFloat(allOutputData.katrina_outlier[i][1]);
-			}
+			// Peak times use the same hourly clock as the input series, including across DST.
+			const peakOutliers = allOutputData.katrina_outlier.map(([time, demand]) =>
+				[Date.parse(time + 'Z'), Number(demand)])
 			new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{
 						"series":{
@@ -281,13 +280,13 @@
 						{"name":"Actual Data (kW)",
 							"marker":{"enabled":false},
 							"color":"red",
-							"data":allOutputData.y,
+							"data":allOutputData.peakLoad || allOutputData.y,
 							"type": "line",
 							"pointStart": Date.parse(allOutputData.startDate),
 							"pointInterval": 1000*60*60},
 						{"name":"Anomalous Peaks (kW)",
 							"color":"blue",
-							"data":allOutputData.katrina_outlier,
+							"data":peakOutliers,
 							"type": "scatter"}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"katChart","type":"line","marginRight":20, "height":500,"width":1000},

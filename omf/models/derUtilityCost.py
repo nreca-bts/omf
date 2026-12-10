@@ -50,101 +50,41 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 	return fval
 
 def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours):
-	"""
-	Extracts demand charge information contained in the JSON response_file and calculates the total monthly demand charge cost ($) based on the demand rate structure and monthly facility demand charge, if present. 
-	This function accounts for demand rate tiers on an hourly level (e.g. a weekday window of 2-8pm is charged at some $/kW rate, whereas a weekend window could be 5-10pm at a different $/kW rate, and so on).
+	"""Return monthly charges, peak kW and [hour, charge, rate] for each billed demand period."""
+	demand = np.asarray(demand)
+	costs = np.zeros(12)
+	peaks = np.zeros(12)
+	billed = []
+	tou = response_file.get('demandratestructure')
+	flat = response_file.get('flatdemandstructure')
+	if tou:
+		weekdays = response_file['demandweekdayschedule']
+		weekends = response_file['demandweekendschedule']
+		periods = np.array([(weekdays if date.weekday() < 5 else weekends)[date.month - 1][date.hour]
+			for date in timestamps])
 
-	Inputs:
-	- response_file (dict): Dictionary representing the JSON output from the NREL REopt Custom Tariff Builder (requires a free account) https://reopt.nrel.gov/tool/custom_tariffs/new that contains information about the TOU Energy Charges, TOU Demand Charges, and facility demand charges, if applicable.
-	- timestamps (array, length 8760): Hourly timestamps for the year used to identify the proper weekdays and weekends when building the rate schedules.
-	- demand (array, length 8760): The hourly utility demand curve (kW) for the entire year.
-	- monthHours (list of tuples, length 12): A list of tuples defining the beginning hour index number and end hour index number for each month. For example, January would have monthHours=[(0,744)] where January 1 00:00:00 has index number 0 and January 31 23:59:00 has the index number 744. The monthHours is used to define the limits of each month in which to calculate the maximum monthly peak kW.
+	for month, (start, stop) in enumerate(monthHours):
+		# The same period can occur on many days. It has just one peak per billing month.
+		charges = []
+		if tou:
+			monthly_periods = periods[start:stop]
+			for period in np.unique(monthly_periods):
+				hours = start + np.flatnonzero(monthly_periods == period)
+				hour = hours[np.argmax(demand[hours])]
+				charges.append((hour, tou[period][0]['rate']))
+		if flat and response_file.get('flatdemandmonths'):
+			period = response_file['flatdemandmonths'][month]
+			hour = start + np.argmax(demand[start:stop])
+			charges.append((hour, flat[period][0]['rate']))
 
-	Outputs:
-	- monthly_demand_charge (array of length 12, units: $/kW): The monthly demand charges ($/kW) for an entire year.
-	- monthly_demand_charge_cost (array of length 12, units: $): The resulting monthly cost ($) from the monthly demand charge ($/kW) x monthly peak demand (kW).
-	- monthly_demand_peak_kw (array of length 12, units: kW): The peak kW for each month.
-	- period_max_dollar_indices (list of lists, e.g. [[index of max $ in rate window 1, max $ of rate window 1, rate ($/kW) of window 1],[index of max $ of window 2, max $ of window 2, rate ($/kW) of window 2], etc]). 
-		where 'index of max $' is the index of the max (demand kW * rate $/kW = $ amount) for each window (consecutive 1's or 2's or whatever the rate period is, as defined in the JSON response file demandrateschedule), 
-		the 'max $ of the rate window' is the actual dollar amount corresponding to that index, and the 'rate ($/kW) of the window' is the rate ($/kW) corresponding to that period window from which the maximum $ amount was determined.
-	"""
-
-	## --- Demand Rate Construction ---
-	monthly_demand_charge_cost = np.zeros(12) ## Initialize array
-	monthly_total_kW = np.zeros(12)
-	period_max_dollar_indices = []
-	if 'demandratestructure' in response_file:
-		demand_weekday_schedule = response_file['demandweekdayschedule']
-		demand_weekend_schedule = response_file['demandweekendschedule']
-		demand_rate_structure_flattened = [item[0] for item in response_file['demandratestructure']]
-		period_rates = [item['rate'] for item in demand_rate_structure_flattened] ## NOTE: does not account for multiple tiers within a period
-
-		## Construct an array of 8760 elements with the demand period number (e.g. 1,2) for each hour using the weekday and weekend demand rate schedule
-		hourly_period_array = np.zeros(8760)
-		for i, date in enumerate(timestamps):
-			## Use the weekday schedule list of tiers if it's a weekday, else use the weekend schedule
-			schedule = demand_weekday_schedule if date.weekday() < 5 else demand_weekend_schedule
-			month_index = date.month - 1 ## Python uses zero indexing (i.e. January = 0)
-			period = schedule[month_index][date.hour]
-			hourly_period_array[i] = period
-
-		## For each month, define the hourly demand period windows (e.g. 1's, 2's, etc)
-		for month_number, (month_beginning, month_ending) in enumerate(monthHours):
-			## month number: 0=Jan, 1=Feb, 2=Mar
-			## month_beginning: index for the starting hour of the month. month_ending: index for the last hour of the month.
-			periods_in_this_month = hourly_period_array[month_beginning:month_ending]
-			demands_in_this_month = demand[month_beginning:month_ending]
-
-			## Define the consecutive hours in each period window
-			## Select out each period window and take the maximum kW in that window multiplied by the corresponding period rate
-			window_start_index = 0 ## Begin the first window at the first index of this month's array
-			#period_max_kw_indices = []
-			while window_start_index < len(periods_in_this_month):
-				current_period = int(periods_in_this_month[window_start_index])
-
-				window_end_index = window_start_index + 1 ## set the initial window_end_index to be the following index. NOTE: window_start_index is the beginning of the period window, window_end_index will become the last index of the period window
-				while (window_end_index < len(periods_in_this_month)) and (periods_in_this_month[window_end_index] == current_period):
-					window_end_index += 1  ## keep extending the end_index of the period window until the period number is no longer the same or the month ends.
-				
-				## In each rate period window, calculate the demand cost of each hour based on the demand rate for that period. Then, select out the maximum $ amount (instead of max kW) within that period window.
-				## NOTE: The max $ amount is sought instead of max kW because this is a better comparison between different rate periods with different kW. The goal is to find the maximum $ benefit to the utility, which is not always the max kW because the demand rates could vary.
-				kw_window = demands_in_this_month[window_start_index:window_end_index] ## Define the window of demands (kW)
-				dollar_window = kw_window * period_rates[current_period]
-				max_dollar_index = np.argmax(dollar_window) ## index of the max dollar amount within the period window
-				max_dollar = dollar_window[max_dollar_index] ## max dollar amount within the period window
-				max_kw_of_max_dollar = demand[window_start_index+max_dollar_index] 
-				period_max_dollar_indices.append([month_beginning+window_start_index+max_dollar_index, max_dollar, period_rates[current_period]]) ## NOTE: These indices correspond to the hourly array of 8760 elements for the year, not the period window
-				monthly_demand_charge_cost[month_number] += max_dollar
-				
-				## In each rate period window, calculate the max kW and add it to the monthly_total_kW output
-				kw_window_max_index = window_start_index + np.argmax(kw_window) ## Gives the demand curve array index for the maximum kW within the rate period window
-				kw_window_max = demand[month_beginning+kw_window_max_index] ## Gives the associated maximum kW within the rate period window
-				monthly_total_kW[month_number] += kw_window_max
-				#period_max_kw_indices.append([max_kw_index, max_kw, period_rates[current_period]])
-				#demand_charge = max_kw * period_rates[current_period] ## demand_charge units: $
-				#monthly_demand_charge_cost[month] += demand_charge ## Add the total demand charge to the corresponding month
-
-				window_start_index = window_end_index ## Restart the window using the last index of the previous window
-
-	## Maximum monthly peak kW demand
-	#monthly_demand_peak_kw = [demand[np.argmax(demand[s:f])] for s, f in monthHours]
-
-	## --- Facility Demand Charge Construction ---
-	#if 'flatdemandmonths' in response_file and len(response_file['flatdemandmonths']) != 0:
-	#	demand_rate_structure_flattened = [item[0] for item in response_file['flatdemandstructure']]
-	#	monthly_demand_rates = [item['rate'] for item in demand_rate_structure_flattened]
-	#	del monthly_demand_rates[0] ## Drop the first element which is a value of 0 due to zero-indexing structure
-	#	flat_monthly_peak_demand_cost = np.array(monthly_demand_peak_kw) * np.array(monthly_demand_rates)
-	#	monthly_demand_charge_cost += flat_monthly_peak_demand_cost ## TODO: Update this to be mutually exclusive with the demandratestructure, not additive
-	#	monthly_demand_charge = monthly_demand_rates[:]
-	#else:
-	#	warnings.warn("No monthly Facility Demand Charge detected in JSON response file. Setting the monthly peak demand charges ($/kW) to zero.")
-	#	monthly_demand_charge = np.zeros(12)
-		
-	## TODO: Add fixed charges
-	## --- Fixed charges $/day/meter ---
-
-	return monthly_demand_charge_cost, monthly_total_kW, period_max_dollar_indices #period_max_kw_indices
+		# Report the physical monthly peak once, even when both types of demand charge apply.
+		if charges:
+			peaks[month] = np.max(demand[start:stop])
+		for hour, rate in charges:
+			cost = demand[hour] * rate
+			billed.append([hour, cost, rate])
+			costs[month] += cost
+	return costs, peaks, billed
 
 def adjust_charging_and_discharging(df, priority_order, available_priority_tech):
 	"""
@@ -194,6 +134,19 @@ def adjust_charging_and_discharging(df, priority_order, available_priority_tech)
 		total_power_col_name = tech.replace('charging', 'totalpower')
 		df[total_power_col_name] = df[discharge_col_name] - df[tech]  ## New total power (after priority adjustments) = discharge - charge 
 	return df
+
+def _programNpv(discountRate, netCashFlow, recurringSavings):
+	"""Discount constant annual operating savings at year end, keeping upfront and replacement costs on their dates."""
+	# Chart bar zero includes the first operating year. Move one year's net savings to the final year.
+	cashFlow = np.append(netCashFlow, recurringSavings)
+	cashFlow[0] -= recurringSavings
+	return npv(float(discountRate) / 100, cashFlow)
+
+def _simplePayback(investment, annualSavings):
+	"""Return years to recover the net upfront cost at the recurring savings rate."""
+	if annualSavings <= 0:
+		return None
+	return max(0.0, investment) / annualSavings
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
@@ -292,17 +245,16 @@ def work(modelDir, inputDict):
 			'limit': 500,
 			'api_key': api_key
 			}
-		response = requests.get(api_url, params=params)
-		if response.status_code == 200:
-			try:
-				response.raise_for_status() ## Raise an exception for HTTP errors
-				data = response.json() ## Gather relevant info from the API response
-				response_file = data['items'][0] ## This response_file is a dictionary containing the utility rate structure information
-			except requests.exceptions.RequestException as e:
-				print('Error:', e)
-				return None
-		else:
-			print(f'Request failed with status code: {response.status_code}')
+		try:
+			response = requests.get(api_url, params=params, timeout=30)
+			response.raise_for_status()
+			data = response.json()
+		except (requests.exceptions.RequestException, ValueError):
+			raise RuntimeError("Could not retrieve the URDB tariff. Retry or upload a residential rate file.") from None
+		items = data.get('items') if isinstance(data, dict) else None
+		if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+			raise ValueError("No tariff found for this URDB label. Check the label or upload a residential rate file.")
+		response_file = items[0]
 
 		## Save response file to the model directory
 		with open(pJoin(modelDir, 'urdbLabel_responseFile_input_derUtilityCost.json'), 'w') as jsonFile:
@@ -437,10 +389,15 @@ def work(modelDir, inputDict):
 		GENcheck = 'disabled'
 
 	## Add a Battery Energy Storage System (BESS) section to REopt input scenario, if enabled
-	if inputDict['enableBESS'] == 'Yes' and int(inputDict['number_devices_BESS']) > 0:
-		BESScheck = 'enabled'
+	batteryEnrolled = inputDict['enableBESS'] == 'Yes' and int(inputDict['number_devices_BESS']) > 0
+	BESS_fraction = 0
+	if batteryEnrolled:
 		utility_BESS_fraction = float(inputDict['utility_BESS_portion'])/100. ## convert percentage to decimal (e.g. 20% -> 0.20)
-		BESS_fraction = 1.0 - utility_BESS_fraction if member else utility_BESS_fraction ## The member keeps the rest of the battery
+		if not 0 <= utility_BESS_fraction <= 1:
+			raise ValueError("The utility battery share must be between 0% and 100%.")
+		BESS_fraction = 1.0 - utility_BESS_fraction if member else utility_BESS_fraction
+	# A member may still incur ownership costs when all capacity is reserved for the utility.
+	if BESS_fraction > 0:
 		scenario['ElectricStorage'] = {
 			'min_kw': float(inputDict['BESS_kw']) * int(inputDict['number_devices_BESS']) * BESS_fraction,
 			'max_kw': float(inputDict['BESS_kw']) * int(inputDict['number_devices_BESS']) * BESS_fraction,
@@ -460,8 +417,6 @@ def work(modelDir, inputDict):
 		if member: ## The member replaces its battery and inverter at its own cost
 			scenario['ElectricStorage'].update({'replace_cost_per_kw': float(inputDict['replace_cost_per_kw']), 'replace_cost_per_kwh': float(inputDict['replace_cost_per_kwh']),
 				'inverter_replacement_year': int(inputDict['inverter_replacement_year']), 'battery_replacement_year': int(inputDict['battery_replacement_year'])})
-	else:
-		BESScheck = 'disabled'
 	
 	## Save the scenario file
 	## NOTE: reopt_jl currently requires a path for the input file, so the file must be saved to a location - preferrably in the modelDir directory
@@ -494,7 +449,7 @@ def work(modelDir, inputDict):
 		raise Exception('REopt did not produce any results. An error may have occurred.')
 
 	## Check if DER technology is enabled by the user and define relevant variables from REopt
-	if BESScheck == 'enabled':
+	if 'ElectricStorage' in scenario:
 		try:
 			BESS = reoptResults['ElectricStorage']['storage_to_load_series_kw']
 		except KeyError:
@@ -521,12 +476,11 @@ def work(modelDir, inputDict):
 	
 	## vbatDispatch reads its input files from modelDir. Write the temperatures (deg C) and energy rates in the format it expects.
 	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
-	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array, fmt='%.2f')
-	if member: ## The member has no monthly demand charges file. vbatDispatch only reports demand charges with it, so zeros do not change the dispatch.
+	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array)
+	if useJSON:
+		# vbatDispatch requires a monthly file for its own report. We bill JSON demand rates after dispatch.
 		np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), np.zeros(12), fmt='%.2f')
 
-	## Set up base input dictionary for vbatDispatch runs
-	## TODO: Add handling for giving vbatDispatch monthlyDemandCharges based on the different user input methods (CSV, JSON flatdemand, None)
 	inputDict_vbatDispatch = {
 		'load_type': '', ## 1=AirConditioner, 2=HeatPump, 3=Refrigerator, 4=WaterHeater (This is from OMF model vbatDispatch.html)
 		'number_devices': '',
@@ -538,7 +492,7 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '0.0', ## set to zero: assuming utility does not pay for this
 		'unitUpkeepCost': '0.0', ## set to zero: assuming utility does not pay for this
-		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if member else inputDict['monthlyDemandChargesDataFileName'], ## NOTE: This is for the CSV input file only, not the JSON response file. vbatDispatch only calculates the peakDeamndCharge and adjustedPeakDemandCharge with this info (it is not used in the optimization and should not affect the thermal technology dispatch behavior)
+		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if useJSON else inputDict['monthlyDemandChargesDataFileName'],
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
@@ -721,8 +675,9 @@ def work(modelDir, inputDict):
 
 		## Calculate the consumption cost savings for each DER tech using the input rate structure (hourly data for the whole year)
 		single_device_consumption_cost_year1 = [float(a) * float(b) for a, b in zip(single_device_vbatPower, energy_rate_array)]
-		single_device_consumption_cost_monthly = [sum(single_device_consumption_cost_year1[s:f]) for s, f in monthHours]
-		single_device_consumption_cost_allyears = np.full(projectionLength, sum(single_device_consumption_cost_year1))
+		# Energy savings also apply to tariffs with no demand charges.
+		outData[device_result + '_consumption_savings_allyears'] = [sum(single_device_consumption_cost_year1)] * projectionLength
+		outData[device_result + '_peakDemand_savings_allyears'] = [0.0] * projectionLength
 		single_device_monthlyTESS_consumption_total = [sum(single_device_vbatPower[s:f]) for s, f in monthHours]
 
 		## Add up all the costs for the total TESS
@@ -736,9 +691,7 @@ def work(modelDir, inputDict):
 			'vbat_discharge_component_W': np.array(orig_single_device_vbat_discharge_component) * 1000.,
 			'vbat_charge_component_flipsign': np.array(orig_single_device_vbat_charge_component_flipsign),
 			'vbat_charge_component_flipsign_W': np.array(orig_single_device_vbat_charge_component_flipsign) * 1000.,
-			'consumption_cost_monthly': np.array(single_device_consumption_cost_monthly),
-			'consumption_cost_allyears': np.array(single_device_consumption_cost_allyears),
-    	}
+		}
 
 		## Savings Breakdown Per Thermal Technology cost variables
 		## NOTE: This is where the html variables outData['vbatResults_wh_costs_allyears'], outData['vbatResults_hp_costs_allyears'], and outData['vbatResults_ac_costs_allyears'] are saved.
@@ -799,12 +752,8 @@ def work(modelDir, inputDict):
 		## Peak demand charge cost ($) for the adjusted demand curve (with DERs)
 		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, period_max_dollar_indices_withDERs = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
 
-		## NOTE: the monthly demand charge rate ($/kW) is the same for both w/ and w/o DERs; it comes from the response file if flatdemandstructure is defined, else it's all zeros.
-		
-		peakDemandCharge = np.zeros(12) ## TODO: update this if flatdemandstructure is defined in JSON file. Setting to zero for now until Lisa has looked at the JSON inputs from coops. In theory, the flat facility demand input in JSON response file could be used as a monthly demand charge here.
-
-		## Perform the Fval-corrected savings calculations between the demand charge cost w/ DERs and w/o DERs
-		if 'demandratestructure' in response_file:
+		# Attribute savings at the peak for each billed period, including any facility charge.
+		if period_max_dollar_indices_withoutDERs:
 			## Re-stack tuples into arrays
 			## max dollar indices for demand curve array, the max dollar amounts, and the demand rates ($/kW)
 			noDERs_restacked = list(zip(*period_max_dollar_indices_withoutDERs)) 
@@ -838,7 +787,7 @@ def work(modelDir, inputDict):
 			## Assemble the monthly demand savings array for each DER technology using the fval-corrected hourly window demand costs
 			monthly_savings = np.zeros((3, 12)) ## (3 DERs × 12 months) 
 			for m, (month_first_index, month_last_index) in enumerate(monthHours):
-				mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
+				mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
 				monthly_savings[:, m] = (DERs_peakDemand_savings_year[:, mask]).sum(axis=1)
 
 			BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
@@ -860,7 +809,7 @@ def work(modelDir, inputDict):
 				device_peakDemand_savings_year = device_at_baseP_dollars * fval_hourly
 				device_peakDemand_savings_monthly = np.zeros(12)
 				for m, (month_first_index, month_last_index) in enumerate(monthHours):
-					mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
+					mask = (index_withDERs >= month_first_index) & (index_withDERs < month_last_index)
 					device_peakDemand_savings_monthly[m] = np.sum(device_peakDemand_savings_year[mask])
 				
 				## Demand (kW) savings
@@ -868,15 +817,6 @@ def work(modelDir, inputDict):
 				device_peakDemand_savings_monthly[device_peakDemand_savings_monthly == -0.0] = 0.0 ## avoid sign errors
 				device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
 				outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
-
-				## Consumption (kWh) savings
-				## NOTE: Savings Breakdown of Thermal Technologies plot variables: vbatResults_ac_consumption_savings_allyears, vbatResults_wh_consumption_savings_allyears, vbatResults_hp_consumption_savings_allyears
-				device_consumption_savings_monthly = thermal_device_savings[device_name]['consumption_cost_monthly']
-				device_consumption_savings_allyears = thermal_device_savings[device_name]['consumption_cost_allyears']
-				outData[device_name+'_consumption_savings_allyears'] = device_consumption_savings_allyears.tolist()
-
-				## Total savings (demand savings + consumption savings)
-				#outData[device_name+'_total_savings_allyears'] = (device_consumption_savings_allyears + device_peakDemand_savings_allyears).tolist()
 
 		## Calculate the monthly peak demand costs for the base demand curve (w/o DERs) and adjusted demand curve (w/ DERs)
 		outData['monthlyPeakDemand'] = monthly_total_kw_withoutDERs.tolist()
@@ -942,14 +882,6 @@ def work(modelDir, inputDict):
 			device_peakDemand_savings_allyears = np.full(projectionLength, sum(device_peakDemand_savings_monthly))
 			outData[device_name+'_peakDemand_savings_allyears'] = device_peakDemand_savings_allyears.tolist()
 
-			## Consumption (kWh) savings
-			device_consumption_savings_monthly = thermal_device_savings[device_name]['consumption_cost_monthly']
-			device_consumption_savings_allyears = thermal_device_savings[device_name]['consumption_cost_allyears']
-			outData[device_name+'_consumption_savings_allyears'] = device_consumption_savings_allyears.tolist()
-
-			## Total savings (demand savings + consumption savings)
-			#outData[device_name+'_total_savings_allyears'] = (device_consumption_savings_allyears + device_peakDemand_savings_allyears).tolist()
-			
 		## Output monthly peak demand costs and savings
 		outData['monthlyPeakDemand'] = demand[peak_demand_indices].tolist()
 		outData['monthlyPeakDemandCost'] = (peakDemandCharge*np.array(outData['monthlyPeakDemand'])).tolist()  ## peak demand charge before including DERs
@@ -1000,7 +932,7 @@ def work(modelDir, inputDict):
 	######################################################################################################################################################
 
 	## If the DER tech is disabled or the discharge array is empty, then set all its subsidies equal to zero.
-	if BESScheck == 'enabled' and np.sum(BESS) > 0.0:
+	if batteryEnrolled and np.sum(BESS) > 0.0:
 		BESS_subsidy_ongoing = float(inputDict['BESS_subsidy_ongoing'])*int(inputDict['number_devices_BESS'])
 		BESS_subsidy_onetime = float(inputDict['BESS_subsidy_onetime'])*int(inputDict['number_devices_BESS'])
 	else:
@@ -1083,8 +1015,7 @@ def work(modelDir, inputDict):
 	if member:
 		######################################################################################################################################################
 		## MEMBER COSTS of enrolling the member's DERs in the utility's DER-sharing program
-		## Total costs = generator fuel, replacement and retrofit costs + BESS and inverter replacement costs + TESS retrofit costs
-		## NOTE: The BESS retrofit cost shows in the BESS costs but not in the initial investment or the total costs.
+		## Total costs = generator fuel, replacement and retrofit costs + BESS retrofit and replacement costs + inverter replacement + TESS retrofit costs
 		######################################################################################################################################################
 		## Initialize cost arrays for the Cash Flow Projection and Savings Breakdown Per Technology plots
 		costs_allyears_BESS = np.zeros(projectionLength)
@@ -1131,8 +1062,10 @@ def work(modelDir, inputDict):
 			outData['costs_allyears'+suffix] = list(-1.0*(costs_allyears_device))
 
 		## BESS retrofit cost, and battery and inverter replacement costs
-		if BESScheck == 'enabled':
-			costs_allyears_BESS[0] += float(inputDict['BESS_retrofit_cost'])
+		if batteryEnrolled:
+			retrofit_cost_BESS = float(inputDict['BESS_retrofit_cost'])
+			costs_allyears_BESS[0] += retrofit_cost_BESS
+			retrofit_cost_total += retrofit_cost_BESS
 			add_replacement_costs(float(inputDict['BESS_kw']) * float(inputDict['replace_cost_per_kw']) + float(inputDict['BESS_kwh']) * float(inputDict['replace_cost_per_kwh']), int(inputDict['battery_replacement_year']), costs_allyears_BESS)
 			add_replacement_costs(float(inputDict['replace_cost_inverter']), int(inputDict['inverter_replacement_year']), costs_allyears_BESS)
 
@@ -1144,7 +1077,9 @@ def work(modelDir, inputDict):
 		######################################################################################################################################################
 		## MEMBER SAVINGS = upfront and ongoing subsidies + the demand and energy savings on the member's bill
 		######################################################################################################################################################
-		allDevices_peakDemand_savings_year1_monthly = BESS_monthly_demand_savings + TESS_monthly_demand_savings + GEN_monthly_demand_savings
+		# Charging can create a higher peak even when no device ran at the original peak.
+		# Use the bill difference for cash flow and reserve the per-device split for the breakdown.
+		allDevices_peakDemand_savings_year1_monthly = np.array(outData['monthlyPeakDemandSavings'])
 		savings_year1_monthly_array = allDevices_subsidy_year1_monthly_array + (allDevices_peakDemand_savings_year1_monthly + monthlyEnergyConsumptionSavings)
 		savings_allyears_array = np.full(projectionLength, sum(monthlyEnergyConsumptionSavings)) + allDevices_subsidy_allyears_array + np.full(projectionLength, sum(allDevices_peakDemand_savings_year1_monthly))
 		net_savings_allyears_array = savings_allyears_array - costs_allyears_array
@@ -1155,9 +1090,10 @@ def work(modelDir, inputDict):
 		outData['savings_year1_monthly_array'] = list(savings_year1_monthly_array)
 		outData['costs_year1_array'] = list(costs_year1_array)
 		outData['net_savings_year1_array'] = list(savings_year1_monthly_array - costs_year1_array)
-		## Net Present Value (NPV) and Simple Payback Period (SPP). NOTE: The SPP divides by the year 1 savings, not the net savings.
-		outData['NPV'] = npv(float(inputDict['discountRate'])/100., net_savings_allyears_array)
-		outData['SPP'] = initialInvestment/sum(savings_year1_monthly_array)
+		netInvestment = initialInvestment - allDevices_subsidy_onetime
+		recurringSavings = net_savings_allyears_array[0] + netInvestment
+		outData['NPV'] = _programNpv(inputDict['discountRate'], net_savings_allyears_array, recurringSavings)
+		outData['SPP'] = _simplePayback(netInvestment, recurringSavings)
 		outData['savings_allyears_array'] = list(savings_allyears_array)
 		outData['costs_allyears_array'] = list(costs_allyears_array*-1.0)
 		outData['cumulativeCashflow_total'] = list(np.cumsum(net_savings_allyears_array))
@@ -1238,9 +1174,8 @@ def work(modelDir, inputDict):
 		initialInvestment = startupCosts + operationalCosts_onetime + allDevices_subsidy_onetime
 		utilityCosts_year1_minus_onetime_costs = (operationalCosts_ongoing*12.0) + (allDevices_subsidy_ongoing*12.0) #+ allDevices_compensation_year1_total
 		utilityNetSavings_year1_total_minus_onetime_costs = utilitySavings_year1_total - utilityCosts_year1_minus_onetime_costs
-		SPP = initialInvestment/utilityNetSavings_year1_total_minus_onetime_costs
-		outData['SPP'] = SPP
-		outData['NPV'] = npv(float(inputDict['discountRate'])/100., utilityNetSavings_allyears_array)
+		outData['SPP'] = _simplePayback(initialInvestment, utilityNetSavings_year1_total_minus_onetime_costs)
+		outData['NPV'] = _programNpv(inputDict['discountRate'], utilityNetSavings_allyears_array, utilityNetSavings_year1_total_minus_onetime_costs)
 
 		#outData['totalCost_paidToConsumer'] = (allDevices_compensation_year1_monthly_array + allDevices_subsidy_year1_monthly_array).tolist()
 		outData['totalCost_paidToConsumer'] = allDevices_subsidy_year1_monthly_array.tolist()
@@ -1289,7 +1224,8 @@ def work(modelDir, inputDict):
 	vbat_discharge_component_W = vbat_discharge_component * 1000.
 	vbat_charge_component_W = vbat_charge_component * 1000.
 	demand_W = np.array(demand) * 1000.
-	grid_serving_new_load_W = grid_to_load_W + grid_charging_BESS_W + vbat_charge_component_W - vbat_discharge_component_W
+	# REopt's grid-to-load series precedes thermal dispatch. Charging has separate traces.
+	grid_serving_new_load_W = grid_to_load_W - vbat_discharge_component_W
 	generator_W = generator * 1000.
 
 	showlegend = True ## either enable or disable the legend toggle in the plot
@@ -1364,7 +1300,7 @@ def work(modelDir, inputDict):
 		'timestamp': timestamps,
 		'Home BESS Serving Load': BESS_W,
 		'Home TESS Serving Load': vbat_discharge_component_W,
-		'Grid Serving Load': grid_to_load_W, #grid_serving_new_load_W,
+		'Grid Serving Load': grid_serving_new_load_W,
 		'Home Generator Serving Load': generator_W,
 		'Grid Charging Home BESS': grid_charging_BESS_W,
 		'Grid Charging Home TESS': vbat_charge_component_W
@@ -1428,7 +1364,8 @@ def work(modelDir, inputDict):
 	
 	df = pd.DataFrame({
 		'timestamp': timestamps,
-		'Grid Serving Load': grid_to_load_W,
+		# This chart shows gross device discharges, even if another device is charging.
+		'Grid Serving Load': grid_to_load_W - sum(device['vbat_discharge_component_W'] for device in thermal_device_savings.values()),
 	})
 
 	## Grid Serving Load series
@@ -1522,7 +1459,7 @@ def work(modelDir, inputDict):
 
 	dataCheckList = []
 	for data_name, color, title in zip(data_names, colors, titles):
-		dataCheck = np.sum(combined_device_results[data_name])
+		dataCheck = np.count_nonzero(combined_device_results[data_name])
 		dataCheckList.append(dataCheck)
 		fig.add_trace(go.Scatter(
 			x=timestamps, 

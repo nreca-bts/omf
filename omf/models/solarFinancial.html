@@ -52,15 +52,15 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">System Size (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
-				<input type="text" id="systemSize" name="systemSize" value="{{allInputDataDict.systemSize}}" pattern="^\d+\.?\d*$" required="required">
+				<input type="text" id="systemSize" name="systemSize" value="{{allInputDataDict.systemSize|default('750' if sunda else '100')}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Inverter Size (kW-AC)<span class="classic">Size of the total inverters in kW-AC for the system. Used to determine energy clipping in the Hourly System Average Power Output graph. Utility-Scale Financing also sizes the inverters, switchgear and balance of system from it.</span></label>
+				<label class="tooltip">Inverter Size (kW-AC)<span class="classic">Size of the total inverters in kW-AC for the system. Limits the AC power delivered in both modes. Enter a positive rating. Utility-Scale Financing also sizes the inverters, switchgear and balance of system from it.</span></label>
 				<input type="text" id="inverterSize" name="inverterSize" value="{{allInputDataDict.inverterSize}}" required="required" pattern="^\d+\.?\d*?$">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Inverter &amp; Transformer Efficiency (%)<span class="classic">Combined Inverter and Transformer Efficiency in converting DC power to AC power. The Inverter efficiency can be obtained from the Weighted Efficiency (CEC) Method.</span></label>
-				<input type="text" id="inverterEfficiency" name="inverterEfficiency" value="{{allInputDataDict.inverterEfficiency}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<label class="tooltip">Inverter &amp; Transformer Efficiency (%)<span class="classic">DC to AC conversion efficiency, from 90 to 99.5 percent. The Inverter efficiency can be obtained from the Weighted Efficiency (CEC) Method.</span></label>
+				<input type="number" min="90" max="99.5" step="any" id="inverterEfficiency" name="inverterEfficiency" value="{{allInputDataDict.inverterEfficiency}}" required="required" >
 			</div>
 			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
 			<div class="shortInput sunda">
@@ -84,8 +84,8 @@
 				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate|default('7')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
 			</div>
 			<div class="shortInput cashFlow">
-				<label class="tooltip">SREC Cashflow<span class="classic">Annual income expcted from Solar Renewable Energy Credits. Input a value for each year separated by commas. For example, income of 100 dollars for 3 years and then 50 dollars on the 4th year would be entered as <em>100,100,100,50.</em></label>
-				<input type="text" id="srecCashFlow" name="srecCashFlow" value="{{allInputDataDict.srecCashFlow|default('5,5,3,3,2')}}" pattern="^(\d,)*\d$" required="required"/>
+				<label class="tooltip">SREC Cashflow<span class="classic">Annual income expected from Solar Renewable Energy Credits. Input a value for each year separated by commas. For example, income of 100 dollars for 3 years and then 50 dollars on the 4th year would be entered as <em>100,100,100,50.</em></label>
+				<input type="text" id="srecCashFlow" name="srecCashFlow" value="{{allInputDataDict.srecCashFlow|default('5,5,3,3,2')}}" pattern="^(\s*\d+(\.\d+)?(\s*,\s*\d+(\.\d+)?)*\s*)?$"/>
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Installation Cost ($)<span class="classic">Full cost of the system.</span></label>
@@ -169,14 +169,14 @@
 			</div>
 			<div class="shortInput sunda">
 				<label class="tooltip">Lease Buyback Rate (%)<span class="classic">Lease buyback effective rate. Only available if there is a for-profit subsidiary owned by the co-op.</span></label>
-				<input type="text" id="taxLeaseRate" name="taxLeaseRate" value="{{allInputDataDict.taxLeaseRate|default('-4.63')}}" pattern="^-?(100|\d{2}|[1-9]|0\.\d*[1-9])(\.\d*[1-9])?" required="required"/>
+				<input type="text" id="taxLeaseRate" name="taxLeaseRate" value="{{allInputDataDict.taxLeaseRate|default('-4.63')}}" pattern="^-?\d+(\.\d+)?$" required="required"/>
 			</div>
 			<div class="shortInput sunda">
 				<label class="tooltip">Targeted Tax Equity Return (%)<span class="classic">Tax equity return rate. Typical Tax equity partners in the renewable market are looking for about 8.5%</span></label>
 				<input type="text" id="taxEquityReturn" name="taxEquityReturn" value="{{allInputDataDict.taxEquityReturn|default('8.50')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
 			</div>
 			<div class="shortInput sunda">
-				<label class="tooltip">Distribution Adder ($/kWH)<span class="classic">An adder for the real costs of distributing the electricity from the PV array to the end customers. Used to provide comparison of PV rate to existing retail rate. </span></label>
+				<label class="tooltip">Distribution Adder ($/MWh)<span class="classic">An adder for the real costs of distributing the electricity from the PV array to the end customers. Used to provide comparison of PV rate to existing retail rate. </span></label>
 				<input type="text" id="distAdder" name="distAdder" value="{{allInputDataDict.distAdder|default('0')}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="wideInput sunda">
@@ -205,16 +205,17 @@
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Tracking Mode<span class="classic">Type of tracking system the PV array will use if any.</span></label>
-				<select id="trackingMode" name="trackingMode" value="{{allInputDataDict.trackingMode}}"/>
-					<option value="0" {% if allInputDataDict.trackingMode == '0' %}selected{% endif %}>Fixed</option>
-					<option value="1" {% if allInputDataDict.trackingMode == '1' %}selected{% endif %}>1 Axis</option>
-					<option value="2" {% if allInputDataDict.trackingMode == '2' %}selected{% endif %}>2 Axis</option>
-					<option value="3" {% if allInputDataDict.trackingMode == '3' %}selected{% endif %}>Azimuth Axis</option>
+				<select id="trackingMode" name="trackingMode">
+					<option value="0" {% if allInputDataDict.trackingMode|string == '0' %}selected{% endif %}>Fixed Open Rack</option>
+					<option value="1" {% if allInputDataDict.trackingMode|string == '1' %}selected{% endif %}>Fixed Roof Mount</option>
+					<option value="2" {% if allInputDataDict.trackingMode|string == '2' %}selected{% endif %}>1 Axis Tracking</option>
+					<option value="3" {% if allInputDataDict.trackingMode|string == '3' %}selected{% endif %}>1 Axis Back Tracking</option>
+					<option value="4" {% if allInputDataDict.trackingMode|string == '4' %}selected{% endif %}>2 Axis Tracking</option>
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. If '-' is entered, the latitude of the zipcode will be used.</span></label>
-				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(90|[1-8]\d|\d)?$|-" required="required"/>
+				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. If '-' is entered, the absolute value of the site latitude will be used.</span></label>
+				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(-|90(\.0*)?|[0-8]?\d(\.\d*)?)$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Azimuth (degrees)<span class="classic">Cardinal direction the PV system will face. 180 in the northern hemisphere is due South.</span></label>
@@ -222,51 +223,51 @@
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">PV Module Derate (%)<span class="classic">Derate factor accounting for DC to AC conversion losses.</span></label>
-				<input type="text" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="pvModuleDerate" name="pvModuleDerate" value="{{allInputDataDict.pvModuleDerate|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Annual Array Degradation (%)<span class="classic">Typical industry standard is 0.5% degradation per year.</span></label>
-				<input type="text" id="degradation" name="degradation" value="{{allInputDataDict.degradation}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required"/>
+				<input type="number" step="any" min="0" max="100" id="degradation" name="degradation" value="{{allInputDataDict.degradation}}" required="required"/>
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Mismatch Derate (%)<span class="classic">The derate factor for PV module mismatch accounts for manufacturing tolerances that yield PV modules with slightly different current-voltage characteristics. Consequently, when connected together electrically they do not operate at their respective peak efficiencies.</span></label>
-				<input type="text" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="mismatch" name="mismatch" value="{{allInputDataDict.mismatch|default('98')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Diodes/Connection Derate (%)<span class="classic">The derate factor for diodes and connections accounts for losses from voltage drops across diodes used to block the reverse flow of current and from resistive losses in electrical connections.</span></label>
-				<input type="text" id="diodes" name="diodes" value="{{allInputDataDict.diodes|default('99.5')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="diodes" name="diodes" value="{{allInputDataDict.diodes|default('99.5')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">DC Wiring Derate (%)<span class="classic">The derate factor for DC wiring accounts for resistive losses in the wiring between modules and the wiring connecting the PV array to the inverter.</span></label>
-				<input type="text" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring|default('98')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="dcWiring" name="dcWiring" value="{{allInputDataDict.dcWiring|default('98')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">AC Wiring Derate (%)<span class="classic">The derate factor for AC wiring accounts for resistive losses in the wiring between the inverter and the connection to the local utility service.</span></label>
-				<input type="text" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring|default('99')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="acWiring" name="acWiring" value="{{allInputDataDict.acWiring|default('99')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Soiling Derate (%)<span class="classic">The derate factor for soiling accounts for dirt, snow, or other foreign matter on the front surface of the PV module that reduces the amount of solar radiation reaching the solar cells of the PV module. Dirt accumulation on the PV module surface is location and weather dependent, with greater soiling losses (up to 25% for some California locations) for high-trafffic, high-pollution areas with infrequent rain. For northern locations in winter, snow will reduce the amount of energy produced, with the severity of the reduction a function of the amount of snow received and how long it remains on the PV modules. Snow remains the longest when sub-freezing temperatures prevail, small PV array tilt angles prevent snow from sliding off, the PV array is closely integrated into the roof, and the roof or other structure in the vicinity facilitates snow drifting onto the PV modules. </span></label>
-				<input type="text" id="soiling" name="soiling" value="{{allInputDataDict.soiling|default('95')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="soiling" name="soiling" value="{{allInputDataDict.soiling|default('95')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Shading Derate (%)<span class="classic">The derate factor for shading accounts for situations when PV modules are shaded by nearby buildings, objects, or other PV modules and array structure.</span></label>
-				<input type="text" id="shading" name="shading" value="{{allInputDataDict.shading|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="shading" name="shading" value="{{allInputDataDict.shading|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">System Availibility Derate<span class="classic">The derate factor for system availability accounts for times when the system is off due to maintenance and inverter and utility outages.</span></label>
-				<input type="text" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="sysAvail" name="sysAvail" value="{{allInputDataDict.sysAvail|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
 				<label class="tooltip">Age Derate<span class="classic">The derate factor for age accounts for losses in performance over time due primarily to weathering of the PV modules. The loss in performance is typically 0.5% per year.</span></label>
-				<input type="text" id="age" name="age" value="{{allInputDataDict.age|default('100')}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required" >
+				<input type="number" step="any" min="0" max="100" id="age" name="age" value="{{allInputDataDict.age|default('100')}}" required="required" >
 			</div>
 			<div class="shortInput cashFlow">
-				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Currently we only support a yearlong analysis starting on 1 Jan; the year has no effect on the results.</span></label>
-				<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate|default('2013-01-01')}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
+				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Start of the generation and weather charts. The weather year repeats across December 31.</span></label>
+				<input type="text" id="simStartDate" required="required" name="simStartDate" value="{{allInputDataDict.simStartDate|default('2013-01-01')}}" pattern="^\d\d\d\d-\d\d-\d\d$"/>
 			</div>
 			<div class="shortInput cashFlow">
-				<label class="tooltip">Simulation Length<span class="classic">Currently we only support a yearlong analysis, i.e. 8760 hours.</span></label>
-				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength|default('8760')}}" pattern="^\d+$"/>
+				<label class="tooltip">Simulation Length<span class="classic">Number of chart intervals. Financial results, monthly energy, clipping and the heat map always use the full typical year.</span></label>
+				<input type="text" id="simLength" name="simLength" value="{{allInputDataDict.simLength|default('8760')}}" pattern="^[1-9]\d*$" required="required"/>
 			</div>
 			<div class="shortInput cashFlow">
 				<label>Length Units</label>
@@ -293,10 +294,9 @@
 	<div id="output">
 		<script id="globalOutputScripting">
 			Highcharts.setOptions({global: { useUTC: true }{% if sunda %}, credits:{enabled:false}{% endif %}})
-			// Clean up the non-ISO date strings we get.
-			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb(allOutputData.timeStamps[0])
-			pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+			const pointStart = Date.parse(allOutputData.timeStamps[0].replace(" ", "T").replace(" UTC", "Z"))
+			const pointInterval = {minutes:60000, hours:3600000, days:86400000}[allInputData.simLengthUnits] || 3600000
+			const singlePoint = allOutputData.timeStamps.length === 1
 			function insertMetric(tableId, name, vector) {
 				// Add a vector to a table as a row.
 				table = gebi(tableId)
@@ -310,14 +310,18 @@
 		</script>
 		{% if sunda %}
 		<script>
-			// Alert the user if some of the inputs were invalid. The run uses a 750 kW-DC array whatever the System Size.
-			arrayOfMaxes = allOutputData.LevelizedCosts.filter(function(x){return x[1]==200})
-			if (arrayOfMaxes.length > 0) {alert("Warning: a levelized cost was higher than the loan algorithms could calculate. It is being displayed as $200/MWh.")}
-			if (parseFloat(allInputData.landAmount) < allOutputData.minLandSize) {alert("Warning: the minimum amount of land required for this system based on its latitude is " + allOutputData.minLandSize + " acres, but you have specified " + allInputData.landAmount + " acres.")}
-			if (750 > 2.0 * allInputData.inverterSize) {alert("Warning: the inverter appears to be poorly sized to the Array size. Please review your inputs. Array size is: 750kW and your inverter is only " + allInputData.inverterSize + "kW. Most inverts will not tolerate more than 2x nameplate rating")}
+			var arraySize = allOutputData.arraySizeDC || Number(allInputData.systemSize)
+			if (Number(allInputData.landAmount) < allOutputData.minLandSize) {
+				alert("This design requires an estimated " + allOutputData.minLandSize + " acres. You specified " + allInputData.landAmount + " acres.")
+			}
+			if (arraySize > 2 * allInputData.inverterSize) {
+				alert("Check the inverter sizing. The " + arraySize + " kW-DC array exceeds twice the " + allInputData.inverterSize + " kW-AC rating.")
+			}
 		</script>
 		<p class="reportTitle">Levelized Cost Comparison <font size="2">(based on a 25yr system life)</font></p>
 		<div id="levelizedCostReport" class="tightContent">
+			<p id="taxEquityWarning" hidden>Tax Equity Flip is unavailable. No PPA price up to $500/MWh meets the target return.</p>
+			<script>gebi("taxEquityWarning").hidden = allOutputData.taxEquityPpaRate !== null</script>
 			<div id="levelizedCostDiv" style="display:inline-block"></div>
 			<script>
 				levelizedCostChart = new Highcharts.Chart({
@@ -344,7 +348,7 @@
 						<th>{{name}}</th>
 						{% for cost in (['levelCost'] if key == 'PPA' else ['levelCost', 'costPanel', 'cost10WPanel']) %}
 						<td id="{{cost ~ key}}"></td>
-						<script>gebi("{{cost ~ key}}").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.{{cost ~ key}}).toFixed(2))</script>
+						<script>gebi("{{cost ~ key}}").textContent = allOutputData.{{cost ~ key}} == null ? "N/A" : "$" + delimitNumbers(allOutputData.{{cost ~ key}}.toFixed(2))</script>
 						{% endfor %}
 						{% if key == 'PPA' %}<td></td><td></td>{% endif %}
 					</tr>
@@ -375,7 +379,7 @@
 					</thead>
 				</table>
 				<script>
-					pieRef = allOutputData.costsPieChart
+					pieRef = costChart.series[0].points
 					for (var chartRow = 0; chartRow < pieRef.length; chartRow++) {
 						thisPerc = pieRef[chartRow].y / allOutputData.totalCost
 						insertMetric("breakdownCostTable", pieRef[chartRow].name, [pieRef[chartRow].y, thisPerc * 100])
@@ -396,12 +400,12 @@
 				<script>gebi("costWdc").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.costWdc).toFixed(2))</script>
 			</div>
 			<div class="shortInput">
-				<strong class="tooltip" style="display:inline">Calculated Capacity Factor<span class="classic">Calculated as first year generation (kWh-AC) divided by inverters size (kW-AC).</span></strong>
+				<strong class="tooltip" style="display:inline">Calculated Capacity Factor<span class="classic">First-year AC generation divided by the inverter rating times the hours in the weather year.</span></strong>
 				<p id="capFactor"></p>
 				<script>gebi("capFactor").innerHTML = delimitNumbers(parseFloat(allOutputData.capFactor).toFixed(0)) + "%"</script>
 			</div>
 			<div class="shortInput">
-				<strong>Percentage Clipping</strong>
+				<strong class="tooltip">Estimated Clipping<span class="classic">At the inverter limit, available AC power is estimated from DC power and rated inverter efficiency. Energy sales use delivered AC.</span></strong>
 				<p id="perClip"></p>
 				<script type="text/javascript">gebi("perClip").innerHTML = (parseFloat(allOutputData.percentClipped).toFixed(1)) + "%"</script>
 			</div>
@@ -417,7 +421,7 @@
 			<div class="shortInput">
 				<strong>Climate TMY Data Selected</strong>
 				<p id="climSource"></p>
-				<script>gebi("climSource").textContent = allInputData.climateName</script>
+				<script>gebi("climSource").textContent = allInputData.climateName || "NSRDB GOES TMY"</script>
 			</div>
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Download Full Model</p>
@@ -445,7 +449,7 @@
 				<p id="invSize"></p>
 			</div>
 			<div class="shortInput">
-				<strong>Percentage Clipping</strong>
+				<strong class="tooltip">Estimated Clipping<span class="classic">At the inverter limit, available AC power is estimated from DC power and rated inverter efficiency. Energy sales use delivered AC.</span></strong>
 				<p id="perClip"></p>
 			</div>
 			<br/>
@@ -497,34 +501,38 @@
 			<script type="text/javascript">
 				// Set values for this section.
 				gebi("projName").textContent = allInputData.modelName
-				gebi("climSource").textContent = allInputData.climateName
+				gebi("climSource").textContent = allInputData.climateName || "NSRDB GOES TMY"
 				gebi("sysSize").innerHTML = parseFloat(allInputData.systemSize)
 				gebi("invSize").innerHTML = parseFloat(allInputData.inverterSize)
 				gebi("perClip").innerHTML = (parseFloat(allOutputData.percentClipped).toFixed(1)) + "%"
 				gebi("purchCost").innerHTML = "$" + delimitNumbers(parseFloat(allInputData.installCost))
 				gebi("costperKWP").innerHTML = (parseFloat(allInputData.installCost)/parseFloat(allInputData.systemSize)).toFixed(0)
 				gebi("1yearKWH").innerHTML = delimitNumbers((parseFloat(allOutputData.oneYearGenerationWh)/1000).toFixed(0))
-				gebi("1yearSales").innerHTML = "$" + delimitNumbers(allOutputData.lifeGenerationDollars[0].toFixed(0))
+				// Older saved results included installation and first-year sales in one row.
+				const firstYear = allOutputData.netCashFlow.length > Number(allInputData.lifeSpan) ? 1 : 0
+				gebi("1yearSales").innerHTML = "$" + delimitNumbers(allOutputData.lifeGenerationDollars[firstYear].toFixed(0))
 				gebi("1yearOM").innerHTML = "$" + delimitNumbers(parseFloat(allInputData.omCost).toFixed(0))
 				gebi("lifeKWH").innerHTML = delimitNumbers((parseFloat(allOutputData.lifeGenerationWh)/1000).toFixed(0))
 				gebi("lifeOM").innerHTML = "$" + delimitNumbers((parseFloat(allInputData.omCost)*parseFloat(allInputData.lifeSpan)).toFixed(0))
 				gebi("lifeEnergy").innerHTML = "$" + delimitNumbers(allOutputData.lifeEnergySales.toFixed(0))
-				gebi("ROI").innerHTML = parseFloat(allOutputData.ROI).toFixed(3)
-				gebi("NPV").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.NPV.toFixed(0)))
-				gebi("NPV").innerHTML = "$" + delimitNumbers(parseFloat(allOutputData.NPV.toFixed(0)))
-				gebi("IRR").innerHTML = parseFloat(allOutputData.IRR)
+				function formatReturn(value) {
+					return Number.isFinite(value) ? value.toFixed(3) : "N/A"
+				}
+				gebi("ROI").textContent = formatReturn(allOutputData.ROI)
+				gebi("NPV").textContent = "$" + delimitNumbers(allOutputData.NPV.toFixed(0))
+				gebi("IRR").textContent = formatReturn(allOutputData.IRR)
 			</script>
 		</div>
-		<p class="reportTitle">Hourly Solar Generation</p>
+		<p class="reportTitle">{{ 'Daily Average' if allInputDataDict.simLengthUnits == 'days' else 'Hourly' if allInputDataDict.simLengthUnits == 'hours' else 'Minute' }} Solar Generation</p>
 		<div id="powerGenerationReport" class="tightContent">
 			<div id="powerTimeSeries"></div>
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"series":{"animation":false,"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"enableMouseTracking":false, "marker":{"enabled":false}}},
+					"plotOptions":{"series":{"animation":false,"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"enableMouseTracking":false, "marker":{"enabled":singlePoint}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray",
 						"dateTimeLabelFormats":{ month: '%b', year: ''}},
 					"title":{"text":null},
-					"series": [{"marker":{"enabled":false},"color":"pink","data":allOutputData.powerOutputAc,"name":"Generated in DC"},{"marker":{"enabled":false},"color":"red","data":allOutputData.InvClipped,"name":"After DC-AC Conversion", "visible":true}],
+					"series": [{"marker":{"enabled":singlePoint},"color":"pink","data":allOutputData.powerOutputAc,"name":"Estimated AC before clipping"},{"marker":{"enabled":singlePoint},"color":"red","data":allOutputData.InvClipped,"name":"Delivered AC", "visible":true}],
 					"yAxis":{"title":{"text":"Power (W-AC)","style":{"color":"gray"}},"plotLines":[{"color": "orange",
 						"dashStyle": "ShortDash",
 						"width": 2,
@@ -544,7 +552,7 @@
 			<div id="monthlyPerformanceDiv"></div>
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"line":{"marker":{"enabled":false}}},
+					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"line":{"marker":{"enabled":singlePoint}}},
 					"xAxis":{"type":"category","tickColor":"gray","lineColor":"gray"},
 					"title":{"text":null},
 					"series":[{"name":"Energy Generated", "color":"orange", "data":allOutputData.monthlyGeneration, "dataLabels":{"enabled":false}}],
@@ -581,10 +589,11 @@
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":"normal"},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","lineColor":"gray","tickInterval":1,"minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"ROI:" + allOutputData.ROI.toFixed(3) + ", NPV:$" + delimitNumbers(allOutputData.NPV.toFixed(0)) + ", IRR:" + allOutputData.IRR, "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"ROI " + gebi("ROI").textContent + ", NPV " + gebi("NPV").textContent + ", IRR " + gebi("IRR").textContent, "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[{"name":"Energy Sales", "data":allOutputData.lifeGenerationDollars},
 						{"name":"Op. and Maint. Costs", "data":allOutputData.lifeOmCosts},
 						{"name":"Purchase Costs", "data":allOutputData.lifePurchaseCosts},
+						{"name":"SREC Income", "data":allOutputData.srecCashFlow},
 						{"name":"Net", "type":"spline", "data":allOutputData.netCashFlow},
 						{"name":"Cumulative", "type":"spline", "data":allOutputData.cumCashFlow}],
 					"yAxis":{"title":{"text":"Income ($)","style":{"color":"gray"}}},
@@ -613,8 +622,9 @@
 			<table id="annualSummaryTable">
 			</table>
 			<script>
-				insertMetric("annualSummaryTable","Year", Array.apply(null, {length: parseFloat(allInputData.lifeSpan)}).map(Number.call, Number))
+				insertMetric("annualSummaryTable","Year", allOutputData.netCashFlow.map(function(value, year){return year}))
 				insertMetric("annualSummaryTable","Generation Income", allOutputData.lifeGenerationDollars)
+				insertMetric("annualSummaryTable","SREC Income", allOutputData.srecCashFlow)
 				insertMetric("annualSummaryTable","Purchase Costs", allOutputData.lifePurchaseCosts)
 				insertMetric("annualSummaryTable","Op. and Maint. Costs", allOutputData.lifeOmCosts)
 				insertMetric("annualSummaryTable","Net Income", allOutputData.netCashFlow)
@@ -626,8 +636,8 @@
 			<div id="irradianceChartDiv"></div>
 			<script>
 				irradianceSeriesData = [
-					{"name":"Plane of Array Irradiance","marker":{"enabled":false},"color":"gold","data":allOutputData.climate["Plane of Array Irradiance (W/m^2)"],"visible":true},
-					{"name":"Global Horizontal Radiation","marker":{"enabled":false},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Radiation (W/m^2)"],"visible":true} ]
+					{"name":"Plane of Array Irradiance","marker":{"enabled":singlePoint},"color":"gold","data":allOutputData.climate["Plane of Array Irradiance (W/m^2)"],"visible":true},
+					{"name":"Global Horizontal Radiation","marker":{"enabled":singlePoint},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Radiation (W/m^2)"] || allOutputData.climate["Global Horizonal Irradiance (W/m^2)"],"visible":true} ]
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":true}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray",
@@ -645,16 +655,16 @@
 			<div id="climateChartDiv"></div>
 			<script>
 				climateSeriesData = [
-					{"name":"Ambient Temperature (F)","marker":{"enabled":false},"color":"dimgray","data":allOutputData.climate["Ambient Temperature (F)"]},
-					{"name":"Cell Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Cell Temperature (F)"]},
-					{"name":"Wind Speed (m/s)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Wind Speed (m/s)"]} ]
+					{"name":"Ambient Temperature (F)","marker":{"enabled":singlePoint},"color":"dimgray","data":allOutputData.climate["Ambient Temperature (F)"]},
+					{"name":"Cell Temperature (F)","marker":{"enabled":singlePoint},"color":"gainsboro","data":allOutputData.climate["Cell Temperature (F)"]},
+					{"name":"Wind Speed (m/s)","marker":{"enabled":singlePoint},"color":"darkgray","data":allOutputData.climate["Wind Speed (m/s)"]} ]
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},
+					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":singlePoint}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray",
 						"dateTimeLabelFormats":{ month: '%b', year: ''}},
 					"title":{"text":null},
 					"series":climateSeriesData,
-					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}, "min":0},
+					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -673,7 +683,6 @@
 					.attr("width", width)
 					.attr("height", height)
 				group = svg.append("g")
-				group.attr("transorm", "scale(.2, .2)")
 				d3.json('{{pathPrefix}}/static/state_boundaries.json', function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
@@ -682,21 +691,14 @@
 						.attr('id', function(d){return d.properties.name.replace(/\s+/g, '')})
 						.style('fill', 'gray')
 						.style('stroke', 'white')
-						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
-					climate = allInputData.climateName
-					if (!climate) return
-					ST_NAME = climate.split("-")
-					ST = ST_NAME[0]
-					NAME = ST_NAME[1].replace("_"," ")
-					my_coords = projection(new_us_places[ST][NAME])
-					r = 5
-					circle = svg.append("circle")
-						.attr("cx", my_coords[0])
-						.attr("cy", my_coords[1])
-						.attr("r", 5)
-						.attr("class", "HighlightCircle")
-					circle.append("svg:title").text(climate)})
+						.style('stroke-width', 1)
+					var site = projection([allOutputData.longitude, allOutputData.latitude])
+					if (site) {
+						svg.append("circle").attr("cx", site[0]).attr("cy", site[1])
+							.attr("r", 5).attr("class", "HighlightCircle")
+							.append("svg:title").text(allOutputData.latitude + ", " + allOutputData.longitude)
+					}
+				})
 			</script>
 		</div>
 		{{ rawOutputFiles }}

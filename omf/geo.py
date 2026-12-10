@@ -4,6 +4,7 @@ shapes, GeoJSON export, and geographic lookup helpers.
 """
 import json, os, shutil, math, tempfile, random, webbrowser, re
 import pathlib
+from copy import deepcopy
 from os.path import join as pJoin
 from pyproj import Proj, transform, Transformer # Remove this import when deprecating other functions
 import pyproj
@@ -52,7 +53,7 @@ def latLonToStatePlane(lat, lon, epsg = None):
 	inProj = 'EPSG:4326'
 	outProj = 'EPSG:' + str(epsg)
 	transformer = Transformer.from_crs(inProj, outProj)
-	easting, northing = transformer.transform(lon, lat)
+	easting, northing = transformer.transform(lat, lon)
 	return (easting, northing)
 
 def dd2dms(dd):
@@ -65,10 +66,8 @@ def dd2dms(dd):
 
 def dms2dd(degrees, minutes, seconds, direction):
 	'Degree/minute/second to decimal degrees'
-	dd = float(degrees) + float(minutes)/60 + float(seconds)/(60*60);
-	if direction == 'E' or direction == 'N':
-		dd *= -1
-	return dd
+	dd = abs(float(degrees)) + float(minutes)/60 + float(seconds)/3600
+	return -dd if direction.upper() in ('W', 'S') else dd
 
 def openInGoogleMaps(lat, lon):
 	"Open a browser to the (lat, lon) in Google Maps"
@@ -161,7 +160,9 @@ def simplifiedOmdShape(pathToOmdFile, conversion=False):
 	numpyGraph = np.array([[node,
 		float(nxG.nodes[node]['pos'][0]), float(nxG.nodes[node]['pos'][1])]
 		for node in nx.get_node_attributes(nxG, 'pos')], dtype=object)
-	Kmean = KMeans(n_clusters=20)
+	# Co-located objects share a centroid. KMeans needs one distinct site per cluster.
+	site_count = len({(lat, lon) for _, lat, lon in numpyGraph})
+	Kmean = KMeans(n_clusters=min(20, site_count))
 	Kmean.fit(numpyGraph[:,1:3])
 
 	#Set up new graph with cluster centers as nodes to use in output
@@ -178,41 +179,18 @@ def simplifiedOmdShape(pathToOmdFile, conversion=False):
 			lineCount=0
 		)
 
-	#Create edges between cluster centers
-	for centerNode in clusterDict:
-		currentClusterGroup = clusterDict[centerNode]
-		nxG.add_node(
-			'centroid' + str(centerNode),
-			type='centroid',
-			pos=(centerNodes[centerNode][0], centerNodes[centerNode][1])
-		)
-		intraClusterLines = 0
-		for i in currentClusterGroup:
-			currentNode = i[0]
-			neighbors = nx.neighbors(nxG, currentNode)
-			for neighbor in neighbors:
-				#connect centroids
-				if nxG.nodes[neighbor]['type'] == 'centroid':
-					if ('centroid' + str(centerNode), neighbor) not in nx.edges(simplifiedGraph):
-						simplifiedGraph.add_edge(
-							'centroid' + str(centerNode),
-							neighbor,
-							type='centroidConnector',
-							lineCount=1
-						)
-					else:
-						simplifiedGraph['centroid' + str(centerNode)][neighbor]['lineCount'] += 1
-				#connect centroid to nodes in other clusters, which is replaced in subsequent loops
-				elif neighbor not in currentClusterGroup[:,0]:
-					nxG.add_edge(
-						'centroid'+str(centerNode),
-						neighbor,
-						type='centroidConnector'
-					)
-				else:
-					simplifiedGraph.nodes['centroid' + str(centerNode)]['lineCount'] +=1
-			if currentNode in simplifiedGraph:
-				simplifiedGraph.remove_node(currentNode)
+	# Count every undirected feeder edge once, including lines within a cluster.
+	centroid = {row[0]: 'centroid' + str(i) for i, rows in clusterDict.items() for row in rows}
+	for source, target in nxG.edges():
+		if source not in centroid or target not in centroid:
+			continue
+		u, v = centroid[source], centroid[target]
+		if u == v:
+			simplifiedGraph.nodes[u]['lineCount'] += 1
+		elif simplifiedGraph.has_edge(u, v):
+			simplifiedGraph[u][v]['lineCount'] += 1
+		else:
+			simplifiedGraph.add_edge(u, v, type='centroidConnector', lineCount=1)
 
 	#Add nodes and edges to dict with convex hull
 	for node in simplifiedGraph.nodes:
@@ -348,7 +326,7 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 	#Create the default tile
 	if not os.path.exists(outputPath):
 		os.makedirs(outputPath)
-	plt.savefig(pJoin(outputPath,'default.png'),frameon=False, pad_inches=0, bbox='tight')
+	fig.savefig(pJoin(outputPath, 'default.png'), dpi=100, transparent=True)
 	#map latlon to projection
 	epsg3857 = Proj(init='epsg:3857')
 	wgs84 = Proj(init='EPSG:4326')
@@ -356,7 +334,7 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 	for point in node_positions:
 		node_positions[point] = transform(wgs84,epsg3857,node_positions[point][1], node_positions[point][0])
 	#Go through each zoom level and create tiles for each area covering the feeder
-	nx.draw_networkx(nxG, pos=node_positions, nodelist=list(node_positions.keys()), with_labels=False, node_size=2, edge_size=1)
+	nx.draw_networkx(nxG.subgraph(node_positions), pos=node_positions, ax=ax, with_labels=False, node_size=2, width=1)
 	for zoomLevel in range(0,19):
 		#Boundaries covering the omd locations for the current zoom level
 		upperRightTile = tileXY(latitude_max, longitude_max, zoomLevel)
@@ -376,7 +354,8 @@ def rasterTilesFromOmd(pathToOmdFile, outputPath, conversion=False):
 				savePath=pJoin(outputPath,str(zoomLevel),str(tileX))
 				if not os.path.exists(savePath):
 					os.makedirs(savePath)
-				plt.savefig(pJoin(savePath,'%s.png' % str(tileY)),frameon=False, pad_inches=0, bbox='tight')
+				fig.savefig(pJoin(savePath, f'{tileY}.png'), dpi=100, transparent=True)
+	plt.close(fig)
 
 def getTileMapBounds(pathToTiles):
 	'''Helper function to pass custom tile lat/lon bounds for setting initial leaflet view for serveTiles'''
@@ -397,7 +376,8 @@ def getTileMapBounds(pathToTiles):
 
 def serveTiles(pathToTiles):
 	'''Flask server for raster tiles. Create the custom tileset with the rasterTilesFromOmd function'''
-	app = Flask('tileServer')
+	app = Flask(__name__)
+	pathToTiles = os.path.abspath(pathToTiles)
 	tileBounds = getTileMapBounds(pathToTiles)
 	@app.route('/', methods=['GET'])
 	def home():
@@ -482,33 +462,25 @@ def fixMissingNodes(pathToOmdFile, pathToCoordsOmdFile, outfilePath):
 	with open(pathToOmdFile) as inFile:
 		fullFile = json.load(inFile)
 		tree = fullFile['tree']
-	inGraph = feeder.treeToNxGraph(tree)
-
-	missingNodes = {}
-	edgeStr = "Placeholder"
-	node_positions = {nodewithPosition: inGraph.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')}
-	# print(nx.edges(inGraph))
-	for edge in nx.edges(inGraph):
-		try:
-			edgePairStr = str(edge)
-			edgeStr = str(edge[0])
-			validator = node_positions[edge[0]]
-			edgeStr = str(edge[1])
-			validator = inGraph.nodes[edge[1]]
-			validator = (node_positions[edge[0]] or inGraph.nodes[edge[1]])
-		except KeyError:
-			print("!!!KeyError occurred!!! for " + edgeStr + " in " + edgePairStr)
-			missingNodes[edgeStr] = "Missing"
-	
+	# Edges can reference missing objects at either end. Existing unpositioned
+	# objects keep their identity and electrical properties.
+	existing = {obj['name']: obj for obj in tree.values() if 'name' in obj and 'from' not in obj}
+	endpoints = {obj[field] for obj in tree.values() for field in ('from', 'to', 'parent') if obj.get(field) is not None}
+	next_key = max((int(k) for k in tree), default=0) + 1
 	with open(pathToCoordsOmdFile) as inFile2:
 		tree2 = json.load(inFile2)['tree']
-	for objectKey in tree2:
-		objectName = tree2[objectKey]['name']
-		if objectName in missingNodes.keys():
-			newObjectKey = str(len(tree)+1)
-			tree[newObjectKey] = tree2[objectKey]
-			missingNodes[objectName] = "Found in " + pathToCoordsOmdFile
-	# print(missingNodes)
+	for obj in tree2.values():
+		name = obj.get('name')
+		if name not in endpoints or 'from' in obj:
+			continue
+		if name in existing:
+			for field in ('latitude', 'longitude'):
+				if field in obj:
+					existing[name].setdefault(field, obj[field])
+		else:
+			tree[str(next_key)] = obj
+			existing[name] = obj
+			next_key += 1
 	fullFile['tree'] = tree
 	with open(outfilePath, 'w') as outFile:
 		json.dump(fullFile, outFile)
@@ -631,19 +603,16 @@ def createFixedLatLonOmd(pathToOmdFile, fixedLatLonDict, outfilePath, fixUndefin
 		tree = fullFile['tree']
 	badCoordObs = []
 	exceptNodes = []
-	for objectKey in tree:
-		objectName = tree[objectKey]['name']
-		if objectName in fixedLatLonDict.keys():
-			origLat = tree[objectKey].get('latitude', "N/A")
-			origLon = tree[objectKey].get('longitude', "N/A")
-			tree[objectKey]['latitude'] = str(fixedLatLonDict[objectName][0])
-			tree[objectKey]['longitude'] = str(fixedLatLonDict[objectName][1])
-			print("Changed " + objectName + " coordinates from (" + origLat + ", " + origLon + ") to (" + tree[objectKey]['latitude'] + ", " + tree[objectKey]['longitude'] + ")" )
-		else:
-			origLat = tree[objectKey].get('latitude', "N/A")
-			origLon = tree[objectKey].get('longitude', "N/A")
-			if origLat != "N/A" and origLon != "N/A":
-				badCoordObs.append(objectName)
+	for obj in tree.values():
+		name = obj.get('name')
+		if name is None:
+			continue
+		if name in fixedLatLonDict:
+			lat, lon = fixedLatLonDict[name]
+			obj['latitude'] = str(lat)
+			obj['longitude'] = str(lon)
+		elif 'from' not in obj and ('latitude' not in obj or 'longitude' not in obj):
+			badCoordObs.append(name)
 	fullFile['tree'] = tree
 	with open(outfilePath, 'w') as outFile:
 		json.dump(fullFile, outFile)
@@ -773,7 +742,7 @@ def convert_omd_to_featurecollection(omd):
 	# - Add non-tree data
 	for k, v in omd.items():
 		if k != 'tree':
-			meta_feature['properties'][k] = v
+			meta_feature['properties'][k] = deepcopy(v)
 	# - Add tree data
 	name_to_treekey = NameToTreeKeyMap(omd)
 	for k, v in omd['tree'].items():
@@ -781,7 +750,8 @@ def convert_omd_to_featurecollection(omd):
 		feature = {'type': 'Feature', 'properties': {'treeKey': str(k)}}
 		# - The "geo_py_validation_status" property should be kept in the "treeProps" namespace so that the user can delete the property in the
 		#   front-end if they want. It's NOT a meta-property
-		feature['properties']['treeProps'] = v
+		feature['properties']['treeProps'] = {prop: deepcopy(value) for prop, value in v.items()
+			if prop not in ('latitude', 'longitude')}
 		if 'from' in v and 'to' in v:
 			src_key = name_to_treekey.get_key(v['from'], v)
 			src_lon = float(omd['tree'][src_key]['longitude'])
@@ -797,12 +767,6 @@ def convert_omd_to_featurecollection(omd):
 				coordinates = [float(v['longitude']), float(v['latitude'])]
 			feature['geometry'] = {'coordinates': coordinates, 'type': 'Point'}
 		feature_collection['features'].append(feature)
-	# - I iterate again at the end to remove "latitude" and "longitude" because a line may need to get coordinates from a node before I remove the
-	#   node's coordinates
-	for k, v in omd['tree'].items():
-		for prop in ['latitude', 'longitude']:
-			if prop in v:
-				del v[prop]
 	return feature_collection
 
 
@@ -821,21 +785,19 @@ def convert_featurecollection_to_omd(feature_collection):
 		if f['properties']['treeKey'] == 'omd':
 			for k, v in f['properties'].items():
 				if k != 'treeKey':
-					omd[k] = v
+					omd[k] = deepcopy(v)
 		# - Remove parent-child lines entirely in case they still exist
 		elif f['properties']['treeProps'].get('type') == 'parentChild':
 			continue
 		else:
-			# - Ignore 'latitude' and 'longitude' properties present in the <Feature>['properties]['treeProps'] dict
-			for p in ['latitude', 'longitude']:
-				if p in f['properties']['treeProps']:
-					del f['properties']['treeProps'][p]
-			# - Add coordinates if we should
-			if f['geometry']['type'] == 'Point':
-				if not _is_configuration_or_special_node(f['properties']['treeProps']):
-					f['properties']['treeProps']['latitude'] = float(f['geometry']['coordinates'][1])
-					f['properties']['treeProps']['longitude'] = float(f['geometry']['coordinates'][0])
-			omd['tree'][str(f['properties']['treeKey'])] = f['properties']['treeProps']
+			props = deepcopy(f['properties']['treeProps'])
+			# Geometry is authoritative. Leave the caller's feature collection intact.
+			props.pop('latitude', None)
+			props.pop('longitude', None)
+			if f['geometry']['type'] == 'Point' and not _is_configuration_or_special_node(props):
+				props['latitude'] = float(f['geometry']['coordinates'][1])
+				props['longitude'] = float(f['geometry']['coordinates'][0])
+			omd['tree'][str(f['properties']['treeKey'])] = props
 	return omd
 
 
@@ -1059,7 +1021,7 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 						y = (y - y_subtrahend) + center[0]
 					d['longitude'] = x
 					d['latitude'] = y
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					pass
 	name_to_treekey = NameToTreeKeyMap(omd)
 	graph = nx.Graph()
@@ -1129,13 +1091,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 					lat = float(obj['latitude'])
 					if not (18 <= lat <= 72):
 						raise ValueError
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lat = float(parent['latitude'])
 							if not (18 <= parent_lat <= 72):
 								raise ValueError
-						except (KeyError, ValueError) as e:
+						except (KeyError, TypeError, ValueError) as e:
 							parent_lat = float(pos[parent_key][0]) + avg_lat
 							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
 							if 'from' not in obj and 'to' not in obj:
@@ -1147,13 +1109,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 					lon = float(obj['longitude'])
 					if not (-172 <= lon <= -66):
 						raise ValueError
-				except (KeyError, ValueError) as e:
+				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lon = float(parent['longitude'])
 							if not (-172 <= parent_lon <= -66):
 								raise ValueError
-						except (KeyError, ValueError) as e:
+						except (KeyError, TypeError, ValueError) as e:
 							parent_lon = float(pos[parent_key][1]) + avg_lon
 							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
 							if 'from' not in obj and 'to' not in obj:
@@ -1189,6 +1151,8 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 	for d in omd['tree'].values():
 		try:
 			lat = float(d['latitude'])
+			if not math.isfinite(lat):
+				raise ValueError
 			if min_lat is not None:
 				if lat >= min_lat:
 					if max_lat is not None:
@@ -1202,10 +1166,12 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 						lats.append(lat)
 				else:
 					lats.append(lat)
-		except (KeyError, ValueError) as e:
+		except (KeyError, TypeError, ValueError) as e:
 			pass
 		try:
 			lon = float(d['longitude'])
+			if not math.isfinite(lon):
+				raise ValueError
 			if min_lon is not None:
 				if lon >= min_lon:
 					if max_lon is not None:
@@ -1219,7 +1185,7 @@ def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=
 						lons.append(lon)
 				else:
 					lons.append(lon)
-		except (KeyError, ValueError) as e:
+		except (KeyError, TypeError, ValueError) as e:
 			pass
 	min_lat = min(lats, default=None)
 	max_lat = max(lats, default=None)
@@ -1304,9 +1270,9 @@ def _validate_transform_wgs84_coordinates_arguments(center, vertical_translation
 		except:
 			center = None
 	try:
-		center[0] = float(center[0])
-		center[1] = float(center[1])
-	except:
+		lat, lon = center
+		center = (float(lat), float(lon))
+	except (TypeError, ValueError):
 		center = None
 	try:
 		vertical_translation = float(vertical_translation)

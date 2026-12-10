@@ -67,33 +67,37 @@ def parse_complex(x):
     """
     Parse complex data into an OMF-friendly representation.
     """
-    if 'd' not in x:
-        return complex(x) if x != '+0+0i' else complex(0)
-    else:
-        polar = complex(x.replace('d', 'j'))
-        h = polar.real
-        rad = math.radians(polar.imag)
-        transformed = complex(h*math.cos(rad), h*math.sin(rad))
-        return transformed
+    value = str(x).strip()
+    if value.endswith('d'):
+        polar = complex(value[:-1] + 'j')
+        radians = math.radians(polar.imag)
+        return polar.real * complex(math.cos(radians), math.sin(radians))
+    return complex(value.replace('i', 'j'))
 
 def respect_pf(x, constant_pf):
-	"""
-	Perform respect pf processing for the phase balance model.
-	"""
-	m = parse_complex(x)
-	rating_VA = m.real
-	if constant_pf < 1:
-		# Lagging PF setting on inverters.
-		newWatts = constant_pf * rating_VA
-		newVARs = math.sqrt(rating_VA**2 - newWatts**2)
-		new_complex = complex(newWatts, newVARs)
-		return "{}+{}j".format(new_complex.real, new_complex.imag)
-	elif constant_pf > 1:
-		# Leaing PF setting on inverters.
-		newWatts = (2 - constant_pf) * rating_VA
-		newVARs = math.sqrt(rating_VA**2 - newWatts**2)
-		new_complex = complex(newWatts, newVARs)
-		return "{}{}j".format(new_complex.real, new_complex.imag)
+	"""Write the signed Delta PV load setpoint in GridLAB-D rectangular notation."""
+	if not 0 < constant_pf < 2:
+		raise ValueError('Constant power factor must be greater than 0 and less than 2.')
+	base = parse_complex(str(x).replace('i', 'j')).real
+	factor = constant_pf if constant_pf <= 1 else 2 - constant_pf
+	watts = base * factor
+	varsMagnitude = abs(base) * math.sqrt(1 - factor**2)
+	reactive = -varsMagnitude if constant_pf > 1 else varsMagnitude
+	return f'{watts}{reactive:+}j'
+
+
+def _setPVLoads(tree, strategy, setting):
+	"""Tag the Delta PV loads and apply a constant factor to each populated phase."""
+	for obj in tree.values():
+		if obj.get('object') != 'load' or 'PV' not in obj.get('groupid', ''):
+			continue
+		if strategy == 'constant':
+			for phase in 'ABC':
+				key = 'constant_power_' + phase
+				if obj.get(key, '') != '':
+					obj[key] = respect_pf(obj[key], float(setting))
+		obj['groupid'] = 'PV'
+
 
 def work(modelDir, ind):
 	''' Run the model in its directory. '''
@@ -113,7 +117,15 @@ def work(modelDir, ind):
 	customColormapValue = True if ind.get("customColormap", "True") == "True" else False
 
 	# -------------------------- BASE CHART --------------------------- #
-	with open(pJoin(modelDir, [x for x in os.listdir(modelDir) if x.endswith('.omd')][0])) as f:
+	feeders = [name for name in os.listdir(modelDir)
+		if name.endswith('.omd') and name not in ('_controlled.omd', '_solar.omd')]
+	selected = ind.get('feederName1', '') + '.omd'
+	if selected not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for phase balance.')
+		selected = feeders[0]
+		ind['feederName1'] = selected[:-4]
+	with open(pJoin(modelDir, selected)) as f:
 		tree_base = json.load(f)['tree']
 	
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
@@ -156,20 +168,7 @@ def work(modelDir, ind):
 	with open(omdPath) as f:
 		tree_controlled = json.load(f)['tree']
 	
-	constant_pf = float(ind['constant_pf'])
-	for k, v in tree_controlled.items():
-		if ('PV' in v.get('groupid', '')) and v.get('object', '') == 'load':
-			if ind['strategy'] == 'constant':
-				if v.get('constant_power_C', '') != '':
-					v['constant_power_C'] = respect_pf(v['constant_power_C'], constant_pf)
-				elif v.get('constant_power_B', '') != '':
-					v['constant_power_B'] = respect_pf(v['constant_power_B'], constant_pf)
-				elif v.get('constant_power_A', '') != '':
-					v['constant_power_A'] = respect_pf(v['constant_power_A'], constant_pf)
-			
-			v['groupid'] = 'PV'
-
-
+	_setPVLoads(tree_controlled, ind['strategy'], ind.get('constant_pf'))
 	tree_controlled = _addCollectors(tree_controlled, suffix=controlled_suffix, pvConnection=ind['pvConnection'])
 	
 	with open(pJoin(modelDir, '_controlled.glm'), 'w') as f:
@@ -288,11 +287,8 @@ def work(modelDir, ind):
 		'solar': _readCSV('substation_power' + solar_suffix + '.csv', voltage=False),
 		'controlled': _readCSV('substation_power' + controlled_suffix + '.csv', voltage=False),
 	}
-	o['service_cost']['power_factor'] = {
-		'base': n(pf(sub_df['base']['real'].sum(), sub_df['base']['imag'].sum())),
-		'solar': n(pf(sub_df['solar']['real'].sum(), sub_df['solar']['imag'].sum())),
-		'controlled': n(pf(sub_df['controlled']['real'].sum(), sub_df['controlled']['imag'].sum()))
-	}
+	power_factors = {case: pf(df['real'].sum(), df['imag'].sum()) for case, df in sub_df.items()}
+	o['service_cost']['power_factor'] = {case: f'{factor:.4f}' for case, factor in power_factors.items()}
 	# ----------------------------------------------------------------------- #
 	
 	# -------------------------- INVERTER TABLE ----------------------------- #
@@ -341,13 +337,12 @@ def work(modelDir, ind):
 				df_v = df_v.join(df_phase)
 		df_vs[suffix] = df_v
 
-	motor_names = [motor for motor, r in df_v.iterrows()]
 
 	all_motor_unbalance = {}
 	for suffix in [base_suffix, solar_suffix, controlled_suffix]:
-		df_all_motors = pd.DataFrame()
-
-		df_all_motors = _readVoltage(pJoin(modelDir, 'voltDump' + suffix + '.csv'), motor_names, ind['objectiveFunction'])
+		power = df_vs[suffix]
+		df_all_motors = _readVoltage(pJoin(modelDir, 'voltDump' + suffix + '.csv'), power.index, ind['objectiveFunction'])
+		df_all_motors = df_all_motors.join(power, on='node_name')
 		
 		o['motor_table' + suffix] = ''.join([(
 			"<tr>"
@@ -358,11 +353,11 @@ def work(modelDir, ind):
 				"<td {9}>{0}</td><td {9}>{1}</td><td {9}>{2}</td><td {9}>{3}</td><td {9}>{4}</td><td {9}>{5}</td><td {9}>{6}</td><td {9}>{7}</td><td {9}>{8}</td>"
 			"</tr>"
 		).format(html.escape(str(r['node_name'])), 
-					n(r2['A_real'] + r2['B_real'] + r2['C_real']),
-					n(r2['A_imag'] + r2['B_imag'] + r2['C_imag']),
+					n(r['A_real'] + r['B_real'] + r['C_real']),
+					n(r['A_imag'] + r['B_imag'] + r['C_imag']),
 					n(r['voltA']), n(r['voltB']), n(r['voltC']), 
 					n(r['unbalance']), n(motor_efficiency(r['unbalance'])), n(lifespan(r['unbalance'], ind)), "style='background:yellow'") 
-				for (i, r), (j, r2) in zip(df_all_motors.iterrows(), df_vs[suffix].iterrows()) if r2['A_real'] > 0.0])
+				for i, r in df_all_motors.iterrows() if r['A_real'] > 0.0])
 		#HACK: we only check for non-zero real power.
 		all_motor_unbalance[suffix] = [r['unbalance'] for i, r in df_all_motors.iterrows()]
 
@@ -372,8 +367,9 @@ def work(modelDir, ind):
 	# ----------------------------------------------------------------------- #
 
 	# ---------------------------- COST TABLE ------------------------------- #
-	cost = float(ind['productionCost'])
-	revenue = float(ind['retailCost'])
+	# Apply the per-kWh tariffs to one hour at the recorded watt levels.
+	cost = float(ind['productionCost']) / 1000
+	revenue = float(ind['retailCost']) / 1000
 	pf_p = float(ind['pf_penalty'])
 	pf_t = float(ind['pf_threshold'])
 	motor_v = float(ind['motor_value'])
@@ -390,9 +386,7 @@ def work(modelDir, ind):
 			'controlled': '$' + n(revenue*floats(o['service_cost']['load']['controlled']) - cost*floats(o['service_cost']['distributed_gen']['controlled'])),
 		},
 		'pf_penalty': {
-			'base': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['base']) <= pf_t else 0),
-			'solar': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['solar']) <= pf_t else 0),
-			'controlled': '-$' + n(pf_p if floats(o['service_cost']['power_factor']['controlled']) <= pf_t else 0),
+			case: '-$' + n(pf_p if factor <= pf_t else 0) for case, factor in power_factors.items()
 		},
 		'motor_inefficiency': {
 			'base': '-$' + n(motor_v*len([m for m in all_motor_unbalance['_base']])),
@@ -494,7 +488,7 @@ def _readVoltage(filename, motor_names, objectiveFunction):
 	Internal helper for phase balance read voltage processing.
 	"""
 	return_df = pd.DataFrame()
-	df = pd.read_csv(filename, skiprows=1)
+	df = pd.read_csv(filename, skiprows=1, dtype={'node_name': str}, keep_default_na=False)
 	df_motors = df[df['node_name'].isin(motor_names)]
 	return_df['node_name'] = df_motors['node_name']
 	for phase in ['voltA', 'voltB', 'voltC']:
@@ -533,10 +527,8 @@ def _readCSV(filename, voltage=True):
 	"""
 	Internal helper for phase balance read csv processing.
 	"""
-	df = pd.read_csv(filename, skiprows=8)
-	df = df.T
-	if voltage:
-		df = df[df.columns[:-2]]
+	# Snapshot reports use the first reading even if the recorder writes only one row.
+	df = pd.read_csv(filename, skiprows=8, nrows=1).T
 	df = df[~df.index.str.startswith('#')]
 	df[0] = [parse_complex(i) for i in df[0]]
 	df['imag'] = df[0].to_numpy().imag

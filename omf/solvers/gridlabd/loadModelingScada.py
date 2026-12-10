@@ -32,74 +32,44 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	playerKey = maxKey + 2
 	tree[maxKey+1] = classOb
 	tree[playerKey] = playerOb
-	# Make loads reference player.
-	loadTemplate = {"object": "triplex_load",
-		"power_pf_12": "0.95",
-		"impedance_pf_12": "0.98",
-		"power_pf_12": "0.90",
-		"impedance_fraction_12": "0.7",
-		"power_fraction_12": "0.3"}
-	loadTemplateR = {"object": "load",
-		"impedance_pf_A": "0.98",
-		"impedance_pf_B": "0.98",
-		"impedance_pf_C": "0.98",
-		"power_pf_A": "0.90",
-		"power_pf_B": "0.90",
-		"power_pf_C": "0.90",
-		"impedance_fraction_A": "0.7",
-		"impedance_fraction_B": "0.7",
-		"impedance_fraction_C": "0.7",
-		"power_fraction_A": "0.3",
-		"power_fraction_B": "0.3",
-		"power_fraction_C": "0.3"}		
-	for key in tree:
-		ob = tree[key]
-		if ob.get("object","") in ("triplex_node", "triplex_load") and (ob.get("power_12") or ob.get("base_power_12")):
-			# Add to triplex_nodes.
-			newOb = dict(loadTemplate)
-			newOb["name"] = ob.get("name", "")
-			newOb["parent"] = ob.get("parent", "")
-			newOb["phases"] = ob.get("phases", "")
-			newOb["nominal_voltage"] = ob.get("nominal_voltage","")
-			newOb["latitude"] = ob.get("latitude","0")
-			newOb["longitude"] = ob.get("longitude","0")
-			oldPow = ob.get("power_12","").replace("j","d")
-			if not oldPow:
-				oldPow = ob.get("base_power_12")
-				if "scadaloads.value*" in oldPow:
-					oldPow = oldPow[17:]
-			pythagPower = gridlabd._strClean(oldPow)
-			newOb["base_power_12"] = "scadaLoads.value*" + str(pythagPower)
-			tree[key] = newOb
-		elif ob.get("object","") == "load":
-			# Add to residential_loads too.
-			newOb = dict(loadTemplateR)
-			newOb["name"] = ob.get("name", "")
-			newOb["parent"] = ob.get("parent", "")
-			newOb["phases"] = ob.get("phases", "")
-			newOb["load_class"] = ob.get("load_class", "")
-			newOb["nominal_voltage"] = ob.get("nominal_voltage","")
-			newOb["latitude"] = ob.get("latitude","0")
-			newOb["longitude"] = ob.get("longitude","0")
-			try:
-				oldPow = ob.get("constant_power_A","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_A"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			try:
-				oldPow = ob.get("constant_power_B","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_B"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			try:
-				oldPow = ob.get("constant_power_C","").replace("j","d")
-				pythagPower = gridlabd._strClean(oldPow)
-				newOb["base_power_C"] = "scadaLoads.value*" + str(pythagPower)
-			except:
-				pass
-			tree[key] = newOb
+	def player_power(value):
+		# Rectangular power is P+jQ. A GridLAB-D value ending in d is
+		# already in magnitude/angle form and _strClean returns its magnitude.
+		text = str(value).strip()
+		if text.lower().startswith('scadaloads.value*'):
+			text = text.split('*', 1)[1]
+		magnitude = abs(complex(text)) if text.endswith('j') else gridlabd._strClean(text)
+		return f'scadaLoads.value*{magnitude}'
+
+	for key, ob in tree.items():
+		if ob.get("object") in ("triplex_node", "triplex_load"):
+			phases = ("12",)
+			source = "power_"
+		elif ob.get("object") == "load":
+			phases = ("A", "B", "C")
+			source = "constant_power_"
+		else:
+			continue
+		# Only build a ZIP model for phases with an actual load. Keep
+		# junctions and loads without power measurements intact.
+		converted = {}
+		for phase in phases:
+			value = ob.get(source + phase)
+			if value in (None, ""):
+				value = ob.get("base_power_" + phase)
+			if value in (None, ""):
+				continue
+			converted["base_power_" + phase] = player_power(value)
+			converted["impedance_pf_" + phase] = "0.98"
+			converted["power_pf_" + phase] = "0.90"
+			converted["impedance_fraction_" + phase] = "0.7"
+			converted["power_fraction_" + phase] = "0.3"
+		if converted:
+			for field in ("name", "parent", "phases", "load_class", "nominal_voltage", "latitude", "longitude"):
+				if field in ob:
+					converted[field] = ob[field]
+			converted["object"] = "triplex_load" if source == "power_" else "load"
+			tree[key] = converted
 	# Convert swing bus to a meter.
 	for key in tree:
 		if tree[key].get('bustype','').lower() == 'swing' and tree[key].get('object','') != 'meter':
@@ -126,17 +96,25 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 		print("Goal of calibration: Error: %s, Iterations: <%s, trim: %s"%(calibrateError[0], calibrateError[1], trim))
 		output = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		outRealPow = output["caliSub.csv"]["measured_real_power"][trim:simLength]
-		outImagPower = output["caliSub.csv"]["measured_reactive_power"][trim:simLength]
-		outAppPowerKw = [(x[0]**2 + x[1]**2)**0.5/1000 for x in zip(outRealPow, outImagPower)]
+		def measuredKw(watts):
+			# Compare real power across the same post-warmup samples on every pass.
+			if len(watts) != len(scadaSubPower) or not np.isfinite(watts).all():
+				raise ValueError("Substation real power must cover the full SCADA calibration period.")
+			return sum(watts) / 1000
 		lastFile = "subScada.player"
 		nextFile = "subScadaCalibrated.player"
-		nextPower = outAppPowerKw
-		error = (sum(outRealPow)/1000-sum(scadaSubPower))/sum(scadaSubPower)
+		targetKw = sum(scadaSubPower)
+		measured = measuredKw(outRealPow)
+		error = (measured - targetKw) / targetKw
 		iteration = 1
+		SCAL_CONST = 1.0
+		outRealPowIter = outRealPow
 		print("First error:", error)
 		while abs(error)>calibrateError[0] and iteration<calibrateError[1]:
 			# Run calibration and iterate up to 5 times.
-			SCAL_CONST = sum(scadaSubPower)/sum(nextPower)
+			if measured == 0:
+				raise ValueError("Cannot scale a feeder with zero total real power.")
+			SCAL_CONST = targetKw / measured
 			print("Calibrating & running again... Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),6)), str(iteration), round(SCAL_CONST,6)))
 			newPlayData = []
 			with open(pJoin(pJoin(workDir,"gridlabD"), lastFile), "r") as playerFile:
@@ -150,32 +128,28 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			tree[outputRecorderKey]["file"] = "caliSubCheck.csv"
 			nextOutput = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 			outRealPowIter = nextOutput["caliSubCheck.csv"]["measured_real_power"][trim:simLength]
-			outImagPowerIter = nextOutput["caliSubCheck.csv"]["measured_reactive_power"][trim:simLength]
-			nextAppKw = [(x[0]**2 + x[1]**2)**0.5/1000
-				for x in zip(outRealPowIter, outImagPowerIter)]
 			lastFile = nextFile
 			nextFile = "subScadaCalibrated"+str(iteration)+".player"
-			nextPower = nextAppKw
-			# Compute error and iterate.
-			error = (sum(outRealPowIter)/1000-sum(scadaSubPower))/sum(scadaSubPower)
+			measured = measuredKw(outRealPowIter)
+			error = (measured - targetKw) / targetKw
 			iteration+=1
-		else:
-			if iteration==1: outRealPowIter = outRealPow
-			SCAL_CONST = 1.0
 		print("Calibration done: Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),2)), str(iteration), round(SCAL_CONST,2)))
 		return outRealPow, outRealPowIter, lastFile, iteration
-	outRealPow, outRealPowIter, lastFile, iteration = runPowerflowIter(tree,scadaSubPower[trim:simLength])
-	caliPowVectors = [[float(element) for element in scadaSubPower[trim:simLength]], [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
+	target = scadaSubPower[trim:simLength]
+	if len(target) != simLength - trim or not target or sum(target) == 0:
+		raise ValueError('SCADA readings must cover the calibration period with nonzero total power.')
+	outRealPow, outRealPowIter, lastFile, iteration = runPowerflowIter(tree, target)
+	caliPowVectors = [target, [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
 	labels = ["scadaSubPower","initialGuess","finalGuess"]
 	colors = ['red','lightblue','blue']
-	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration+1)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
+	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
 	# Trimming vectors to make them all the same length as the smallest vector
 	minCaliPowVecLen = min(len(caliPowVectors[0]), len(caliPowVectors[1]), len(caliPowVectors[2]))
 	caliPowVectors[0] = caliPowVectors[0][:minCaliPowVecLen]
 	caliPowVectors[1] = caliPowVectors[1][:minCaliPowVecLen]
 	caliPowVectors[2] = caliPowVectors[2][:minCaliPowVecLen]
 	print("Len:", len(caliPowVectors[0]), len(caliPowVectors[1]), len(caliPowVectors[2]))
-	plotLine(workDir, caliPowVectors, chartData, simStartDate['Date']+dt.timedelta(hours=trim), simLengthUnits)
+	plotLine(workDir, caliPowVectors, chartData, simStartDate['Date'] + dt.timedelta(**{simLengthUnits: trim}), simLengthUnits)
 	# Write the final output.
 	with open(pJoin(pJoin(workDir,"gridlabD"),lastFile)) as f:
 		playerString = f.read()
@@ -185,26 +159,35 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 		json.dump(feederJson, outJson, indent=4)
 	return
 
-def _processScadaData(workDir,scadaPath, simStartDate, simLengthUnits):
-	'''generate a SCADA player file from raw SCADA data'''
+def readScadaSamples(scadaFile):
+	"""Read the timestamp and power columns shared by SCADA uploads and calibration."""
+	delimiter = '\t' if '\t' in scadaFile.readline() else ','
+	scadaFile.seek(0)
+	reader = csv.DictReader(scadaFile, delimiter=delimiter)
+	if reader.fieldnames:
+		reader.fieldnames = [name.lstrip('\ufeff').strip() for name in reader.fieldnames]
+	samples = [(dt.datetime.strptime(row['timestamp'], '%m/%d/%Y %H:%M:%S'), float(row['power']))
+		for row in reader]
+	if not samples or not all(np.isfinite(power) for _, power in samples):
+		raise ValueError('SCADA calibration requires finite power measurements.')
+	return sorted(samples, key=lambda sample: sample[0])
+
+
+def _processScadaData(workDir, scadaPath, simStartDate, simLengthUnits):
+	"""Use the same chronological readings for the player and the calibration target."""
 	with open(scadaPath, newline='') as scadaFile:
-		scadaReader = csv.DictReader(scadaFile, delimiter='\t')
-		allData = [row for row in scadaReader]
-	scadaSubPower = [float(row["power"]) for row in allData]
-	firstDateTime = dt.datetime.strptime(allData[0]["timestamp"], "%m/%d/%Y %H:%M:%S")
-	# Write the player.
-	maxPower = max(scadaSubPower)
-	start = 0
-	with open(pJoin(workDir,"subScada.player"),"w") as playFile:
-		for i,row in enumerate(allData):
-			timestamp = dt.datetime.strptime(row["timestamp"], "%m/%d/%Y %H:%M:%S")
-			if timestamp >= simStartDate['Date']:
-				if start == 0: start = i
-				power = float(row["power"]) / maxPower
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(power) + "\n"
-				playFile.write(line)
-	# TODO: add simulation unit parsing.
-	return scadaSubPower[start:]
+		samples = readScadaSamples(scadaFile)
+	selected = [(stamp, power) for stamp, power in samples if stamp >= simStartDate['Date']]
+	if not selected:
+		raise ValueError('No SCADA readings at or after the simulation start.')
+	maxPower = max(power for _, power in samples)
+	if maxPower == 0:
+		raise ValueError('Cannot normalize a SCADA profile with a zero peak.')
+	with open(pJoin(workDir, 'subScada.player'), 'w') as playFile:
+		for stamp, power in selected:
+			playFile.write(f"{stamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{power / maxPower}\n")
+	return [power for _, power in selected]
+
 
 def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simStartDate, simLength, simLengthUnits):
 	'''read voltage vectors of 3 different phases, run gridlabd, and attach output to the feeder.'''
@@ -280,12 +263,12 @@ def plotLine(workDir, powerVec, chartData, startTime, simLengthUnits):
 	plt.title(chartData['Title'], fontsize=12)
 	plt.xlabel("Time "+"("+chartData.get('timeZone','')+")")
 	plt.ylabel(chartData.get('yAxis','Real Power (kW)'))
-	if str(type(chartData['labels'])) == "<type \'list\'>": timeLength = len(powerVec[0])
+	if isinstance(chartData['labels'], list): timeLength = len(powerVec[0])
 	else: timeLength = len(powerVec)
 	if simLengthUnits == 'hours': x = np.array([(startTime+dt.timedelta(hours=i)) for i in range(timeLength)])
 	elif simLengthUnits == 'minutes': x = np.array([(startTime+dt.timedelta(minutes=i)) for i in range(timeLength)])
 	elif simLengthUnits == 'days': x = np.array([(startTime+dt.timedelta(days=i)) for i in range(timeLength)])
-	if str(type(chartData['labels'])) == "<type \'list\'>":
+	if isinstance(chartData['labels'], list):
 		for i in range(len(powerVec)):
 			colors = chartData.get("colors","['red','black','green']")
 			pws = plt.plot(x, powerVec[i], colors[i], label=str(chartData["labels"][i]))

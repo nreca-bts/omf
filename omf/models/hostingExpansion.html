@@ -62,7 +62,7 @@
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">AMI Data Input File <span class="classic">Upload a .csv file of meter data. Format for input columns: busname, datetime, v, kW, kVAR.</span></label>
+				<label class="tooltip">AMI Data Input File <span class="classic">Upload a CSV with a header. Use hour numbers 1–8760 or UTC timestamps, followed by one kW column per meter. Omit February 29.</span></label>
 				{{ file_chooser('AmiDataFile', 'AmiUIDisplay', data_file_name_id='AmiDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
@@ -82,7 +82,7 @@
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">year<span class="classic">1998-2024</span></label>
-				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^(199(8|9)|20[0-2][0-4])$" required="required">
+				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^(199[89]|20[01]\d|202[0-4])$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
@@ -101,8 +101,8 @@
 				<input type="text" id="azimuth" name="azimuth" value="{{allInputDataDict.azimuth}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. If '-' is entered, the latitude of the zipcode will be used.</span></label>
-				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(90|[1-8]\d|\d)?$|-" required="required"/>
+				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. Enter '-' to use the absolute site latitude.</span></label>
+				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(-|90(\.0+)?|[0-8]?\d(\.\d+)?)$" required="required"/>
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Losses<span class="classic">DC System Losses as %.</span></label>
@@ -126,7 +126,7 @@
 	{% if modelStatus == 'finished' %}
 	<!-- Output tables, graphs, etc -->
 	<p class="reportTitle">Total Load vs PySAM PVWatts Output</p>
-			<div id="scatterFigure" class="tightContent">
+			<div class="tightContent">
 				<div id="scatterFigure" style="width:1000px"></div>
 				<script type="text/javascript">
 					plotGraph("scatterFigure", allOutputData["scatterFigure"])

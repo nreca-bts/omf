@@ -111,7 +111,7 @@
 				<input type="text" id="pf_penalty" name="pf_penalty" value="{{allInputDataDict.pf_penalty}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">PF Threshold<span class="classic">Threshold over which a penalty would be charged</span></label>
+				<label class="tooltip">PF Threshold<span class="classic">A penalty applies when the unrounded substation power factor is at or below this threshold.</span></label>
 				<input type="text" id="pf_threshold" name="pf_threshold" value="{{allInputDataDict.pf_threshold}}" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -138,7 +138,7 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Constant Power Factor<span class="classic">If constant strategy, enter the preferred power factor. 0 < PF < 1 sets a lagging power factor, 1 < PF < 2 sets a leading power factor. </span></label>
+				<label class="tooltip">Constant Power Factor<span class="classic">If constant strategy, enter the preferred power factor. Use a value between 0 and 1 for lagging, 1 for unity, or between 1 and 2 for leading. For example, 1.10 gives 0.90 leading. </span></label>
 				<input type="text" id="constant_pf" name="constant_pf" value="{{allInputDataDict.constant_pf}}" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -156,7 +156,7 @@
 				<label class="tooltip">Objective Function<span class="classic">'Phase to Ground' or 'VUF' minimizes negative sequence. 'Phase to Phase' or 'I0' minimizes zero sequence</span></label>
 				<select id="objectiveFunction" name="objectiveFunction" value="{{allInputDataDict.objectiveFunction}}">
 					<option value="VUF" {% if allInputDataDict.objectiveFunction == 'VUF' %}selected{% endif %}>Phase to Ground</option>
-					<option value="I0" {% if allInputDataDict.objectiveFunction == 'IO' %}selected{% endif %}>Phase to Phase</option>
+					<option value="I0" {% if allInputDataDict.objectiveFunction == 'I0' %}selected{% endif %}>Phase to Phase</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -192,9 +192,9 @@
 				<label class="tooltip">Line Coloring By<span class="classic">Select the simulation output value that will be used to color the lines in the circuit.</span></label>
 				<select id="edgeCol" name="edgeCol" value="{{allInputDataDict.edgeCol}}">
 					<option value="Current" {% if allInputDataDict.edgeCol == 'Current' %}selected{% endif %}>Current (A)</option>
-					<option value="Power" {% if allInputDataDict.edgeCol == 'Power' %}selected{% endif %}>Power (W)</option>
+					<option value="Power" {% if allInputDataDict.edgeCol == 'Power' %}selected{% endif %}>Apparent Power (kVA)</option>
 					<option value="Rating" {% if allInputDataDict.edgeCol == 'Rating' %}selected{% endif %}>Line Rating (A)</option>
-					<option value="PercentOfRating" {% if allInputDataDict.edgeCol == 'percentOfRating' %}selected{% endif %}>Current vs. Line Rating (%)</option>
+					<option value="PercentOfRating" {% if allInputDataDict.edgeCol in ('PercentOfRating', 'percentOfRating') %}selected{% endif %}>Current vs. Line Rating (%)</option>
 					<option value="None" {% if allInputDataDict.edgeCol == 'None' %}selected{% endif %}>No Line Coloring</option>
 				</select>
 			</div>
@@ -330,13 +330,13 @@
 					<th>Controlled Solar</th>
 				</tr>
 				<tr>
-					<td>Energy Cost</td>
+					<td>Energy Cost ($/h)</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Energy Revenue</td>
+					<td>Energy Revenue ($/h)</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['controlled']}}</td>

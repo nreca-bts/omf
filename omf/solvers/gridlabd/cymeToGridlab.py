@@ -992,7 +992,7 @@ def _readRegulator(feederId, modelDir):
 				data_dict[device_no] = struct.copy()
 				data_dict[device_no]["name"] = device_no
 				data_dict[device_no]["equipment_name"] = eq_id
-				# data_dict[device_no]['band_width'] = float(row["BandWidth"])/120.0 #does not exist in database.  now forwardbandwidth in regulator equipment
+				data_dict[device_no]["band_width"] = row.get("ForwardBandwidth") or row.get("BandWidth")
 				data_dict[device_no]["regulation"] = float(row["BoostPercent"]) / 100.0
 				for p in "ABC":
 					data_dict[device_no]["tap_pos_" + p] = row["TapPosition" + p]
@@ -1083,7 +1083,8 @@ def _readShuntCapacitor(feederId, modelDir):
 					data_dict[device_no]["voltage_set_high"] = float(row["KVLN"]) * 1000
 					data_dict[device_no]["voltage_set_low"] = float(row["KVLN"]) * 1000
 
-				if float(row.get("SwitchedKVARA", 0)) == 0:
+				switched = {p: float(row.get("SwitchedKVAR" + p) or 0) for p in "ABC"}
+				if not any(switched.values()):
 					data_dict[device_no]["phases"] = "ABC"
 					# _convertPhase(int(row["Phase"]))
 					# JOHN FITZGERALD KENNEDY. Painful change.  Phase doesn't exist in my capacitor tables.
@@ -1123,11 +1124,8 @@ def _readShuntCapacitor(feederId, modelDir):
 					else:
 						print("could not find capacitor switching mode.  defaulting to INDIVIDUAL")
 						data_dict[device_no]["control_level"] = "INDIVIDUAL"
-					for p in "ABC":
-						if float(row["SwictchedKVAR" + p]) > 0:
-							data_dict[device_no]["capacitor_" + p] = (
-								float(row["SwitchedKVAR" + p]) * 1000
-							)
+					for p, kvar in switched.items():
+						data_dict[device_no]["capacitor_" + p] = kvar * 1000
 
 					if int(row["CapacitorControlType"]) == 2:
 						data_dict[device_no]["VAr_set_low"] = (
@@ -1167,17 +1165,6 @@ def _determineLoad(l_type, l_v1, l_v2, conKVA):
 	return l_real, l_imag
 
 
-def _setConstantPower(l_v2, l_real, l_imag):
-	"""
-	Internal helper for cyme to gridlab set constant power processing.
-	"""
-	if l_v2 >= 0.0:
-		cp_string = "{:0.3f}+{:0.3f}j".format(l_real, l_imag)
-	else:
-		cp_string = "{:0.3f}-{:0.3f}j".format(l_real, abs(l_imag))
-	return cp_string
-
-
 def _cleanPhases(phases):
 	"""
 	Internal helper for cyme to gridlab clean phases processing.
@@ -1213,8 +1200,6 @@ def _readCustomerLoad(feederId, modelDir):
 		"load_imagC": 0.0,
 		"load_class": None,
 	}
-	load_real = 0
-	load_imag = 0
 	# customerload_db = networkDatabase.execute("SELECT DeviceNumber, DeviceType, ConsumerClassId, Phase, LoadValueType, Phase, LoadValue1, LoadValue2, ConnectedKVA FROM CYMCUSTOMERLOAD WHERE NetworkId = '{:s}'".format(feederId)).fetchall()
 	customerload_db = _csvToDictList(
 		pJoin(modelDir, "cymeCsvDump", "CYMCUSTOMERLOAD.csv"), feederId
@@ -1229,64 +1214,35 @@ def _readCustomerLoad(feederId, modelDir):
 	else:
 		for row in customerload_db:
 			device_no = _fixName(row["DeviceNumber"])
-			load_real, load_imag = _determineLoad(
-				int(row["LoadValueType"]),
-				float(row["LoadValue1"]),
-				float(row["LoadValue2"]),
-				row["ConnectedKVA"],
-			)
 			row_phases = _cleanPhases(_convertPhase(int(row["Phase"])))
-			if device_no not in data_dict.keys():
-				# check for 0 load
-				if (
-					row["Status"] == "1"
-				):  # JOHN FITZGERALD KENNEDY.  Set disconnected loads to zero.
-					load_real = 0
-					load_imag = 0
+			if device_no not in data_dict:
+				load = copy.deepcopy(struct)
+				load["name"] = device_no
+				load["phases"] = ""
+				load["load_class"] = _convertLoadClass(row["ConsumerClassId"])
+				if load["load_class"] is None:
+					load["load_class"] = "C" if "commercial" in row["ConsumerClassId"].lower() else "R"
+				data_dict[device_no] = load
 
-				data_dict[device_no] = copy.deepcopy(struct)
-				data_dict[device_no]["name"] = device_no
-				# _cleanPhases essentially removes N in this case
-				data_dict[device_no]["phases"] = row_phases
-
-				# prior code only allowed 'A', 'B', 'C', or 'ABC'
-				for p in row_phases:
-					# temp vars
-					lr = float(load_real / len(row_phases))
-					li = float(load_imag / len(row_phases))
-					data_dict[device_no]["load_real" + p] = lr
-					data_dict[device_no]["load_imag" + p] = li
-					data_dict[device_no]["constant_power_" + p] = _setConstantPower(
-						float(row["LoadValue2"]), lr, li
-					)
-
-					# Determine the load classification (default is residential)
-				if "commercial" in (row["ConsumerClassId"]).lower():
-					data_dict[device_no]["load_class"] = "C"
-				else:
-					data_dict[device_no]["load_class"] = "R"
-				convert_class = _convertLoadClass(row["ConsumerClassId"])
-				if convert_class is not None:
-					data_dict[device_no]["load_class"] = convert_class
-
+			load = data_dict[device_no]
+			load["phases"] = _cleanPhases(load["phases"] + row_phases)
+			# A disconnected row contributes zero, even when another row already defined the device.
+			if row["Status"] == "1":
+				load_real = load_imag = 0.0
 			else:
-				# device_no alr exists in data_dict
-				device_ps = data_dict[device_no]["phases"] + row_phases
-				data_dict[device_no]["phases"] = _cleanPhases(device_ps)
-
-				# again, prior code only allowed 'A', 'B', 'C', or 'ABC'
-				for p in row_phases:
-					data_dict[device_no]["load_real" + p] += float(
-						load_real / len(row_phases)
-					)
-					data_dict[device_no]["load_imag" + p] += float(
-						load_imag / len(row_phases)
-					)
-					data_dict[device_no]["constant_power_" + p] = _setConstantPower(
-						float(row["LoadValue2"]),
-						data_dict[device_no]["load_real" + p],
-						data_dict[device_no]["load_imag" + p],
-					)
+				load_real, load_imag = _determineLoad(
+					int(row["LoadValueType"]),
+					float(row["LoadValue1"]),
+					float(row["LoadValue2"]),
+					row["ConnectedKVA"],
+				)
+			for p in row_phases:
+				load["load_real" + p] += load_real / len(row_phases)
+				load["load_imag" + p] += load_imag / len(row_phases)
+				# The sign belongs to the phase total, which may differ from the last reading.
+				load["constant_power_" + p] = "{:.3f}{:+.3f}j".format(
+					load["load_real" + p], load["load_imag" + p]
+				)
 	return data_dict
 
 
@@ -1489,7 +1445,7 @@ def _readEqGeometricalArrangement(feederId, modelDir):
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
 				for phase_pair in ("AB", "AC", "AN", "BC", "BN", "CN"):
-					data_dict[eq_id]["distance_" + phase_pair] = _dist(phase_pair)
+					data_dict[eq_id]["distance_" + phase_pair] = _dist(phase_pair) * m2ft
 	return data_dict
 
 
@@ -1698,8 +1654,7 @@ def _readEqRegulator(feederId, modelDir):
 					int(float(row["NumberOfTaps"]) * 0.5)
 				)
 				data_dict[eq_id]["nominal_voltage"] = row["RatedKVLN"]
-				data_dict[eq_id]["bandwidth"] = row.get("ForwardBandwidth")
-				# TODO: figure out how to determine bandwidth. this should be there, but isn't
+				data_dict[eq_id]["bandwidth"] = row.get("ForwardBandwidth") or row.get("BandWidth")
 	return data_dict
 
 
@@ -1843,6 +1798,8 @@ def _readPhotovoltaic(feederId, modelDir):
 				data_dict[device_no] = copy.deepcopy(struct)
 				data_dict[device_no]["name"] = device_no
 				data_dict[device_no]["configuration"] = _fixName(row["EquipmentId"])
+				if row.get("Phase"):
+					data_dict[device_no]["phases"] = _convertPhase(int(row["Phase"]))
 	return data_dict
 
 
@@ -2060,10 +2017,10 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	# Dumping csv's to folder
 	_csvDump(str(network_db), modelDir)
 
-	# import pdb
-	# pdb.set_trace()
-	# feeder_id =_csvToDictList(pJoin(modelDir,'cymeCsvDump',"CYMNETWORK.csv"),columns=['NetworkId'])
-	feeder_id = _findNetworkId(pJoin(modelDir, "cymeCsvDump", "CYMNETWORK.csv"))
+	if feeder_id is None:
+		feeder_id = _findNetworkId(pJoin(modelDir, "cymeCsvDump", "CYMNETWORK.csv"))
+	else:
+		feeder_id = str(feeder_id)
 
 	# -1-CYME CYMSOURCE ***
 	cymsource, feeder_id, swingBus = _readSource(feeder_id, _type, modelDir)
@@ -2126,9 +2083,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 		# -13-CYME CYMSECTIONDEVICE ***
 	cymsectiondevice = _readSectionDevice(feeder_id, modelDir)
 	# OVERHEAD LINES
-	cymoverheadline, lineIds = _readOverheadLine(feeder_id, modelDir)
+	lineIds, cymoverheadline = _readOverheadLine(feeder_id, modelDir)
 	# OVERHEAD LINE CONFIGS
-	cymeqoverheadline, spacingIds = _readQOverheadLine(feeder_id, modelDir)
+	cymeqoverheadline, _ = _readQOverheadLine(feeder_id, modelDir)
 	# PV
 	cymphotovoltaic = _readPhotovoltaic(feeder_id, modelDir)
 	# PV CONFIGS
@@ -2250,16 +2207,13 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			# sx_section.append(value['section_name']) #this was not needed for PECO files
 			reactor_sections[sName] = device
 		elif dType == 17:
-			capacitor_sections[sName] = device
+			capacitor_sections.setdefault(sName, []).append(device)
 		elif dType == 20:
-			load_sections[sName] = device
+			load_sections.setdefault(sName, []).append(device)
 		elif dType == 37:
-			syncgen_sections[sName] = device
+			syncgen_sections.setdefault(sName, []).append(device)
 		elif dType == 45:
-			if sName not in pv_sections.devices():
-				pv_sections[sName] = [device]  # JOHN FITZGERALD KENNEDY
-			else:
-				pv_sections[sName].append(device)
+			pv_sections.setdefault(sName, []).append(device)
 		elif (
 			dType == 47 or dType == 5
 		):  # JOHN FITZGERALD KENNEDY.  added check for 5, another transformer device
@@ -2270,7 +2224,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			elif dbflag == 1:
 				threewxfmr_sections[sName] = device
 		elif dType == 80:
-			battery_sections[sName] = device
+			battery_sections.setdefault(sName, []).append(device)
 
 			# find the parent of capacitors, loads, and pv
 	for x in [
@@ -2437,44 +2391,39 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				print("There is no conductor spec for ", olc, " in the equipment database provided.\n")
 
 	ohl_configs = {}
-	for ohlc in cymeqoverheadline:
-		if ohlc in lineIds:
-			if ohlc not in ohl_configs.keys():
-				ohl_configs[ohlc] = {
-					"object": "line_configuration",
-					"name": ohlc + "conf",
-					"spacing": cymeqoverheadline[ohlc]["spacing"]
-					+ "ohsps",  # uhhh? is this meant to be like this
-					"conductor_A": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_B": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_C": cymeqoverheadline[ohlc]["configuration"],
-					"conductor_N": cymeqoverheadline[ohlc]["conductor_N"],
-				}
+	ohl_neutral = []
+	spacing_sources = {name: name for name in uniqueOhSpacing}
+	for line_id in lineIds:
+		if line_id not in cymeqoverheadline:
+			continue
+		equipment = cymeqoverheadline[line_id]
+		spacing = equipment["spacing"] + "ohsps"
+		spacing_sources[spacing] = equipment["spacing"]
+		config = {
+			"object": "line_configuration",
+			"name": line_id + "conf",
+			"spacing": spacing,
+			"conductor_A": equipment["configuration"],
+			"conductor_B": equipment["configuration"],
+			"conductor_C": equipment["configuration"],
+		}
+		if equipment["conductor_N"] != "NONE":
+			config["conductor_N"] = equipment["conductor_N"]
+			ohl_neutral.append(config["name"])
+		ohl_configs[line_id] = config
 
 	ohl_spcs = {}
-	# Create overhead line spacing dictionaries
-	for src in (uniqueOhSpacing, spacingIds):
-		for ols in uniqueOhSpacing:
-			if ols in cymeqgeometricalarrangement.keys():
-				if ols in ohl_spcs:
-					continue
+	for name, source in spacing_sources.items():
+		if source not in cymeqgeometricalarrangement:
+			print("There is no line spacing spec for ", source, "in the equipment database provided.\n")
+			continue
+		ohl_spcs[name] = {"object": "line_spacing", "name": name}
+		for pp in ("AB", "AC", "AN", "BC", "BN", "CN"):
+			ohl_spcs[name]["distance_" + pp] = "{:0.6f}".format(
+				cymeqgeometricalarrangement[source]["distance_" + pp]
+			)
 
-				ohl_spcs[ols] = {"object": "line_spacing", "name": ols}
-
-				# if we are iterating over spacingIds, we add "ohsps"
-				if src is spacingIds:
-					ohl_spcs[ols]["name"] += "ohsps"
-
-				for pp in ("AB", "AC", "AN", "BC", "BN", "CN"):
-					ohl_spcs[ols]["distance_" + pp] = "{:0.6f}".format(
-						cymeqgeometricalarrangement[ols]["distance_" + pp]
-					)
-			else:
-				print("There is no line spacing spec for ", ols, "in the equipment database provided.\n")
-
-				# Create overhead line configuration dictionaries
 	ohl_cfgs = {}
-	ohl_neutral = []
 	for ohl_cfg in ohConfigurations:
 		if ohl_cfg not in ohl_cfgs.keys():
 			ohl_cfgs[ohl_cfg] = copy.deepcopy(ohConfigurations[ohl_cfg])
@@ -2599,6 +2548,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	gen_secs = {}
 	xfmr_cfgs = {}
 	xfmrs = {}
+	secondary_vln = {}
 
 	# JOHN FITZGERALD KENNEDY.  I can't find the band_center anywhere in the cyme databaes files.
 	# Unfortunately, the only way to deal with this is by looking at the cyme user interfrace.
@@ -2645,17 +2595,16 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 			if dev_key not in cymoverheadline.keys():
 				print("There is no line spec for ", dev_key, " in the network database provided.\n")
 			elif dev_key not in ohls.keys():
-				if dev_key not in parallelLinks:
-					ohls[dev_key] = {
-						"object": "overhead_line",
-						"name": dev_key,
-						"phases": dev_dict["phases"],
-						"from": dev_dict["from"],
-						"to": dev_dict["to"],
-						"length": "{:0.6f}".format(cymoverheadline[dev_key]["length"]),
-						"configuration": cymoverheadline[dev_key]["configuration"]
-						+ "conf",
-					}
+				struct = {
+					"object": "overhead_line",
+					"name": dev_key,
+					"phases": dev_dict["phases"],
+					"from": dev_dict["from"],
+					"to": dev_dict["to"],
+					"length": "{:0.6f}".format(cymoverheadline[dev_key]["length"]),
+					"configuration": cymoverheadline[dev_key]["configuration"] + "conf",
+				}
+				split_parallel(ohls, dev_key, struct, nodes)
 
 		elif dev_dict["device_type"] == 23:
 			# very similar to device 3
@@ -2889,31 +2838,27 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				continue
 
 			ref_dict = cymcustomerload[dev_key]
-			if dev_key not in loads.keys() and ref_dict["load_class"] == "commercial":
+			if dev_key not in loads.keys() and ref_dict["load_class"] in ("C", 6, 7, 8):
 				loads[dev_key] = {
 					"object": "load",
 					"name": dev_key,
 					"phases": dev_dict["phases"],
 					"parent": dev_dict["parent"],
-					"nominal_votlage": str(feeder_VLN),
+					"nominal_voltage": str(feeder_VLN),
 					"load_class": "C",
 				}
-				for phase in loads[dev_key]["phases"]:
-					if phase not in ["N", "D"]:
+				for phase in ref_dict["phases"]:
+					if phase in dev_dict["phases"]:
 						loads[dev_key]["constant_power_" + phase] = ref_dict[
 							"constant_power_" + phase
 						]
 			elif dev_key not in tpns.keys() and dev_dict["name"] not in loadNames:
 				loadNames.append(dev_dict["name"])
 
-				for phase in ref_dict["phases"]:  # JOHN FITZGERALD KENNEDY
-					if phase in ["N", "D"]:
+				for phase in ref_dict["phases"]:
+					# CYME includes zero-valued rows for phases absent from single-phase sections.
+					if phase not in dev_dict["phases"] and complex(ref_dict["constant_power_" + phase]) == 0:
 						continue
-
-					if "constant_power_" + phase not in ref_dict.keys():
-						ref_dict["constant_power_" + phase] = ref_dict[
-							"constant_power_A"
-						]
 					spctRating = _find_SPCT_rating(
 						str(ref_dict["constant_power_" + phase])
 					)
@@ -2987,14 +2932,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				lowerTaps = ref_dict.get("lower_taps", "16")
 				reg_nominalvoltage = float(ref_dict["nominal_voltage"]) * 1000.0
 
-				# HACK: bandwidth sometimes set to none (likely bc it is not being read properly in _readCymRegulator)
-				# HACK: just choose 10% of nominal. Good idea? TBD.
-				safeRegBand = float(
-					ref_dict["bandwidth"]
-					if ref_dict["bandwidth"]
-					else 0.10 * reg_nominalvoltage
-				)
-				reg_bandwidth = str(safeRegBand * reg_nominalvoltage / 120.0)
+				# Settings are on a 120 V base. The fallback is already a fraction of nominal.
+				band = cymregulator[dev_key]["band_width"] or ref_dict["bandwidth"]
+				reg_bandwidth = str(reg_nominalvoltage * (float(band) / 120 if band else 0.10))
 
 				# JOHN FITZGERALD KENNEDY. Need to have separate regulator configurations for each regulator
 				# Cyme holds tap position in regulator, but Gridlabd holds tap position in configuration
@@ -3047,9 +2987,11 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				print("There is no PV spec for ", dev_key, " in the network database provided.\n")
 			else:
 				config = cymeqphotovoltaic[cymphotovoltaic[dev_key]["configuration"]]
+				pv_phases = cymphotovoltaic[dev_key].get("phases") or dev_dict["phases"]
 				pv_sec[dev_key + "meter"] = {
 					"object": "meter",
 					"name": dev_key + "meter",
+					"phases": pv_phases,
 					"parent": dev_dict["parent"],
 					"latitude": dev_dict["toLatitude"],
 					"longitude": dev_dict["toLongitude"],
@@ -3058,6 +3000,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					"object": "inverter",
 					"name": "n" + dev_key + "inv",
 					"parent": dev_key + "meter",
+					"phases": pv_phases,
 					"latitude": dev_dict["toLatitude"],
 					"longitude": dev_dict["toLongitude"],
 				}
@@ -3165,6 +3108,8 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					print("There is no xmfr spec for ", xfmrEq, " in the network database provided.\n")
 				else:
 					if xfmrEq not in xfmr_cfgs.keys():
+						# Equipment readers already converted the node voltage to line-to-neutral volts.
+						secondary_vln[xfmrEq + suffix] = str(cymeq_dict[xfmrEq]["SecondaryVoltage"])
 						xfmr_cfgs[xfmrEq] = {
 							"object": "transformer_configuration",
 							"name": xfmrEq + suffix,
@@ -3194,7 +3139,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 								cymeq_dict[xfmrEq]["SecondaryVoltage"] * math.sqrt(3)
 							)
 
-						for phase in ph:
+						for phase in _cleanPhases(ph):
 							xfmr_cfgs[xfmrEq][
 								"power{:s}_rating".format(phase)
 							] = "{:0.6f}".format(
@@ -3383,61 +3328,35 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	for key in deleteKeys:
 		del glmTree[key]
 
-	def _fixNominalVoltage(glm_dict, volt_dict):
-		for x in glm_dict.keys():
-			if (
-				"from" in glm_dict[x].keys()
-				and glm_dict[x]["from"] in volt_dict.keys()
-				and glm_dict[x]["to"] not in volt_dict.keys()
-			):
-				if glm_dict[x]["object"] == "transformer":
-					# get secondary voltage from transformer configuration
-					if "SPCT" in glm_dict[x]["name"]:
-						nv = "120.0"
-					else:
-						cnfg = glm_dict[x]["configuration"]
-						for y in glm_dict.keys():
-							if (
-								"name" in glm_dict[y].keys()
-								and glm_dict[y]["name"] == cnfg
-							):
-								nv = glm_dict[y]["secondary_voltage"]
-					volt_dict[glm_dict[x]["to"]] = nv
-				elif glm_dict[x]["object"] == "regulator":
-					volt_dict[glm_dict[x]["to"]] = volt_dict[glm_dict[x]["from"]]
-					cnfg = glm_dict[x]["configuration"]
-					nv = volt_dict[glm_dict[x]["from"]]
-					for y in glm_dict.keys():
-						if glm_dict[y].get("name", "") == cnfg:
-							pass
-							# glmTree[y]['band_center'] = nv
-							# glmTree[y]['band_width'] = str(float(glmTree[y]['band_width'])*float(glmTree[y]['band_center']))
+	# The swing node and source regulator are added later. Start at their downstream meter.
+	parent_voltage = {"n" + swingBus: cymsource[swingBus]["nominal_voltage"]}
+	configs = {obj["name"]: obj for obj in glmTree.values()
+		if obj.get("object") == "transformer_configuration"}
+	while True:
+		previous_parents = len(parent_voltage)
+		for obj in glmTree.values():
+			upstream = obj.get("from", obj.get("parent"))
+			downstream = obj.get("to", obj.get("name"))
+			if upstream not in parent_voltage or downstream in parent_voltage:
+				continue
+			voltage = parent_voltage[upstream]
+			if obj.get("object") == "transformer":
+				config = configs.get(obj["configuration"])
+				if config is None:
+					continue
+				if config["connect_type"] == "SINGLE_PHASE_CENTER_TAPPED":
+					config["primary_voltage"] = str(voltage)
+					voltage = config["secondary_voltage"]
 				else:
-					volt_dict[glm_dict[x]["to"]] = volt_dict[glm_dict[x]["from"]]
-			elif (
-				"parent" in glm_dict[x].keys()
-				and glm_dict[x]["parent"] in volt_dict.keys()
-				and glm_dict[x]["name"] not in volt_dict.keys()
-			):
-				volt_dict[glm_dict[x]["name"]] = volt_dict[glm_dict[x]["parent"]]
+					voltage = secondary_vln[obj["configuration"]]
+			parent_voltage[downstream] = voltage
+		if len(parent_voltage) == previous_parents:
+			break
 
-	parent_voltage = {}
-	current_parents = len(parent_voltage)
-	previous_parents = 0
-
-	for obj in glmTree:
-		if "bustype" in glmTree[obj] and glmTree[obj]["bustype"] == "SWING":
-			parent_voltage[glmTree[obj]["name"]] = glmTree[obj]["nominal_voltage"]
-			current_parents = len(parent_voltage)
-
-	while current_parents > previous_parents:
-		_fixNominalVoltage(glmTree, parent_voltage)
-		previous_parents = current_parents
-		current_parents = len(parent_voltage)
-
-	for x in glmTree.keys():
-		if glmTree[x].get("name", "") in parent_voltage.keys():
-			glmTree[x]["nominal_voltage"] = parent_voltage[glmTree[x].get("name", "")]
+	for obj in glmTree.values():
+		if obj.get("object") in ("node", "meter", "load", "triplex_node", "triplex_meter", "capacitor"):
+			if obj["name"] in parent_voltage:
+				obj["nominal_voltage"] = parent_voltage[obj["name"]]
 
 			# Delete nominal_voltage from link objects
 	del_nom_volt_list = [

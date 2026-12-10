@@ -18,10 +18,10 @@ A second example demand file is available at [demandExampleWinterPeak.csv](image
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Demand Charge Cost ($/kW) (`demandCharge`) | 10 | $/kW per month | Demand charge applied to each month's peak. Whole numbers only. |
+| Demand Charge Cost ($/kW) (`demandCharge`) | 10 | $/kW per month | Charge applied to each calendar month's highest hourly demand. |
 | Retail Energy Cost ($/kWh) (`retailCost`) | 0.1 | $/kWh | Flat retail rate residential customers pay before the program. |
 | Wholesale Energy Cost($/kWh) (`WholesaleEnergyCost`) | 0.07 | $/kWh | Cost of energy bought by the utility. |
-| Annual Load Growth (%) (`ScalingAnnual`) | 102 | percent of the previous year | Despite the label, this is 100 plus the growth rate: 102 means benefits grow 2% per year, 100 means no growth. Entering 2 would shrink benefits to 2% of the previous year's value each year. |
+| Annual Load Multiplier (% of prior year) (`ScalingAnnual`) | 102 | % of previous year | Enter 102 for 2% annual benefit growth or 100 for no growth. |
 | Discount Rate (%) (`DiscountRate`) | 3 | % | Discount rate for the NPV. |
 | Demand Curve (.csv file) (`demandCurveDataFile`; name shown in `demandCurveUserDisplayName`, stored file name in `demandCurveDataFileName`) | `FrankScadaValidCSV_Copy.csv` | kW | One year of hourly demand. See the file format below and the upload note under Limitations. |
 
@@ -30,33 +30,39 @@ A second example demand file is available at [demandExampleWinterPeak.csv](image
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Program Type (`rateStruct`) | Critical Peak Pricing (CPP) (`2tierCPP`) | - | Peak Time Rebate (PTR) (`PTR`), Critical Peak Pricing (CPP) (`2tierCPP`) or Time of Use Hourly Pricing (TOU) (`24hourly`). |
-| Program Startup Cost ($) (`DrPurchInstallCost`) | 100000 | $ | One-time cost in the first program year. |
+| Program Startup Cost ($) (`DrPurchInstallCost`) | 100000 | $ | One-time cost at installation in year 0. |
 | Annual DR operation Cost ($/year) (`AnnualDROperationCost`) | 1000 | $ per year | Operation and maintenance cost each year. |
-| Load Managed by the Program (%) (`LoadunderManagement`) | 100 | % | Share of the demand that responds to the program. The rest is left unchanged. |
-| CPP Critical Peak Rate ($) (`rateCPP`) | 1.80 | $/kWh | Peak-period price on critical peak days (CPP only). |
-| Number of CPP Days (`numCPPDays`) | 10 | days | Number of event days in the season (CPP and PTR). Whole number, at least 1, and no more than the number of days in the season. |
-| CPP Non-Critical Peak Rate ($) (`PeakRate`) | 0.20 | $/kWh | Peak-period price on other days of the season (CPP and PTR). Also used for program revenue for all program types. |
-| CPP Off-Peak Rate ($) (`OffPeakRate`) | 0.083 | $/kWh | Off-peak price in the season (CPP and PTR). Also used for program revenue for all program types. |
-| PTR Rate ($) (`ratePTR`) | 2.65 | $/kWh | Rebate per kWh during the peak period of event days (PTR only). Entered as a positive number. |
+| Load Managed by the Program (%) (`LoadunderManagement`) | 100 | % | Share of load participating in the program, from 0 to 100. |
+| CPP Event Rate ($/kWh) (`rateCPP`) | 1.80 | $/kWh | Peak-period price on critical peak days (CPP only). |
+| Event Days (`numCPPDays`) | 10 | days | Number of event days in the season (CPP and PTR). Whole number, at least 1, and no more than the number of days in the season. |
+| Non-Event Peak Rate ($/kWh) (`PeakRate`) | 0.20 | $/kWh | Peak price on ordinary days of the season for CPP and PTR. |
+| Off-Peak Rate ($/kWh) (`OffPeakRate`) | 0.083 | $/kWh | Off-peak price throughout the season for CPP and PTR. |
+| PTR Rebate ($/kWh) (`ratePTR`) | 2.65 | $/kWh reduced | Rebate on reductions during event peaks. |
 | Daily Price Elasticity of Demand (`DailyPriceElasticity`) | -0.02302 | - | How total daily use changes with the average daily price. |
 | Substitution Price Elasticity of Demand (`SubstitutionPriceElasticity`) | -0.09522 | - | How use shifts between peak and off-peak periods with the ratio of their prices. |
 | Starting Month (`startMonth`) | 2 | month, 1 to 12 | First month of the program season (from day 1). |
 | Ending Month (`stopMonth`) | 4 | month, 1 to 12 | Last month of the program season (through its last day). |
-| Starting Peak Hour (`startHour`) | 6 | hour, 0 to 23 | First hour of the daily peak period. Use 1 or later (see Limitations). |
+| Starting Peak Hour (`startHour`) | 6 | hour, 0 to 23 | First hour of the daily peak period. Hour 0 is midnight. |
 | Ending Peak Hour (`stopHour`) | 9 | hour, 0 to 23 | Last hour of the daily peak period, inclusive. With the defaults, the peak period is hours 6, 7, 8 and 9. |
-| TOU 24 Hourly Rates ($ CSV) (`rate24hourly`) | 0.074, 0.041, 0.020, 0.035, 0.100, 0.230, 0.391, 0.550, 0.688, 0.788, 0.859, 0.904, 0.941, 0.962, 0.980, 1.000, 0.999, 0.948, 0.904, 0.880, 0.772, 0.552, 0.341, 0.169 | $/kWh | 24 comma-separated prices, one for each hour of the day starting at hour 0 (TOU only). |
+| TOU Hourly Rates ($/kWh) (`rate24hourly`) | 0.074, 0.041, 0.020, 0.035, 0.100, 0.230, 0.391, 0.550, 0.688, 0.788, 0.859, 0.904, 0.941, 0.962, 0.980, 1.000, 0.999, 0.948, 0.904, 0.880, 0.772, 0.552, 0.341, 0.169 | $/kWh | 24 comma-separated prices, one for each hour of the day starting at hour 0 (TOU only). |
 
-Enter months, hours and the number of CPP days as whole numbers.
+The form shows only the rates for the selected program. Retail and program energy prices must be positive. Wholesale energy cost and the PTR rebate can be zero. Enter months, hours and event days as whole numbers. The starting peak hour must be at or before the ending peak hour. Hours 0 through 23 cover the full day.
 
-Which prices drive the customer response:
+### Billing rules
 
-- CPP: on event days, CPP Critical Peak Rate in the peak period and CPP Off-Peak Rate otherwise; on other season days, CPP Non-Critical Peak Rate in the peak period and CPP Off-Peak Rate otherwise.
-- PTR: the same as CPP, except that the event-day peak price is the Retail Energy Cost plus the PTR Rate (the value to the customer of reducing use in that period).
-- TOU: each hour's price from TOU 24 Hourly Rates, compared with the Retail Energy Cost. The peak hours and CPP inputs do not affect the response.
+The utility applies program rates only to the participating load during the season. It bills all remaining energy at the flat retail rate. At 0% participation, demand, sales and wholesale costs match the base case. Program costs still apply.
+
+| Program | What participants pay during the season |
+|---|---|
+| CPP | The CPP Event Rate during event peaks, the Non-Event Peak Rate during other peaks and the off-peak rate at all other hours. |
+| PTR | The flat retail rate during event peaks, less a rebate for each kWh reduced below the participant's baseline in that hour. Other hours follow the CPP schedule. |
+| TOU | The scheduled price for each hour from 0 through 23. Peak periods and event days do not apply. |
+
+For PTR, PRISM uses the flat retail rate plus the rebate as the value of reducing consumption during event peaks. A participant who reduces use from 10 to 8 kWh at the default rates owes $0.80 for energy and earns a $5.30 rebate for that hour.
 
 ### Input file formats
 
-**Demand Curve.** A CSV with no header and exactly 8760 rows (only the first column is read): hourly demand in kW for one 365-day year, starting at midnight on January 1. Decimal values are accepted. If the file does not have 8760 rows, the run stops with a "CSV file is incorrect format" error. Example from `omf/static/testFiles/FrankScadaValidCSV_Copy.csv`:
+**Demand Curve.** Supply a headerless CSV with exactly 8,760 rows starting at midnight on January 1 of a 365-day year. The first column must contain finite, nonnegative hourly kW values. Decimals are allowed. The example file `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` begins with these readings.
 
 ```csv
 2409.12
@@ -67,54 +73,58 @@ Which prices drive the customer response:
 
 ### Outputs
 
-**Demand Before and After Program.** Hourly line chart in kW: Historical (red) is the input demand, After Program (purple) is the demand with the program, and Difference (light gray) is Historical minus After Program (positive when the program lowers load). A dashed line marks the largest hourly reduction ("Max Difference"). Drag across the chart to zoom in.
+**Demand Before and After Program** plots historical demand in red, modified demand in purple and the difference in light gray. A positive difference means the program reduced load. A dashed line marks the largest hourly reduction. Drag across the chart to zoom in.
 
-**First Year Financial Impact.** A table with two rows, Base Case (without the program) and Demand Response Case (with it), and these columns:
+**First Year Financial Impact** compares the Base Case and the Demand Response Case.
 
-- Annual Demand (kWh): sum of the hourly demand.
-- Energy Sales ($): Base Case is annual kWh × Retail Energy Cost. Demand Response Case is each hour's modified demand × the program price for that hour (see Methodology, step 5).
-- Energy Cost ($): annual kWh × Wholesale Energy Cost.
-- Peak Demand Cost ($): Demand Charge Cost × the sum of the 12 monthly peaks.
-- DR Program Cost ($): 0 for the Base Case; the Program Startup Cost for the Demand Response Case.
+| Column | Calculation |
+|---|---|
+| Annual Demand (kWh) | Sum of hourly demand. |
+| Energy Sales, Net of Rebates ($) | Revenue from metered kWh at each applicable rate, less any PTR rebates. The base case uses the flat rate throughout. |
+| Energy Cost ($) | Annual kWh × wholesale energy cost. |
+| Peak Demand Cost ($) | Demand charge per kW × the sum of the 12 calendar-month peaks. Every hour belongs to exactly one month. |
+| Startup Cost ($) | One-time startup cost for the program and zero for the base case. |
 
-**Program Lifetime Cash Flow.** Columns for each of the 25 program years (the x-axis shows them as years 0 to 24): Op. and Maint. Costs (negative), Purchase Costs (the startup cost, negative, in the first year), Energy Sale Change Benefit and Peak Demand Reduction Benefit, with a Cumulative line for the running total of net benefit. The caption gives the NPV, the Payback in years and the Benefit/Cost ratio.
+**Program Lifetime Cash Flow** shows the upfront purchase in year 0 and annual changes in energy sales, wholesale energy costs and demand charges, less operating costs, in years 1 through 25. The line tracks cumulative net benefit. The caption reports NPV, simple payback and the benefit/cost ratio.
 
-Below the outputs, the raw input and output files can be downloaded.
+Download the raw files below the charts. In `allOutputData.json`, `eventHours` lists each event’s first and last hour, inclusive, with hour 0 at midnight on January 1. The `rebateCost` field gives total first-year PTR payments, already deducted from energy sales.
 
 ## Methodology
 
-1. **Season and peak period.** The program season runs from day 1 of the Starting Month through the last day of the Ending Month (a 365-day year). The season may wrap past December (for example, November to February). The daily peak period runs from the Starting Peak Hour through the Ending Peak Hour, inclusive. Hours outside the season are not changed.
-2. **Event days (CPP and PTR).** The model picks the Number of CPP Days as the in-season days that contain the highest hourly demands of the year (perfect foresight).
-3. **PRISM response.** For each group of hours (peak and off-peak on event days; peak and off-peak on other season days; or, for TOU, each hour of the day), the model computes the old average kWh per hour from the demand curve. Then:
-   - ln(new peak/off-peak usage ratio) = ln(old ratio) + Substitution Elasticity × ln(peak price / off-peak price).
-   - New daily usage = old daily usage × (new load-weighted average price / Retail Energy Cost) ^ Daily Elasticity.
-   - New peak and off-peak usage are split from the new daily usage using the new ratio. The percentage change in each group is applied to every in-season hour in that group.
-   The same elasticities are used on event and non-event days.
-4. **Participation.** Modified demand = PRISM demand × Load Managed share + original demand × (1 - Load Managed share).
-5. **First-year table.** Monthly peaks are taken from fixed hour ranges. The Demand Response Case energy sales use a daily price pattern of CPP Off-Peak Rate outside and CPP Non-Critical Peak Rate inside the peak hours, applied to every day of the year, for all program types.
-6. **Lifetime cash flow (25 years).**
-   - Energy Sale Change Benefit in year y = (sum of original hourly demand × the step 5 program price - annual kWh × Retail Energy Cost) × (Annual Load Growth / 100) ^ (y - 1).
-   - Peak Demand Reduction Benefit in year y = (Base Case Peak Demand Cost - Demand Response Case Peak Demand Cost) × (Annual Load Growth / 100) ^ (y - 1).
-   - Costs: Program Startup Cost in year 1 and Annual DR operation Cost every year.
-   - NPV = `numpy_financial.npv` of the yearly net benefits at the Discount Rate, with the first program year undiscounted.
-   - Payback = Program Startup Cost / (total 25-year benefits / 25).
-   - Benefit/Cost = total 25-year benefits / (Program Startup Cost + total 25-year operation cost), undiscounted.
+### Season and customer response
 
-The analysis life is fixed at 25 years and is not an input on the form.
+The season starts on the first day of the starting month and ends on the last day of the ending month. A November–February program covers 120 days in the 365-day demand file. CPP and PTR rank the days in that season by their highest hourly demand and select the requested number of distinct event days. Ties go to the earliest day in the input file.
+
+For CPP and PTR, PRISM calculates separate responses for event days and ordinary days. For each group, it applies the same two elasticities.
+
+- When both periods have load, the new ratio of average peak to off-peak use equals the original ratio times (peak price / off-peak price) raised to the substitution elasticity.
+- New daily energy equals original daily energy times (new load-weighted average price / flat retail rate) raised to the daily elasticity.
+
+The model splits the new daily energy using this ratio and applies each percentage change to the corresponding hours. Hours with zero historical demand remain at zero. For TOU, the model calculates one response to the load-weighted price across all 24 hours. It multiplies each hour’s historical use by its relative price raised to the substitution elasticity and scales those values to the new energy total. A uniform price change therefore affects total consumption through daily elasticity alone. The billing calculation uses the actual TOU price in every in-season hour.
+
+Modified demand is the participating share of the PRISM load plus the nonparticipating share of the original load.
+
+### Utility cash flow
+
+Calculate the first-year gross benefit from the two rows of the financial table.
+
+- Retail revenue change = program energy sales after rebates − base energy sales.
+- Wholesale energy savings = base energy cost − program energy cost.
+- Demand charge savings = base peak demand cost − program peak demand cost.
+
+In operating year *y*, multiply the sum of these three amounts by `(ScalingAnnual / 100)^(y − 1)` to get gross benefit. Subtract annual operating cost to get net benefit. The form uses 25 operating years.
+
+- **NPV** discounts each year-end net benefit to year 0 and subtracts the startup cost.
+- **Simple payback** divides the startup cost by the first year's net benefit after operating cost. It is unavailable when that net benefit is zero or negative.
+- **Benefit/cost ratio** divides total undiscounted gross benefits by the startup cost plus all operating costs. It is unavailable when total cost is zero.
 
 ## Assumptions and Limitations
 
-- PRISM represents residential customers. Commercial and industrial loads usually respond differently. If the demand data includes C&I load, you can approximately exclude it by lowering "Load Managed by the Program" by the share of load it represents; the better approach, when metering data allows, is to use residential demand only.
-- Direct load control is not available in this model, although the code contains an unused function for it. See [vbatDispatch](Models-~-vbatDispatch.md) for direct load control of thermostatic loads.
+- PRISM models residential demand. For mixed systems, use metered residential load if available or estimate the residential share with Load Managed by the Program.
+- For direct load control of thermostatic loads, use [vbatDispatch](Models-~-vbatDispatch.md).
 - A demand file you choose is saved in the model folder when you click Run Model. If you choose no new file, the run reuses the file already stored with the model (the default example file for a new model). See [File Inputs](Other-~-File-Inputs.md) for viewing, editing and clearing it.
-- Program revenue (Demand Response Case Energy Sales and the Energy Sale Change Benefit) always uses the CPP Non-Critical Peak Rate and CPP Off-Peak Rate on every day of the year. It ignores the program type, the CPP Critical Peak Rate, PTR rebate payments, the TOU hourly rates and the season.
-- The Energy Sale Change Benefit is computed from the original demand, not the modified demand, and the wholesale energy cost savings shown in the first-year table are not included in the lifetime benefits. The payback period does not include operation costs, and the benefit/cost ratio is not discounted.
-- The monthly peaks used for demand charges come from fixed hour ranges with errors: November uses October's hours, December's range covers both November and December, and the first hour of each month after January is skipped.
-- A Starting Peak Hour of 0 leaves the peak hours out of the daily revenue price pattern, so the pattern has 23 minus the Ending Peak Hour prices instead of 24 (14 with an Ending Peak Hour of 9), all at the CPP Off-Peak Rate. Revenue is then computed only for the first part of the year, with prices out of step with the demand data. The customer response itself is not affected.
-- For CPP and PTR, a Number of CPP Days larger than the number of days in the season can make the run never finish, and 0 causes an error.
-- When the season wraps past December, the code's count of season days and months is not calculated correctly, which affects the average-usage figures PRISM starts from. Seasons within one calendar year avoid this.
-- In the TOU option, the baseline off-peak usage is divided by the number of season months twice, which changes the computed hourly response when the season is longer than one month.
-- The format error message for a bad demand file links to an old wiki page; this page is the current documentation.
+- The model selects events with perfect knowledge of demand for the entire season. A forecast-based program may call events on different days.
+- The analysis scales first-year benefits by a single annual factor and holds operating costs constant. It assumes the same hourly load shape, prices, participation and elasticities throughout the projection.
 
 ### Elasticity references
 

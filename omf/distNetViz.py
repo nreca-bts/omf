@@ -3,7 +3,7 @@ Prepare OMF feeder data for the distribution-network viewer, including coordinat
 insertion, component extraction, and local visualization launch helpers.
 """
 
-import tempfile, shutil, os, fileinput, json, webbrowser, sys
+import tempfile, shutil, os, fileinput, json, webbrowser, sys, math
 import networkx as nx
 from jinja2 import Environment
 import omf
@@ -21,6 +21,7 @@ def _tests():
 def insert_coordinates(tree):
 	# type: (dict) -> None
 	"""Insert additional latitude and longitude data into the dictionary."""
+	_prepare_coordinates(tree)
 	print("Force laying out the graph...")
 	# Use graphviz to lay out the graph.
 	inGraph = feeder.treeToNxGraph(tree)
@@ -41,20 +42,31 @@ def insert_coordinates(tree):
 			tree[key]['longitude'] = thisPos[0]
 			tree[key]['latitude'] = thisPos[1]
 
+def _valid_coordinates(item):
+	"""A usable point needs two finite values on the same object."""
+	try:
+		return all(not isinstance(item[key], bool) and math.isfinite(float(item[key]))
+			for key in ('latitude', 'longitude'))
+	except (KeyError, ValueError, TypeError, OverflowError):
+		return False
+
+
+def _prepare_coordinates(tree):
+	# The viewer places missing points near existing ones. Drop both parts of
+	# malformed pairs before either the layout helper or JavaScript reads them.
+	for item in tree.values():
+		if _valid_coordinates(item):
+			item['latitude'] = float(item['latitude'])
+			item['longitude'] = float(item['longitude'])
+		else:
+			item.pop('latitude', None)
+			item.pop('longitude', None)
+
+
 def contains_valid_coordinates(tree):
-	'''
-	Return True if the tree contains at least one object with a latitude or longitude property that can be parsed as a float, otherwise False.
-	'''
-	for key in tree:
-		for sub_key in ['latitude', 'longitude']:
-			if sub_key in tree[key]:
-				try:
-					float(tree[key][sub_key])
-				except:
-					return False
-				else:
-					return True
-	return False
+	"""Return whether the viewer can use any existing point as a layout anchor."""
+	return any(_valid_coordinates(item) for item in tree.values())
+
 
 # - TODO: move this into geo.py once the old editor is deprecated so that this whole file is easier to deprecate. Some imports will need to be changed
 def get_components():
@@ -102,6 +114,8 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 	elif not contains_valid_coordinates(tree):
 		print('Warning: no lat/lon coordinates detected, so force layout required.')
 		insert_coordinates(tree)
+	else:
+		_prepare_coordinates(tree)
 	# Set up temp directory and copy the feeder and viewer in to it.
 	if outputPath is None:
 		tempDir = tempfile.mkdtemp()
@@ -146,7 +160,8 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 			if line.lstrip().startswith('<link rel="stylesheet" href="/static/jquery-ui.css">'):
 				print("")
 			elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery.js"></script>'):
-				print("")
+				# The template uses jQuery in the very next script.
+				print('<script>\n' + jquery_data + '\n</script>')
 			elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery-ui.js"></script>'):
 				print("")
 			elif line.lstrip().startswith('<script type="text/javascript" src="/static/svg-pan-zoom.js"></script>'):
@@ -163,8 +178,6 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 				print('<script id="chromaInsert">\n' + chromaData)
 			elif line.lstrip().startswith('<script id="papaParseInsert">'):
 				print('<script id="papaParseInsert">\n' + papaData)
-			elif line.lstrip().startswith('<script id="jqueryInsert">'):
-				print('<script id="jqueryInsert">\n' + jquery_data)
 			elif line.lstrip().startswith('<script id="jqueryUiInsert">'):
 				print('<script id="jqueryUiInsert">\n' + jquery_ui_data)
 			elif line.lstrip().startswith('<style id="jqueryCssInsert">'):

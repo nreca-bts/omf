@@ -1,0 +1,82 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from omf import weather
+from omf.models import weatherPull
+
+
+class WeatherPullTests(unittest.TestCase):
+    def download(self, source, payload, **options):
+        response = SimpleNamespace(status_code=200, text=payload, content=payload.encode(),
+                                   iter_lines=lambda: payload.encode().splitlines())
+        inputs = dict(source=source, LatInput='42', LonInput='-71', pullCDSCoperData='off', **options)
+        with tempfile.TemporaryDirectory() as folder, patch.object(weather.requests, 'get', return_value=response) as get:
+            result = weatherPull.work(folder, inputs)
+            rows = (Path(folder) / 'weather.csv').read_text().splitlines()
+            self.assertEqual([float(row) for row in rows], result['rawData'])
+            return result, get.call_args
+
+    def test_asos_latest_numeric_reading_and_calendar_boundaries(self):
+        payload = """station,valid,tmpc
+ABC,2019-12-31 23:59,11
+ABC,2020-01-01 00:01,-99
+ABC,2020-01-01 01:35,0
+ABC,2020-01-01 01:10,7
+ABC,2020-01-01 01:42,M
+ABC,2020-02-29 00:18,-1.5
+ABC,2020-12-31 23:51,2.75
+ABC,2021-01-01 00:20,123"""
+        options = dict(stationASOS='ABC', weatherParameterASOS='tmpc')
+        out, _ = self.download('ASOS', payload, year='2020', **options)
+        self.assertEqual(len(out['rawData']), 8784)
+        self.assertEqual(out['errorCount'], 8780)
+        self.assertEqual(out['rawData'][:3], [-99, 0, -9999])
+        self.assertEqual(out['rawData'][1416], -1.5)
+        self.assertEqual(out['rawData'][-1], 2.75)
+        ordinary, _ = self.download('ASOS', payload, year='2019', **options)
+        self.assertEqual(len(ordinary['rawData']), 8760)
+        self.assertEqual(ordinary['rawData'][-1], 11)
+
+    def test_nsrdb_hourly_leap_day_and_saved_albedo_label(self):
+        payload = """Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation,Version
+NSRDB,123,,ST,US,42,-71,0,10,1
+Year,Month,Day,Hour,Minute,Surface Albedo
+2020,2,29,0,30,0.20
+2020,3,1,0,30,0.30"""
+        out, call = self.download('NSRDB', payload, year='2020', weatherParameterNSRDB='Surface Albedo Pressure')
+        self.assertEqual(call.kwargs['params']['interval'], 60)
+        self.assertEqual(call.kwargs['params']['leap_day'], 'true')
+        self.assertEqual(out['rawData'][1416], 0.2)
+        self.assertEqual(out['rawData'][1440], 0.3)
+        self.assertEqual(out['errorCount'], 8782)
+
+    def test_forecast_uses_named_layout_and_crosses_year_without_padding(self):
+        payload = """<dwml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><data>
+            <time-layout><layout-key>other</layout-key></time-layout>
+            <time-layout><layout-key>t</layout-key>
+                <start-valid-time period-name="evening">2025-12-31T17:00:00-05:00</start-valid-time>
+                <start-valid-time>2025-12-31T19:00:00-05:00</start-valid-time>
+                <start-valid-time>2025-12-31T21:00:00-05:00</start-valid-time>
+                <start-valid-time>2026-01-01T04:00:00Z</start-valid-time>
+            </time-layout>
+            <parameters><temperature time-layout="t">
+                <value>1.5</value><value>0</value><value xsi:nil="true"/><value>-3</value>
+            </temperature></parameters></data></dwml>"""
+        out, _ = self.download('ndfd', payload, ndfdParam='temp')
+        self.assertEqual(out['startDate'], '2025-12-31T22:00:00Z')
+        self.assertEqual(out['rawData'], [1.5, 1.5, 0, 0, -9999, -9999, -3])
+        self.assertEqual(out['errorCount'], 2)
+
+    def test_explicit_forecast_end_leaves_a_gap(self):
+        payload = """<dwml><data><time-layout><layout-key>t</layout-key>
+            <start-valid-time>2020-02-29T02:00:00Z</start-valid-time>
+            <end-valid-time>2020-02-29T04:00:00Z</end-valid-time>
+            <start-valid-time>2020-02-29T06:00:00Z</start-valid-time>
+            <end-valid-time>2020-02-29T07:00:00Z</end-valid-time>
+            </time-layout><parameters><temperature time-layout="t">
+            <value>3</value><value>2</value></temperature></parameters></data></dwml>"""
+        out, _ = self.download('ndfd', payload, ndfdParam='temp')
+        self.assertEqual(out['rawData'], [3, 3, -9999, -9999, 2])

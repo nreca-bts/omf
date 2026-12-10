@@ -28,7 +28,7 @@ def transform_input_to_matrices(input_file, num_buses, v_base=240):
     """
 
     # Step 1: Load and convert time
-    data = pd.read_csv(input_file)
+    data = pd.read_csv(input_file, converters={'busname': str})
     data['datetime'] = pd.to_datetime(data['datetime'])
 
     # Step 2: Detect resolution (in minutes)
@@ -894,7 +894,7 @@ def get_groupings(
     perform customer transformer grouping, return grouping results
     """
 
-    input_data = pd.read_csv(input_meter_data_fp)
+    input_data = pd.read_csv(input_meter_data_fp, converters={'busname': str})
     bus_names = input_data['busname'].unique()
     node_number = len(bus_names)
 
@@ -914,7 +914,7 @@ def get_groupings(
         coords['X'] = no_coord_val
         coords['Y'] = no_coord_val
     else:
-        coords = pd.read_csv(bus_coords_fp)
+        coords = pd.read_csv(bus_coords_fp, converters={'busname': str})
 
     # create distance matrix
     z = np.array([complex(row['X'], row['Y']) for _, row in coords.iterrows()])

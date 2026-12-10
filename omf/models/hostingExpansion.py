@@ -8,6 +8,8 @@ import shutil
 import datetime
 import json
 import os
+import warnings
+import numpy as np
 import pandas as pd
 from pathlib import Path
 import logging
@@ -27,28 +29,67 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'OpenDSS'
 hidden = False
 
-def checkCircuitSolar(modelDir, inputDict: dict):
-	'''
-	Reviews any pvsystems or batteries in the circuit and sums up their kW values
-	'''
-	returningKW = 0
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	inputDict['feederName1'] = feederName[:-4]
-	pathToOmd = Path(modelDir, feederName)
-	tree = opendss.dssConvert.omdToTree(pathToOmd)
-	pvsystems = [x for x in tree if x.get('object', 'N/A').startswith('pvsystem.')]
-	batteries = [x for x in tree if x.get('object', 'N/A').startswith('battery.')]
-	if len(pvsystems) == 0 and len(batteries) == 0:
-		return returningKW
-	if len(pvsystems) != 0:
-		kwFromPV = [x['kw'] for x in pvsystems if 'kw' in x]
-		for item in kwFromPV:
-			returningKW += float(item)
-	if len(batteries) != 0:
-		kwFromBattery = [x['kw'] for x in batteries if 'kw' in x]
-		for item in kwFromBattery:
-			returningKW += float(item)
-	return returningKW
+def _storageRating(tree):
+	"""Sum explicit power ratings in kW for enabled storage elements."""
+	rating = 0.
+	for element in tree:
+		if str(element.get('enabled', 'yes')).lower() in ('no', 'false', '0'):
+			continue
+		kind = element.get('object', '').lower().split('.')[0]
+		if kind == 'storage':
+			# OpenDSS kW is a dispatch setting. Only kWrated gives the power rating.
+			rating += abs(float(element.get('kwrated', 0)))
+		elif kind == 'battery':
+			rating += abs(float(element.get('kwrated', element.get('kw', 0))))
+	return rating
+
+
+def _hourlyLoad(path, year):
+	"""Return total AMI load in watts, indexed by its UTC hour."""
+	# Prevent pandas from treating the hour as an implicit index or dropping extra meter fields.
+	with warnings.catch_warnings():
+		warnings.simplefilter('error', pd.errors.ParserWarning)
+		try:
+			ami = pd.read_csv(path, skip_blank_lines=False, index_col=False)
+		except pd.errors.ParserWarning as error:
+			raise ValueError('AMI rows must have the same number of fields as the header.') from error
+	if ami.empty or ami.shape[1] < 2:
+		raise ValueError('AMI data needs an hour column and at least one column of hourly kW.')
+	readings = ami.iloc[:, 1:].apply(pd.to_numeric, errors='coerce')
+	if not np.isfinite(readings.to_numpy(dtype=float)).all():
+		raise ValueError('AMI readings must be finite numbers in kW for every meter and hour.')
+
+	# NSRDB supplies a year without leap day. The example numbers these hours from 1.
+	raw = ami.iloc[:, 0]
+	hours = pd.to_numeric(raw, errors='coerce')
+	if hours.notna().all():
+		calendar = pd.date_range(f'{year}-01-01', f'{year}-12-31 23:00', freq='h')
+		calendar = calendar[~((calendar.month == 2) & (calendar.day == 29))]
+		positions = hours if (hours == 0).any() else hours - 1
+		if not (positions.between(0, len(calendar) - 1) & (positions % 1 == 0)).all():
+			raise ValueError('AMI hour numbers must be integers in 1–8760 or 0–8759.')
+		index = calendar[positions.to_numpy(dtype=int)]
+	else:
+		index = pd.DatetimeIndex(pd.to_datetime(raw, errors='coerce', utc=True)).tz_localize(None)
+		if index.hasnans or not index.equals(index.floor('h')) or (index.year != year).any():
+			raise ValueError('Use UTC timestamps on the hour in the selected year or integer AMI hours.')
+		if ((index.month == 2) & (index.day == 29)).any():
+			raise ValueError('Remove February 29 from AMI data to match the solar weather calendar.')
+	if index.has_duplicates:
+		raise ValueError('AMI hours must be unique.')
+	return pd.Series(readings.sum(axis=1).to_numpy() * 1000, index=index, name='total_load').sort_index()
+
+
+def _hourlySolar(data, hours):
+	"""Average equal-duration AC power samples within each UTC hour."""
+	ac = data['ac'].sort_index()
+	if ac.index.has_duplicates or not np.isfinite(ac.to_numpy()).all():
+		raise ValueError('Solar samples must be unique and finite.')
+	grouped = ac.groupby(ac.index.floor('h'))
+	counts = grouped.size()
+	if counts.empty or not counts.reindex(hours).eq(counts.max()).all():
+		raise ValueError('Solar weather data does not cover every AMI hour completely.')
+	return grouped.mean().reindex(hours)
 
 
 def processOptimalUpgrades(results: dict) -> dict:
@@ -236,9 +277,10 @@ def work(modelDir, inputDict: dict) -> dict:
 	lat = float( inputDict['latitude'] )
 	long = float( inputDict['longitude'] )
 	year = int( inputDict['year'] )
+	load = _hourlyLoad(Path(modelDir, inputDict['AmiDataFileName']), year)
 	sys_design = pysam._pysam_sysDesignSetup(inputDict, lat, long)
 	attributes = ['dni,dhi,ghi,wind_speed,air_temperature']
-	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes, filename=Path(modelDir,"output_aggregated_data.csv"))
+	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key=pysam.NLR_KEY, attributes=attributes, filename=Path(modelDir,"output_aggregated_data.csv"))
 	requestSuccess = True if nrlAPIResponse.status_code == 200 else False
 	if requestSuccess:
 		pvwatts_model, pvwatts_data = pysam.run_pvwatts(
@@ -248,38 +290,36 @@ def work(modelDir, inputDict: dict) -> dict:
 		)
 	else:
 		raise Exception("hostingExpansion.py: API request 1 Failed")
-	# For Max Solar - Set tilt = latitude
-	inputDict['tilt'] = lat
-	sys_design_max = pysam._pysam_sysDesignSetup(inputDict, lat, long)
+	# Use absolute latitude for clear sky without overwriting the user's design.
+	sys_design_max = pysam._pysam_sysDesignSetup(inputDict | {'tilt': '-'}, lat, long)
 	attributes_clearsky = ['clearsky_dhi', 'clearsky_dni', 'clearsky_ghi']
-	nrlAPIResponse_clearsky = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes_clearsky, filename=Path(modelDir,"output_aggregated_clearsky_data.csv"))
+	nrlAPIResponse_clearsky = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key=pysam.NLR_KEY, attributes=attributes_clearsky, filename=Path(modelDir,"output_aggregated_clearsky_data.csv"))
 	requestSuccess = True if nrlAPIResponse_clearsky.status_code == 200 else False
 	if requestSuccess:
 		maxSolar_model, maxSolar_data = pysam.run_pvwatts_historical_max(modelDir=modelDir, sys_design=sys_design_max, dataFile="output_aggregated_clearsky_data.csv")
 	else:
 		raise Exception("hostingExpansion.py: API request 2 Failed")
-	amiData = pd.read_csv( Path(modelDir, inputDict["AmiDataFileName"]) )
-	# Determine the length of available data (use load data length, should be max 1 year)
-	data_length = len(amiData)
-	# Slice solar data to match load data length
-	pvwatts_data_sliced = pvwatts_data.iloc[:data_length]
-	maxSolar_data_sliced = maxSolar_data.iloc[:data_length]
-	# Get existing storage capacity on circuit
-	storage_output = checkCircuitSolar(modelDir, inputDict)
+	feeders = [x for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1', '') + '.omd'
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single feeder for hosting expansion.')
+		feederName = feeders[0]
+	inputDict['feederName1'] = feederName[:-4]
+	tree = opendss.dssConvert.omdToTree(Path(modelDir, feederName))
 	full_df = pd.DataFrame({
-			'hour': pvwatts_data_sliced.index,
-			'total_load': amiData.iloc[:, 1:].sum(axis=1)*1000,  # Convert kW to W
-			'pysam_ac_watts': pvwatts_data_sliced['ac'].values,
-			'storage_output_w': storage_output * 1000,  # Convert kW to W
-			'dc_nameplate_w': float(inputDict["systemCapacity"])*1000,  # kW to W
-			'max_solar_ac_watts': maxSolar_data_sliced['ac'].values
-	})
+			'total_load': load,
+			'pysam_ac_watts': _hourlySolar(pvwatts_data, load.index),
+			'storage_rating_w': _storageRating(tree) * 1000,
+			'dc_nameplate_w': float(inputDict["systemCapacity"]) * 1000,
+			'max_solar_ac_watts': _hourlySolar(maxSolar_data, load.index),
+	}).rename_axis('hour').reset_index()
 	full_df.to_csv(Path(modelDir, "output_LoadvsPySAM.csv"), index=False)
 	scatterFigure = go.Figure()
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['storage_output_w'],
-		name='Storage Output (W)',
+		y=full_df['storage_rating_w'],
+		name='Storage Rating (W)',
 		fill='tozeroy',
 		fillcolor='rgba(0, 200, 0, 0.3)',
 		line=dict(color='darkgreen', width=2),
@@ -287,7 +327,7 @@ def work(modelDir, inputDict: dict) -> dict:
 	))
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['pysam_ac_watts'] + full_df['storage_output_w'],
+		y=full_df['pysam_ac_watts'],
 		name='Solar Output (W)',
 		line=dict(color='darkgreen', width=2),
 		mode='lines'
@@ -309,15 +349,15 @@ def work(modelDir, inputDict: dict) -> dict:
 	# Add max solar output
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['max_solar_ac_watts'] + full_df['storage_output_w'],
-		name='Max Solar Output (W)',
+		y=full_df['max_solar_ac_watts'],
+		name='Clear-Sky Solar Output (W)',
 		line=dict(color='darkgreen', width=2, dash='dash'),
 		mode='lines'
 	))
 	scatterFigure.update_layout(
 	title=None,
-		xaxis_title=None,
-		yaxis_title=None,
+		xaxis_title='Time (UTC)',
+		yaxis_title='Power (W)',
 		hovermode='x unified',
 		legend={
 			"orientation": "h",
@@ -328,9 +368,6 @@ def work(modelDir, inputDict: dict) -> dict:
 		}
 	)
 	outData['scatterFigure'] = plotlyJson(scatterFigure)
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	pathToOmd = Path(modelDir, feederName)
-	tree = opendss.dssConvert.omdToTree(pathToOmd)
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 
 	#TODO: Check if the site_id is an actual bus in the circuit before we call optimal_upgrades
@@ -414,6 +451,9 @@ def _tests():
 	from unittest.mock import patch
 	with patch.object(weather, 'nlr_get_nsrdb_data', side_effect=weather._write_nsrdb_test_response):
 		__neoMetaModel__.runForeground(modelLoc)
+	hours = pd.read_csv(modelLoc / 'output_LoadvsPySAM.csv', parse_dates=['hour'])['hour']
+	assert len(hours) == 8760 and hours.iloc[-1] == pd.Timestamp('2024-12-31 23:00')
+	assert json.loads((modelLoc / 'allInputData.json').read_text())['tilt'] == 45
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 

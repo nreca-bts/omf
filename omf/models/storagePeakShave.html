@@ -127,11 +127,11 @@
 			</div>
 			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Starting Peak Hour</label>
-				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour|default('18')}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="startPeakHour" name="startPeakHour" value="{{allInputDataDict.startPeakHour|default('18')}}" required pattern="^([01]?[0-9]|2[0-3])$"/>
 			</div>
 			<div class="shortInput peakShave" >
 				<label>Daily Dispatch - Ending Peak Hour</label>
-				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour|default('22')}}" pattern="^\d+\.?\d*?$"/>
+				<input type="text"  id="endPeakHour" name="endPeakHour" value="{{allInputDataDict.endPeakHour|default('22')}}" required pattern="^([01]?[0-9]|2[0-3])$"/>
 			</div>
 			<div class="shortInput peakShave">
 				<label class="tooltip">Custom Dispatch Strategy (.csv file)<span class="classic">Please see the documentation at the help link for the required format.</span></label>
@@ -142,7 +142,7 @@
 				{{ file_chooser('histCurveFile', 'histFileName', data_file_name_id='histCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput peakShave">
-				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs. Program will stop early if no improvement is seen within 10 epochs.</span></label>
+				<label class="tooltip">Prediction - Epochs<span class="classic">How many times would you like the prediction software to iterate? Approximately 1 minute per 10 epochs.</span></label>
 				<input type="text" id="epochs" name="epochs" value="{{allInputDataDict.epochs|default('1')}}">
 			</div>
 
@@ -166,11 +166,11 @@
 				{{ file_chooser('priceCurveFile', 'priceFileName', data_file_name_id='priceCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput arbitrage">
-				<label class="tooltip">Price Threshold for Discharge ($)<span class="classic">The model discharges the battery when the current price is greater than this value.</span></label>
+				<label class="tooltip">Price Threshold for Discharge ($/kWh)<span class="classic">The battery discharges at or above this price.</span></label>
 				<input type="text" id="dischargePriceThreshold" name="dischargePriceThreshold" value="{{allInputDataDict.dischargePriceThreshold|default('0.15')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class="shortInput arbitrage">
-				<label class="tooltip">Price Threshold for Charge ($)<span class="classic">The model charges the battery when the current price is less than this value.</span></label>
+				<label class="tooltip">Price Threshold for Charge ($/kWh)<span class="classic">The battery charges at or below this price unless the discharge threshold is also met.</span></label>
 				<input type="text" id="chargePriceThreshold" name="chargePriceThreshold" value="{{allInputDataDict.chargePriceThreshold|default('0.07')}}" required="required" pattern="^\d+\.?\d*?$"/>
 			</div>
 			<div class="wideInput deferral">
@@ -225,14 +225,14 @@
 				// Each row is a label and 12 monthly values, rounded, with a $ where the label has one.
 				const whole = v => delimitNumbers(v.toFixed(0)), dollars = v => "$" + whole(v)
 				const data = {% if mode == 'arbitrage' %}[
-					["Energy Offset(kW)", ...allOutputData.energyOffset.map(whole)],
+					["Energy Offset (kWh)", ...allOutputData.energyOffset.map(whole)],
 					["Energy to Recharge (kWh)", ...allOutputData.kWhtoRecharge.map(whole)],
 					["Energy Offset Savings ($)", ...allOutputData.dischargeSavings.map(dollars)],
 					["Cost to Recharge Battery ($)", ...allOutputData.costToRecharge.map(dollars)],
 					["Net Benefit ($)", ...allOutputData.benefitNet.map(dollars)]
 				]{% else %}[
-					["Existing Demand (kW)", ...allOutputData.monthlyDemand.map(whole)],
-					["Demand with Battery (kW)", ...allOutputData.monthlyDemandRed.map(whole)],
+					["Existing Peak (kW)", ...allOutputData.monthlyDemand.map(whole)],
+					["Peak with Battery (kW)", ...allOutputData.monthlyDemandRed.map(whole)],
 					["Reduction Amount (kW)", ...allOutputData.ps.map(whole)],
 					["Value of Reduction ($)", ...allOutputData.benefitMonthly.map(dollars)]
 				]{% endif %};
@@ -281,7 +281,7 @@
 					"series":[
 						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
 						{"name":"After Storage","marker":{"enabled":false},"color":"purple","data":allOutputData.demandAfterBattery,"enableMouseTracking":false},
-						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if mode == 'peakShave' %},
+						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if allOutputDataDict.predictedLoad is defined %},
 						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":allOutputData.predictedLoad}{% endif %}],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandBattChart","type":"line","marginRight":20, "height":750,"width":1000},
 					"tooltip":{"valueDecimals":1},
@@ -293,6 +293,7 @@
 			<div id="batterySocChart"></div>
 			<script>
 				var dodFactor = 100 - parseFloat(allInputData.dodFactor)
+				const batteryLifeText = allOutputData.batteryLife == null ? "N/A" : delimitNumbers(allOutputData.batteryLife.toFixed(1)) + " yrs"
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{
 						"series":{
@@ -316,7 +317,7 @@
 						"width": 2,
 						"label":{"text":"Max specified DOD:" + (100 - allInputData.dodFactor) + "%","align":"right","y":-5,"x":-775, "style":{"color":"gray", "fontsize":"12px"}},
 						"value": dodFactor,"zIndex": 10}],"min":0},
-					"title":{"text":"Cycle Equivalents:" + delimitNumbers(allOutputData.cycleEquivalents.toFixed(1))+ "  Battery Life:" + delimitNumbers(allOutputData.batteryLife.toFixed(1)) + " yrs", "verticalAlign":"bottom", "align":"right", "y":-28-dodFactor*2, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"Cycle Equivalents: " + delimitNumbers(allOutputData.cycleEquivalents.toFixed(1)) + "  Battery Life: " + batteryLifeText, "verticalAlign":"bottom", "align":"right", "y":-28-dodFactor*2, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
 						{"name":"Battery SoC","marker":{"enabled":false},"color":"gray","data":allOutputData.batterySoc}
 						],
@@ -363,18 +364,19 @@
 		<div id="cashFlowReport" class="tightContent">
 			<div id="cashFlowChartDiv"></div>
 			<script>
+				const lcoeText = allOutputData.LCOE == null ? "N/A" : "$" + allOutputData.LCOE.toFixed(2) + "/kWh"
 				{% if mode == 'deferral' %}
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"chart":{"type":"bar","renderTo":"cashFlowChartDiv","height":250,"width":1000},
-					"title":{"text":"LCOE: " + allOutputData.LCOE.toFixed(2) + "$/kWh","verticalAlign":"bottom","align":"right","style":{"color":"#333333","fontSize":"12px"}},
-					"xAxis":{"categories":["Carrying Cost over " + allInputData.yearsToReplace + " years", "Cost of " + allOutputData.numOfBatteries + " batteries", "Net Avoided Cost"]},
+					"title":{"text":"LCOE: " + lcoeText,"verticalAlign":"bottom","align":"right","style":{"color":"#333333","fontSize":"12px"}},
+					"xAxis":{"categories":["Carrying Cost over " + allInputData.yearsToReplace + " years", "Cost of " + allOutputData.numOfBatteries + " batteries and recharge", "Net Avoided Cost"]},
 					"yAxis":{"title":{"text":"USD($)"}},
 					"series":[{"showInLegend":false,"name":"Avoided Cost","data":[allOutputData.avoidedCost, allOutputData.batteryCost, allOutputData.netAvoidedCost]}]})
 				{% else %}
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"NPV:$" + delimitNumbers(allOutputData.NPV.toFixed(0)) + "; SPP:" + (allOutputData.SPP == null ? "none" : allOutputData.SPP.toFixed(3)) + ": LCOE: " + allOutputData.LCOE.toFixed(2) +"$/kWh", "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"NPV: $" + delimitNumbers(allOutputData.NPV.toFixed(0)) + "  SPP: " + (allOutputData.SPP == null ? "none" : allOutputData.SPP.toFixed(3) + " yrs") + "  LCOE: " + lcoeText, "verticalAlign":"bottom", "align":"right", "y":-50, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[{"name":"Net Benefits", "data":allOutputData.netCashflow},
 						{"name":"Cumulative Return", "type":"spline", "data":allOutputData.cumulativeCashflow}
 					],
@@ -385,14 +387,14 @@
 				{% endif %}
 			</script>
 		</div>
-		{% if mode == 'peakShave' %}
+		{% if allOutputDataDict.trainAccuracy is defined %}
 		<p class="reportTitle" style="page-break-before:always">Forecast Dispatch Accuracy and Effectiveness</p>
 		<div id="effectiveness" class="content detailsContainer" style="margin-top:0px">
-<pre>Load prediction training accuracy (MAPE):
-{{allOutputDataDict['trainAccuracy'] or 'N/A'}}%
+<pre>Load prediction training accuracy (100% minus MAPE):
+{{allOutputDataDict['trainAccuracy']}}%
 
-Load prediction test accuracy (MAPE):
-{{allOutputDataDict['testAccuracy'] or 'N/A'}}%
+Load prediction test accuracy (100% minus MAPE):
+{{allOutputDataDict['testAccuracy']}}%
 </pre>
 		</div>
 		{% endif %}

@@ -74,6 +74,7 @@ phaseLabelErrors[0,1] and     phaseLabelsTrue[0,1]
 ##############################################################################
 
 # Import - Python Libraries
+import csv
 import numpy as np
 from pathlib import Path
 from pathlib import PosixPath
@@ -144,11 +145,24 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     # Convert CSV input files to numpy arrays
     # Open customerIDs file -> List
 
-    raw_data = pd.read_csv( mainInputData_AMI )
-
+    # Check the original names before pandas can rename duplicates or blank columns.
+    with open(mainInputData_AMI, encoding='utf-8-sig', newline='') as source:
+        custIDInput = next(csv.reader(source), [])
+    if not custIDInput or not all(name.strip() for name in custIDInput) or len(set(custIDInput)) != len(custIDInput):
+        raise ValueError("Each meter column needs a unique, nonempty ID in the first row.")
+    raw_data = pd.read_csv(mainInputData_AMI, skip_blank_lines=False)
+    if raw_data.empty or not isinstance(raw_data.index, pd.RangeIndex):
+        raise ValueError("The AMI file needs one phase label per meter in row 2.")
+    labels = pd.to_numeric(raw_data.iloc[0], errors='coerce')
+    if not labels.isin([1, 2, 3]).all():
+        raise ValueError("Each recorded phase in row 2 must be 1, 2 or 3.")
+    phaseLabelsErrors = labels.to_numpy(dtype=int).reshape(1, -1)
     voltageInputCust = raw_data.iloc[1:].to_numpy(dtype=float)
-    phaseLabelsErrors = raw_data.iloc[0].to_numpy(dtype=int).reshape(1,voltageInputCust.shape[1])
-    custIDInput = list(raw_data.columns)
+    windowSize = 384 if windowSize == 'default' else int(windowSize)
+    if not 1 <= windowSize < len(voltageInputCust):
+        raise ValueError("Window size must be positive and less than the number of voltage readings per meter.")
+    if not 2 <= kFinal <= len(custIDInput):
+        raise ValueError("Clusters must be between two and the number of meters.")
 
     if useTrueLabelsFlag:
         phaseLabelsTrue = PIUtils.ConvertCSVtoNPY(phaseLabelsTrue_csv)    
@@ -168,6 +182,8 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     # This converts the original voltage timeseries (assumed to be in volts) into per-unit representation
     vNorm = PIUtils.ConvertToPerUnit_Voltage(voltageInputCust)
 
+    if np.isscalar(vNorm):
+        raise ValueError("Check the meter voltage units and nominal levels. Supply readings in volts.")
     vFilt,totalFilt,filtPerCust = PIUtils.BadDataFiltering(vNorm)
     # This takes the difference between adjacent measurements, converting the timeseries into a per-unit, change in voltage timeseries
     vNDV = PIUtils.CalcDeltaVoltage(vFilt)
@@ -191,13 +207,12 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     #   window.  
     kVector =[6,12,15,30]
     # windowSize is the number of datapoints used in each window of the ensemble
-    if windowSize == 'default':
-        windowSize = 384
-    else:
-        windowSize = int(windowSize)
 
     # This is the primary phase identification function - See documentation in CA_Ensemble_Funcs.py for details on the inputs/outputs
     finalClusterLabels,noVotesIndex,noVotesIDs,clusteredIDs,caMatrix,custWindowCounts = CAE.CAEnsemble(vNDV,kVector,kFinal,custIDUnique,windowSize,numPhases=numPhases)
+
+    if np.isscalar(noVotesIndex):
+        raise ValueError("No usable clustering window. At least seven meters need complete voltage readings in the same window.")
 
     # Remove any omitted customers from the list of phase labels
     if len(noVotesIndex) != 0:

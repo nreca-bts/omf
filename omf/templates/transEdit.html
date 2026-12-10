@@ -277,14 +277,14 @@
 					<br>
 					<br>
 					<div style='font-weight:bold; font-size:12pt'>Locations:</div>
-					<input type='radio' id='noChange' name='anonymizeLocationOption' value='noChange' checked>
-					<label for='noChange'>No Change</label>
+					<input type='radio' id='location-noChange' name='anonymizeLocationOption' value='noChange' checked>
+					<label for='location-noChange'>No Change</label>
 					<br>
 					<input type='radio' id='translation' name='anonymizeLocationOption' value='translation'>
 					<label for='translation'>Translate <input style='width:10px' type='text' id='translateRight' name='translateRight'>[ft] to right and <input style='width:10px' type='text' id='translateUp' name='translateUp'>[ft] up and Rotate <input style='width:10px' type='text' id='rotate' name='rotate'>[degrees]</label>
 					<br>
-					<input type='radio' id='randomize' name='anonymizeLocationOption' value='randomize'>
-					<label for='randomize'>Random (Force Layout)</label>
+					<input type='radio' id='location-randomize' name='anonymizeLocationOption' value='randomize'>
+					<label for='location-randomize'>Random (Force Layout)</label>
 					<br>
 					<br>
 					<div style='font-weight:bold; font-size:12pt'>Electrical Properties:</div>
@@ -336,9 +336,9 @@ var lastElementSelected = {}
 var selection = [] // Global to keep track of multiple alt-selections
 var downX, downY, upX, upY // Globals to keep track of mouse coordinates
 var scaleTracker = 1
-var maxBusID = -9999999;
-var maxBranchID = -9999999;
-var maxGenID = -9999999;
+var maxBusID = 0;
+var maxBranchID = 0;
+var maxGenID = 0;
 var iToSVGLookup = {}; //Necessary global to reduce runtime.  Otherwise whould have loops within loop looking through components for bus ID.
 var sVGToiLookup = {}; //"  "  "  "
 // Public variable to hold the current search state. TODO: put in a closure.
@@ -449,9 +449,8 @@ function buildNetwork() {
 	for (num in networkData.bus) {
 		try {
 			anOb = networkData.bus[num]
-			if(parseInt(anOb['bus_i']) > maxBusID) {
-				maxBusID = parseInt(anOb['bus_i'])
-			}
+			// A newly added bus uses its number as its row key. Reserve both namespaces.
+			maxBusID = Math.max(maxBusID, parseInt(num), parseInt(anOb.bus_i))
 			addCircle(anOb['longitude'], anOb['latitude'],5,"bus_"+num,"bus")
 		} catch(e) {}
 	}
@@ -684,27 +683,17 @@ function deleteOb() {
 	}
 	// Delete Circles
 	if (clickType === 'bus') {
-		gens = 0
-		for(gen in networkData.gen) {
-			if (parseInt(networkData.gen[String(gen)]['bus']) === parseInt(clickID)) {
-				gens++
-			}
-		}
-		// Check for connected lines
-		lines = 0
-		for(branch in networkData.branch) {
-			if ( (parseInt(networkData.branch[String(branch)]['fbus']) === parseInt(clickID))
-				|| (parseInt(networkData.branch[String(branch)]['tbus']) === parseInt(clickID)) ) {
-				lines++
-			}
-		}
-		if (lines > 0 || gens > 0) {
+		// Branches and generators reference MATPOWER bus numbers, not SVG row keys.
+		const busNumber = String(networkData.bus[clickID].bus_i)
+		const hasGenerator = Object.values(networkData.gen).some(gen => String(gen.bus) === busNumber)
+		const hasBranch = Object.values(networkData.branch).some(branch =>
+			String(branch.fbus) === busNumber || String(branch.tbus) === busNumber)
+		if (hasGenerator || hasBranch) {
 			alert('Cannot delete circles with components still connected')
+			return
 		}
-		else {
-			previousTarget.remove()
-			delete networkData[clickType][clickID]
-		}
+		previousTarget.remove()
+		delete networkData[clickType][clickID]
 	}
 	unsavedChanges=true
 	tableDestroy()
@@ -994,7 +983,7 @@ function newGen() {
 	currSel = selection[0]
 	selectionIDSplit = currSel.id.split("_")
 	if(selection.length === 1 && String(selectionIDSplit[0]) == "bus") {
-		var newGenID = (Object.keys(networkData["gen"]).length)+1
+		const newGenID = ++maxGenID
 		newGenObj = {}
 		selBusID = parseInt(selectionIDSplit[1])
 		selBus = networkData["bus"][String(selBusID)]
@@ -1313,29 +1302,31 @@ function checkConversion(checkUrl) {
 	}, 5000);
 }
 
+let networkSaveInProgress = false
 function saveNetwork() {
-	// Start save process on user command.
-	gebi("fileOps").click();
-	savePoster({{ networkName | tojson }}, modelName, owner)
-	alert("Network saved to disk.")
-}
-
-function savePoster(name, modelName, user) {
-	// Do activity to save network over the web.
-	networkObject = {
-		mpcVersion: networkData.mpcVersion,
-		baseMVA: networkData.baseMVA,
-		bus: networkData.bus,
-		gen: networkData.gen,
-		branch: networkData.branch,
-	}
-	payload = {
-		'name': name,
-		'networkObjectJson': JSON.stringify(networkObject),
-		"_csrf_token": "{{ csrf_token() }}"
-	}
-	unsavedChanges=false
-	post_to_url("/saveNetwork/" + [user, modelName, name, {{ networkNum }}].map(encodeURIComponent).join("/"), payload)
+	gebi("fileOps").click()
+	if (networkSaveInProgress) return
+	networkSaveInProgress = true
+	const snapshot = JSON.stringify(networkData)
+	const saveFailed = () => alert("The network could not be saved. Your edits are still open. Please try again.")
+	$.ajax({
+		type: 'POST',
+		url: "/saveNetwork/" + [owner, modelName, lastNetworkName, {{ networkNum }}].map(encodeURIComponent).join("/"),
+		data: {
+			name: lastNetworkName,
+			networkObjectJson: snapshot,
+			_csrf_token: "{{ csrf_token() }}"
+		}
+	}).done(function(result) {
+		if (result !== 'Success') {
+			saveFailed()
+			return
+		}
+		unsavedChanges = JSON.stringify(networkData) !== snapshot
+		alert(unsavedChanges ? "Network saved. Newer changes still need saving." : "Network saved to disk.")
+	}).fail(saveFailed).always(function() {
+		networkSaveInProgress = false
+	})
 }
 
 function renameNetwork() {
@@ -1488,6 +1479,9 @@ function findNext() {
 		hit = hits[searchCursor]
 		tableCreate(hit)
 		element = document.getElementById(hit.element_id)
+		// Save, delete and move use the same targets as a direct click.
+		previousTarget = element
+		lastElementSelected = element
 		element.classList.add('selected')
 		selection.push(element)
 		zoomToSelection()

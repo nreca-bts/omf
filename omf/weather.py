@@ -26,28 +26,42 @@ omfDir = os.path.dirname(os.path.abspath(__file__))
 #pirateweather key
 _key_pirateweather = "xclxUibBDfg2pVwjHkfDBVVyMrFTTfc0"
 
+def hourlyWeatherYear(year, observations):
+	"""Place (UTC timestamp, value) observations on the requested calendar, retaining the latest valid reading per hour."""
+	start = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)
+	end = start.replace(year=start.year + 1)
+	values = [-9999.0] * ((end - start).days * 24)
+	latest = {}
+	for timestamp, value in observations:
+		if timestamp.tzinfo is None:
+			timestamp = timestamp.replace(tzinfo=dt.timezone.utc)
+		if not start <= timestamp < end:
+			continue
+		hour = (timestamp - start) // dt.timedelta(hours=1)
+		try:
+			number = float(value)
+		except (TypeError, ValueError):
+			continue
+		if np.isfinite(number) and number != -9999 and timestamp >= latest.get(hour, start):
+			values[hour] = number
+			latest[hour] = timestamp
+	return values
+
+
 def pullAsos(year, station, datatype):
-	'''This model pulls hourly data for a specified year and ASOS station. 
-	* ASOS is the Automated Surface Observing System, a network of about 900 
-		weater stations, they collect data at hourly intervals, they're run by 
-		NWS, FAA, and DOD, and there is data going back to 1901 in some sites.
-	* AKA METAR data, which is the name of the format its stored in.
-	* For ASOS station code see https://www.faa.gov/air_traffic/weather/asos/
-	* For datatypes see bottom of https://mesonet.agron.iastate.edu/request/download.phtml
-	* Note for USA stations (beginning with a K) you must NOT include the 'K' 
-	'''
+	"""Fetch numeric hourly ASOS observations from the Iowa Environmental Mesonet in UTC."""
+	if datatype in ('skyc1', 'skyc2', 'skyc3', 'presentwx', 'asos'):
+		raise ValueError("Choose a numeric ASOS variable for hourly output.")
 	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
 		'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
 		'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
-	assert r.status_code != 404, "Dataset URL does not exist. " + r.url
-	data = [x.split(',') for x in r.text.splitlines()[1:]]
-	verifiedData = [-9999.0] * 8760
-	firstDT = dt.datetime(int(year), 1, 1)
-	for r in data:
-		if 'M' not in r:
-			deltatime = parse_dt(r[1]) - firstDT
-			verifiedData[int(deltatime.total_seconds()/3600)] = float(r[2])	
-	return verifiedData
+	if r.status_code != 200:
+		raise RuntimeError(f"ASOS request failed with status {r.status_code}.")
+	rows = csv.DictReader(line for line in r.text.splitlines() if line and not line.startswith('#'))
+	if not {'valid', datatype}.issubset(rows.fieldnames or []):
+		raise ValueError(f"ASOS response is missing timestamps or the requested {datatype} column.")
+	return hourlyWeatherYear(year, ((parse_dt(row['valid']), row[datatype]) for row in rows))
+
 
 #is this used?
 def pullAsosStations(filePath):
@@ -60,8 +74,9 @@ def pullAsosStations(filePath):
 	for state in states.split():
 		networks.append("%s_ASOS" % (state,))
 	with open(filePath, 'w',  newline='') as csvfile:
-		fieldnames = ['Station Id', 'Station Name', 'County', 'State', 'Latitude', 'Longitude', 'Elevation', 'Time Zone']
+		fieldnames = ['Station Id', 'Station Name', 'County', 'State', 'Longitude', 'Latitude', 'Elevation', 'Time Zone']
 		csvwriter = csv.DictWriter(csvfile, delimiter=',', fieldnames=fieldnames)
+		csvwriter.writeheader()
 		for network in networks:
 			current = []
 			current.append(network)
@@ -70,15 +85,14 @@ def pullAsosStations(filePath):
 			with urlopen(uri) as f:
 				jdict = json.load(f)
 			#map attribute to entry in csv
-			csvwriter.writeheader()
 			for site in jdict['features']:
 				currentSite = {}
 				currentSite['Station Id'] = site['properties']['sid']
 				currentSite['Station Name'] = site['properties']['sname']
 				currentSite['County'] = site['properties']['county']
 				currentSite['State'] = site['properties']['state']
-				currentSite['Latitude'] = site['geometry']['coordinates'][0]
-				currentSite['Longitude'] = site['geometry']['coordinates'][1]
+				currentSite['Longitude'] = site['geometry']['coordinates'][0]
+				currentSite['Latitude'] = site['geometry']['coordinates'][1]
 				currentSite['Elevation'] = site['properties']['elevation']
 				currentSite['Time Zone'] = site['properties']['tzname']
 				csvwriter.writerow(currentSite)
@@ -101,7 +115,7 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	days_ahead = todays_date + timedelta(days=days)
 	coords = '%0.2f,%0.2f' % (lat, lon)
 	times = list(date_range(days_past, days_ahead))
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( _key_pirateweather, coords, time.isoformat(), units ) for time in times]
+	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
 	data = [requests.get(url) for url in urls]
 	for i in enumerate(data):
 		if i[1].status_code != 200:
@@ -227,7 +241,15 @@ def pullUscrn(year, station, datatype):
 	#IF datatype is "irradiance estimate", then run the diffuse/direct_seperator method 
 	assert datatype in datatypeDict, "This datatype isn't listed in options!"
 	datatypeID = datatypeDict[datatype]
-	rawData = [float(x.split()[datatypeID]) for x in r.text.splitlines() if len(x) != 0]
+	# USCRN puts quality flags immediately after solar, surface temperature and humidity.
+	flagged = datatypeID in (13, 15, 17, 20, 22, 24, 26)
+	missing = -99999.0 if datatypeID in (13, 15, 17) else -9999.0
+	rawData = []
+	for line in r.text.splitlines():
+		row = line.split()
+		if row:
+			invalid = flagged and int(row[datatypeID + 1]) != 0
+			rawData.append(missing if invalid else float(row[datatypeID]))
 	if datatype == "IRRADIENCE_DIFFUSE":
 		#Now get diffuse component, write in place in data array
 		diffuse = list(map(get_diffuse_solar_component, rawData))
@@ -286,46 +308,42 @@ def airportCodeToLatLon(airport):
 
 
 def zipCodeToClimateName(zipCode):
-	''' Given a zipcode, return the closest city for which there's weather data. 
-	* This will give nearest data within state. If zip code is in NJ on
-		border of NYC, Hoboken (07030) for example, it will return Newark
-		instead of NYC.
-	* Zip code lat/lon/city/state data taken from https://www.gaslampmedia.com
-		/download-zip-code-latitude-longitude-city-state-county-csv/ '''
-	assert isinstance(zipCode, str), "To prevent leading zero errors, input zipcode as string"
-	zipCsvPath = pJoin(omfDir, "static", "zip_codes_altered.csv")
-	# Find the state, city, lat, lon for given zipcode
-	with open(zipCsvPath, 'r', newline='') as f:
+	"""Find the closest in-state TMY2 station by great-circle distance from a US ZIP code."""
+	if not isinstance(zipCode, str) or not re.fullmatch(r'[0-9]{1,5}', zipCode):
+		raise ValueError(f'Invalid ZIP code: {zipCode}')
+	# Some rows in the bundled CSV omit the leading zeros.
+	target = zipCode.zfill(5)
+	with open(pJoin(omfDir, 'static', 'zip_codes_altered.csv'), newline='') as f:
+		row = next((r for r in csv.DictReader(f) if r['zip_code'].zfill(5) == target), None)
+	if row is None:
+		raise ValueError(f'Data not available: {target}')
+	lat, lon = radians(float(row['latitude'])), radians(float(row['longitude']))
+	state = row['state']
+	climate_dir = pJoin(omfDir, 'data', 'Climate')
+	nearest = None
+	best = float('inf')
+	for name in sorted(os.listdir(climate_dir)):
+		if not name.startswith(state + '-') or not name.endswith('.tmy2'):
+			continue
+		# The station header gives latitude and longitude in degrees and minutes.
+		# City names can differ between datasets and can span many ZIP codes.
+		with open(pJoin(climate_dir, name)) as station:
+			fields = station.readline().split()
 		try:
-			'''All zipcodes are unique. len(row) will be either 1 or 0. Error 
-				would be raised by calling the zero index on an empty array.'''
-			row = [r for r in list(csv.reader(f))[1:] if r[0] == zipCode][0]
-		except:
-			raise Exception("Data not available: " + zipCode)
-		zipState = row[4]
-		ziplatlon = row[1], row[2]
-	# Collect data from every zipcode in state
-	with open(zipCsvPath, 'r', newline='') as f:
-		cityData = [r for r in csv.reader(f) if r[4] == zipState]
-	# Collect all names of cities with data from state. Remove the state abbr. from beginning and '.tmy2' from end.
-	citiesInState = [cn[3:-5] for cn in os.listdir(pJoin(omfDir, 'data', 'Climate')) if zipState == cn[:2]]
-	# Approximate closest city with data to given zipcode
-	foundCity, lowestDistance = None, float('inf')
-	for cCity in citiesInState:
-		for row in cityData:
-			city = row[3].replace(' ', '_')
-			if row[4].lower() == zipState.lower() and city.lower() == cCity.lower():
-				# Using pyth on globe is not accurate. Consider updating w spherical distance function
-				# E.g. Brick, NJ (08724) is closer to Newark, but this function recommends AC.
-				climatelatlon = row[1], row[2]
-				differenceLat = float(climatelatlon[0]) - float(ziplatlon[0])
-				differenceLon = float(climatelatlon[1]) - float(ziplatlon[1])
-				distance = differenceLat ** 2 + differenceLon ** 2
-				if distance < lowestDistance: 
-					lowestDistance = distance
-					foundCity = cCity
-	assert foundCity != None, "A city is spelled differently between two datasets. Please notify the OMF team."
-	return '{}-{}'.format(zipState, foundCity)
+			ns, lat_d, lat_m, ew, lon_d, lon_m = fields[-7:-1]
+			station_lat = radians(int(lat_d) + int(lat_m) / 60) * {'N': 1, 'S': -1}[ns]
+			station_lon = radians(int(lon_d) + int(lon_m) / 60) * {'E': 1, 'W': -1}[ew]
+		except (ValueError, KeyError):
+			continue
+		# The haversine is monotonic with great-circle distance.
+		distance = sin((station_lat - lat) / 2)**2 + cos(lat) * cos(station_lat) * sin((station_lon - lon) / 2)**2
+		if distance < best:
+			best = distance
+			nearest = name[:-5]
+	if nearest is None:
+		raise ValueError(f'No usable TMY2 stations for {state} (ZIP {target}).')
+	return nearest
+
 
 ########################
 ### aGosedWeather.py ###
@@ -436,7 +454,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 		subhourly_processed_data = None
 	# Merge the hourly and subhourly data
 	if hourly_processed_data is not None and subhourly_processed_data is not None:
-		all_data = _merge_hourly_subhourly(hourly_processed_data, subhourly_processed_data, 1)
+		all_data = _merge_hourly_subhourly(hourly_processed_data, subhourly_processed_data, 1, year)
 	else:
 		if hourly_processed_data is not None:
 			all_data = hourly_processed_data
@@ -576,7 +594,8 @@ def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourl
 			if not d_type._is_valid(row):
 				end_row_index, next_valid_value = d_type._get_next_valid_value(rows, i)
 				if end_row_index is None:
-					end_row_index = len(rows) - 1
+					# The correction below stops just before the next valid row.
+					end_row_index = len(rows)
 					next_valid_value = _str_to_num(last_valid_row[d_type.data_index])
 				d_type._correct_data(rows, i, end_row_index - 1, _str_to_num(most_recent_valid_row[d_type.data_index]), next_valid_value)
 		most_recent_valid_row = row
@@ -609,7 +628,7 @@ def _celsius_to_fahrenheit(c):
 	return c * 9 / 5 + 32
 
 
-def _merge_hourly_subhourly(hourly, subhourly, insert_idx):
+def _merge_hourly_subhourly(hourly, subhourly, insert_idx, year=None):
 	"""
 	Merge the hourly and subhourly USCRN data into a single list of lists and add datetimes and add a header row for GridLAB-D. 
 
@@ -628,7 +647,9 @@ def _merge_hourly_subhourly(hourly, subhourly, insert_idx):
 	merged_rows = [
 		["temperature", "wind_speed", "humidity", "solar_dir", "solar_diff", "solar_global"]
 	]
-	start_date = dt.datetime(2000, 1, 1, 0, 0, 0) # arbitrary datetime, this could be any year
+	if year is None:
+		year = 2000 if len(hourly) == 8784 else 2001
+	start_date = dt.datetime(int(year), 1, 1)
 	hour = dt.timedelta(hours=1)
 	for i in range(len(hourly)):
 		date = start_date + hour * i
@@ -1078,14 +1099,18 @@ def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station
     ghiData = _getUscrnData(year, station, dataType="SOLARAD")
     #for each 8760 hourly time slots, make a timestamp for each slot, look up cloud cover by that slot
     #then append cloud cover and GHI reading together
-    start_time = dt.datetime(int(year),1,1,0)
+    # Weather Pull's hourly timeline starts at midnight UTC. Cloud cover uses
+    # Unix timestamps and the solar model uses the station's local clock.
+    start_time = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)
+    station_zone = pytz.timezone(timezone)
     cosArray = []
     input_array = []
     for i in range(len(ghiData)): #Because ghiData is leneth 8760, one for each hour of a year
         time = start_time + dt.timedelta(minutes=60*i)
-        tstamp = int(dt.datetime.timestamp(time))
-        hour = time.hour
-        minute = time.minute
+        tstamp = int(time.timestamp())
+        local = time.astimezone(station_zone)
+        hour = local.hour
+        minute = local.minute
         try:
             cloudCover = cloudCoverData[tstamp]
             pressure = pressureData[tstamp]
@@ -1095,29 +1120,23 @@ def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station
         #I have my cloud cover, iterate over my ghi and cosine arrays
         solar_zenith = getSolarZenith(lat, lon, time, timezone)
         #Get cosine of solar zenith, this is going to be used later in dni calculation. Make sure its in radians.
-        cosOfSolarZenith = cos(solar_zenith*0.0175)
+        cosOfSolarZenith = cos(radians(solar_zenith))
         ghi = ghiData[i]
         input_array.append([ghi, cloudCover, hour, minute, solar_zenith, pressure])
         cosArray.append(cosOfSolarZenith)
     return input_array, ghiData, cosArray
 
 def predictNeuralNet(input_array, model_path):
-    """
-    Perform predict neural net processing for OMF helper-library workflows.
-    """
-    import tensorflow.keras as keras #type: ignore
-    model = keras.models.load_model(model_path)
-    #Takes in numpy array of proper shape
-    """
-    Ghi
-    Cloud Cover 
-    Hours
-    Minutes
-    Solar Zenith
-    Pressure
-    DHI"""
-    preds = model.predict(input_array)
-    return preds
+    """Run the bundled TensorFlow SavedModel's serving graph without restoring the training optimizer."""
+    import tensorflow as tf
+    # Keras 3 cannot open a SavedModel directory. Loading the inference graph also
+    # avoids recreating the legacy optimizer's unsupported slot variables.
+    with tf.compat.v1.Session(graph=tf.Graph()) as session:
+        metadata = tf.compat.v1.saved_model.loader.load(session, [tf.saved_model.SERVING], model_path)
+        signature = metadata.signature_def['serving_default']
+        inputs = signature.inputs['input_1'].name
+        output = signature.outputs['output_1'].name
+        return session.run(output, {inputs: np.asarray(input_array, dtype=np.float32)}).reshape(-1)
 
 def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     """
@@ -1127,15 +1146,22 @@ def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     lon = Station_Dict[uscrn_station][1]
     timezone = Station_Dict[uscrn_station][2]
     input_array, ghi_array, cos_array = preparePredictionVectors(year, lat, lon, uscrn_station, timezone)
-    print("input array created")
-    dhi_preds = list(predictNeuralNet(input_array, f'{omfDir}/static/Neural_Net_National'))
-    dhi_preds = [float(i) for i in dhi_preds]
-    print("preds made")
-    dniXCosTheta = [ghi_array[i] - dhi_preds[i] for i in range(0, len(ghi_array))] #This is cos(theta) * DNI
-    print("cos theta calculation made")
-    dni_array = ([dniXCosTheta[i]/cos_array[i] for i in range(len(dniXCosTheta))])
-    result = list(zip((dhi_preds), (ghi_array), (dni_array)))
-    assert len(result) == len(input_array)
+    predictions = np.asarray(predictNeuralNet(input_array, f'{omfDir}/static/Neural_Net_National')).reshape(-1)
+    if len(predictions) != len(ghi_array):
+        raise ValueError("Expected one diffuse irradiance estimate per observation.")
+    result = []
+    for ghi, estimate, cosine in zip(ghi_array, predictions, cos_array):
+        if ghi in (-99999, -9999) or not np.isfinite(ghi):
+            dhi = dni = -9999.0
+        elif ghi <= 0 or cosine <= 1e-12:
+            dhi = dni = 0.0
+        elif not np.isfinite(estimate):
+            dhi = dni = -9999.0
+        else:
+            # The diffuse component cannot exceed the measured global radiation.
+            dhi = float(np.clip(estimate, 0, ghi))
+            dni = (ghi - dhi) / cosine
+        result.append((dhi, ghi, dni))
     return result
 
 
@@ -1226,7 +1252,7 @@ def _ndfd_url(path=''):
     """
     Internal helper for weather ndfd url processing.
     """
-    return 'http://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php?' + path
+    return 'https://www.weather.gov/forecasts/xml/sample_products/browser_interface/ndfdXMLclient.php?' + path
 
 
 #This function acts as a general xml parser
@@ -1285,24 +1311,25 @@ def _run_ndfd_request(q):
 	return resp
 
 
-#Gets predictions from current moment to 10 weeks in future. Data not avaliable for past dates, not avaliable for too long in future
-def get_ndfd_data(lat1, lon1, optional_params=['wspd'], begin=str(dt.datetime.now().isoformat()), end=(dt.datetime.now()+dt.timedelta(weeks=+10)).isoformat(), product='time-series', unit='m'):
-	"""
-	Return the ndfd data needed by this workflow.
-	"""
-	query = _singlePointDataQuery(lat1, lon1, product, begin, end, unit, optional_params)
-	res = _run_ndfd_request(query)
-	data = _generalParseXml(res)
-	return data
+def _ndfd_window(begin, end):
+	"""Compute defaults when making the request, including on long-running servers."""
+	now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+	return begin or now.strftime('%Y-%m-%dT%H:%M:%SZ'), end or (now + dt.timedelta(weeks=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
 
-#Wrapper to call _subGrid, return parsed dict
-def getSubGridData(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product='time-series', begin=str(dt.datetime.now().isoformat()), end=(dt.datetime.now()+dt.timedelta(weeks=+10)).isoformat(), Unit='m', optional_params=['critfireo', 'dryfireo']):
-	"""
-	Return the sub grid data needed by this workflow.
-	"""
-	data = _run_ndfd_request(_subGrid(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product, begin, end, Unit, optional_params))
-	outData = _generalParseXml(data)
-	return outData
+
+def get_ndfd_data(lat1, lon1, optional_params=['wspd'], begin=None, end=None, product='time-series', unit='m'):
+	"""Retrieve NDFD point data for a specified window or the next ten weeks."""
+	begin, end = _ndfd_window(begin, end)
+	query = _singlePointDataQuery(lat1, lon1, product, begin, end, unit, optional_params)
+	return _generalParseXml(_run_ndfd_request(query))
+
+
+def getSubGridData(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product='time-series', begin=None, end=None, Unit='m', optional_params=['critfireo', 'dryfireo']):
+	"""Retrieve NDFD grid data for a specified window or the next ten weeks."""
+	begin, end = _ndfd_window(begin, end)
+	query = _subGrid(centerLat, centerLon, distanceLat, distanceLon, resolutionSquare, product, begin, end, Unit, optional_params)
+	return _generalParseXml(_run_ndfd_request(query))
+
 
 def lat_lon_diff(lat1, lat2, lon1, lon2):
 	'''Get the euclidean distance between two sets of latlon coordinates'''
@@ -1318,7 +1345,15 @@ def api_request( request, target ):
 	"""
 	import cdsapi # type: ignore
 	dataset = "reanalysis-era5-single-levels"
-	client = cdsapi.Client()
+	# Let cdsapi read user settings when available. Otherwise load OMF's
+	# existing fallback directly, without creating a file in the user's home.
+	config = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()
+	if os.environ.get("CDSAPI_KEY") or config.is_file():
+		client = cdsapi.Client()
+	else:
+		import yaml
+		settings = Path(omfDir, "static", "testFiles", "weatherPulling", ".cdsapirc")
+		client = cdsapi.Client(**yaml.safe_load(settings.read_text()))
 	client.retrieve(dataset, request=request, target=target)
 
 async def async_api_request(request, target):
@@ -1406,7 +1441,7 @@ async def format_request(variable="default", year:str=str(dt.date.today().year -
 	months = []
 	fileNameByMonth = []
 	for duo_month in range(1,12,2):
-		months.append( {"month": [f"0{duo_month}", f"0{duo_month+1}"]})
+		months.append( {"month": [f"{duo_month:02d}", f"{duo_month+1:02d}"]})
 		fileNameByMonth.append( f"month-{duo_month}-{duo_month+1}-data.zip")
 	tasks = []
 	for i in range(len(months)):
@@ -1419,37 +1454,21 @@ async def format_request(variable="default", year:str=str(dt.date.today().year -
 
 # This is the function to call to trigger getting the data
 def get_cds_coper_data(latitude, longitude, year, modelDir):
-	"""
-	Return the cds coper data needed by this workflow.
-	"""
+	"""Refresh ERA5 archives only after all six requests finish successfully."""
 	import asyncio
-	requestSuccess = False
+	from tempfile import TemporaryDirectory
 
-	key = '2fb47bd4-ed07-4961-bd15-ff1e51d1c8fe'
-	# get user home directory
-	home_dir = os.path.expanduser("~")
-	print('HOME_DIR: ', home_dir)
-	with open(f'{home_dir}/.cdsapirc','w') as keyFile:
-		keyFile.write(
-			'url: https://cds.climate.copernicus.eu/api\n' + 
-			f'key: {key}' )
-	os.environ['EIA_KEY'] = '431b0c60584d74a1ba22c60dbd929619'
-	print(f'\nGetting new ERA5 data for ERA5_weather_data_{year}_{latitude}_{longitude}.zip')
-	directory_name = modelDir + "/copernicusData"
-	os.mkdir(directory_name)
-	files = os.listdir(directory_name)
-	if len(files) == 6:
-		requestSuccess = True
-	else:
-		asyncio.run( format_request(
-			variable='default',
-			year=str(year),
-			latitude=latitude,
-			longitude=longitude,
-			dataDir=directory_name )
-		)
-		requestSuccess = True
-	return requestSuccess
+	destination = Path(modelDir, "copernicusData")
+	with TemporaryDirectory(dir=modelDir) as staging:
+		asyncio.run(format_request(variable='default', year=str(year), latitude=latitude,
+			longitude=longitude, dataDir=staging))
+		archives = [Path(staging, f"month-{m}-{m+1}-data.zip") for m in range(1, 12, 2)]
+		if any(not archive.is_file() or not archive.stat().st_size for archive in archives):
+			raise RuntimeError("Copernicus did not return all six ERA5 archives.")
+		destination.mkdir(exist_ok=True)
+		for archive in archives:
+			archive.replace(destination / archive.name)
+	return True
 
 # Processing the zip files into one nice large CSV
 def cds_processWeatherData(modelDir, dataDirName:str="copernicusData", outputDataFile: str="output_cdsWeatherDataFull.csv") -> list:
@@ -1520,6 +1539,8 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 	params['utc'] = utc
 	params['leap_day'] = leap_day
 	params['email'] = email
+	if interval is not None:
+		params['interval'] = interval
 	if len(attributes) > 0:
 		params['attributes'] = ",".join(attributes)
 
@@ -1540,7 +1561,6 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 	
 	if data.status_code != 200:
 		# This means something went wrong.
-		print(f"URL: {data.url}")
 		raise Exception(f'nlr_get_nsrdb_data() :: API Request Failed :: status code: {data.status_code} ' + data.text)
 	csv_lines = [line.decode() for line in data.iter_lines()]
 	reader = csv.reader(csv_lines, delimiter=',')
@@ -1554,7 +1574,6 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 		#Transform data, and resubmit in friendly format for frontend
 		data = pd.DataFrame(reader)
 		colNames = (data.iloc[2][:].values)
-		print(data)
 		data.rename(columns={key:val for key, val in enumerate(colNames)}, inplace=True)
 		#Maybe change depending on what's easy/flexible but this gives good display
 		return data
@@ -1562,51 +1581,33 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 
 ##################### api.weather.gov Forecast Functions #####################
 
+def _weatherGov_point(latitude, longitude):
+	"""Resolve a point once, including the office that owns its grid."""
+	response = requests.get(f"https://api.weather.gov/points/{latitude},{longitude}")
+	if response.status_code != 200:
+		raise RuntimeError(f"Weather.gov point lookup failed with HTTP {response.status_code}.")
+	point = response.json()["properties"]
+	if any(point.get(coord) in (None, "null") for coord in ("gridX", "gridY")):
+		raise ValueError("No NWS forecast grid is available for these coordinates.")
+	return point
+
+
 def weatherGov_GridPointRequest(latitude: float, longitude: float) -> tuple:
-	'''
+	"""Return the NWS grid coordinates as the original pair of strings."""
+	point = _weatherGov_point(latitude, longitude)
+	return str(point["gridX"]), str(point["gridY"])
 
-	Converts Latitude and Longitude to api.weather.gov gridpoint system
-	Used in newsWeatherForecast function
-	Returns: Tuple of string (gridX, gridY)
-
-	'''
-	base_url = "https://api.weather.gov/points/"
-	request_for_grid = base_url + f"{latitude},{longitude}"
-	grid_data = requests.get(request_for_grid)
-	if grid_data.status_code != 200:
-		raise Exception(f"weatherGov_GridPointRequest(): API request failed :: Request Code: {grid_data.status_code} :: Reason: {grid_data.reason}")
-	grid_data_json = grid_data.json()
-	gridX = grid_data_json["properties"]["gridX"]
-	gridY = grid_data_json["properties"]["gridY"]
-	if gridX == "null" or gridY == "null":
-		print(f"weatherGov_GridPointRequest(): gridX and/or gridY returned null. Lat/Long coordinates inputted are invalid")
-		exit(1)
-	gridCoords = (str(gridX), str(gridY))
-	return gridCoords
-
-	# if gridx and gridy are null it wasn't valid lat/long coordinates?
 
 def weatherGov_forecast(latitude: float, longitude: float, interval="", nws_code="") -> pd.DataFrame:
-	'''
-		Pulls hourly data from the National Weather Service
-		Docs: https://weather-gov.github.io/api/
-		Forecast Formats: [forecast, forecastHourly, forecastGridData]
-		* 6.5 days of forecast data is provided.
-		* Timezone data is encoded in the response as UTC with offset. We strip it.
-		* Temperature is in Fahrenheit
-	'''
-
-	import pandas as pd
-
-	base_url = "https://api.weather.gov/gridpoints"
-	gridCoords = weatherGov_GridPointRequest(latitude=latitude, longitude=longitude)
-	if interval.lower() == "hourly":
-		request_url = f"{base_url}/{nws_code}/{gridCoords[0]},{gridCoords[1]}/forecast/hourly"
-	elif interval.lower == "":
-		request_url = f"{base_url}/{nws_code}/{gridCoords[0]},{gridCoords[1]}/forecast"
-	else:
-		print(f"weatherGov_forecast(): interval value inputted is not 'hourly' or '' - the only 2 accepted values")
-	# print(f"request_url: {request_url}")
+	"""Fetch the regular or hourly forecast with local timestamps and temperatures in Fahrenheit."""
+	interval = interval.lower()
+	if interval not in ("", "hourly"):
+		raise ValueError("Use an empty interval or 'hourly' for an NWS forecast.")
+	point = _weatherGov_point(latitude, longitude)
+	office = nws_code or point["gridId"]
+	grid = f"{point['gridX']},{point['gridY']}"
+	suffix = "/hourly" if interval == "hourly" else ""
+	request_url = f"https://api.weather.gov/gridpoints/{office}/{grid}/forecast{suffix}"
 	response = requests.get(request_url)
 	if response.status_code == 404:
 		raise Exception(f"weatherGov_forecast(): API Request Failed. :: Dataset URL does not exist: {response.url}. Hint: Check coords/grid values")

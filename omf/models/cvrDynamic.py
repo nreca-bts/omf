@@ -7,7 +7,7 @@ substation regulator at a baseline and a lowered tap, and interpolates them to e
 month's average and peak load.
 """
 
-import json, os, shutil, math, calendar, base64, html
+import json, os, shutil, math, base64, html, calendar
 from datetime import datetime as dt, timedelta
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
@@ -28,6 +28,30 @@ SEASONS = {'January':'Winter','February':'Winter','March':'Spring','April':'Spri
 	'May':'Spring','June':'Summer','July':'Summer','August':'Summer',
 	'September':'Fall','October':'Fall','November':'Fall','December':'Winter'}
 
+def _monthlySavings(timestamps, base, controlled, losses, controlledLosses, rates):
+	"""Price the hourly readings in the calendar month in which they occurred."""
+	if not timestamps or any(len(series) != len(timestamps) for series in (base, controlled, losses, controlledLosses)):
+		raise ValueError('Expected one baseline and controlled power and loss reading per hourly timestamp.')
+	months = {}
+	for i, stamp in enumerate(timestamps):
+		date = dt.strptime(stamp[:10], '%Y-%m-%d')
+		months.setdefault((date.year, date.month), []).append(i)
+	multiYear = len({year for year, month in months}) > 1
+	wholesale = float(rates['wholesaleEnergyCostPerKwh'])
+	margin = wholesale - float(rates['retailEnergyCostPerKwh'])
+	peak, loss, energy = {}, {}, {}
+	for (year, number), hours in months.items():
+		month = MONTH_NAMES[number - 1]
+		key = f'{month} {year}' if multiYear else month
+		demandRate = float(rates['peakDemandCost' + SEASONS[month] + 'PerKw'])
+		peak[key] = (max(base[i] for i in hours) - max(controlled[i] for i in hours)) / 1000 * demandRate
+		lossKwh = sum(losses[i] - controlledLosses[i] for i in hours) / 1000
+		reductionKwh = sum(base[i] - controlled[i] for i in hours) / 1000
+		loss[key] = lossKwh * wholesale
+		energy[key] = (reductionKwh - lossKwh) * margin
+	return peak, loss, energy
+
+
 def work(modelDir,inputDict):
 	'''This reads a glm file, changes the method of powerflow and reruns. The quickEstimate mode runs _quickEstimate instead.'''
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
@@ -45,16 +69,13 @@ def work(modelDir,inputDict):
 	for key in localTree:
 		if 'solver_method' in localTree[key].keys():
 			localTree[key]['solver_method'] = 'FBS'
-	#find the swing bus and recorder attached to substation
-	try:
-		for key in localTree:
-			if localTree[key].get('bustype','').lower() == 'swing':
-				swingIndex = key
-				swingName = localTree[key].get('name')
-			if localTree[key].get('object','') == 'regulator' and localTree[key].get('from','') == swingName:
-				regIndex = key
-				regConfName = localTree[key]['configuration']
-	except: raise ValueError('Invalid feeder selected:', str(inputDict['feederName1']))
+	# The substation regulator and its configuration may precede the SWING bus.
+	swing = next((obj for obj in localTree.values() if obj.get('bustype', '').lower() == 'swing'), None)
+	if not swing or not swing.get('name'):
+		raise ValueError('Hourly CVR requires a named SWING bus.')
+	reg = next((obj for obj in localTree.values() if obj.get('object') == 'regulator' and obj.get('from') == swing['name']), None)
+	if not reg:
+		raise ValueError('Hourly CVR requires a regulator fed by the SWING bus.')
 	#find the regulator and capacitor names and combine to form a string for volt-var control object
 	regKeys = []
 	accum_reg = ''
@@ -75,7 +96,7 @@ def work(modelDir,inputDict):
 	# Attach recorders relevant to CVR, and one of switch states for each capacitor.
 	capRecorders = [{'object': 'recorder', 'file': 'ZcapSwitch' + str(key) + '.csv', 'limit': '0', 'parent': localTree[key]['name'],
 		'property': 'switchA,switchB,switchC'} for key in capKeys]
-	_attachRecorders(localTree, localTree[swingIndex], localTree[regIndex], capRecorders)
+	_attachRecorders(localTree, swing, reg, capRecorders)
 	#run a reference load flow
 	HOURS = float(inputDict['simLengthHours'])
 	simStartDate = inputDict['simStart']
@@ -85,16 +106,9 @@ def work(modelDir,inputDict):
 	except: pass
 	p = output['Zregulator.csv']['power_in.real']
 	q = output['Zregulator.csv']['power_in.imag']
-	#calculating length of simulation because it migth be different from the simulation input HOURS
-	simRealLength = int(len(p))
-	#time delays from configuration files
-	time_delay_reg = '30.0'
+	time_delay_reg = next((obj.get('time_delay', '30.0') for obj in localTree.values()
+		if obj.get('object') == 'regulator_configuration' and obj.get('name') == reg['configuration']), '30.0')
 	time_delay_cap = '300.0'
-	for key in localTree:
-		if localTree[key].get('object','') == 'regulator_configuration':
-			time_delay_reg = localTree[key]['time_delay']
-		# if localTree[key].get('object','') == "capacitor":
-		# 	time_delay_cap = localTree[key]['time_delay']
 	#change the recorder names
 	for key in localTree:
 		if localTree[key].get('object','') == 'collector' or localTree[key].get('object','') == 'recorder':
@@ -110,7 +124,7 @@ def work(modelDir,inputDict):
 		'desired_pf' : '0.99',
 		'd_max' : '0.6',
 		'd_min' : '0.1',
-		'substation_link' : str(localTree[regIndex]['name']),
+		'substation_link' : str(reg['name']),
 		'regulator_list' : regstr,
 		'capacitor_list': capstr,
 		'voltage_measurements': str(inputDict.get('voltageNodes', 'IVVC1')),
@@ -128,7 +142,7 @@ def work(modelDir,inputDict):
 	def zeroVec(length):
 		''' Give a zero vector of input length. '''
 		return [0 for x in range(length)]
-	(realLoss, imagLoss, realLossnew, imagLossnew) = (zeroVec(int(HOURS)) for x in range(4))
+	(realLoss, imagLoss, realLossnew, imagLossnew) = (zeroVec(len(p)) for x in range(4))
 	for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
 		for letter in ['A','B','C']:
 			realLoss = vecSum(realLoss, output[device]['sum(power_losses_' + letter + '.real)'])
@@ -296,46 +310,13 @@ def work(modelDir,inputDict):
 	plt.savefig(pJoin(modelDir,'capacitorSwitch.png'))
 	#plt.show()
 	#monetization
-	#calculate the month and hour of simulation start and month and hour of simulation end
-	simStartTimestamp = simStartDate + ' 00:00:00'
-	simFormattedDate = dt.strptime(simStartTimestamp,'%Y-%m-%d %H:%M:%S')
-	simStartMonthNum = int(simFormattedDate.strftime('%m'))
-	simstartMonth = MONTH_NAMES[simStartMonthNum-1]
-	simStartDay = int(simFormattedDate.strftime('%d'))
-	if calendar.isleap(int(simFormattedDate.strftime('%Y'))):
-		febDays = 29
-	else:
-		febDays = 28
-	monthHours = [int(31*24),int(febDays*24),int(31*24),int(30*24),int(31*24),int(30*24),int(31*24),int(31*24),int(30*24),int(31*24),int(30*24),int(31*24)]
-	simStartIndex = int(sum(monthHours[:(simStartMonthNum-1)])+(simStartDay-1)*24)
-	temp = 0
-	cumulHours = [0]
-	for x in range(12):
-		temp += monthHours[x]
-		cumulHours.append(temp)
-	for i in range((simStartMonthNum),13):
-		if int(simStartIndex+simRealLength)<=cumulHours[i] and int(simStartIndex+simRealLength)>cumulHours[i-1]:
-			simEndMonthNum = i-1
-			simEndMonth = MONTH_NAMES[simEndMonthNum]
-	#calculate peaks for the number of months in simulation
-	previndex = 0
-	monthPeak = {}
-	monthPeakNew = {}
-	peakSaveDollars = {}
-	energyLostDollars = {}
-	lossRedDollars = {}
-	simMonthList = MONTH_NAMES[MONTH_NAMES.index(simstartMonth):(MONTH_NAMES.index(simEndMonth)+1)]
-	for monthElement in simMonthList:
-		month = MONTH_NAMES.index(monthElement)
-		index1 = int(previndex)
-		index2 = int(min((index1 + int(monthHours[month])), simRealLength))
-		monthPeak[monthElement] = max(p[index1:index2])/1000.0
-		monthPeakNew[monthElement] = max(pnew[index1:index2])/1000.0
-		peakSaveDollars[monthElement] = (monthPeak[monthElement]-monthPeakNew[monthElement])*float(inputDict['peakDemandCost'+str(SEASONS[monthElement])+'PerKw'])
-		lossRedDollars[monthElement] = (sum(realLoss[index1:index2])/1000.0 - sum(realLossnew[index1:index2])/1000.0)*(float(inputDict['wholesaleEnergyCostPerKwh']))
-		energyLostDollars[monthElement] = (sum(p[index1:index2])/1000.0  - sum(pnew[index1:index2])/1000.0  - sum(realLoss[index1:index2])/1000.0
-			+ sum(realLossnew[index1:index2])/1000.0 )*(float(inputDict['wholesaleEnergyCostPerKwh']) - float(inputDict['retailEnergyCostPerKwh']))
-		previndex = index2
+	simFormattedDate = dt.strptime(simStartDate, '%Y-%m-%d')
+	timestamps = [stamp[:19] for stamp in output['Zregulator.csv']['# timestamp']]
+	if timestamps != [stamp[:19] for stamp in output1['NewZregulator.csv']['# timestamp']]:
+		raise ValueError('Baseline and controlled regulator timestamps must match.')
+	peakSaveDollars, lossRedDollars, energyLostDollars = _monthlySavings(
+		timestamps, p, pnew, realLoss, realLossnew, inputDict)
+	simMonthList = list(peakSaveDollars)
 	#money charts
 	fig = plt.figure('cost benefit barchart',figsize=(10,8))
 	ticks = list(range(len(simMonthList)))
@@ -349,16 +330,13 @@ def work(modelDir,inputDict):
 	bar_lrd = plt.bar(ticks2,lrd,0.15,color='green')
 	plt.legend([bar_eld[0], bar_psd[0], bar_lrd[0]], ['energyLostDollars','peakReductionDollars','lossReductionDollars'],bbox_to_anchor=(0., 1.015, 1., .102), loc=3,
 		ncol=2, mode='expand', borderaxespad=0.1)
-	monShort = [element[0:3] for element in simMonthList]
+	monShort = [month[:3] + (' ' + month.split()[1] if ' ' in month else '') for month in simMonthList]
 	plt.xticks([t+0.15 for t in ticks],monShort)
 	plt.ylabel('Utility Savings ($)')
 	plt.savefig(pJoin(modelDir,'spendChart.png'))
 	#cumulative savings graphs
 	fig = plt.figure('cost benefit barchart',figsize=(10,5))
 	outData['annualSave'] = _lifetimeSavings(modelDir, inputDict, sum(eld) + sum(lrd) + sum(psd))
-	#get exact time stamps from the CSV files generated by Gridlab-D
-	timeWithZone =  output['Zregulator.csv']['# timestamp']
-	timestamps = [element[:19] for element in timeWithZone]
 	#data for highcharts
 	outData['timeStamps'] = timestamps
 	outData['noCVRPower'] = p
@@ -449,7 +427,7 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		return direction(x/unit)*unit
 	allLoads = [row['histPeak'] for row in monthData] + [row['histAverage'] for row in monthData]
 	minLev, maxLev = roundOne(min(allLoads), math.floor), roundOne(max(allLoads), math.ceil)
-	tenLoadLevels = list(range(int(minLev),int(maxLev),int((maxLev-minLev)/10)))
+	tenLoadLevels = [minLev] if minLev == maxLev else [minLev + (maxLev - minLev)*i/9 for i in range(10)]
 	# Solve one time step, with the substation regulator (the one fed from the SWING bus) in manual control at the baseline tap.
 	for key in tree:
 		if tree[key].get('clock','') == 'clock':
@@ -463,12 +441,15 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		'lower_taps':'10', 'CT_phase':'ABC', 'PT_phase':'ABC', 'regulation':'0.10', 'Control':'MANUAL', 'control_level':'INDIVIDUAL',
 		'Type':'A', 'tap_pos_A':str(baselineTap), 'tap_pos_B':str(baselineTap), 'tap_pos_C':str(baselineTap)}
 	_attachRecorders(tree, swing, reg)
-	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12, written P+Qj.
+	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12.
 	for key in tree:
 		node = tree[key]
 		if node.get('object','') == 'triplex_node':
-			power = node.get('power_12','')
-			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':power[0:power.find('+')],
+			power = node.get('power_12')
+			if power in (None, ''):
+				continue
+			watts = complex(str(power).strip().replace('i', 'j')).real
+			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':str(watts),
 				'power_fraction_12':str(inputDict.get('p_percent')), 'impedance_fraction_12':str(inputDict.get('z_percent')),
 				'current_fraction_12':str(inputDict.get('i_percent')), 'power_pf_12':str(inputDict.get('power_factor')),
 				'impedance_pf_12':str(inputDict.get('power_factor')), 'current_pf_12':str(inputDict.get('power_factor')),
@@ -495,37 +476,34 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 			lossTotal = 0.0
 			for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
 				for letter in ['A','B','C']:
-					r = output[device]['sum(power_losses_' + letter + '.real)'][0]
-					i = output[device]['sum(power_losses_' + letter + '.imag)'][0]
-					lossTotal += math.sqrt(r**2 + i**2)
+					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][0]
 			subVolts = output['ZsubstationBottom.csv']
 			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
-				'subVoltage':(subVolts['voltage_A'][0] + subVolts['voltage_B'][0] + subVolts['voltage_C'][0])/3/60,
+				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][0]) for phase in 'ABC')/3,
 				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][0]/2,
 				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
 	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
 	flows = {(row['doingCvr'], row['loadLevel']): row for row in powerflows}
-	def getInterpPoints(t):
-		''' The level below t and the second level above it; the first two levels for t at or below the first, the last two above the ninth. '''
-		loc = sorted(tenLoadLevels + [t]).index(t)
-		if loc==0:
-			return (tenLoadLevels[0],tenLoadLevels[1])
-		elif loc>len(tenLoadLevels)-2:
-			return (tenLoadLevels[-2],tenLoadLevels[-1])
-		else:
-			return (tenLoadLevels[loc-1],tenLoadLevels[loc+1])
 	def reduction(load, prop):
-		''' The reduction in prop at load, interpolated linearly. '''
-		x = getInterpPoints(load)
-		y = [flows[False, level][prop] - flows[True, level][prop] for level in x]
-		return y[0] + (y[1] - y[0]) * (load - x[0]) / (x[1] - x[0])
+		"""Use exact solutions at sampled loads and interpolate between immediate neighbors."""
+		upper = next((i for i, level in enumerate(tenLoadLevels) if level >= load), len(tenLoadLevels) - 1)
+		hi = tenLoadLevels[upper]
+		yHi = flows[False, hi][prop] - flows[True, hi][prop]
+		if upper == 0 or load == hi:
+			return yHi
+		lo = tenLoadLevels[upper - 1]
+		yLo = flows[False, lo][prop] - flows[True, lo][prop]
+		return yLo + (yHi - yLo) * (load - lo) / (hi - lo)
 	for row in monthData:
 		row['peakReduction'] = reduction(row['histPeak'], 'realPower')
-		row['energyReduction'] = reduction(row['histAverage'], 'realPower')
-		row['lossReduction'] = reduction(row['histAverage'], 'losses')
-		row['energyReductionDollars'] = row['energyReduction']/1000 * (rates['wholesaleEnergyCostPerKwh'] - rates['retailEnergyCostPerKwh'])
+		lossReduction = reduction(row['histAverage'], 'losses')
+		# Substation demand includes losses. Only delivered energy earns the retail margin.
+		row['energyReduction'] = reduction(row['histAverage'], 'realPower') - lossReduction
+		row['lossReduction'] = lossReduction
+		hours = 24 * calendar.monthrange(2013, row['monthId'] + 1)[1]
+		row['energyReductionDollars'] = row['energyReduction']/1000 * hours * (rates['wholesaleEnergyCostPerKwh'] - rates['retailEnergyCostPerKwh'])
 		row['peakReductionDollars'] = row['peakReduction']/1000 * rates['peakDemandCost' + row['season'] + 'PerKw']
-		row['lossReductionDollars'] = row['lossReduction']/1000 * rates['wholesaleEnergyCostPerKwh']
+		row['lossReductionDollars'] = row['lossReduction']/1000 * hours * rates['wholesaleEnergyCostPerKwh']
 	# Tables of the power flows and of the monthly results, the latter from the season column on.
 	toMatrix = lambda rows: [list(rows[0].keys())] + [list(row.values()) for row in rows]
 	outData['monthDataMat'] = toMatrix(monthData)
@@ -578,7 +556,8 @@ def _lifetimeSavings(modelDir, inputDict, annualSavings):
 	plt.xlim(0,30)
 	plt.ylabel('Cumulative Savings ($)')
 	plt.plot([0 for x in range(31)],c='gray')
-	plt.axvline(x=capitalCost/(annualSavings - omCost), ymin=0, ymax=1, c='gray', linestyle='--')
+	if annualSavings > omCost:
+		plt.axvline(x=capitalCost/(annualSavings - omCost), ymin=0, ymax=1, c='gray', linestyle='--')
 	plt.plot(annualSave, c='green')
 	plt.savefig(pJoin(modelDir,'savingsChart.png'))
 	return annualSave
@@ -627,31 +606,9 @@ def new(modelDir, **inputs):
 		return False
 	return creationCode
 
-def returnMag(complexStr):
-	''' real and imaginary parts of a complex number and returns magnitude
-	handles string if the string starts with a '+' or a '-'
-	handles negative or positive, real and imaginary parts'''
-	if complexStr[0] == '+' or complexStr[0] == '-':
-		complexStr1 = complexStr[1:len(complexStr)+1]
-		sign = complexStr[0] + '1'
-	else:
-		complexStr1 = complexStr
-		sign = 1
-	if complexStr1.find('+')>0:
-		real = float(complexStr1[0:complexStr1.find('+')])*float(sign)
-		imag = float(complexStr1[complexStr1.find('+')+1:-1])
-	else:
-		if complexStr1.find('-')>0:
-			real = float(complexStr1[0:complexStr1.find('-')])*float(sign)
-			imag = float(complexStr1[complexStr1.find('-')+1:-1])*-1
-		else:
-			if complexStr1.find('j')>0:
-				real = 0.0
-				imag = float(complexStr1[0:complexStr1.find('j')])*float(sign)
-			else:
-				real = float(complexStr1)*float(sign)
-				imag = 0.0
-	return (math.sqrt(real**2+imag**2))/60.0
+def returnMag(value):
+	"""Scale a GridLAB-D magnitude or rectangular phasor from 7200 V to a 120 V base."""
+	return abs(complex(str(value).replace('i', 'j'))) / 60.0
 
 @neoMetaModel_test_setup
 def _tests():

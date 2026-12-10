@@ -8,7 +8,7 @@ much energy the solar system will produce. The economic inputs can all be collec
 the RUS Form 7.
 """
 
-import shutil, datetime
+import calendar, datetime, math, shutil
 from os.path import join as pJoin
 
 # OMF imports
@@ -19,9 +19,6 @@ from omf.solvers import pysam
 
 # Python imports
 from pathlib import Path
-import numpy as np
-import requests
-import datetime
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
@@ -30,92 +27,75 @@ hidden = False
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
-	# lat/long get checked in nlr_get_nsrdb_data
-	lat = float( inputDict['latitude'] )
-	long = float( inputDict['longitude'] )
-	# parameter validation
+	lat = float(inputDict['latitude'])
+	long = float(inputDict['longitude'])
 	sys_design = pysam._pysam_sysDesignSetup(inputDict, lat, long)
-	# We need DNI, DHI, GHI, windspeed, and temp
-	attributes = ['dni,dhi,ghi,wind_speed,air_temperature']
-	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_tmy", longitude=long, latitude=lat, year="tmy", api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes, filename=Path(modelDir,"output_tmy_data.csv"))
-	requestSuccess = True if nrlAPIResponse.status_code == 200 else False
-	# If getting the data was successful:
-	# - Combine data + system parameters into pvwatts model and execute
-	if requestSuccess:
-		pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
-	else:
-		raise Exception("solarCashflow.py: API request failed")
-	outData = {}
-	# Geodata output.
-	outData['latitude'] = pvwatts_model.Outputs.lat
-	outData['longitude'] = pvwatts_model.Outputs.lon
-	outData['elev'] = pvwatts_model.Outputs.elev
-	# Set the timezone to be UTC, it won't affect calculation and display, relative offset handled in pvWatts.html
-	startDateTime = "2013-01-01 00:00:00 UTC"
-	# Timestamp output.
-	outData = {}
-	outData["timeStamps"] = [datetime.datetime.strftime(
-		datetime.datetime.strptime(startDateTime[0:19],"%Y-%m-%d %H:%M:%S") +
-		datetime.timedelta(**{"hours":x}),"%Y-%m-%d %H:%M:%S") + " UTC" for x in range(int(8760))]
-	
-	# Geodata output.
-	outData['lat'] = lat
-	outData['lon'] = long
-	# Weather output.
-	outData["climate"] = {}
-	outData['climate']['Global Horizontal Radiation (W/m^2)'] = results_df["gh"].tolist() if "gh" in results_df else []
-	outData['climate']['Plane of Array Irradiance (W/m^2)'] = results_df["poa"].tolist() if "poa" in results_df else []
-	outData['climate']['Ambient Temperature (F)'] = results_df["tamb"].tolist() if "tamb" in results_df else []
-	outData['climate']['Cell Temperature (F)'] = results_df["tcell"].tolist() if "tcell" in results_df else []
-	outData['climate']['Wind Speed (m/s)'] = results_df["wspd"].tolist() if "wspd" in results_df else []
-	# Power generation.
-	outData['powerOutputAc'] = results_df["ac"].tolist() if "ac" in results_df else []
+	solarFraction = float(inputDict.get("resPenetration", 5)) / 100
+	if not 0 <= solarFraction <= 1:
+		raise ValueError("Residential solar penetration must be between 0 and 100 percent.")
+	nonSolarFraction = 1 - solarFraction
+	months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-	solarFraction = float(inputDict.get("resPenetration", .05))/100
-	fossilFraction = max(1 - solarFraction, 10**-6)
-	# Monthly aggregation outputs.
-	months = {"Jan":0,"Feb":1,"Mar":2,"Apr":3,"May":4,"Jun":5,"Jul":6,"Aug":7,"Sep":8,"Oct":9,"Nov":10,"Dec":11}
-	totMonNum = lambda x:sum([z for (y,z) in zip(outData["timeStamps"], outData["powerOutputAc"]) if y.startswith(startDateTime[0:4] + "-{0:02d}".format(x+1))])
-	outData["monthlyGeneration"] = [[a, __neoMetaModel__.roundSig(totMonNum(b),2)] for (a,b) in sorted(months.items(), key=lambda x:x[1])]
-	monthlyConsumers = []
-	monthlyResidentialkWhLoad = []
-	monthlyResidentialRevenue = []
-	monthlyTotalkWhLoad = []
-	monthlyTotalRevenue = []
-	for key in inputDict:
-		# MAYBEFIX: data in list may not be ordered by month.
-		if key.endswith("Sale"):
-			monthlyConsumers.append([key[:3].title(),float(inputDict.get(key, 0))])
-		elif key.endswith("KWh"):# the order of calculation matters
-			monthlyResidentialkWhLoad.append([key[:3].title(),float(inputDict.get(key, 0))])
-		elif key.endswith("Rev"):
-			monthlyResidentialRevenue.append([key[:3].title(),float(inputDict.get(key, 0))])
-		elif key.endswith("KWhT"):
-			monthlyTotalkWhLoad.append([key[:3].title(),float(inputDict.get(key, 0))])
-		elif key.endswith("RevT"):
-			monthlyTotalRevenue.append([key[:3].title(),float(inputDict.get(key, 0))])
-	outData["monthlyConsumers"] = sorted(monthlyConsumers, key=lambda x:months[x[0]])
-	outData["monthlyResidentialkWhLoad"] = sorted(monthlyResidentialkWhLoad, key=lambda x:months[x[0]])
-	outData["monthlyResidentialRevenue"] = sorted(monthlyResidentialRevenue, key=lambda x:months[x[0]])
-	outData["monthlyTotalkWhLoad"] = sorted(monthlyTotalkWhLoad, key=lambda x:months[x[0]])
-	outData["monthlyTotalRevenue"] = sorted(monthlyTotalRevenue, key=lambda x:months[x[0]])
-	outData["monthlySolarkWhGenerated"] = [[sorted(months.items(), key=lambda x:x[1])[i][0], outData["monthlyGeneration"][i][1]/1000*outData["monthlyConsumers"][i][1]*solarFraction] for i in range(12)]
-	outData["monthlyTotalNetLoadAfterSolar"] = [[sorted(months.items(), key=lambda x:x[1])[i][0], outData["monthlyTotalkWhLoad"][i][1] - outData["monthlySolarkWhGenerated"][i][1]] for i in range(12)]
-	
+	def monthly(suffix):
+		return [[month, float(inputDict[month.lower() + suffix])] for month in months]
+
+	outData = {"lat": lat, "lon": long}
+	monthlyConsumers = outData["monthlyConsumers"] = monthly("Sale")
+	monthlyResidentialkWhLoad = outData["monthlyResidentialkWhLoad"] = monthly("KWh")
+	monthlyResidentialRevenue = outData["monthlyResidentialRevenue"] = monthly("Rev")
+	monthlyTotalkWhLoad = outData["monthlyTotalkWhLoad"] = monthly("KWhT")
+	monthlyTotalRevenue = outData["monthlyTotalRevenue"] = monthly("RevT")
+	customerMonths = sum(count for _, count in monthlyConsumers)
+	totalkWhLoad = sum(load for _, load in monthlyTotalkWhLoad)
+	purchased = float(inputDict["totalKWhPurchased"])
+	for label, value in [("Residential customer-months", customerMonths),
+			("Annual kWh sold", totalkWhLoad), ("Annual kWh purchased", purchased)]:
+		if not math.isfinite(value) or value <= 0:
+			raise ValueError(f"{label} must be positive.")
+
+	response = weather.nlr_get_nsrdb_data(data_set="goes_tmy", longitude=long, latitude=lat,
+		year="tmy", api_key=pysam.NLR_KEY, attributes=['dni,dhi,ghi,wind_speed,air_temperature'],
+		filename=Path(modelDir, "output_tmy_data.csv"))
+	if response.status_code != 200:
+		raise ValueError("solarCashflow.py: API request failed")
+	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	power = results_df["ac"].tolist()
+	if len(power) != 8760 or not all(map(math.isfinite, power)):
+		raise ValueError("Expected one typical year of 8,760 hourly PVWatts AC power samples.")
+	outData["powerOutputAc"] = power
+	outData["climate"] = pysam.pvwatts_climate(results_df)
+
+	# A TMY can span multiple source years. Use a single non-leap calendar for the report.
+	start = datetime.datetime(2013, 1, 1)
+	outData["timeStamps"] = [(start + datetime.timedelta(hours=i)).strftime("%Y-%m-%d %H:%M:%S UTC")
+		for i in range(len(power))]
+	outData["monthlyGeneration"] = []
+	outData["monthlySolarkWhGenerated"] = []
+	outData["monthlyTotalNetLoadAfterSolar"] = []
+	offset = 0
+	for i, (month, count) in enumerate(monthlyConsumers):
+		end = offset + 24 * calendar.monthrange(start.year, i + 1)[1]
+		# Each sample represents one hour. Keep Wh at full precision through billing.
+		systemWh = math.fsum(power[offset:end])
+		fleetKWh = systemWh / 1000 * count * solarFraction
+		outData["monthlyGeneration"].append([month, systemWh])
+		outData["monthlySolarkWhGenerated"].append([month, fleetKWh])
+		outData["monthlyTotalNetLoadAfterSolar"].append([month, monthlyTotalkWhLoad[i][1] - fleetKWh])
+		offset = end
+
 	## Flow Diagram Calculations, and order of calculation matters
 	retailCost 				= float(inputDict.get("retailCost"))
 	solarLCoE  				= float(inputDict.get('solarLCoE'))
 	customerServiceCharge	= float(inputDict.get("customServiceCharge", 0))
 	solarServiceCharge		= float(inputDict.get("solarServiceCharge", 0))
-	totalkWhLoad 			= sum(monthlyTotalkWhLoad[i][1] for i in range(12))
 	# BAU case
 	outData["BAU"] = {}
 	# E23 = E11
-	outData["BAU"]["totalKWhPurchased"] = float(inputDict.get("totalKWhPurchased", 1))
+	outData["BAU"]["totalKWhPurchased"] = purchased
 	# E24 = SUM(E19:P19)
 	outData["BAU"]["totalKWhSales"] = totalkWhLoad
 	# E25 = E23-E24
-	outData["BAU"]["losses"] = float(inputDict.get("totalKWhPurchased", 0)) - totalkWhLoad
+	outData["BAU"]["losses"] = purchased - totalkWhLoad
 	# E26 = E25/E23
 	outData["BAU"]["effectiveLossRate"] = outData["BAU"]["losses"] / outData["BAU"]["totalKWhPurchased"]
 	# E27 = 0
@@ -134,7 +114,6 @@ def work(modelDir, inputDict):
 	outData["BAU"]["nonResRev"] = sum([monthlyTotalRevenue[i][1] for i in range(12)]) - sum([monthlyResidentialRevenue[i][1] for i in range(12)]) + float(inputDict.get("otherElecRevenue"))
 	# E34 = (SUM(E18:P18)-SUM(E16:P16)*E6)/SUM(E17:P17):Buggy and complicated line calculating effectiveResRate replaced with retailCost. Was somehow messing up solar fixed charges.
 	# outData["BAU"]["effectiveResRate"] = (sum ([monthlyResidentialRevenue[i][1] for i in range(12)]) - sum([monthlyConsumers[i][1] for i in range(12)])*customerServiceCharge)/sum([monthlyResidentialkWhLoad[i][1] for i in range(12)])
-	customerMonths = sum([monthlyConsumers[i][1] for i in range(12)])
 	# E35 = E34*E28+SUM(E16:P16)*E6
 	outData["BAU"]["resNonSolarRev"] = retailCost * outData["BAU"]["resNonSolarKWhSold"] + customerMonths*customerServiceCharge
 	# E36 = E30*E34
@@ -148,7 +127,6 @@ def work(modelDir, inputDict):
 	# E40 = 0
 	outData["BAU"]["avgMonthlyBillSolarCus"] = 0
 	# E41 = E35/SUM(E16:P16)
-	avgCustomerCount = (customerMonths/12)
 	outData["BAU"]["avgMonthlyBillNonSolarCus"] = outData["BAU"]["resNonSolarRev"] / customerMonths
 	# E42 = E63/E24, update after Form 7 model
 	outData["BAU"]["costofService"] = 0
@@ -160,13 +138,14 @@ def work(modelDir, inputDict):
 	outData["Solar"]["totalKWhSales"] = totalkWhLoad - outData["Solar"]["annualSolarGen"]
 	# F23 =F24/(1-E26)
 	outData["Solar"]["totalKWhPurchased"] = outData["Solar"]["totalKWhSales"]/ (1-outData["BAU"]["effectiveLossRate"])
-	outData["totalsolarmonthly"] = [[sorted(months.items(), key=lambda x:x[1])[i][0], outData["monthlyTotalNetLoadAfterSolar"][i][1] / (1-outData["BAU"]["effectiveLossRate"])] for i in range(12)]
+	outData["totalsolarmonthly"] = [[month, net / (1 - outData["BAU"]["effectiveLossRate"])]
+		for month, net in outData["monthlyTotalNetLoadAfterSolar"]]
 	# F25 = F23-F24
 	outData["Solar"]["losses"] = (outData["Solar"]["totalKWhPurchased"] - outData["Solar"]["totalKWhSales"])
 	# F26 = E26
 	outData["Solar"]["effectiveLossRate"] = outData["BAU"]["effectiveLossRate"]
 	# F28 = (1-E5)*E28
-	outData["Solar"]["resNonSolarKWhSold"] = fossilFraction * outData["BAU"]["resNonSolarKWhSold"]
+	outData["Solar"]["resNonSolarKWhSold"] = nonSolarFraction * outData["BAU"]["resNonSolarKWhSold"]
 	# F29 = E5*E28
 	outData["Solar"]["solarResDemand"] = solarFraction * outData["BAU"]["resNonSolarKWhSold"]
 	# F30 = F29-F27
@@ -180,7 +159,7 @@ def work(modelDir, inputDict):
 	# F34 = E34
 	outData["Solar"]["effectiveResRate"] = retailCost
 	# F35 = E35*(1-E5)
-	outData["Solar"]["resNonSolarRev"] = outData["BAU"]["resNonSolarRev"] * fossilFraction
+	outData["Solar"]["resNonSolarRev"] = outData["BAU"]["resNonSolarRev"] * nonSolarFraction
 	# F30*E34 = Solar revenue from selling at residential rate
 	solarSoldRateRev = outData["Solar"]["solarResSold"] * outData["Solar"]["effectiveResRate"]
 	# (E6+E7)*SUM(E16:P16)*E5 = Solar revenue from charges
@@ -193,20 +172,15 @@ def work(modelDir, inputDict):
 	outData["Solar"]["energyAllBal"] = 0
 	# F39 = F36+E33+F35-F47-F72-E37
 	outData["Solar"]["dollarAllBal"] = 0
-	if (solarFraction > 0):
-		# F41 = (F35)/(SUM(E16:P16)*(1-E5))
-		outData["Solar"]["avgMonthlyBillNonSolarCus"] = outData["Solar"]["resNonSolarRev"] / (customerMonths* fossilFraction)
-		# F42 = F30*E34/(SUM(E16:P16)*E5)+E6+E7
-		outData["Solar"]["avgMonthlyBillSolarCus"] = outData["Solar"]["solarResSold"] * retailCost / (customerMonths * solarFraction) + customerServiceCharge + solarServiceCharge
-		# F43 = (F27/(SUM(E16:P16)*E5))*E9
-		outData["Solar"]["avgMonthlyBillSolarSolarCus"] = (outData["Solar"]["annualSolarGen"] / (customerMonths * solarFraction)) * solarLCoE
-	else:
-		outData["Solar"]["avgMonthlyBillNonSolarCus"] = 0
-		outData["Solar"]["avgMonthlyBillSolarCus"] = 0
-		outData["Solar"]["avgMonthlyBillSolarSolarCus"] = 0
-	# Net Average Monthly Bill
-	avgMonthlyBillSolarNet = outData["Solar"]["avgMonthlyBillSolarCus"] + outData["Solar"]["avgMonthlyBillSolarSolarCus"]
-	outData["Solar"]["avgMonthlyBillSolarCus"] = avgMonthlyBillSolarNet
+	# F41-F43. An average bill is undefined for an empty customer class.
+	outData["Solar"]["avgMonthlyBillNonSolarCus"] = (
+		outData["BAU"]["avgMonthlyBillNonSolarCus"] if nonSolarFraction else None)
+	solarMonths = customerMonths * solarFraction
+	outData["Solar"]["avgMonthlyBillSolarSolarCus"] = (
+		outData["Solar"]["costSolarGen"] / solarMonths if solarMonths else None)
+	outData["Solar"]["avgMonthlyBillSolarCus"] = (
+		(outData["Solar"]["solarResRev"] + outData["Solar"]["costSolarGen"]) / solarMonths
+		if solarMonths else None)
 	# F45 = F63/F24, update after Form 7 model
 	outData["Solar"]["costofService"] = 0
 	## Form 7 Model
@@ -292,7 +266,7 @@ def work(modelDir, inputDict):
 	# F48 = E48-F27*E34+SUM(E16:P16)*E5*E7
 	outData["Solar"]["operRevPatroCap"] = outData["BAU"]["operRevPatroCap"] - retailCost * outData["Solar"]["annualSolarGen"] + customerMonths*solarFraction*solarServiceCharge
 	# F47 = (F23)*E8
-	inputDict["costofPower"] = float(inputDict.get("costPurchasedPower", 0)) /  float(inputDict.get("totalKWhPurchased", 0))
+	inputDict["costofPower"] = float(inputDict.get("costPurchasedPower", 0)) / purchased
 	outData["Solar"]["costPurchasedPower"] = outData["Solar"]["totalKWhPurchased"] * float(inputDict.get("costofPower", 0))
 	inputDict["costofPower"] = round(inputDict["costofPower"],3)
 	# F55 = SUM(F46:F54)
@@ -352,7 +326,9 @@ def work(modelDir, inputDict):
 	# F37 = SUM(E48:E54)+SUM(E56:E62)-SUM(E65:E71) = E37, update after Form 7 model
 	outData["Solar"]["nonPowerCosts"] = outData["BAU"]["nonPowerCosts"]
 	# F42 = F63/F24, update after Form 7 model
-	outData["Solar"]["costofService"] = outData["Solar"]["totalCostElecService"] / outData["Solar"]["totalKWhSales"]
+	outData["Solar"]["costofService"] = (
+		outData["Solar"]["totalCostElecService"] / outData["Solar"]["totalKWhSales"]
+		if outData["Solar"]["totalKWhSales"] > 0 else None)
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""

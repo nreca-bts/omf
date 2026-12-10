@@ -1153,19 +1153,29 @@ def _current_user_is_authenticated():
 	return _is_authenticated(current_user)
 
 
+def _account_name(name):
+	"""Resolve the spelling stored on disk, preferring an exact account match."""
+	if not _is_storable_username(name):
+		return None
+	names = _safe_list_dir(path_manager.join('data', 'User'))
+	matches = [f[:-5] for f in names if f.endswith('.json') and f[:-5].lower() == name.lower()]
+	if name in matches:
+		return name
+	if len(matches) > 1:
+		raise BadRequest('Please use the exact spelling of your account name.')
+	return matches[0] if matches else None
+
+
 @app.route("/login", methods = ["POST"])
 def login():
 	''' Authenticate a user and send them to the URL they requested. '''
 	username, password, remember = map(request.form.get, ["username", "password", "remember"])
-	userJson = None
-	for u in _safe_list_dir(os.path.join(_omfDir, 'data', 'User')):
-		if u.lower() == username.lower() + ".json":
-			with locked_open(os.path.join(_omfDir, 'data', 'User', u)) as f:
-				userJson = json.load(f)
-			break
-	if userJson and verify_user_password(password, userJson):
-		user = User(userJson)
-		login_user(user, remember = remember == "on")
+	account = _account_name(username)
+	if account is not None:
+		with locked_open(path_manager.join('data', 'User', account + '.json')) as f:
+			userJson = json.load(f)
+		if verify_user_password(password, userJson):
+			login_user(User(userJson), remember=remember == 'on')
 	nextUrl = str(request.form.get("next","/") or "/")
 	return _safe_redirect(nextUrl)
 
@@ -1231,8 +1241,9 @@ def new_user():
 	if email == "": return "EMPTY"
 	if not _is_storable_username(email):
 		return "Invalid email address."
-	path_manager.join('data', 'User', email + '.json')
-	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
+	account = _account_name(email)
+	if account is not None:
+		email = account
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
 			u = json.load(f)
 		if u.get("password_digest") or not request.form.get("resend"):
@@ -1246,7 +1257,8 @@ def forgotpwd(email):
 	"""
 	Perform forgotpwd processing for OMF helper-library workflows.
 	"""
-	if not _is_storable_username(email):
+	email = _account_name(email)
+	if email is None:
 		return "We do not have a record of a user with that email address. Please click back and create an account."
 	try:
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
@@ -1304,7 +1316,7 @@ def register(email, reg_key):
 	if request.method == "GET":
 		return render_template("register.html", email=email)
 	password, confirm_password = map(request.form.get, ["password", "confirm_password"])
-	if password == confirm_password and request.form.get("legalAccepted","") == "on":
+	if password and password == confirm_password and request.form.get("legalAccepted","") == "on":
 		user["username"] = email
 		set_user_password_digest(user, password)
 		user.pop("reg_key", None)
@@ -1313,7 +1325,7 @@ def register(email, reg_key):
 		with locked_open(path_manager.join('data', 'User', f'{user["username"]}.json'), 'w') as f: # Need 'w' mode to create new users? I would prefer r+ mode
 			json.dump(user, f, indent=4)
 	else:
-		return "Passwords must both match and you must accept the Terms of Use and Privacy Policy. Please go back and try again."
+		return "Passwords must be nonempty and match and you must accept the Terms of Use and Privacy Policy. Please go back and try again."
 	return redirect("/")
 
 
@@ -1328,8 +1340,10 @@ def changepwd():
 	with locked_open(user_filepath) as f:
 		user = json.load(f)
 	if verify_user_password(old_pwd, user):
-		if new_pwd == conf_pwd:
+		if new_pwd and new_pwd == conf_pwd:
 			set_user_password_digest(user, new_pwd)
+			user.pop("reg_key", None)
+			user.pop("timestamp", None)
 			with locked_open(user_filepath, 'r+') as f:
 				f.seek(0)
 				f.truncate(0)
@@ -1522,7 +1536,23 @@ def newModel(modelType, modelName):
 	''' Create a new model with given name. '''
 	modelDir = path_manager.join("data", "Model", User.cu(), modelName)
 	thisModel = _get_model_module(modelType)
-	thisModel.new(modelDir)
+	# A second tab can submit the same name after the browser's availability check.
+	# Initialize out of sight so a failed setup cannot leave a partial model.
+	import tempfile
+	parent = os.path.dirname(modelDir)
+	if not modelName.strip() or os.path.lexists(modelDir):
+		return 'Model name already in use or empty', 409
+	os.makedirs(parent, exist_ok=True)
+	with tempfile.TemporaryDirectory(prefix='.new-', dir=parent) as staging:
+		pending = os.path.join(staging, os.path.basename(modelDir))
+		if thisModel.new(pending) is False or not os.path.isfile(os.path.join(pending, 'allInputData.json')):
+			return 'Unable to initialize this model', 500
+		try:
+			os.rename(pending, modelDir)
+		except OSError:
+			if os.path.lexists(modelDir):
+				return 'Model name already in use', 409
+			raise
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
@@ -1910,11 +1940,7 @@ def checkConversion(modelName, owner):
 def milsoftImport(owner):
 	''' API for importing a milsoft feeder. '''
 	modelName = request.form.get("modelName","")
-	model_dir, error_filepath = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'gridError.txt')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(model_dir):
-		if filename.endswith(".glm") or filename.endswith(".std") or filename.endswith(".seq"):
-			os.remove(os.path.join(model_dir, filename))
+	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_filepath):
 		os.remove(error_filepath)
 	feederName = secure_filename(str(request.form.get('feederNameM', 'feeder'))) or 'feeder'
@@ -1950,12 +1976,10 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 		newFeeder["tree"] = milToGridlab.convert(stdString, seqString)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder['attachments'] = {'schedules.glm':schedFile.read()}
+		if len(newFeeder['tree']) < 12:
+			raise ValueError('Incomplete WindMil conversion')
 		with locked_open(feeder_filepath, 'w') as f:
 			json.dump(newFeeder, f, indent=4)
-		feederTree = newFeeder
-		if len(feederTree['tree']) < 12:
-			with locked_open(error_filepath, 'w') as errorFile:
-				errorFile.write('milError')
 		_remove_feeder(owner, modelName, feederNum)
 		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	except Exception: 
@@ -1990,32 +2014,51 @@ def matpowerImport(owner):
 	request.files['matFile'].save(network_filepath)
 	with locked_open(con_file_path, 'w') as conFile:
 		conFile.write("WORKING")
-	importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
-	importProc.start()
+	try:
+		importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
+		importProc.start()
+	except Exception:
+		Path(con_file_path).unlink(missing_ok=True)
+		app.logger.exception('Could not start MATPOWER import')
+		return 'Could not start MATPOWER import', 500
 	return 'Success'
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
-	''' Function to run in the background for Matpower import. '''
+	"""Keep the import busy until either the new network or its error is visible."""
+	model_dir = path_manager.join('data', 'Model', owner, modelName)
+	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
+	destination = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	try:
-		network_filepath, model_dir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [networkName + '.m', '', 'ZPID.txt']
-		]
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
 		with locked_open(network_filepath, 'w') as f:
 			json.dump(newNet, f, indent=4)
-		os.rename(network_filepath, path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'))
-		os.remove(pid_filepath)
-		_remove_network(owner, modelName, networkNum)
-		_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	except ValueError:
-		filepath = path_manager.join('data', 'Model', owner, modelName, 'matError.txt')
-		with locked_open(filepath, 'w') as errorFile:
+		import tempfile
+		key = 'networkName' + str(networkNum)
+		metadata = _get_model_metadata(owner, modelName)
+		previous = metadata.get(key)
+		metadata[key] = networkName
+		# A failed metadata write must not truncate the old model or orphan the new network.
+		input_path = Path(model_dir, 'allInputData.json')
+		with tempfile.TemporaryDirectory(dir=model_dir, prefix='.mat-') as staging:
+			pending = Path(staging, 'allInputData.json')
+			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+			shutil.copymode(input_path, pending)
+			os.rename(network_filepath, destination)
+			try:
+				os.replace(pending, input_path)
+			except OSError:
+				os.rename(destination, network_filepath)
+				raise
+		if previous and previous != networkName:
+			Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+	except Exception:
+		app.logger.exception('MATPOWER import failed')
+		with locked_open(os.path.join(model_dir, 'matError.txt'), 'w') as errorFile:
 			errorFile.write('matError')
-		os.remove(pid_filepath)
-	except:
-		os.remove(pid_filepath)
+	finally:
+		Path(model_dir, 'ZPID.txt').unlink(missing_ok=True)
 
 
 @app.route("/cimImport/<owner>", methods=["POST"])
@@ -2120,11 +2163,7 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 def gridlabdImport(owner):
 	'''This function is used for gridlabdImporting'''
 	modelName = request.form.get("modelName","")
-	error_path, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', '')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(modelDir):
-		if filename.endswith(".glm") or filename.endswith(".std") or filename.endswith(".seq"):
-			os.remove(os.path.join(modelDir, filename))
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_path):
 		os.remove(error_path)
 	# Handle request objects
@@ -2173,11 +2212,7 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 def dssImport(owner):
 	'''This function is used for opendss importing in distnetviz'''
 	modelName = request.form.get("modelName","")
-	error_path, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('gridError.txt', '')]
-	# Delete exisitng .std and .seq, .glm files to not clutter model file
-	for filename in _safe_list_dir(modelDir):
-		if filename.endswith(".dss"):
-			os.remove(os.path.join(modelDir, filename))
+	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 	if os.path.isfile(error_path):
 		os.remove(error_path)
 	feederName = secure_filename(str(request.form.get("feederNameOpendss",""))) or 'feeder'
@@ -2256,26 +2291,21 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		workDir, feederPath, scadaPath, modelDir = [
 			path_manager.join('data', 'Model', owner, modelName, filename) for filename in ['calibration', feederName + '.omd', loadName + '.csv', '']
 		]
-		# TODO: parse the csv using .csv library, set simStartDate to earliest timeStamp, length to number of rows, units to difference between first 2
-		# timestamps (which is a function in datetime library). We'll need a link to the docs in the import dialog and a short blurb saying how the CSV
-		# should be built.
 		with locked_open(scadaPath, newline='') as csv_file:
-			#reader = csv.DictReader(csvFile, delimiter='\t')
-			rows = [row for row in csv.DictReader(csv_file)]
-			#reader = csv.DictReader(csvFile)
-			#rows = [row for row in reader]
-		firstDateTime = dt.datetime.strptime(rows[1]["timestamp"], "%m/%d/%Y %H:%M:%S")
-		secondDateTime = dt.datetime.strptime(rows[2]["timestamp"], "%m/%d/%Y %H:%M:%S")
-		csvLength = len(rows)
-		units = (secondDateTime - firstDateTime).total_seconds()
-		if abs(units/3600) == 1.0:
-			simLengthUnits = 'hours'
-		simDate = firstDateTime
-		simStartDate = {"Date":simDate, "timeZone":"PST"}
-		simLength = csvLength
+			samples = loadModelingScada.readScadaSamples(csv_file)
+		trim = 5
+		if len(samples) <= trim:
+			raise ValueError('SCADA calibration needs readings beyond the five warm-up steps.')
+		step = samples[1][0] - samples[0][0]
+		if step not in (dt.timedelta(hours=1), dt.timedelta(minutes=1)) or any(
+				b[0] - a[0] != step for a, b in zip(samples, samples[1:])):
+			raise ValueError('SCADA readings must be spaced one hour or one minute apart.')
+		simLengthUnits = 'hours' if step == dt.timedelta(hours=1) else 'minutes'
+		simStartDate = {'Date': samples[0][0], 'timeZone': 'PST'}
+		# omfCalibrate adds the warm-up steps back when setting the simulation clock.
+		simLength = len(samples) - trim
 		solver = 'FBS'
 		calibrateError = (0.05, 5)
-		trim = 5
 		loadModelingScada.omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver, calibrateError, trim)
 		# move calibrated file to model folder, old omd files are backedup
 		if feederPath.endswith('.omd'):
@@ -2374,16 +2404,14 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Create a simple feeder file in the model directory.'''
 	modelDir = path_manager.join("data", "Model", owner, modelName)
-	for i in range(2,6):
-		feederPath = path_manager.join("data", "Model", owner, modelName, feederName + '.omd')
-		if not os.path.isfile(feederPath):
-			with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
-				feeder_string = f.read()
-			with locked_open(feederPath, 'w') as f:
-				f.write(feeder_string)
-			break
-		else:
-			feederName = 'feeder' + str(i)
+	index = 1
+	while os.path.exists(os.path.join(modelDir, feederName + '.omd')):
+		index += 1
+		feederName = 'feeder' + str(index)
+	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+		contents = f.read()
+	with locked_open(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd'), 'x') as f:
+		f.write(contents)
 	if writeInput:
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	return 'Success'
@@ -2394,22 +2422,20 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 @write_permission_function
 def newSimpleFeederRequest(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Route handler for creating a simple feeder.'''
-	return _new_simple_feeder(owner, modelName, feederNum, writeInput, feederName)
+	return _new_simple_feeder(owner, modelName, feederNum, str(writeInput).lower() in ('true', '1'), feederName)
 
 
 def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Create a simple network file in the model directory.'''
 	modelDir = path_manager.join("data", "Model", owner, modelName)
-	for i in range(2, 6):
-		networkPath = path_manager.join("data", "Model", owner, modelName, networkName + '.omt')
-		if not os.path.isfile(networkPath):
-			with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
-				network_string = f.read()
-			with locked_open(networkPath, 'w') as f:
-				f.write(network_string)
-			break
-		else:
-			networkName = 'network' + str(i)
+	index = 1
+	while os.path.exists(os.path.join(modelDir, networkName + '.omt')):
+		index += 1
+		networkName = 'network' + str(index)
+	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+		contents = f.read()
+	with locked_open(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'), 'x') as f:
+		f.write(contents)
 	if writeInput:
 		_write_to_input(modelDir, networkName, 'networkName' + str(networkNum))
 	return 'Success'
@@ -2420,7 +2446,7 @@ def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networ
 @write_permission_function
 def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Route handler for creating a simple network.'''
-	return _new_simple_network(owner, modelName, networkNum, writeInput, networkName)
+	return _new_simple_network(owner, modelName, networkNum, str(writeInput).lower() in ('true', '1'), networkName)
 
 
 @app.route("/newBlankFeeder/<owner>", methods=["POST"])
@@ -2432,13 +2458,15 @@ def newBlankFeeder(owner):
 	feederName = secure_filename(str(request.form.get("feederNameNew",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	modelDir = path_manager.join("data", "Model", owner, modelName)
+	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
+		return 'Name already exists', 409
 	try:
 		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
 		os.remove(zpid_path)
 		print("removed, ", zpid_path)
 	except: pass
-	_remove_feeder(owner, modelName, feederNum)
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
+	_remove_feeder(owner, modelName, feederNum)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
@@ -2452,13 +2480,15 @@ def newBlankNetwork(owner):
 	networkName = secure_filename(str(request.form.get("networkNameNew",""))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	modelDir = path_manager.join("data","Model", owner, modelName)
+	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
+		return 'Name already exists', 409
 	try:
 		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
 		os.remove(zpid_path)
 		print("removed, ", zpid_path)
 	except: pass
-	_remove_network(owner, modelName, networkNum)
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
+	_remove_network(owner, modelName, networkNum)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
 
@@ -3354,11 +3384,35 @@ def downloadModelData(owner, modelName, fullPath):
 	"""
 	pathPieces = fullPath.split('/')
 	fullValidatedPath = path_manager.join("data", "Model", owner, modelName, *pathPieces)
+	# The model directory itself can be symlinked, but files below it must stay inside it.
+	model_root = Path(path_manager.join("data", "Model", owner, modelName)).resolve()
+	if not Path(fullValidatedPath).resolve().is_relative_to(model_root):
+		abort(404)
 	dirPath = os.path.dirname(fullValidatedPath)
 	fileName = os.path.basename(fullValidatedPath)
 	if os.path.isdir(fullValidatedPath):
-		shutil.make_archive(fullValidatedPath, 'zip', fullValidatedPath)
-		fileName = fileName + '.zip'
+		# Keep the archive private to this response. A sibling .zip may be user data.
+		import tempfile
+		import zipfile
+		from flask import send_file
+
+		archive = tempfile.TemporaryFile()
+		try:
+			with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as output:
+				for root, dirs, files in os.walk(fullValidatedPath):
+					for name in dirs + files:
+						path = os.path.join(root, name)
+						if not os.path.islink(path):
+							output.write(path, os.path.relpath(path, fullValidatedPath))
+			size = archive.tell()
+			archive.seek(0)
+			# The WSGI file wrapper closes the handle when the response finishes.
+			response = send_file(archive, mimetype='application/zip', as_attachment=True, download_name=fileName + '.zip')
+			response.content_length = size
+			return response
+		except BaseException:
+			archive.close()
+			raise
 	return send_from_directory(dirPath, fileName, as_attachment=True)
 
 

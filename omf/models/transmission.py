@@ -11,9 +11,13 @@ import matplotlib.cm as cm
 import networkx as nx
 import numpy as np
 from pypower.api import ppoption, runpf
-from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS
-from pypower.idx_bus import BUS_I, BUS_TYPE, REF, NONE, PD, QD, GS, BS, VM, VA
-from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN
+from pypower.ext2int import ext2int
+from pypower.int2ext import int2ext
+from pypower.makeYbus import makeYbus
+from pypower.pfsoln import pfsoln
+from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, QT
+from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
+from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG
 from omf import transmission as network
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -23,21 +27,117 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The transmission model imports, runs and visualizes MATPOWER transmission and generation simulations."
 hidden = False
 
+def _solverOptions(inputs):
+	"""Translate the saved simulation settings into PYPOWER options."""
+	algorithms = {'NR': 1, 'FDXB': 2, 'FDBX': 3, 'GS': 4}
+	algorithm = inputs.get('algorithm', 'NR')
+	mode = inputs.get('model', 'AC')
+	limits = str(inputs.get('genLimits', 0))
+	if algorithm not in algorithms or mode not in ('AC', 'DC') or limits not in ('0', '1', '2'):
+		raise ValueError('Choose an available algorithm, AC or DC model and reactive limit mode.')
+	tolerance = float(inputs.get('tolerance', 1e-8))
+	iterations = float(inputs.get('iteration', 10))
+	if not np.isfinite(tolerance) or tolerance <= 0:
+		raise ValueError('Tolerance must be finite and positive.')
+	if not iterations.is_integer() or iterations < 1:
+		raise ValueError('Iteration limit must be a positive integer.')
+	n = int(iterations)
+	options = ppoption(VERBOSE=0, OUT_ALL=0, PF_DC=mode == 'DC', PF_ALG=algorithms[algorithm],
+		PF_TOL=tolerance, PF_MAX_IT=n, PF_MAX_IT_FD=n, PF_MAX_IT_GS=n)
+	return options, int(limits) if mode == 'AC' else 0
+
+
+def _fixedVoltageSolution(case):
+	"""Evaluate AC injections when every energized bus has a fixed voltage and angle."""
+	# PYPOWER's iterative methods cannot take a norm of an empty mismatch
+	# vector. Use its usual network and dispatch calculations at the known V.
+	branch = case['branch']
+	branch = np.pad(branch, ((0, 0), (0, max(0, QT + 1 - branch.shape[1]))))
+	internal = ext2int({**case, 'branch': branch})
+	base, bus, gen, branch = (internal[key] for key in ('baseMVA', 'bus', 'gen', 'branch'))
+	bus[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
+	voltage = bus[:, VM] * np.exp(1j * np.deg2rad(bus[:, VA]))
+	admittance = makeYbus(base, bus, branch)
+	internal['bus'], internal['gen'], internal['branch'] = pfsoln(
+		base, bus, gen, branch, *admittance, voltage, np.arange(len(bus)), [], [])
+	results = int2ext(internal)
+	offline = results['order']['gen']['status']['off']
+	results['gen'][np.ix_(offline, [PG, QG])] = 0
+	return results
+
+
+def _solve(case, graph, options, limits):
+	"""Apply reactive limits to voltage-controlled buses, re-solving after each conversion."""
+	bus, gen = case['bus'], case['gen']
+	# Only total bus injection is reported. Let PYPOWER split Q equally to avoid
+	# infinite generator ranges producing NaNs, and retain the real limits separately.
+	bounds = gen[:, [QMIN, QMAX]].copy()
+	gen[:, [QMIN, QMAX]] = 0
+	groups = {}
+	if limits:
+		for i in np.flatnonzero(gen[:, GEN_STATUS] > 0):
+			if not bounds[i, 0] <= bounds[i, 1]:
+				raise ValueError('Each generator needs Qmin less than or equal to Qmax.')
+			groups.setdefault(gen[i, GEN_BUS], []).append(i)
+	limited = []
+	while True:
+		if (not options['PF_DC'] and np.isin(bus[:, BUS_TYPE], [REF, NONE]).all() and
+				np.isin(bus[bus[:, BUS_TYPE] == REF, BUS_I], gen[gen[:, GEN_STATUS] > 0, GEN_BUS]).all()):
+			results, success = _fixedVoltageSolution(case), True
+		else:
+			results, success = runpf(case, options)
+		if not success and not options['PF_DC']:
+			bus[:, VM], bus[:, VA] = 1, 0
+			results, success = runpf(case, options)
+		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
+			raise ValueError('Power flow did not converge. Check the network and solver settings.')
+		if not limits:
+			return results, limited
+
+		# A bus can still hold its voltage while its online machines have
+		# enough combined reactive capability. Once exhausted, fix all at the bound.
+		violations = []
+		for i, row in enumerate(bus):
+			units = groups.get(row[BUS_I])
+			if not units or row[BUS_TYPE] not in (PV, REF):
+				continue
+			q = results['gen'][units, QG].sum()
+			lo, hi = bounds[units].sum(axis=0)
+			if q < lo - 1e-6 or q > hi + 1e-6:
+				violations.append((max(lo - q, q - hi), i, units, int(q > hi)))
+		if not violations:
+			return results, limited
+		if limits == 2:
+			violations = [max(violations)]
+		bus[:, [VM, VA]] = results['bus'][:, [VM, VA]]
+		for _, i, units, bound in violations:
+			bus[i, BUS_TYPE] = PQ
+			gen[units, PG] = results['gen'][units, PG]
+			gen[units, QG] = bounds[units, bound]
+			limited.append(int(bus[i, BUS_I]))
+		# Reassign the reference inside the same island if the slack hit its limit.
+		for component in nx.connected_components(graph):
+			active = [i for i, row in enumerate(bus) if row[BUS_I] in component and
+				row[BUS_I] in groups and row[BUS_TYPE] in (REF, PV)]
+			if not active:
+				raise ValueError('Reactive limits leave an island without a voltage-controlling generator.')
+			if all(bus[i, BUS_TYPE] != REF for i in active):
+				bus[active[0], BUS_TYPE] = REF
+
+
 def work(modelDir, inputDict):
-	''' Run the model in its directory.'''
-	outData = {
-		'tableData' : {'volts': [[],[]], 'powerReal' : [[],[]], 'powerReact' : [[],[]]},
-		# 'charts' : {'volts' : '', 'powerReact' : '', 'powerReal' : ''},
-		'voltsChart' : '', 'powerReactChart' : '', 'powerRealChart' : '',
-		'stdout' : '', 'stderr' : ''
-		}
-	# Read the network.
-	try:
-		networkName = [x for x in os.listdir(modelDir) if x.endswith('.omt')][0][0:-4]
-	except:
-		networkName = 'case9'
-	with open(pJoin(modelDir,networkName+".omt")) as f:
+	"""Solve the selected network and render the bus results."""
+	options, limits = _solverOptions(inputDict)
+	files = [name[:-4] for name in os.listdir(modelDir) if name.endswith('.omt')]
+	networkName = inputDict.get('networkName1')
+	if networkName not in files:
+		if len(files) != 1:
+			raise ValueError('Select a transmission network to run.')
+		networkName = files[0]
+	inputDict['networkName1'] = networkName
+	with open(pJoin(modelDir, networkName + '.omt')) as f:
 		networkJson = json.load(f)
+	outData = {'model': 'DC' if options['PF_DC'] else 'AC'}
 	case = network.netToPpc(networkJson)
 	bus, gen, branch = case['bus'], case['gen'], case['branch']
 	# As pandapower did, take out of service the buses that in-service branches do not connect to a slack bus with an in-service generator.
@@ -50,27 +150,20 @@ def work(modelDir, inputDict):
 	graph.remove_nodes_from(bus[bus[:, BUS_TYPE] == NONE, BUS_I])
 	connected = set().union(*[nx.node_connected_component(graph, b) for b in slackBuses])
 	bus[[b not in connected for b in bus[:, BUS_I]], BUS_TYPE] = NONE
-	# Reactive limits are not enforced. With equal limits PYPOWER splits a bus's reactive power evenly among its generators; an infinite limit would make it NaN.
-	gen[:, [QMAX, QMIN]] = 0
-	# Solve the AC power flow with PYPOWER's defaults: Newton-Raphson, 1e-8 per unit tolerance, at most 10 iterations.
-	# Start from the stored bus voltages, as MATPOWER does (pandapower ignored them), and if that fails, once more from a flat start.
-	options = ppoption(VERBOSE=0, OUT_ALL=0)
-	results, success = runpf(case, options)
-	if not success:
-		bus[:, VM], bus[:, VA] = 1, 0
-		results, success = runpf(case, options)
-	if not success:
-		raise ValueError('The power flow did not converge from the stored bus voltages or from a flat start. Check the network for loads it cannot carry and for bad branch data.')
+	results, outData['limitedBuses'] = _solve(case, graph.subgraph(connected), options, limits)
 	# Report the net power each bus draws (load plus shunt minus generation), and no voltage or power for a bus out of service.
 	# Label the buses as pandapower did: bus0 is bus 1.
 	bus, gen = results['bus'], results['gen']
 	off = bus[:, BUS_TYPE] == NONE
 	genAtBus = gen[:, GEN_BUS, None] == bus[:, BUS_I]
 	bus_labels = [f'bus{int(x) - 1}' for x in bus[:, BUS_I]]
-	volt_amounts = np.where(off, np.nan, bus[:, VM]).tolist()
+	volt_amounts = [None if offline else float(v) for offline, v in zip(off, bus[:, VM])]
 	pow_amounts = np.where(off, 0, bus[:, PD] + bus[:, GS] * bus[:, VM]**2 - gen[:, PG] @ genAtBus).tolist()
 	react_amounts = np.where(off, 0, bus[:, QD] - bus[:, BS] * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
+	if options['PF_DC']:
+		react_amounts = [None] * len(bus)
 	outData['tableData'] = {
+		'angles': [bus_labels, [None if offline else float(a) for offline, a in zip(off, bus[:, VA])]],
 		"volts":[
 			bus_labels,
 			volt_amounts
@@ -84,38 +177,38 @@ def work(modelDir, inputDict):
 			react_amounts
 		]
 	}
-	# Create chart
-	nodeVolts = outData["tableData"]["volts"][1]
-	minNum = min(nodeVolts)
-	maxNum = max(nodeVolts)
-	norm = matplotlib.colors.Normalize(vmin=minNum, vmax=maxNum, clip=True)
-	cmViridis = plt.get_cmap('viridis')
-	mapper = cm.ScalarMappable(norm=norm, cmap=cmViridis)
-	mapper._A = []
-	fig, ax = plt.subplots(figsize=(10,10))
-	plt.colorbar(mapper, ax=ax)
-	ax.axis('off')
-	plt.tight_layout()
-	ax.invert_yaxis() # HACK: to make latitudes show up right. TODO: y-flip the transEdit.html and remove this.
-	ax.set_aspect('equal')
-	busLocations = {}
-	i = 0
-	for busName, busInfo in networkJson["bus"].items():
-		y = float(busInfo["latitude"])
-		x = float(busInfo["longitude"])
-		plt.plot([x], [y], marker='o', markersize=12.0, color=mapper.to_rgba(nodeVolts[i]), zorder=5)  
-		busLocations[busName] = [x, y]
-		i = i + 1
-	for genName, genInfo in networkJson["gen"].items():
-		x,y =  busLocations[genInfo["bus"]]
-		plt.plot([x], [y], 's', color='gray', zorder=10, markersize=6.0)
-	for branchName, branchInfo in networkJson["branch"].items():
-		x1, y1 = busLocations[branchInfo["fbus"]]
-		x2, y2 = busLocations[branchInfo["tbus"]]
-		plt.plot([x1, x2], [y1,y2], color='black', marker = '', zorder=0)
-	plt.savefig(modelDir + '/output.png')
-	with open(pJoin(modelDir,"output.png"),"rb") as inFile:
-		outData["chart"] = base64.standard_b64encode(inFile.read()).decode('ascii')
+	# Color only energized buses. DC assumes unit magnitude and solves for angle.
+	field = VA if options['PF_DC'] else VM
+	values = dict(zip(bus[:, BUS_I], bus[:, field]))
+	active = bus[~off, field]
+	norm = matplotlib.colors.Normalize(vmin=min(active), vmax=max(active), clip=True)
+	mapper = cm.ScalarMappable(norm=norm, cmap=plt.get_cmap('viridis'))
+	fig, ax = plt.subplots(figsize=(10, 10))
+	try:
+		fig.colorbar(mapper, ax=ax, label='Angle (degrees)' if field == VA else 'Voltage (pu)')
+		ax.axis('off')
+		ax.invert_yaxis()
+		ax.set_aspect('equal')
+		locations = {}
+		for info in networkJson['bus'].values():
+			number = float(info['bus_i'])
+			x, y = float(info['longitude']), float(info['latitude'])
+			locations[number] = (x, y)
+			color = mapper.to_rgba(values[number]) if number in connected else 'lightgray'
+			ax.plot(x, y, marker='o', markersize=12, color=color, zorder=5)
+		for unit in gen:
+			if unit[GEN_STATUS] > 0 and unit[GEN_BUS] in connected:
+				ax.plot(*locations[unit[GEN_BUS]], 's', color='gray', zorder=10, markersize=6)
+		for line in results['branch']:
+			start, end = line[F_BUS], line[T_BUS]
+			if line[BR_STATUS] > 0 and start in connected and end in connected:
+				ax.plot(*zip(locations[start], locations[end]), color='black', zorder=0)
+		fig.tight_layout()
+		fig.savefig(pJoin(modelDir, 'output.png'))
+	finally:
+		plt.close(fig)
+	with open(pJoin(modelDir, 'output.png'), 'rb') as inFile:
+		outData['chart'] = base64.standard_b64encode(inFile.read()).decode('ascii')
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""

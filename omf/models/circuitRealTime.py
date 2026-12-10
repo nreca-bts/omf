@@ -14,10 +14,9 @@ tooltip = 'Real time circuit simulator'
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
-	# Stdout/stderr.
-	outData = {}		
-	outData["stdout"] = "Success"
-	outData["stderr"] = ""
+	# The simulation runs in the browser. Saving still needs a completed model run.
+	return {"stdout": "Success", "stderr": ""}
+
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''

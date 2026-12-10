@@ -163,6 +163,8 @@ def work(modelDir, inputDict):
 	longitude = float(inputDict['longitude'])
 	year = int(inputDict['year'])
 	projectionLength = int(inputDict['projectionLength'])
+	if projectionLength < 1:
+		raise ValueError('Projection length must be at least one year.')
 	
 	########################################################################################################################################################
 	## Construct the timestamp array
@@ -397,71 +399,18 @@ def work(modelDir, inputDict):
 	## Convert negative zeros into positive zeros to avoid sign errors
 	GEN_demand[GEN_demand == -0.0] = 0.0 
 
-	## Placeholders for total monthly demand savings for GEN
-	GEN_monthly_demand_savings  = np.zeros(12)
-
-	if inputDict.get('useWholesaleJSONBool'):  ## Use the user-provided JSON response file
-		## Peak demand charge cost ($) for the base demand curve (w/o DERs). 
-		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, period_max_dollar_indices_withoutDERs = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
-
-		## Peak demand charge cost ($) for the adjusted demand curve (with DERs)
-		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, period_max_dollar_indices_withDERs = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
-
-		## NOTE: the monthly demand charge rate ($/kW) is the same for both w/ and w/o DERs; it comes from the response file if flatdemandstructure is defined, else it's all zeros.
-		
-		peakDemandCharge = np.zeros(12) ## TODO: update this if flatdemandstructure is defined in JSON file. Setting to zero for now until Lisa has looked at the JSON inputs from coops. In theory, the flat facility demand input in JSON response file could be used as a monthly demand charge here.
-
-		## Perform the Fval-corrected savings calculations between the demand charge cost w/ DERs and w/o DERs
-		if 'demandratestructure' in response_file:
-			## Re-stack tuples into arrays
-			## max dollar indices for demand curve array, the max dollar amounts, and the demand rates ($/kW)
-			noDERs_restacked = list(zip(*period_max_dollar_indices_withoutDERs)) 
-			withDERs_restacked = list(zip(*period_max_dollar_indices_withDERs))
-
-			index_withDERs = np.array(withDERs_restacked[0])
-			dollar_withDERs = np.array(withDERs_restacked[1]) ##this is the total demand charge cost dollar amount including all DERs for each period window
-			rate_withDERs = np.array(withDERs_restacked[2])
-
-			index_noDERs = np.array(noDERs_restacked[0])
-			dollar_noDERs = np.array(noDERs_restacked[1])
-			rate_noDERs = np.array(noDERs_restacked[2])
-
-			## Stack all DER arrays and select out relevant indices
-			DERs = GEN_demand ## shape = (1, 8760)
-			DERs_at_baseP = DERs[:, index_noDERs]
-			DERs_at_adjP = DERs[:, index_withDERs]
-
-			## Calculate linear scaling factor Fval to properly calculate individual DER peak demand savings due to peak shifting
-			demand_baseP = np.array(demand[index_noDERs]*rate_noDERs)
-			demand_adjP = np.array(adjusted_demand[index_withDERs]*rate_withDERs)
-			DERs_at_baseP_dollars = DERs_at_baseP*rate_noDERs
-			#DERs_at_adjP_dollars = DERs_at_adjP*rate_withDERs
-			totalDER_at_baseP_dollars = np.sum(DERs_at_baseP_dollars, axis=0)
-
-			fval_hourly = calculate_fval(demand_baseP, demand_adjP, totalDER_at_baseP_dollars)
-
-			## Apply Fval to each DER peak demand savings
-			DERs_peakDemand_savings_year = DERs_at_baseP_dollars * fval_hourly
-
-			## Assemble the monthly demand savings array for each DER technology using the fval-corrected hourly window demand costs
-			monthly_savings = np.zeros((3, 12)) ## (3 DERs × 12 months) 
-			for m, (month_first_index, month_last_index) in enumerate(monthHours):
-				mask = (index_withDERs >= month_first_index) & (index_withDERs <= month_last_index) 
-				monthly_savings[:, m] = (DERs_peakDemand_savings_year[:, mask]).sum(axis=1)
-
-			BESS_monthly_demand_savings, TESS_monthly_demand_savings, GEN_monthly_demand_savings = monthly_savings
-			totalDERs_monthly_savings = monthly_savings.sum(axis=0)
-
-			## Assemble the yearly demand savings for each DER using the monthly demand savings arrays
-			GEN_yearly_demand_savings = monthly_savings.sum(axis=1)
-			totalDERs_yearly_savings = totalDERs_monthly_savings.sum()
+	if inputDict.get('useWholesaleJSONBool'):
+		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
+		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
+		# The generator is the only resource, so its savings are the full difference in monthly bills.
+		GEN_monthly_demand_savings = monthly_demand_charge_cost_withoutDERs - monthly_demand_charge_cost_withDERs
 
 		## Calculate the monthly peak demand costs for the base demand curve (w/o DERs) and adjusted demand curve (w/ DERs)
 		outData['monthlyPeakDemand'] = monthly_total_kw_withoutDERs.tolist()
 		outData['monthlyPeakDemandCost'] = monthly_demand_charge_cost_withoutDERs.tolist()
 		outData['monthlyAdjustedPeakDemand'] = monthly_total_kw_withDERs.tolist()
 		outData['monthlyAdjustedPeakDemandCost'] = monthly_demand_charge_cost_withDERs.tolist()
-		outData['monthlyPeakDemandSavings'] = (monthly_demand_charge_cost_withoutDERs - monthly_demand_charge_cost_withDERs).tolist()
+		outData['monthlyPeakDemandSavings'] = GEN_monthly_demand_savings.tolist()
 
 	else: ## Use the user-provided .CSV demand charge file
 		
@@ -534,40 +483,17 @@ def work(modelDir, inputDict):
 	## e.g. subsidies, operational costs, startup costs, PPA compensation
 	######################################################################################################################################################
 
-	## If the DER tech is disabled or the discharge array is empty, then set all its subsidies equal to zero.
+	# Each hour of positive generation earns an energy payment and one event payment.
+	# Disabled generators have a zero dispatch series.
 	compensationRate = float(inputDict['compensation_rateEnergy'])
 	compensationPerEvent = float(inputDict['compensation_perEvent'])
-	if GENcheck == 'enabled' and np.sum(generator) > 0.0:
-		p = sum(1 for i in generator if i)
-		GEN_subsidy_ongoing = sum(generator)*compensationRate + sum([1 for i in generator if i])*compensationPerEvent #float(inputDict['GEN_subsidy_ongoing'])*int(inputDict['number_devices_GEN'])
-		GEN_subsidy_onetime = 0 #float(inputDict['GEN_subsidy_onetime'])*int(inputDict['number_devices_GEN'])
-	else:
-		GEN_subsidy_ongoing = 0
-		GEN_subsidy_onetime = 0
-	
-	## Calculate Generator Subsidy for year 1 and the projection length (all years)
-	## Year 1 includes the onetime subsidy, but subsequent years do not.
-	GEN_subsidy_year1_total =  GEN_subsidy_onetime + (GEN_subsidy_ongoing*12.0)
-	GEN_subsidy_allyears_array = np.full(projectionLength, GEN_subsidy_ongoing*12.0)
-	GEN_subsidy_allyears_array[0] += GEN_subsidy_onetime
-	
-	## Calculate the total generator subsidies for year 1 and the projection length (all years)
-	## The first month of Year 1 includes the onetime subsidy, but subsequent months and years do not include the onetime subsidy again.
-	allDevices_subsidy_ongoing = GEN_subsidy_ongoing
-	allDevices_subsidy_onetime = GEN_subsidy_onetime
-	allDevices_subsidy_year1_total = allDevices_subsidy_onetime + (allDevices_subsidy_ongoing*12.0)
-	allDevices_subsidy_year1_monthly_array = np.full(12, allDevices_subsidy_ongoing)
-	allDevices_subsidy_year1_monthly_array[0] += allDevices_subsidy_onetime
-	allDevices_subsidy_allyears_array = np.full(projectionLength, allDevices_subsidy_ongoing*12.0)
-	allDevices_subsidy_allyears_array[0] += allDevices_subsidy_onetime
-
-	## Calculate the compensation per kWh for GEN technologies
-	#GEN_compensation_year1_monthly_array = np.array([sum(generator[s:f])*rateCompensation for s, f in monthHours])
-	#GEN_compensation_year1_total = np.sum(GEN_compensation_year1_monthly_array)
-	#GEN_compensation_allyears_array = np.full(projectionLength, GEN_compensation_year1_total)
-	#allDevices_compensation_year1_monthly_array = GEN_compensation_year1_monthly_array
-	#allDevices_compensation_year1_total = np.sum(allDevices_compensation_year1_monthly_array)
-	#allDevices_compensation_allyears_array =GEN_compensation_allyears_array
+	delivered = np.maximum(generator, 0)
+	allDevices_subsidy_year1_monthly_array = np.array([
+		delivered[s:f].sum() * compensationRate + np.count_nonzero(delivered[s:f]) * compensationPerEvent
+		for s, f in monthHours
+	])
+	allDevices_subsidy_year1_total = allDevices_subsidy_year1_monthly_array.sum()
+	allDevices_subsidy_allyears_array = np.full(projectionLength, allDevices_subsidy_year1_total)
 
 	## Calculate ongoing and onetime operational costs
 	## NOTE: Operational costs are for things like API calls to control the DERs
@@ -595,7 +521,7 @@ def work(modelDir, inputDict):
 	utilityCosts_allyears_total = np.sum(utilityCosts_allyears_array)
 
 	## Calculate total costs for GEN
-	totalCosts_GEN_allyears_array = GEN_subsidy_allyears_array #+ GEN_compensation_allyears_array
+	totalCosts_GEN_allyears_array = allDevices_subsidy_allyears_array
 
 	######################################################################################################################################################
 	## SAVINGS
@@ -618,12 +544,12 @@ def work(modelDir, inputDict):
 	## TODO: hook in the new fval-corrected demand savings to the relevant variables here
 	######################################################################################################################################################
 	## Calculate Net Present Value (NPV) and Simple Payback Period (SPP)
-	initialInvestment = startupCosts + operationalCosts_onetime + allDevices_subsidy_onetime
-	utilityCosts_year1_minus_onetime_costs = (operationalCosts_ongoing*12.0) + (allDevices_subsidy_ongoing*12.0) #+ allDevices_compensation_year1_total
-	utilityNetSavings_year1_total_minus_onetime_costs = utilitySavings_year1_total - utilityCosts_year1_minus_onetime_costs
-	SPP = initialInvestment/utilityNetSavings_year1_total_minus_onetime_costs
-	outData['SPP'] = SPP
-	outData['NPV'] = npv(float(inputDict['discountRate'])/100., utilityNetSavings_allyears_array)
+	initialInvestment = startupCosts + operationalCosts_onetime
+	recurringCosts = operationalCosts_ongoing * 12 + allDevices_subsidy_year1_total
+	annualNet = utilitySavings_year1_total - recurringCosts
+	outData['SPP'] = initialInvestment / annualNet if annualNet > 0 else None
+	# Pay startup costs now. Each year's operating savings arrive at year end.
+	outData['NPV'] = npv(float(inputDict['discountRate']) / 100, [-initialInvestment] + [annualNet] * projectionLength)
 
 	## Energy consumption variables ($/kW)
 	outData['monthlyEnergyConsumption'] = monthlyEnergyConsumption

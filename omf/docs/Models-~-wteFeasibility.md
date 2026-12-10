@@ -43,7 +43,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. The JSON route currently fails with the example file; see Limitations. |
+| Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. |
 | Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
 | (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
 | (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
@@ -156,13 +156,13 @@ The output sections appear in this order.
 | Energy Cost Savings ($) | Energy Cost minus Adjusted Energy Cost. |
 | Total Cost of Service ($) | Energy Cost plus Demand Charge. |
 | Adjusted Total Cost of Service ($) | Adjusted Energy Cost plus Adjusted Demand Charge. |
-| Total Consumer Compensation ($) | Participant compensation (see Methodology and Limitations). |
+| Total Consumer Compensation ($) | Payment for generator output in that month. |
 | Program Startup and Operational Costs ($) | Ongoing operational cost each month, plus the startup and one-time operational costs in January. |
 | Total Utility Savings ($) | Demand Cost Savings plus Energy Cost Savings. |
 | Total Utility Costs ($) | Consumer compensation plus startup and operational costs. |
 | Net Utility Savings ($) | Total Utility Savings minus Total Utility Costs. |
 
-**Cash Flow Projection.** A column chart by year after installation: *Utility Savings* (positive), *Utility Costs* (negative) and a *Cumulative Return* line (running sum of net savings). The chart title shows the NPV in dollars and the SPP in years.
+**Cash Flow Projection.** A column chart by year after installation: *Utility Savings* (positive), *Utility Costs* (negative) and a *Cumulative Return* line (running sum of net savings). The chart title shows the NPV in dollars and the SPP in years. It shows “No payback” if annual savings do not exceed recurring costs.
 
 **Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). If the generator never runs, the chart is replaced by the message "No DER technologies were specified or built by the model."
 
@@ -186,22 +186,18 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
    - JSON route: each month is split into consecutive windows of the same demand period. In each window the hour with the highest kW x rate is found, and the monthly demand charge is the sum of those window maxima.
-   - Demand savings are the difference between the original and adjusted charges. The generator's own share of the demand savings is scaled by a factor Fval = (original peak - adjusted peak) / (generator output at the original peak hour), which accounts for the peak moving to a different hour once the generator runs. If the generator output at the original peak hour is zero, Fval and the generator's demand savings for that month are zero. These Fval-scaled values feed the *Generator Demand Savings* series of the Savings Breakdown chart; the Monthly Cost Comparison table uses the unscaled difference.
+   - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
-   - Compensation = (annual generator kWh x Energy Compensation Rate) + (number of hours the generator produces power x Compensation - Per Dispatch/Event).
+   - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
    - Operational costs = ongoing $/month x 12 each year, plus the one-time amount in year 1. Startup costs are added in year 1.
 8. **Savings over time.** Year-1 utility savings (energy plus demand) are repeated unchanged for every year of the projection, as are the recurring costs.
-9. **NPV and payback.** NPV = `numpy_financial.npv(discountRate/100, yearly net savings)`; in this function the first year is not discounted. SPP = (startup costs + one-time operational costs) / (year-1 savings - year-1 recurring costs).
+9. **NPV and payback.** NPV subtracts startup and one-time operational costs at installation and discounts each year’s net operating savings from year end. SPP = (startup costs + one-time operational costs) / (year-1 savings - year-1 recurring costs).
 
 ## Assumptions and Limitations
 
-- Compensation - Per Dispatch/Event and Energy Compensation Rate have no defaults and their on-page tooltips are placeholder text ("foobar").
-- Consumer compensation is overstated. The model computes compensation as an annual total, then places that annual total in every month of the Monthly Cost Comparison table and multiplies it by 12 for each year of the projection. This affects Total Consumer Compensation, Total Utility Costs, Net Utility Savings, the cash flow, PPA Compensation, NPV and SPP.
-- The JSON rate-structure route fails with an indexing error whenever the JSON contains a `demandratestructure`, which the bundled example file does. Use the CSV route.
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
 - Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
-- If year-1 savings are less than or equal to year-1 recurring costs, the SPP is negative or the calculation fails with a division by zero.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.
 - The model needs Julia and REopt.jl. The first run installs Julia and builds the REopt system image, which can take a long time. REopt may contact NREL web services during a run, so the server should have internet access.
 - The model assumes a single generator at a single utility-level load point; there is no feeder or network model.
