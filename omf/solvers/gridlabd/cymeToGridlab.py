@@ -992,7 +992,7 @@ def _readRegulator(feederId, modelDir):
 				data_dict[device_no] = struct.copy()
 				data_dict[device_no]["name"] = device_no
 				data_dict[device_no]["equipment_name"] = eq_id
-				# data_dict[device_no]['band_width'] = float(row["BandWidth"])/120.0 #does not exist in database.  now forwardbandwidth in regulator equipment
+				data_dict[device_no]["band_width"] = row.get("ForwardBandwidth") or row.get("BandWidth")
 				data_dict[device_no]["regulation"] = float(row["BoostPercent"]) / 100.0
 				for p in "ABC":
 					data_dict[device_no]["tap_pos_" + p] = row["TapPosition" + p]
@@ -1656,8 +1656,7 @@ def _readEqRegulator(feederId, modelDir):
 					int(float(row["NumberOfTaps"]) * 0.5)
 				)
 				data_dict[eq_id]["nominal_voltage"] = row["RatedKVLN"]
-				data_dict[eq_id]["bandwidth"] = row.get("ForwardBandwidth")
-				# TODO: figure out how to determine bandwidth. this should be there, but isn't
+				data_dict[eq_id]["bandwidth"] = row.get("ForwardBandwidth") or row.get("BandWidth")
 	return data_dict
 
 
@@ -2945,14 +2944,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				lowerTaps = ref_dict.get("lower_taps", "16")
 				reg_nominalvoltage = float(ref_dict["nominal_voltage"]) * 1000.0
 
-				# HACK: bandwidth sometimes set to none (likely bc it is not being read properly in _readCymRegulator)
-				# HACK: just choose 10% of nominal. Good idea? TBD.
-				safeRegBand = float(
-					ref_dict["bandwidth"]
-					if ref_dict["bandwidth"]
-					else 0.10 * reg_nominalvoltage
-				)
-				reg_bandwidth = str(safeRegBand * reg_nominalvoltage / 120.0)
+				# Settings are on a 120 V base. The fallback is already a fraction of nominal.
+				band = cymregulator[dev_key]["band_width"] or ref_dict["bandwidth"]
+				reg_bandwidth = str(reg_nominalvoltage * (float(band) / 120 if band else 0.10))
 
 				# JOHN FITZGERALD KENNEDY. Need to have separate regulator configurations for each regulator
 				# Cyme holds tap position in regulator, but Gridlabd holds tap position in configuration
