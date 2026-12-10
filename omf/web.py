@@ -3357,8 +3357,28 @@ def downloadModelData(owner, modelName, fullPath):
 	dirPath = os.path.dirname(fullValidatedPath)
 	fileName = os.path.basename(fullValidatedPath)
 	if os.path.isdir(fullValidatedPath):
-		shutil.make_archive(fullValidatedPath, 'zip', fullValidatedPath)
-		fileName = fileName + '.zip'
+		# Keep the archive private to this response. A sibling .zip may be user data.
+		import tempfile
+		import zipfile
+		from flask import send_file
+
+		archive = tempfile.TemporaryFile()
+		try:
+			with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as output:
+				for root, dirs, files in os.walk(fullValidatedPath):
+					for name in dirs + files:
+						path = os.path.join(root, name)
+						if not os.path.islink(path):
+							output.write(path, os.path.relpath(path, fullValidatedPath))
+			size = archive.tell()
+			archive.seek(0)
+			# The WSGI file wrapper closes the handle when the response finishes.
+			response = send_file(archive, mimetype='application/zip', as_attachment=True, download_name=fileName + '.zip')
+			response.content_length = size
+			return response
+		except BaseException:
+			archive.close()
+			raise
 	return send_from_directory(dirPath, fileName, as_attachment=True)
 
 
