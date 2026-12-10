@@ -22,7 +22,7 @@ Modeling resources used in this model include the National Laboratory of the Roc
 3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the demand curve and the tariff. The battery has zero installed cost and may charge from the grid. The generator may run at any time (not only during outages). For the utility the battery has zero replacement cost, and the Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost. For the member, REopt.jl also gets the battery, inverter and generator replacement costs and years, and fuel is a member cost.
 4. **Thermal devices (vbatDispatch).** For each enabled thermal device type the model runs the OMF vbatDispatch model once, with that type's Number of Devices (one for the member) and against the original demand curve (not the demand after the BESS and generator). vbatDispatch dispatches the devices as a virtual battery with a linear program (PuLP/CBC) that minimizes the sum of monthly peak demands. Temperatures, setpoints and deadbands are converted from degF to degC first. When two thermal types charge in the same hour, only the highest priority type keeps its charge (Water Heater > Air Conditioner > Heat Pump); the other types lose that hour's charge and the same amount of their later discharge (see [Prioritization of Water Heater, Air Conditioner, and Heat Pump](#prioritization-of-water-heater-air-conditioner-and-heat-pump)).
 5. **Savings.** Energy and demand charges are computed for the original and adjusted demand (see [Table: Monthly Cost Comparison](#table-monthly-cost-comparison)). Demand savings are split between BESS, TESS and GEN with a linear scaling factor (Fval) so that the per-DER savings add up to the total demand savings.
-6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
+6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the battery, generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
 7. **Cash flow.** Year 1 savings and recurring costs are repeated for every year of the [Financial Projection Length](#financial-projection-length).
 
 The estimated runtime of the model (for the first time; including building and compiling the REopt Julia system image) is about 8.5 minutes for MacOS running with an Apple M2 CPU. On a Windows machine, the first run can take about 1.5 hours. Fortunately after the first run, the model should compile much faster (e.g. on the order of 30 seconds to 1 min for the same MacOS system). Runtimes may vary depending on computer specifications.
@@ -863,7 +863,7 @@ The cost to the consumer for all fossil fuel consumption used in the program. Fo
 This is the total savings for the consumer given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings) + [Utility Subsidies Paid](#utility-subsidies-paid). The demand part is the sum of the per-DER demand savings from the Fval split (step 5 of [How the model works](#how-the-model-works)). It equals the Demand Cost Savings row except in demand windows where the DERs had no output at the original peak hour; those windows contribute 0.
 
 ### Total Consumer Costs ($\$$): 
-For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1. The BESS Retrofit Cost is not included (see [Caveats](#caveats)).
+For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the battery, generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1.
 
 ### Net Consumer Savings ($\$$): 
 This is the net savings for the consumer given by [Total Consumer Savings](#total-consumer-savings) - [Total Consumer Costs](#total-consumer-costs).
@@ -898,7 +898,7 @@ For the member, `values` = (`Member Savings` – `Member Costs`)$_t$, where:
 
 `Member Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$) + all subsidies ($\$$)
 
-`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + generator and thermal device retrofit costs ($\$$, year 0 only)
+`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
 
 ### Simple Payback Period
 The SPP is the number of years it takes to recover all initial costs based on the first year’s cash flows. It is represented by the following equation:
@@ -911,14 +911,12 @@ Where `Initial Investment` = startup costs ($\$$) + one-time operational costs (
 
 `Utility Costs` = ongoing operational costs in Year 1 + all DER ongoing subsidies in Year 1
 
-For the member, the model computes it as:
+For the member, divide the net upfront cost by recurring annual savings.
 
-$\frac{\rm{Initial \ Investment}}{\rm{Year \ 1 \ Member \ Savings}}$
+- The net upfront cost includes the battery, generator, air conditioner, heat pump and water heater retrofit costs, less one-time subsidies.
+- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel costs. Future replacements affect NPV and cash flow only.
 
-Where `Initial Investment` = the generator, air conditioner, heat pump and water heater retrofit costs ($\$$). The BESS Retrofit Cost is not included.
-
-`Year 1 Member Savings` = all DER kW Demand Savings ($\$$) in Year 1 + all DER kWh Consumption Savings ($\$$) in Year 1 + all subsidies ($\$$) in Year 1, including the upfront subsidies. Fuel and other recurring costs are not subtracted.
-
+Both perspectives show N/A when recurring net savings are zero or negative. With positive annual savings, the payback is zero if subsidies cover the entire upfront cost.
 
 ## Plot: Savings Breakdown Per Technology
 ![Savings Breakdown Per Technology Plot](./images/derUtilityCost_outputs_savingsBreakdown.png)
@@ -981,8 +979,7 @@ This model is limited in scope. Below are some considerations for users:
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
 - For JSON tariffs, demand charges are calculated per rate period window, which can overstate them for tariffs with daily demand windows (see [Demand Charge](#demand-charge)).
 - With a JSON tariff that has no `demandratestructure`, all demand rows are 0 and the per-device thermal savings are not produced.
-- SPP is not meaningful when year 1 net savings (savings minus ongoing costs) are zero or negative; the model does not check for this. The member's SPP divides by gross year 1 savings and does not subtract recurring costs.
-- The member's battery and generator have no capital cost, only retrofit and replacement costs. The BESS Retrofit Cost is shown in the BESS Costs series of the Savings Breakdown Per Technology plot, but it is not added to the Initial Investment, the Total Consumer Costs row, the Cash Flow Projection, NPV or SPP.
+- The member's battery and generator have no capital cost, only retrofit and replacement costs.
 - The member's generator fuel cost is computed two ways (see [Generator Fuel Cost](#generator-fuel-cost)). The Efficiency input affects only the monthly table, not REopt's dispatch. For natural gas, the $/cu.ft. price and cu.ft. of available fuel are passed to REopt in its per-gallon fields.
 - When [Use URDB Label?](#use-urdb-label) is checked and the URDB request fails, the model stops with an error.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.

@@ -195,6 +195,12 @@ def adjust_charging_and_discharging(df, priority_order, available_priority_tech)
 		df[total_power_col_name] = df[discharge_col_name] - df[tech]  ## New total power (after priority adjustments) = discharge - charge 
 	return df
 
+def _simplePayback(investment, annualSavings):
+	"""Return years to recover the net upfront cost at the recurring savings rate."""
+	if annualSavings <= 0:
+		return None
+	return max(0.0, investment) / annualSavings
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	## The utility perspective values the program for the utility; the member perspective values one member's enrollment in it.
@@ -1083,8 +1089,7 @@ def work(modelDir, inputDict):
 	if member:
 		######################################################################################################################################################
 		## MEMBER COSTS of enrolling the member's DERs in the utility's DER-sharing program
-		## Total costs = generator fuel, replacement and retrofit costs + BESS and inverter replacement costs + TESS retrofit costs
-		## NOTE: The BESS retrofit cost shows in the BESS costs but not in the initial investment or the total costs.
+		## Total costs = generator fuel, replacement and retrofit costs + BESS retrofit and replacement costs + inverter replacement + TESS retrofit costs
 		######################################################################################################################################################
 		## Initialize cost arrays for the Cash Flow Projection and Savings Breakdown Per Technology plots
 		costs_allyears_BESS = np.zeros(projectionLength)
@@ -1132,7 +1137,9 @@ def work(modelDir, inputDict):
 
 		## BESS retrofit cost, and battery and inverter replacement costs
 		if BESScheck == 'enabled':
-			costs_allyears_BESS[0] += float(inputDict['BESS_retrofit_cost'])
+			retrofit_cost_BESS = float(inputDict['BESS_retrofit_cost'])
+			costs_allyears_BESS[0] += retrofit_cost_BESS
+			retrofit_cost_total += retrofit_cost_BESS
 			add_replacement_costs(float(inputDict['BESS_kw']) * float(inputDict['replace_cost_per_kw']) + float(inputDict['BESS_kwh']) * float(inputDict['replace_cost_per_kwh']), int(inputDict['battery_replacement_year']), costs_allyears_BESS)
 			add_replacement_costs(float(inputDict['replace_cost_inverter']), int(inputDict['inverter_replacement_year']), costs_allyears_BESS)
 
@@ -1155,9 +1162,11 @@ def work(modelDir, inputDict):
 		outData['savings_year1_monthly_array'] = list(savings_year1_monthly_array)
 		outData['costs_year1_array'] = list(costs_year1_array)
 		outData['net_savings_year1_array'] = list(savings_year1_monthly_array - costs_year1_array)
-		## Net Present Value (NPV) and Simple Payback Period (SPP). NOTE: The SPP divides by the year 1 savings, not the net savings.
+		## The first annual cash flow includes the upfront subsidy and retrofit costs exactly once.
 		outData['NPV'] = npv(float(inputDict['discountRate'])/100., net_savings_allyears_array)
-		outData['SPP'] = initialInvestment/sum(savings_year1_monthly_array)
+		netInvestment = initialInvestment - allDevices_subsidy_onetime
+		recurringSavings = net_savings_allyears_array[0] + netInvestment
+		outData['SPP'] = _simplePayback(netInvestment, recurringSavings)
 		outData['savings_allyears_array'] = list(savings_allyears_array)
 		outData['costs_allyears_array'] = list(costs_allyears_array*-1.0)
 		outData['cumulativeCashflow_total'] = list(np.cumsum(net_savings_allyears_array))
@@ -1238,8 +1247,7 @@ def work(modelDir, inputDict):
 		initialInvestment = startupCosts + operationalCosts_onetime + allDevices_subsidy_onetime
 		utilityCosts_year1_minus_onetime_costs = (operationalCosts_ongoing*12.0) + (allDevices_subsidy_ongoing*12.0) #+ allDevices_compensation_year1_total
 		utilityNetSavings_year1_total_minus_onetime_costs = utilitySavings_year1_total - utilityCosts_year1_minus_onetime_costs
-		SPP = initialInvestment/utilityNetSavings_year1_total_minus_onetime_costs
-		outData['SPP'] = SPP
+		outData['SPP'] = _simplePayback(initialInvestment, utilityNetSavings_year1_total_minus_onetime_costs)
 		outData['NPV'] = npv(float(inputDict['discountRate'])/100., utilityNetSavings_allyears_array)
 
 		#outData['totalCost_paidToConsumer'] = (allDevices_compensation_year1_monthly_array + allDevices_subsidy_year1_monthly_array).tolist()
