@@ -2556,10 +2556,11 @@ def _cancel_pid_processes(model_dir):
 		try:
 			with locked_open(pid_path) as f:
 				pid = int(f.read())
-			os.remove(pid_path)
-			os.kill(pid, signal.SIGTERM)
-		except (FileNotFoundError, ProcessLookupError, ValueError):
+			if pid > 1 and pid != os.getpid():
+				os.kill(pid, signal.SIGTERM)
+		except (FileNotFoundError, ProcessLookupError, ValueError, OverflowError):
 			pass
+		Path(pid_path).unlink(missing_ok=True)
 
 
 def _editor_data(field):

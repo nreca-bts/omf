@@ -161,6 +161,18 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertTrue((self.model / 'error.txt').exists())
         self.assertEqual(feeder.read_text(), '{"tree": {}}')
 
+    @patch.object(web.os, 'kill')
+    def test_cancel_conversion_only_signals_individual_workers(self, kill):
+        marker = self.model / 'ZPID.txt'
+        for pid in ('0', '-1', '1', 'bad', str(os.getpid())):
+            marker.write_text(pid)
+            web._cancel_pid_processes(self.model)
+            self.assertFalse(marker.exists())
+        kill.assert_not_called()
+        marker.write_text('12345678')
+        web._cancel_pid_processes(self.model)
+        kill.assert_called_once_with(12345678, web.signal.SIGTERM)
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
