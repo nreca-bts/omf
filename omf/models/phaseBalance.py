@@ -370,8 +370,9 @@ def work(modelDir, ind):
 	# ----------------------------------------------------------------------- #
 
 	# ---------------------------- COST TABLE ------------------------------- #
-	cost = float(ind['productionCost'])
-	revenue = float(ind['retailCost'])
+	# Apply the per-kWh tariffs to one hour at the recorded watt levels.
+	cost = float(ind['productionCost']) / 1000
+	revenue = float(ind['retailCost']) / 1000
 	pf_p = float(ind['pf_penalty'])
 	pf_t = float(ind['pf_threshold'])
 	motor_v = float(ind['motor_value'])
