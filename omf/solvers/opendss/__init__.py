@@ -453,7 +453,7 @@ def get_bus_kv_mappings(path_to_dss, logToFile=False, logFilePath=None):
 	runDssCommand('export voltages volts.csv', logToFile=logToFile, logFilePath=logFilePath)
 	file_loc = os.path.dirname(os.path.abspath(path_to_dss))
 	volt_file_loc = f'{file_loc}/volts.csv'
-	volt_df = pd.read_csv(volt_file_loc)
+	volt_df = pd.read_csv(volt_file_loc, dtype={"Bus": str}, keep_default_na=False)
 	volt_df['kv_ln'] = volt_df[' BasekV']/math.sqrt(3)
 	out_data = volt_df[['Bus','kv_ln']].values.tolist()
 	out_dict = {x[0].lower():x[1] for x in out_data}
