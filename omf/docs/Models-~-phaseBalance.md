@@ -135,7 +135,6 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 - The financial rows multiply instantaneous power in watts by prices in $/kWh. They are not annual or hourly dollar amounts. Treat them as relative indicators between the three cases.
 - Strategy = constant only changes Delta-connected PV. With Wye connection the Controlled case always shows the controller's `Q_Out` setpoints.
 - Objective Function = Phase to Phase (I0) cannot be combined with PV Connection = Delta. The run stops with an error.
-- If you re-open a model after changing Objective Function to Phase to Phase, the dropdown may show a different value from the one saved. Check that dropdown before running again.
 - Zip Code and Discount Rate are not used.
 - "Avg motor value ($/MW)" is used as dollars per three-phase bus, not per MW. Every load or node object with phases A, B and C counts as a motor, including plain three-phase junction nodes. So Motor Inefficiency is the same in all three cases and does not depend on unbalance.
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.

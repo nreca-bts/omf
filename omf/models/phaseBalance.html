@@ -156,7 +156,7 @@
 				<label class="tooltip">Objective Function<span class="classic">'Phase to Ground' or 'VUF' minimizes negative sequence. 'Phase to Phase' or 'I0' minimizes zero sequence</span></label>
 				<select id="objectiveFunction" name="objectiveFunction" value="{{allInputDataDict.objectiveFunction}}">
 					<option value="VUF" {% if allInputDataDict.objectiveFunction == 'VUF' %}selected{% endif %}>Phase to Ground</option>
-					<option value="I0" {% if allInputDataDict.objectiveFunction == 'IO' %}selected{% endif %}>Phase to Phase</option>
+					<option value="I0" {% if allInputDataDict.objectiveFunction == 'I0' %}selected{% endif %}>Phase to Phase</option>
 				</select>
 			</div>
 			<div class="shortInput">
