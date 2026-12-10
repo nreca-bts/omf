@@ -658,7 +658,7 @@ def work(modelDir, inputDict):
 			rows = len(table)
 			if rows == 0: 
 				return 0
-			cols = len(table[0])
+			cols = max(len(row) for row in table)
 			if cols == 0:
 				return
 			#writing single header if name given
