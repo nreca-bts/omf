@@ -192,7 +192,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Tiered tariffs use each curve’s own cumulative monthly kWh. Energy savings are the difference.
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
-   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month.
+   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month. A tariff can set a floor for that charge with `lookbackpercent`, a fraction of the highest import in the previous `lookbackrange` months or the months marked in `lookbackmonths`. A rolling lookback wraps January to December. The reported peak and time-of-use charges still use measured hourly values.
    - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
