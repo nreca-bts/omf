@@ -14,7 +14,7 @@ The Restoration model seeks to answer the following questions:
 
 > Software requirements: the model runs PowerModelsONM in Julia. If ONM is not yet set up, the first run tries to install it automatically (Julia 1.7.0, PowerModelsDistribution 0.14.1 and PowerModelsONM 3.5.0; on Linux and macOS it also downloads Gurobi 9.1.2), which needs internet access and can take a long time. The installer is marked work-in-progress in the code; on Linux it unpacks Julia into `/usr/local`, so it needs write access there. ONM itself is run with its Gurobi option turned off. After ONM finishes, the model waits up to 15 minutes for its `output.json` result file before stopping with an error.
 
-> How ONM is set up: the feeder is converted to OpenDSS (`circuit.dss`) and simplified (`circuit_simplified.dss`) before it is sent to ONM. Simplification converts the file to lowercase, removes fuses and `show` commands, re-saves the circuit through OpenDSS to clean its format, and then drops every line that contains `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss`, `object=growthshape`, `default`, `voltagebases`, `calcv`, `solve` or `show`. With generated settings, ONM is run with at most 1 switch action per time step and voltage limits of 0.9 to 1.1 p.u. The MIP optimality gap is set by Solution Fidelity (5.). A settings file or a cached ONM output can be used instead (see PowerModelsONM Settings and Cached Output).
+> The feeder is converted to OpenDSS (`circuit.dss`) and simplified (`circuit_simplified.dss`) before it is sent to ONM. Simplification converts the file to lowercase, removes fuses and `show` commands, re-saves the circuit through OpenDSS to clean its format, and then removes TCC curves, spectra, growth shapes, the unused default loadshape, voltage base commands and power flow commands. Device names such as `showroom` and shape names such as `default.day` are preserved. With generated settings, ONM is run with at most 1 switch action per time step and voltage limits of 0.9 to 1.1 p.u. The MIP optimality gap is set by Solution Fidelity (5.). A settings file or a cached ONM output can be used instead (see PowerModelsONM Settings and Cached Output).
 
 
 ***
@@ -59,9 +59,9 @@ _Model Specifications_
 3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `customerInfoExample.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
-    * `Season` is `summer` or `winter`; any value other than lowercase `summer` is costed as winter. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`, in lowercase. Any other value (including a capitalized one) is costed as `public`, but the run then stops with an error when the Customer Outage Histogram is built, even if that load is never shed.
+    * `Season` is `summer` or `winter`. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`. Both fields ignore case and surrounding spaces. Unsupported values stop the run with an error.
     * `Load Name`, load priorities and Load LCI Data match feeder names case-insensitively. A row whose load name does not match gets no outage cost.
-    * Only loads listed in this file get outage cost estimates, and only they are counted in lost kWh (Utility Outage Plot) and Demand Not Served. Loads that are not listed are still simulated.
+    * When supplied, this file limits customer outage cost estimates to listed loads. Lost kWh and Demand Not Served cover all enabled loads.
     * If the file is omitted, the model creates summer customer entries for loads above 0.1 kW shed at any time during the simulation. It estimates business type from kW. A supplied file must be readable as CSV.
 4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Unless Cached Output? uses a stored output, a run without this file stops with an error before PowerModelsONM starts. Example entry: \
     `{"timestep": 1, "event_type": "switch", "affected_asset": "line.cb_101", "event_data": {"type": "breaker", "state": "open", "dispatchable": false, "status": 1}}`
@@ -101,7 +101,7 @@ _Include Locational Data in Analysis_
     * Ratio of `LCI:Load Priorities` for each option: \
     `High: 1:1`, `Medium: 1:2.5`, `Low: 1:10`, `None: 0:1`
     * Selecting "None" excludes LCI from the simulation but includes it in the output for the sake of analysis. 
-    * How LCI is merged with priorities: each load's LCI (0 to 1) is first mapped onto the ONM priority scale as expLCI = e^(4.60517 x LCI), so LCI 0, 0.5 and 1 become about 1, 10 and 100. With k = 1.0 (High), 0.4 (Medium), 0.1 (Low) or 0.0 (None), the merged priority is sqrt((k x expLCI^2 + priority^2) / (1 + k)). If the load priorities file is empty (`{}`) or missing, the merged priority is max(1, k x expLCI). Loads without LCI keep their priority. The merged values are written to `loadWeightsMerged.json` and passed to ONM.
+    * Each load’s LCI (0 to 1) is first mapped onto the ONM priority scale as expLCI = 100^LCI, so LCI 0, 0.5 and 1 become 1, 10 and 100. With k = 1.0 (High), 0.4 (Medium), 0.1 (Low) or 0.0 (None), the merged priority is sqrt((k x expLCI^2 + priority^2) / (1 + k)). If the file has no priorities for enabled feeder loads or is missing, the merged priority is max(1, k x expLCI). Loads without LCI keep their priority. The merged values are written to `loadWeightsMerged.json` and passed to ONM.
 
 _PowerModelsONM Settings and Cached Output_
 
@@ -260,9 +260,8 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * The model is hidden and under development.
 * Each time step is assumed to be one hour starting at hour 1: CMI multiplies offline time steps by 60 minutes, and TAOFI does not scale by step size.
 * Customer outage costs are capped at 25 hours per interruption. The Customer Outage Plots title flags longer interruptions.
-* When a Customer Information file is supplied, lost kWh and Demand Not Served only include the loads it lists.
+* Daily profiles must supply one point per hour. The report rejects other intervals.
 * Loads without a daily loadshape use their fixed kW.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
-* The feeder simplification step drops any line of the converted OpenDSS file that contains the text `default`, `solve`, `show`, `calcv`, `voltagebases`, `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss` or `object=growthshape`, which can also remove objects whose names or properties contain those words.
 * LCI values are relative to the feeder analyzed in resilientCommunity.

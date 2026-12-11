@@ -402,7 +402,7 @@ def customerCost1(duration, season, averagekWperhr, businessType):
 
 	# based on the annualkWh usage, import the average relationship between season/business type and outage cost
 	# NOTE: This data is also taken from the Lawton survey
-	if float(averagekWperhr) > 10:
+	if businessType != 'residential' and averagekW > 10:
 		winter = np.array([10000, 19000, 27000, 41000, 59000, 72000, 83000, 91000, 93000])
 		summer = np.array([11000, 20000, 31000, 43000, 60000, 73000, 84000, 92000, 94500])
 		manufacturing = np.array([25000, 35000, 54000, 77000, 106000, 127000, 147000, 161000, 165000])
@@ -1186,11 +1186,12 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	if loadPriorityFilePath:
 		with open(loadPriorityFilePath) as inFile:
 			loadWeights = {load.lower(): float(weight) for load, weight in json.load(inFile).items()}
-	outOfBoundsLW = {load:weight for load,weight in loadWeights.items() if weight < 1.0 or weight > 100.0}
+	outOfBoundsLW = {load:weight for load,weight in loadWeights.items() if not 1.0 <= weight <= 100.0}
 	if outOfBoundsLW:
-		raise Exception(f"ERROR - Load priorities must be between 1 and 100 inclusive. The uploaded load priorities include: {outOfBoundsLW}")
-	# If-statement outside of the function definition so it isn't checked every time the function is called
-	if loadWeights:
+		raise ValueError(f"Each load priority must be between 1 and 100 inclusive. Invalid values: {outOfBoundsLW}")
+	# Stale priorities for retired or disabled loads must not switch all
+	# active loads from LCI-only weighting to blended priority weighting.
+	if loadWeights.keys() & set(loadList):
 		mergeLciAndWeights = lambda lci,weight : ((lciImpact*lci**2 + weight**2)/(1+lciImpact))**0.5
 	else:
 		mergeLciAndWeights = lambda lci,weight : max(1,lci*lciImpact)
@@ -1198,15 +1199,12 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	for loadName in loadList:
 		# Loads defaulting to weight 1 is done to reflect that choice within PowerModelsONM and the expected priorities scale discussed above
 		loadWeight = loadWeights.get(loadName,1)
-		lci = loadLciDict.get(loadName)
-		if lci != None:
-			# PowerModelsONM expects a priorities scale of 1=non-critical, 10=sub-critical, 100=critical. 
-			# e^(x0.0460517) is the exponential best fit for (0,1),(50,10),(100,100)
-			# Using that transform, we can force linear lci values into the exponential scale expected by PowerModelsONM 
-			# (Ex: the load with 50% lci would have ~10 expLci, appropriately representing being subcritical)
-			lciAsPercent = 100*lci
-			expLci = math.e**(lciAsPercent*0.0460517)
-			loadWeightsMerged[loadName] = mergeLciAndWeights(expLci,loadWeight)
+		if loadName in loadLciDict:
+			lci = loadLciDict[loadName]
+			if not isinstance(lci, (int, float)) or not 0 <= lci <= 1:
+				raise ValueError(f'LCI for {loadName} must be a number between 0 and 1.')
+			# Map LCI 0, 0.5 and 1 exactly to ONM priorities 1, 10 and 100.
+			loadWeightsMerged[loadName] = mergeLciAndWeights(100.0**lci, loadWeight)
 		else:
 			loadWeightsMerged[loadName] = loadWeight
 	mergedLoadWeightsFile = pJoin(modelDir, 'loadWeightsMerged.json')
@@ -1295,32 +1293,25 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	pfTypes = [kind for kind in ordDesiredTypes if any(kind in step for step in powerflow)]
 	pfDataAggregated = {mgID:pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
 	pfDataSystemwide = pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes)
-	pfTotalsAtEachT = []
 	
 	for timestepIndex in range(len(powerflow)):
-		pfTotalAtT = 0
 		for pfType in pfTypes:
 			for obName, obData in powerflow[timestepIndex].get(pfType, {}).items():
 				obPf = sum(obData.get('real power setpoint (kW)',[0]))
 				obPf *= -1 if pfType == "storage" else 1
-				obMg = obMgDict.get(obName, 'no MG')
+				name = obName.lower()
+				obMg = obMgDict.get((pfType, name), obMgDict.get(name, 'no MG'))
 				pfDataAggregated[obMg].at[simTimeSteps[timestepIndex],pfType] += obPf
 				pfDataSystemwide.at[simTimeSteps[timestepIndex],pfType] += obPf
-				pfTotalAtT += obPf
-		pfTotalsAtEachT.append(pfTotalAtT)
 
-	# minVal is defined as the lowest total of stacked vals (without adding in kWLost since it's never negative) and individual vals
-	# 	This is to account for if the graph has multiple negative vals stacking bringing things lower than any individual val would.
-	# maxVal is defined as the highest total of stacked vals (including kWLost) and individual vals
-	# 	This is to account for the case where the graph goes higher than the total stacked vals because of order of stacked layers
-	#	I.e. a very high positive val layer is drawn before a very large negative val layer is drawn "atop" it. The total is lower than the graph is drawn since the high pos val was drawn first.
-	maxVal = float('-inf')
-	for i, val in enumerate(pfTotalsAtEachT):
-		maxVal = max(maxVal, val+kWLost[i])
-	minVal = min(pfTotalsAtEachT)
-	for df in pfDataAggregated.values():
-		minVal = min(minVal, df.min().min())
-		maxVal = max(maxVal, df.max().max())
+	# Include every intermediate layer of each stack. Charging at multiple
+	# sites can push the system trace below any one microgrid's minimum.
+	minVal = maxVal = 0.0
+	profiles = [(pfDataSystemwide, kWLost)] + [(pfDataAggregated[mg], kWLostPerMg[mg]) for mg in mgIDs]
+	for generation, lost in profiles:
+		stack = generation.assign(unserved=lost).cumsum(axis=1)
+		minVal = min(minVal, stack.min().min(), generation.min().min())
+		maxVal = max(maxVal, stack.max().max(), generation.max().max())
 	axisPadding = 0.05*(maxVal-minVal)
 	graphMin = minVal-axisPadding
 	graphMax = maxVal+axisPadding
@@ -1508,7 +1499,10 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		
 		# Load timeline actions
 		loadActions = []
-		allShed = deviceActions['Shedded loads']
+		# Resolve each enabled OpenDSS load once per hour, including cached
+		# actions recorded with different capitalization.
+		shedNames = (name.lower() for name in deviceActions['Shedded loads'])
+		allShed = list(dict.fromkeys(name for name in shedNames if name in loadMgDict))
 		for load in allShed:
 			if load in prevLoadsShed:
 				outageDurations[load][-1] += 1
@@ -1603,7 +1597,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			'tickmode':'linear',
 			'dtick':stepSize
 		},
-		yaxis_title='Power (p.u.)',
+		yaxis_title='Voltage (p.u.)',
 		legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
 	
 	loads = go.Figure()
@@ -1624,7 +1618,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			name=name,
 			hovertemplate=
 			'<b>Time Step</b>: %{x}<br>' +
-			f'<b>{name}</b>: %{{y:.2f}}% kW'))
+			f'<b>{name}</b>: %{{y:.2f}}%'))
 	# Edit the layout
 	loads.update_layout(
 		xaxis_title='Time (Hours)',
@@ -1639,6 +1633,14 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	timelineStatsHtml = microgridTimeline(outputTimeline, modelDir)
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
+	# ONM groups resources by type. A load, a generator and a battery
+	# can share a name while connected to three different buses.
+	deviceMg = dict(obMgDict)
+	pfTypes = {'pvsystem': 'solar', 'vsource': 'voltage_source'}
+	for device in tree.values():
+		if 'parent' in device and device['parent'].lower() in busMgDict:
+			kind = device['object'].lower()
+			deviceMg[pfTypes.get(kind, kind), device['name'].lower()] = busMgDict[device['parent'].lower()]
 	feederMap = geo.omdGeoJson(pathToOmd, conversion = False)
 	
 	def coordStrFormatter(coordString):
@@ -1715,7 +1717,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				dev_dict['geometry'] = {'type': 'Point', 'coordinates': [coordLis[0], coordLis[1]]}
 				dev_dict['properties']['pointColor'] = f'#{colormap[action]}'
 				if obMgDict != None:
-					mgID = obMgDict.get(str(device),'no MG ID')
+					kind = {'Generator Control': 'generator', 'Battery Control': 'storage'}.get(action, 'load')
+					mgID = deviceMg.get((kind, device.lower()), obMgDict.get(device, 'no MG ID'))
 					dev_dict['properties']['microgrid_id'] = mgID
 					dev_dict['properties']['popupContent'] = dev_dict['properties']['popupContent'].replace(f'{hr4Popup}<br>Latest Action', f'Microgrid ID: <b>{html.escape(str(mgID))}</b><br>{hr4Popup}<br>Latest Action')
 				obkW = kWPropDict.get(device)
@@ -1749,6 +1752,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	row = 0
 	outageCost = []
 	fig = go.Figure()
+	busColors = {'residential':'#0000ff', 'manufacturing':'#ff0000', 'mining':'#708090', 'construction':'#ff8c00', 'agriculture':'#008000', 'finance':'#d6b600', 'retail':'#ff69b4', 'services':'#191970', 'utilities':'#8b4513', 'public':'#9932cc'}
+	for field, allowed in [('Season', ('summer', 'winter')), ('Business Type', busColors)]:
+		values = customerOutageData[field].str.strip().str.lower()
+		if not values.isin(allowed).all():
+			raise ValueError(f"Customer {field} must be one of {', '.join(allowed)}.")
+		customerOutageData[field] = values
 	businessTypes = set(customerOutageData['Business Type'])
 	outageCostsByType = {busType: [] for busType in businessTypes}
 	avgkWColumn = []
@@ -1757,6 +1766,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	loadShapesActual = {}
 	loadShapesMult = {}
 	loadShapesPerLoad = {}
+	shapeIntervals = {}
+	unitsPerHour = {'interval': 1, 'minterval': 60, 'sinterval': 3600}
 	for dssLine in dssTree:
 		# Only the first period separates the class from the OpenDSS name.
 		kind, _, shape = dssLine.get('object', '').partition('.')
@@ -1765,6 +1776,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		values = dssLine.get('mult', dssLine.get('pmult', '')).strip('[]() ,')
 		if not values:  # OpenDSS saves shapes with no points as [].
 			continue
+		# OpenDSS accepts the interval in hours, minutes or seconds.
+		interval = 1.0
+		for key, value in dssLine.items():
+			if key in unitsPerHour:
+				interval = float(value) / unitsPerHour[key]
+		shapeIntervals[shape] = interval
 		loadShape = [float(y) for y in re.split(r'[,\s]+', values)]
 		if str(dssLine.get('useactual')).lower() in ('yes', 'true', 'y', 't', '1'):
 			loadShapesActual[shape] = loadShape
@@ -1776,6 +1793,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			continue
 		name = element['object'].partition('.')[2]
 		shape = element.get('daily', '').strip('"\'')
+		if not math.isclose(shapeIntervals.get(shape, 1), 1.0):
+			raise ValueError(f'Load {name} needs an hourly loadshape for the restoration report.')
 		if shape in loadShapesActual:
 			profile = loadShapesActual[shape]
 		elif shape in loadShapesMult:
@@ -1839,7 +1858,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		)
 	
 	# Customer Outage Histogram
-	busColors = {'residential':'#0000ff', 'manufacturing':'#ff0000', 'mining':'#708090', 'construction':'#ff8c00', 'agriculture':'#008000', 'finance':'#d6b600', 'retail':'#ff69b4', 'services':'#191970', 'utilities':'#8b4513', 'public':'#9932cc'}
 	custHist = go.Figure()
 	# custHist.add_trace(go.Histogram(
 	#	x=outageCost,
@@ -1907,9 +1925,9 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 
 	customerOutageHtml = customerOutageTable(customerOutageData, outageCost, modelDir)
 	simulationDuration = int(simulationDuration)
-	timeList, kWLost, kWLostCumulative, kWLostPerMg, kWTotal = collectkWLostData(mgIDs, obMgDict, loadShapesPerLoad, outputTimeline, startTime, numTimeSteps)
+	timeList, kWLost, kWLostCumulative, kWLostPerMg, kWTotal = collectkWLostData(mgIDs, loadMgDict, loadShapesPerLoad, outputTimeline, startTime, numTimeSteps)
 	utilOutFig = utilityOutageGraph(timeList, kWLost, kWLostCumulative, stepSize)
-	gens, mgGensFigs = genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, kWLost, kWLostPerMg, kWTotal)
+	gens, mgGensFigs = genProfilesByMicrogrid(mgIDs, deviceMg, powerflow, simTimeSteps, startTime, kWLost, kWLostPerMg, kWTotal)
 
 
 	return {'utilOutFig': 	utilOutFig, 
