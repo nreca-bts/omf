@@ -69,6 +69,19 @@ def _monitorPhases(frame, nodes, channels):
 			frame[template.format(phase)] = values.get(phase, np.nan)
 
 
+def _monitorPhaseKV(device, nodes, kv):
+	"""Convert rated load kV to the node-to-ground base of a voltage monitor."""
+	if device.NumPhases() > 1:
+		return kv / math.sqrt(3)
+	if len(nodes) == 2 and all(node in (1, 2, 3) for node in nodes):
+		# At no load, split-phase legs are 180 degrees apart and phases of
+		# a three-phase service are 120 degrees apart. Pick the nearer pair.
+		a, b = device.VoltagesMagAng()[1::2]
+		separation = abs(math.remainder(a - b, 360))
+		return kv / (2 if separation > 150 else math.sqrt(3))
+	return kv
+
+
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	"""Run a quasi-static time series and export per-device samples by phase."""
 	filePath = os.path.abspath(filePath)
@@ -101,12 +114,11 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		mon_nodes[mon_name] = device.NodeOrder()[:device.NumConductors()]
 		terminal = 1
 		if kind == 'load':
-			# Monitors measure node-to-ground volts, even for a line-to-line
-			# delta or split-phase load. Use the same base as the bus report.
-			bus = device.BusNames()[0].partition('.')[0]
-			circuit.Circuit.SetActiveBus(bus)
+			# CalcVoltageBases snaps unlisted ratings to the nearest legal
+			# base, which can be very different from the load's actual rating.
 			circuit.Loads.Name(name)
-			base_kvs[mon_name] = (circuit.Loads.kV(), circuit.Bus.kVBase())
+			kv = circuit.Loads.kV()
+			base_kvs[mon_name] = (kv, _monitorPhaseKV(device, mon_nodes[mon_name], kv))
 		elif kind == 'regcontrol':
 			circuit.RegControls.Name(name)
 			element = 'transformer.' + circuit.RegControls.Transformer()
