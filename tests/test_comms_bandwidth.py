@@ -65,6 +65,32 @@ class CommsBandwidthTests(unittest.TestCase):
             self.assertCountEqual(result['overloadedCollectors'], ['c', 's'])
             self.assertEqual(result['overloadedFiber'], [])
 
+    def test_fiber_routing_and_collectors_are_independent_of_line_direction(self):
+        points = [('source', 0), ('trunk', .1), ('collector', .2), ('meter', .21)]
+        tree = {n: dict(name=n, object='meter' if n == 'meter' else 'node',
+                        bustype='SWING' if n == 'source' else 'PQ', latitude=38, longitude=-95+x)
+                for n, x in points}
+        links = [('source', 'trunk', 'overhead_line', 100),
+                 ('trunk', 'collector', 'overhead_line', 200), ('collector', 'meter', 'switch', 0)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'feeder.omd'
+            for reverse in (False, True):
+                with self.subTest(reverse=reverse):
+                    for a, b, kind, feet in links:
+                        tree[a+b] = {'from': b if reverse else a, 'to': a if reverse else b,
+                                     'object': kind, 'length': feet}
+                    path.write_text(json.dumps({'tree': tree}))
+                    result = commsBandwidth.work(directory, dict(meterPacket=8, fiber_cost=2,
+                                                                 rfCapacity=10, fiberCapacity=7))
+                    self.assertEqual(result['fiber_cost'], 600)
+                    self.assertEqual(result['peakFiberBandwidth'], 8)
+                    self.assertEqual(len(result['overloadedFiber']), 2)
+                    graph = comms.omcToNxg(Path(directory) / 'feeder.omc', fromFile=True)
+                    self.assertTrue(graph.nodes['collector']['rfCollector'])
+                    comms.setFiber(graph)
+                    comms.calcBandwidth(graph)
+                    self.assertEqual(graph.nodes['source']['bandwidthUse'], 8)
+
     def test_ground_distance_at_high_latitude(self):
         graph = nx.DiGraph()
         graph.add_node('meter', pos=(60, 0))

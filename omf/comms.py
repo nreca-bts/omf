@@ -137,14 +137,28 @@ def setSmartMeterBandwidth(nxG, packetSize=10):
 				nxG.nodes[meter]['meterUse'] = packetSize
 
 
+def _circuitRoutes(nxG, fiberOnly=False):
+	"""Route on physical connections and retain each link's orientation in the saved feeder."""
+	routes = nx.Graph()
+	routes.add_nodes_from(nxG)
+	for u, v, edge in nxG.edges(data=True):
+		if not edge.get('rf') and (not fiberOnly or edge.get('fiber')):
+			routes.add_edge(u, v, endpoints=(u, v))
+	return routes
+
+
 def setRFCollectors(nxG, edgeType='switch'):
 	"""Place a collector at each distinct upstream switch location."""
+	depth = nx.single_source_shortest_path_length(_circuitRoutes(nxG), getSubstation(nxG))
 	locations = set()
-	for node, data in nxG.nodes(data=True):
-		if 'pos' in data and data['pos'] not in locations and any(
-			link.get('type') == edgeType for link in nxG[node].values()):
-			locations.add(data['pos'])
-			data['rfCollector'] = True
+	for u, v, edge in nxG.edges(data=True):
+		if edge.get('type') != edgeType:
+			continue
+		upstream = v if depth.get(v, math.inf) < depth.get(u, math.inf) else u
+		node = nxG.nodes[upstream]
+		if 'pos' in node and node['pos'] not in locations:
+			locations.add(node['pos'])
+			node['rfCollector'] = True
 
 
 def setRFCollectorCapacity(nxG, rfBandwidthCap=1000):
@@ -160,15 +174,20 @@ def setFiber(nxG):
 	"""Route collectors on circuit links only. An RF connection cannot carry fiber traffic."""
 	clearFiber(nxG)
 	source = getSubstation(nxG)
-	circuit = nx.subgraph_view(nxG, filter_edge=lambda u, v: not nxG[u][v].get('rf'))
+	circuit = _circuitRoutes(nxG)
+	parents = {child: parent for parent, child in nx.bfs_edges(circuit, source)}
 	for node, data in nxG.nodes(data=True):
-		if data.get('rfCollector'):
-			try:
-				path = nx.shortest_path(circuit, source, node)
-			except nx.NetworkXNoPath as exc:
-				raise ValueError(f'No circuit path from substation {source} to collector {node}.') from exc
-			for u, v in zip(path, path[1:]):
-				nxG[u][v].update(fiber=True, bandwidthUse=0)
+		if not data.get('rfCollector'):
+			continue
+		while node != source:
+			if node not in parents:
+				raise ValueError(f'No circuit path from substation {source} to collector {node}.')
+			upstream = parents[node]
+			u, v = circuit[upstream][node]['endpoints']
+			if nxG[u][v].get('fiber'):
+				break  # The remainder of this route was installed for another collector.
+			nxG[u][v].update(fiber=True, bandwidthUse=0)
+			node = upstream
 
 
 def setFiberCapacity(nxG, fiberBandwidthCap=1000000, setSubstationBandwidth=False):
@@ -247,7 +266,7 @@ def getsmartMetersCost(nxG, smartMeterCost):
 def calcBandwidth(nxG):
 	"""Aggregate meter rates once per RF link and along each collector's fiber route."""
 	source = getSubstation(nxG)
-	fiber = nx.subgraph_view(nxG, filter_edge=lambda u, v: nxG[u][v].get('fiber', False))
+	fiber = _circuitRoutes(nxG, fiberOnly=True)
 	# The map editor can change a meter's role between calculations. Save its
 	# own rate before any collector total overwrites bandwidthUse.
 	for _, node in nxG.nodes(data=True):
@@ -273,9 +292,9 @@ def calcBandwidth(nxG):
 		collectorLoads.append(traffic)
 		path = nx.shortest_path(fiber, source, collector)
 		for u, v in zip(path, path[1:]):
-			segmentLoads[u, v].append(traffic)
-	for u, v, edge in fiber.edges(data=True):
-		edge['bandwidthUse'] = math.fsum(segmentLoads[u, v])
+			segmentLoads[fiber[u][v]['endpoints']].append(traffic)
+	for _, _, (u, v) in fiber.edges(data='endpoints'):
+		nxG[u][v]['bandwidthUse'] = math.fsum(segmentLoads[u, v])
 	# A collector located at the source has its own local RF demand and limit.
 	key = 'substationUse' if nxG.nodes[source].get('rfCollector') else 'bandwidthUse'
 	nxG.nodes[source][key] = math.fsum(collectorLoads)
