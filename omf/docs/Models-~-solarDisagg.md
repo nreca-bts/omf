@@ -38,7 +38,7 @@ All inputs are in the **Model Parameters** section.
 
 All three files are plain CSV with comma separators and numeric values unquoted.
 
-**Aggregate Net Loads.** The first row holds one name per home. Each later row is one 15-minute interval, with one numeric column per home. The file must cover exactly 90 days from the Start Date, which is 8,640 data rows. Positive values are consumption; solar export appears as negative net load. The example file is `omf/static/testFiles/load_data_three_month.csv`:
+**Aggregate Net Loads.** The first row holds one unique name per home. Leave no names blank and avoid the reserved names `all` and `AggregateLoad`. Each later row is one 15-minute interval, with one numeric column per home. The file must cover exactly 90 days from the Start Date, which is 8,640 data rows. Positive values are consumption; solar export appears as negative net load. The example file is `omf/static/testFiles/load_data_three_month.csv`:
 
 ```
 House 1,House 2,House 3

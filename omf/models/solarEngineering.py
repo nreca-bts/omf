@@ -17,7 +17,7 @@ from matplotlib.animation import FuncAnimation
 from omf import weather
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
-from omf.models import __neoMetaModel__
+from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
@@ -94,9 +94,12 @@ def _lineColors(graph, rawOut, step):
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
-	# feederName = inputDict["feederName1"]
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for solar engineering.')
+		inputDict['feederName1'] = feederName = feeders[0]
 	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
 	shutil.copy(pJoin(__neoMetaModel__._omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
 		pJoin(modelDir, "climate.tmy2"))
@@ -191,20 +194,17 @@ def work(modelDir, inputDict):
 		tree[feeder.getMaxKey(tree) + 1] = downNodeRecord
 	feeder.adjustTime(tree=tree, simLength=float(inputDict["simLength"]),
 		simLengthUnits=inputDict["simLengthUnits"], simStartDate=inputDict["simStartDate"])
+	# The solver reads every CSV in the folder, including output from removed devices.
+	previous = {entry.name: entry.stat().st_mtime_ns for entry in os.scandir(modelDir)
+		if entry.name.endswith('.csv') and entry.is_file()}
 	# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
 	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"], 
 		keepFiles=True, workDir=pJoin(modelDir))
-		# voltDumps have no values when gridlabD fails or the files dont exist
-	if not os.path.isfile(pJoin(modelDir,'aVoltDump.csv')):
-		with open (pJoin(modelDir,'stderr.txt')) as inFile:
-			stdErrText = inFile.read()
-		message = 'GridLAB-D crashed. Error log:\n' + stdErrText
-		raise Exception(message)
-	elif len(rawOut['aVoltDump.csv']['# timestamp']) == 0:
-		with open (pJoin(modelDir,'stderr.txt')) as inFile:
-			stdErrText = inFile.read()
-		message = 'GridLAB-D crashed. Error log:\n' + stdErrText
-		raise Exception(message)
+	for name, modified in previous.items():
+		if name in rawOut and os.stat(pJoin(modelDir, name)).st_mtime_ns == modified:
+			del rawOut[name]
+	if not _timestamps(rawOut.get('aVoltDump.csv', {})):
+		raise RuntimeError("GridLAB-D returned no new voltage samples. Error log:\n" + rawOut.get('stderr', ''))
 	outData = {}
 	# Std Err and Std Out
 	outData['stderr'] = rawOut['stderr']
@@ -216,7 +216,7 @@ def work(modelDir, inputDict):
 		if key.startswith('Climate_') and key.endswith('.csv'):
 			outData['climate'] = {}
 			outData['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), sum, level)
-			outData['climate']['Wind Speed (m/s)'] = hdmAgg(rawOut[key].get('wind_speed'), avg, level)
+			outData['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level)
 			outData['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level)
 			outData['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level)
 			outData['climate']['Direct Normal (W/sf)'] = hdmAgg(rawOut[key].get('solar_direct'), sum, level)
@@ -235,10 +235,7 @@ def work(modelDir, inputDict):
 	outData['Consumption'] = _consumption(rawOut, int(inputDict['simLength']))
 	for key in rawOut:
 		if key.startswith('Regulator_') and key.endswith('.csv'):
-			#split function to strip off .csv from filename and user rest of the file name as key. for example- Regulator_VR10.csv -> key would be Regulator_VR10
-			regName=""
-			regName = key
-			newkey=regName.split(".")[0]
+			newkey = key.removesuffix('.csv')
 			outData[newkey] ={}
 			outData[newkey]['RegTapA'] = [0] * int(inputDict["simLength"])
 			outData[newkey]['RegTapB'] = [0] * int(inputDict["simLength"])
@@ -248,20 +245,17 @@ def work(modelDir, inputDict):
 			outData[newkey]['RegTapC'] = rawOut[key]['tap_C']
 			outData[newkey]['RegPhases'] = rawOut[key]['phases'][0]
 		elif key.startswith('Capacitor_') and key.endswith('.csv'):
-			capName=""
-			capName = key
-			newkey=capName.split(".")[0]
+			newkey = key.removesuffix('.csv')
 			outData[newkey] ={}
-			outData[newkey]['Cap1A'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1B'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1C'] = [0] * int(inputDict["simLength"])
-			outData[newkey]['Cap1A'] = rawOut[key]['switchA']
-			outData[newkey]['Cap1B'] = rawOut[key]['switchB']
-			outData[newkey]['Cap1C'] = rawOut[key]['switchC']
+			# The GridLAB-D CSV reader encodes OPEN as 1. The chart shows 1 when active (CLOSED).
+			for phase in 'ABC':
+				outData[newkey]['Cap1' + phase] = [1 - state for state in rawOut[key]['switch' + phase]]
 			outData[newkey]['CapPhases'] = rawOut[key]['phases'][0]
 	# The swing recorder follows the simulation step, including minute runs. Ignore
 	# optional blank lines and comments, retaining the last recorded measurement.
 	def rows(filename):
+		if filename not in rawOut:
+			raise RuntimeError(f"GridLAB-D did not update {filename}.")
 		with open(pJoin(modelDir, filename), newline='') as f:
 			return [row for row in csv.reader(f) if row and row[0].strip() and not row[0].startswith('#')]
 
@@ -304,15 +298,30 @@ def work(modelDir, inputDict):
 		outData['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:7], 'months')
 	return outData
 
+def _mapVoltages(tree, rawOut):
+	"""Average the recorded phase magnitudes on each node's own 120 V base."""
+	dumps = [rawOut.get(phase + 'VoltDump.csv', {}) for phase in ('a', 'b', 'c', '1n', '2n', '1m', '2m')]
+	names = set().union(*dumps) - {'# timestamp', '# property.. timestamp'}
+	bases = voltageDrop._nominalVolts(tree, names)
+	for obj in tree.values():
+		if obj.get('object') in ('triplex_node', 'triplex_meter') and not obj.get('nominal_voltage'):
+			bases[obj.get('name', '').strip("'\"")] = 120
+	frames = []
+	for step in range(len(_timestamps(dumps[0]))):
+		frame = {}
+		for name in names:
+			magnitudes = [stringToMag(dump[name][step]) for dump in dumps if step < len(dump.get(name, []))]
+			active = [v for v in magnitudes if v]
+			if active and bases[name] and bases[name] > 0:
+				frame[name] = avg(active) * 120 / bases[name]
+		frames.append(frame)
+	return frames
+
+
 def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	''' Map the voltages on a feeder over time using a movie.'''
 	# We need to timestamp frames with the system clock to make sure the browser caches them appropriately.
 	genTime = str(datetime.datetime.now()).replace(':','.')
-	# Detect the feeder nominal voltage:
-	for key in tree:
-		ob = tree[key]
-		if type(ob)==dict and ob.get('bustype','')=='SWING':
-			feedVoltage = float(ob.get('nominal_voltage',1))
 	# Make a graph object.
 	fGraph = feeder.treeToNxGraph(tree)
 	if neatoLayout:
@@ -330,29 +339,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 			try: return (pair[0], -1.0*pair[1])
 			except: return (0,0)
 		positions = {k:yFlip(rawPositions[k]) for k in rawPositions}
-	# Plot all time steps.
-	nodeVolts = {}
-	for step, stamp in enumerate(rawOut['aVoltDump.csv']['# timestamp']):
-		# Build voltage map.
-		nodeVolts[step] = {}
-		for nodeName in [x for x in
-			list(rawOut.get('aVoltDump.csv',{}).keys()) + list(rawOut.get('1nVoltDump.csv',{}).keys()) + list(rawOut.get('1mVoltDump.csv',{}).keys())
-			if x != '# timestamp'
-		]:
-			allVolts = []
-			for phase in ['a','b','c','1n','2n','1m','2m']:
-				try:
-					voltStep = rawOut[phase + 'VoltDump.csv'][nodeName][step]
-				except:
-					continue # the nodeName doesn't have the phase we're looking for.
-				phaseVolt = stringToMag(voltStep)
-				if phaseVolt != 0.0:
-					if _digits(phaseVolt)>3:
-						# Normalize to 120 V standard
-						phaseVolt = phaseVolt*(120/feedVoltage)
-					allVolts.append(phaseVolt)
-			# HACK: Take average of all phases to collapse dimensionality.
-			nodeVolts[step][nodeName] = avg(allVolts) if allVolts else 0
+	nodeVolts = _mapVoltages(tree, rawOut)
 	# Draw animation.
 	voltChart = plt.figure(figsize=(15,15))
 	plt.axes(frameon = 0)
@@ -364,7 +351,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	edgeIm = nx.draw_networkx_edges(fGraph, positions, edge_color=_lineColors(fGraph, rawOut, 0))
 	nodeIm = nx.draw_networkx_nodes(fGraph,
 		pos = positions,
-		node_color = [nodeVolts[0].get(n,0) for n in fGraph.nodes()],
+		node_color = [nodeVolts[0].get(n.strip("'\""), 0) for n in fGraph.nodes()],
 		linewidths = 0,
 		node_size = 30,
 		cmap = custom_cm)
@@ -374,7 +361,7 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	plt.title(rawOut['aVoltDump.csv']['# timestamp'][0])
 	plt.tight_layout()
 	def update(step):
-		nodeColors = np.array([nodeVolts[step].get(n,0) for n in fGraph.nodes()])
+		nodeColors = np.array([nodeVolts[step].get(n.strip("'\""), 0) for n in fGraph.nodes()])
 		if fGraph.number_of_edges():
 			edgeIm.set_color(_lineColors(fGraph, rawOut, step))
 		plt.title(rawOut['aVoltDump.csv']['# timestamp'][step])
@@ -424,10 +411,6 @@ def _pyth(x,y):
 	sign = lambda z:(-1 if z<0 else 1)
 	fullSign = sign(sign(x)*x*x + sign(y)*y*y)
 	return fullSign*math.sqrt(x*x + y*y)
-
-def _digits(x):
-	''' Returns number of digits before the decimal in the float x. '''
-	return math.ceil(math.log10(x+1))
 
 def vecPyth(vx,vy):
 	''' Pythagorean theorem for pairwise elements from two vectors. '''

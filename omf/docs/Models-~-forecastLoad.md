@@ -125,7 +125,7 @@ load,tempc,year,day,hour,month
 ...
 ```
 
-If the file cannot be read, has fewer than 26,280 rows or lacks the `year`, `month`, `day` or `hour` column, the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood). A missing `load` or `tempc` column also stops the run, with a less specific error.
+The model checks that load and temperature are finite and each calendar field is an integer. If the file fails these checks, has fewer than 26,280 rows or lacks a required column, the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood).
 
 #### Weather Forecast
 
@@ -182,7 +182,7 @@ Each mode shows its own results. Both end with **Raw input and output files**, l
 
 All charts are zoomable line charts (click and drag across the chart to zoom in on a time range) of hourly load in kW. The x-axis starts at the Simulation Start Date except on the Neural Network chart. Blue is the forecast and red is the actual load.
 
-1. **Neural Network Forecast.** The neural network's prediction and the actual load for the last 8,760 rows of the Neural Net Long-Term Curve, which form the test year. The MAPE shown is the test-year MAPE. The x-axis starts at the first of those 8,760 rows. With the defaults this is 2018-01-01.
+1. **Neural Network Forecast.** The model sorts the history by timestamp and rejects duplicate timestamps. It plots predictions and actual loads for the last 8,760 rows at their recorded hours and reports test-year MAPE. With the defaults the chart starts on 2018-01-01. Keep the history contiguous because the network counts lagged observations by row.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 168 × Rolling Window hours have no forecast (672 by default).
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.
@@ -296,7 +296,7 @@ The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neura
 
    Load, year and temperature are z-scored. The supplied networks use the placeholder rows in load normalization. The lagged loads, training targets, recorded peak and charts exclude those placeholders. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. The features are arranged as sliding 24-hour windows, so each sample is 24 hours × 53 features and the target is the matching 24 hourly loads.
 4. **Network.** Five dense ReLU layers, each 53 wide, then Flatten, a dense layer of 636 units and a 24-value output. Training uses the Nadam optimizer (learning rate 0.002), MAPE loss and the number of epochs set on the page, with no early stopping.
-5. **Train and test split.** After the forecast windows are removed, the last 8,760 windows are the test set and all earlier windows are the training set. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. In both cases the train and test MAPE come from Keras `evaluate` on the current history.
+5. **Train and test split.** After removing the forecast windows, the model reserves the last 8,760 windows for testing. It skips the 23 windows that overlap the first test window and trains on the earlier windows. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. In both cases the train and test MAPE come from Keras `evaluate` on the current history.
 6. **Forecast.** The last window runs from 00:00 through 23:00 on the forecast day. When a newer Keras version cannot infer the input shape of a bundled network, OMF recreates the architecture in step 4 and loads the saved weights.
 7. **Peak likelihood.** The model treats the daily peaks as independent normal variables and uses the absolute forecast peak times the network's test MAPE divided by 100 as the standard deviation. For each possible value of tomorrow's peak above the recorded maximum, it multiplies the probabilities that the other forecast peaks in the same month fall below that value. It integrates this product over tomorrow's distribution. This accounts for the shared value of tomorrow's peak in every comparison. With three identical continuous distributions and no prior record, each day has a one-third chance of winning. With zero uncertainty the model uses the predicted value directly. A tie does not set a new record.
 

@@ -202,6 +202,7 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 	''' Execute gridlab in the local filesystem. Return a nice dictionary of results. '''
 	if sys.platform == 'darwin' and not mac_check:
 		return runToCompletionForMacOS(feederTree, attachments=attachments, keepFiles=keepFiles, workDir=workDir, glmName=glmName, gldBinary=gldBinary)
+	temporary = tempfile.TemporaryDirectory() if not workDir and not keepFiles else None
 	try:
 		#Runs standard gridlabd binary if binary is not specified, runs gldBinary parameter path if specified. 
 		#gldBinary must be path to binary
@@ -211,7 +212,7 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			binaryName = str(gldBinary)
 		# Create a running directory and fill it, unless we've specified where we're running.
 		if not workDir:
-			workDir = tempfile.mkdtemp()
+			workDir = temporary.name if temporary else tempfile.mkdtemp()
 			print("gridlabD runInFilesystem with no specified workDir. Working in", workDir)
 		# Need to zero out lat/lon data on copy because it frequently breaks Gridlab.
 		localTree = deepcopy(feederTree)
@@ -222,8 +223,8 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			except:
 				pass # No lat lons.
 		# Write attachments and glm.
-		for attach in attachments:
-			with open (pJoin(workDir,attach),'w') as attachFile:
+		for attach, path in feeder._attachmentPaths(workDir, attachments).items():
+			with open(path, 'w') as attachFile:
 				attachFile.write(str(attachments[attach]))
 		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
@@ -236,29 +237,26 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
 			pidFile.write(str(proc.pid))
 		returnCode = proc.wait()
-		# Build raw JSON output.
-		rawOut = anaDataTree(workDir, lambda x:True)
+		# Do not report old or partial recorder data after a failed solve.
+		if returnCode:
+			with open(pJoin(workDir, 'stderr.txt'), 'a') as errorLog:
+				errorLog.write(f'\nERROR: GridLAB-D exited with status {returnCode}.\n')
+			rawOut = {}
+		else:
+			rawOut = anaDataTree(workDir, lambda x: True)
 		with open(pJoin(workDir,'stderr.txt'),'r') as stderrFile:
 			rawOut['stderr'] = stderrFile.read().strip()
 		with open(pJoin(workDir,'stdout.txt'),'r') as stdoutFile:
 			rawOut['stdout'] = stdoutFile.read().strip()
-		# Delete the folder and return.
-		if not keepFiles and not workDir:
-			# NOTE: if we've specify a working directory, don't just blow it away.
-			for attempt in range(5):
-				try:
-					shutil.rmtree(workDir)
-					break
-				except WindowsError:
-					# HACK: if we don't sleep 1 second, windows intermittantly fails to delete things and an exception is thrown.
-					# Probably cus dropbox is monkeying around in these folders on my dev machine. Disabled for now since it works when dropbox is off.
-					time.sleep(2)
 		return rawOut
 	except:
 		trace = traceback.format_exc()
 		with open(pJoin(workDir, "stderr.txt"), "a+") as stderrFile:
 			stderrFile.write(trace)
 		return {"stderr":trace}
+	finally:
+		if temporary:
+			temporary.cleanup()
 
 def _strClean(x):
 	''' Helper function that translates csv values to reasonable floats (or header values to strings). '''
@@ -321,7 +319,7 @@ def anaDataTree(studyPath, fileNameTest):
 	csvFiles = os.listdir(studyPath)
 	for cName in csvFiles:
 		if fileNameTest(cName) and cName.endswith('.csv'):
-			arr = csvToArray(studyPath + '/' + cName)
+			arr = csvToArray(pJoin(studyPath, cName))
 			data[cName] = _seriesTranspose(arr)
 	return data
 

@@ -460,6 +460,13 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	"""
 	from pandas.tseries.holiday import USMemorialDay, USLaborDay, USThanksgivingDay, Holiday, nearest_workday
 
+	def standardized(values):
+		# A constant feature carries no variation. SciPy's zero deviation
+		# would otherwise turn the entire column into NaNs.
+		if np.ptp(np.asarray(values)) == 0:
+			return np.zeros(len(values))
+		return zscore(values)
+
 	def holiday_dates(name, month, day):
 		# Preserve the training features for both the actual and observed dates.
 		actual = Holiday(name, month=month, day=day)
@@ -474,9 +481,10 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	# add dates
 	if 'dates' not in df.columns:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
-	r_df = pd.DataFrame()
+	# SciPy returns positional arrays, but pandas aligns the calendar fields by index.
+	r_df = pd.DataFrame(index=df.index)
 	# load processing
-	r_df["load_n"] = zscore(df["load"])
+	r_df["load_n"] = standardized(df["load"])
 	r_df["load_prev_n"] = r_df["load_n"].shift(hours_prior)
 	r_df["load_prev_n"] = r_df["load_prev_n"].bfill()
 	if structure != '3D':
@@ -492,7 +500,7 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 			r_df[s] = r_df[s].bfill()
 	r_df.drop(['load_n'], axis=1, inplace=True)
 	# DATE
-	r_df["years_n"] = zscore(df["dates"].dt.year)
+	r_df["years_n"] = standardized(df["dates"].dt.year)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.hour, prefix='hour')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.dayofweek, prefix='day')], axis=1)
 	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.month, prefix='month')], axis=1)
@@ -507,8 +515,8 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	r_df["Christmas Day"] = days.isin(holiday_dates("Christmas Day", 12, 25))
 	# TEMP
 	temp_noise = df['tempc'] + np.random.normal(0, noise, df.shape[0])
-	r_df["temp_n"] = zscore(temp_noise)
-	r_df['temp_n^2'] = zscore([x*x for x in temp_noise])
+	r_df["temp_n"] = standardized(temp_noise)
+	r_df['temp_n^2'] = standardized(temp_noise ** 2)
 	return (r_df, df['load']) if structure != '3D' else (_data_transform_3d(r_df), _data_transform_3d(df['load']))
 
 def _mape_fraction(predictions, answers):
@@ -593,8 +601,11 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 	Perform neural net next day processing for OMF helper-library workflows.
 	"""
 	all_X_n, all_y_n = all_X[:-hours_prior], all_y[:-hours_prior]
-	X_train = all_X_n[:-8760]
-	y_train = all_y_n[:-8760]
+	# Consecutive 24-hour targets share 23 readings. Exclude windows
+	# crossing the test boundary so none of those loads train the network.
+	overlap = all_y_n.shape[1] - 1 if structure == '3D' else 0
+	X_train = all_X_n[:-(8760 + overlap)]
+	y_train = all_y_n[:-(8760 + overlap)]
 	X_test = all_X_n[-8760:]
 	y_test = all_y_n[-8760:]
 

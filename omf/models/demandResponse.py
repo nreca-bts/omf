@@ -239,11 +239,13 @@ def DLC(DLCDict):
 	DLCDict['modLoad'] = list(DLCDict['origLoad'])
 	DLCDict['whTotalPower'] = DLCDict['residenceCount'] * DLCDict['whPercentage'] * DLCDict['whRatingkW'] * DLCDict['whDutyCycle']
 	DLCDict['hvacTotalPower'] = DLCDict['residenceCount'] * DLCDict['hvacPercentage'] * DLCDict['hvacRatingkW'] * DLCDict['hvacDutyCycle']
+	whHours = set(DLCDict['whControlHours'])
+	hvacHours = set(DLCDict['hvacControlHours'])
 	for idx, load in enumerate(DLCDict['origLoad']):
-		if idx in DLCDict['whControlHours']:
-			DLCDict['modLoad'][idx] = load - DLCDict['whTotalPower']
-		if idx in DLCDict['hvacControlHours']:
-			DLCDict['modLoad'][idx] = load - DLCDict['hvacTotalPower']
+		shed = DLCDict['whTotalPower'] if idx in whHours else 0
+		if idx in hvacHours:
+			shed += DLCDict['hvacTotalPower']
+		DLCDict['modLoad'][idx] = load - min(shed, max(load, 0))
 	return DLCDict
 
 def _prismTests():

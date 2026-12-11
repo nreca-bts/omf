@@ -40,6 +40,54 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
 
+    def test_uscrn_interpolation_uses_each_instruments_valid_range(self):
+        rows = [[-1, 50], [10, -1], [20, 10], [-1, 30], [40, -1]]
+        fields = [weather.USCRNDataType(i, -1) for i in (0, 1)]
+        result = weather._extract_data(rows, fields)
+        self.assertEqual(result, [[10, 50], [10, 30], [20, 10], [30, 30], [40, 30]])
+        self.assertEqual(weather._extract_data([[-1, 50], [10, -1]], fields), [[10, 50], [10, 50]])
+        with self.assertRaisesRegex(ValueError, 'column 2'):
+            weather._extract_data([[10, -1], [20, -1]], fields)
+
+    def test_uscrn_preserves_utc_hour_endings_and_gaps(self):
+        payload = """12345 20200229 0100 20200228 1900 2.2 -98.08 30.62 1 2 3 4 5 500 0
+12345 20200229 0300 20200228 2100 2.2 -98.08 30.62 1 2 3 4 5 600 1
+12345 20210101 0000 20201231 1800 2.2 -98.08 30.62 1 2 3 4 5 0 0"""
+        out, _ = self.download('USCRN', payload, year='2020', stationUSCRN='TX_Austin_33_NW',
+                               weatherParameterUSCRN='SOLARAD')
+        self.assertEqual(len(out['rawData']), 8784)
+        self.assertEqual(out['rawData'][1416:1419], [500, -9999, -99999])
+        self.assertEqual(out['rawData'][-1], 0)
+        self.assertEqual(out['errorCount'], 8782)
+
+    def test_pirate_cache_reuses_other_parameters_but_never_other_units(self):
+        si = [{'time': 1577836800, 'temperature': 0},
+              {'time': 1577840400, 'temperature': 2, 'pressure': 1010}]
+        us = [{'time': 1577836800, 'temperature': 32}]
+        with tempfile.TemporaryDirectory() as folder, patch.object(weather, '_pirateHours', side_effect=[si, us]) as fetch:
+            weather.pullPirateWeather(2020, 42, -71, 'temperature', path=folder)
+            cached = weather.pullPirateWeather('2020', 42, -71, 'pressure', path=folder)
+            self.assertEqual(cached[:2], [-9999, 1010])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(weather.pullPirateWeather(2020, 42, -71, 'temperature', units='us', path=folder)[0], 32)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_pirate_weather_local_days_cover_the_utc_year(self):
+        def response(url):
+            hours = []
+            if '2020-01-01T00:00:00Z' in url:
+                hours = [{'time': 1577833200, 'temperature': -8},  # Previous UTC year
+                         {'time': 1577836800, 'temperature': 0}, {'time': 1577844000, 'temperature': 2}]
+            elif '2020-12-31T23:00:00Z' in url:
+                hours = [{'time': 1609455600, 'temperature': 3}, {'time': 1609459200, 'temperature': 99}]
+            return SimpleNamespace(status_code=200, json=lambda: {'hourly': {'data': hours}})
+
+        with patch.object(weather.requests, 'get', side_effect=response):
+            values = weather.pullPirateWeather(2020, 42, -71, 'temperature', api_key='test')
+        self.assertEqual(len(values), 8784)
+        self.assertEqual(values[:3], [0, -9999, 2])
+        self.assertEqual(values[-1], 3)
+
     def test_nsrdb_hourly_leap_day_and_saved_albedo_label(self):
         payload = """Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation,Version
 NSRDB,123,,ST,US,42,-71,0,10,1

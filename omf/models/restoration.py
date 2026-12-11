@@ -129,14 +129,13 @@ def locationToName(location, lines):
 
 def nodeToCoords(feederMap, nodeName):
 	'get the latitude and longitude of a given entry in string format'
-	coordStr = ''
-	coordLis = []
-	for key in feederMap['features']:
-		if (nodeName.casefold() == key['properties'].get('name','').casefold()):
-			current = key['geometry']['coordinates']
-			coordLis = coordsFromString(current)
-			coordStr = str(coordLis[1]) + ' ' + str(coordLis[0])
-	return coordLis, coordStr
+	for feature in feederMap['features']:
+		geometry = feature['geometry']
+		if (geometry['type'] == 'Point' and
+				str(feature['properties'].get('name', '')).casefold() == str(nodeName).casefold()):
+			lon, lat = geometry['coordinates'][:2]
+			return [lon, lat], f'{lat} {lon}'
+	return [], ''
 
 def lineToCoords(tree, feederMap, lineName):
 	'get the latitude and longitude of a given entry in string format'
@@ -323,16 +322,12 @@ def utilityOutageGraph(timeList, kWLost, kWLostCumulative, stepSize):
 	)
 	return utilOutFig
 
-def utilityOutageTable(average_lost_kwh, simulationDuration, inputDict):
-	''' Returns the html Utility Outage Cost table, from the retired microgridControl model: the energy sales margin lost on the
-		average kW of the loads that lost power, the restoration labor and hardware costs, and their sum.
-		Known bugs, kept from microgridControl: the lost sales and the labor count the whole simulation (in whole hours), not
-		each load's outage, the lost sales are shown without $ or rounding, and the costs must be whole dollars.
-	'''
-	lostSales = int(sum(average_lost_kwh)) * float(inputDict['profit_on_energy_sales']) * simulationDuration
-	labor = int(inputDict['restoration_cost']) * simulationDuration
-	hardware = int(inputDict['hardware_cost'])
-	cells = [str(lostSales)] + ['${:,.2f}'.format(cost) for cost in (labor, hardware, lostSales + labor + hardware)]
+def utilityOutageTable(lostKWh, simulationDuration, inputDict):
+	"""Price the hourly unserved energy plotted in the outage graph and the restoration work."""
+	lostSales = math.fsum(lostKWh) * float(inputDict['profit_on_energy_sales'])
+	labor = float(inputDict['restoration_cost']) * simulationDuration
+	hardware = float(inputDict['hardware_cost'])
+	cells = ['${:,.2f}'.format(cost) for cost in (lostSales, labor, hardware, lostSales + labor + hardware)]
 	return ('<table cellpadding="0" cellspacing="0"><thead><tr><th>Lost kWh Sales</th><th>Restoration Labor Cost</th>'
 		+ '<th>Restoration Hardware Cost</th><th>Utility Outage Cost</th></tr></thead><tbody><tr>'
 		+ ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr></tbody></table>')
@@ -504,7 +499,9 @@ def makeLoadOutTimelnAndStatusMap(outputTimeline, loadList, timeList):
 	'''
 	# Create a copy of outputTimeline containing only load devices in loadList sorted by device name and then time. 
 	dfLoadTimeln = outputTimeline.copy(deep=True)
-	dfLoadTimeln = dfLoadTimeln[dfLoadTimeln['device'].isin(loadList)]
+	# OpenDSS names are unique within a device class. Other devices may share a load name.
+	dfLoadTimeln = dfLoadTimeln[dfLoadTimeln['device'].isin(loadList) &
+		dfLoadTimeln['action'].isin(['Load Shed', 'Load Pickup'])]
 	dfLoadTimeln['time'] = dfLoadTimeln['time'].astype(int)
 	dfLoadTimeln = dfLoadTimeln.sort_values(by=['device','time'])
 
@@ -1088,7 +1085,7 @@ def getMicrogridInfo(modelDir, pathToOmd, settingsFile, makeCSV = True):
 		settingsData = json.load(inFile)
 	busMgDict = {}
 	for busName,v in settingsData['bus'].items():	
-		busMgDict[busName] = v.get('microgrid_id', 'no MG')
+		busMgDict[busName.lower()] = v.get('microgrid_id', 'no MG')
 	
 	with open(pathToOmd) as inFile:
 		omd = json.load(inFile)
@@ -1135,14 +1132,14 @@ def getResComInfo(modelDir, pathToOmd, useLci, rescomOutputFilePath):
 		omd = json.load(omdFile)
 	for ob in omd.get('tree', {}).values():
 		if ob['object'] == 'load':
-			completeLoadList.append(ob['name'])
+			completeLoadList.append(ob['name'].lower())
 	lciDict = {}
 	lcsDict = {}
 	bcsDict = {}
 	if useLci == 'Yes':
 		try:
 			with open(rescomOutputFilePath, mode='r') as f:
-				rescomLoadDict = json.load(f)
+				rescomLoadDict = {key.lower(): value for key, value in json.load(f).items()}
 		except TypeError:
 			raise Exception('ERROR: You may have selected "Yes" for "Use LCI" without uploading a valid .json file to "Load LCI Data (.json file)".')
 		except Exception as e:
@@ -1180,7 +1177,7 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	loadWeights = {}
 	if loadPriorityFilePath:
 		with open(loadPriorityFilePath) as inFile:
-			loadWeights = {load:float(weight) for load,weight in json.load(inFile).items()}
+			loadWeights = {load.lower(): float(weight) for load, weight in json.load(inFile).items()}
 	outOfBoundsLW = {load:weight for load,weight in loadWeights.items() if weight < 1.0 or weight > 100.0}
 	if outOfBoundsLW:
 		raise Exception(f"ERROR - Load priorities must be between 1 and 100 inclusive. The uploaded load priorities include: {outOfBoundsLW}")
@@ -1225,7 +1222,6 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 	circuitPath = pJoin(modelDir,'circuit_simplified.dss')
 	settingsPath = pJoin(modelDir,'settings.json')
 	outputPath = pJoin(modelDir,'output.json')
-	eventsPath = pJoin(modelDir,eventsFilename)
 
 	if settingsFile:
 		shutil.copyfile(settingsFile, settingsPath)
@@ -1254,7 +1250,7 @@ def runMicrogridControlSim(modelDir, solFidelity, eventsFilename, loadPriorityFi
 		circuitPath = circuitPath,
 		settingsPath = settingsPath,
 		outputPath = outputPath,
-		eventsPath = eventsPath,
+		eventsPath = pJoin(modelDir,eventsFilename),
 		mip_solver_gap = solFidelityVal
 	)	
 
@@ -1288,7 +1284,7 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	# We want these specific types of powerflow (IFF they're in the output.json) in this order for the sake of the order that they're drawn on the stacked area chart later.
 	# Intentionally omitted bus, switch, and protection
 	ordDesiredTypes = ['storage','solar','generator','voltage_source']
-	pfTypes = [type for type in ordDesiredTypes if type in powerflow[0]]
+	pfTypes = [kind for kind in ordDesiredTypes if any(kind in step for step in powerflow)]
 	pfDataAggregated = {mgID:pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes) for mgID in mgIDs.union({'no MG'})}
 	pfDataSystemwide = pd.DataFrame(0.0, index=simTimeSteps, columns=pfTypes)
 	pfTotalsAtEachT = []
@@ -1296,7 +1292,7 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 	for timestepIndex in range(len(powerflow)):
 		pfTotalAtT = 0
 		for pfType in pfTypes:
-			for obName, obData in powerflow[timestepIndex][pfType].items():
+			for obName, obData in powerflow[timestepIndex].get(pfType, {}).items():
 				obPf = sum(obData.get('real power setpoint (kW)',[0]))
 				obPf *= -1 if pfType == "storage" else 1
 				obMg = obMgDict.get(obName, 'no MG')
@@ -1532,12 +1528,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			raise Exception('PowerModelsONM returned output without powerflow information')
 		powerflowNew = powerflow[timestep-startTime]
 		for generator in list(powerflowNew.get('generator',{}).keys()):
-			entryNew = powerflowNew['generator'][generator]['real power setpoint (kW)'][0]
+			entryNew = math.fsum(powerflowNew['generator'][generator]['real power setpoint (kW)'])
 			if generator in list(powerflowOld.get('generator',{}).keys()):
-				entryOld = powerflowOld['generator'][generator]['real power setpoint (kW)'][0]
+				entryOld = math.fsum(powerflowOld['generator'][generator]['real power setpoint (kW)'])
 			else:
 				entryOld = 0.0
-			if math.sqrt(((entryNew - entryOld)/(entryOld + 0.0000001))**2) > 0.5:
+			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
 				genActions.append({
 				'device':		generator,
 				'time':			str(timestep),
@@ -1549,12 +1545,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		# Battery timeline actions
 		batActions = []		
 		for battery in list(powerflowNew.get('storage',{}).keys()):
-			entryNew = powerflowNew['storage'][battery]['real power setpoint (kW)'][0]
+			entryNew = math.fsum(powerflowNew['storage'][battery]['real power setpoint (kW)'])
 			if battery in list(powerflowOld.get('storage',{}).keys()):
-				entryOld = powerflowOld['storage'][battery]['real power setpoint (kW)'][0]
+				entryOld = math.fsum(powerflowOld['storage'][battery]['real power setpoint (kW)'])
 			else:
 				entryOld = 0.0
-			if math.sqrt(((entryNew - entryOld)/(entryOld + 0.0000001))**2) > 0.5:
+			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
 				batActions.append({
 				'device':		battery,
 				'time':			str(timestep),
@@ -1655,9 +1651,9 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			rawCoords = feederMap['features'][i]['geometry']['coordinates']
 			mgID = None
 			kW = None
-			if isinstance(rawCoords[0], float):
+			if feederMap['features'][i]['geometry']['type'] == 'Point':
 				coordStr = f'({rawCoords[1]},{rawCoords[0]})'
-				mgID = obMgDict.get(name, busMgDict.get(name,'no MG ID'))
+				mgID = obMgDict.get(str(name).lower(), busMgDict.get(str(name).lower(),'no MG ID'))
 				kW = props.get('kw')
 			else:
 				coordStr = f'({rawCoords[0][1]},{rawCoords[0][0]}), ({rawCoords[1][1]},{rawCoords[1][0]})'
@@ -1668,7 +1664,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				props['popupContent'] += f'Microgrid ID: <b>{html.escape(str(mgID))}</b>'
 			if kW:
 				props['popupContent'] += f'<br>kW: <b>{smartRound(kW,3)}</b>'
-				kWPropDict[name] = kW
+				kWPropDict[str(name).lower()] = kW
 
 	row = 0
 	row_count_timeline = outputTimeline.shape[0]
@@ -1726,25 +1722,19 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		json.dump(feederMap, outFile, indent=4)
 
 	# Generate customer outage outputs
-	try:
-		# TODO: this should not be customerOutageData... this is the input of customer info. It's later turned into customerOutageData by adding more info, but this same variable should NOT be used for the same thing
-		# Below variable starts as dataframe of Customer Information File data
-		customerOutageData = pd.read_csv(pathToCsv)
-	except:
-		# TODO: Needs to be updated to provide info for all loads, not just shed loads. Outage Incidence plot is dependent on all loads
-		deviceTimeline = data["Device action timeline"]
-		loadsShed = []
-		for line in deviceTimeline:
-			loadsShed.append(line["Shedded loads"])
+	if pathToCsv:
+		customerOutageData = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
+	else:
+		# Saved models can omit Customer Information. A load can first be shed at any hour.
+		loadsShed = set(cumulativeLoadsShed)
 		customerOutageData = pd.DataFrame(columns=['Customer Name','Season','Business Type','Load Name'])
 		for elementDict in tree.values():
-			if elementDict['object'] == 'load' and float(elementDict['kw'])>.1 and elementDict['name'] in loadsShed[0]:
+			if elementDict['object'] == 'load' and float(elementDict['kw'])>.1 and elementDict['name'].lower() in loadsShed:
 				loadName = elementDict['name']
 				avgLoad = float(elementDict['kw'])/2.5
 				busType = 'residential'*(avgLoad<=10) + 'retail'*(avgLoad>10)*(avgLoad<=20) + 'agriculture'*(avgLoad>20)*(avgLoad<=39) + 'public'*(avgLoad>39)*(avgLoad<=50) + 'services'*(avgLoad>50)*(avgLoad<=100) + 'manufacturing'*(avgLoad>100)
 				customerOutageData.loc[len(customerOutageData.index)] =[loadName,'summer',busType,loadName]
 	row = 0
-	average_lost_kwh = []
 	outageCost = []
 	fig = go.Figure()
 	businessTypes = set(customerOutageData['Business Type'])
@@ -1752,8 +1742,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	avgkWColumn = []
 	durationColumn = []
 	dssTree = dssToTree(pJoin(modelDir,'circuit_simplified.dss'))
-	loadShapeMeanMultiplier = {}
-	loadShapeMeanActual = {}
 	loadShapesActual = {}
 	loadShapesMult = {}
 	loadShapesPerLoad = {}
@@ -1763,15 +1751,12 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			loadShape = dssLine['mult'].replace('[','').replace('(','').replace(']','').replace(')','').split(',')
 			loadShape = [float(y) for y in loadShape]
 			if str(dssLine.get('useactual')).lower() in ['yes', 'true', 'y']: 
-				loadShapeMeanActual[dssLine['object'].split('.')[1]] = np.mean(loadShape)
 				loadShapesActual[dssLine['object'].split('.')[1]] = loadShape
 			else: 
-				# TODO: Inquire to Lisa about whether there should be the division at all. If mult is already supposed to be a multiplier, why divide by max? If this is correct, divide the line below it.
-				loadShapeMeanMultiplier[dssLine['object'].split('.')[1]] = np.mean(loadShape)/np.max(loadShape)
 				loadShapesMult[dssLine['object'].split('.')[1]] = loadShape
 	while row < customerOutageData.shape[0]:
 		customerName = str(customerOutageData.loc[row, 'Customer Name'])
-		loadName = str(customerOutageData.loc[row, 'Load Name'])
+		loadName = str(customerOutageData.loc[row, 'Load Name']).lower()
 		businessType = str(customerOutageData.loc[row, 'Business Type'])
 		duration = str(0)
 		# durationFloatCapAt25 capped at 25 hours for cost calculation purposes because it is used as an index to a 26-element cost list in customerCost1 function
@@ -1779,15 +1764,18 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		averagekWperhr = str(0)
 		for elementDict in dssTree:
 			if 'object' in elementDict and elementDict['object'].split('.')[0] == 'load' and elementDict['object'].split('.')[1] == loadName:
-				if 'daily' in elementDict: 
-					averagekWperhr = float(loadShapeMeanMultiplier.get(elementDict['daily'],0)) * float(elementDict['kw']) + float(loadShapeMeanActual.get(elementDict['daily'],0))
-				else: 
-					averagekWperhr = float(elementDict['kw'])/2
-				# TODO: Once Lisa confirms whether the above should have a no 'daily' case, update accordingly.
-				if loadShapesActual.get(elementDict['daily']) != None:
-					loadShapesPerLoad[loadName] = loadShapesActual[elementDict['daily']] 
+				shape = elementDict.get('daily')
+				if shape in loadShapesActual:
+					profile = loadShapesActual[shape]
+				elif shape in loadShapesMult:
+					profile = [x * float(elementDict['kw']) for x in loadShapesMult[shape]]
 				else:
-					loadShapesPerLoad[loadName] = [x * float(elementDict['kw']) for x in loadShapesMult[elementDict['daily']]]
+					raise ValueError(f'Load {loadName} needs a daily loadshape with real power values.')
+				if len(profile) < numTimeSteps:
+					raise ValueError(f'Load {loadName} has {len(profile)} hourly values for {numTimeSteps} simulation hours.')
+				# Cost and lost energy must use the same kW values over the same hours.
+				loadShapesPerLoad[loadName] = profile[:numTimeSteps]
+				averagekWperhr = math.fsum(loadShapesPerLoad[loadName]) / numTimeSteps
 				duration = str(cumulativeLoadsShed.count(loadName) * stepSize)
 				durationFloatCapAt25 = min(float(duration), 25.0)
 				# TODO: Verify with Lisa that the break is good i.e. each object should only be defined once and this won't be skipping an expected second definition.
@@ -1797,7 +1785,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			avgkWColumn.append(float(averagekWperhr))
 			season = str(customerOutageData.loc[row, 'Season'])
 			customerOutageCost, kWperhrEstimate = customerCost1(durationFloatCapAt25, season, averagekWperhr, businessType)
-			average_lost_kwh.append(float(averagekWperhr))
 			outageCost.append(customerOutageCost)
 			outageCostsByType[businessType].append(customerOutageCost)
 			trace = go.Scatter(
@@ -1939,7 +1926,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			'custHist': 			custHist,
 			'taofiHist':			taofiHist,
 			'taodiHist':			taodiHist,
-			'average_lost_kwh':		average_lost_kwh,
+			'lostKWh':				kWLost,
 			'simulationDuration':	simulationDuration}
 
 def __buildCustomEvents(eventsCSV='', feeder='', customEvents='customEvents.json', defaultDispatchable = 'true'):
@@ -2123,6 +2110,17 @@ def work(modelDir, inputDict):
 	interface.
 	"""
 	outData = {}
+	# Options from the retired microgridControl model: a settings file in place of generated settings, and a saved
+	# PowerModelsONM output in place of a run, which then needs no events.
+	settingsFile = inputPath(modelDir, inputDict, 'settingsDataFileName') if inputDict.get('genSettings') == 'False' else None
+	outputFile = inputPath(modelDir, inputDict, 'outputDataFileName') if inputDict.get('useCache') == 'True' else None
+	if inputDict.get('genSettings') == 'False' and not settingsFile:
+		raise ValueError('Upload the requested ONM settings file or enable settings generation.')
+	if inputDict.get('useCache') == 'True' and not outputFile:
+		raise ValueError('Upload the requested cached ONM output file or disable cached output.')
+	if not outputFile and not inputPath(modelDir, inputDict, 'eventDataFileName'):
+		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
+
 	# Write in the feeder
 	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
 	inputDict['feederName1'] = feederName
@@ -2136,13 +2134,6 @@ def work(modelDir, inputDict):
 	simplifyFeeder(pJoin(modelDir,'circuit.dss'),pJoin(modelDir,'circuit_simplified.dss'), maxBessCharge=False)
 
 	omdFilePath = f'{modelDir}/{feederName}.omd'
-	
-	# Options from the retired microgridControl model: a settings file in place of generated settings, and a saved
-	# PowerModelsONM output in place of a run, which then needs no events.
-	settingsFile = inputPath(modelDir, inputDict, 'settingsDataFileName') if inputDict.get('genSettings') == 'False' else None
-	outputFile = inputPath(modelDir, inputDict, 'outputDataFileName') if inputDict.get('useCache') == 'True' else None
-	if not outputFile and not inputPath(modelDir, inputDict, 'eventDataFileName'):
-		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 	
 	loadList, loadLciDict, loadLcsDict, loadBcsDict = getResComInfo(
 		modelDir 				= modelDir, 
@@ -2160,7 +2151,7 @@ def work(modelDir, inputDict):
 	runMicrogridControlSim(
 		modelDir				= modelDir, 
 		solFidelity				= inputDict['solFidelity'],
-		eventsFilename			= inputDict['eventDataFileName'],
+		eventsFilename			= inputDict.get('eventDataFileName'),
 		loadPriorityFile		= pathToMergedPriorities,
 		microgridTaggingFile	= inputPath(modelDir, inputDict, 'microgridTaggingDataFileName'),
 		settingsFile			= settingsFile,
@@ -2233,7 +2224,7 @@ def work(modelDir, inputDict):
 	with open(pJoin(modelDir,'customerOutageTable.html')) as inFile:
 		outData['customerOutageHtml'] = inFile.read()
 	if inputDict.get('utilityOutageCost') == 'Yes':
-		outData['utilityOutageHtml'] = utilityOutageTable(plotOuts['average_lost_kwh'], plotOuts['simulationDuration'], inputDict)
+		outData['utilityOutageHtml'] = utilityOutageTable(plotOuts['lostKWh'], plotOuts['simulationDuration'], inputDict)
 	# Textual outputs of traditional metrics table
 	with open(pJoin(modelDir,'mgTradMetricsTable.html')) as inFile:
 		outData['tradMetricsHtml'] = inFile.read()

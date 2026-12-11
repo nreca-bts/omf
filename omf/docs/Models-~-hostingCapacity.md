@@ -192,7 +192,7 @@ A graph of the voltage and thermal hosting capacity by bus computed by MoHCA alg
 The maximum hosting capacity is determined by the minimum between the voltage and thermal HC results.
 ![MoCHAByBus](images/hostingCapacity_modelFreeByBus.png) <br />
 
-Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). In a voltage-only run, `min_allowed_kW` equals `voltage_cap_kW`. For a combined run, the report matches the current voltage and thermal results by the exact bus name, including leading zeros. A missing, nonnumeric, negative or nonfinite limit makes the combined limit unknown. The table displays **Unknown**, the CSV leaves the value blank, and the map leaves that value uncolored. Duplicate bus names in either result file stop the run.
+Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). In a voltage-only run, `min_allowed_kW` equals `voltage_cap_kW`. For a combined run, the report matches the current voltage and thermal results by the exact bus name, including leading zeros. A missing, nonnumeric, negative or nonfinite limit makes the combined limit unknown. The table displays **Unknown**, the CSV leaves the value blank, and the map leaves that value uncolored. Duplicate bus names in either result file stop the run. Sandia marks a meter with `E03` in the raw voltage results when it has too few qualifying changes to fit the voltage response or no usable readings between 09:00 and 15:00. Its limit appears as **Unknown** and other meters still run.
 ![MoCHADataTable](images/hostingCapacity_AMIDataTable.png) <br />
 
 ### Model-Based Outputs
@@ -231,9 +231,9 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
 * Protection, fault current, substation and transmission impacts are not checked.
 * The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
-* The model-based test generator is always 3-phase at unity power factor; the DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
+* The model-based test generator uses the energized phases at the selected bus and unity power factor. The DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
 * The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
-* If the model-based test fails at a bus (for example, OpenDSS cannot solve it), that bus is left out of the model-based chart and table without a message on the page.
+* The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
 * The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
 * In the downline method, each PV system is subtracted as its kV rating times its power factor rather than its kW output.

@@ -787,7 +787,7 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	fig3 = _timeline(after)
 
 	# graph distribution data
-	fig2 = make_subplots(rows=1, cols=2, shared_yaxes=True, subplot_titles=('Failure Distribution', 'Restoration Distribution'))
+	fig2 = make_subplots(rows=1, cols=2, subplot_titles=('Failure Distribution', 'Restoration Distribution'))
 	
 	# graph failure distribution	
 	dataFail = distributiongraph(failureDistribution, failure_1, failure_2, 'Failure Distribution')
@@ -797,7 +797,8 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	fig2.add_trace(dataRest,row=1, col=2)
 	fig2['layout']['xaxis1'].update(title='Time to failure (seconds)')
 	fig2['layout']['xaxis2'].update(title='Time to restoration (seconds)')
-	fig2['layout']['yaxis1'].update(title='Probability distribution function')
+	for col, trace in enumerate((dataFail, dataRest), 1):
+		fig2.update_yaxes(title='Probability' if trace.type == 'bar' else 'Probability density (1/s)', row=1, col=col)
 	fig2.layout.update(showlegend=False)
 	# feeder chart with recloser
 	plt.close('all')
@@ -834,62 +835,47 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	return {'costStatsHtml': costStatsHtml, 'fig1': fig1, 'fig2': fig2, 'fig3': fig3}
 
 def distributiongraph(dist, param_1, param_2, nameOfGraph):
-	'function that graphs the distribution data'
-	if 'UNIFORM' == dist:
-		x = np.linspace(float(param_1) - 0.5, float(param_2) + 0.5, 100)
-		rv = np.array(stats.uniform.pdf(float(param_1), float(param_2)-float(param_1)))
-		trace = go.Scatter(x=x, y=rv, name=nameOfGraph)
-	elif 'NORMAL' == dist:
-		mean = float(param_1)
-		std = float(param_2)
-		x = np.linspace(mean-4*std, mean+4*std, 100)
-		dist=np.array(stats.norm.pdf(mean, std))
-		trace = go.Scatter(x=x,y=dist, name=nameOfGraph)
-	elif 'BERNOULLI' == dist:
-		x = np.linspace(0, 1, 100)
-		dist = np.array(stats.bernoulli.pdf(param_1))
-		trace = go.Scatter(x=x, y=dist, name=nameOfGraph)
-	elif 'LOGNORMAL' == dist:
-		mean = float(param_1)
-		std = float(param_2)
-		x = np.linspace(0.0, mean+10*std, 100)
-		dist = np.array(stats.lognorm.pdf(mean, std))
-		trace = go.Scatter(x=x, y=dist, name=nameOfGraph)
-	elif 'PARETO' == dist:
-		xm = float(param_2) 
-		alphas = float(param_1)
-		x = np.linspace(0, 15, 1000)
-		output = np.array(stats.pareto.pdf(x, scale = xm, b = alphas))
-		trace = go.Scatter(x=x, y=output, name=nameOfGraph)
-	elif 'EXPONENTIAL' == dist:
-		x = np.linspace(float(param_1)-1, float(param_1)+10, 100)
-		rv = np.array(stats.expon.pdf(x, float(param_1)))
-		trace = go.Scatter(x=x, y=rv, name=nameOfGraph)
-	elif 'WEIBULL' == dist:
-		k = float(param_2)
-		lam = float(param_1)
-		mu = 0
-		x = np.linspace(lam-k, lam+k, 1000)
-		dist = np.array(stats.dweibull.pdf(k, mu, lam))
-		trace = go.Scatter(x=x, y=dist, name=nameOfGraph)
-	elif 'GAMMA' == dist:
-		x = np.linspace (0, 100, 200) 
-		y1 = np.array(stats.gamma.pdf(x, a=float(param_1), loc=1/float(param_2))) 
-		trace = go.Scatter(x=x, y=y1, name=nameOfGraph) 
-	elif 'BETA' == dist:
-		alpha = float(param_1)
-		beta = float(param_2)
-		x = np.linspace(0, alpha + beta, 100)
-		dist = np.array(stats.beta.pdf(alpha, beta))
-		trace = go.Scatter(x=x, y=dist, name=nameOfGraph)
-	elif 'TRIANGLE' == dist:
-		a = float(param_1)
+	"""Plot the input distribution using GridLAB-D eventgen parameter order."""
+	a = float(param_1)
+	if dist == 'BERNOULLI':
+		if not 0 <= a <= 1:
+			raise ValueError('Bernoulli probability must be between zero and one.')
+		return go.Bar(x=[0, 1], y=[1 - a, a], name=nameOfGraph)
+	if dist == 'EXPONENTIAL':
+		if not a > 0:
+			raise ValueError('Exponential rate must be positive.')
+		rv = stats.expon(scale=1 / a)
+	else:
 		b = float(param_2)
-		x = np.linspace(0, 10, 100)
-		dist = np.array(stats.triang.pdf(a + (a+b)/2, a))
-		trace = go.Scatter(x=x, y=dist, name=nameOfGraph)
-	return trace
+		# GridLAB-D gldcore/random.cpp takes the Pareto minimum and Weibull
+		# scale first. Gamma takes shape then scale, and lognormal takes log-space parameters.
+		if dist == 'UNIFORM':
+			rv = stats.uniform(loc=a, scale=b-a)
+		elif dist == 'NORMAL':
+			rv = stats.norm(loc=a, scale=b)
+		elif dist == 'LOGNORMAL':
+			rv = stats.lognorm(s=b, scale=math.exp(a))
+		elif dist == 'PARETO':
+			rv = stats.pareto(b, scale=a)
+		elif dist == 'WEIBULL':
+			rv = stats.weibull_min(b, scale=a)
+		elif dist == 'GAMMA':
+			rv = stats.gamma(a, scale=b)
+		elif dist == 'BETA':
+			rv = stats.beta(a, b)
+		elif dist == 'TRIANGLE':
+			rv = stats.triang(0.5, loc=a, scale=b-a)
+		else:
+			raise ValueError(f'Unknown event distribution {dist}.')
 
+	# Quantile spacing resolves narrow peaks. Avoid singular endpoints and
+	# keep the default long Pareto tail from flattening the body of the curve.
+	upper = .95 if dist == 'PARETO' else .999
+	x = rv.ppf(np.linspace(.001, upper, 501))
+	y = rv.pdf(x)
+	if not (np.isfinite(x).all() and np.isfinite(y).all()):
+		raise ValueError(f'Invalid parameters for {dist} distribution.')
+	return go.Scatter(x=x, y=y, mode='lines', name=nameOfGraph)
 
 def work(modelDir, inputDict):
 	# Copy specific climate data into model directory

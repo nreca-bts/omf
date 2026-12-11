@@ -16,7 +16,7 @@ from dateutil.parser import parse as parse_dt
 from omf.solvers.gridlabd import feeder
 import platform
 import pandas as pd
-from tempfile import mkdtemp
+import tempfile
 import pytz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -127,6 +127,29 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	return data
 
 
+def _pirateHours(year, coords, units, api_key):
+	"""Request each local date spanned by the UTC year, including both year edges."""
+	# Time Machine returns the local day containing the request instant.
+	# Midnight UTC can fall on the previous date. Include the final UTC
+	# hour to cover the remaining local date on either side of Greenwich.
+	start = dt.datetime(int(year), 1, 1)
+	end = start.replace(year=start.year + 1) - dt.timedelta(hours=1)
+	for stamp in [*pd.date_range(start, end, freq='D'), end]:
+		url = (f'https://timemachine.pirateweather.net/forecast/{api_key}/{coords},{stamp.isoformat()}Z'
+			f'?exclude=daily,alerts,minutely,currently&units={units}')
+		response = requests.get(url)
+		if response.status_code != 200:
+			raise RuntimeError(f"Pirate Weather request failed with status {response.status_code}.")
+		yield from response.json()['hourly']['data']
+
+
+def _pirateSeries(year, hours, datatype):
+	"""Place each numeric Pirate Weather reading by Unix time, not response order."""
+	return hourlyWeatherYear(year, (
+		(dt.datetime.fromtimestamp(int(hour['time']), dt.timezone.utc), hour.get(datatype))
+		for hour in hours))
+
+
 def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_pirateweather, path = None):
 	'''Returns hourly weather data from the PirateWeather API as array.
 
@@ -138,68 +161,32 @@ def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_piratew
 	* units: string, either 'us' or 'si'
 	* path: string, must be a path to a folder if provided.
 		* if a path is provided, the data for all datatypes for the given year and location will be cached there as a csv.'''
-	from pandas import date_range
-	print("Pirate Weather is Running")
 	lat, lon = float(lat), float(lon)
-	int(year) # if year isn't castable... something's up
+	year = int(year)
 	coords = '%0.2f,%0.2f' % (lat, lon) # this gets us 11.1 km unc <https://gis.stackexchange.com/questions/8650/measuring-accuracy-of-latitude-and-longitude>
 	if path:
 		assert os.path.isdir(path), 'Path does not exist'
-		filename = coords + "_" + str(year) + ".csv"
-		filename = pJoin(path, filename)
+		# The older coordinate/year-only cache cannot distinguish Fahrenheit
+		# and Celsius or establish which local dates were downloaded.
+		filename = pJoin(path, f"{coords}_{year}_{quote(units, safe='')}.csv")
 		try:
 			with open(filename, 'r', newline='') as csvfile:
-				reader = csv.reader(csvfile)
-				in_csv = [row for row in reader]
-			index = in_csv[0].index(datatype)
-		except IndexError:
-			print('Requested datatype not present in cache, an attempt will be made to fetch from the API')
-		except IOError:
-			print('Cache not found, data will be fetched from the API')	
-	# Now we begin the actual scraping. Behold: a convoluted way to get a list of days in a year
-	times = list(date_range('{}-01-01'.format(year), '{}-12-31'.format(year)))
-	#time.isoformat() has no tzinfo in this case, so it is parsed as local time
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
-	data = [requests.get(url) for url in urls]
-	for i in range(len(data)):
-		if data[i].status_code != 200:
-			raise Exception(f"Pirate Weather Request Failed :: Request Code :: {data[i].status_code}")
-	data = [i.json() for i in data]
-	# print(data)
-	#a fun little annoyance: let's de-unicode those strings
-	#def ascii_me(obj):
-	#	if isinstance(obj, unicode):
-	#		return obj.encode('ascii','ignore')
-	#	if isinstance(obj, list):
-	#		return map(ascii_me, obj)
-	#	if isinstance(obj, dict):
-	#		new_dict = dict()
-	#		for k, v in obj.iteritems():
-	#			k = k.encode('ascii','ignore') if type(k) is type(u'') else k
-	#			new_dict[k] = ascii_me(v)
-	#		return new_dict
-	#	else:
-	#		return obj
-	#data = ascii_me(data)
-	out = []
+				reader = csv.DictReader(csvfile)
+				if {'time', datatype}.issubset(reader.fieldnames or []):
+					return _pirateSeries(year, reader, datatype)
+		except FileNotFoundError:
+			pass
+	hours = list(_pirateHours(year, coords, units, api_key))
 	if path:
-			# determine the columns from the first day of data
-			columns = list(data[0]['hourly']['data'][0].keys())
-			out_csv = [columns]
-	# parse our json-dict
-	for day in data:
-		print(day)
-		for hour in day['hourly']['data']:
-			print(hour)
-			if path:
-				out_csv.append( [hour.get(key) for key in columns] )
-			out.append(hour.get(datatype))
-	if path:
-		with open(filename, 'w', newline='') as csvfile:
-			writer = csv.writer(csvfile)
-			for row in out_csv:
-				writer.writerow(row)
-	return out
+		columns = list(dict.fromkeys(key for hour in hours for key in hour))
+		with tempfile.TemporaryDirectory(dir=path) as staging:
+			temp = pJoin(staging, 'weather.csv')
+			with open(temp, 'w', newline='') as csvfile:
+				writer = csv.DictWriter(csvfile, fieldnames=columns)
+				writer.writeheader()
+				writer.writerows(hours)
+			os.replace(temp, filename)
+	return _pirateSeries(year, hours, datatype)
 
 
 def pullUscrn(year, station, datatype):
@@ -244,12 +231,16 @@ def pullUscrn(year, station, datatype):
 	# USCRN puts quality flags immediately after solar, surface temperature and humidity.
 	flagged = datatypeID in (13, 15, 17, 20, 22, 24, 26)
 	missing = -99999.0 if datatypeID in (13, 15, 17) else -9999.0
-	rawData = []
+	observations = []
 	for line in r.text.splitlines():
 		row = line.split()
 		if row:
+			# The NOAA fields are UTC hour endings. In particular, Jan 1
+			# 00:00 of the next year belongs to Dec 31 at 23:00.
+			end = dt.datetime.strptime(row[1] + row[2].zfill(4), '%Y%m%d%H%M')
 			invalid = flagged and int(row[datatypeID + 1]) != 0
-			rawData.append(missing if invalid else float(row[datatypeID]))
+			observations.append((end - dt.timedelta(hours=1), missing if invalid else row[datatypeID]))
+	rawData = hourlyWeatherYear(year, observations)
 	if datatype == "IRRADIENCE_DIFFUSE":
 		#Now get diffuse component, write in place in data array
 		diffuse = list(map(get_diffuse_solar_component, rawData))
@@ -433,11 +424,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 	if hourly_rows is None:
 		raise Exception("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
 	if hourly_data_types is not None:
-		first_valid_row = _get_first_valid_row(hourly_rows, hourly_data_types)
-		last_valid_row = _get_first_valid_row(hourly_rows, hourly_data_types, reverse=True)
-		if first_valid_row is None or last_valid_row is None:
-			raise ValueError("Relevant hourly data values are missing from the USCRN data for year: \"{}\" and station: \"{}\"".format(year, station))
-		hourly_processed_data = _extract_data(first_valid_row, last_valid_row, hourly_rows, hourly_data_types, is_subhourly_data=False)
+		hourly_processed_data = _extract_data(hourly_rows, hourly_data_types, is_subhourly_data=False)
 	else:
 		hourly_processed_data = None
 	# Get subhourly data and process it
@@ -445,11 +432,7 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 	if subhourly_rows is None:
 		raise ValueError("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
 	if subhourly_data_types is not None:
-		first_valid_row = _get_first_valid_row(subhourly_rows, subhourly_data_types)
-		last_valid_row = _get_first_valid_row(subhourly_rows, subhourly_data_types, reverse=True)
-		if first_valid_row is None or last_valid_row is None:
-			raise ValueError("Relevant subhourly data values are missing from the USCRN data for year: \"{}\" and station: \"{}\"".format(year, station))
-		subhourly_processed_data = _extract_data(first_valid_row, last_valid_row, subhourly_rows, subhourly_data_types, is_subhourly_data=True)
+		subhourly_processed_data = _extract_data(subhourly_rows, subhourly_data_types, is_subhourly_data=True)
 	else:
 		subhourly_processed_data = None
 	# Merge the hourly and subhourly data
@@ -541,50 +524,10 @@ def _add_row_to_hourly_avg(row, hourly_avg):
 			hourly_avg[j] = val
 
 
-def _get_first_valid_row(rows, data_types, reverse=False):
-	"""
-	Iterate over the USCRN .txt file represented as a list of lists and return the first row that has all valid data for the given USCRNDataTypes.
-
-	:param rows: a list of lists that represents the USCRN .txt file
-	:type rows: list
-	:param data_types: the USCRNDataTypes to use to validate each row
-	:type data_types: list
-	:param reverse: determines whether to parse from the beginning to end of the .txt file or from the end to beginning
-	:type reverse: bool
-	:return: a row of data that has all valid values for the given USCRNDataTypes
-	:rtype: list
-	"""
-	#  Don't return a composite row because it's possible that a composite row would have values that don't make any sense together (e.g. 0 relative
-	#  humidity and 12 inches of precipitation, each pulled from different datetimes and merged into a single row)
-	if reverse:
-		rows = reversed(rows)
-	for row in rows:
-		valid = True
-		for d_type in data_types:
-			if not d_type._is_valid(row):
-				valid = False	
-		if valid:
-			return row
-
-
-def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourly_data=False):
-	"""
-	Extract the desired columns of data from the USCRN .txt file that is represented as a list of lists.
-
-	:param first_valid_row: a row of that contains all valid data values. May or may not be a row from the .txt file that is being parsed
-	:type first_valid_row: list
-	:param last_valid_row: a row that contains all valid data values. May or may not be a row from the .txt file that is being parsed
-	:type last_valid_row: list
-	:param rows: the USCRN .txt file represented as a list of lists
-	:type rows: list
-	:param data_types: a list of USCRNDataTypes that will be used to parse the the USCRN .txt file
-	:type data_types: list
-	:param is_subhourly_data: whether or not the .txt file that is being parsed is hourly or subhourly data.
-	:type is_subhourly_data: bool
-	:return: a subset of the data from the original USCRN .txt file that has had erronous data values corrected
-	:rtype: list
-	"""
-	most_recent_valid_row = first_valid_row
+def _extract_data(rows, data_types, is_subhourly_data=False):
+	"""Interpolate each USCRN measurement and optionally average five-minute readings by hour."""
+	if not rows:
+		raise ValueError("The USCRN dataset is empty.")
 	processed_data = []
 	if is_subhourly_data:
 		hourly_avg = [0] * len(rows[0])
@@ -593,12 +536,16 @@ def _extract_data(first_valid_row, last_valid_row, rows, data_types, is_subhourl
 		for d_type in data_types:
 			if not d_type._is_valid(row):
 				end_row_index, next_valid_value = d_type._get_next_valid_value(rows, i)
+				if i == 0 and end_row_index is None:
+					raise ValueError(f"No valid USCRN data in column {d_type.data_index + 1}.")
+				# Fill each boundary from this column's nearest observation.
+				# Other instruments may be missing on different dates.
+				previous = _str_to_num(rows[i-1][d_type.data_index]) if i else next_valid_value
 				if end_row_index is None:
 					# The correction below stops just before the next valid row.
 					end_row_index = len(rows)
-					next_valid_value = _str_to_num(last_valid_row[d_type.data_index])
-				d_type._correct_data(rows, i, end_row_index - 1, _str_to_num(most_recent_valid_row[d_type.data_index]), next_valid_value)
-		most_recent_valid_row = row
+					next_valid_value = previous
+				d_type._correct_data(rows, i, end_row_index - 1, previous, next_valid_value)
 		if is_subhourly_data:
 			_add_row_to_hourly_avg(row, hourly_avg)
 			if (i + 1) % 12 == 0:
@@ -892,10 +839,10 @@ Station_Dict = {
 	"AL_Troy_2_W":(31.789,-86.00,'US/Central'),
 	"AL_Valley_Head_1_SSW":(34.565,-85.61,'US/Central'),
 	"AR_Batesville_8_WNW":(35.820,-91.78,'US/Central'),
-	"AZ_Elgin_5_S":(31.590,-110.50,'US/Mountain'),
-	"AZ_Tucson_11_W":(32.239,-111.16,'US/Mountain'),
-	"AZ_Williams_35_NNW":(35.755,-112.33,'US/Mountain'),
-	"AZ_Yuma_27_ENE":(32.834,-114.18,'US/Mountain'),
+	"AZ_Elgin_5_S":(31.590,-110.50,'US/Arizona'),
+	"AZ_Tucson_11_W":(32.239,-111.16,'US/Arizona'),
+	"AZ_Williams_35_NNW":(35.755,-112.33,'US/Arizona'),
+	"AZ_Yuma_27_ENE":(32.834,-114.18,'US/Arizona'),
 	"CA_Bodega_6_WSW":(38.320,-123.07,'US/Pacific'),
 	"CA_Fallbrook_5_NE":(33.438,-117.19,'US/Pacific'),
 	"CA_Merced_23_WSW":(37.237,-120.88,'US/Pacific'),
@@ -916,24 +863,24 @@ Station_Dict = {
 	"GA_Newton_8_W":(31.312,-84.47,'US/Eastern'),
 	"GA_Newton_11_SW":(31.192,-84.44,'US/Eastern'),
 	"GA_Watkinsville_5_SSE":(33.783,-83.38,'US/Eastern'),
-	"HI_Hilo_5_S":(None, None,None),
-	"HI_Mauna_Loa_5_NNE":(None,None,None),
+	"HI_Hilo_5_S":(19.65, -155.08, 'Pacific/Honolulu'),
+	"HI_Mauna_Loa_5_NNE":(19.54, -155.58, 'Pacific/Honolulu'),
 	"IA_Des_Moines_17_E":(41.556,-93.28,'US/Central'),
 	"ID_Arco_17_SW":(43.461,-113.55,'US/Mountain'),
 	"ID_Murphy_10_W":(43.204,-116.75, 'US/Mountain'),
 	"IL_Champaign_9_SW":(40.052,-88.37,'US/Central'),
 	"IL_Shabbona_5_NNE":(41.842,-88.85, 'US/Central'),
-	"IN_Bedford_5_WNW":(38.888,-86.5, 'US/Central'),
+	"IN_Bedford_5_WNW":(38.89, -86.57, 'US/Eastern'),
 	"KS_Manhattan_6_SSW":(39.102,-96.61, 'US/Central'),
 	"KS_Oakley_19_SSW":(38.870,-100.96, 'US/Central'),
-	"KY_Bowling_Green_21_NNE":(37.250,-86.23,'US/Eastern'),
+	"KY_Bowling_Green_21_NNE":(37.250,-86.23,'US/Central'),
 	"KY_Versailles_3_NNW":(38.094,-84.74,'US/Eastern'),
 	"LA_Lafayette_13_SE":(30.091,-91.87,'US/Central'),
 	"LA_Monroe_26_N":(32.883,-92.11,'US/Central'),
 	"ME_Limestone_4_NNW":(46.960,-67.88,'US/Eastern'),
 	"ME_Old_Town_2_W":(44.928,-68.70, 'US/Eastern'),
 	"MI_Chatham_1_SE":(46.334,-86.92,'US/Michigan'),
-	"MI_Gaylord_9_SSW":(46.334,-86.92, 'US/Michigan'),
+	"MI_Gaylord_9_SSW":(44.91, -84.72, 'US/Michigan'),
 	"MN_Goodridge_12_NNW":(48.305,-95.87,'US/Central'),
 	"MN_Sandstone_6_W":(46.113,-92.99, 'US/Central'),
 	"MO_Chillicothe_22_ENE":(39.866,-93.14,'US/Central'),
@@ -950,12 +897,12 @@ Station_Dict = {
 	"NC_Asheville_13_S":(35.418,-82.55,'US/Eastern'),
 	"NC_Durham_11_W":(35.970,-79.09,'US/Eastern'),
 	"ND_Jamestown_38_WSW":(46.770,-99.47, 'US/Central'),
-	"ND_Medora_7_E":(46.894,-103.37,'US/Central'),
+	"ND_Medora_7_E":(46.894,-103.37,'US/Mountain'),
 	"ND_Northgate_5_ESE":(48.967,-102.17,'US/Central'),
-	"NE_Harrison_20_SSE":(42.424,-103.73,'US/Eastern'),
-	"NE_Lincoln_8_ENE":(40.848,-96.56,'US/Eastern'),
-	"NE_Lincoln_11_SW":(40.695,-96.85,'US/Eastern'),
-	"NE_Whitman_5_ENE":(42.067,-101.44,'US/Eastern'),
+	"NE_Harrison_20_SSE":(42.424,-103.73,'US/Mountain'),
+	"NE_Lincoln_8_ENE":(40.848,-96.56,'US/Central'),
+	"NE_Lincoln_11_SW":(40.695,-96.85,'US/Central'),
+	"NE_Whitman_5_ENE":(42.067,-101.44,'US/Mountain'),
 	"NH_Durham_2_N":(43.171,-70.92,'US/Eastern'),
 	"NH_Durham_2_SSW":(43.108,-70.94,'US/Eastern'),
 	"NM_Las_Cruces_20_N":(32.613,-106.74,'US/Mountain'),
@@ -965,7 +912,7 @@ Station_Dict = {
 	"NV_Denio_52_WSW":(41.848,-119.63,'US/Pacific'),
 	"NV_Mercury_3_SSW":(36.623,-116.02,'US/Pacific'),
 	"NY_Ithaca_13_E":(42.440,-76.24,'US/Eastern'),
-	"NY_Millbrook_3_W":(42.440,-76.24,'US/Eastern'),
+	"NY_Millbrook_3_W":(41.79, -73.74, 'US/Eastern'),
 	"OH_Wooster_3_SSE":(40.763,-81.91, 'US/Eastern'),
 	"OK_Goodwell_2_E":(36.599,-101.59, 'US/Central'),
 	"OK_Goodwell_2_SE":(36.568,-101.60,'US/Central'),
@@ -979,14 +926,14 @@ Station_Dict = {
 	"PA_Avondale_2_N":(39.859,-75.78,'US/Eastern'),
 	"RI_Kingston_1_NW":(41.490,-71.54,'US/Eastern'),
 	"RI_Kingston_1_W":(41.478,-71.54,'US/Eastern'),
-	"SA_Tiksi_4_SSE":(None,None,None),
+	"SA_Tiksi_4_SSE":(71.59, 128.92, 'Asia/Yakutsk'),
 	"SC_Blackville_3_W":(33.355,-81.32,'US/Eastern'),
 	"SC_McClellanville_7_NE":(33.153,-79.36,'US/Eastern'),
 	"SD_Aberdeen_35_WNW":(45.711,-99.12, 'US/Central'),
-	"SD_Buffalo_13_ESE":(45.515,-103.30,'US/Central'),
+	"SD_Buffalo_13_ESE":(45.515,-103.30,'US/Mountain'),
 	"SD_Pierre_24_S":(44.019,-100.35,'US/Central'),
 	"SD_Sioux_Falls_14_NNE":(43.734,-96.62,'US/Central'),
-	"TN_Crossville_7_NW":(36.013,-85.13,'US/Eastern'),
+	"TN_Crossville_7_NW":(36.013,-85.13,'US/Central'),
 	"TX_Austin_33_NW":(30.621,-98.08,'US/Central'),
 	"TX_Bronte_11_NNE":(32.040,-100.24,'US/Central'),
 	"TX_Edinburg_17_NNE":(26.525,-98.06,'US/Central'),
@@ -1026,25 +973,11 @@ def _getPWCloudCoverForYear(year='2018', lat=30.581736, lon=-98.024098, key=_key
 	cloudCoverByHour = {}
 	pressureByHour = {}
 	coords = '%0.2f,%0.2f' % (lat, lon)
-	times = list(pd.date_range('{}-01-01'.format(year), '{}-12-31'.format(year), freq='D'))
-	while times:
-		time = times.pop(0)
-		print(time)
-		url = 'https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily,alerts,minutely,currently&units=%s' % (key, coords, time.isoformat(), units ) 
-		res = requests.get(url).json()
-		try:
-			dayData = res['hourly']['data']
-		except KeyError:
-			print("No day data!!!!!!")
-			continue
-		for hour in dayData:
-			try:
-				cloudCoverByHour[hour['time']] = hour['cloudCover']
-				#Darksky result in hpascals, model trained in mbar. 1 - 1 transformation.
-				pressureByHour[hour['time']] = hour['pressure']
-			except KeyError:
-				print("No Cloud Cover Data")
-				pass
+	for hour in _pirateHours(year, coords, units, key):
+		if 'cloudCover' in hour and 'pressure' in hour:
+			cloudCoverByHour[hour['time']] = hour['cloudCover']
+			# Pressure in hPa is numerically equivalent to mbar.
+			pressureByHour[hour['time']] = hour['pressure']
 	return cloudCoverByHour, pressureByHour
 
 

@@ -53,8 +53,8 @@ Under the "Economic Variables" header (battery specifications, costs, rates and 
 | Discharge Rating (kW) (`dischargeRate`) | 5 | kW per unit | Maximum discharging power of one unit. |
 | Unit Quantity (`cellQuantity`) | 100 | units (whole number) | Peak Shaving and Arbitrage only. Number of identical units. Fleet power and energy are the per-unit values times this number. Upgrade Deferral finds the number of units itself. |
 | Maximum Depth of Discharge (%) (`dodFactor`) | 100 | % | Share of nameplate energy that can be used. Usable energy = number of units x Unit Capacity x DoD. |
-| Battery Round Trip Efficiency (%) (`batteryEfficiency`) | 100 | % | DC round-trip efficiency of the battery. Used only in Arbitrage and Upgrade Deferral modes (see Limitations). |
-| Inverter & Transformer Efficiency (%) (`inverterEfficiency`) | 100 | % | One-way conversion efficiency. Used only in Arbitrage and Upgrade Deferral modes, whose AC round-trip efficiency is Battery Round Trip Efficiency x (Inverter & Transformer Efficiency)^2: 87.5% with the former storageArbitrage and storageDeferral examples' 92% and 97.5%. |
+| Battery Round Trip Efficiency (%) (`batteryEfficiency`) | 100 | % | DC round-trip efficiency of the battery. Applied to grid charging energy. |
+| Inverter & Transformer Efficiency (%) (`inverterEfficiency`) | 100 | % | One-way conversion efficiency. AC round-trip efficiency is Battery Round Trip Efficiency x (Inverter & Transformer Efficiency)^2: 87.5% with the former storageArbitrage and storageDeferral examples' 92% and 97.5%. |
 | Unit Cost (installed) (`cellCost`) | 7140 | $ per unit | Installed cost of one unit. Capital cost = Unit Cost x number of units; Peak Shaving and Arbitrage pay it in year 0 of the cash flow. |
 | Battery Cycles in Lifetime (`batteryCycleLife`) | 5000 | full cycles (whole number) | Used for the battery life estimate and LCOE. |
 | Demand Charge Cost ($/kW) (`demandCharge`) | 20 | $/kW per month | Peak Shaving only. Value of each kW of monthly peak reduction. |
@@ -208,14 +208,14 @@ The page ends with links to the raw input and output files of the run: the store
 
 ## Methodology
 
-Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Prediction applies AC round-trip losses when charging. Arbitrage also applies losses on charge. Upgrade Deferral accounts for losses in the cost of recharge energy.
+Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Peak Shaving and Arbitrage apply AC round-trip losses when charging. Upgrade Deferral accounts for losses in the cost of recharge energy.
 
 ### Peak Shaving
 
 **Optimal** (a perfect-foresight heuristic, not a mathematical optimization):
 
 1. The target for each month is its original peak minus the shave amount. The fleet's discharge rating limits the reduction, and the target cannot fall below that month's minimum load. A flat load leaves the battery idle.
-2. The year is simulated hour by hour. When the load is above the target, the battery discharges min(load - target, fleet discharge power, stored energy). When the load is below the target, it charges min(target - load, fleet charge power, empty space), so recharging never pushes the load above the target.
+2. The year is simulated hour by hour. When the load is above the target, the battery discharges min(load - target, fleet discharge power, stored energy). When the load is below the target, it charges min(target - load, fleet charge power, empty space / AC round-trip efficiency) from the grid and stores that amount times AC round-trip efficiency, so recharging never pushes the load above the target.
 3. Bisection finds the lowest feasible target to within 1 W. The next month starts with the previous month’s remaining energy.
 
 **Daily:** every day the battery discharges at full fleet power (until empty) during the hours from Starting Peak Hour through Ending Peak Hour, and charges at full fleet power (until full) in all other hours. The load does not affect dispatch.
@@ -230,7 +230,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 **Savings:** monthly peak reduction (kW) = original monthly peak - monthly peak with the battery. Monthly value = reduction x Demand Charge Cost. Annual benefit = the sum over 12 months.
 
-**LCOE** ($/kWh) = Electricity Cost + Unit Cost / (Battery Cycles in Lifetime × Unit Capacity).
+**LCOE** ($/kWh) = Electricity Cost / AC round-trip efficiency + Unit Cost / (Battery Cycles in Lifetime × Unit Capacity).
 
 ### Arbitrage
 
@@ -270,7 +270,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 
 ### Peak Shaving
 
-- Battery Round Trip Efficiency and Inverter & Transformer Efficiency affect Prediction. Optimal, Daily and Custom Dispatch assume a lossless battery. The cost of recharge energy is not in the cash flow.
+- All four strategies apply AC round-trip losses on charging. The cost of recharge energy is not in the cash flow.
 - Optimal assumes perfect knowledge of the load. Prediction uses the forecast instead.
 - Daily and Custom Dispatch ignore the load. Charging at full power outside the discharge window can set a new monthly peak (negative savings), and discharge can exceed the load.
 - Prediction requires TensorFlow, which is an optional dependency (the `ml` extra) and is not installed by default. Without it, a Prediction run fails with a missing-module error.

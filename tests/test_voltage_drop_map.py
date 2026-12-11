@@ -1,3 +1,7 @@
+import json
+from pathlib import Path
+from unittest.mock import patch
+import tempfile
 import unittest
 
 from matplotlib import pyplot as plt
@@ -53,3 +57,54 @@ class VoltageMapTests(unittest.TestCase):
         self.assertEqual(labels, ['27.78'])  # 10 kVA / (3 x 120 V)
         _, labels = self.draw(edgeCol='PercentOfRating')
         self.assertEqual(labels, ['28.80'])
+
+    def test_unnamed_switch_matches_solver_currents_and_map(self):
+        self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        del self.tree['3']['name']
+        self.tree['3'].update(object='switch', continuous_rating='250 A')
+        self.tree['4'].update(phases='ABCN', constant_power_A='7200')
+        with tempfile.TemporaryDirectory() as folder:
+            (volts, bases, currents, ratings, states), _ = model.solveOpenDss({'tree': self.tree}, folder)
+        self.assertAlmostEqual(currents['switch_3'][0], 1, places=4)
+        self.assertEqual(ratings['switch_3'], 250)
+        chart = model.drawMap(self.tree, volts, bases, currents, ratings, states,
+                              edgeCol='PercentOfRating', edgeLabs='Value', rezSqIn=36)
+        self.addCleanup(plt.close, chart)
+        self.assertEqual([t.get_text() for t in chart.axes[0].texts], ['0.40'])
+        self.assertNotIn('name', self.tree['3'])
+
+    def test_cyclic_parent_references_stop_before_loadflow(self):
+        self.tree['1']['parent'] = 'b'
+        self.tree['2']['parent'] = 'a'
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, 'parent cycle'):
+            model.solveOpenDss({'tree': self.tree}, folder)
+
+    def test_quoted_and_numbered_names_match_live_buses(self):
+        self.tree['1'].update(name='"a"', phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(object='node:7', phases='ABCN', nominal_voltage='7200')
+        del self.tree['2']['name']
+        self.tree['3'].update(object='switch', name='"sw"', to='node:7')
+        self.tree['4'].update(parent='node:7', phases='ABCN', constant_power_A='7200')
+        omd = {'tree': self.tree}
+        with tempfile.TemporaryDirectory() as folder:
+            (volts, _, currents, _, states), _ = model.solveOpenDss(omd, folder)
+        self.assertAlmostEqual(volts['node_7'][0], 7200, places=3)
+        self.assertAlmostEqual(currents['sw'][0], 1, places=4)
+        self.assertIn('sw', states)
+        self.assertEqual(model._mapTree(omd)['3']['to'], 'node_7')
+        self.assertEqual(self.tree['3']['to'], 'node:7')
+
+    def test_failed_repeat_does_not_draw_the_previous_load_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'circuit.omd'
+            source.write_text(json.dumps({'tree': self.tree}))
+            for dump in ('voltDump.csv', 'currDump.csv'):
+                (Path(tmp) / dump).write_text('# header\n# columns\na,120,0,0,0,0,0\n')
+            with patch.object(model.gridlabd, 'runInFilesystem', return_value={'stderr': 'FATAL solve failed'}), \
+                    patch.object(model, 'drawMap') as draw:
+                with self.assertRaisesRegex(RuntimeError, 'FATAL solve failed'):
+                    model.drawPlot(str(source), workDir=tmp)
+                draw.assert_not_called()
+            self.assertFalse((Path(tmp) / 'voltDump.csv').exists())
+            self.assertFalse((Path(tmp) / 'currDump.csv').exists())

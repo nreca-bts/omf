@@ -240,9 +240,7 @@ def add_security_headers(response):
 @app.after_request
 def gzip_response(response):
 	'''Gzip eligible responses without depending on flask-compress.'''
-	if 'gzip' not in request.headers.get('Accept-Encoding', '').lower():
-		return response
-	if response.status_code < 200 or response.status_code in (204, 304):
+	if response.status_code < 200 or response.status_code in (204, 206, 304):
 		return response
 	if response.direct_passthrough or response.is_streamed:
 		return response
@@ -253,13 +251,15 @@ def gzip_response(response):
 	data = response.get_data()
 	if len(data) < COMPRESS_MIN_SIZE:
 		return response
+	_add_vary_header(response, 'Accept-Encoding')
+	if not request.accept_encodings['gzip']:
+		return response
 	compressed = gzip.compress(data)
 	if len(compressed) >= len(data):
 		return response
 	response.set_data(compressed)
 	response.headers['Content-Encoding'] = 'gzip'
 	response.headers['Content-Length'] = str(len(compressed))
-	_add_vary_header(response, 'Accept-Encoding')
 	return response
 
 
@@ -488,7 +488,7 @@ def _get_data_names():
 		currUser = User.cu()
 	except:
 		currUser = "public"
-	climates = [x[:-5] for x in _safe_list_dir("./data/Climate/")]
+	climates = [x[:-5] for x in _safe_list_dir(os.path.join(_omfDir, 'data', 'Climate')) if x.endswith('.tmy2')]
 	feeders = []
 	circuitFiles = []
 	for (dirpath, dirnames, filenames) in os.walk(os.path.join(_omfDir, "data", "Model", currUser)):
@@ -1222,11 +1222,14 @@ def deleteUser():
 	user_filepath = path_manager.join('data', 'User', f'{username}.json')
 	if not os.path.isfile(user_filepath):
 		return "No such user", 404
-	# Clean up user data.
+	# Keep the account available for a retry if its models cannot be removed.
+	models_path = path_manager.join('data', 'Model', username)
 	try:
-		shutil.rmtree(path_manager.join('data', 'Model', username))
-	except Exception as e:
-		print("USER DATA DELETION FAILED FOR", e)
+		if os.path.lexists(models_path):
+			shutil.rmtree(models_path)
+	except OSError:
+		app.logger.exception("Could not delete models for %r", username)
+		return "Could not delete the user's models", 500
 	os.remove(user_filepath)
 	print("SUCCESFULLY DELETE USER", username)
 	return "Success"
@@ -1242,6 +1245,7 @@ def new_user():
 	if not _is_storable_username(email):
 		return "Invalid email address."
 	account = _account_name(email)
+	u = None
 	if account is not None:
 		email = account
 		with locked_open(path_manager.join('data', 'User', f'{email}.json')) as f:
@@ -1249,7 +1253,7 @@ def new_user():
 		if u.get("password_digest") or not request.form.get("resend"):
 			return "Already Exists"
 	message = "Click the link below to register your account for the OMF.  This link will expire in 24 hours:\n\nreg_link"
-	return _send_link(email, message)
+	return _send_link(email, message, u)
 
 
 @app.route("/forgotPassword/<email>", methods=["POST"])
@@ -1279,16 +1283,25 @@ def fastNewUser(email):
 	''' Create a new user, email them their password, and immediately create a new model for them.'''
 	if not _is_storable_username(email):
 		return "Please enter a valid email address, then go back and try again.", 200, {'Content-Type': 'text/plain'}
-	if email.lower() in [f[0:-5].lower() for f in _safe_list_dir(os.path.join(_omfDir, 'data', 'User'))]:
+	if _account_name(email) is not None:
 		return "User with email {} already exists. Please log in or go back and use the 'Forgot Password' link. Or use a different email address.".format(email), 200, {'Content-Type': 'text/plain'}
 	else:
 		randomPass = ''.join(secrets.choice('abcdefghijklmnopqrstuvwxyz') for x in range(15))
 		user = {"username": email}
 		set_user_password_digest(user, randomPass)
-		with locked_open(path_manager.join('data', 'User', f'{user["username"]}.json'), 'w') as f:
-			json.dump(user, f, indent=4)
+		user_path = path_manager.join('data', 'User', email + '.json')
 		message = "Thank you for registering an account on OMF.coop.\n\nYour password is: " + randomPass + "\n\n You can change this password after logging in."
-		_send_email(email, 'OMF.coop User Account', message)
+		try:
+			with locked_open(user_path, 'x') as f:
+				json.dump(user, f, indent=4)
+		except FileExistsError:
+			return 'This account already exists. Please log in.', 409
+		try:
+			_send_email(email, 'OMF.coop User Account', message)
+		except Exception:
+			Path(user_path).unlink(missing_ok=True)
+			app.logger.exception('Could not create account')
+			return 'Could not deliver the account email. Please try again.', 503
 		login_user(User(user))
 		nextUrl = str(request.args.get("next","/") or "/")
 		return _safe_redirect(nextUrl)
@@ -1318,6 +1331,7 @@ def register(email, reg_key):
 	password, confirm_password = map(request.form.get, ["password", "confirm_password"])
 	if password and password == confirm_password and request.form.get("legalAccepted","") == "on":
 		user["username"] = email
+		user["registered"] = True
 		set_user_password_digest(user, password)
 		user.pop("reg_key", None)
 		user.pop("timestamp", None)
@@ -1571,6 +1585,8 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
+	if models.__neoMetaModel__.getStatus(modelDir) == 'running':
+		return 'The model is already running', 409
 	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
 	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
 	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
@@ -1640,7 +1656,10 @@ def duplicateModel(owner, modelName):
 	"""
 	newName = secure_filename(request.form.get("newName","")) or 'model'
 	destination_path = path_manager.join('data', 'Model', User.cu(), newName)
-	shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
+	try:
+		shutil.copytree(path_manager.join('data', 'Model', owner, modelName), destination_path)
+	except FileExistsError:
+		return 'Model name already in use', 409
 	# Remove transient PID and error files so the duplicate doesn't appear
 	# "running" and cancelling it won't kill the original model's process.
 	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt', 'TPPID.txt', 'PPID.txt', 'PID.txt',
@@ -1666,14 +1685,15 @@ def shareModel():
 	''' Share a model with other users by granting them read-only access. '''
 	owner = request.form.get("user")
 	model_name = request.form.get("modelName")
-	# Parse and deduplicate the email list (None if empty)
-	raw_emails = request.form.getlist("email")
-	emails = list(set(raw_emails)) if raw_emails else None
-	# Validate all emails before proceeding — use a single generic error to prevent user enumeration
-	if emails is not None:
-		invalid_emails = [e for e in emails if e == User.cu() or e == 'admin' or not _is_storable_username(e) or not os.path.isfile(path_manager.join('data', 'User', e + '.json'))]
-		if invalid_emails:
+	# Resolve the same account spelling as login before checking ownership or deduplicating.
+	emails = []
+	for address in request.form.getlist("email"):
+		account = _account_name(address)
+		if account is None or account in (owner, 'admin'):
 			return 'One or more emails are invalid or not registered', 400
+		if account not in emails:
+			emails.append(account)
+	emails = emails or None
 	# Reject sharing while the model is running
 	status = models.__neoMetaModel__.getStatus(path_manager.join('data', 'Model', owner, model_name))
 	if status == 'running':
@@ -1784,8 +1804,11 @@ def locked_open(filepath, mode='r', timeout=180, **io_open_args):
 			f.truncate(0)
 		yield f
 	finally:
-		fcntl.flock(f, fcntl.LOCK_UN)
-		f.close()
+		try:
+			f.flush()
+			fcntl.flock(f, fcntl.LOCK_UN)
+		finally:
+			f.close()
 
 
 ###################################################
@@ -1816,7 +1839,9 @@ def networkGet(owner, modelName, networkNum):
 	allData = _get_data_names()
 	yourNetworks = allData["networks"]
 	publicNetworks = allData["networks"]
-	networkName = _get_model_metadata(owner, modelName).get('networkName1')
+	networkName = _get_model_metadata(owner, modelName).get('networkName' + str(networkNum))
+	if not networkName:
+		abort(404)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	with locked_open(network_filepath) as f:
 		data = json.load(f)
@@ -1934,15 +1959,40 @@ def checkConversion(modelName, owner):
 	return jsonify(exists=False)
 
 
+def _conversion_job(marker):
+	'''Reserve the upload slot before touching source files or starting a worker.'''
+	def decorate(func):
+		@wraps(func)
+		def wrapper(owner, **kwargs):
+			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
+			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
+				abort(404)
+			path = Path(directory, marker)
+			try:
+				path.touch(exist_ok=False)
+			except FileExistsError:
+				return 'Another conversion is still running', 423
+			started = False
+			try:
+				_cleanup_error_files(directory)
+				response = func(owner, **kwargs)
+				started = response == 'Success'
+				return response
+			finally:
+				# The worker owns the marker once the route acknowledges startup.
+				if not started:
+					path.unlink(missing_ok=True)
+		return wrapper
+	return decorate
+
+
 @app.route("/milsoftImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def milsoftImport(owner):
 	''' API for importing a milsoft feeder. '''
 	modelName = request.form.get("modelName","")
-	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_filepath):
-		os.remove(error_filepath)
 	feederName = secure_filename(str(request.form.get('feederNameM', 'feeder'))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -1991,34 +2041,20 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 @app.route("/matpowerImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def matpowerImport(owner):
 	''' API for importing a MATPOWER network. '''
 	modelName = request.form.get('modelName', '')
-	model_dir, con_file_path = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', 'ZPID.txt')]
-	# Refuse a second import while one runs: it would delete the running import's file, and whichever finished first would remove the other's ZPID.txt.
-	if os.path.isfile(con_file_path):
-		return 'Another import into this model is still running', 423
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
-	# Delete existing .m files to not clutter model.
-	for filename in _safe_list_dir(model_dir):
-		if filename.endswith(".m"):
-			os.remove(os.path.join(model_dir, filename))
-	for error_path in error_paths:
-		if os.path.isfile(error_path):
-			os.remove(error_path)
 	networkName = secure_filename(str(request.form.get('networkNameM', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')):
 		return 'Name already exists', 409
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	request.files['matFile'].save(network_filepath)
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
 	try:
 		importProc = Process(target=_mat_import_background, args=[owner, modelName, networkName, networkNum])
 		importProc.start()
 	except Exception:
-		Path(con_file_path).unlink(missing_ok=True)
 		app.logger.exception('Could not start MATPOWER import')
 		return 'Could not start MATPOWER import', 500
 	return 'Success'
@@ -2064,21 +2100,10 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 @app.route("/cimImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def cimImport(owner):
 	''' API for importing a CGMES/CIM network through pandapower. '''
 	modelName = request.form.get('modelName', '')
-	model_dir = path_manager.join('data', 'Model', owner, modelName)
-	con_file_path = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
-	# Refuse a second import while one runs, as matpowerImport does.
-	if os.path.isfile(con_file_path):
-		return 'Another import into this model is still running', 423
-	error_paths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('matError.txt', 'cimError.txt', 'gridError.txt')]
-	for filename in _safe_list_dir(model_dir):
-		if filename.startswith('cim_import_'):
-			os.remove(os.path.join(model_dir, filename))
-	for error_path in error_paths:
-		if os.path.isfile(error_path):
-			os.remove(error_path)
 	networkName = secure_filename(str(request.form.get('networkNameC', 'network1'))) or 'network'
 	networkNum = secure_filename(str(request.form.get("networkNum", '1'))) or '1'
 	cgmes_version = request.form.get('cgmesVersion', '2.4.15')
@@ -2101,10 +2126,13 @@ def cimImport(owner):
 		cim_filepaths.append(filepath)
 	if len(cim_filepaths) == 0:
 		return 'No files provided', 400
-	with locked_open(con_file_path, 'w') as conFile:
-		conFile.write("WORKING")
-	importProc = Process(target=_cim_import_background, args=[owner, modelName, networkName, networkNum, cgmes_version, cim_filepaths])
-	importProc.start()
+	try:
+		importProc = Process(target=_cim_import_background, args=[owner, modelName, networkName, networkNum, cgmes_version, cim_filepaths])
+		importProc.start()
+	except Exception:
+		for path in cim_filepaths:
+			Path(path).unlink(missing_ok=True)
+		raise
 	return 'Success'
 
 
@@ -2160,12 +2188,10 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 @app.route("/gridlabdImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def gridlabdImport(owner):
 	'''This function is used for gridlabdImporting'''
 	modelName = request.form.get("modelName","")
-	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_path):
-		os.remove(error_path)
 	# Handle request objects
 	feederName = secure_filename(str(request.form.get("feederNameG",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
@@ -2209,12 +2235,10 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 @app.route("/opendssImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def dssImport(owner):
 	'''This function is used for opendss importing in distnetviz'''
 	modelName = request.form.get("modelName","")
-	error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_path):
-		os.remove(error_path)
 	feederName = secure_filename(str(request.form.get("feederNameOpendss",""))) or 'feeder'
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -2255,6 +2279,7 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('CPID.txt')
 def scadaLoadshape(owner, feederName):
 	#feederNum = request.form.get("feederNum", '1')
 	"""
@@ -2262,14 +2287,15 @@ def scadaLoadshape(owner, feederName):
 	"""
 	loadName = 'calibration'
 	modelName = request.form.get("modelName","")
-	# delete calibration csv, calibration folder, and error file if they exist
-	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('error.txt', 'calibration.csv', 'calibration')]
+	# Do not discard an existing calibration on an incomplete request.
+	upload = request.files['scadaFile']
+	filepaths = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('calibration.csv', 'calibration')]
 	for fp in filepaths:
 		if os.path.isfile(fp):
 			os.remove(fp)
 		elif os.path.isdir(fp):
 			shutil.rmtree(fp)
-	request.files['scadaFile'].save(path_manager.join('data', 'Model', owner, modelName, loadName + '.csv'))
+	upload.save(path_manager.join('data', 'Model', owner, modelName, loadName + '.csv'))
 	dirpath = path_manager.join('data', 'Model', owner, modelName, 'calibration', 'gridlabD')
 	if not os.path.isdir(dirpath):
 		os.makedirs(dirpath)
@@ -2307,11 +2333,12 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		solver = 'FBS'
 		calibrateError = (0.05, 5)
 		loadModelingScada.omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver, calibrateError, trim)
-		# move calibrated file to model folder, old omd files are backedup
-		if feederPath.endswith('.omd'):
-			os.rename(feederPath, feederPath + '.backup')
-		os.rename(os.path.join(workDir, 'calibratedFeeder.omd'), feederPath)
-		# shutil.move(workDir+"/"+feederFileName, modelDirec)
+		# Keep the original in place until the calibration output is ready.
+		calibrated = os.path.join(workDir, 'calibratedFeeder.omd')
+		if not os.path.isfile(calibrated):
+			raise FileNotFoundError(calibrated)
+		shutil.copy2(feederPath, feederPath + '.backup')
+		os.replace(calibrated, feederPath)
 	except Exception as error:
 		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
@@ -2323,6 +2350,7 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 @app.route("/loadModelingAmi/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('APID.txt')
 def loadModelingAmi(owner, feederName):
 	#feederNum = request.form.get('feederNum', '1')
 	"""
@@ -2330,7 +2358,6 @@ def loadModelingAmi(owner, feederName):
 	"""
 	loadName = 'ami'
 	modelName = request.form.get('modelName', '')
-	_cleanup_error_files(path_manager.join('data', 'Model', owner, modelName))
 	ami_filepath = path_manager.join('data', 'Model', owner, modelName, loadName + '.csv')
 	request.files['amiFile'].save(ami_filepath)
 	importProc = Process(target=_background_load_modeling_ami, args=[owner, modelName, feederName, loadName])
@@ -2359,12 +2386,10 @@ def _background_load_modeling_ami(owner, modelName, feederName, loadName):
 @app.route("/cymeImport/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('ZPID.txt')
 def cymeImport(owner):
 	''' API for importing a cyme feeder. '''
 	modelName = request.form.get("modelName","")
-	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-	if os.path.isfile(error_filepath):
-		os.remove(error_filepath)
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	feederName = secure_filename(str(request.form.get("feederNameC",""))) or 'feeder'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
@@ -2460,11 +2485,8 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	try:
-		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
-		os.remove(zpid_path)
-		print("removed, ", zpid_path)
-	except: pass
+	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+		return 'Another import into this model is still running', 423
 	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
 	_remove_feeder(owner, modelName, feederNum)
 	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
@@ -2482,11 +2504,8 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	try:
-		zpid_path = path_manager.join("data", "Model", owner, modelName, "ZPID.txt")
-		os.remove(zpid_path)
-		print("removed, ", zpid_path)
-	except: pass
+	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+		return 'Another import into this model is still running', 423
 	_new_simple_network(owner, modelName, networkNum, False, networkName)
 	_remove_network(owner, modelName, networkNum)
 	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
@@ -2508,7 +2527,7 @@ def networkData(owner, modelName, networkName):
 
 def _cleanup_error_files(model_dir):
 	'''Remove leftover error files from previous runs.'''
-	for name in ['gridError.txt', 'error.txt', 'weatherError.txt']:
+	for name in ['gridError.txt', 'error.txt', 'weatherError.txt', 'matError.txt', 'cimError.txt']:
 		try:
 			os.remove(os.path.join(model_dir, name))
 		except FileNotFoundError:
@@ -2541,10 +2560,10 @@ def _saveTextUpload(file, path):
 
 def _modelFileName(name):
 	''' Return name as a plain file name that a model's form may write or delete in its folder, or '' when it may not.
-	Feeders (.omd) are managed by the editor routes, never by model forms. '''
+	Feeder and network files are managed by the editor routes, never by model forms. '''
 	name = secure_filename(name)
 	folded = name.casefold()
-	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith('.omd') else name
+	return '' if folded in _RESERVED_FILENAMES_FOLDED or folded.endswith(('.omd', '.omt', '.omc')) else name
 
 
 def _cancel_pid_processes(model_dir):
@@ -2553,11 +2572,29 @@ def _cancel_pid_processes(model_dir):
 		pid_path = os.path.join(model_dir, name)
 		try:
 			with locked_open(pid_path) as f:
-				pid = int(f.read())
-			os.remove(pid_path)
-			os.kill(pid, signal.SIGTERM)
-		except (FileNotFoundError, ProcessLookupError, ValueError):
+				token = f.read().strip()
+			# An import can hold a reservation without a signalable worker PID.
+			if token in ('', 'WORKING'):
+				continue
+			pid = int(token)
+			if pid > 1 and pid != os.getpid():
+				os.kill(pid, signal.SIGTERM)
+		except FileNotFoundError:
+			continue
+		except (ProcessLookupError, ValueError, OverflowError):
 			pass
+		Path(pid_path).unlink(missing_ok=True)
+
+
+def _editor_data(field):
+	'''Reject incomplete saves before changing files, metadata or running jobs.'''
+	try:
+		data = json.loads(request.form[field])
+	except ValueError:
+		abort(400, 'Invalid editor JSON')
+	if not isinstance(data, dict) or not data:
+		abort(400, 'Expected an editor document')
+	return data
 
 
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
@@ -2566,23 +2603,21 @@ def _cancel_pid_processes(model_dir):
 def saveFeeder(owner, modelName, feederName, feederNum):
 	"""Save feeder data. Also used for cancelling a file import, file conversion, or feeder-load overwrite."""
 	model_dir = path_manager.join("data", "Model", owner, modelName)
-	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
-	# Validate the feeder path BEFORE writing metadata to prevent second-order injection
 	feeder_file = path_manager.join("data", "Model", owner, modelName, feederName + ".omd")
-	_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
-	payload = json.loads(request.form.get('feederObjectJson', '{}'))
-	if isinstance(payload, dict) and payload.get('type') == 'FeatureCollection':
+	payload = _editor_data('feederObjectJson')
+	if payload.get('type') == 'FeatureCollection':
 		payload = omf.geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
+	_cleanup_error_files(model_dir)
+	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
 		# The editor saves every time it opens; leave an unchanged feeder file alone.
-		if mode == 'r+' and f.read() == serialized:
-			return 'Success'
-		f.seek(0)
-		f.truncate(0)
-		f.write(serialized)
+		if mode != 'r+' or f.read() != serialized:
+			f.seek(0)
+			f.truncate(0)
+			f.write(serialized)
+	_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
 	return 'Success'
 
 
@@ -2596,15 +2631,15 @@ def saveFile(owner, modelName, fileName):
 	file_file = path_manager.join("data", "Model", owner, modelName, fileName)
 	if not _modelFileName(os.path.basename(file_file)):
 		return 'Reserved filename', 400
+	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
-	payload = request.form.get('fileContents', '')
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
-	with locked_open(file_file, mode) as f:
+	with locked_open(file_file, mode, newline='') as f:
 		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
-		if mode == 'w' or b'\r\n' not in f.buffer.read():
-			payload = payload.replace('\r\n', '\n')
+		newline = '\r\n' if mode == 'r+' and b'\r\n' in f.buffer.read() else '\n'
+		payload = payload.replace('\r\n', '\n').replace('\n', newline)
 		f.seek(0)
 		f.truncate(0)
 		f.write(payload)
@@ -2619,13 +2654,13 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	# Validate the network path BEFORE writing metadata to prevent second-order injection
 	filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
-	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	payload = json.loads(request.form.get('networkObjectJson', '{}'))
+	payload = _editor_data('networkObjectJson')
 	serialized = json.dumps(payload, indent=4)
 	mode = 'r+' if os.path.isfile(filepath) else 'w'
 	with locked_open(filepath, mode) as f:
 		f.truncate(0)
 		f.write(serialized)
+	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
 	return 'Success'
 
 
@@ -2731,7 +2766,11 @@ def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 	with locked_open(frFilePath) as inFile:
 		file_string = inFile.read()
 	fileName = _get_model_metadata(owner, modelName).get('fileName' + str(fileNum))
+	if not fileName:
+		return 'No file in this slot', 404
 	destPath = path_manager.join('data', 'Model', owner, modelName, fileName)
+	if not _modelFileName(os.path.basename(destPath)):
+		return 'Reserved filename', 400
 	mode = 'r+' if os.path.isfile(destPath) else 'w'
 	with locked_open(destPath, mode) as outFile:
 		outFile.truncate(0)
@@ -2794,6 +2833,7 @@ def removeNetworkRequest(owner, modelName, networkNum):
 @app.route("/climateChange/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('WPID.txt')
 def climateChange(owner, feederName):
 	"""
 	Perform climate change processing for OMF helper-library workflows.
@@ -2801,12 +2841,11 @@ def climateChange(owner, feederName):
 	model_name = request.form.get('modelName')
 	# Remove files that could be left over from a previous run
 	filepaths = [
-		path_manager.join('data', 'Model', owner, model_name, filename) for filename in ['error.txt', 'weatherAirport.csv', 'uscrn-weather-data.csv']
+		path_manager.join('data', 'Model', owner, model_name, filename) for filename in ['weatherAirport.csv', 'uscrn-weather-data.csv']
 	]
 	for fp in filepaths:
 		if os.path.isfile(fp):
 			os.remove(fp)
-	# Don't bother writing WPID.txt here because /checkConversion doesn't distinguish between non-started processes and non-existant processes
 	importOption = request.form.get('climateImportOption')
 	zipCode = request.form.get('zipCode')
 	station = request.form.get("uscrnStation")
@@ -2826,8 +2865,8 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		if importOption is None:
-			raise Exception("Invalid weather import option selected.")
+		if importOption not in ('USCRNImport', 'tmyImport'):
+			raise ValueError("Invalid weather import option selected.")
 		if importOption == "USCRNImport":
 			try:
 				year = int(year_str)
@@ -2848,7 +2887,7 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 					del feederJson['attachments'][key]
 			# Old tmy2 weather operation
 			climateName = weather.zipCodeToClimateName(zipCode)
-			tmyFilePath = 'data/Climate/' + climateName + '.tmy2'
+			tmyFilePath = os.path.join(_omfDir, 'data', 'Climate', climateName + '.tmy2')
 			feederJson['tree'][feeder.getMaxKey(feederJson['tree'])+1] = {'object':'climate','name':'Climate','interpolate':'QUADRATIC', 'tmyfile':'climate.tmy2'}
 			with locked_open(tmyFilePath) as tmyFile:
 				feederJson['attachments']['climate.tmy2'] = tmyFile.read()
@@ -2857,14 +2896,15 @@ def _background_climate_change(owner, modelName, feederName, importOption, zipCo
 				json.dump(feederJson, f, indent=4)
 	except Exception as e:
 		with locked_open(error_filepath, 'w') as errorFile:
-			message = 'climateError' if len(e.args) == 0 else e.args[0]
-			errorFile.write(message)
-	os.remove(pid_filepath)
+			errorFile.write(str(e) or 'climateError')
+	finally:
+		Path(pid_filepath).unlink(missing_ok=True)
 
 
 @app.route("/anonymize/<owner>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_conversion_job('NPID.txt')
 def anonymize(owner, feederName):
 	"""
 	Perform anonymize processing for OMF helper-library workflows.
@@ -3195,11 +3235,14 @@ def saveCommsMap(owner, modelName, feederName, feederNum):
 		return jsonify(savemessage='Error saving communications network'), 404
 	try:
 		geoDict = request.get_json()
+		if not isinstance(geoDict, dict) or not isinstance(geoDict.get('features'), list):
+			return jsonify(savemessage='Invalid communications network'), 400
 		model_dir = path_manager.join('data', 'Model', owner, modelName)
 		comms.saveOmc(geoDict, model_dir, feederName)
 		return jsonify(savemessage='Communications network saved')
-	except:
-		return jsonify(savemessage='Error saving communications network')
+	except OSError:
+		app.logger.exception('Could not save communications network')
+		return jsonify(savemessage='Error saving communications network'), 500
 
 
 ###################################################
@@ -3275,8 +3318,8 @@ def _admin_model_dirs():
 def root():
 	''' Render the home screen of the OMF. '''
 	# Gather object names.
-	publicModels = [{"owner":"public","name":x} for x in _safe_list_dir("data/Model/public/")]
-	userModels = [{"owner":User.cu(), "name":x} for x in _safe_list_dir("data/Model/" + User.cu())]
+	publicModels = [{"owner":"public","name":x} for x in _safe_list_dir(path_manager.join('data', 'Model', 'public'))]
+	userModels = [{"owner":User.cu(), "name":x} for x in _safe_list_dir(path_manager.join('data', 'Model', User.cu()))]
 	allModels = publicModels + userModels
 	# Get models that have been shared with this user
 	filepath = path_manager.join("data", "User",User.cu() + ".json")
@@ -3365,6 +3408,8 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
+			if models.__neoMetaModel__.getStatus(model_dir) == 'running':
+				return 'Cancel the run before deleting this model', 409
 			_cancel_pid_processes(model_dir)
 			model_metadata = _get_model_metadata(owner, objectName)
 			old_viewers = model_metadata.get("viewers")

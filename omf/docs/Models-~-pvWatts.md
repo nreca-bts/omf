@@ -27,7 +27,7 @@ Choose **pvWatts** from the New Model menu on the OMF home page and give the mod
 |---|---|---|---|
 | Tracking Mode (`trackingMode`) | 1 Axis Tracking (value 2) | - | Fixed Open Rack (0), Fixed Roof Rack (1), 1 Axis Tracking (2), 1 Axis Back Tracking (3) or 2 Axis Tracking (4). |
 | Azimuth (degrees) (`azimuth`) | 180 | degrees | Direction the array faces, 0 to 360. 180 is due south. |
-| Tracker Rotation Limit (degrees) (`rotlim`) | 45 | degrees | Maximum rotation of a tracker from horizontal. Only affects tracking arrays. Allowed range 0 to 360. |
+| Tracker Rotation Limit (degrees) (`rotlim`) | 45 | degrees | Maximum rotation of a tracker from horizontal. PVWatts accepts 0 to 90 degrees for this setting, even on fixed arrays. |
 | Tilt (degrees) (`tilt`) | 45 | degrees | Panel or tracker axis tilt from horizontal, 0 to 90 degrees. Enter `-` to use the absolute value of the site latitude. |
 | Inverter Efficiency (%) (`inverterEfficiency`) | 97.5 | % | Nominal DC-to-AC conversion efficiency, 90 to 99.5 percent inclusive. |
 

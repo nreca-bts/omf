@@ -5,6 +5,7 @@ and show the circuit they leave.
 """
 import json, os, tempfile, shutil, csv, math, base64, glob, warnings, io, contextlib, collections, copy, re, html
 from os.path import join as pJoin
+from pathlib import Path
 import networkx as nx
 import matplotlib
 from matplotlib import pyplot as plt
@@ -73,6 +74,17 @@ def _clearOutputs(modelDir, omd, patterns):
 		for path in glob.glob(pJoin(glob.escape(modelDir), pattern)):
 			os.remove(path)
 
+def _gridlabNames(tree):
+	"""Use the converter's identifiers for topology, plotted results and device states."""
+	objects = {key: dict(ob) for key, ob in tree.items() if 'object' in ob or 'module' in ob}
+	for ob in objects.values():
+		for field in ('name', 'parent', 'from', 'to', 'configuration'):
+			if field in ob and isinstance(ob[field], str):
+				ob[field] = ob[field].strip("'\"")
+	feeder.removeNumberRefs(objects)
+	return objects
+
+
 def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after=None):
 	''' Solve the feeder in omd, a loaded .omd file, with OpenDSS, writing the circuit to circuit.dss in workDir. A GridLAB-D feeder is
 	converted first, with the snapshot values gldToDss.gldTreeToDss takes, and keeps GridLAB-D's per-unit bases and continuous ratings. With
@@ -84,15 +96,16 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 	circuit's links and get 0 V and 0 A. '''
 	tree, dssPath, notes = omd["tree"], pJoin(workDir, "circuit.dss"), []
 	gridlab = __neoMetaModel__.feederFormat(omd) != 'OpenDSS'
+	if gridlab:
+		tree = _gridlabNames(tree)
+		if faultLoc:
+			faultLoc = faultLoc.strip("'\"")
 	# Without a fault, a GridLAB-D feeder's protective devices stay as it leaves them, and an OpenDSS feeder's, whose phases are not letters, get no states.
 	states = _protDevStates(tree)[2 if gridlab else 1]
 	if faultType and not gridlab:
 		raise Exception('Faults need a GridLAB-D feeder, as they follow how its protective devices respond. Choose No Fault to solve this OpenDSS feeder.')
 	if gridlab:
-		# The feeder's objects and module settings, such as line_capacitance, with objects written 'class:id', such as 'node:12', and references
-		# to them named as the converter names them.
-		base = {key: dict(ob) for key, ob in tree.items() if 'object' in ob or 'module' in ob}
-		feeder.removeNumberRefs(base)
+		base = tree
 		circuit = base
 		if faultType:
 			circuit, states, notes = _fault({key: ob for key, ob in base.items() if not _isWeather(ob)}, faultLoc, faultType)
@@ -195,9 +208,10 @@ def _linkElements(tree, busOf):
 	draws, by link name, matching the buses they join: a regulator, which the converter writes as one transformer per phase, gets all of
 	them, and so do parallel links, which the map draws as one line. busOf is the OpenDSS bus of each node, by name. '''
 	linkByBuses, elements = {}, {}
-	for ob in tree.values():
-		if 'from' in ob and 'to' in ob and 'name' in ob:
-			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = ob['name'].replace('"', '')
+	for key, ob in tree.items():
+		if 'from' in ob and 'to' in ob:
+			linkName = ob.get('name', f"{ob['object']}_{key}")
+			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = linkName.replace('"', '')
 	for element in opendss.dss.Circuit.AllElementNames():
 		if element.split('.')[0].lower() not in ('line', 'transformer'):
 			continue
@@ -318,9 +332,16 @@ def _topology(tree):
 	buses = {}
 	for name in nodes:
 		bus = name
-		while nodes[bus].get('parent') in nodes:
+		path = set()
+		while bus not in buses and nodes[bus].get('parent') in nodes:
+			if bus in path:
+				raise ValueError(f'GridLAB-D node parent cycle at {bus}.')
+			path.add(bus)
 			bus = nodes[bus]['parent']
-		buses[name] = bus
+		root = buses.get(bus, bus)
+		buses[bus] = root
+		for child in path:
+			buses[child] = root
 	return buses, {ob.get('name', f"{ob['object']}_{key}"): ob for key, ob in tree.items() if 'from' in ob and 'to' in ob}
 
 def _closedPhases(ob):
@@ -358,13 +379,20 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 			tree[key].update(starttime="'2000-01-01 0:00:00'", stoptime="'2000-01-01 00:00:20'")
 	tree[feeder.getMaxKey(tree) + 1] = {'object': 'voltdump', 'filename': 'voltDump.csv'}
 	tree[feeder.getMaxKey(tree) + 1] = {'object': 'currdump', 'filename': 'currDump.csv'}
-	workDir = workDir or tempfile.mkdtemp()
-	gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
-	try:
-		volts = _readDump(pJoin(workDir, 'voltDump.csv'))
-	except:
-		raise Exception('GridLAB-D failed to run with the following errors:\n' + gridlabOut['stderr'])
-	return drawMap(tree, volts, _nominalVolts(tree, volts), _readDump(pJoin(workDir, 'currDump.csv')), _ratings(tree), _protDevStates(tree)[2], neatoLayout=neatoLayout,
+	# EV studies reuse the same directory across scenarios. Require both
+	# measurements from this solve, even if an earlier one succeeded.
+	folder = contextlib.nullcontext(workDir) if workDir else tempfile.TemporaryDirectory()
+	with folder as directory:
+		voltageFile = Path(directory, 'voltDump.csv')
+		currentFile = Path(directory, 'currDump.csv')
+		voltageFile.unlink(missing_ok=True)
+		currentFile.unlink(missing_ok=True)
+		gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=directory)
+		errors = gridlabOut.get('stderr', '')
+		if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not (voltageFile.is_file() and currentFile.is_file()):
+			raise RuntimeError('GridLAB-D failed to produce voltage and current dumps. ' + errors)
+		volts, currents = _readDump(voltageFile), _readDump(currentFile)
+	return drawMap(tree, volts, _nominalVolts(tree, volts), currents, _ratings(tree), _protDevStates(tree)[2], neatoLayout=neatoLayout,
 		edgeLabs=edgeLabs, nodeLabs=nodeLabs, edgeCol=edgeCol, nodeCol=nodeCol, customColormap=customColormap, scaleMin=scaleMin, scaleMax=scaleMax, rezSqIn=rezSqIn, loadLoc=loadLoc)
 
 def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None):
@@ -435,7 +463,7 @@ def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, ed
 
 		if edgeLabs == 'Name' and name:
 			edgeLabels[edge] = name
-		elif edgeLabs == 'Fault' and name and name == faultLoc:
+		elif edgeLabs == 'Fault' and name and faultLoc and name == faultLoc.strip("'\""):
 			edgeLabels[edge] = 'FAULT: ' + name
 		elif edgeLabs == 'Value' and edge in edgeValues:
 			edgeLabels[edge] = f'{edgeValues[edge]:.2f}'
@@ -522,7 +550,7 @@ def _mapTree(omd):
 	run leaves them out, or an OpenDSS feeder's buses, links and the objects on its buses, without the settings, curves and commands it holds. '''
 	if __neoMetaModel__.feederFormat(omd) == 'OpenDSS':
 		return {key: ob for key, ob in omd["tree"].items() if ob.get('object') == 'bus' or 'from' in ob or 'parent' in ob}
-	return {key: ob for key, ob in omd["tree"].items() if not _isWeather(ob)}
+	return {key: ob for key, ob in _gridlabNames(omd["tree"]).items() if not _isWeather(ob)}
 
 def _protDevStates(tree):
 	''' Return the class of each protective device in tree, the initial state of each phase it has, and the state the GridLAB-D feeder
@@ -563,12 +591,10 @@ def _ratings(tree):
 	''' Return the continuous rating that GridLAB-D 4.0 gives each line (amps), transformer (kVA), regulator, fuse and switch in the GridLAB-D tree,
 	by name: the smaller of a line configuration's summer and winter ratings, up to 10000; a transformer configuration's power rating; or the
 	object's own continuous_rating. Ratings left unset are 1000. Reclosers and sectionalizers get none, as they had none when GridLAB-D recorded them,
-	and nor do unnamed links, which the map does not draw. '''
+	and unnamed links use the names from the converter. '''
 	nameToObject = {ob.get('name','').strip('\'"'): ob for ob in tree.values()}
 	ratings = {}
-	for ob in tree.values():
-		if 'name' not in ob:
-			continue
+	for key, ob in tree.items():
 		# The configuration written inside the object, as the GridLAB-D parser keeps it, or else the one it names.
 		config = next((value for value in ob.values() if isinstance(value, dict) and value.get('omfEmbeddedConfigObject', '').startswith('configuration ')),
 			nameToObject.get(str(ob.get('configuration','')).strip('\'"'), {}))
@@ -580,13 +606,14 @@ def _ratings(tree):
 			rating = gldToDss._num(ob, 'continuous_rating', 'A', 1000)
 		else:
 			continue
-		ratings[ob['name'].replace('"','')] = rating
+		name = ob.get('name', f"{ob['object']}_{key}")
+		ratings[name.replace('"','')] = rating
 	return ratings
 
 def drawTable(path, final=None):
 	''' Return an HTML table of the initial and final phase states of each protective device in the .glm or .omd feeder at path.
 	final holds the final states by device name; without it, the devices stay as the feeder leaves them without a fault. '''
-	types, initial, states = _protDevStates(_readFeeder(path)[0])
+	types, initial, states = _protDevStates(_gridlabNames(_readFeeder(path)[0]))
 	if final is None:
 		final = states
 	phaseStates = lambda states: ''.join("Phase " + phase + " = " + html.escape(state) + "</br>" for phase, state in states.items())

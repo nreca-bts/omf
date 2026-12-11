@@ -22,7 +22,7 @@ The available sources are:
 
 1. On the OMF home page, choose `weatherPull` from the New Model menu and give the model a name.
 2. The defaults pull hourly air temperature in °C (`tmpc`) for 2013 from ASOS station `LWD`. Copernicus download is off.
-3. Click Run Model. The model needs internet access. ASOS, USCRN and GHI pulls make a single request. Pirate Weather and the DHI/DNI estimators make one web request per day of the year (365 or 366 requests), so they take much longer.
+3. Click Run Model. The model needs internet access. ASOS, USCRN and GHI pulls make a single request. Pirate Weather and the DHI/DNI estimators make 366 or 367 requests to cover the UTC year, so they take much longer.
 
 ### Inputs
 
@@ -103,7 +103,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 
 ### Outputs
 
-**Output Download** saves `weather.csv` with one value per hour and no header, timestamps or units. ASOS and NSRDB use 8,760 hours in an ordinary year and 8,784 in a leap year. NDFD covers the forecast window only. Check the required length before using the file in another model.
+**Output Download** saves `weather.csv` with one value per hour and no header, timestamps or units. ASOS, USCRN, Pirate Weather and NSRDB use 8,760 hours in an ordinary year and 8,784 in a leap year. NDFD covers the forecast window only. Check the required length before using the file in another model.
 
 **Data Pulled Plot** shows the dates of the hourly values. Drag across the chart to zoom. The status line gives the number of missing values and the actual number of samples returned. The chart shows gaps for missing values. The CSV uses `-9999` for missing ASOS, Pirate Weather, NSRDB and NDFD values. USCRN retains its own missing-value codes. Check for these codes before using the data in a model that expects a continuous series.
 
@@ -112,10 +112,10 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **ASOS:**
   - The model requests every report for the station from 1 January of the chosen year to 1 January of the next year (UTC) from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml?network=MD_ASOS).
   - The model keeps the last valid numeric report in each UTC hour and ignores reports outside the requested year. An hour with no valid report gets `-9999`. This preserves the positions of February 29 and December 31 in leap years.
-- **USCRN:** the model downloads the station's hourly file for the year from NOAA's [USCRN hourly dataset](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/) and returns the selected column. The [README](https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) lists the columns and missing-value codes for each variable.
+- **USCRN:** the model downloads the station's hourly file from NOAA's [USCRN hourly dataset](https://www.ncei.noaa.gov/pub/data/uscrn/products/hourly02/). NOAA timestamps mark the end of each UTC hour. The export starts at midnight on January 1 and puts each reading at the start of its hour. Missing rows become `-9999`. The [README](https://www.ncei.noaa.gov/pub/data/uscrn/products/hourly02/README.txt) lists the missing-value codes for individual variables.
 - **PirateWeather:**
-  - The model makes one request per day of the year to the Pirate Weather historical API, with latitude and longitude rounded to 0.01°.
-  - It returns the selected variable for every hour.
+  - The model requests the local dates covering the UTC year, with latitude and longitude rounded to 0.01°.
+  - It uses the Unix timestamps to place observations in UTC hours. Missing hours appear as `-9999`.
   - The service uses a built-in API key. See the [Pirate Weather API documentation](https://docs.pirateweather.net/en/latest/API/) for variable definitions.
 - **NSRDB:**
   - The model requests GOES aggregated v4 data at 60-minute intervals in UTC, including February 29 in leap years.
@@ -123,7 +123,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   - The service uses a built-in API key.
 - **GHI/DHI/DNI Estimation:**
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
-  2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, one request per day. Hours with no Pirate Weather data use 0.
+  2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, using the same UTC year. Hours with no Pirate Weather data use 0.
   3. The model matches cloud cover and pressure by UTC hour. It converts that instant to station time for the hour, minute and solar zenith calculation, including daylight saving changes.
   4. A neural network stored at `omf/static/Neural_Net_National` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).

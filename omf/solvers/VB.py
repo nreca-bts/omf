@@ -8,6 +8,14 @@ import pulp
 import numpy as np
 from numpy import *
 import math
+import calendar
+
+
+def month_boundaries(year):
+    """Day offsets for REopt's 8,760 hours. Leap years omit December 31."""
+    days = [calendar.monthrange(year, m)[1] for m in range(1, 12)]
+    return [0, *np.cumsum(days).tolist(), 365]
+
 
 class VirtualBattery(object):
     """ Base class for abstraction. """
@@ -133,7 +141,7 @@ class WH(VirtualBattery):
     """ Derived class for specifically Water Heater Virtual Battery. """
     N_wh = 50
 
-    def __init__(self, theta_a, capacitance, resistance, rated_power, COP, deadband, setpoint, tcl_number,Tout, water, random_numbers=None):
+    def __init__(self, theta_a, capacitance, resistance, rated_power, COP, deadband, setpoint, tcl_number,Tout, water, random_numbers=None, year=2001):
         """
         Internal helper for vb init processing.
         """
@@ -145,6 +153,7 @@ class WH(VirtualBattery):
         self.delta_wh = self.delta*np.ones((self.N_wh, 1)) # temperature deadband
         self.theta_s_wh = self.theta_s*np.ones((self.N_wh, 1)) # temperature setpoint
         self.Tout=Tout
+        self.year = year
         self.water = water
         self.random_numbers = random_numbers ## for determining the water draw rate
         # self.N = self.para[6] # number of TCL
@@ -167,15 +176,22 @@ class WH(VirtualBattery):
         return np.repeat((daily - 32) / 1.8, 24 * 60).reshape(-1, 1)
 
     def prepare_pare_for_calculate_twat(self, tou_raw):
-        """Annual mean and range of monthly mean temperatures for a non-leap year."""
+        """Annual mean and range of monthly mean temperatures for the 365 modeled days."""
         temp = np.asarray(tou_raw, dtype=float).reshape(-1)
         if temp.size not in (8760, 8760 * 60) or not np.isfinite(temp).all():
             raise ValueError("Water heaters require a year of finite hourly or minute temperatures.")
         # The dispatch model expands each hourly observation to 60 minute readings.
         daily = temp.reshape(365, -1).mean(axis=1)
-        month_ends = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30])
+        month_ends = month_boundaries(self.year)[1:-1]
         monthly = [month.mean() for month in np.split(daily, month_ends)]
         return float(daily.mean()), float(np.ptp(monthly))
+
+    def _hourly_energy(self, theta):
+        """Available equivalent electrical energy at the end of each hour."""
+        at_end = theta[:, 59::60]
+        available = np.abs(at_end - self.theta_s_wh) <= self.delta_wh / 2 + 0.5
+        kwh = self.C_wh * self.delta_wh / (2 * self.eta)
+        return (available * kwh).sum(axis=0) * self.N / self.N_wh
 
     def generate(self):
         # theta_a is the ambient temperature
@@ -296,23 +312,15 @@ class WH(VirtualBattery):
             m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t+1] = m[(theta[:, t+1] >= (theta_lower_wh).reshape(-1)) & (theta[:, t+1] <= (theta_upper_wh).reshape(-1)), t]
             Po_total_sim[t+1] = np.sum(m[:, t+1] * self.P_wh.reshape(-1))
 
-        index_available = np.ones((self.N_wh, T))
-
-        for t in range(T - 1):
-            index_available[(theta[:, t] < (theta_lower_wh-0.5).reshape(-1)) | (theta[:, t] > (theta_upper_wh+0.5).reshape(-1)), t] = 0
-
         # Virtual battery parameters
         p_upper_wh1 = np.sum(self.P_wh) - Po_total_sim
         p_lower_wh1 = Po_total_sim
-        e_ul_wh1 = np.sum((np.matmul(self.C_wh, np.ones((1, T))) * np.matmul(self.delta_wh, np.ones((1, T))) / (2 * self.eta) * index_available).transpose(), axis=1)
-
         # calculate hourly average data from minute output for power
         p_upper_wh1 = np.reshape(p_upper_wh1, [8760,60])			
         p_upper_wh = np.mean(p_upper_wh1, axis=1)*float(self.N)/float(self.N_wh)       
         p_lower_wh1 = np.reshape(p_lower_wh1, [8760,60])
         p_lower_wh = np.mean(p_lower_wh1, axis=1)*float(self.N)/float(self.N_wh)
-        # extract hourly data from minute output for energy
-        e_ul_wh = e_ul_wh1[59:len(e_ul_wh1):60]*float(self.N)/float(self.N_wh)
+        e_ul_wh = self._hourly_energy(theta)
         return p_lower_wh, p_upper_wh, e_ul_wh, wh_random_numbers
 
 # ------------------------STACKED CODE FROM PNNL----------------------------- #
@@ -325,6 +333,21 @@ def gt_hourly_rates(ind, gt_demand):
         raise ValueError("Peak Percentile must be between 0 and 1.")
     threshold = np.percentile(loads, percentile * 100)
     return float(ind["electricityCost"]) * np.where(loads >= threshold, float(ind["peakMultiplier"]), 1.0)
+
+
+def _eligible_hours(ind, data, profits, limit):
+    """Reserve hours needed for deferral before ranking optional hours by value."""
+    if not 0 <= limit <= len(profits):
+        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
+    if "on" not in (ind["use_deferral"], ind["use_arbitrage"], ind["use_regulation"]):
+        return set()
+    overloads = set()
+    if ind["use_deferral"] == "on":
+        above = data["Load (kW)"] > float(ind["transformerThreshold"])
+        can_shed = data["VB Power lower (kW)"] < 0
+        overloads = set(data.index[above & can_shed])
+    ranked = sorted(profits, key=lambda row: (row["Hour"] in overloads, row["Profit"]), reverse=True)
+    return {row["Hour"] for row in ranked[:limit]}
 
 
 def run_fhec(ind, gt_demand, Input):
@@ -360,13 +383,7 @@ def run_fhec(ind, gt_demand, Input):
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
     
-    # sort the predicted profits from the highest to the lowest
-    use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
-    
-    # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    if not 0 <= use_hour <= len(use_prft):
-        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
-    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
+    use_list = _eligible_hours(ind, Input, use_prft, use_hour)
     
     ###############################################################################
 
@@ -498,23 +515,22 @@ def run_okec(ind, Input):
     regulation_option = ind["use_regulation"] == "on"
     deferral_option = ind["use_deferral"] == "on"
     
-    # calculate the predicted profits for all 8760 hours
+    # The eligibility screen must value the same tariff components as the LP.
+    hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
+    peak = Input["Load (kW)"].max()
     use_prft = []
     for hour in Input.index:
         temp = 0
-        if arbitrage_option or deferral_option:
-            temp += okec_avg_demand_charge/len(Input.index)*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
+        if arbitrage_option:
+            temp += hourly_rate * (Input.loc[hour, "VB Energy upper (kWh)"] - Input.loc[hour, "VB Energy lower (kWh)"])
+            if Input.loc[hour, "Load (kW)"] == peak:
+                shed = min(peak, -Input.loc[hour, "VB Power lower (kW)"], -Input.loc[hour, "VB Energy lower (kWh)"])
+                temp += okec_peak_charge * max(0, shed)
         if regulation_option:
             temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
         use_prft.append({'Hour': hour, 'Profit': temp})
     
-    # sort the predicted profits from the highest to the lowest
-    use_prft = sorted(use_prft, reverse = True, key = lambda i : i['Profit'])
-    
-    # get the indices of the first use_hour hours, and the optimization will be scheduled only for those hours
-    if not 0 <= use_hour <= len(use_prft):
-        raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
-    use_list = {row['Hour'] for row in use_prft[:use_hour]} if arbitrage_option or regulation_option or deferral_option else set()
+    use_list = _eligible_hours(ind, Input, use_prft, use_hour)
     # start demand charge reduction LP problem
     model = pulp.LpProblem("Demand charge minimization problem OKEC-Buffett", pulp.LpMinimize)
 
@@ -552,7 +568,6 @@ def run_okec(ind, Input):
     # The average-demand and fuel charges both scale with the sum of hourly net load.
     objective = pulp.LpAffineExpression()
     if arbitrage_option:
-        hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
         objective += okec_peak_charge * PeakDemand
         objective += hourly_rate * pulp.lpSum(Input.loc[h, "Load (kW)"] + VBpower[h] for h in Input.index)
     if regulation_option:

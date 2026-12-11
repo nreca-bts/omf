@@ -65,7 +65,7 @@ def pyVbat(ambient, modelDir, i):
 			random_numbers = None
 		variables.append(random_numbers)
 		
-		return VB.WH(*variables).generate() # water heater
+		return VB.WH(*variables, year=int(i.get('year', 2001))).generate() # water heater
 
 def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	### Di's Modified dispatch code	
@@ -113,7 +113,9 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 		for i in range(s, f):
 			model += pDemand[month] >= demand[i] + VBpower[i]
 
-	model.solve(cbc_solver)
+	status = model.solve(cbc_solver)
+	if status != pulp.LpStatusOptimal:
+		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
@@ -179,8 +181,9 @@ def work(modelDir, inputDict):
 
 	P_lower, P_upper, E_UL = list(P_lower), list(P_upper), list(E_UL)
 
-	out["minPowerSeries"] = [-1*x for x in P_lower]
-	out["maxPowerSeries"] = P_upper
+	# The stacked LP reports grid power, while monthly dispatch reports shed load.
+	out["minPowerSeries"] = [-x for x in (P_lower if stacked else P_upper)]
+	out["maxPowerSeries"] = P_upper if stacked else P_lower
 	out["minEnergySeries"] = [-1*x for x in E_UL]
 	out["maxEnergySeries"] = E_UL
 	rms = all([x == 0 for x in P_lower]) and all([x == 0 for x in P_upper])
@@ -191,12 +194,8 @@ def work(modelDir, inputDict):
 		annualEarnings = _stacked(inputDict, out, input_df, gt_demand, upkeepCost)
 	else:
 		out["temperatureData"] = temperatures
-		# # created using calendar = {'1': 31, '2': 28, ..., '12': 31}
-		# m = [calendar[key]*24 for key in calendar]
-		# monthHours = [(sum(m[:i]), sum(m[:i+1])) for i, _ in enumerate(m)]
-		monthHours = [(0, 744), (744, 1416), (1416, 2160), (2160, 2880), 
-						(2880, 3624), (3624, 4344), (4344, 5088), (5088, 5832), 
-						(5832, 6552), (6552, 7296), (7296, 8016), (8016, 8760)]
+		boundaries = VB.month_boundaries(int(inputDict.get('year', 2001)))
+		monthHours = [(a * 24, b * 24) for a, b in zip(boundaries, boundaries[1:])]
 		VBpower, out["VBenergy"], out['random_seed_PuLP'] = pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours)
 		
 		## Flip sign of VBpower values (positive value = discharging, negative value = charging)
@@ -227,8 +226,8 @@ def work(modelDir, inputDict):
 		adjusted_energy_cost_monthly = [sum(adjusted_energy_cost_hourly[s:f]) for s, f in monthHours]
 		out["energyCost"] = energy_cost_monthly
 		out["energyCostAdjusted"] = adjusted_energy_cost_monthly
-		out["demandCharge"] = (np.array(peakDemand)*np.array(monthly_demand_charges)).tolist()
-		out["demandChargeAdjusted"] = (np.array(out["peakAdjustedDemand"])*monthly_demand_charges).tolist()
+		out["demandCharge"] = (np.maximum(peakDemand, 0)*monthly_demand_charges).tolist()
+		out["demandChargeAdjusted"] = (np.maximum(peakAdjustedDemand, 0)*monthly_demand_charges).tolist()
 
 		out["totalCost"] = [ec+dcm for ec, dcm in zip(out["energyCost"], out["demandCharge"])]
 		out["totalCostAdjusted"] = [eca+dca for eca, dca in zip(out["energyCostAdjusted"], out["demandChargeAdjusted"])]
@@ -285,7 +284,7 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 		price_structure_after = float(np.dot(net, rates))
 	else:
 		def annual_cost(kw):
-			return (kw.max() * float(ind["annual_peak_charge"])
+			return (max(0, kw.max()) * float(ind["annual_peak_charge"])
 				+ kw.mean() * float(ind["avg_demand_charge"])
 				+ kw.sum() * float(ind["fuel_charge"]))
 		price_structure_before = annual_cost(load)

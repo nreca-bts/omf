@@ -29,3 +29,15 @@ class MatpowerTests(unittest.TestCase):
                      CASE.replace('7.0 1', '1 1'), CASE.replace("='2'", "='1'")]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 transmission.parse(text, filePath=False)
+
+    def test_pandapower_coordinates_follow_the_exported_bus_numbers(self):
+        import pandapower as pp
+
+        grid = pp.create_empty_network()
+        pp.create_bus(grid, vn_kv=13.8, index=14, geodata=(1, 2))
+        pp.create_bus(grid, vn_kv=13.8, index=21, geodata=(3, 4))
+        pp.create_ext_grid(grid, bus=14)
+        pp.create_line_from_parameters(grid, 14, 21, 1, .1, .2, 0, .5)
+        buses = transmission._pandapower_net_to_omt(grid)['bus'].values()
+        self.assertEqual({bus['bus_i']: (bus['longitude'], bus['latitude']) for bus in buses},
+                         {'1': (1, 2), '2': (3, 4)})

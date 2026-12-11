@@ -22,6 +22,33 @@ def _updateEquipmentReferences(obj, newNameKey):
 			if separator and player in newNameKey:
 				obj[prop] = newNameKey[player] + separator + scale
 
+def _renameAmiPlayers(inFeeder, mapping):
+	"""Keep generated AMI player files in sync with anonymized meter names."""
+	attachments = inFeeder.get('attachments', {})
+	if not attachments:
+		return
+	renames = {}
+	for obj in inFeeder['tree'].values():
+		parent = obj.get('parent')
+		if obj.get('object') != 'player' or parent not in mapping:
+			continue
+		for phase in 'ABCS':
+			old = f'player_{parent}_{phase}.csv'
+			if obj.get('file') == old and old in attachments:
+				renames[old] = f'player_{mapping[parent]}_{phase}.csv'
+	if not renames:
+		return
+	# Renamed numeric IDs can exchange filenames. Rebuild the mapping in
+	# one pass so no meter inherits the other meter's readings.
+	updated = {renames.get(name, name): data for name, data in attachments.items()}
+	if len(updated) != len(attachments):
+		raise ValueError('An anonymized AMI filename would overwrite another attachment.')
+	inFeeder['attachments'] = updated
+	for obj in inFeeder['tree'].values():
+		if obj.get('object') == 'player' and obj.get('file') in renames:
+			obj['file'] = renames[obj['file']]
+
+
 def distPseudomizeNames(inFeeder):
 	''' Replace all names in the inFeeder distribution system with pseudonames composed from the object type and a random ID. Return a key with name and ID pairs. '''
 	#Works, tested,
@@ -35,6 +62,7 @@ def distPseudomizeNames(inFeeder):
 			newNameKey.update({oldName:newName})
 			inFeeder['tree'][key]['name'] = newName
 			randomID += 1
+	_renameAmiPlayers(inFeeder, newNameKey)
 	# Replace names in tree
 	for key in inFeeder['tree']:
 		if 'parent' in inFeeder['tree'][key]:
@@ -55,13 +83,13 @@ def distPseudomizeNames(inFeeder):
 			oldConfig = inFeeder['tree'][key]['configuration']
 			inFeeder['tree'][key]['configuration'] = newNameKey[oldConfig]
 	# Replace names in links
-	for i in range(len(inFeeder['links'])):
+	for i in range(len(inFeeder.get('links', []))):
 		for key in inFeeder['links'][i]:
 			if (key == 'source') or (key == 'target'):
 				oldLink = inFeeder['links'][i][key]['name']
 				inFeeder['links'][i][key]['name'] = newNameKey[oldLink]
 	# Replace names in 'nodes'
-	for i in range(len(inFeeder['nodes'])):
+	for i in range(len(inFeeder.get('nodes', []))):
 		for key in inFeeder['nodes'][i]:
 			if key == 'name':
 				oldNode = inFeeder['nodes'][i][key]
@@ -81,6 +109,7 @@ def distRandomizeNames(inFeeder):
 			newName = str(allKeys[count])
 			newNameKey.update({oldName:newName})
 			inFeeder['tree'][key]['name'] = newName
+	_renameAmiPlayers(inFeeder, newNameKey)
 	# Replace names in tree
 	for key in inFeeder['tree']:
 		if 'parent' in inFeeder['tree'][key]:
@@ -101,13 +130,13 @@ def distRandomizeNames(inFeeder):
 			oldConfig = inFeeder['tree'][key]['configuration']
 			inFeeder['tree'][key]['configuration'] = newNameKey[oldConfig]
 	# Replace names in links
-	for i in range(len(inFeeder['links'])):
+	for i in range(len(inFeeder.get('links', []))):
 		for key in inFeeder['links'][i]:
 			if (key == 'source') or (key == 'target'):
 				oldLink = inFeeder['links'][i][key]['name']
 				inFeeder['links'][i][key]['name'] = newNameKey[oldLink]
 	# Replace names in 'nodes'
-	for i in range(len(inFeeder['nodes'])):
+	for i in range(len(inFeeder.get('nodes', []))):
 		for key in inFeeder['nodes'][i]:
 			if key == 'name':
 				oldNode = inFeeder['nodes'][i][key]

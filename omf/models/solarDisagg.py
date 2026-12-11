@@ -36,32 +36,24 @@ def work(modelDir, inputDict):
 	outData = {}		
 	# Model operations goes here.
 
-	#read measured load from csv file
-	meterNames = []
-	netload_csv = []
-	try:
-		with StringIO(inputText(modelDir, inputDict, 'meterDataFileName')) as csvfile:
-			csvreader = csv.reader(csvfile, delimiter=',')
-			meterNames = next(csvreader)
-			csvreader = csv.reader(csvfile, delimiter=',',quoting=csv.QUOTE_NONNUMERIC)
-			for row in csvreader:
-				netload_csv.append(row)
-	except:
-		errorMessage = 'CSV file is incorrect format.'
-		raise Exception(errorMessage)
-	netload = np.array(netload_csv)
+	# Each proxy and meter row represents the same quarter-hour.
+	days = 90
+	intervals = days * 24 * 4
+	def readSignal(field, label, header=False):
+		rows = csv.reader(StringIO(inputText(modelDir, inputDict, field)))
+		names = next(rows, []) if header else None
+		width = len(names) if header else 1
+		try:
+			values = np.asarray(list(rows), dtype=float)
+		except ValueError as exc:
+			raise ValueError(f"{label} needs a consistent number of numeric columns.") from exc
+		if not width or values.shape != (intervals, width) or not np.isfinite(values).all():
+			columns = "one column per meter" if header else "one column"
+			raise ValueError(f"{label} needs {intervals:,} finite 15-minute readings in {columns}.")
+		return names, values
 
-	#read the solar proxy from csv file
-	solarproxy_csv = []
-	try:
-		with StringIO(inputText(modelDir, inputDict, 'solarDataFileName')) as csvfile:
-			csvreader = csv.reader(csvfile, delimiter=',',quoting=csv.QUOTE_NONNUMERIC)
-			for row in csvreader:
-				solarproxy_csv.append(row)
-	except:
-		errorMessage = "CSV file is incorrect format."
-		raise Exception(errorMessage)
-	solarproxy = np.array(solarproxy_csv)
+	meterNames, netload = readSignal('meterDataFileName', 'Aggregate Net Loads', header=True)
+	_, solarproxy = readSignal('solarDataFileName', 'Solar Load')
 
 	#Gather weather data from asos and interpolate for 15 minute intervals
 	timeTemp = OrderedDict()
@@ -69,7 +61,7 @@ def work(modelDir, inputDict):
 	#Pulling data from ASOS
 	startDate = datetime.datetime.strptime(inputDict.get("year"), "%Y-%m-%d")
 	#Use 90 day interval for now
-	endDate = datetime.datetime.strftime(startDate + datetime.timedelta(days=90), "%Y-%m-%d")
+	endDate = datetime.datetime.strftime(startDate + datetime.timedelta(days=days), "%Y-%m-%d")
 	flike = StringIO(pullAsosRevised(inputDict.get("year"),inputDict.get("asosStation"), 'tmpf', end=endDate))
 	with open(pJoin(modelDir, 'weather.csv'),'w', newline='') as loadTempFile:
 		csvwriter = csv.writer(loadTempFile, delimiter=',')
@@ -90,31 +82,12 @@ def work(modelDir, inputDict):
 	realTemps = pd.DataFrame(timeTemp.items(), columns=['date', 'temperature'])
 	realTemps['date'] = pd.to_datetime(realTemps['date'], utc=True)
 	realTemps.set_index('date', inplace=True)
-	#realTemps.to_csv('output.csv')
 
-	#Filter data set for 15 minute intervals with interpolated data
-
-	#Use this to calculate end date when full year is pulled
-	#startDate = datetime.datetime.strptime(inputDict.get("year"), "%Y-%m-%d")
-	#Use 90 day interval for now
-	#endDate = datetime.datetime.strftime(startDate + datetime.timedelta(days=90), "%Y-%m-%d")
-	#endYear = str(int(datetime.datetime.strftime(startDate, "%Y"))+1)
-	#endMonth = datetime.datetime.strftime(startDate, "%m")
-	#endDay = datetime.datetime.strftime(startDate, "%d")
-	#endDate = endYear + '-' + endMonth + '-' + endDay
-	
-	#end date is manually set for time being before addressing year issue
-	fifteenMinuteTimestamps = pd.date_range(start=inputDict.get("year"), end=endDate, inclusive='left', freq='15min', tz='UTC')
-	fifteenMinuteTimestamps = pd.DataFrame(index=fifteenMinuteTimestamps, columns=['temperature'], dtype=float)
-	fifteenMinuteTimestamps.index.rename('date', inplace=True)
-	#fifteenMinuteTimestamps.to_csv("true.csv")
-
-	#combine asos with 15 minute intervals and interpolate
-	pdTemps = pd.concat([realTemps, fifteenMinuteTimestamps])
-	pdTemps = pdTemps.sort_index()
-	pdTemps = pdTemps[~pdTemps.index.duplicated(keep='first')]
-	pdTemps.interpolate(inplace=True, limit_direction='both')
-	pdTemps = pdTemps[pdTemps.index.isin(fifteenMinuteTimestamps.index)]
+	# ASOS samples are often off the quarter-hour. Preserve exact observations and
+	# use elapsed time, including through gaps, to interpolate the other intervals.
+	quarters = pd.date_range(start=startDate, end=endDate, inclusive='left', freq='15min', tz='UTC', name='date')
+	combined = realTemps.reindex(realTemps.index.union(quarters))
+	pdTemps = combined.interpolate(method='time', limit_direction='both').reindex(quarters)
 
 	#create load regressor from weather data in correct format as nparray
 	loadregressors = pdTemps[['temperature']].values
@@ -178,7 +151,7 @@ def work(modelDir, inputDict):
 	weatherPlotData = [interpWeatherPlotly, realWeatherPlotly]
 	weatherPlotLayout = go.Layout(title='Temperature', legend=dict(x=0, y=1.2, orientation="h"), height=400, width=980)
 	weatherPlotLayout['yaxis'].update(title='Fahrenheit')
-	solarPlotData = [go.Scatter(y=np.array([item for sublist in solarproxy for item in sublist]), x=pdTemps.index, name=('Solar Proxy'), marker=dict(color='gold'))]
+	solarPlotData = [go.Scatter(y=solarproxy[:, 0], x=pdTemps.index, name=('Solar Proxy'), marker=dict(color='gold'))]
 	solarPlotLayout = go.Layout(title='Solar Proxy', showlegend=True, legend=dict(x=0, y=1.2, orientation="h"), height=400, width=980)
 	solarPlotLayout['yaxis'].update(title='Watts')
 

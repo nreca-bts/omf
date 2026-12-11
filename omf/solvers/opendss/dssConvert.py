@@ -382,6 +382,12 @@ def _extend_with_exc(from_d, to_d, exclude_list):
 	good_items = {k: from_d[k] for k in from_d if k not in exclude_list}
 	to_d.update(good_items)
 
+def _splitBus(connection):
+	"""Keep the optional node suffix intact, including an explicit grounded neutral."""
+	bus, dot, nodes = connection.partition('.')
+	return bus, dot + nodes
+
+
 def evilDssTreeToGldTree(dssTree):
 	''' World's worst and ugliest converter. Hence evil. 
 	We built this to do quick-and-dirty viz of openDSS files. '''
@@ -405,15 +411,15 @@ def evilDssTreeToGldTree(dssTree):
 				obtype, name = ob['object'].split('.')
 				if 'bus1' in ob and 'bus2' in ob:
 					# line-like object. includes reactors.
-					fro, froCode = ob['bus1'].split('.', maxsplit=1)
-					to, toCode = ob['bus2'].split('.', maxsplit=1)
+					fro, froCode = _splitBus(ob['bus1'])
+					to, toCode = _splitBus(ob['bus2'])
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'from': fro,
 						'to': to,
-						'!FROCODE': '.' + froCode,
-						'!TOCODE': '.' + toCode
+						'!FROCODE': froCode,
+						'!TOCODE': toCode
 					}
 					bus_names.extend([fro, to])
 					stuff = gldTree[str(g_id)]
@@ -423,11 +429,11 @@ def evilDssTreeToGldTree(dssTree):
 					bb = ob['buses']
 					bb = bb.replace(']','').replace('[','').split(',')
 					b1 = bb[0]
-					fro, froCode = b1.split('.', maxsplit=1)
-					ob['!FROCODE'] = '.' + froCode
+					fro, froCode = _splitBus(b1)
+					ob['!FROCODE'] = froCode
 					b2 = bb[1]
-					to, toCode = b2.split('.', maxsplit=1)
-					ob['!TOCODE'] = '.' + toCode
+					to, toCode = _splitBus(b2)
+					ob['!TOCODE'] = toCode
 					gldobj = {
 						'object': obtype,
 						'name': name,
@@ -437,30 +443,27 @@ def evilDssTreeToGldTree(dssTree):
 					bus_names.extend([fro, to])
 					if len(bb)==3:
 						b3 = bb[2]
-						to2, to2Code = b3.split('.', maxsplit=1)
-						ob['!TO2CODE'] = '.' + to2Code
+						to2, to2Code = _splitBus(b3)
+						ob['!TO2CODE'] = to2Code
 						gldobj['to2'] = to2
 						bus_names.append(to2)
 					gldTree[str(g_id)] = gldobj
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','buses','!CMD'])
 				elif 'bus' in ob:
 					#load-like object.
-					bus_root, connCode = ob['bus'].split('.', maxsplit=1)
+					bus_root, connCode = _splitBus(ob['bus'])
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'parent': bus_root,
-						'!CONNCODE': '.' + connCode
+						'!CONNCODE': connCode
 					}
 					bus_names.append(bus_root)
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus','!CMD'])
 				elif 'bus1' in ob and 'bus2' not in ob:
 					#load-like object, alternate syntax
-					try:
-						bus_root, connCode = ob['bus1'].split('.', maxsplit=1)
-						ob['!CONNCODE'] = '.' + connCode
-					except:
-						bus_root = ob['bus1'] # this shoudln't happen if the .clean syntax guide is followed.
+					bus_root, connCode = _splitBus(ob['bus1'])
+					ob['!CONNCODE'] = connCode
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
@@ -490,28 +493,27 @@ def evilDssTreeToGldTree(dssTree):
 						'name': name
 					}
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','!CMD'])
-			elif ob.get('object','').split('.')[0]=='vsource':
+			elif ob.get('object','').split('.')[0]=='vsource' and 'bus1' in ob:
 				obtype, name = ob['object'].split('.')
-				conn, connCode = ob.get('bus1').split('.', maxsplit=1)
+				conn, connCode = _splitBus(ob.get('bus1'))
 				gldTree[str(g_id)] = {
 					'object': obtype,
 					'name': name,
 					'parent': conn,
-					'!CONNCODE': '.' + connCode
+					'!CONNCODE': connCode
 				}
 				_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus1'])
-			elif ob['!CMD'] in ['edit','open','close']:
-				#TODO: handle edited objects? maybe just extend the 'new' block (excluding vsource) because the functionality is basically the same.
-				warnings.warn(f"Ignored 'edit' command: {ob}")
-			elif ob['!CMD'] not in ['new', 'setbusxy', 'edit']:
+			else:
 				#command-like objects.
 				gldTree[str(g_id)] = {
 					'object': '!CMD',
 					'name': ob['!CMD']
 				}
+				# 'object' identifies the OMD row type. Keep the command's DSS
+				# target separately so edits and switch operations retain their order.
+				if 'object' in ob:
+					gldTree[str(g_id)]['!TARGET'] = ob['object']
 				_extend_with_exc(ob, gldTree[str(g_id)], ['!CMD', 'object', 'name'])
-			else:
-				warnings.warn(f"Ignored {ob}")
 			g_id += 1
 		except:
 			raise Exception(f"\n\nError encountered on parsing object {ob}\n")
@@ -765,9 +767,7 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					'object': ob['object'] + '.' + ob.get('name',''),
 				}
 				if ob.get('parent','NP')!='NP':
-					if ob.get('!CONNCODE','NCC')=='NCC':
-						new_ob['!CONNCODE'] = '.1' # If no node info is specified, then it defaults to one-phase.
-					new_ob['bus'] = ob['parent'] + ob['!CONNCODE']
+					new_ob['bus'] = ob['parent'] + ob.get('!CONNCODE', '')
 				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
 				dssTree.append(new_ob)
 			elif ob.get('object') == 'capcontrol':
@@ -816,7 +816,9 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				new_ob = {
 					'!CMD': ob['name'],
 				}
-				_extend_with_exc(ob, new_ob, ['!CMD', 'name', 'object','latitude','longitude'])
+				if '!TARGET' in ob:
+					new_ob['object'] = ob['!TARGET']
+				_extend_with_exc(ob, new_ob, ['!CMD', '!TARGET', 'name', 'object','latitude','longitude'])
 				dssTree.append(new_ob)
 			else:
 				print(f"Unprocessed object: {ob}")

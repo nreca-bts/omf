@@ -68,8 +68,8 @@
 				<input type="text" id="azimuth" name="azimuth" value="{{allInputDataDict.azimuth}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Tracker Rotation Limit (degrees)<span class="classic">How far each module in a tracking system is able to rotate if on a tracker, measured from the horizontal.</span></label>
-				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim}}" pattern="^\d+\.?\d*$" required="required"/>
+				<label class="tooltip">Tracker Rotation Limit (degrees)<span class="classic">Maximum rotation from horizontal, from 0 to 90 degrees.</span></label>
+				<input type="text" id="rotlim" name="rotlim" value="{{allInputDataDict.rotlim}}" pattern="^(90(\.0*)?|[0-8]?\d(\.\d*)?)$" required="required"/>
 			</div>
 		<div class="shortInput">
 				<label class="tooltip">Tilt (degrees)<span class="classic">Tilt from horizontal, 0 to 90 degrees. Enter '-' for the absolute value of the site latitude.</span></label>

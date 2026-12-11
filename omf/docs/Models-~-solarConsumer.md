@@ -95,7 +95,7 @@ This screenshot is also from an earlier version of the model.
    - Under Net Energy Metering a month with more solar than demand produces a negative bill (a credit at the retail rate).
 5. **Upfront costs.** The rooftop and community upfront costs are added to the first month's bill.
 6. **Totals.** Lifetime cost is the sum of all monthly bills. Savings, average monthly bill and $/kWh are computed from it as described under Outputs.
-7. **Simple payback.** Subtract monthly savings from the upfront cost. When savings cover the remaining balance, interpolate within that month and convert to years. The table shows None if the investment does not pay back during the study.
+7. **Simple payback.** Subtract monthly savings from the upfront cost. When positive savings cover the remaining balance, interpolate within that month and convert to years. A zero-upfront offer with no savings has no payback. If the initial months break even, payback starts with the first month of savings. The table shows None if the investment does not pay back during the study.
 8. **Renewables share.** If lifetime solar energy is at least lifetime demand, the share is 100%. Otherwise it is (solar / demand) x 100 + ((demand - solar) / demand) x G&T fuel mix, using lifetime totals. The same value is reported for all three solar cases.
 
 There is no discounting, financing, tax credit or incentive in any case, and the base case has no fixed customer charge.

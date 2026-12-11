@@ -45,10 +45,18 @@ def work(modelDir, inputDict):
 
 	# Validate the selected window before training the separate neural network.
 	df = _history(modelDir, inputDict, 'nnDataFileName', "Neural Net CSV file is incorrect format.")
+	df = df.sort_values('dates').reset_index(drop=True)
+	if df['dates'].duplicated().any():
+		raise ValueError("The neural network history must contain one load per timestamp.")
 	all_X, all_y = loadForecast.makeUsefulDf(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
-	outData["startDate_nn"] = df['dates'].iloc[-8760].strftime('%Y-%m-%dT%H:%M:%SZ')
+	test_dates = df['dates'].iloc[-8760:]
+	outData["startDate_nn"] = test_dates.iloc[0].strftime('%Y-%m-%dT%H:%M:%SZ')
+	# Some histories omit whole days in leap years. An hourly pointInterval
+	# would date every later observation and prediction one day too early.
+	if test_dates.diff().iloc[1:].ne(pd.Timedelta(hours=1)).any():
+		outData["timestamps_nn"] = ((test_dates - pd.Timestamp('1970-01-01')) // pd.Timedelta(milliseconds=1)).tolist()
 
 	(forecasted, MAPE) = loadForecast.rollingDylanForecast(
 		rawData, float(inputDict["upBound"]), float(inputDict["lowBound"]), rolling_window=weeks
@@ -96,12 +104,13 @@ def _history(modelDir, inputDict, key, error):
 	''' Read the stored multi-year hourly history that inputDict[key] names, with load, tempc, year, month, day and hour columns, and date its rows. '''
 	try:
 		df = pd.read_csv(pJoin(modelDir, inputDict[key]))
-		if len(df) < 26280 or not {'load', 'tempc'}.issubset(df):
+		if len(df) < 26280 or not np.isfinite(df[['load', 'tempc']].to_numpy()).all():
 			raise ValueError(error)
 		# The year/month/day/hour fields are authoritative, even if a CSV also has a dates column.
-		if not df['hour'].between(0, 23).all():
+		calendar = df[['year', 'month', 'day', 'hour']]
+		if not (calendar % 1 == 0).all().all() or not df['hour'].between(0, 23).all():
 			raise ValueError(error)
-		df['dates'] = pd.to_datetime(df[['year', 'month', 'day', 'hour']])
+		df['dates'] = pd.to_datetime(calendar)
 	except (OSError, KeyError, TypeError, ValueError) as exc:
 		raise ValueError(error) from exc
 	return df

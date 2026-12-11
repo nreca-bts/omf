@@ -317,6 +317,10 @@
 				<p style="padding: 4px; align-items: center;"> {{ allOutputDataDict['modelBasedRuntime'] }} </p>
 			</div>
 			<p class="reportTitle">Model-Based Hosting Capacity By Bus</p>
+			{% if allOutputDataDict.get('modelBasedFailedBuses') %}
+				<p>OpenDSS could not determine capacity at these buses. The chart and table omit them.</p>
+				<p>{{ allOutputDataDict['modelBasedFailedBuses'] | join(', ') | e }}</p>
+			{% endif %}
 			<div id="modelBasedHCGraph" class="tightContent">
 				<div id="modelBasedHCGraph" style="width:1000px"></div>
 				<script type="text/javascript">

@@ -114,7 +114,7 @@ The still below is from an earlier version without line coloring.
 
 **Solar Data.** Global horizontal irradiance from the climate object, in W/m^2.
 
-**Other Climate Variables.** Wind speed, temperature (degrees F) and snow depth (in) at each time step. The wind series is labeled m/s, but it is GridLAB-D's climate `wind_speed` value passed through unconverted, and GridLAB-D reports that property in mph.
+**Other Climate Variables.** Wind speed (m/s), temperature (degrees F) and snow depth (in) at each time step. The model multiplies GridLAB-D's wind speed in mph by 0.44704.
 
 **Study Details.** A US map marking the TMY2 weather city, next to the GridLAB-D console output.
 
@@ -136,7 +136,7 @@ The still below is from an earlier version without line coloring.
 3. **Clock.** The simulation runs from the start date for Simulation Length steps. All recorders and collectors use the step size (3,600 s for hours, 60 s for minutes). The map's group recorders always record hourly.
 4. **Power flow.** GridLAB-D runs the feeder with its attachments: the example feeder's three phase-voltage player files and `schedules.glm`. If GridLAB-D produces no voltage output, the run stops and shows GridLAB-D's error log.
 5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
-6. **Voltage normalization.** Node voltages above 999 V are scaled to a 120 V base using the swing bus nominal voltage. The phases present at a node are averaged.
+6. **Voltage normalization.** Each node's active phase magnitudes are averaged and scaled to a 120 V base using its nominal voltage. When the nominal voltage is missing, the model uses 120 V for triplex recordings and the swing bus nominal voltage for other nodes.
 7. **Line loading.** Each frame compares the largest phase current magnitude with the line’s continuous amp rating. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
 
 ## Assumptions and Limitations
@@ -145,7 +145,7 @@ The still below is from an earlier version without line coloring.
 - Weather is a TMY2 typical year from the OMF's climate library, chosen by nearest city in the same state, not measured data for the simulated dates.
 - The model studies the feeder as given. It does not add solar, compare with a no-solar base case, or sweep penetration levels.
 - The feeder needs a SWING bus.
-- Only the first .omd file in the model folder is simulated.
+- The model uses the selected feeder. If that name is missing, the model folder must contain exactly one .omd file.
 - The voltage map uses hourly frames even in Minutes mode. The time-series charts use the selected step size and the simulation clock.
 
 ## Related Models

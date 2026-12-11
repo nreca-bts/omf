@@ -1,5 +1,6 @@
 import unittest
 
+import numpy as np
 import pandas as pd
 
 from omf.models import smartSwitching as model
@@ -42,3 +43,21 @@ class SmartSwitchingTests(unittest.TestCase):
             model.manualOutageStatsOutage(0, self.outages, 60)
         with self.assertRaises(ValueError):
             model.manualOutageStatsOutage(10, self.outages.assign(Finish='2024-01-01'), 60)
+
+    def test_distribution_charts_follow_gridlabd_event_parameters(self):
+        # Analytical medians for symmetric laws, the exponential rate, and known shape/scale pairs.
+        cases = [('UNIFORM', 3, 7, 5), ('NORMAL', 10, 2, 10), ('LOGNORMAL', 1, 2, np.e),
+                 ('BETA', 2, 2, .5), ('TRIANGLE', 3, 7, 5), ('GAMMA', 1, 5, 5*np.log(2)),
+                 ('WEIBULL', 5, 2, 5*np.sqrt(np.log(2))), ('EXPONENTIAL', 3.858e-7, 0, np.log(2)/3.858e-7)]
+        for dist, first, second, median in cases:
+            with self.subTest(dist=dist):
+                trace = model.distributiongraph(dist, str(first), str(second), 'Failure')
+                self.assertEqual(len(trace.x), len(trace.y))
+                self.assertTrue(np.isfinite(trace.y).all())
+                self.assertAlmostEqual(np.median(trace.x), median)
+        pareto = model.distributiongraph('PARETO', 3, 2, 'Restoration')
+        self.assertGreater(min(pareto.x), 3)
+        np.testing.assert_allclose(pareto.y, 18 / np.asarray(pareto.x)**3)
+        bernoulli = model.distributiongraph('BERNOULLI', .25, 0, 'Failure')
+        self.assertEqual(list(bernoulli.x), [0, 1])
+        self.assertEqual(list(bernoulli.y), [.75, .25])

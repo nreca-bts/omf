@@ -8,6 +8,7 @@ import warnings
 #warnings.filterwarnings("ignore")
 import shutil, datetime, csv, json
 from os.path import join as pJoin
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.graph_objs as go
@@ -17,6 +18,7 @@ from numpy_financial import npv
 
 ## OMF imports
 from omf.models import __neoMetaModel__
+from omf.models.derUtilityCost import construct_monthly_demand_charge_array, _energy_periods, _energy_rates
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
@@ -46,103 +48,6 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 	fval[nonzero_case] = numerator[nonzero_case] / denominator[nonzero_case]
 
 	return fval
-
-def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours):
-	"""
-	Extracts demand charge information contained in the JSON response_file and calculates the total monthly demand charge cost ($) based on the demand rate structure and monthly facility demand charge, if present. 
-	This function accounts for demand rate tiers on an hourly level (e.g. a weekday window of 2-8pm is charged at some $/kW rate, whereas a weekend window could be 5-10pm at a different $/kW rate, and so on).
-
-	Inputs:
-	- response_file (dict): Dictionary representing the JSON output from the NREL REopt Custom Tariff Builder (requires a free account) https://reopt.nrel.gov/tool/custom_tariffs/new that contains information about the TOU Energy Charges, TOU Demand Charges, and facility demand charges, if applicable.
-	- timestamps (array, length 8760): Hourly timestamps for the year used to identify the proper weekdays and weekends when building the rate schedules.
-	- demand (array, length 8760): The hourly utility demand curve (kW) for the entire year.
-	- monthHours (list of tuples, length 12): A list of tuples defining the beginning hour index number and end hour index number for each month. For example, January would have monthHours=[(0,744)] where January 1 00:00:00 has index number 0 and January 31 23:59:00 has the index number 744. The monthHours is used to define the limits of each month in which to calculate the maximum monthly peak kW.
-
-	Outputs:
-	- monthly_demand_charge (array of length 12, units: $/kW): The monthly demand charges ($/kW) for an entire year.
-	- monthly_demand_charge_cost (array of length 12, units: $): The resulting monthly cost ($) from the monthly demand charge ($/kW) x monthly peak demand (kW).
-	- monthly_demand_peak_kw (array of length 12, units: kW): The peak kW for each month.
-	- period_max_dollar_indices (list of lists, e.g. [[index of max $ in rate window 1, max $ of rate window 1, rate ($/kW) of window 1],[index of max $ of window 2, max $ of window 2, rate ($/kW) of window 2], etc]). 
-		where 'index of max $' is the index of the max (demand kW * rate $/kW = $ amount) for each window (consecutive 1's or 2's or whatever the rate period is, as defined in the JSON response file demandrateschedule), 
-		the 'max $ of the rate window' is the actual dollar amount corresponding to that index, and the 'rate ($/kW) of the window' is the rate ($/kW) corresponding to that period window from which the maximum $ amount was determined.
-	"""
-
-	## --- Demand Rate Construction ---
-	monthly_demand_charge_cost = np.zeros(12) ## Initialize array
-	monthly_total_kW = np.zeros(12)
-	period_max_dollar_indices = []
-	if 'demandratestructure' in response_file:
-		demand_weekday_schedule = response_file['demandweekdayschedule']
-		demand_weekend_schedule = response_file['demandweekendschedule']
-		demand_rate_structure_flattened = [item[0] for item in response_file['demandratestructure']]
-		period_rates = [item['rate'] for item in demand_rate_structure_flattened] ## NOTE: does not account for multiple tiers within a period
-
-		## Construct an array of 8760 elements with the demand period number (e.g. 1,2) for each hour using the weekday and weekend demand rate schedule
-		hourly_period_array = np.zeros(8760)
-		for i, date in enumerate(timestamps):
-			## Use the weekday schedule list of tiers if it's a weekday, else use the weekend schedule
-			schedule = demand_weekday_schedule if date.weekday() < 5 else demand_weekend_schedule
-			month_index = date.month - 1 ## Python uses zero indexing (i.e. January = 0)
-			period = schedule[month_index][date.hour]
-			hourly_period_array[i] = period
-
-		## For each month, define the hourly demand period windows (e.g. 1's, 2's, etc)
-		for month_number, (month_beginning, month_ending) in enumerate(monthHours):
-			## month number: 0=Jan, 1=Feb, 2=Mar
-			## month_beginning: index for the starting hour of the month. month_ending: index for the last hour of the month.
-			periods_in_this_month = hourly_period_array[month_beginning:month_ending]
-			demands_in_this_month = demand[month_beginning:month_ending]
-
-			## Define the consecutive hours in each period window
-			## Select out each period window and take the maximum kW in that window multiplied by the corresponding period rate
-			window_start_index = 0 ## Begin the first window at the first index of this month's array
-			#period_max_kw_indices = []
-			while window_start_index < len(periods_in_this_month):
-				current_period = int(periods_in_this_month[window_start_index])
-
-				window_end_index = window_start_index + 1 ## set the initial window_end_index to be the following index. NOTE: window_start_index is the beginning of the period window, window_end_index will become the last index of the period window
-				while (window_end_index < len(periods_in_this_month)) and (periods_in_this_month[window_end_index] == current_period):
-					window_end_index += 1  ## keep extending the end_index of the period window until the period number is no longer the same or the month ends.
-				
-				## In each rate period window, calculate the demand cost of each hour based on the demand rate for that period. Then, select out the maximum $ amount (instead of max kW) within that period window.
-				## NOTE: The max $ amount is sought instead of max kW because this is a better comparison between different rate periods with different kW. The goal is to find the maximum $ benefit to the utility, which is not always the max kW because the demand rates could vary.
-				kw_window = demands_in_this_month[window_start_index:window_end_index] ## Define the window of demands (kW)
-				dollar_window = kw_window * period_rates[current_period]
-				max_dollar_index = np.argmax(dollar_window) ## index of the max dollar amount within the period window
-				max_dollar = dollar_window[max_dollar_index] ## max dollar amount within the period window
-				max_kw_of_max_dollar = demand[window_start_index+max_dollar_index] 
-				period_max_dollar_indices.append([month_beginning+window_start_index+max_dollar_index, max_dollar, period_rates[current_period]]) ## NOTE: These indices correspond to the hourly array of 8760 elements for the year, not the period window
-				monthly_demand_charge_cost[month_number] += max_dollar
-				
-				## In each rate period window, calculate the max kW and add it to the monthly_total_kW output
-				kw_window_max_index = window_start_index + np.argmax(kw_window) ## Gives the demand curve array index for the maximum kW within the rate period window
-				kw_window_max = demand[month_beginning+kw_window_max_index] ## Gives the associated maximum kW within the rate period window
-				monthly_total_kW[month_number] += kw_window_max
-				#period_max_kw_indices.append([max_kw_index, max_kw, period_rates[current_period]])
-				#demand_charge = max_kw * period_rates[current_period] ## demand_charge units: $
-				#monthly_demand_charge_cost[month] += demand_charge ## Add the total demand charge to the corresponding month
-
-				window_start_index = window_end_index ## Restart the window using the last index of the previous window
-
-	## Maximum monthly peak kW demand
-	#monthly_demand_peak_kw = [demand[np.argmax(demand[s:f])] for s, f in monthHours]
-
-	## --- Facility Demand Charge Construction ---
-	#if 'flatdemandmonths' in response_file and len(response_file['flatdemandmonths']) != 0:
-	#	demand_rate_structure_flattened = [item[0] for item in response_file['flatdemandstructure']]
-	#	monthly_demand_rates = [item['rate'] for item in demand_rate_structure_flattened]
-	#	del monthly_demand_rates[0] ## Drop the first element which is a value of 0 due to zero-indexing structure
-	#	flat_monthly_peak_demand_cost = np.array(monthly_demand_peak_kw) * np.array(monthly_demand_rates)
-	#	monthly_demand_charge_cost += flat_monthly_peak_demand_cost ## TODO: Update this to be mutually exclusive with the demandratestructure, not additive
-	#	monthly_demand_charge = monthly_demand_rates[:]
-	#else:
-	#	warnings.warn("No monthly Facility Demand Charge detected in JSON response file. Setting the monthly peak demand charges ($/kW) to zero.")
-	#	monthly_demand_charge = np.zeros(12)
-		
-	## TODO: Add fixed charges
-	## --- Fixed charges $/day/meter ---
-
-	return monthly_demand_charge_cost, monthly_total_kW, period_max_dollar_indices #period_max_kw_indices
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
@@ -208,59 +113,8 @@ def work(modelDir, inputDict):
 			except json.JSONDecodeError:
 				raise Exception('Try re-uploading the JSON file and running the model again.')
 		
-		## --- Energy Rate Construction ---
-		## Construct the energy rate array from the REopt JSON response file
-		#energy_rate_array, monthly_demand_charge, demand_rate_array = construct_tou_tariff_arrays(response_file, timestamps)
-		#energy_rate_array = construct_energy_rate_array(response_file, timestamps)
-		energy_rate_array = np.zeros(8760)
-		if 'energyratestructure' in response_file:
-			## The energy rate structure refers to a nested list of dictionary items with "rate" and "unit" keys
-			## For example: response_file['energyratestructure'] = [[{'rate': 0, 'unit': 'kWh'}], [{'rate': 0.1, 'unit': 'kWh'}], [{'rate': 0.2, 'unit': 'kWh'}]]
-			energy_weekday_schedule = response_file['energyweekdayschedule']
-			energy_weekend_schedule = response_file['energyweekendschedule']
-			energy_rate_periods = response_file['energyratestructure']
-
-			## For each rate period, assemble the maximum kWh threshold and the corresponding energy rate
-			tier_thresholds_by_period = []
-			for period in energy_rate_periods:
-				cumulative_max = 0
-				thresholds = []
-				for tier in period:
-					if 'max' in tier:
-						cumulative_max += tier['max'] ## See Section 6.1 Electric Rate Tariff in the REopt documentation for an explanation of how this max kWh is interpreted: https://reopt.nrel.gov/tool/reopt-user-manual.pdf
-						thresholds.append((cumulative_max, tier['rate']))
-					else: ## If no max, then the tier rate is applied to all remaining kWh (e.g. No max would be found for the Period 0 rate placeholder, the last tier of a tiered period, or a single tier in a period.)
-						thresholds.append((np.inf, tier['rate']))
-				tier_thresholds_by_period.append(thresholds)
-
-			## Calculate the maximum cumulative kWh for each hour per month. This is for tiered energy rate structures that include a maximum kWh limit for which the $/kWh rate is applied
-			energy_monthly_cumulative_sum = np.zeros_like(demand)
-			for s, f in monthHours:
-				energy_monthly_cumulative_sum[s:f] = np.cumsum(demand[s:f])
-
-			## Fill the energy_rate_array with hourly energy rates ($/kWh) for the entire year, according to the appropriate rate schedule, period, and tier rate.
-			for hour_index, date in enumerate(timestamps):
-				month = date.month - 1 ## NOTE: date.month is offset by 1 due to 0 indexing
-				if date.weekday() < 5: ## NOTE: Weekdays (Monday=0, Sunday=7) - use the weekday rate schedule
-					period_number = energy_weekday_schedule[month][date.hour]
-				else: ## Weekends - use the weekend rate schedule
-					period_number = energy_weekend_schedule[month][date.hour]
-
-				## Get the tier thresholds for the current rate period
-				if period_number >= len(tier_thresholds_by_period):
-					raise ValueError(f'Period number {period_number} not found in energyratestructure in the Wholesale Energy & Demand Rate Structure (.json) file.')
-
-				thresholds = tier_thresholds_by_period[period_number]
-				monthly_kwh = energy_monthly_cumulative_sum[hour_index]
-
-				## Apply the energy rate within the proper tier thresholds
-				for max_kwh, rate in thresholds:
-					if monthly_kwh <= max_kwh:
-						energy_rate_array[hour_index] = rate
-						break
-		else:
-			raise Exception('No energy rate structure information was found in the Wholesale Energy & Demand Rate Structure (.json) file. Please include this information when creating the JSON or select a different method for input.')
-
+		energy_periods = _energy_periods(response_file, timestamps, 'Wholesale Energy & Demand Rate Structure (.json)')
+		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
 		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
 		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
@@ -307,8 +161,8 @@ def work(modelDir, inputDict):
 	## Calculate Gas production to GEN inputs
 	# TODO: Replace this with a timeseries implementation rather than just summing everything
 	gasProduction = [float(value) for value in inputText(modelDir, inputDict, 'gasProductionCurveDataFileName').split('\n') if value.strip()]
-	if len(demand) != 8760:
-		raise Exception(f'Gas Production Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
+	if len(gasProduction) != 8760 or not np.isfinite(gasProduction).all() or min(gasProduction) < 0:
+		raise ValueError(f'Gas Production Curve must have 8760 finite, nonnegative hourly values. Received {len(gasProduction)} rows.')
 	availableFuel = 22180 #Value from paper for rough size in cubic ft #sum(gasProduction)
 	gasProductionCost = float(inputDict['gasProductionCost'])
 
@@ -346,6 +200,8 @@ def work(modelDir, inputDict):
 		f.write('GEN: ' + str(random_seed_HiGHS) + '\n')
 
 	## Run REopt
+	# The Julia wrapper can return without writing a result after a failed solve.
+	Path(modelDir, 'results.json').unlink(missing_ok=True)
 	reopt_jl.run_reopt_jl(modelDir, 'reopt_input_scenario.json', run_with_sysimage=True, tolerance=0.0001, random_seed=random_seed_HiGHS)
 
 	## Load the REopt results 
@@ -355,7 +211,7 @@ def work(modelDir, inputDict):
 		outData.update(reoptResults) ## Update output file with reopt results
 		reoptErrorMsgs = reoptResults['Messages']['errors']
 	except FileNotFoundError:
-		raise Exception('REopt did not produce any results. An error may have occurred.')
+		raise RuntimeError('REopt failed to produce results.json for this run.')
 
 	if GENcheck == 'enabled':
 		try:
@@ -382,7 +238,8 @@ def work(modelDir, inputDict):
 	outData['adjustedDemand'] = list(adjusted_demand)
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
-	adjustedConsumptionCost = [float(a) * float(b) for a, b in zip(adjusted_demand, energy_rate_array)]
+	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if inputDict.get('useWholesaleJSONBool') else energy_rate_array
+	adjustedConsumptionCost = adjusted_demand * adjusted_rates
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
 	## Energy consumption savings ($) = Base Demand Cost - Adjusted Demand Cost
@@ -464,9 +321,8 @@ def work(modelDir, inputDict):
 	### Calculate the individual (GEN) contributions to the consumption and peak demand savings
 	#########################################################################################################################################################
 	## Calculate the monthly energy consumption savings for GEN technologies
-	GEN_consumption_savings_year1 = [float(a) * float(b) for a, b in zip(GEN_demand, energy_rate_array)]
-
-	GEN_consumption_savings_monthly = [sum(GEN_consumption_savings_year1[s:f]) for s, f in monthHours]
+	# A single generator accounts for the entire change in energy charges.
+	GEN_consumption_savings_monthly = monthlyEnergyConsumptionSavings
 
 	allDevices_consumption_savings_monthly = GEN_consumption_savings_monthly
 	allDevices_consumption_savings_total = sum(allDevices_consumption_savings_monthly)
