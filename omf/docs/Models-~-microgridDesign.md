@@ -34,7 +34,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Analysis Period (years) (`analysisYears`) | 25 | years (2-75) | Length of the financial analysis. |
 | Cost of Energy ($/kWh) (`energyCost`) | 0.1 | $/kWh | Blended energy rate. Not used when a URDB rate is used. |
 | Cost of Demand ($/kW) (`demandCost`) | 20 | $/kW per month | Blended monthly demand charge. Not used when a URDB rate is used. |
-| Wholesale Price ($/kWh) (`wholesaleCost`) | 0.034 | $/kWh | Price paid for energy exported to the grid. Set to 0 internally when Solar is Yes and "Solar power can be exported?" is No. |
+| Wholesale Price ($/kWh) (`wholesaleCost`) | 0.034 | $/kWh | Price paid for eligible wholesale exports. |
 | Value of Lost Load ($/kWh) (`value_of_lost_load`) | 100 | $/kWh | Cost REopt assigns to critical load not served during the specified outage. |
 | Use URDB Rate? (`urdbLabelSwitch`) | No | Yes/No | Yes uses the OpenEI Utility Rate Database tariff named in URDB Label instead of the blended rates. |
 | URDB Label (`urdbLabel`) | 5b75cfe95457a3454faf0aea | text | The rate ID at the end of a URDB rate URL, for example https://openei.org/apps/IURDB/rate/view/5b75cfe95457a3454faf0aea. |
@@ -55,7 +55,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Solar Maximum Power (kW) (`solarMax`) | 10000000 | kW | Largest PV size REopt may choose. |
 | Pre-existing Solar Size (kW) (`solarExisting`) | 0 | kW | Existing PV. It is included in the business-as-usual case, and the reported Total Solar includes it. |
 | Solar power can be curtailed? (`solarCanCurtail`) | Yes | Yes/No | Allows excess PV output to be curtailed. Also applied to wind. |
-| Solar power can be exported? (`solarCanExport`) | Yes | Yes/No | Allows export beyond the net-metering limit. Also applied to wind. When No, the wholesale price is set to 0. |
+| Solar power can be exported? (`solarCanExport`) | Yes | Yes/No | Permits net-metered and wholesale exports from PV and wind. No disables exports from both technologies, including existing PV. |
 | Solar MACRS Years (`solarMacrsOptionYears`) | 5 | 0, 5 or 7 years | Federal MACRS depreciation schedule; 0 disables accelerated depreciation. |
 | Solar ITC (%) (`solarItcPercent`) | 0.26 | fraction (0-1) | Federal investment tax credit for PV. |
 | Wind Cost ($/kW) (`windCost`) | 4898 | $/kW | Installed cost of new wind. |
@@ -103,7 +103,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 
 ### Input file formats
 
-The load file and optional critical load file are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are average kW for each hour (equal to kWh in that hour). Each column is one site. The model stops with an error if a selected file does not have 8760 rows.
+The load file and optional critical load file are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are gross site demand in kW for each hour, before onsite generation. Use the same load series when comparing scenarios with and without new PV. Each column is one site. The model stops with an error if a selected file does not have 8760 rows.
 
 Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`:
 
