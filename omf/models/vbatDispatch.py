@@ -72,7 +72,9 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	"""
 	Perform pulp func processing for the vbat dispatch model.
 	"""
-	alpha = 1-(1/(float(inputDict["capacitance"])*float(inputDict["resistance"])))  #1-(deltaT/(C*R)) hourly self discharge rate
+	# Use the same positive hourly thermal retention as stacked dispatch.
+	timeConstant = float(inputDict["capacitance"]) * float(inputDict["resistance"])
+	alpha = np.exp(-1 / timeConstant)
 
 	## Set the random seed in PuLP optimizer. See https://github.com/coin-or/pulp/issues/545#issuecomment-1355737609
 	if inputDict['set_random_numbers'] == 'Yes':
