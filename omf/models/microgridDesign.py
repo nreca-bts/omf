@@ -1210,8 +1210,28 @@ def _tests():
 	new(modelLoc)
 	# Pre-run.
 	renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
+	# Use fixed resource inputs for the integration solve.
+	from unittest.mock import patch
+	solve = reopt_jl.run_reopt_jl
+	def solve_with_fixed_resources(model_dir, input_file, **options):
+		scenario_path = pJoin(model_dir, input_file)
+		with open(scenario_path) as f:
+			scenario = json.load(f)
+		day = [0] * 6 + [0.1, 0.25, 0.45, 0.65, 0.8, 0.9, 0.9, 0.8, 0.65, 0.45, 0.25, 0.1] + [0] * 6
+		scenario['PV']['production_factor_series'] = day * 365
+		# REopt otherwise requests these grid profiles from Cambium.
+		scenario['ElectricUtility']['emissions_factor_series_lb_CO2_per_kwh'] = [1.0]
+		scenario['ElectricUtility']['renewable_energy_fraction_series'] = [0.2]
+		with open(scenario_path, 'w') as f:
+			json.dump(scenario, f)
+		return solve(model_dir, input_file, **options)
+
+	with patch.object(reopt_jl, 'run_reopt_jl', solve_with_fixed_resources):
+		__neoMetaModel__.runForeground(modelLoc)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		report = json.load(f)
+	assert len(report['powerPV1']) == 8760
+	assert report['pvYearOneEnergyProduced1'] > 0
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 
