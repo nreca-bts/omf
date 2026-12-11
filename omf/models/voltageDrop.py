@@ -559,17 +559,29 @@ def _readDump(path):
 		return {row[0]: [math.sqrt(float(row[i]) ** 2 + float(row[i + 1]) ** 2) for i in (1, 3, 5)] for row in reader}
 
 def _nominalVolts(tree, names):
-	"""Read a node's nominal voltage, inheriting it from the parent bus for child loads and meters."""
-	tree = _gridlabNames(tree)
-	buses, _ = _topology(tree)
-	named = {ob['name']: ob for ob in tree.values() if 'name' in ob}
-	feedVoltage = next((gldToDss._num(ob, 'nominal_voltage', 'V', 1) for ob in tree.values()
+	"""Resolve voltage bases for solver objects and the solar map's named measurement records."""
+	circuit = _gridlabNames(tree)
+	records = [circuit.get(key, ob) for key, ob in tree.items()]
+	named = {ob['name'].strip("'\""): ob for ob in records if 'name' in ob}
+	feedVoltage = next((gldToDss._num(ob, 'nominal_voltage', 'V', 1) for ob in records
 		if ob.get('bustype', '').upper().startswith('SWING')), None)
+	bases = {}
 	nominals = {}
 	for name in names:
-		ob = named.get(name, {})
-		bus = named.get(buses.get(name), {})
-		nominals[name] = gldToDss._num(ob, 'nominal_voltage', 'V') or gldToDss._num(bus, 'nominal_voltage', 'V') or feedVoltage
+		node = name
+		path = set()
+		while node in named and node not in bases:
+			if node in path:
+				raise ValueError(f'GridLAB-D node parent cycle at {node}.')
+			path.add(node)
+			base = gldToDss._num(named[node], 'nominal_voltage', 'V')
+			if base:
+				bases[node] = base
+				break
+			parent = named[node].get('parent')
+			node = parent.strip("'\"") if isinstance(parent, str) else None
+		nominals[name] = bases.get(node, feedVoltage)
+		bases.update(dict.fromkeys(path, nominals[name]))
 	return nominals
 
 
