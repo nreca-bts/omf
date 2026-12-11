@@ -281,6 +281,16 @@ def work(modelDir, inputDict):
 				   'vbatDispatch_inputs_hp.json', 'vbatDispatch_results_hp.json',
 				   'vbatDispatch_inputs_wh.json', 'vbatDispatch_results_wh.json',
 				   'random_seeds.csv']
+	thermal_suffixes = ['_wh', '_ac', '_hp']
+	inputPaths = {Path(modelDir, name).resolve() for key, name in inputDict.items()
+		if key.endswith('DataFileName') and name}
+	thermalDemandFiles = {}
+	for suffix in thermal_suffixes:
+		name = 'vbat_demand' + suffix + '.csv'
+		while Path(modelDir, name).resolve() in inputPaths:
+			name = 'derived_' + name
+		thermalDemandFiles[suffix] = name
+		inputFileNames.append(name)
 	for FileName in inputFileNames:
 		try:
 			os.remove(pJoin(modelDir, FileName))
@@ -570,7 +580,6 @@ def work(modelDir, inputDict):
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'demandCurveDataFileName': inputDict['demandCurveDataFileName'],
 		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
 		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
 		'set_random_numbers': inputDict['set_random_numbers'],
@@ -580,7 +589,10 @@ def work(modelDir, inputDict):
 	}
 
 	## Define thermal variables that change depending on the thermal technology(ies) enabled by the user
-	thermal_suffixes = ['_ac', '_hp', '_wh'] ## heat pump, air conditioner, water heater - (Add more suffixes here after establishing inputs in the defaultInputs and derUtilityCost.html)
+	# Dispatch in priority order. Only the remaining grid-served site load can be
+	# shed. Neither a battery's charging load nor another thermal device's charge
+	# is part of the original load available to the next device.
+	remainingLoad = np.maximum(0., np.asarray(demand) - BESS - generator)
 	thermal_variables=['load_type','number_devices','power','capacitance','resistance','cop','setpoint','deadband','TESS_subsidy_ongoing','TESS_subsidy_onetime','random_seed_PuLP']
 	if member: ## The member pays for its devices' retrofits
 		thermal_variables += ['unitDeviceCost','unitUpkeepCost']
@@ -600,12 +612,17 @@ def work(modelDir, inputDict):
 			inputDict_vbatDispatch['setpoint'] = str((float(inputDict_vbatDispatch['setpoint'])-32.0)*(5/9))
 			inputDict_vbatDispatch['deadband'] = str(float(inputDict_vbatDispatch['deadband'])/1.8)
 
+			# Save each solver's own demand curve so its inputs can be replayed.
+			inputDict_vbatDispatch['demandCurveDataFileName'] = thermalDemandFiles[suffix]
+			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
+
 			## Save the vbatDispatch inputs
 			with open(pJoin(modelDir, 'vbatDispatch_inputs'+suffix+'.json'), 'w') as jsonFile:
 				json.dump(inputDict_vbatDispatch, jsonFile)
 			
 			## Run vbatDispatch for the thermal device
 			vbatResults = vb.work(modelDir,inputDict_vbatDispatch)
+			remainingLoad = np.maximum(0., remainingLoad - np.maximum(0., vbatResults['VBpower']))
 			
 			## Update the vbatResults to include subsidies (for easier usage later)
 			vbatResults['TESS_subsidy_onetime'] = float(inputDict_vbatDispatch['TESS_subsidy_onetime'])*int(inputDict['number_devices'+suffix])
@@ -651,7 +668,7 @@ def work(modelDir, inputDict):
 		charging_devices.append(device_name + '_charging') ## record the names of the TESS technologies that will be charging
 		
 	## Among the TESS devices available to charge, sort the devices according to the priority order.
-	priority_tech = ['vbatResults_wh_charging', 'vbatResults_ac_charging', 'vbatResults_hp_charging'] 
+	priority_tech = ['vbatResults' + suffix + '_charging' for suffix in thermal_suffixes]
 	available_priority_tech = [tech for tech in priority_tech if tech in charging_devices]
 
 	## Create a priority order mapping between the tech name (str) and an integer (0,1,2) so Python can work with it
@@ -1015,13 +1032,18 @@ def work(modelDir, inputDict):
 			costs_allyears_GEN[0] += retrofit_cost_GEN
 			retrofit_cost_total += retrofit_cost_GEN
 
-		## Thermal retrofit costs of the enabled devices (Savings Breakdown of Thermal Technology plot variables)
-		for suffix in ['_wh', '_ac', '_hp']:
+		## The member enrolls one of each enabled thermal device. Spread its
+		## annual upkeep across the months and pay its retrofit cost just once.
+		for suffix in thermal_suffixes:
 			costs_allyears_device = np.zeros(projectionLength)
 			if suffix in all_device_suffixes:
 				retrofit_cost = float(inputDict['unitDeviceCost'+suffix])
+				upkeep = float(inputDict['unitUpkeepCost'+suffix])
+				costs_year1_array += upkeep / 12
+				costs_allyears_array += upkeep
+				costs_allyears_device += upkeep
 				costs_allyears_device[0] += retrofit_cost
-				costs_allyears_TESS[0] += retrofit_cost
+				costs_allyears_TESS += costs_allyears_device
 				retrofit_cost_total += retrofit_cost
 			outData['costs_allyears'+suffix] = list(-1.0*(costs_allyears_device))
 
