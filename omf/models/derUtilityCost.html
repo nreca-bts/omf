@@ -258,33 +258,32 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Fuel Type<span class="classic">Type of fossil fuel used for the generator.</span></label>
+				{% set fuelType = allInputDataDict.fuel_type|default('3')|string %}
+				{% set fuelEfficiencies = {'1': 30, '2': 25, '3': 35, '4': 25} %}
 				<select id="fuel_type" onchange="loadDefaultParameters()" name="fuel_type">
 				<script type="text/javascript">
 					function loadDefaultParameters(){
 						var x = gebi('fuel_type').value;
+						gebi('thermal_efficiency').value = {{ fuelEfficiencies|tojson }}[x];
 						if (x == 1){ // Natural Gas
 							gebi('fuel_cost').value = '0.00386'; // units: $/cubic ft
-							gebi('thermal_efficiency').value = '30';
 							gebi('fuel_avail').value = '1000'; // units: cubic ft
 						} else if (x == 2){ // Propane
 							gebi('fuel_cost').value = '2.70'; // units: $/gal
-							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else if (x == 3) { // Diesel
 							gebi('fuel_cost').value = '3.80'; // units: $/gal
-							gebi('thermal_efficiency').value = '35';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else { // Gasoline
 							gebi('fuel_cost').value = '3.17'; // units: $/gal
-							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						}
 					}
 				</script>
-					<option value="1" {{ 'selected' if allInputDataDict.fuel_type == '1' }}>Natural Gas</option>
-					<option value="2" {{ 'selected' if allInputDataDict.fuel_type == '2' }}>Propane</option>
-					<option value="3" {{ 'selected' if allInputDataDict.fuel_type == '3' }}>Diesel</option>
-					<option value="4" {{ 'selected' if allInputDataDict.fuel_type == '4' }}>Gasoline</option>
+					<option value="1" {{ 'selected' if fuelType == '1' }}>Natural Gas</option>
+					<option value="2" {{ 'selected' if fuelType == '2' }}>Propane</option>
+					<option value="3" {{ 'selected' if fuelType == '3' }}>Diesel</option>
+					<option value="4" {{ 'selected' if fuelType == '4' }}>Gasoline</option>
 				</select>
 			</div>
 			<div class="shortInput utility">
@@ -297,7 +296,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Efficiency (%)<span class="classic">Specify the efficiency of the generator.</span></label>
-				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default('35')}}" required="required"/>
+				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default(fuelEfficiencies[fuelType])}}" required="required"/>
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">Retrofit Cost ($)<span class="classic">Specify the cost to enable the generator for utility control.</span></label>
