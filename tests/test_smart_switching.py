@@ -48,6 +48,8 @@ class SmartSwitchingTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             glm = Path(directory) / 'test.glm'
             glm.write_text('''clock { timezone UTC0; }
+object node { name source; phases AN; nominal_voltage 120; bustype SWING; }
+object node { name service; phases AN; nominal_voltage 120; }
 object overhead_line { name 01; from source; to service; phases AN; }
 object overhead_line { name 02; from service; to house; phases AN; }
 object meter { name house; phases AN; nominal_voltage 120; }
