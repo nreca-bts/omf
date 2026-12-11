@@ -22,9 +22,9 @@ Click **Run Model**. With the default 200-second threshold, the example has 363 
 | SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.21875 |
 | CAIDI | Minutes per sustained customer interruption | 66.59780 | 84.68376 |
 | ASAI | Fraction of customer service time available | 0.99976 | 0.99980 |
-| MAIFI | Momentary interruptions per customer per year | 106.45833 | 41.44792 |
+| MAIFI | Momentary interruptions per customer per year | 106.45833 | 38.64583 |
 
-FLISR isolated 830 faults and could not isolate 218. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
+FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
 ### Inputs
 
@@ -40,7 +40,7 @@ All inputs are under **Model Specifications**.
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Enter the feeder customer count as a positive integer. The model uses this count for SAIDI, SAIFI, MAIFI and ASAI. |
 | Sustained Threshold (s) (`sustainedOutageThreshold`) | 200 | seconds | Enter a nonnegative value. Decimals are allowed. Longer outages count as sustained. Outages at or below the threshold count as momentary. |
 | Cause Filter (`causeFilter`) | 0 | - | Map only. `0` shows all causes. Any other value shows only outages whose Cause matches it exactly, for example `bird`. |
-| Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also gives every generated fault this component type. |
+| Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also limits fault placement to feeder lines of the selected types with outage history. |
 | Fault Type Filter (`faultTypeFilter`) | All Faults (`All`) | - | Map only. Shows only outages with this GridLAB-D fault code, for example `SLG-A`, `DLG-BC`, `LL-AB`, `TLG`, `OC-A`, `OC2-AB` or `OC3`. |
 | Minimum Time Filter (`timeMinFilter`) | `2000-01-01 00:00:01` | `YYYY-MM-DD HH:MM:SS` | Map only. Earliest outage Finish time shown. |
 | Maximum Time Filter (`timeMaxFilter`) | `2000-12-15 00:00:30` | `YYYY-MM-DD HH:MM:SS` | Map only. Latest outage Finish time shown. |
@@ -124,17 +124,17 @@ A 10-minute sustained outage affecting 20 meters contributes 200 customer-minute
 
 The model estimates restoration independently for each fault. It reuses the result for repeated faults on the same line within a run.
 
-1. Match `Object Name` to a feeder line. Start with the original feeder topology and exclude links marked open.
-2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections and check that the fault stays isolated.
+1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Exclude links marked open or with all modeled phases open.
+2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
 3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. Keep any meter the model cannot match to a powered node.
 4. Recalculate all five indices using the remaining interruptions and the original reporting years.
 
 ### Synthetic fault generation
 
-Both methods build frequency tables from the input rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
+Both methods need Start, Finish, Location, Component Type and Fault Type. They preserve meter IDs as text and skip rows with no location, no component type or a blank or `None` fault type when sampling and fitting durations. Recorded metrics still include all rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
 
 - The Simple Method copies the Location, Component Type and Meters Affected of one input row, choosing each combination as often as it occurs in the input. Its faults therefore sit exactly on input outage locations.
-- The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and projects it onto the nearest feeder line segment, including the endpoints. Meters Affected is copied from the first input outage on the nearest line that had an outage, and Component Type is the Component Type Filter.
+- The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and projects it onto the nearest feeder line segment, including the endpoints. With fewer than four events it uses the farthest available neighbor. If any grid points have zero neighbor distance, they share all the probability equally. Meters Affected is copied from the first input outage on the nearest line that had an outage, and Component Type comes from the projected feeder line.
 
 Durations are drawn in one of these ways, depending on Duration Distribution Generator:
 
@@ -156,9 +156,7 @@ The generated faults are drawn on the map and on their own timeline as set by Da
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Their indices are only printed to the server log.
   - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. It associates recorded outages with the closest line within 0.0001 degrees. If no line has a matching outage, the generated meter list is empty.
-  - The Lattice Method needs a Component Type Filter that names a component type found in the outage file. With All Components, or with Triplex Line on the default file, the run stops with a KeyError. On the default data it takes about 45 seconds for 1,000 faults. The Simple Method takes a few seconds.
-  - The Simple Method is meant to skip rows whose Fault Type is `None`, but pandas 2 and later reads `None` as a blank cell, so those rows (29 in the default file) are used.
-  - A blank Location or Component Type cell stops the Simple Method with a KeyError.
+  - The Lattice Method requires a component type present in both the feeder and the outage file. All Components includes each such line type.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 
 ## Related Models

@@ -5,6 +5,7 @@ as GridLAB-D files, OpenDSS files, and OMF feeder trees.
 
 import datetime, copy, os, re, warnings, json, platform
 from functools import reduce
+from pathlib import Path
 import networkx as nx
 import omf
 from omf.solvers.opendss import dssConvert
@@ -91,6 +92,18 @@ def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 		json.dump(omd, outFile, indent=4)
 
 
+def _attachmentPaths(directory, attachments):
+	"""Resolve all feeder-supplied filenames before writing any attachments."""
+	root = Path(directory).resolve()
+	paths = {}
+	for name in attachments:
+		path = (root / name).resolve()
+		if Path(name).is_absolute() or path == root or not path.is_relative_to(root):
+			raise ValueError(f'Invalid feeder attachment path: {name!r}')
+		paths[name] = path
+	return paths
+
+
 def omdToGlm(omdPath, outDir):
 	''' Write an .omd to a .glm and associated files. '''
 	# Read the omd
@@ -98,8 +111,8 @@ def omdToGlm(omdPath, outDir):
 		omd = json.load(f)
 	# Write attachments and glm.
 	attachments = omd.get('attachments','')
-	for attach in attachments:
-		with open(os.path.join(outDir, attach),'w') as attachFile:
+	for attach, path in _attachmentPaths(outDir, attachments).items():
+		with open(path, 'w') as attachFile:
 			attachFile.write(attachments[attach])
 	# Write the glm.
 	glmString = sortedWrite(omd['tree'])
@@ -130,26 +143,19 @@ def getMaxKey(inTree):
 def insert(tree, gridlabdObject, index=None):
 	''' Add an object to the tree; if index=None put it on the end.
 	WARNING: the tree will be modified in-place. Consider making a copy.deepcopy of the original tree. '''
-	if index == None:
-		tree[str(getMaxKey(tree) + 1)] = gridlabdObject	
-	elif tree.get(str(index), None) is None:
-		tree[str(index)] = gridlabdObject
-	else:
-		swap = tree[str(index)]
-		tree[str(index)] = gridlabdObject
-		tree = insert(tree, swap, index + 1)
+	# GLM keys are integers, JSON keys strings. Never create both 0 and "0":
+	# serializing such a tree would silently overwrite one object.
+	index = (getMaxKey(tree) + 1 if tree else 0) if index is None else int(index)
+	while index in tree or str(index) in tree:
+		key = index if index in tree else str(index)
+		gridlabdObject, tree[key] = tree[key], gridlabdObject
+		index += 1
+	tree[index if isinstance(next(iter(tree), None), int) else str(index)] = gridlabdObject
 
 
 def rekey(tree):
-	''' Update the keys in the tree to be continues integers (cast as strings for web-safety). '''
-	rekeyedTree = {}
-	sortedKeys = tree.keys()
-	sortedKeys = [int(x) for x in sortedKeys]
-	sortedKeys.sort()
-	sortedKeys = [str(x) for x in sortedKeys]
-	for index, key in enumerate(sortedKeys):
-		rekeyedTree[str(index)] = tree[key] 
-	return rekeyedTree
+	"""Return consecutive string keys in numeric order for GLM or JSON trees."""
+	return {str(i): tree[key] for i, key in enumerate(sorted(tree, key=int))}
 
 
 def adjustTime(tree, simLength, simLengthUnits, simStartDate):
@@ -439,7 +445,10 @@ def treeToNxGraph(inTree, digraph=False):
 	defaultCoords = calcDefaultCoords(inTree)
 	for key in inTree:
 		item = inTree[key]
-		# This check is why configuration objects never get coordinates. Or maybe this is intentional because configuration objects are added later?
+		# Unnamed links still connect their endpoints. Use the same name as
+		# the OpenDSS converter without changing the source feeder.
+		if 'from' in item and 'to' in item and 'name' not in item:
+			item = dict(item, name=f"{item['object']}_{key}")
 		if 'name' in item.keys():
 			item_name = item['name']
 			if 'parent' in item.keys():
@@ -565,17 +574,18 @@ def _tokenizeGlm(inputStr, filePath=True):
 			data = glmFile.read()
 	else:
 		data = inputStr
-	# Get rid of http for stylesheets because we don't need it and it conflicts with comment syntax.
-	data = re.sub(r'http:\/\/', '', data)  
-	# Strip comments.
-	data = re.sub(r'\/\/.*\n', '', data)
-	# Also strip non-single whitespace because it's only for humans:
-	data = data.replace('\n','').replace('\r','').replace('\t',' ')
-	# Tokenize around semicolons, braces and whitespace.
-	tokenized = re.split(r'(;|\}|\{|\s)',data)
-	# Get rid of whitespace strings.
-	basicList = [x for x in tokenized if x != '' and x != ' ']
-	return basicList
+
+	# A delimiter or comment marker inside a quoted GLM value is literal.
+	# Keep quoted values intact, including whitespace and escaped quotes.
+	pattern = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/(?!/)|[^\s;{}"'/])+|//[^\r\n]*|[;{}]'''
+	# Directives can end at a newline without a semicolon, as in IEEE-13.glm.
+	tokens = []
+	for line in data.splitlines():
+		parts = [t for t in re.findall(pattern, line) if not t.startswith('//')]
+		if parts and parts[0] in ('#set', '#define', '#include') and parts[-1] != ';':
+			parts.append(';')
+		tokens.extend(parts)
+	return tokens
 
 
 def _parseTokenList(tokenList):
@@ -623,7 +633,7 @@ def _parseTokenList(tokenList):
 			# Special code for those ugly schedule objects:
 			while fullToken[-1] not in ['}']:
 				fullToken.append(tokenList.pop(0))
-			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-2])}
+			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':
 			# Special code for the weirdo class objects:

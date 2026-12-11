@@ -788,7 +788,7 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Outage Start Hour<span class="classic">A major outage is added starting at this hour. Specify an hour greater than 0 but less than 8760 to trigger optimization for resilience and include fossil generation. If 0 is entered, the model will run an economic optimization without fossil generation.</span></label>
+				<label class="tooltip">Outage Start Hour<span class="classic">Enter 1 through 8760 to model an outage starting at that hour. Enter 0 for no outage. The generator can still run if allowed outside outages.</span></label>
 				<input type="number" id="outage_start_hour" name="outage_start_hour" value="{{allInputDataDict.outage_start_hour}}" min="0" max="8760" required="required"/>
 			</div>
 			<div class="shortInput">

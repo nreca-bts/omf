@@ -454,6 +454,7 @@ def _readNode(feederId, modelDir):
 	x_pixel_range = 1200
 	y_pixel_range = 800
 	cymnode = {}
+	x_scale = y_scale = 0
 	struct = {"name": None, "latitude": None, "longitude": None}
 
 	node_db = _csvToDictList(pJoin(modelDir, "cymeCsvDump", "CYMNODE.csv"), feederId)
@@ -466,13 +467,12 @@ def _readNode(feederId, modelDir):
 	else:
 		x = [float(row["X"]) for row in node_db]
 		y = [float(row["Y"]) for row in node_db]
-		try:
-			x_scale = x_pixel_range / (max(x) - min(x))
-			x_b = -x_scale * min(x)
-			y_scale = y_pixel_range / (max(x) - min(y))
-			y_b = -y_scale * min(y)
-		except:
-			x_scale, x_b, y_scale, y_b = (0, 0, 0, 0)
+		# A straight feeder can have a zero span on just one axis.
+		x_span, y_span = max(x) - min(x), max(y) - min(y)
+		x_scale = x_pixel_range / x_span if x_span else 0
+		y_scale = y_pixel_range / y_span if y_span else 0
+		x_b = -x_scale * min(x)
+		y_b = -y_scale * min(y)
 		for row in node_db:
 			row["NodeId"] = _fixName(row["NodeId"])
 			if row["NodeId"] not in cymnode:
@@ -1312,7 +1312,7 @@ def _readEqConductor(feederId, modelDir):
 	)  # Stores information found in CYMEQCONDUCTOR in the equipment database
 	struct = {
 		"name": None,  # Information structure for each object found in CYMEQCONDUCTOR
-		"rating.summer_continuous": None,
+		"rating.summer.continuous": None,
 		"geometric_mean_radius": None,
 		"resistance": None,
 	}
@@ -1330,7 +1330,7 @@ def _readEqConductor(feederId, modelDir):
 			if eq_id not in data_dict.keys():
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
-				data_dict[eq_id]["rating.summer_continuous"] = row["FirstRating"]
+				data_dict[eq_id]["rating.summer.continuous"] = row["FirstRating"]
 				data_dict[eq_id]["geometric_mean_radius"] = (
 					float(row["GMR"]) * m2ft / 100
 				)
@@ -1459,7 +1459,7 @@ def _readUgConfiguration(feederId, modelDir):
 	# Defaults, need defaults for all values
 	struct = {
 		"name": None,
-		"rating.summer_continuous": None,
+		"rating.summer.continuous": None,
 		"outer_diameter": 0.0640837,
 		"conductor_resistance": 14.87200,
 		"conductor_gmr": 0.020800,
@@ -1515,7 +1515,7 @@ def _readUgConfiguration(feederId, modelDir):
 			if eq_id not in data_dict.keys():
 				data_dict[eq_id] = copy.deepcopy(struct)
 				data_dict[eq_id]["name"] = eq_id
-				data_dict[eq_id]["rating.summer_continuous"] = row["FirstRating"]
+				data_dict[eq_id]["rating.summer.continuous"] = row["FirstRating"]
 				data_dict[eq_id]["outer_diameter"] = row.get(
 					"OverallDiameter", 0.0640837
 				)
@@ -2387,6 +2387,8 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 						cymeqconductor[olc]["geometric_mean_radius"]
 					),
 				}
+				if cymeqconductor[olc]["rating.summer.continuous"]:
+					ohl_conds[olc]["rating.summer.continuous"] = cymeqconductor[olc]["rating.summer.continuous"]
 			else:
 				print("There is no conductor spec for ", olc, " in the equipment database provided.\n")
 
@@ -2494,6 +2496,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 				"object": "underground_line_conductor",
 				"name": ulc + "cond",
 			}
+
+			if cable_dict["rating.summer.continuous"]:
+				ugl_conds[ulc + "cond"]["rating.summer.continuous"] = cable_dict["rating.summer.continuous"]
 
 			to_copy = [
 				"conductor_resistance",
@@ -2664,13 +2669,12 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 						"phases": dev_dict["phases"],
 						"from": dev_dict["from"],
 						"to": dev_dict["to"],
-						"length": "{:0.6f}".format(ref_dict["length"]),
+						"length": "{:0.6f}".format(cymundergroundline[dev_key]["length"]),
 						"configuration": config_name,
 					}
 					split_parallel(ugls, dev_key, struct, node)
 
 					# Create switch dictionaries
-					gableid = ref_dict["cable_id"]
 		elif dev_dict["device_type"] == 13:
 			if dev_key not in cymswitch.keys():
 				print("There is no switch spec for  ", dev_key, " in the network database provided.\n")
@@ -2767,7 +2771,7 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 					"to": dev_dict["to"],
 				}
 				equipmentId = cymreactor[dev_key]["configuration"]
-				Zohms = float(reactors[dev_key][equipmentId]["reactance"])
+				Zohms = float(cymeqreactor[equipmentId]["reactance"])
 				for ph in reactors[dev_key]["phases"]:
 					reactors[dev_key]["phase_" + ph + "_reactance"] = "{:0.6f}".format(
 						Zohms

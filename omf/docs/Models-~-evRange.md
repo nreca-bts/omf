@@ -25,7 +25,7 @@ There are no file uploads.
 
 **EV Range Map.** An 800-pixel-tall interactive map, initially centred on the contiguous United States at zoom level 4, with a scale bar.
 
-- Fuel Stations: one marker per station, grouped into numbered clusters when zoomed out. Clusters split into individual markers at zoom level 12 and closer. Clicking a marker shows the station name, street address, city and state.
+- Fuel Stations: one marker per distinct location, grouped into clusters that count locations when zoomed out. Clusters split into individual markers at zoom level 12 and closer. Clicking a marker shows the name, street address, city and state of every station at that location.
 - Coverage Polygon: the area within the chosen radius of at least one station, shaded green at 20% opacity with a green outline. There is one shape for the contiguous US and, where stations exist, one each for Alaska, Hawaii and Puerto Rico.
 - A layer control in the top-right corner turns the Fuel Stations and Coverage Polygon layers on and off.
 
@@ -36,7 +36,7 @@ The raw output files hold the same data: the station list (`fuel_stations`), the
 1. **Station data.** Without a refresh, the model reads `omf/static/ev_fueling_stations.json`. With a refresh, it calls `https://developer.nlr.gov/api/alt-fuel-stations/v1.json` with `access=public`, `fuel_type=ELEC` and all networks, charging levels and connector types, keeps only the station name, latitude, longitude, street address, city and state, and saves the result over the stored file.
 2. **Regions.** Stations are split by state into the contiguous US (all states other than AK, HI and PR), Alaska, Hawaii and Puerto Rico.
 3. **Range rings.** Convert the radius to metres by multiplying by 1,609.344. Compute 64 points at equally spaced bearings on the WGS84 ellipsoid around each distinct location. Split any ring that crosses the antimeridian at 180° longitude.
-4. **Union.** Merge the rings in each region and return the resulting shapes as a GeoJSON FeatureCollection. Stations with invalid or missing coordinates are excluded from both the markers and the polygons. Co-located stations retain individual markers.
+4. **Union.** Merge the rings in each region and return the resulting shapes as a GeoJSON FeatureCollection. Stations with invalid or missing coordinates are excluded from both the markers and the polygons. Co-located stations share one scrollable popup. The station count above the map includes every station.
 
 ## Assumptions and Limitations
 

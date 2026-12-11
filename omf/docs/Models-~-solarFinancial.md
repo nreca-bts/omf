@@ -93,7 +93,7 @@ Both modes use Tilt, Azimuth and Annual Array Degradation. The remaining advance
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Max Power Temperature Coefficient (%/°C) (`gamma`) | -0.45 | %/°C | Not used by the calculation (see Limitations). |
-| Tracker Rotation Limit (degrees) (`rotlim`) | 45 | degrees | Maximum tracker rotation from horizontal. Only affects tracking arrays. |
+| Tracker Rotation Limit (degrees) (`rotlim`) | 45 | degrees | Maximum tracker rotation from horizontal, 0 to 90 degrees. |
 | Tracking Mode (`trackingMode`) | Fixed open rack (0) | - | PVWatts array types are fixed open rack (0), fixed roof mount (1), single-axis (2), single-axis with backtracking (3) and two-axis (4). |
 | Tilt (degrees) (`tilt`) | 45 | degrees | Tilt from horizontal, 0° to 90°. Use `-` for the absolute site latitude. For single-axis tracking this sets the axis tilt. |
 | Azimuth (degrees) (`azimuth`) | 180 | degrees | Direction the array faces, 0 to 360. 180 is due south. |

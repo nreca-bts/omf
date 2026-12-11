@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from sklearn import linear_model
 import logging
+from contextlib import closing
 from pathlib import Path
 
 
@@ -54,12 +55,17 @@ def hosting_cap(
 
     """
 
-    # logging Setup
-    logging.basicConfig(filename=Path(input_csv_path).parent.absolute() / 'mohca_sandia.log',
-        encoding="utf-8",
-        level=logging.DEBUG,
-        format='%(asctime)s - %(levelname)s - %(message)s')
-    logger = logging.getLogger(__name__)
+    # Keep the model log local to this call. Multiple models can run in the
+    # same process, and the first model's directory may already be gone.
+    log_path = Path(input_csv_path).parent / 'mohca_sandia.log'
+    with closing(logging.FileHandler(log_path, encoding='utf-8')) as handler:
+        handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+        logger = logging.Logger(__name__, logging.DEBUG)
+        logger.addHandler(handler)
+        return _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_est, logger)
+
+
+def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_est, logger):
     logger.info('*** Start of Run')
 
     t1 = time.perf_counter()
@@ -268,58 +274,26 @@ def hosting_cap(
 
         # fixed data may include nan - removing with this mask
         clean_df = fixed_data[~remaining_bad_data_mask].copy()
-        if ~has_input_q or has_static_pf:
+        use_q = has_input_q and not has_static_pf
+        # Keep large load changes, exclude voltage outliers and avoid PV
+        # generation hours when inferring the voltage response.
+        dp, dv = clean_df.p_diff.abs(), clean_df.v_diff.abs()
+        fit = (dp > dp.quantile(.25)) & (dv < dv.quantile(.99))
+        if use_q:
+            fit &= clean_df.pf_diff > clean_df.pf_diff.quantile(.10)
+        hours = clean_df['datetime'].dt.hour
+        if has_pv:
+            fit &= (hours <= 5) | (hours >= 20)
+        daytime = (hours >= 9) & (hours < 15)
+        if fit.sum() < (2 if use_q else 1) or not daytime.any():
+            logger.warning("Skipped busname %r: insufficient fit or daytime samples", bus_name)
+            data_all.append([bus_name, 'E03'])
+            n_skipped += 1
+            continue
 
-            # static_pf_val from static PF
-            if has_static_pf:
-                static_pf_val = fixed_data['pf_diff'].mean()
-
-            # skip processing
-            warning_str = (
-                f"Warning in hosting_cap():  busname '{bus_name}' " +
-                "- Processing as no input Q or static PF"
-            )
-            logger.warning(warning_str)
-
-        if has_input_q and not has_static_pf:
-            # Filter points to fit according to quantiles
-            # only large changes in P (larger than 25 quantile)
-            filter_1 = (
-                clean_df.p_diff > abs(clean_df.p_diff).quantile(.25)) \
-                | (
-                clean_df.p_diff < -abs(clean_df.p_diff).quantile(.25))
-
-            # only large changes in PF (larger than 10th quantile)
-            filter_2 = (
-                clean_df.pf_diff > abs(clean_df.pf_diff).quantile(.10)) \
-                | (
-                clean_df.pf_diff < -abs(clean_df.pf_diff).quantile(.10)) \
-                & filter_1
-
-            # remove large dV outliers (inside 99th quantile)
-            filter_3 = (
-                clean_df.v_diff < abs(clean_df.v_diff).quantile(.99)) \
-                & (
-                clean_df.v_diff > -abs(clean_df.v_diff).quantile(.99)) \
-                & filter_2
-
-            # if customer has PV, the nighttime filter has to be added to the
-            # diff filters and applied before the regression
-            if has_pv:
-                logger.info('\n* Using Night hours')
-                before_sunrise = clean_df['datetime'].dt.hour <= 5
-                after_sunset = clean_df['datetime'].dt.hour >= 20
-                nighttime_mask = before_sunrise | after_sunset
-                filter_3 = filter_3 & nighttime_mask
-
-            # linear fit (bias term included)
-            filtered_powers = pd.concat(
-                [
-                    clean_df.p_diff[filter_3],
-                    clean_df.q_diff[filter_3]
-                ],
-                axis=1)
-            filtered_v_dif = clean_df.v_diff[filter_3]
+        if use_q:
+            filtered_powers = clean_df.loc[fit, ['p_diff', 'q_diff']]
+            filtered_v_dif = clean_df.v_diff[fit]
 
             # NOTE: changed to False 20241004
             f_pq = linear_model.LinearRegression(fit_intercept=False)
@@ -330,14 +304,7 @@ def hosting_cap(
             sigma_p = f_pq.coef_[0]
             sigma_q = f_pq.coef_[1]
 
-            # Calculate kW_max
-            clean_df['kw_max'] = (
-                1.05 * clean_df['v_base'] - clean_df['V']) \
-                / (sigma_p + (sigma_q*np.tan(np.arccos(der_pf))))
-
-        # Modifications for missing Q
-        # if has_static_pf: load_pf_est gets overwritten to the static PF
-        if ~has_input_q or has_static_pf:
+        else:
 
             warning_str = (
                 f"Warning in hosting_cap():  kVAR measurements for busname '{bus_name}' " +
@@ -346,38 +313,15 @@ def hosting_cap(
             )
             logger.warning(warning_str)
 
-            if has_static_pf:
-                # use static pf as load pf estimate
-                load_pf_est = static_pf_val
+            # Differences detect a constant PF. Its level, not its rate of
+            # change, determines this meter's reactive-to-real load ratio.
+            meter_pf = fixed_data['PF'].mean() if has_static_pf else load_pf_est
 
-            # Filter points to fit according to quantiles
-            # only large changes in P (larger than 25 quantile)
-            filter_1_noq = (
-                clean_df.p_diff > abs(clean_df.p_diff).quantile(.25)) \
-                | (
-                clean_df.p_diff < -abs(clean_df.p_diff).quantile(.25))
-
-            # remove large dV outliers (inside 99th quantile)
-            filter_3_noq = (
-                clean_df.v_diff < abs(clean_df.v_diff).quantile(.99)) \
-                & (
-                clean_df.v_diff > -abs(clean_df.v_diff).quantile(.99)) \
-                & filter_1_noq
-
-            # optional nighttime filter if customer has PV
-            if has_pv:
-                logger.info('\n* Using Night hours')
-                before_sunrise = clean_df['datetime'].dt.hour <= 5
-                after_sunset = clean_df['datetime'].dt.hour >= 20
-                nighttime_mask = before_sunrise | after_sunset
-                filter_3_noq = filter_3_noq & nighttime_mask
-
-            # apply filters
-            filtered_p_noq = clean_df.p_diff[filter_3_noq]
-            filtered_v_dif_noq = clean_df.v_diff[filter_3_noq]
+            filtered_p_noq = clean_df.p_diff[fit]
+            filtered_v_dif_noq = clean_df.v_diff[fit]
 
             # calculate the constant offset factor,
-            const_xrpf = (1+xr_est*np.tan(np.arccos(load_pf_est)))
+            const_xrpf = (1+xr_est*np.tan(np.arccos(meter_pf)))
 
             # apply to offset factor
             filtered_p_noq_offset = const_xrpf * filtered_p_noq
@@ -386,18 +330,15 @@ def hosting_cap(
             f_p_no_q = linear_model.LinearRegression(fit_intercept=False)
             f_p_no_q.fit(filtered_p_noq_offset.to_frame(), filtered_v_dif_noq)
 
-            sigma_p_noq = f_p_no_q.coef_[0]
+            sigma_p = f_p_no_q.coef_[0]
+            # The same X/R estimate used to separate P and Q sensitivity
+            # in the fit also applies to the inverter's reactive injection.
+            sigma_q = xr_est * sigma_p
 
-            # Calculate kW_max
-            clean_df['kw_max'] = (
-                1.05 * clean_df['v_base'] - clean_df['V']) \
-                / (sigma_p_noq)
+        rise_per_kw = sigma_p + sigma_q * np.tan(np.arccos(der_pf))
+        clean_df['kw_max'] = (vpu_upperbound * clean_df['v_base'] - clean_df['V']) / rise_per_kw
 
-        after_sunrise = clean_df['datetime'].dt.hour >= 9
-        before_sunset = clean_df['datetime'].dt.hour < 15
-        hours_of_interest_mask = after_sunrise & before_sunset
-
-        hc_kw = min(clean_df.kw_max[hours_of_interest_mask])
+        hc_kw = min(clean_df.kw_max[daytime])
         hc_kw = max(hc_kw, 0)  # Ensures negative HC set to zero
 
         # collect individual HC result
@@ -433,7 +374,6 @@ def hosting_cap(
     logger.info("HC calculated for: %d", n_hc_est)
     logger.info("Skipped: %d", n_skipped)
     logger.info('*** End of Run')
-    logging.shutdown()
 
     return hc_results
 
@@ -670,7 +610,8 @@ def fix_error_blocks(input_df, error_blocks, interpolation_threshold=4):
     """
     Fix error blocks, return data df and error_report df
     """
-    df = input_df.copy()
+    # Integer meter columns must accept both fractional replacements and NaN.
+    df = input_df.astype({k: float for k in ('P', 'Q', 'V') if k in input_df})
     block_report = {}
     block_n = 0
 
@@ -686,5 +627,10 @@ def fix_error_blocks(input_df, error_blocks, interpolation_threshold=4):
             block_report[block_n] = error_block
         block_n += 1
 
+    # A missing or out-of-range original voltage can have the wrong base.
+    # Use the repaired reading in both derived fields and the quality mask.
+    if error_blocks and 'v_base' in df:
+        get_v_base(df)
+        get_vpu(df)
     error_df = pd.DataFrame.from_dict(block_report, orient='index')
     return df, error_df

@@ -1,0 +1,118 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+from omf.models import derUtilityCost as der, wteFeasibility as wte
+
+
+class BillingTests(unittest.TestCase):
+    def bill(self, model, load, generation, tariff, *, charge=None, **options):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            model.new(path)
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            inputs.update(useWholesaleJSONBool=bool(tariff), enableBESS='Yes' if charge is not None else 'No',
+                          fossilGenerator='Yes', load_type_ac='0', load_type_hp='0', load_type_wh='0')
+            inputs.update(options)
+            np.savetxt(path / inputs['demandCurveDataFileName'], load)
+            (path / inputs['wholesaleRateStructureDataFileName']).write_text(json.dumps(tariff))
+            result = {'Messages': {'errors': []},
+                      'Generator': {'electric_to_load_series_kw': generation.tolist()},
+                      'ElectricUtility': {'electric_to_load_series_kw': (load - generation).tolist()}}
+            if charge is not None:
+                result['ElectricStorage'] = {'storage_to_load_series_kw': [0] * 8760, 'soc_series_fraction': [0] * 8760}
+                result['ElectricUtility']['electric_to_storage_series_kw'] = charge.tolist()
+
+            def solve(*args, **kwargs):
+                (path / 'results.json').write_text(json.dumps(result))
+
+            with patch.object(model.reopt_jl, 'run_reopt_jl', side_effect=solve), \
+                    patch.object(model.go.Figure, 'write_html'):
+                return model.work(path, inputs)
+
+    def test_hour_crossing_a_tier_boundary_is_split_and_february_resets(self):
+        load = np.zeros(8760)
+        load[[0, 1, 744]] = [9, 6, 9]
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'max': 10, 'rate': .10}, {'rate': .30}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, np.zeros(8760), tariff)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 10 * .10 + 5 * .30)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][1], 9 * .10)
+
+    def test_earlier_discharge_defers_a_later_tier_change(self):
+        load, generator = np.zeros(8760), np.zeros(8760)
+        load[:2], generator[0] = [9, 6], 3
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'max': 10, 'rate': .10}, {'rate': .30}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, generator, tariff)
+                self.assertAlmostEqual(bill['monthlyAdjustedEnergyConsumptionCost'][0], 10 * .10 + 2 * .30)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], .90)
+                self.assertAlmostEqual(bill['savings_consumption_GEN_allyears'][0], .90)
+
+    def test_tier_and_time_of_use_changes_reconcile_by_device(self):
+        load, generator, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[:2], generator[0], charge[1] = [9, 6], 3, 1
+        schedule = [[0] + [1] * 23] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'max': 10, 'rate': .10}, {'rate': .30}],
+                                           [{'max': 10, 'rate': .20}, {'rate': .40}]])
+        bill = self.bill(der, load, generator, tariff, charge=charge)
+        # Generation saves 3 kWh at 10 cents and moves 3 later kWh out of the 40-cent tier.
+        self.assertAlmostEqual(bill['savings_consumption_GEN_allyears'][0], .90)
+        self.assertAlmostEqual(bill['savings_consumption_BESS_allyears'][0], -.40)
+        self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], .50)
+
+    def test_battery_charging_sets_the_new_peak(self):
+        load, charge = np.zeros(8760), np.zeros(8760)
+        load[:2], charge[1] = [10, 9], 3
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .1}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 6}]])
+        for rates, expected in [(None, -100), (tariff, -12)]:
+            with self.subTest(json=bool(rates)):
+                bill = self.bill(der, load, np.zeros(8760), rates, charge=charge)
+                self.assertAlmostEqual(bill['monthlyPeakDemandSavings'][0], expected)
+                self.assertAlmostEqual(bill['savings_peakDemand_BESS_allyears'][0], expected)
+
+    def test_tiered_demand_savings_include_free_first_block(self):
+        load, output = np.zeros(8760), np.zeros(8760)
+        load[0], output[0] = 15, 7
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .1}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'max': 10, 'rate': 0}, {'rate': 3}]],
+                      demandweekdayschedule=schedule, demandweekendschedule=schedule,
+                      demandratestructure=[[{'max': 12, 'rate': 1}, {'rate': 2}]])
+        for model in (wte, der):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, output, tariff)
+                self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 5 * 3 + 12 * 1 + 3 * 2)
+                self.assertAlmostEqual(bill['monthlyAdjustedPeakDemandCost'][0], 8)
+                self.assertAlmostEqual(bill['savings_peakDemand_GEN_allyears'][0], 25)
+
+    def test_tariff_adjustments_apply_to_all_billed_components(self):
+        load, output = np.zeros(8760), np.zeros(8760)
+        load[0], output[0] = 10, 2
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .10, 'adj': .03}]],
+                      demandweekdayschedule=schedule, demandweekendschedule=schedule,
+                      demandratestructure=[[{'rate': 6, 'adj': -2}]],
+                      flatdemandmonths=[0] * 12, flatdemandstructure=[[{'rate': 1, 'adj': .25}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, output, tariff)
+                self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 1.30)
+                self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 52.50)
+                self.assertAlmostEqual(bill['monthlyTotalSavingsAdjustedService'][0], 2 * (5.25 + .13))

@@ -95,14 +95,245 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in copy.iterdir()), ['allInputData.json', 'case9.omt'])
         self.assertTrue((self.model / 'PID.txt').exists())
 
+    def test_network_editor_opens_requested_slot(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text(json.dumps(dict(json.loads(inputs.read_text()), networkName2='west')))
+        (self.model / 'west.omt').write_text('{"bus": {}}')
+        with patch.object(web, 'render_template', return_value='editor') as render:
+            self.assertEqual(self.client.get('/network/owner/tx/2').status_code, 200)
+            self.assertEqual(render.call_args.kwargs['networkName'], 'west')
+            self.assertEqual(render.call_args.kwargs['networkData'], {'bus': {}})
+        self.assertEqual(self.client.get('/network/owner/tx/3').status_code, 404)
+
+    def test_bad_editor_requests_leave_existing_files_and_slots_intact(self):
+        inputs = self.model / 'allInputData.json'
+        original = inputs.read_bytes()
+        feeder = self.model / 'a.omd'
+        feeder.write_text('{"tree": {}}')
+        for route, field in (('saveNetwork/owner/tx/case9/2', 'networkObjectJson'),
+                             ('saveFeeder/owner/tx/a/1', 'feederObjectJson')):
+            for data in ({}, {field: '{'}, {field: 'null'}, {field: '{}'}):
+                with self.subTest(route=route, data=data):
+                    self.assertEqual(self.post('/' + route, data).status_code, 400)
+                    self.assertEqual(inputs.read_bytes(), original)
+                    self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+                    self.assertEqual(feeder.read_text(), '{"tree": {}}')
+
+    def test_text_editor_preserves_line_endings_and_requires_explicit_content(self):
+        path = self.model / 'case.dss'
+        url = '/saveFile/owner/tx/case.dss'
+        for newline in ('\r\n', '\n'):
+            path.write_bytes(('old' + newline).encode())
+            self.assertEqual(self.post(url, {}).status_code, 400)
+            self.assertEqual(path.read_bytes(), ('old' + newline).encode())
+            self.assertEqual(self.post(url, {'fileContents': 'a\nb\r\n'}).status_code, 200)
+            self.assertEqual(path.read_bytes(), ('a' + newline + 'b' + newline).encode())
+        self.assertEqual(self.post(url, {'fileContents': ''}).status_code, 200)
+        self.assertEqual(path.read_bytes(), b'')
+
+    def test_duplicate_name_collision_does_not_replace_the_destination(self):
+        response = self.post('/duplicateModel/owner/tx/', {'newName': 'tx'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_weather_file_failure_ends_polling_and_reports_the_error(self):
+        (self.model / 'f.omd').write_text('{"tree": {}, "attachments": {}}')
+        with patch.object(web.weather, 'zipCodeToClimateName', side_effect=FileNotFoundError(2, 'Missing station')):
+            self.post('/climateChange/owner/f', {'modelName': 'tx', 'climateImportOption': 'tmyImport'})
+        self.assertFalse((self.model / 'WPID.txt').exists())
+        self.assertIn('Missing station', self.client.get('/checkConversion/tx/owner').get_json()['error'])
+
+    def test_matpower_import_keeps_unrelated_scripts(self):
+        other = self.model / 'analysis.m'
+        other.write_text('results = 1;')
+        response = self.post('/matpowerImport/owner', {'modelName': 'tx', 'networkNameM': 'case9',
+            'matFile': (io.BytesIO(b'case data'), 'case9.m')})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(other.read_text(), 'results = 1;')
+
+    def test_missing_scada_output_leaves_the_original_in_place(self):
+        feeder = self.model / 'a.omd'
+        feeder.write_text('{"tree": {}}')
+        samples = [(web.dt.datetime(2024, 1, 1, hour), 20) for hour in range(6)]
+        with patch.object(web.loadModelingScada, 'readScadaSamples', return_value=samples), \
+                patch.object(web.loadModelingScada, 'omfCalibrate'):
+            self.post('/scadaLoadshape/owner/a', {'modelName': 'tx', 'scadaFile': (io.BytesIO(b''), 'in.csv')})
+        self.assertTrue((self.model / 'error.txt').exists())
+        self.assertEqual(feeder.read_text(), '{"tree": {}}')
+
+    @patch.object(web.os, 'kill')
+    def test_cancel_conversion_only_signals_individual_workers(self, kill):
+        marker = self.model / 'ZPID.txt'
+        for pid in ('0', '-1', '1', 'bad', str(os.getpid())):
+            marker.write_text(pid)
+            web._cancel_pid_processes(self.model)
+            self.assertFalse(marker.exists())
+        kill.assert_not_called()
+        marker.write_text('12345678')
+        web._cancel_pid_processes(self.model)
+        kill.assert_called_once_with(12345678, web.signal.SIGTERM)
+
+    def test_feeder_upload_owns_its_slot_until_the_worker_finishes(self):
+        (self.model / 'error.txt').write_text('old AMI failure')
+        def upload(data):
+            return self.post('/gridlabdImport/owner', {'modelName': 'tx', 'feederNameG': 'first',
+                'glmFile': (io.BytesIO(data), 'first.glm')})
+        with patch.object(web, 'Process') as worker:
+            self.assertEqual(upload(b'original').status_code, 200)
+            self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
+            # Another tab may save an edit before the worker has recorded its PID.
+            self.post('/saveFile/owner/tx/notes.txt', {'fileContents': 'edit'})
+            self.assertEqual(upload(b'second').status_code, 423)
+            worker.return_value.start.assert_called_once()
+        self.assertEqual((self.model / 'first.glm').read_bytes(), b'original')
+
+    def test_failed_conversion_start_releases_the_slot(self):
+        self.assertEqual(self.post('/opendssImport/owner', {'modelName': 'tx'}).status_code, 400)
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+        with patch.object(web, 'Process', side_effect=OSError('cannot start')), \
+                patch.dict(web.app.config, TESTING=True), self.assertRaises(OSError):
+            self.post('/cimImport/owner', {'modelName': 'tx', 'cimFiles': (io.BytesIO(b'<a/>'), 'in.xml')})
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+        self.assertEqual(list(self.model.glob('cim_import_*')), [])
+
+    def test_scada_retry_does_not_remove_active_calibration(self):
+        calibration = self.model / 'calibration'
+        calibration.mkdir()
+        result = calibration / 'result.csv'
+        result.write_text('original')
+        with patch.object(web, 'Process') as worker:
+            response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx'})
+            self.assertEqual(response.status_code, 400)
+            self.assertTrue(result.exists())
+            (self.model / 'CPID.txt').write_text('4234')
+            response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx',
+                'scadaFile': (io.BytesIO(b'new'), 'in.csv')})
+            self.assertEqual(response.status_code, 423)
+            worker.assert_not_called()
+        self.assertEqual(result.read_text(), 'original')
+
+    def test_resubmission_cannot_overwrite_inputs_of_a_running_model(self):
+        (self.model / 'PPID.txt').write_text('123')
+        inputs = self.model / 'allInputData.json'
+        before = inputs.read_bytes()
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
+                'modelType': 'transmission', '_omfDeleteFile': 'case9.omt'})
+            self.assertEqual(response.status_code, 409)
+            start.assert_not_called()
+        self.assertEqual(inputs.read_bytes(), before)
+        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
+        inputs = self.model / 'allInputData.json'
+        (self.model / 'source.dss').write_text('new circuit')
+        for name in ('allInputData.json', 'case9.omt', 'data.omd', 'comm.omc'):
+            metadata = json.dumps({'fileName1': name})
+            inputs.write_text(metadata)
+            response = self.post('/loadFile/source.dss/tx/tx/1/owner/owner', {})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(inputs.read_text(), metadata)
+            self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_deleting_a_running_model_keeps_the_worker_and_its_files_together(self):
+        marker = self.model / 'PPID.txt'
+        marker.write_text('-999')
+        self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 409)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 302)
+        self.assertFalse(self.model.exists())
+
+    def test_home_lists_owned_and_public_models_from_the_data_root(self):
+        public = self.root / 'data/Model/public/demo'
+        public.mkdir(parents=True)
+        (public / 'allInputData.json').write_text('{"modelType":"transmission"}')
+        with patch.object(web, 'render_template', return_value='home') as render:
+            self.assertEqual(self.client.get('/').status_code, 200)
+        models = render.call_args.kwargs['models']
+        self.assertEqual({(item['owner'], item['name']) for item in models}, {('owner', 'tx'), ('public', 'demo')})
+
+    def test_share_resolves_login_spelling_and_deduplicates_accounts(self):
+        (self.root / 'data/User/Some.One@example.com.json').write_text('{"username":"Some.One@example.com"}')
+        form = {'user': 'owner', 'modelName': 'tx',
+                'email': ['Some.One@example.com', 'some.one@EXAMPLE.COM']}
+        self.assertEqual(self.post('/shareModel', form).get_json(), ['Some.One@example.com'])
+        form['email'] = 'OWNER'
+        self.assertEqual(self.post('/shareModel', form).status_code, 400)
+
+    def test_resending_an_invitation_preserves_shares_for_the_new_account(self):
+        email = 'invited@example.com'
+        path = self.root / 'data/User' / (email + '.json')
+        shares = {'owner': ['tx']}
+        path.write_text(json.dumps({'email': email, 'reg_key': 'old', 'readonly_models': shares}))
+        self.assertEqual(self.post('/new_user', {'email': email, 'resend': '1'}).data, b'Success')
+        new = json.loads(path.read_text())
+        self.assertNotEqual(new['reg_key'], 'old')
+        self.assertEqual(new['readonly_models'], shares)
+
+    def test_response_encoding_respects_disabled_gzip_and_ranges(self):
+        for header, status, encoding in [('br, gzip;q=0', 200, None), ('gzip', 200, 'gzip'), ('gzip', 206, None)]:
+            with web.app.test_request_context(headers={'Accept-Encoding': header}):
+                response = web.gzip_response(web.app.response_class('a' * 1000, status=status))
+                self.assertEqual(response.headers.get('Content-Encoding'), encoding)
+                if status == 200:
+                    self.assertIn('Accept-Encoding', response.vary)
+
+    def test_locked_updates_are_visible_when_the_lock_is_released(self):
+        path = self.model / 'note.txt'
+        path.write_text('old')
+        visible = []
+        def observe(file, mode):
+            if mode == web.fcntl.LOCK_UN:
+                visible.append(path.read_text())
+        with patch.object(web.fcntl, 'flock', side_effect=observe):
+            with web.locked_open(path, 'w') as file:
+                file.write('new')
+        visible.append(path.read_text())
+        self.assertEqual(set(visible), {'new'})
+
+    def test_blank_circuit_does_not_discard_a_running_import(self):
+        marker = self.model / 'ZPID.txt'
+        marker.write_text('123456')
+        for route in ('newBlankNetwork', 'newBlankFeeder'):
+            with self.subTest(route=route):
+                response = self.post('/' + route + '/owner', {'modelName': 'tx'})
+                self.assertEqual(response.status_code, 423)
+                self.assertEqual(marker.read_text(), '123456')
+                self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_comms_save_distinguishes_invalid_data_and_write_failures(self):
+        path = self.model / 'map.omc'
+        path.write_text('original')
+        headers = {'Origin': 'http://localhost:5001', 'X-CSRFToken': 'test-token'}
+        def save(data):
+            return self.client.post('/saveCommsMap/owner/tx/map/1', headers=headers, json=data)
+        self.assertEqual(save({}).status_code, 400)
+        self.assertEqual(path.read_text(), 'original')
+        network = {'type': 'FeatureCollection', 'features': []}
+        with patch.object(web.comms, 'saveOmc', side_effect=OSError('no space')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            self.assertEqual(save(network).status_code, 500)
+        self.assertEqual(save(network).status_code, 200)
+        self.assertEqual(json.loads(path.read_text()), network)
+
+    def test_fast_registration_can_retry_a_failed_email(self):
+        path = self.root / 'data/User/new@example.com.json'
+        url = '/fastNewUser/new@example.com'
+        with patch.object(web, '_send_email', side_effect=RuntimeError('mail unavailable')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            self.assertEqual(self.post(url, {}).status_code, 503)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.post(url, {}).status_code, 302)
+        self.assertEqual(json.loads(path.read_text())['username'], 'new@example.com')
+
     def test_tmy_import_replaces_existing_weather(self):
         feeder = {'tree': {'1': {'object': 'climate', 'name': 'old', 'tmyfile': 'old.tmy2'},
                 '2': {'object': 'csv_reader', 'name': 'weatherReader'}, '3': {'object': 'node', 'name': 'n1'}},
             'attachments': {'old.tmy2': 'x', 'weatherAirport.csv': 'x', 'schedules.glm': 'x'}}
         (self.model / 'f.omd').write_text(json.dumps(feeder))
-        # The import reads data/Climate/<city>.tmy2 from the working folder, which is omf/ on a server.
         self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(omfDir)
+        os.chdir(self.root)
         response = self.post('/climateChange/owner/f', {'modelName': 'tx', 'climateImportOption': 'tmyImport', 'zipCode': '64735'})
         self.assertEqual(response.status_code, 200)
         self.assertFalse((self.model / 'error.txt').exists())

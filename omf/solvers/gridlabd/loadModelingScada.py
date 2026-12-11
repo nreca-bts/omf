@@ -2,7 +2,7 @@
 Calibrate feeder load models against SCADA measurements and voltage observations for
 GridLAB-D simulations.
 """
-import csv, datetime as dt, json, tempfile, os, random, platform
+import csv, datetime as dt, json, tempfile, os, random, platform, re
 from os.path import join as pJoin
 import numpy as np
 import matplotlib
@@ -25,12 +25,20 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	for key in tree:
 		if tree[key].get("module","").lower() == "powerflow":
 			tree[key] = {"module":"powerflow","solver_method":solver}	
-	# Attach player.
-	classOb = {'omftype':'class player','argument':'{double value;}'}
+	# A feeder can already carry a previous calibration. Replace only
+	# the generated player and its substation recorder on reimport.
+	measurements = "measured_real_power,measured_reactive_power,measured_power"
+	for key, obj in list(tree.items()):
+		if obj.get('object') == 'player' and obj.get('name') == 'scadaLoads' and obj.get('property') == 'value':
+			del tree[key]
+		elif (obj.get('object') == 'recorder' and obj.get('property') == measurements
+				and obj.get('file') in ('caliSub.csv', 'caliSubCheck.csv')):
+			del tree[key]
 	playerOb = {"object":"player", "property":"value", "name":"scadaLoads", "file":"subScada.player", "loop":"0"}
 	maxKey = feeder.getMaxKey(tree)
 	playerKey = maxKey + 2
-	tree[maxKey+1] = classOb
+	if not any(obj.get('omftype') == 'class player' for obj in tree.values()):
+		tree[maxKey+1] = {'omftype':'class player','argument':'{double value;}'}
 	tree[playerKey] = playerOb
 	def player_power(value):
 		# Rectangular power is P+jQ. A GridLAB-D value ending in d is
@@ -43,33 +51,32 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 
 	for key, ob in tree.items():
 		if ob.get("object") in ("triplex_node", "triplex_load"):
-			phases = ("12",)
-			source = "power_"
+			phases = ("1", "2", "12")
+			sources = ("constant_power_", "power_", "base_power_")
 		elif ob.get("object") == "load":
 			phases = ("A", "B", "C")
-			source = "constant_power_"
+			sources = ("constant_power_", "base_power_")
 		else:
 			continue
 		# Only build a ZIP model for phases with an actual load. Keep
 		# junctions and loads without power measurements intact.
-		converted = {}
+		converted = ob.copy()
 		for phase in phases:
-			value = ob.get(source + phase)
-			if value in (None, ""):
-				value = ob.get("base_power_" + phase)
+			value = next((ob[p + phase] for p in sources if ob.get(p + phase) not in (None, "")), None)
 			if value in (None, ""):
 				continue
+			# Replace only the converted leg. Other phases may carry
+			# constant current or impedance loads that must survive.
+			for prefix in (*sources, "constant_current_", "constant_impedance_", "current_fraction_", "current_pf_"):
+				converted.pop(prefix + phase, None)
 			converted["base_power_" + phase] = player_power(value)
 			converted["impedance_pf_" + phase] = "0.98"
 			converted["power_pf_" + phase] = "0.90"
 			converted["impedance_fraction_" + phase] = "0.7"
 			converted["power_fraction_" + phase] = "0.3"
-		if converted:
-			for field in ("name", "parent", "phases", "load_class", "nominal_voltage", "latitude", "longitude"):
-				if field in ob:
-					converted[field] = ob[field]
-			converted["object"] = "triplex_load" if source == "power_" else "load"
-			tree[key] = converted
+			if ob["object"] == "triplex_node":
+				converted["object"] = "triplex_load"
+		tree[key] = converted
 	# Convert swing bus to a meter.
 	for key in tree:
 		if tree[key].get('bustype','').lower() == 'swing' and tree[key].get('object','') != 'meter':
@@ -82,19 +89,29 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			swingName = tree[key].get('name')
 	recOb = {"object": "recorder",
 		"parent": swingName,
-		"property": "measured_real_power,measured_reactive_power,measured_power",
+		"property": measurements,
 		"file": "caliSub.csv",
 		"interval": "3600"}
 	outputRecorderKey = maxKey + 3
 	tree[outputRecorderKey] = recOb
 	feeder.adjustTime(tree, simLength, simLengthUnits, simStartDate['Date'].strftime("%Y-%m-%d %H:%M:%S"))
+	# The calibration runs in a fresh directory. Supply feeder schedules,
+	# weather and other player files without restoring old calibration data.
+	attachments = feederJson.get('attachments') or {}
+	support = {}
+	for name, content in attachments.items():
+		if name != os.path.basename(name) or name in ('', '.', '..'):
+			raise ValueError(f'Invalid feeder attachment name: {name!r}')
+		if name in ('caliSub.csv', 'caliSubCheck.csv') or re.fullmatch(r'subScada(?:Calibrated\d*)?\.player', name):
+			continue
+		support[name] = content
 	# Run Gridlabd, calculate scaling constant.
 	def runPowerflowIter(tree,scadaSubPower):
 		'''Runs powerflow once, then iterates.'''
 		# Run initial powerflow to get power.
 		print("Starting calibration.")
 		print("Goal of calibration: Error: %s, Iterations: <%s, trim: %s"%(calibrateError[0], calibrateError[1], trim))
-		output = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+		output = gridlabd.runInFilesystem(tree, attachments=support, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		outRealPow = output["caliSub.csv"]["measured_real_power"][trim:simLength]
 		def measuredKw(watts):
 			# Compare real power across the same post-warmup samples on every pass.
@@ -126,7 +143,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 					playerFile.write(row)
 			tree[playerKey]["file"] = nextFile
 			tree[outputRecorderKey]["file"] = "caliSubCheck.csv"
-			nextOutput = gridlabd.runInFilesystem(tree, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+			nextOutput = gridlabd.runInFilesystem(tree, attachments=support, keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 			outRealPowIter = nextOutput["caliSubCheck.csv"]["measured_real_power"][trim:simLength]
 			lastFile = nextFile
 			nextFile = "subScadaCalibrated"+str(iteration)+".player"
@@ -154,7 +171,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	with open(pJoin(pJoin(workDir,"gridlabD"),lastFile)) as f:
 		playerString = f.read()
 	with open(pJoin(workDir,"calibratedFeeder.omd"),"w") as outJson:
-		feederJson["attachments"][lastFile] = playerString
+		feederJson["attachments"] = {**attachments, lastFile: playerString}
 		feederJson["tree"] = tree
 		json.dump(feederJson, outJson, indent=4)
 	return
@@ -192,28 +209,24 @@ def _processScadaData(workDir, scadaPath, simStartDate, simLengthUnits):
 def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simStartDate, simLength, simLengthUnits):
 	'''read voltage vectors of 3 different phases, run gridlabd, and attach output to the feeder.'''
 	try:
-		timeStamp = [simStartDate['Date']]
-		for x in range (1, 8760):
-			timeStamp.append(timeStamp[x-1] + dt.timedelta(hours=1))
-		firstDateTime = timeStamp[1]
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseAVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorA[x]))+"+0j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseBVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorB[x]))+"-"+str("%0.4f"%float(random.uniform(6449,6460)))+"j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseCVoltage.player"),"w") as voltFile:
-			for x in range(0, 8760):
-				timestamp = timeStamp[x]
-				voltage = str("%0.2f"%float(voltVectorC[x]))+"+"+str("%0.4f"%float(random.uniform(6449,6460)))+"j"
-				line = timestamp.strftime("%Y-%m-%d %H:%M:%S") + " " + simStartDate['timeZone'] + "," + str(voltage) + "\n"
-				voltFile.write(line)
+		# GridLAB-D records hourly for day-based runs. Keep the entire
+		# supplied history for later reuse, including leap-day readings.
+		step = 'hours' if simLengthUnits == 'days' else simLengthUnits
+		interval = dt.timedelta(**{step: 1})
+		required = dt.timedelta(**{simLengthUnits: simLength}) / interval
+		count = len(voltVectorA)
+		if count < required or len(voltVectorB) != count or len(voltVectorC) != count:
+			raise ValueError("Each voltage phase must cover the same simulation interval.")
+		firstDateTime = simStartDate['Date']
+		timeStamp = [firstDateTime + i * interval for i in range(count)]
+		players = {}
+		for phase, vector in zip('ABC', (voltVectorA, voltVectorB, voltVectorC)):
+			lines = []
+			for timestamp, value in zip(timeStamp, vector):
+				imaginary = '+0' if phase == 'A' else ('-' if phase == 'B' else '+') + f'{random.uniform(6449,6460):.4f}'
+				voltage = f'{float(value):.2f}{imaginary}j'
+				lines.append(f"{timestamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{voltage}\n")
+			players[f"phase{phase}Voltage.player"] = ''.join(lines)
 		with open(feederPath, "r") as jsonIn:
 			feederJson = json.load(jsonIn)
 			tree = feederJson.get("tree", {})
@@ -221,33 +234,21 @@ def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simS
 		for key in tree:
 			if tree[key].get('bustype','').lower() == 'swing':
 				swingName = tree[key].get('name')
-		# Attach player.
-		classOb = {'omftype':'class player','argument':'{double value;}'}
-		voltageObA = {"object":"player", "property":"voltage_A", "file":"phaseAVoltage.player", "loop":"0", "parent":swingName}
-		voltageObB = {"object":"player", "property":"voltage_B", "file":"phaseBVoltage.player", "loop":"0", "parent":swingName}
-		voltageObC = {"object":"player", "property":"voltage_C", "file":"phaseCVoltage.player", "loop":"0", "parent":swingName}
-		maxKey = feeder.getMaxKey(tree)
-		voltplayerKeyA = maxKey + 2
-		voltplayerKeyB = maxKey + 3
-		voltplayerKeyC = maxKey + 4
-		tree[maxKey+1] = classOb
-		tree[voltplayerKeyA] = voltageObA
-		tree[voltplayerKeyB] = voltageObB
-		tree[voltplayerKeyC] = voltageObC
-		# Adjust time and run output.
+		# A new voltage upload supersedes the previous three files, both
+		# when GridLAB-D writes the attachments and when saving the OMD.
+		feederJson['attachments'] = {**(feederJson.get('attachments') or {}), **players}
+		if not any(obj.get('omftype') == 'class player' for obj in tree.values()):
+			feeder.insert(tree, {'omftype':'class player','argument':'{double value;}'})
+		for phase in 'ABC':
+			filename = f"phase{phase}Voltage.player"
+			prop = f"voltage_{phase}"
+			for key, obj in list(tree.items()):
+				if obj.get('object') == 'player' and obj.get('file') == filename and obj.get('property') == prop:
+					del tree[key]
+			feeder.insert(tree, {'object':'player', 'property':prop, 'file':filename, 'loop':'0', 'parent':swingName})
 		feeder.adjustTime(tree, simLength, simLengthUnits, firstDateTime.strftime("%Y-%m-%d %H:%M:%S"))
-		output = gridlabd.runInFilesystem(tree, attachments=feederJson.get('attachments', {}), keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
-		# Write the output.
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseAVoltage.player")) as f:
-			playerStringA = f.read()
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseBVoltage.player")) as f:
-			playerStringB = f.read()
-		with open(pJoin(pJoin(workDir,"gridlabD"),"phaseCVoltage.player")) as f:
-			playerStringC = f.read()
+		gridlabd.runInFilesystem(tree, attachments=feederJson['attachments'], keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
 		with open(pJoin(workDir,"calibratedFeeder.omd"),"w") as outJson:
-			feederJson["attachments"]["phaseAVoltage.player"] = playerStringA
-			feederJson["attachments"]["phaseBVoltage.player"] = playerStringB
-			feederJson["attachments"]["phaseCVoltage.player"] = playerStringC
 			feederJson["tree"] = tree
 			json.dump(feederJson, outJson, indent=4)
 		return pJoin(workDir,"calibratedFeeder.omd"), True

@@ -110,53 +110,74 @@
 			L.DomEvent.disableClickPropagation(geoUpdateButton);
 			geoUpdateButton.type = 'submit';
 			geoUpdateButton.value = 'Save Updates';
-			geoUpdateButton.addEventListener('click', geoEdit);
+			geoUpdateButton.addEventListener('click', e => geoEdit(e, feature, layer));
 			popupContainer.appendChild(geoUpdateButton);
 			layer.bindPopup(popupContainer);
 		};
 	}
 
 	//Update geojson object on edit inline
-	function geoEdit(e){
+	function geoEdit(e, feature, layer) {
 		e.preventDefault();
-		let currentElementDiv = e.target.parentNode;
-		let nodeId = currentElementDiv.id;
-		let currentFeature = geojson.features.findIndex(getFeature, currentElementDiv);
-		let geoValues = [...currentElementDiv.getElementsByClassName("geoValue")];
-		//Update the properties in the geojson to the current text values
-		for (let key in geojson.features[currentFeature].properties) {
-			if (geojson.features[currentFeature].properties.hasOwnProperty(key)){
-				let text = geoValues.find(geoValue => geoValue.dataset.key === key).textContent;
-				let newValue;
-				if (key == 'substation' || key =='smartMeter' || key == 'rfCollector'){
-					newValue = (text === 'true');
-				}
-				else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse'].includes(key)){
-					newValue = text.trim() === '' ? '' : parseFloat(text);
-				}
-				else{
-					newValue = text;
-				}
-				//console.log(typeof(newValue));
-				geojson.features[currentFeature].properties[key] = newValue;
-				//console.log(geojson.features[currentFeature].properties[key]);
+		const popup = e.target.parentNode;
+		const previousName = feature.properties.name;
+		const properties = {...feature.properties};
+		// Parallel circuit and RF links need not have names. Edit the clicked feature directly.
+		for (const field of popup.getElementsByClassName('geoValue')) {
+			const key = field.dataset.key;
+			if (key === undefined) continue;
+			const text = field.textContent;
+			if (['substation', 'smartMeter', 'rfCollector', 'fiber', 'rf'].includes(key)) {
+				properties[key] = text === 'true';
+			} else if (['bandwidthUse', 'bandwidthCapacity', 'meterUse', 'fiberCapacity', 'substationUse', 'length'].includes(key)) {
+				if (text.trim() && !Number.isFinite(Number(text))) return alert('Enter a numeric ' + key + '.');
+				properties[key] = text.trim() || key === 'length' ? Number(text) : '';
+			} else {
+				properties[key] = text;
 			}
 		}
-		//Update the coordinates
-		geojson.features[currentFeature].geometry.coordinates = [parseFloat(currentElementDiv.getElementsByClassName('geoLongitude')[0].textContent),
-		parseFloat(currentElementDiv.getElementsByClassName('geoLatitude')[0].textContent)];
-		geojsonLayer.eachLayer(function(layer){
-			if (layer.feature.properties.name == nodeId){
-				layer.remove();
+		if (feature.geometry.type === 'Point') {
+			if (!properties.name.trim() || geojson.features.some(other => other !== feature &&
+					other.geometry.type === 'Point' && other.properties.name === properties.name)) {
+				return alert('Enter a unique node name.');
 			}
-		});
-		//add layer with new data
-		geojsonLayer.addData(geojson.features[currentFeature]);
-	}
-
-	//how to get feature index
-	function getFeature(feature){
-		return feature.properties.name == this.id;
+			const longitude = parseFloat(popup.getElementsByClassName('geoLongitude')[0].textContent);
+			const latitude = parseFloat(popup.getElementsByClassName('geoLatitude')[0].textContent);
+			if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+				return alert('Enter numeric coordinates.');
+			}
+			feature.geometry.coordinates = [longitude, latitude];
+			// Keep the graph endpoints and the displayed line geometry connected.
+			const attached = [];
+			geojsonLayer.eachLayer(link => {
+				const edge = link.feature;
+				if (edge.geometry.type !== 'LineString') return;
+				const points = edge.geometry.coordinates;
+				for (const end of ['source', 'target']) {
+					if (edge.properties[end] === previousName) {
+						edge.properties[end] = properties.name;
+						points[end === 'source' ? 0 : points.length - 1] = [longitude, latitude];
+						attached.push(link);
+					}
+				}
+			});
+			for (const link of new Set(attached)) {
+				geojsonLayer.removeLayer(link);
+				geojsonLayer.addData(link.feature);
+			}
+		} else {
+			const points = feature.geometry.coordinates.slice();
+			for (const end of ['source', 'target']) {
+				if (properties[end] === feature.properties[end]) continue;
+				const node = geojson.features.find(f => f.geometry.type === 'Point' && f.properties.name === properties[end]);
+				if (!node) return alert('Choose an existing node for the ' + end + '.');
+				points[end === 'source' ? 0 : points.length - 1] = node.geometry.coordinates.slice();
+			}
+			feature.geometry.coordinates = points;
+		}
+		feature.properties = properties;
+		geojsonLayer.removeLayer(layer);
+		geojsonLayer.addData(feature);
 	}
 
 	//Set how comms nodes are displayed
@@ -515,16 +536,16 @@
 		    contentType: 'application/json; charset=utf-8',
 		    data: JSON.stringify(geojson),
 		    success: function(callback) {
-		    	console.log(callback.savemessage);
+				alert(callback.savemessage);
 		    },
-		    error: function() {
-		        $(this).html("error!");
+		    error: function(xhr) {
+				alert((xhr.responseJSON && xhr.responseJSON.savemessage) || 'Could not save the communications network.');
 		    }
 		});
 	}
 	var saveOmcFile = L.DomUtil.create('button');
 	L.DomEvent.disableClickPropagation(saveOmcFile);
-	saveOmcFile.id = 'gridRedisplay';
+	saveOmcFile.id = 'saveOmcFile';
 	saveOmcFile.classList.add('mapControl');
 	saveOmcFile.innerHTML = 'Save omc file';
 	document.getElementById('toolDiv').appendChild(saveOmcFile);

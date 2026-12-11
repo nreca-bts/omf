@@ -56,3 +56,24 @@ class PVWattsTests(unittest.TestCase):
                 self.inputs.write_text(json.dumps(dict(self.settings, trackingMode=code)))
                 page = pvWatts.renderTemplate(str(self.model))
                 self.assertIn(f'<option value="{code}" selected>{name}</option>', page)
+
+    def test_tracker_limit_matches_the_solver_before_weather_download(self):
+        self.assertGreater(max(self.simulate(rotlim='90')['Consumption']['Power']), 0)
+        with patch.object(weather, 'nlr_get_nsrdb_data') as download:
+            for tracking in ('0', '2', '3'):
+                with self.assertRaisesRegex(ValueError, 'rotlim.*90'):
+                    pvWatts.work(self.model, dict(self.settings, trackingMode=tracking, rotlim='90.01'))
+            download.assert_not_called()
+
+    def test_nsrdb_site_and_weather_tables_can_have_different_widths(self):
+        expected = self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        # Omit the optional Version field from both metadata rows. Keep all ten weather fields.
+        for i in (0, 1):
+            rows[i] = rows[i].rsplit(',', 1)[0] + '\n'
+        data.write_text(''.join(rows))
+        with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+            actual = pvWatts.work(self.model, self.settings)
+        self.assertEqual(actual['elev'], 200)
+        self.assertEqual(actual['Consumption']['Power'], expected['Consumption']['Power'])

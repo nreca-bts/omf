@@ -105,7 +105,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 50
 ```
 
-**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model saves this file but does not use its values, and its length is not checked (the length check in the code tests the demand curve instead). Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
+**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. Fuel availability currently uses a fixed quantity. Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
 
 ```
 4.17
@@ -116,10 +116,13 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 
 **Wholesale Energy & Demand Rate Structure** (`input_wholesaleRateStructure.json`): a JSON object in the format produced by the REopt custom electric rate tool (the URDB rate format). The model reads these keys:
 
+Each energy or demand tier may also supply an `adj` amount that adds to its rate.
+
 - `energyratestructure`: a list of rate periods; each period is a list of tiers with `rate` ($/kWh) and optional `max` (kWh per month). Required.
 - `energyweekdayschedule`, `energyweekendschedule`: 12 lists (one per month) of 24 period numbers (one per hour).
-- `demandratestructure`: a list of demand periods; each period's first tier gives `rate` ($/kW). Only the first tier of each period is used.
+- `demandratestructure`: a list of demand periods; each period has tiers with `rate` ($/kW) and optional `max` (width in kW). Each block of peak demand is charged at its own rate.
 - `demandweekdayschedule`, `demandweekendschedule`: 12 x 24 demand period numbers.
+- Optional `flatdemandmonths` selects a period from `flatdemandstructure` for each month. The facility demand charge applies to the monthly peak.
 
 Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json` (abridged):
 
@@ -144,7 +147,7 @@ The output sections appear in this order.
 
 | Row | Meaning |
 |---|---|
-| Total Peak Demand (kW) | Monthly peak of the original demand. With the JSON tariff, the sum of the peaks in each demand-rate window. |
+| Total Peak Demand (kW) | Monthly peak of the original demand. |
 | Total Adjusted Peak Demand (kW) | The same for the demand after subtracting the generator. |
 | Demand Charge ($) | Peak demand x monthly demand rate, before the generator. |
 | Adjusted Demand Charge ($) | The same, after the generator. |
@@ -173,7 +176,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 1. **Input checks and calendar.** The demand curve must contain exactly 8760 values. Hourly timestamps are built for the Year input; for a leap year, February 29 is kept and December 31 is dropped. Fixed hour ranges mark the start and end of each month.
 2. **Tariff.**
    - CSV route (checkbox unticked): the hourly energy rate curve (8760 values) and 12 monthly demand rates are read and sent to REopt as `tou_energy_rates_per_kwh` and `monthly_demand_rates`.
-   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (tiers are applied against the cumulative energy used so far in the month). The JSON is sent to REopt as `urdb_response`.
+   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (an hour that crosses a monthly kWh threshold is split between the applicable tiers). The JSON is sent to REopt as `urdb_response`.
 3. **REopt run.** The REopt scenario contains the site latitude and longitude, the hourly demand as the electric load, the tariff, an analysis period equal to the projection length, and a generator with:
    - existing capacity = Rated Generator Power Capacity (one unit), with new capacity fixed at 0 kW;
    - allowed to run at any time, not only during outages;
@@ -182,10 +185,10 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
    REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`.
 4. **Adjusted demand.** Adjusted demand = demand - generator output, hour by hour.
-5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Energy savings are the difference.
+5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Tiered tariffs use each curve’s own cumulative monthly kWh. Energy savings are the difference.
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
-   - JSON route: each month is split into consecutive windows of the same demand period. In each window the hour with the highest kW x rate is found, and the monthly demand charge is the sum of those window maxima.
+   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month.
    - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
@@ -196,7 +199,6 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 ## Assumptions and Limitations
 
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
-- Changing Conversion Type triggers a script error in the browser because it refers to fields that are not on the form.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.
 - The model needs Julia and REopt.jl. The first run installs Julia and builds the REopt system image, which can take a long time. REopt may contact NREL web services during a run, so the server should have internet access.

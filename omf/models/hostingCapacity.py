@@ -192,7 +192,7 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 	downline_start_time = time.time()
 	nx_data = opendss.dss_to_nx_fulldata( os.path.join( modelDir, 'downlineLoad.dss') )
 	graph = nx_data[0]
-	buses = opendss.get_all_buses( os.path.join( modelDir, 'downlineLoad.dss') )
+	buses = [name for name, data in graph.nodes(data=True) if data.get('object') == 'bus']
 	buses_output = {}
 	objectTypesFromGraph = nx.get_node_attributes(graph, 'object')
 
@@ -467,12 +467,16 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	inputDict['feederName1'] = pathToOmd.stem
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 	modelBasedStartTime = time.time()
-	modelBasedHCResults = opendss.hosting_capacity_all( FNAME = Path(modelDir, 'circuit.dss'), max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]))
+	failed = []
+	modelBasedHCResults = opendss.hosting_capacity_all(Path(modelDir, 'circuit.dss'),
+		max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]), failures=failed)
+	outData['modelBasedFailedBuses'] = sorted(failed)
+	if not modelBasedHCResults:
+		raise ValueError('No load bus returned a valid hosting capacity. Check the OpenDSS circuit and convergence.')
 	modelBasedEndTime = time.time()
-	# - opendss.hosting_capacity_all() changes the cwd, so change it back so other code isn't affected
 	modelBasedHCDF = pd.DataFrame( modelBasedHCResults )
 	sorted_modelBasedHCDF = modelBasedHCDF.sort_values(by='bus')
-	sorted_modelBasedHCDF.to_csv( "output_tradHC.csv")
+	sorted_modelBasedHCDF.to_csv(Path(modelDir, 'output_tradHC.csv'))
 	modelBasedHCFigure = px.bar( sorted_modelBasedHCDF, x='bus', y='max_kw', barmode='group', template='simple_white', color_discrete_sequence=["green"] )
 	modelBasedHCFigure.update_xaxes(categoryorder='array', categoryarray=sorted_modelBasedHCDF.bus.values)
 	# These files need to be made for coloring the map.

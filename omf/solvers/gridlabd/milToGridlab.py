@@ -53,7 +53,7 @@ def convert(stdString, seqString, rescale=True):
 	# Use a default for nominal voltage, but try to set it to the source voltage if possible.
 	nominal_voltage = 14400
 	for ob in components:
-		if ob[1] == 9:
+		if ob[1] == '9':
 			nominal_voltage = str(float(ob[14])*1000)
 	# The number of allowable sub objects:
 	subObCount = 100
@@ -79,7 +79,8 @@ def convert(stdString, seqString, rescale=True):
 		return x_a, x_b, y_a, y_b
 	if rescale:
 		[x_scale, x_b, y_scale, y_b] = _convertToPixel()
-	def obConvert(objectList):
+	node_loads = []
+	def obConvert(objectList, myIndex):
 		''' take a row in the milsoft .std and turn it into a gridlab-type dict'''
 		def _convertGenericObject(objectList):
 			''' this converts attributes that are in every milsoft object regardless of hardware type. '''
@@ -215,12 +216,18 @@ def convert(stdString, seqString, rescale=True):
 				node['phases'] = nodeList[2] + 'N'
 			#MAYBEFIX: can we get nominal voltage from the windmil file?
 			node['nominal_voltage'] = nominal_voltage
-			if nodeList[15] != '0' or nodeList[16] != '0' or nodeList[17] != '0' or nodeList[18] != '0' or nodeList[19] != '0' or nodeList[20] != '0': # this node is actually a load
-				node['object'] = 'load'
-				node['constant_power_A'] = str(float(nodeList[15])*1000) + ('+' if float(nodeList[18]) >= 0.0 else '-') + str(abs(float(nodeList[18])*1000)) + 'j'
-				node['constant_power_B'] = str(float(nodeList[16])*1000) + ('+' if float(nodeList[19]) >= 0.0 else '-') + str(abs(float(nodeList[19])*1000)) + 'j'
-				node['constant_power_C'] = str(float(nodeList[17])*1000) + ('+' if float(nodeList[20]) >= 0.0 else '-') + str(abs(float(nodeList[20])*1000)) + 'j'
-				node['load_class'] = 'C' #setting all nodes with loads on them as commercial loads as we can't know the load classification. If they want the load to be residential then they need to classify the node as a consumer object in the windmil model.
+			# A WindMil node with demand is still a junction. Converting it to
+			# a consumer before connecting lines discards its outgoing links.
+			powers = [complex(float(nodeList[i] or 0), float(nodeList[i + 3] or 0)) * 1000
+				for i in (15, 16, 17)]
+			if any(powers):
+				load = {key: node[key] for key in ('phases', 'nominal_voltage', 'latitude', 'longitude') if key in node}
+				load.update(object='load', load_class='C', parent=node['name'], name=node['name'] + '_load')
+				while load['name'] in allNames:
+					load['name'] += '_load'
+				for phase, power in zip('ABC', powers):
+					load['constant_power_' + phase] = f'{power.real}{power.imag:+}j'
+				node_loads.append(load)
 			return node
 
 		def convertSource(sourceList):
@@ -283,7 +290,6 @@ def convert(stdString, seqString, rescale=True):
 			return capacitor
 
 		def convertOhLine(ohLineList):
-			myIndex = components.index(objectList)*subObCount
 			overhead = _convertGenericObject(ohLineList)
 			# MAYBEFIX: be smarter about multiple neutrals.
 			load_mix = statsByName(ohLineList[14])
@@ -406,7 +412,6 @@ def convert(stdString, seqString, rescale=True):
 			for i in range(len(ugLineList)):
 				if ugLineList[i] == '':
 					ugLineList[i] = '0'
-			myIndex = components.index(objectList)*subObCount
 			underground = _convertGenericObject(ugLineList)
 			# MAYBEFIX: be smarter about multiple neutrals.
 			load_mix = statsByName(ugLineList[14])
@@ -555,7 +560,6 @@ def convert(stdString, seqString, rescale=True):
 			return underground
 
 		def convertRegulator(regList):
-			myIndex = components.index(objectList)*subObCount
 			regulator = _convertGenericObject(regList)
 			regulator['phases'] = regList[2]
 			# Create an embedded object for the configuration and give it a variable name to make it easy to remember.
@@ -668,7 +672,6 @@ def convert(stdString, seqString, rescale=True):
 			return regulator
 
 		def convertTransformer(transList):
-			myIndex = components.index(objectList)*subObCount
 			transformer = _convertGenericObject(transList)
 			transformer['phases'] = transList[2]
 			# transformer['nominal_voltage'] = '2400'
@@ -766,7 +769,10 @@ def convert(stdString, seqString, rescale=True):
 		ob[2] = phaseNumToLetter.get(ob[2],ob[2])
 
 	# Convert to a list of dicts:
-	convertedComponents = [obConvert(x) for x in components]
+	# Keep each embedded configuration in its parent's key block. Block
+	# zero is reserved for the clock, modules and other GLM headers.
+	convertedComponents = [obConvert(row, i * subObCount) for i, row in enumerate(components, 1)]
+	convertedComponents.extend(node_loads)
 
 	# First, make an index to massively speed up lookups.
 	nameToIndex = {convertedComponents[index].get('name',''):index for index in range(len(convertedComponents))}
@@ -864,7 +870,7 @@ def convert(stdString, seqString, rescale=True):
 		fixCompConnectivity(comp)
 
 	# Go to a dictionary format so we have a valid glmTree. Start at 1 so we have room for headers:
-	glmTree = {(1+convertedComponents.index(x))*subObCount:x for x in convertedComponents}
+	glmTree = {i * subObCount: obj for i, obj in enumerate(convertedComponents, 1)}
 
 	#MAYBEFIX: REMOVE THIS DISASTER HERE AND FIGURE OUT WHY SOME LINKS ARE MALFORMED
 	for key in list(glmTree.keys()):
@@ -965,20 +971,6 @@ def convert(stdString, seqString, rescale=True):
 				if y is not None:
 					glm_dict[y]['nominal_voltage'] = glm_dict[x]['nominal_voltage']
 					volt_dict[glm_dict[y]['name']] = glm_dict[y]['nominal_voltage']
-			# Regulator_Configuration set to Swing
-			try:
-				if 'SWING' in glm_dict[x].values():
-					nominalVoltageSwing = float(glm_dict[x]['nominal_voltage'])
-				if 'regulator' in glm_dict[x].values():
-					for key, value in glm_dict[x].items():
-						if 'band_center' in glm_dict[x][key]:
-							bandWidthRegulator = float(glm_dict[x][key]['band_width'])
-							if (glm_dict[x][key]['band_center'] != nominalVoltageSwing):
-								glm_dict[x][key]['band_center'] = nominalVoltageSwing
-								glm_dict[x][key]['band_width'] =  (bandWidthRegulator * nominalVoltageSwing) / 120
-			except:
-				pass
-				warnings.warn("\n   Couldn't set regulator_configuration to the swing bus nominal_voltage.")
 
 	parent_voltage = {}
 	current_parents = len(parent_voltage)
@@ -994,12 +986,16 @@ def convert(stdString, seqString, rescale=True):
 		previous_parents = current_parents
 		current_parents = len(parent_voltage)
 
-	# figure out the PT rating for regulators
-	for x in glmTree.keys():
-		if 'object' in glmTree[x].keys() and glmTree[x]['object'] == 'regulator':
-			for y in glmTree[x].keys():
-				if type(glmTree[x][y]) is dict:
-					glmTree[x][y]['power_transducer_ratio'] = str(float(glmTree[x].get('nominal_voltage', 14400)) / 120)
+	# The regulator settings use a 120 V base. Scale both settings once,
+	# after tracing the actual input voltage through upstream transformers.
+	for regulator in glmTree.values():
+		if regulator.get('object') == 'regulator':
+			ratio = float(regulator.get('nominal_voltage', nominal_voltage)) / 120
+			for config in regulator.values():
+				if isinstance(config, dict) and 'band_center' in config:
+					config['power_transducer_ratio'] = str(ratio)
+					config['band_center'] = float(config['band_center']) * ratio
+					config['band_width'] = float(config['band_width']) * ratio
 
 	# Delete nominal_voltage from link objects
 	del_nom_volt_list = ['overhead_line', 'underground_line', 'regulator', 'transformer', 'switch', 'fuse', 'ZIPload', 'diesel_dg']
@@ -1552,45 +1548,34 @@ def phasingMismatchFix(tree, intermittent_drop_range=5):
 
 def missingPowerFix(tree):
 	'''Fixes incorrect power ratings on single phase transformers'''
-	from copy import deepcopy
 	namesToKeys = getNamesToKeys(tree)
-	incorrect_phases = dict() #maps configkey_phase to transformer keys
-
-	for k,v in tree.items():
-		if 'transformer' == v.get('object'):
-			config_key = namesToKeys[ v['configuration'] ]
-			for phase in v.get('phases'):
-				if phase in 'NS':
-					continue
-				if not tree[config_key].get('power{}_rating'.format(phase)):
-					key = str(config_key) + '_' + phase
-					try:
-						incorrect_phases[key].append(k)
-					except KeyError:
-						incorrect_phases[key] = [k]
-	#create clones of existing transformer configs with the phase of the power rating swapped
-	for config_key_phase, transformers in incorrect_phases.items():
-		config_key = int(config_key_phase.split('_')[0])
-		phase = config_key_phase.split('_')[1]
-		clone_key = config_key
-		while clone_key in tree.keys():
-			clone_key += 1
-		tree[clone_key] = deepcopy(tree[config_key])
-		tree[clone_key]['name'] += '_{}'.format(phase)
-		pr = None
-		for attr, value in tree[clone_key].items():
-			if attr != 'power_rating' and 'power' in attr and '_rating' in attr: #attr is 'power{}_rating'
-				pr = attr
-				break
-			if attr == 'power_rating':
-				pr = attr
-		if not pr:
+	clones = {}
+	next_key = max(map(int, tree), default=-1) + 1
+	for transformer in list(tree.values()):
+		if transformer.get('object') != 'transformer':
 			continue
-		tree[clone_key]['power{}_rating'.format(phase)] = tree[clone_key][pr]
-		if pr != 'power_rating':
-			del tree[clone_key][pr]
-		for transformer in transformers:
-			tree[transformer]['configuration'] = tree[clone_key]['name']
+		# An aggregate rating on a multiphase bank is not a rating for
+		# each phase. Only transpose a single winding onto its actual phase.
+		phases = set(transformer.get('phases', '')) & set('ABC')
+		if len(phases) != 1:
+			continue
+		phase = phases.pop()
+		key = namesToKeys[transformer['configuration']]
+		config = tree[key]
+		target = 'power' + phase + '_rating'
+		if config.get(target):
+			continue
+		available = ['power' + p + '_rating' for p in 'ABC' if config.get('power' + p + '_rating')]
+		if len(available) > 1 or (not available and not config.get('power_rating')):
+			continue
+		if (key, phase) not in clones:
+			clone = copy.deepcopy(config)
+			clone['name'] += '_' + phase
+			clone[target] = clone.pop(available[0]) if available else clone['power_rating']
+			tree[str(next_key) if isinstance(key, str) else next_key] = clone
+			next_key += 1
+			clones[key, phase] = clone['name']
+		transformer['configuration'] = clones[key, phase]
 	return tree
 
 def getRootKey(tree):

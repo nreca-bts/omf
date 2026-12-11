@@ -84,27 +84,31 @@
         streetsLayer.addTo(map);
         
 
-        // Marker cluster group for individual stations.
-        const markerCluster = L.markerClusterGroup({
-            disableClusteringAtZoom: 12
-        });
-
-        // Simple markers. Their popups show NREL's station fields as text, with entities such as &amp; decoded.
-        const decode = s => new DOMParser().parseFromString(s, "text/html").documentElement.textContent;
-        allOutputData.fuel_stations.forEach(station => {
+        // Markers at identical coordinates cover each other even at maximum zoom.
+        const markerCluster = L.markerClusterGroup({disableClusteringAtZoom: 12});
+        const locations = new Map();
+        for (const station of allOutputData.fuel_stations) {
             const lat = parseFloat(station.latitude);
             const lon = parseFloat(station.longitude);
-            if (!isNaN(lat) && !isNaN(lon)) {
-                const marker = L.marker([lat, lon]);
-                marker.bindPopup(() => {
-                    const popup = document.createElement("div");
-                    popup.appendChild(document.createElement("strong")).textContent = decode(station.station_name || "Unknown");
-                    popup.append(document.createElement("br"), decode(`${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`));
-                    return popup;
-                });
-                markerCluster.addLayer(marker);
-            }
-        });
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            const key = lat + "," + lon;
+            if (!locations.has(key)) locations.set(key, {lat, lon, stations: []});
+            locations.get(key).stations.push(station);
+        }
+        const decode = s => new DOMParser().parseFromString(s, "text/html").documentElement.textContent;
+        for (const {lat, lon, stations} of locations.values()) {
+            const marker = L.marker([lat, lon]);
+            marker.bindPopup(() => {
+                const popup = document.createElement("div");
+                for (const station of stations) {
+                    const row = popup.appendChild(document.createElement("p"));
+                    row.appendChild(document.createElement("strong")).textContent = decode(station.station_name || "Unknown");
+                    row.append(document.createElement("br"), decode(`${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`));
+                }
+                return popup;
+            }, {maxHeight: 300});
+            markerCluster.addLayer(marker);
+        }
         markerCluster.addTo(map);
 
         // Coverage polygon overlay, if available.

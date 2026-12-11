@@ -38,3 +38,24 @@ class EVInterconnectionTests(unittest.TestCase):
         load[59 * 24] = 100
         self.assertEqual(ev._monthlyPeaks(load, 2024)[1:3], [100, 10])
         self.assertEqual(ev._monthlyPeaks(load, 2023)[1:3], [10, 100])
+
+    def test_failed_reopt_rerun_cannot_report_the_previous_bill(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            results = Path(folder, 'results.json')
+            results.write_text(json.dumps({'status': 'optimal', 'ElectricTariff': {'year_one_bill_before_tax': 1}}))
+            with patch.object(ev.reopt_jl, 'run_reopt_jl', return_value='solver failed'):
+                with self.assertRaisesRegex(RuntimeError, 'new results.json'):
+                    ev._runReopt(folder, {})
+            fresh = {'status': 'optimal', 'ElectricTariff': {'year_one_bill_before_tax': 11000}}
+            with patch.object(ev.reopt_jl, 'run_reopt_jl', side_effect=lambda *a, **kw: results.write_text(json.dumps(fresh))):
+                self.assertEqual(ev._runReopt(folder, {}), fresh)
+
+    def test_ambiguous_feeders_cannot_silently_change_the_study(self):
+        files = ['network.omd', ev.EV_LOAD_FEEDER, 'archive.omd']
+        with patch.object(ev.os, 'listdir', return_value=files):
+            with self.assertRaisesRegex(ValueError, 'input feeder'):
+                ev.work('.', {'feederName1': 'missing'})

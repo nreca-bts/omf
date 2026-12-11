@@ -11,6 +11,7 @@ import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Border, Font, PatternFill, Side
 import time
+from pathlib import Path
 import plotly
 import plotly.graph_objs as go
 import omf.solvers.reopt_jl as reopt_jl
@@ -109,9 +110,10 @@ def work(modelDir, inputDict):
 	minGenLoading = float(inputDict['minGenLoading'])
 	outage_start_hour = int(inputDict['outage_start_hour'])
 	outage_duration = int(inputDict['outageDuration'])
-	outage_end_hour = outage_start_hour + outage_duration - 1  # REopt end_time_step is inclusive: [start, end] = duration steps
-	if outage_end_hour > 8759:
-		outage_end_hour = 8759
+	# REopt uses inclusive, one-based hours. Zero disables outage modeling.
+	if not 0 <= outage_start_hour <= 8760 or (outage_start_hour and not 1 <= outage_duration <= 8760):
+		raise ValueError('Use an outage start of 0 to 8760 and duration of 1 to 8760 hours.')
+	outage_end_hour = min(8760, outage_start_hour + outage_duration - 1) if outage_start_hour else 0
 	value_of_lost_load = float(inputDict['value_of_lost_load'])
 	solarCanExport = inputDict['solarCanExport']
 	solarCanCurtail = inputDict['solarCanCurtail']
@@ -275,10 +277,7 @@ def work(modelDir, inputDict):
 		scenario['ElectricStorage']['max_kwh'] = batteryCapacityMax if battery else float(inputDict.get('batteryKwhExisting', 0))
 		scenario['ElectricStorage']['soc_min_fraction'] = batterySocMinFraction
 		# if outage_start_hour is > 0, a resiliency optimization that includes diesel is triggered
-		run_outages = True if outage_start_hour != 0 else False
-		if outage_start_hour == 0:
-			outage_end_hour = 0
-		#scenario['Scenario']['LoadProfile']['outage_is_major_event'] = True
+		run_outages = outage_start_hour > 0
 		scenario['ElectricUtility'] = {}
 		scenario['ElectricUtility']['outage_start_time_step'] = outage_start_hour
 		#['LoadProfile']['outage_start_time_step'] = outage_start_hour
@@ -326,8 +325,11 @@ def work(modelDir, inputDict):
 			json.dump(scenario, jsonFile)
 
 		# Run REopt API script *** => switched to REopt.jl
+		# Never combine inputs or outage results from different buildings or runs.
+		for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
+			Path(modelDir, filename).unlink(missing_ok=True)
+		output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 		try:
-			output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 			with open(pJoin(modelDir, 'results.json')) as jsonFile:
 				results = json.load(jsonFile)
 		except FileNotFoundError:

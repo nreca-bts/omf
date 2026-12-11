@@ -36,6 +36,14 @@ class DeleteUserTests(unittest.TestCase):
         self.assertEqual((response.status_code, response.data), (200, b'Success'))
         self.assertEqual(self.files(), [f for f in self.before if 'alice@example.com' not in f])
 
+    def test_failed_model_cleanup_keeps_the_account_for_retry(self):
+        with patch.object(web.shutil, 'rmtree', side_effect=PermissionError('read only')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            response = self.delete(username='alice@example.com')
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.files(), self.before)
+        self.assertEqual(self.delete(username='alice@example.com').data, b'Success')
+
     def test_refuses_a_name_stored_as_another_account(self):
         # The file layer drops characters it cannot store and trims whitespace, so each name would reach another account.
         for name in (' admin', 'admin\n', 'adm|in', 'admin\x00', 'adminé', 'alice@example.com '):

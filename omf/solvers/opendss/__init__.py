@@ -22,30 +22,29 @@ from pathlib import Path
 def runDssCommand(dsscmd, strict=False, logToFile=False, logFilePath=None):
 	'''Execute a single opendsscmd in the current context.'''
 	run_command(dsscmd)
-	if logToFile == False:
+	if not logToFile or strict:
 		latest_error = Error.Description()
 		if latest_error != '':
 			if strict:
 				raise Exception('OpenDSS Error:', latest_error)
 			else:
 				print('WARNING: OpenDSS Error:', latest_error)
-	elif logToFile == True:
+	if logToFile:
 		if logFilePath != None:
 			run_command(f'export errorlog "{logFilePath}"')
 		else:
 			run_command(f'export errorlog')
 
-def runDSS(dssFilePath, logToFile=False, logFilePath=None):
+def runDSS(dssFilePath, logToFile=False, logFilePath=None, strict=False):
 	'''Run DSS circuit definition file, set export/data paths, solve powerflow.'''
 	# Check for valid .dss file
 	assert '.dss' in dssFilePath.lower(), 'The input file must be an OpenDSS circuit definition file.'
 	fullPath = os.path.abspath(dssFilePath)
 	dssFileLoc = os.path.dirname(fullPath)
-	runDssCommand('clear', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand(f'set datapath="{dssFileLoc}"', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand(f'redirect "{fullPath}"', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand('calcvoltagebases', logToFile=logToFile, logFilePath=logFilePath)
-	runDssCommand('solve', logToFile=logToFile, logFilePath=logFilePath)
+	for command in ('clear', f'set datapath="{dssFileLoc}"', f'redirect "{fullPath}"', 'calcvoltagebases', 'solve'):
+		runDssCommand(command, strict=strict, logToFile=logToFile, logFilePath=logFilePath)
+	if strict and not dss.Solution.Converged():
+		raise ValueError(f'OpenDSS power flow did not converge for {dssFilePath}.')
 
 def getCoords(dssFilePath):
 	'''Takes in an OpenDSS circuit definition file and outputs the bus coordinates as a dataframe.'''
@@ -60,14 +59,17 @@ def getCoords(dssFilePath):
 	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
-def _getByName(tree, name):
-	'''Return first object with name in tree as an OrderedDict.'''
-	matches =[]
-	for x in tree:
-		if x.get('object',''):
-			if x.get('object','').split('.')[1] == name:
-				matches.append(x)
-	return matches[0]
+def _monitorPhases(frame, device, channels):
+	"""Move first-terminal conductor channels to their actual phase columns."""
+	dss.Circuit.SetActiveElement(device['object'])
+	nodes = dss.CktElement.NodeOrder()[:dss.CktElement.NumConductors()]
+	for template in channels:
+		# Read every source before replacing any columns (e.g. phases 3,1).
+		values = {node: frame[template.format(i)] for i, node in enumerate(nodes, 1)
+			if node in (1, 2, 3)}
+		for phase in (1, 2, 3):
+			frame[template.format(phase)] = values.get(phase, np.nan)
+
 
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
 	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
@@ -81,11 +83,12 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	# Attach Monitors
 	tree = dssConvert.dssToTree(filePath)
 	mon_names = []
+	mon_devices = {}
 	circ_name = 'NONE'
 	base_kvs = pd.DataFrame()
 	for ob in tree:
 		obData = ob.get('object','NONE.NONE')
-		obType, name = obData.split('.')
+		obType, name = obData.split('.', 1)
 		mon_name = f'mon{obType}-{name}'
 		if obData.startswith('circuit.'):
 			circ_name = name
@@ -97,9 +100,13 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			mon_names.append(mon_name)
 		elif obData.startswith('generator.') or obData.startswith('isource.') or obData.startswith('storage.') or obData.startswith('pvsystem.'):
 			mon_name = f'mongenerator-{name}'
+			if mon_name in mon_devices:
+				mon_name = f'mongenerator-{obType}.{name}'
+			mon_devices[mon_name] = ob
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=1 ppolar=no\n'
 			mon_names.append(mon_name)
 		elif ob.get('object','').startswith('load.'):
+			mon_devices[mon_name] = ob
 			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
 			mon_names.append(mon_name)
 			# Monitors report node-to-ground volts. Multiphase load kV is line-to-line.
@@ -147,57 +154,11 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
 		df = pd.read_csv(csv_path)
 		if name.startswith('monload-'):
-			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
-			# three phase print out should work fine as is
-			ob_name = name.split('-', 1)[1]
-			# print("ob_name:", ob_name)
-			the_object = _getByName(tree, ob_name)
-			# print("the_object:", the_object)
-			# create phase list, removing neutral phases
-			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
-			# print("phase_ids:", phase_ids)
-			# print("headings list:", df.columns)
-			if phase_ids == ['1']:
-				df[['V2']] = np.NaN
-				df[['V3']] = np.NaN
-			elif phase_ids == ['2']:
-				df[['V2']] = df[['V1']]
-				df[['V1']] = np.NaN
-				df[['V3']] = np.NaN
-			elif phase_ids == ['3']:
-				df[['V3']] = df[['V1']]
-				df[['V1']] = np.NaN
-				df[['V2']] = np.NaN
-			# # print("df after phase reassignment:")
-			# # print(df.head(10))
+			_monitorPhases(df, mon_devices[name], ('V{}', 'VAngle{}', 'I{}', 'IAngle{}'))
 			df['Name'] = name
 			all_load_df = pd.concat([all_load_df, df], ignore_index=True, sort=False)
-			#pd.set_option('display.max_columns', None)
-			# print("all_load_df:", df.head(50))
 		elif name.startswith('mongenerator-'):
-			# reassign V1 single phase voltages outputted by DSS to the appropriate column and filling Nans for neutral phases (V2)
-			# three phase print out should work fine as is
-			ob_name = name.split('-')[1]
-			# print("ob_name:", ob_name)
-			the_object = _getByName(tree, ob_name)
-			# print("the_object:", the_object)
-			# create phase list, removing neutral phases
-			phase_ids = the_object.get('bus1','').replace('.0','').split('.')[1:]
-			# print("phase_ids:", phase_ids)
-			# print("headings list:", df.columns)
-			if phase_ids == ['1']:
-				df[['P2 (kW)']] = np.NaN
-				df[['P3 (kW)']] = np.NaN
-			elif phase_ids == ['2']:
-				df[['P2 (kW)']] = df[['P1 (kW)']]
-				df[['P1 (kW)']] = np.NaN
-				df[['P3 (kW)']] = np.NaN
-			elif phase_ids == ['3']:
-				df[['P3 (kW)']] = df[['P1 (kW)']]
-				df[['P1 (kW)']] = np.NaN
-				df[['P2 (kW)']] = np.NaN
-			# # print("df after phase reassignment:")
-			# # print(df.head(10))
+			_monitorPhases(df, mon_devices[name], ('P{} (kW)', 'Q{} (kvar)'))
 			df['Name'] = name
 			all_gen_df = pd.concat([all_gen_df, df], ignore_index=True, sort=False)
 		elif name.startswith('monvsource-'):
@@ -311,22 +272,27 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 
 def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float):
 	''' Identify if an amount of generation that is added at BUS_NAME exceeds ANSI A Band voltage levels. '''
-	fullpath = os.path.abspath(FILE_PATH)
+	cwd = os.getcwd()
+	try:
+		return _hostingTrial(os.path.abspath(FILE_PATH), BUS_NAME, kwValue)
+	finally:
+		# OpenDSS changes the process directory when setting its data path.
+		os.chdir(cwd)
+
+
+def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	filedir = os.path.dirname(fullpath)
 	ansi_a_max_pu = 1.05 #	ansi_b_max_pu = 1.058
-	# Find the insertion kv level.
-	kv_mappings = get_bus_kv_mappings(fullpath, logToFile=True)
-	# Error cleanly on invalid bus.
-	if BUS_NAME not in kv_mappings:
-		raise Exception(f'BUS_NAME {BUS_NAME} not found in circuit.')
-	# The base case is still active. Connect only to energized phase nodes.
-	dss.Circuit.SetActiveBus(BUS_NAME)
+	# Never derive a limit from an incomplete redirect or failed solve.
+	runDSS(fullpath, strict=True)
+	if dss.Circuit.SetActiveBus(BUS_NAME) < 0 or dss.Bus.kVBase() <= 0:
+		raise ValueError(f'Bus {BUS_NAME} is absent or has no voltage base.')
 	phases = [node for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2])
 		if node in (1, 2, 3) and pu > 0]
 	if not phases:
 		raise ValueError(f'Bus {BUS_NAME} has no energized phases.')
 	# OpenDSS wye generators use line-to-line kV when there is more than one phase.
-	kv = kv_mappings[BUS_NAME] * (math.sqrt(3) if len(phases) > 1 else 1)
+	kv = dss.Bus.kVBase() * (math.sqrt(3) if len(phases) > 1 else 1)
 	tree = dssConvert.dssToTree(fullpath)
 	insertion_index = next((i for i, ob in enumerate(tree)
 		if ob['!CMD'] in ('makebuslist', 'calcvoltagebases', 'solve')), len(tree))
@@ -345,10 +311,11 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 		'model': '1' }
 	# Make DSS and run.
 	new_tree.insert(insertion_index, new_gen)
-	dssConvert.treeToDss(new_tree, 'HOSTCAP.dss')
-	runDSS('HOSTCAP.dss', logToFile=True)
+	trial = os.path.join(filedir, 'HOSTCAP.dss')
+	dssConvert.treeToDss(new_tree, trial)
+	runDSS(trial, strict=True)
 	# Calc max voltages.
-	runDssCommand(f'export voltages "{filedir}/volts.csv"', logToFile=True)
+	runDssCommand(f'export voltages "{filedir}/volts.csv"', strict=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')
 	# OpenDSS exports one pu column per node position. Some buses lack a phase.
 	phaseColumns = [column for column in volt_df if column.strip().lower() in ('pu1', 'pu2', 'pu3')]
@@ -357,12 +324,13 @@ def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: f
 		raise ValueError('OpenDSS did not return any usable phase voltages.')
 	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
 	# Calc number of thermal violations.
-	runDssCommand(f'export overloads "overloads.csv"', logToFile=True)
-	over_df = pd.read_csv(f'overloads.csv')
+	overloads = os.path.join(filedir, 'overloads.csv')
+	runDssCommand(f'export overloads "{overloads}"', strict=True)
+	over_df = pd.read_csv(overloads)
 	therm_violation = True if len(over_df) > 0 else False
 	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation}
 
-def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None ):
+def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None, failures=None):
 	''' Generate hosting capacity results for all_buses. '''
 	fullpath = os.path.abspath(FNAME)
 	if not BUS_LIST:
@@ -376,8 +344,10 @@ def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = Non
 		try:
 			single_output = get_hosting_capacity_of_single_bus(fullpath, bus, max_test_kw)
 			all_output.append(single_output)
-		except:
-			print(f'Could not solve hosting capacity for BUS_NAME={bus}')
+		except Exception as error:
+			if failures is not None:
+				failures.append(bus)
+			print(f'Could not solve hosting capacity for BUS_NAME={bus}: {error}')
 	# print( "multiprocessor false all_output: ", all_output )
 	return all_output
 
@@ -479,23 +449,55 @@ def get_bus_phasing_map(path_to_dss):
 			if getattr(row, f'pu{i}') > 0 and getattr(row, f'Node{i}') in (1, 2, 3)]
 		for row in volt_df.itertuples()}
 
+def _activeDevices(tree):
+	"""Apply edits and whole-terminal switching before building a bus-level graph."""
+	devices = {}
+	openTerminals = {}
+	for row in tree:
+		name = row.get('object')
+		if not name:
+			continue
+		command = row.get('!CMD', 'new')
+		if command == 'new':
+			devices[name] = row.copy()
+		elif command == 'edit' and name in devices:
+			devices[name].update({k: v for k, v in row.items() if k != '!CMD'})
+		elif command in ('open', 'close') and str(row.get('cond', 0)) == '0':
+			terminal = str(row.get('term', row.get('terminal', 1)))
+			opened = openTerminals.setdefault(name, set())
+			if command == 'open':
+				opened.add(terminal)
+			else:
+				opened.discard(terminal)
+	return [device for name, device in devices.items() if not openTerminals.get(name)
+		and str(device.get('enabled', 'yes')).lower() not in ('no', 'false', 'n', 'f', '0')]
+
+
 def get_meter_buses(dss_file):
 	''' return all bus names which have loads attached (i.e. meter buses.)'''
 	tree = dssConvert.dssToTree(dss_file)
-	meters = [x for x in tree if x.get('object','N/A').startswith('load.')]
+	meters = [x for x in _activeDevices(tree) if x['object'].startswith('load.')]
 	bus_names = [x['bus1'] for x in meters if 'bus1' in x]
 	just_name_no_conn = [x.split('.')[0] for x in bus_names]
 	return just_name_no_conn
 
-def get_all_buses( DSS_FILE ):
-	''' return all bus names in a .dss file '''
-	tree = dssConvert.dssToTree( DSS_FILE )
-	bus_list = []
+def _busNames(tree):
+	"""Collect buses in circuit order, independent of optional setbusxy records."""
+	buses = {}
 	for item in tree:
-		for key in item:
-			if key == 'bus':
-				bus_list.append( item[key])
-	return bus_list
+		for key in ('bus', 'bus1', 'bus2', 'buses'):
+			if key in item:
+				for terminal in item[key].strip('[]').split(','):
+					bus = terminal.strip().partition('.')[0]
+					if bus:
+						buses[bus] = None
+	return list(buses)
+
+
+def get_all_buses(DSS_FILE):
+	"""Return all bus names in a clean DSS file."""
+	return _busNames(dssConvert.dssToTree(DSS_FILE))
+
 
 def currentPlot(filePath):
 	''' Current plotting function.'''
@@ -599,7 +601,7 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 
 	G = nx.DiGraph()
 	pos = {}
-	# Add nodes for buses
+	G.add_nodes_from(_busNames(tree), object='bus')
 	setbusxyList = [x for x in tree if '!CMD' in x and x['!CMD'] == 'setbusxy']
 	x_coords = [x['x'] for x in setbusxyList if 'x' in x]
 	y_coords = [x['y'] for x in setbusxyList if 'y' in x]
@@ -611,6 +613,7 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 		pos[bus] = (float_x, float_y)
 
 	# Add edges from lines
+	tree = _activeDevices(tree)
 	lines = [x for x in tree if x.get('object', 'N/A').startswith('line.')]
 	lines_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in lines if 'bus1' in x]]
 	lines_bus2 = [x.split('.')[0] for x in [x['bus2'] for x in lines if 'bus2' in x]]
@@ -673,6 +676,10 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 		if kind not in ('load', 'generator', 'storage', 'pvsystem') or 'bus1' not in device:
 			continue
 		bus = device['bus1'].split('.')[0]
+		# DSS identifies equipment by class and name. A bare name can
+		# already refer to a bus or an unrelated device in another class.
+		if name in G:
+			name = device['object']
 		G.add_node(name, object=kind)
 		G.add_edge(bus, name)
 		if bus in pos:

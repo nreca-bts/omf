@@ -26,7 +26,7 @@ Feeder and map:
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Feeder (`feederName1`, Open Editor button) | Olin Barre Fault | - | The GridLAB-D feeder used for the power flows. Opens the feeder editor. At run time the model uses the first `.omd` file it finds in the model folder (see Limitations). |
+| Feeder (`feederName1`, Open Editor button) | Olin Barre Fault | - | The GridLAB-D feeder used for the power flows. Opens the feeder editor. The model uses the selected input feeder. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | - | How the feeder maps are drawn. Geospatial uses the coordinates in the feeder; Force Directed spaces elements evenly (useful for feeders without location data). |
 | Load Name (`loadName`) | 62474211556 | - | Name of the feeder object where the combined building and EV peak is placed. It must be a `triplex_node` or `triplex_load` (the peak is written to `power_12_real`) or a `load` or `pqload` (the peak is split evenly across `constant_power_A_real`, `_B_real` and `_C_real`). Any other object type, or a name not in the feeder, stops the run with an error. |
 
@@ -143,7 +143,7 @@ Fleet totals multiply each by `numVehicles`.
 - Workload and efficiency determine the daily driving comparison. The electricity bill uses the simulated energy required to fill the batteries, which can differ from the mileage estimate.
 - No generation or storage is included in REopt. The optimized bill, power flow and status table therefore repeat the building-with-EVs case.
 - The entire site peak (building plus EVs) is placed on a single feeder object. The default object is a 120 V triplex node, which is not sized for a load of this size. Each power flow is a single snapshot, not a time series.
-- At run time the model uses the first `.omd` file found in the model folder, not the `feederName1` value. It skips `Olin Barre Fault - evInterconnection.omd`, the copy with the raised load that each run writes into the same folder.
+- If the selected feeder is missing, the model folder must contain exactly one input `.omd` file. It skips `Olin Barre Fault - evInterconnection.omd`, the copy with the raised load that each run writes into the same folder.
 - GridLAB-D and Julia with REopt.jl are required. REopt runs without a precompiled system image, which makes it slower, and the first REopt run on a server may need to install Julia and its packages.
 - The automated test replaces REopt with the result it gives the default scenario, in which the grid serves the whole load, so the OMF test suite does not check the REopt run itself.
 

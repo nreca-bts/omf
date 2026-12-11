@@ -295,15 +295,12 @@ def heatMap(mc, test):
 			duration, durTime, compType, durCause, thisDuration, causefault = faultData(mc, start, test, durTime, duration, row, compType, durCause, cause)
 			
 			# location of the faults as well as the component type and meters affected, since the latter two are completely dependent on the former (if we have no locations for the components)
-			locationKey = str(mc.loc[row, 'Location']) + ' ' + str(mc.loc[row, 'Component Type']) + ' ' + str(mc.loc[row, 'Meters Affected'])
-			if locationKey in location.keys():
-				location[locationKey] += 1
-				if ('Finish' in mc.columns and test == 'dependent'):
-					durLocation[str(mc.loc[row, 'Location'])] += (' ' + str(thisDuration))
-			else:
-				location[locationKey] = 1
-				if ('Finish' in mc.columns and test == 'dependent'):
-					durLocation[str(mc.loc[row, 'Location'])] = (str(thisDuration))
+			locationKey = (mc.loc[row, 'Location'], mc.loc[row, 'Component Type'], mc.loc[row, 'Meters Affected'])
+			location[locationKey] = location.get(locationKey, 0) + 1
+			if 'Finish' in mc.columns and test == 'dependent':
+				# Location duration statistics span every meter group at this location.
+				key = str(mc.loc[row, 'Location'])
+				durLocation[key] = (durLocation[key] + ' ' if key in durLocation else '') + str(thisDuration)
 		row += 1
 	# create the heatmap
 	heatMap = createMap(cause, start, test, duration, compType)
@@ -318,9 +315,25 @@ def heatMap(mc, test):
 
 	return heatMap, durCause, durTime, durLocation
 
+def _generationRows(pathToCsv):
+	"""Preserve meter IDs and cause codes through synthetic sampling and duration fitting."""
+	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
+	required = {'Start', 'Finish', 'Location', 'Component Type', 'Fault Type'}
+	if missing := required.difference(mc.columns):
+		raise ValueError('Missing columns for fault generation: ' + ', '.join(sorted(missing)))
+	for key in ('Cause', 'Meters Affected'):
+		if key not in mc:
+			mc[key] = ''
+	usable = (~mc['Fault Type'].str.strip().isin(('', 'None')) &
+		mc['Location'].str.strip().ne('') & mc['Component Type'].str.strip().ne(''))
+	mc = mc.loc[usable].reset_index(drop=True)
+	if mc.empty:
+		raise ValueError('Fault generation requires a row with a location, component type and fault type.')
+	return mc
+
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
 	'using an input csv file with outage data, create a heat map object and generate a random fault'
-	mc = pd.read_csv(pathToCsv)
+	mc = _generationRows(pathToCsv)
 	heatmap, durCause, durTime, durLocation = heatMap(mc, test)
 	component_types = []
 	locations = []
@@ -334,9 +347,8 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		newDurations = generateDistribution(mc, test, faultsGenerated)
 	while faultNumber < faultsGenerated:
 		# choose a random location
-		chooseLocationString = np.random.choice(list(heatmap['location'].keys()), replace=True, p=list(heatmap['location'].values()))
-		chooseLocation = chooseLocationString.split()
-		location = str(chooseLocation[0]) + ' ' + str(chooseLocation[1])
+		location, compType, metersaff = random.choices(
+			list(heatmap['location']), weights=list(heatmap['location'].values()))[0]
 		if heatmap['start']:
 			start = np.random.choice(list(heatmap['start'].keys()), replace=True, p=list(heatmap['start'].values()))
 			if test != 'dependent':
@@ -349,15 +361,6 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 						duration = np.random.choice(list(heatmap['duration'].keys()), replace=True, p=list(heatmap['duration'].values()))
 						start = str(start)
 						finish = str(datetime.datetime.strptime(start, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=duration))
-		# Note: for this method, component type is completely dependent on location
-		compType = str(chooseLocation[2])
-		
-		# draw out meters affected, separated by spaces as in the input's 'Meters Affected' column
-		metersaff = ' '.join(chooseLocation[3:])
-		# the key holds a blank cell as 'nan', so make it blank again
-		if metersaff == 'nan':
-			metersaff = np.nan
-
 		# choose a cause and fault type that is possible (dependency), given the component type
 		causeChosen = False
 		while causeChosen == False:
@@ -426,30 +429,22 @@ def locationMap(mc, gridLines, lines, test):
 	xv = np.linspace(min_lat - (max_lat - min_lat) / 20, max_lat + (max_lat - min_lat) / 20, gridLines)
 	yv = np.linspace(min_lon - (max_lon - min_lon) / 20, max_lon + (max_lon - min_lon) / 20, gridLines)
 
-	# For each lattice point, find the distance of the nth nearest outage, optimizing runtime by searching with KDTrees.
-	# Store heatmap data in the nth_distance array, where the function describing the heatmap is inversely proportional to the distance between the lattice point and its nth nearest neighbor.
-	j = 0
-	nth_distance = []
-	length_xv = len(xv)
-	length_yv = len(yv)
-	while j < length_yv:
-		i = 0
-		while i < length_xv:
-			point = []
-			point.append(xv[i])
-			point.append(yv[j])
-			distances, indices = spatial.KDTree(coords).query(point, k=int(4), p=2)
-			nth_distance.append(1/max(distances))
-			if test == 'dependent':
-				if (str(xv[i]) + ' ' + str(yv[j])) in durLocation.keys():
-					durLocation[str(xv[i]) + ' ' + str(yv[j])] += (' ' + str(coordDuration[indices.item(0)]))
-				else:
-					durLocation[str(xv[i]) + ' ' + str(yv[j])] = str(coordDuration[indices.item(0)])
-			i += 1
-		j += 1
-	# normalize
-	total_distance = sum(nth_distance)
-	nth_distance[:] = [x / total_distance for x in nth_distance]
+	if gridLines < 1:
+		raise ValueError('Number of grid lines must be positive.')
+	# Use the farthest available neighbor for histories shorter than four events.
+	# Flatten in row order so the sampler's quotient and remainder recover y and x.
+	points = np.stack(np.meshgrid(xv, yv), axis=-1).reshape(-1, 2)
+	distances, indices = spatial.KDTree(coords).query(points, k=[1, min(4, len(coords))])
+	radii = distances[:, 1]
+	if (radii == 0).any():
+		# In the inverse-distance limit, coincident cells share all the mass.
+		weights = (radii == 0).astype(float)
+	else:
+		weights = 1 / radii
+	nth_distance = (weights / weights.sum()).tolist()
+	if test == 'dependent':
+		for (x, y), index in zip(points, indices[:, 0]):
+			durLocation[f'{x} {y}'] = str(coordDuration[index])
 
 	return nth_distance, xv, yv, lineNameMeters, durLocation
 
@@ -507,11 +502,16 @@ def heatMapRefined(mc, test):
 def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, component, depDist):
 	'Function that generates a DataFrame with a set of faults based on an original set of data and which selects the location using the lattice method'
 	# Create heatmaps for location and the other three parameters
-	mc = pd.read_csv(pathToCsv)
+	mc = _generationRows(pathToCsv)
 	# create a DataFrame with the line name and the coordinates of its edges
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
 	outageMap = geo.omdGeoJson(pathToOmd, conversion = False)
+	# All Components permits any feeder line with matching outage history.
+	observed = set(mc['Component Type'])
+	if component != 'All' and component not in observed:
+		raise ValueError(f'No recorded outages for component type {component}.')
+	lineTypes = {}
 	with open(workDir + '/lines.csv', mode='w', newline='') as lines:
 
 		fieldnames = ['line_name', 'coords1', 'coords2']
@@ -521,11 +521,15 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 		for key in tree.keys():
 			obtype = tree[key].get('object','')
-			if obtype == 'underground_line' or obtype == 'overhead_line' or obtype == 'triplex_line':
+			if (obtype in ('underground_line', 'overhead_line', 'triplex_line') and
+					obtype in observed and component in ('All', obtype)):
+				lineTypes[str(tree[key]['name'])] = obtype
 				writer.writerow({'line_name': str(tree[key]['name']), 'coords1': nodeToCoords(outageMap, str(tree[key]['from'])), 'coords2': nodeToCoords(outageMap, str(tree[key]['to']))})
 
 	lines.close()
-	lines = pd.read_csv(workDir + '/lines.csv', dtype={'line_name': str})
+	if not lineTypes:
+		raise ValueError('No feeder lines match the selected component type and outage history.')
+	lines = pd.read_csv(workDir + '/lines.csv', dtype=str, keep_default_na=False)
 
 	nth_distance, xv, yv, lineNameMeters, durLocation = locationMap(mc, gridLines, lines, test)
 
@@ -544,7 +548,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 	faultLines.close()
 
-	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype={'line_name': str})
+	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype=str, keep_default_na=False)
 	heatMap, durCause, durTime = heatMapRefined(mc, test)
 	# Create lists to store the new outage data.
 	component_types = []
@@ -572,12 +576,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 					finish = str(datetime.datetime.strptime(start, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=duration))
 
 		# Randomly select a lattice location based on location heatmap data.
-		locRandom = random.uniform(0, 1)
-		total = nth_distance[0]
-		entry = 0
-		while total < locRandom:
-			entry += 1
-			total += nth_distance[entry]
+		entry = random.choices(range(len(nth_distance)), weights=nth_distance)[0]
 		# Get latitude and longitude by converting the 1D index to a 2D index.
 		latitudeChosen = xv[entry % gridLines]
 		longitudeChosen = yv[entry // gridLines]
@@ -585,7 +584,9 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 		# get a location that lies on a line, based on the location heat map generated, then estimate the meters affected based on nearby lines
 		# Note: if the line in question has meters affected data, just use that. Otherwise, approximation is necessary
-		trueLocation = nearestLine(location, lines, component)
+		lineName, (x, y), _ = _nearestSegment(location, lines)
+		lineType = lineTypes[lineName]
+		trueLocation = f'{x} {y}'
 		# Keep the line identity. Projecting again can select the wrong line at a shared endpoint.
 		nearest = _nearestSegment(location, faultLines)
 		metersAffected = lineNameMeters[str(nearest[0])] if nearest else ''
@@ -599,7 +600,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 				if rand <= total:
 					chooseCause = k
 					break
-			if chooseCause in heatMap['compType'][component]['causes']:
+			if chooseCause in heatMap['compType'][lineType]['causes']:
 				causefault = chooseCause
 				causeChosen = True
 		
@@ -609,7 +610,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 		
 		# Add this fault to the set of faults.
 		locations.append(trueLocation)
-		component_types.append(component)
+		component_types.append(lineType)
 		causes.append(causefault[0])
 		metersData.append(metersAffected)
 		starts.append(start)

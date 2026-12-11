@@ -84,7 +84,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Outage Start Hour (`outage_start_hour`) | 500 | hour of year (0-8760) | A value above 0 adds one grid outage starting at this hour to the optimization and turns on the outage simulation and resilience outputs. 0 means no outage. |
-| Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8759. |
+| Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8760. |
 | User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | Yes | Yes/No | Choose Yes to use the critical load file. Choose No to scale hourly site loads by the Critical Load Factor. |
 | Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
 | Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Fraction of each site's hourly load to serve during outages when User-supplied Critical Load Shape is No. Enter 0 to 1. |
@@ -204,7 +204,6 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - The first run on a server installs Julia 1.9.4 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
 - MicrogridUP still passes its load shapes as text in `loadShape` and `criticalLoadShape`. While it does, that text is used in place of the stored files. Once MicrogridUP names its files in `loadShapeDataFileName` and `criticalLoadShapeDataFileName`, this fallback can go.
 - The curtail and export settings for solar also apply to wind.
-- The Outage Start Hour tooltip says that 0 runs an economic optimization without fossil generation. The generator is still sent to REopt with the same cost and size limits. With "Fossil gen only runs during outage?" = Yes it has no hours in which it may run, but with No it can be sized and dispatched for economic reasons.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
 - In a multi-site run, `ProForma.xlsx` stores the combined scenario on Results Summary and Inputs and each site on a separate Building sheet. The raw REopt files, including `results.json`, belong to the final combined scenario.
 - The Fossil Generator Cost tooltip says $/kWh; the input is in $/kW. The Wind, Battery and Fossil MACRS tooltips say "for solar"; each applies to its own technology.

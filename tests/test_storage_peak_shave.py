@@ -58,6 +58,9 @@ class StorageResultsTests(unittest.TestCase):
         options.update(inputs)
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, 'load.csv').write_text('\n'.join(map(str, loads)))
+            if options.get("dispatchStrategy") == "customDispatch":
+                Path(folder, "dispatch.csv").write_text(("1\n" + "0\n" * 23) * 365)
+                options.update(customDispatchStrategyDataFileName="dispatch.csv")
             if options['mode'] == 'arbitrage':
                 Path(folder, 'price.csv').write_text('0.10\n' * 8760)
                 options.update(priceCurveDataFileName='price.csv', chargePriceThreshold='0.07',
@@ -132,3 +135,19 @@ class StorageResultsTests(unittest.TestCase):
     def test_invalid_charge_rate_is_rejected_before_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'ratings'):
             self.run_storage([100] * 8760, mode='peakShave', dispatchStrategy='optimal', chargeRate='-1')
+
+    def test_daily_and_custom_recharge_store_only_the_efficient_fraction(self):
+        for strategy in ('daily', 'customDispatch'):
+            with self.subTest(strategy=strategy):
+                out = self.run_storage([100] * 8760, mode='peakShave', dispatchStrategy=strategy,
+                                       startPeakHour='0', endPeakHour='0', batteryEfficiency='80')
+                self.assertEqual(out['batterySoc'][:3], [0, 80, 100])
+                self.assertEqual(out['demandAfterBattery'][:3], [90000, 110000, 102500])
+                self.assertAlmostEqual(out['LCOE'], 0.10 / 0.8 + 0.02)
+
+    def test_optimal_target_requires_enough_recharge_between_peaks(self):
+        out = self.run_storage([110, 90, 110] + [100] * 8757, mode='peakShave',
+                               dispatchStrategy='optimal', batteryEfficiency='80')
+        # At target 101, 10 kWh initial plus 8 stored between peaks covers 2 x 9.
+        self.assertAlmostEqual(out['monthlyDemandRed'][0], 101, delta=.001)
+        self.assertAlmostEqual(out['batterySoc'][1], 90, delta=.01)

@@ -42,6 +42,15 @@ def findPathToFault(graph, start, finish):
 			else:
 				stack.append((next, path + [next]))
 
+def _openLink(obj):
+	"""Treat a switch as disconnected only when no modeled phase conducts."""
+	if str(obj.get('status', '')).upper() == 'OPEN':
+		return True
+	phases = set(obj.get('phases', 'ABC')) & set('ABC')
+	return bool(phases) and all(str(obj.get(f'phase_{phase}_state', '')).upper() == 'OPEN'
+		for phase in phases)
+
+
 def adjacencyList(tree):
 	"""Return the conducting links, available switches and vertices of the feeder."""
 	adjacency = {}
@@ -50,9 +59,15 @@ def adjacencyList(tree):
 		'transformer', 'fuse', 'regulator', 'relay', 'link', 'fromTo', 'line')
 	for obj in tree.values():
 		kind = obj.get('object', '')
+		# GridLAB-D also connects electrical nodes to their parent without a line.
+		if (kind in ('node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load')
+				and 'parent' in obj and 'name' in obj):
+			start, end = obj['parent'], obj['name']
+			adjacency.setdefault(start, set()).add(end)
+			adjacency.setdefault(end, set()).add(start)
 		if 'from' not in obj or 'to' not in obj or not kind.startswith(linkTypes):
 			continue
-		if str(obj.get('status', '')).upper() == 'OPEN':
+		if _openLink(obj):
 			continue
 		if kind.startswith(('recloser', 'switch')) or str(obj.get('switch', '')).lower().startswith('y'):
 			reclosers.append(obj)
@@ -155,10 +170,11 @@ def chooseOpenSwitch(potentiallyViable):
 		openSwitch = None
 	return openSwitch
 
-def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSwitch, tieLines, bestTies, bestReclosers, workDir, goTo2, goTo3, terminate, index, radial):
+def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSwitch, tieLines, bestTies, bestReclosers, workDir, goTo2, goTo3, terminate, index, radial, faultEnd=None):
 	'Step 4: Close open switches and open closed switches to power unpowered connected components'
 	biggestKey = max([safeInt(x) for x in tree.keys()])
 	tree2 = tree.copy()
+	initialCuts = len(bestReclosers)
 	# continue the algorithm until there are no more switches in the subset of potentially viable open switches
 	if openSwitch != None:
 		# find the node of the switch in the unpowered subtree
@@ -171,7 +187,9 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 			adjacList, reclosers, vertices = adjacencyList(tree)
 			# check if the faulted node is in the same subtree as the node connected to the unpowered subtree
 			subtree = getMaxSubtree(adjacList, tieNode)
-			if tieNode == faultedNode:
+			# Trial cuts must leave both ends of the fault outside the tie's section.
+			if (tieNode == faultedNode or (faultEnd in subtree and faultedNode not in subtree)
+					or (radial == 'True' and len(bestReclosers) > initialCuts and faultedNode in subtree)):
 				goTo3 = True
 				del potentiallyViable[0]
 			elif faultedNode in subtree:
@@ -193,18 +211,7 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 									tree, bestReclosers, found = removeRecloser(tree, tree2, recloser, bestReclosers, found)
 									break
 						if found == True:
-							if radial == 'True':
-								goTo2 = True
-								bestTies.append(openSwitch)
-								index += 1
-								tree[str(biggestKey*10 + index)] = {'object':openSwitch.get('object',''), 'phases':openSwitch.get('phases',''), 'name':openSwitch.get('name',''), 'from':openSwitch.get('from',''), 'to':openSwitch.get('to','')}
-								entry = 0
-								while entry < tieLines.shape[0]:
-									if openSwitch.get('name', '') == tieLines.loc[entry, 'name']:
-										tieLines.drop(tieLines.index[[entry]], inplace=True)
-										tieLines = tieLines.reset_index(drop=True)
-										break
-									entry += 1
+							# Recheck connectivity before closing, even on nominally radial feeders.
 							break
 						row -= 1
 					break
@@ -225,6 +232,10 @@ def addTieLines(tree, faultedNode, potentiallyViable, unpowered, powered, openSw
 						tieLines = tieLines.reset_index(drop=True)
 						break
 					entry += 1
+		if goTo3:
+			# A rejected candidate must not change topology for the next one.
+			tree = tree2
+			del bestReclosers[initialCuts:]
 	# if the subset of potentially viable switches is empty, end the algorithm
 	else:
 		terminate = True
@@ -244,7 +255,7 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 		return None
 	fault = line['from']
 	# Switching removes or inserts links but does not mutate their attributes.
-	if str(line.get('status', '')).upper() == 'OPEN':
+	if _openLink(line):
 		tree, opened, badBuses = tree.copy(), [], []
 	else:
 		tree, opened, badBuses = cutoffFault(tree.copy(), fault, [], None, radial, None)
@@ -258,7 +269,7 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 		while viable:
 			tree, viable, tieLines, closed, opened, changed, _, _, index = addTieLines(
 				tree, fault, viable, unpowered, powered, chooseOpenSwitch(viable), tieLines,
-				closed, opened, None, False, False, False, index, radial)
+				closed, opened, None, False, False, False, index, radial, faultEnd=line['to'])
 			if changed:
 				break
 		else:
@@ -319,7 +330,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 
 		for key in tree:
 			if tree[key].get('object','') == 'recloser':
-				new_html_str += '<tr><td><b>' + str(tree[key].get('name', '')) + '</b></td><td>'+'Closed'+'</td><td>'+str(tree[key].get('from', ''))+'</td><td>'+str(tree[key].get('to', ''))+'</td></tr>'
+				new_html_str += '<tr><td><b>' + str(tree[key].get('name', '')) + '</b></td><td>'+('Open' if _openLink(tree[key]) else 'Closed')+'</td><td>'+str(tree[key].get('from', ''))+'</td><td>'+str(tree[key].get('to', ''))+'</td></tr>'
 		new_html_str +="""</tbody></table>"""
 
 		return new_html_str
