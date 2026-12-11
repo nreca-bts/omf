@@ -519,7 +519,8 @@
 					return Number.isFinite(value) ? (value * 100).toFixed(2) + "%" : "N/A"
 				}
 				gebi("ROI").textContent = formatReturn(allOutputData.ROI)
-				gebi("NPV").textContent = "$" + delimitNumbers(allOutputData.NPV.toFixed(0))
+				const npvDollars = Number(allOutputData.NPV.toFixed(2))
+				gebi("NPV").textContent = (npvDollars < 0 ? "-$" : "$") + delimitNumbers(Math.abs(npvDollars).toFixed(2))
 				const rates = allOutputData.irrRates || [allOutputData.IRR]
 				gebi("IRR").textContent = rates.length > 1 ? "Multiple rates (" + rates.map(formatReturn).join(", ") + ")" : formatReturn(allOutputData.IRR)
 			</script>

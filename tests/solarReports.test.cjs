@@ -12,7 +12,7 @@ function reportScript(model, contains) {
 
 test('owner cash flow labels returns and shows multiple IRRs without losing saved results', () => {
 	const script = reportScript('solarFinancial', 'function formatReturn')
-	const allOutputData = {ROI: .2, IRR: .1, NPV: -5, lifeEnergySales: 0,
+	const allOutputData = {ROI: .2, IRR: .1, NPV: -.3406411, lifeEnergySales: 0,
 		netCashFlow: [-100, 230, -132], lifeGenerationDollars: [0, 0, 0]}
 	function render(outputs) {
 		const cells = {}
@@ -20,6 +20,7 @@ test('owner cash flow labels returns and shows multiple IRRs without losing save
 			gebi: id => cells[id] ??= {}, delimitNumbers: String})
 		return cells
 	}
+	assert.equal(render(allOutputData).NPV.textContent, '-$0.34')
 	assert.equal(render(allOutputData).ROI.textContent, '20.00%')
 	assert.equal(render(allOutputData).IRR.textContent, '10.00%')
 	assert.equal(render({...allOutputData, IRR: null, irrRates: []}).IRR.textContent, 'N/A')
