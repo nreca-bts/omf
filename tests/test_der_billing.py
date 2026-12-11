@@ -116,3 +116,19 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 1.30)
                 self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 52.50)
                 self.assertAlmostEqual(bill['monthlyTotalSavingsAdjustedService'][0], 2 * (5.25 + .13))
+
+    def test_wte_bill_minimum_limits_generator_savings(self):
+        load, generation = np.full(8760, 10.), np.full(8760, 5.)
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .10}]], fixedmonthlycharge=100)
+        # The base bill totals $9,960. Dispatch puts every month below the $650 minimum.
+        for minimums, annual_bill in [
+                (dict(minmonthlycharge=650, annualmincharge=8500), 8500),
+                (dict(mincharge=650, minchargeunits='$/month', annualmincharge=8500), 12 * 650)]:
+            with self.subTest(minimums=minimums):
+                bill = self.bill(wte, load, generation, dict(tariff, **minimums))
+                self.assertAlmostEqual(bill['monthlyTotalCostService'][0], 844)
+                self.assertAlmostEqual(bill['monthlyTotalCostAdjustedService'][0], 650)
+                self.assertAlmostEqual(sum(bill['monthlyTotalCostAdjustedService']), annual_bill)
+                self.assertAlmostEqual(bill['savingsAllYears'][0], 9960 - annual_bill)
