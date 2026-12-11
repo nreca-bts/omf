@@ -87,7 +87,8 @@ def _solve(case, graph, options, limits):
 		else:
 			results, success = runpf(case, options)
 		if not success and not options['PF_DC']:
-			bus[:, VM], bus[:, VA] = 1, 0
+			bus[:, VM] = 1
+			bus[bus[:, BUS_TYPE] != REF, VA] = 0
 			results, success = runpf(case, options)
 		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
 			raise ValueError('Power flow did not converge. Check the network and solver settings.')
@@ -150,10 +151,21 @@ def work(modelDir, inputDict):
 	graph.remove_nodes_from(bus[bus[:, BUS_TYPE] == NONE, BUS_I])
 	connected = set().union(*[nx.node_connected_component(graph, b) for b in slackBuses])
 	bus[[b not in connected for b in bus[:, BUS_I]], BUS_TYPE] = NONE
-	results, outData['limitedBuses'] = _solve(case, graph.subgraph(connected), options, limits)
+	activeGraph = graph.subgraph(connected)
+	referenceAngles = {row[BUS_I]: row[VA] for row in bus if row[BUS_I] in slackBuses}
+	results, outData['limitedBuses'] = _solve(case, activeGraph, options, limits)
 	# Report the net power each bus draws (load plus shunt minus generation), and no voltage or power for a bus out of service.
 	# Label the buses as pandapower did: bus0 is bus 1.
 	bus, gen = results['bus'], results['gen']
+	# Moving the slack for a Q limit changes the solver's angle reference. Report
+	# angles against the input reference in each island, as MATPOWER does.
+	if outData['limitedBuses']:
+		for island in nx.connected_components(activeGraph):
+			original = [n for n in referenceAngles if n in island]
+			if all(n in outData['limitedBuses'] for n in original):
+				ref = original[0]
+				offset = referenceAngles[ref] - bus[bus[:, BUS_I] == ref, VA][0]
+				bus[np.isin(bus[:, BUS_I], list(island)), VA] += offset
 	off = bus[:, BUS_TYPE] == NONE
 	genAtBus = gen[:, GEN_BUS, None] == bus[:, BUS_I]
 	bus_labels = [f'bus{int(x) - 1}' for x in bus[:, BUS_I]]
