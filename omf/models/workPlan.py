@@ -35,9 +35,15 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	# Stop at the offending command before using that circuit for any projections.
 	path = Path(dssPath).resolve()
 	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
-			'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+			'set mode=snapshot', 'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
 		opendss.runDssCommand(command, strict=True)
 	loadNames = {name.lower() for name in dss.Loads.AllNames()}
+	# The study growth rate applies to every existing load. Fixed and exempt
+	# loads would otherwise ignore the global multiplier during a snapshot.
+	if loadMult != 1:
+		for name in loadNames:
+			dss.Loads.Name(name)
+			dss.Loads.Status(0)  # Variable
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
 			raise Exception(f'New load bus "{bus}" is not in the feeder.')
@@ -78,17 +84,19 @@ def readCircuit(tree):
 	equipment, distribution, voltageBuses = {}, 0, set()
 	for name in dss.Transformers.AllNames():
 		dss.Transformers.Name(name)
+		buses = [b.split('.')[0].lower() for b in dss.CktElement.BusNames()]
 		kvs = []
-		for w in range(dss.Transformers.NumWindings(), 0, -1): # end on winding 1, whose kVA is the nameplate
+		for w in range(1, dss.Transformers.NumWindings() + 1):
 			dss.Transformers.Wdg(w)
 			kvs.append(dss.Transformers.kV())
 		if min(kvs) < 1:
 			distribution += 1 # distribution transformers are non-site-specific 601 work, estimated from history
-			voltageBuses.add(dss.CktElement.BusNames()[0].split('.')[0].lower()) # RUS measures primary voltage drop to the last distribution transformer
+			voltageBuses.update(bus for bus, kv in zip(buses, kvs) if kv >= 1)
 			continue
 		# A regulator is a 1:1 transformer that a regcontrol drives. A substation transformer with an LTC stays a power transformer.
 		kind = 'Regulator' if name in regulated and max(kvs) < 1.01 * min(kvs) else 'Power transformer'
-		equipment[name] = (kind, dss.Transformers.kVA(), {b.split('.')[0] for b in dss.CktElement.BusNames()})
+		dss.Transformers.Wdg(1)
+		equipment[name] = (kind, dss.Transformers.kVA(), set(buses))
 	for name in dss.Loads.AllNames(): # loads served at primary voltage
 		dss.Loads.Name(name)
 		if dss.Loads.kV() >= 1:
