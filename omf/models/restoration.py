@@ -2117,8 +2117,7 @@ def work(modelDir, inputDict):
 		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 
 	# Write in the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	with open(f'{modelDir}/{feederName}.omd', 'r') as omdFile:
 		omd = json.load(omdFile)
 	tree = omd['tree']

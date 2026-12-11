@@ -33,8 +33,7 @@ FAULTABLE = ('overhead_line', 'underground_line', 'fuse', 'switch')
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	feederPath = pJoin(modelDir, feederName + ".omd")
 	with open(feederPath) as f:
 		omd = json.load(f)

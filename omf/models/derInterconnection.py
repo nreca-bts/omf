@@ -55,8 +55,7 @@ def work(modelDir, inputDict):
 	
 	outData = {}
 
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	
 	with open(pJoin(modelDir,feederName + '.omd')) as f:
 		omd = json.load(f)
