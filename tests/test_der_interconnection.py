@@ -61,3 +61,16 @@ class InterconnectionTests(unittest.TestCase):
                 changes = {row[0]: row[1] for row in output['flickerViolations']
                            if row[3] and row[2] == 'Peak Load'}
                 self.assertAlmostEqual(changes['node1790318206 C'], 3.29, delta=.02)
+
+    def test_child_uses_only_its_wired_phase_at_a_shared_bus(self):
+        tree = {
+            '1': dict(object='node', name='source', bustype='SWING', phases='ABCN', nominal_voltage='7200',
+                      voltage_A='7200+0j', voltage_B='7800-120d', voltage_C='7200+120d'),
+            '2': dict(object='load', name='customer', parent='source', phases='AN',
+                      nominal_voltage='7200', constant_power_A='10000'),
+        }
+        with tempfile.TemporaryDirectory() as path:
+            output = der._powerFlow(tree, {}, path)
+        self.assertAlmostEqual(output['phaseVolts']['source']['B'], 7800, delta=0.1)
+        self.assertEqual(set(output['phaseVolts']['customer']), {'A'})
+        self.assertAlmostEqual(output['nodeVolts']['customer'], 7200, delta=0.1)

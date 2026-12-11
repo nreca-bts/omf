@@ -382,8 +382,13 @@ def _powerFlow(circuit, values, modelDir):
 	nodeVolts, phaseVolts = {}, {}
 	for name, readings in volts.items():
 		# OpenDSS uses nodes 1 and 2 for the two legs of a center-tapped secondary.
-		labels = ('L1', 'L2') if 'S' in obs[name].get('phases', '').upper() else 'ABC'
-		live = {phase: v for phase, v in zip(labels, readings) if v}
+		# Parent and child can share a DSS bus while using different phases.
+		if 'S' in obs[name].get('phases', '').upper():
+			labels = wired = ('L1', 'L2')
+		else:
+			labels = 'ABC'
+			wired = gldToDss._phases(obs[name]) or labels
+		live = {phase: v for phase, v in zip(labels, readings) if phase in wired and v}
 		phaseVolts[name] = live or {'': 0.0}
 		nodeVolts[name] = round(sum(live.values()) / len(live), 2) if live else 0.0
 	return dict(read, values=values, notes=notes, nodeVolts=nodeVolts, phaseVolts=phaseVolts, nominalVolts=bases,
