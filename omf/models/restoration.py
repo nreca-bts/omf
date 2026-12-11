@@ -2009,7 +2009,7 @@ def simplifyFeeder(inDss, outDss, maxBessCharge=True):
 			outStr = ''
 			for line in inputLines:
 				line = line.lower()
-				if 'object=fuse.' not in line and 'show ' not in line:
+				if not re.match(r'\s*(?:show\b|(?:new|edit)\s+(?:object\s*=\s*)?fuse\.)', line):
 					if 'kwhstored' in line and 'kwhrated' in line and maxBessCharge == True:
 						itemDict = {}
 						for item in line.split(' '):
@@ -2044,26 +2044,15 @@ def simplifyFeeder(inDss, outDss, maxBessCharge=True):
 		# strip out tcc_curves, spectrum, growthshape, and default objects + calcv related things that were addded by cleaning function
 		with open(cleanDss, 'r') as infile:
 			inputLines = infile.readlines()
-			outStr = ''
-			removalFlags = ['tcc_curve',
-							'object=tcc_curve', 
-							'spectrum.dss',
-							'object=spectrum',
-							'growthshape.dss',
-							'object=growthshape',
-							'default',
-							'voltagebases',
-							'calcv',
-							'solve',
-							'show']
-			for line in inputLines:
-				keepLine = True
-				for flag in removalFlags:
-					if flag in line.lower():
-						keepLine = False
-						break
-				if keepLine:
-					outStr += line
+			# Filter by command or declared class. Searching the whole line
+			# for "show" or "default" also removes real loads and their shapes.
+			extra = re.compile(
+				r'\s*(?:show\b|solve\b|calcv(?:oltagebases)?\b|set\s+voltagebases\b|'
+				r'(?:new|edit)\s+(?:object\s*=\s*)?(?:tcc_curve|spectrum|growthshape)\.)', re.I)
+			defaultShape = re.compile(r'\s*(?:new|edit)\s+(?:object\s*=\s*)?loadshape\.default(?:\s|$)', re.I)
+			usesDefault = any(re.search(r'\bdaily\s*=\s*default(?:\s|$)', line, re.I) for line in inputLines)
+			outStr = ''.join(line for line in inputLines if not extra.match(line)
+				and (usesDefault or not defaultShape.match(line)))
 		print('\nRemoved extra elements added by file cleaner function (defaults, tcc curves, spectrum, growthshapes, voltagebases, calcv, solve, show)\n')
 	with open(outDss,'w') as outfile:
 		outfile.write(outStr)
