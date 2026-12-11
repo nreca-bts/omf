@@ -98,6 +98,13 @@ class CommsBandwidthTests(unittest.TestCase):
         graph.add_node('north', pos=(60.75, 0))
         self.assertEqual(comms.findNearestPoint(graph, 'meter', ['north', 'east']), 'east')
 
+    def test_individually_switched_phases_keep_the_energized_route(self):
+        switch = {'from': 'source', 'to': 'line', 'object': 'switch', 'phases': 'ABN',
+                  'operating_mode': 'INDIVIDUAL', 'phase_A_state': 'OPEN'}
+        self.assertTrue(comms.treeToCommsDiNxGraph({'1': switch}).has_edge('source', 'line'))
+        for opened in ({'phase_B_state': 'OPEN'}, {'status': 'OPEN'}):
+            self.assertFalse(comms.treeToCommsDiNxGraph({'1': switch | opened}).has_edge('source', 'line'))
+
     def test_nested_attachments_inherit_coordinates_in_any_order(self):
         graph = comms.treeToCommsDiNxGraph({
             '1': dict(name='house', object='house', parent='meter'),

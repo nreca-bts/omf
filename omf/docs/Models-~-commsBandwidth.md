@@ -17,7 +17,7 @@ The feeder must be a GridLAB-D-style circuit with:
 * `meter` or `triplex_meter` objects, and
 * at least one closed switch, connected to the substation.
 
-The model skips open switches. It requires a GridLAB-D feeder with a path from the substation to every collector. The analysis uses circuit connectivity and runs no power flow.
+An individually operated switch remains connected while any of its installed phases is closed. A fully open switch is skipped. It requires a GridLAB-D feeder with a path from the substation to every collector. The analysis uses circuit connectivity and runs no power flow.
 
 The model generates a communications network as follows:
 Fiber is created between the substation and switches, following the grid (the path with the fewest circuit connections from the substation to each collector).

@@ -54,9 +54,14 @@ def treeToCommsDiNxGraph(inTree):
 	for item in inTree.values():
 		kind = item.get('object', '')
 		if 'from' in item and 'to' in item:
-			if kind == 'switch' and any(str(item.get(k, '')).upper() == 'OPEN'
-				for k in ('status', 'phase_A_state', 'phase_B_state', 'phase_C_state')):
-				continue
+			if kind == 'switch':
+				phases = [p for p in 'ABC' if p in item.get('phases', 'ABC')]
+				openPhases = [str(item.get(f'phase_{p}_state', 'CLOSED')).upper() == 'OPEN' for p in phases]
+				openByPhase = any(openPhases)
+				if str(item.get('operating_mode', '')).upper() == 'INDIVIDUAL':
+					openByPhase = bool(openPhases) and all(openPhases)
+				if str(item.get('status', '')).upper() == 'OPEN' or openByPhase:
+					continue
 			graph.add_edge(item['from'], item['to'], type=kind, length=float(item.get('length', 0)))
 			continue
 		if 'name' not in item:
