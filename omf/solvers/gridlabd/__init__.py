@@ -223,9 +223,7 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			except:
 				pass # No lat lons.
 		# Write attachments and glm.
-		for attach, path in feeder._attachmentPaths(workDir, attachments).items():
-			with open(path, 'w') as attachFile:
-				attachFile.write(str(attachments[attach]))
+		feeder.writeAttachments(workDir, attachments)
 		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"

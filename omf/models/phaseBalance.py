@@ -119,12 +119,8 @@ def work(modelDir, ind):
 	with open(pJoin(modelDir, selected)) as f:
 		inputFeeder = json.load(f)
 	tree_base = inputFeeder['tree']
-	# The feeder editor stores map layers as dictionaries alongside simulator text files.
-	attachments = {name: data for name, data in (inputFeeder.get('attachments') or {}).items() if isinstance(data, str)}
-	for name, path in feeder._attachmentPaths(modelDir, attachments).items():
-		path.parent.mkdir(parents=True, exist_ok=True)
-		path.write_text(attachments[name])
-	
+	feeder.writeAttachments(modelDir, inputFeeder.get('attachments'))
+
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
 		treeString = feeder.sortedWrite(tree_base)
 		f.write(treeString)
