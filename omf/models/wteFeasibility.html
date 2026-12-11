@@ -256,7 +256,7 @@
 			</div>
 			-->
 			<div class="shortInput">
-				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">The sum of 8,760 hourly values supplies the annual fuel budget. Dispatch assumes stored gas can be used at any time during the year.</span></label>
 				{{ file_chooser('gasProductionCurveFile', 'gasProductionFileName', data_file_name_id='gasProductionCurveDataFileName', accept='.csv') }}
 			</div>
 
@@ -271,6 +271,10 @@
 					<option value="1" {{ 'selected' if allInputDataDict.conversion_type == "1" }}>Anaerobic Digestion (Biogas Product)</option>
 					<option value="2" {{ 'selected' if allInputDataDict.conversion_type == "2" }}>Plasma Gasification (Syngas Product)</option>
 				</select>
+			</div>
+			<div class="shortInput">
+				<label for="gasHeatingValue" class="tooltip">Gas HHV (Btu/ft³)<span class="classic">Enter the higher heating value of your gas. The 600 Btu/ft³ example is for biogas. Set this value for your feedstock, especially for syngas.</span></label>
+				<input type="number" id="gasHeatingValue" name="gasHeatingValue" value="{{allInputDataDict.gasHeatingValue|default(600)}}" min="0" step="any" required="required"/>
 			</div>
 			<!--
 			<div class="shortInput">
