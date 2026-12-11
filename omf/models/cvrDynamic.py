@@ -62,6 +62,9 @@ def work(modelDir,inputDict):
 		feederJson = json.load(jsonIn)
 		localTree = feederJson.get('tree', {})
 		attachments = feederJson.get('attachments', {})
+	# Imported GLMs may identify equipment by class:id. Resolve object references
+	# before choosing controls and loss collectors in either simulation mode.
+	feeder.removeNumberRefs({key: obj for key, obj in localTree.items() if 'object' in obj})
 	# Saved cvrStatic models, an alias of this model, have no mode and run the quick estimate.
 	if inputDict.get('mode', 'quickEstimate' if inputDict['modelType'] == 'cvrStatic' else 'hourly') == 'quickEstimate':
 		return _quickEstimate(modelDir, inputDict, localTree, attachments)
