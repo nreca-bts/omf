@@ -28,14 +28,26 @@ tooltip = ('The derInterconnection model runs the key modelling and analysis ste
 # GridLAB-D's regulator Control settings, which a feeder can also write as numbers.
 _CONTROLS = {'1': 'MANUAL', '2': 'OUTPUT_VOLTAGE', '3': 'REMOTE_NODE', '4': 'LINE_DROP_COMP'}
 
-def _setMinimumLoads(tree):
-	"""Scale both components of each triplex load with one sample of the load factor."""
-	for node in tree.values():
-		if node.get('object') != 'triplex_node' or node.get('power_12', '') == '':
+def _minimumLoadValues(tree):
+	"""Scale the snapshot's load components at each customer by one common factor."""
+	values = {}
+	for name, ob in gldToDss._prepare(tree, {}).items():
+		if ob['object'] not in gldToDss._NODES:
 			continue
-		peak = gldToDss._cplx(node, 'power_12', 'VA')
-		minimum = peak * (1 / 3 + 0.1 * random.triangular(-1, 1))
-		node['power_12'] = f'{minimum.real}{minimum.imag:+}j'
+		factor = None
+		for prop in ob:
+			field, _, phase = prop.rpartition('_')
+			if phase not in ('A', 'B', 'C', '1', '2', '12'):
+				continue
+			if field not in ('base_power', 'power', 'constant_power', 'current', 'constant_current',
+						'impedance', 'constant_impedance', 'shunt'):
+				continue
+			if factor is None:
+				factor = 1 / 3 + 0.1 * random.triangular(-1, 1)
+			value = gldToDss._cplx(ob, prop)
+			# At fixed voltage, load varies inversely with series impedance and directly with admittance.
+			values[f'{name}.{prop}'] = value / factor if field in ('impedance', 'constant_impedance') else value * factor
+	return values
 
 
 def work(modelDir, inputDict):
@@ -122,6 +134,7 @@ def work(modelDir, inputDict):
 	peakLoadData = inputText(modelDir, inputDict, 'peakLoadDataFileName')
 	minLoadData = inputText(modelDir, inputDict, 'minLoadDataFileName')
 	for loadCondition in ['Peak', 'Min']:
+		loadValues = {}
 
 		# if a peak load file is provided, use it to set peak loads in the tree
 		if (loadCondition == 'Peak') and (peakLoadData != ''):
@@ -141,7 +154,7 @@ def work(modelDir, inputDict):
 						tree[key]['power_12'] = val
 		
 			else:
-				_setMinimumLoads(tree)
+				loadValues = _minimumLoadValues(tree)
 
 		flicker, derOnFaultCurrents = {}, {}
 		[maxFlickerLocation, maxFlickerVal] = ['',0]
@@ -160,6 +173,7 @@ def work(modelDir, inputDict):
 
 			# solve the circuit in OpenDSS
 			circuit, values, solarNotes = _snapshot(tree)
+			values.update(loadValues)
 			data = _powerFlow(circuit, values, modelDir)
 			notes += solarNotes + data['notes']
 
@@ -502,6 +516,13 @@ def _tests():
 	''' Check the regulator rule, reverse flow, and the taps a REMOTE_NODE regulator moves to against GridLAB-D 4.0, and that a DER that gives
 	no power stops the run. Then run the default model and check its key outputs against the GridLAB-D version's: the voltages, the MANUAL
 	regulator's taps, and the faults at the POI, which has phase C only. '''
+	# Each customer keeps its phase balance and ZIP behavior when peak demand is scaled down.
+	minimum = _minimumLoadValues({'1': dict(object='load', name='site', phases='ABCN',
+		constant_power_A='60+30j kVA', base_power_B='90 kW', constant_impedance_C='240')})
+	factor = minimum['site.base_power_B'].real / 90000
+	assert 0.23 < factor < 0.44
+	assert abs(minimum['site.constant_power_A'] - (60000+30000j)*factor) < 1e-8
+	assert abs(minimum['site.constant_impedance_C'] * factor - 240) < 1e-8
 	# GridLAB-D 4.0 moved each phase of this regulator from tap 0 to tap 5 at its first time step, with 7200 V at its output (band
 	# 7370-7430 V, 46.25 V a tap), and with no time_delay or dwell_time it moved the taps again at that moment.
 	obs = {'reg': {'object': 'regulator', 'configuration': 'config', 'phases': 'ABC', 'from': 'n1', 'to': 'n2'},
