@@ -382,16 +382,17 @@ function addRuler() {
 }
 
 function addGeocoding() {
-    const provider = new GeoSearch.OpenStreetMapProvider();
     const search = new GeoSearch.GeoSearchControl({
-        provider: provider,
+        provider: new GeoSearch.OpenStreetMapProvider(),
         position: 'topleft',
-        updateMap: false // - don't update the map because we don't like the default zoom level
-    });
-    // - Custom zoom behavior
-    LeafletLayer.map.on('geosearch/showlocation', function(e) {
-        // - The max zoom level without losing the map is 19
-        LeafletLayer.map.flyTo([e.location.y, e.location.x], 19, {duration: .3});
+        // Public Nominatim does not support search-as-you-type requests.
+        autoComplete: false,
+        searchLabel: 'Enter address and press Enter',
+        showResultListOnSubmit: true,
+        notFoundMessage: 'No locations found',
+        zoomToBounds: false,
+        zoomLevel: 19,
+        flyTo: {duration: 0.3}
     });
     LeafletLayer.map.addControl(search);
 }
