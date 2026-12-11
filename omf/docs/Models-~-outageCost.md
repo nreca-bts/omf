@@ -131,16 +131,16 @@ The model estimates restoration independently for each fault. It reuses the resu
 
 ### Synthetic fault generation
 
-Both methods need Start, Finish, Location, Component Type and Fault Type. They preserve meter IDs as text and skip rows with no location, no component type or a blank or `None` fault type when sampling and fitting durations. Recorded metrics still include all rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled from the pairs that occurred in the input on its component type.
+Both methods need Start, Finish, Location, Component Type and Fault Type. They preserve meter IDs as text and skip rows with no location, no component type or a blank or `None` fault type when sampling and fitting durations. Recorded metrics still include all rows. Each generated fault gets a start time sampled from the input's Start values, and a cause and fault type sampled in proportion to their observed frequency on that component type.
 
 - The Simple Method copies the Location, Component Type and Meters Affected of one input row, choosing each combination as often as it occurs in the input. Its faults therefore sit exactly on input outage locations.
-- The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and projects it onto the nearest feeder line segment, including the endpoints. With fewer than four events it uses the farthest available neighbor. If any grid points have zero neighbor distance, they share all the probability equally. Meters Affected is copied from the first input outage on the nearest line that had an outage, and Component Type comes from the projected feeder line.
+- The Lattice Method lays an N x N grid over the bounding box of the input outages, plus 5% on each side. It weights each grid point by 1 / (distance to its 4th-nearest input outage), samples a point, and projects it onto the nearest feeder line segment, including the endpoints. With fewer than four events it uses the farthest available neighbor. If any grid points have zero neighbor distance, they share all the probability equally. The model associates records with a feeder line using Object Name when it matches the component type, or the nearest line of that type within 0.0001 degrees. It takes Meters Affected from the first record on the projected line. If that line has no record, it uses the nearest line of the same type with a record, measured from the projected location.
 
 Durations are drawn in one of these ways, depending on Duration Distribution Generator:
 
 - resampled from the input (Input Durations);
 - from one of ten SciPy distributions fitted to durations in seconds. The model selects the smallest chi-squared statistic across equal-probability bins or the smallest Kolmogorov-Smirnov distance. It samples the nonnegative portion of that fit. When all durations are equal, it uses the observed duration.
-- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
 
 The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 
@@ -155,7 +155,7 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 - Synthetic fault generation:
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Their indices are only printed to the server log.
-  - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. It associates recorded outages with the closest line within 0.0001 degrees. If no line has a matching outage, the generated meter list is empty.
+  - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. If no line of the projected type has a matching outage, the generated meter list is empty.
   - The Lattice Method requires a component type present in both the feeder and the outage file. All Components includes each such line type.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 
