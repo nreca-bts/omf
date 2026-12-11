@@ -307,7 +307,13 @@ def _stacked(ind, out, input_df, gt_demand, upkeepCost):
 		delay = max(0.0, float(ind["yearsToReplace"]))
 		carrying = float(ind["carryingCost"]) / 100 * float(ind["avoidedCost"])
 		deferral_before = carrying * min(delay, 1)
-		if net.max() <= float(ind["transformerThreshold"]):
+		# Down regulation increases scheduled load. Check the full reserve
+		# against the transformer limit in the hour it was offered.
+		reserve = output_df["Regulation (kW)"] if ind["use_regulation"] == "on" else 0
+		# CBC returns power and reserve rounded to eight significant digits.
+		# Bound the rounding error by the two solved quantities, not site load.
+		tolerance = 1e-7 + 5e-8 * (output_df["VB power (kW)"].abs() + reserve)
+		if (net + reserve <= float(ind["transformerThreshold"]) + tolerance).all():
 			out["deferralYears"] = delay
 			out["annualDeferralSavings"] = carrying if delay else 0
 		else:
