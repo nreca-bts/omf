@@ -10,15 +10,16 @@ from matplotlib import pyplot as plt
 import matplotlib.cm as cm
 import networkx as nx
 import numpy as np
-from scipy.sparse.linalg import splu
+from scipy.sparse.linalg import splu, spsolve
 from pypower.api import ppoption, runpf
+from pypower.bustypes import bustypes
 from pypower.ext2int import ext2int
 from pypower.int2ext import int2ext
 from pypower.makeB import makeB
 from pypower.makeSbus import makeSbus
 from pypower.makeYbus import makeYbus
 from pypower.pfsoln import pfsoln
-from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, QT
+from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, SHIFT, QT
 from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, VM, VA
 from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG
 from omf import transmission as network
@@ -83,6 +84,31 @@ def _fixedVoltageSolution(case, options):
 	return results, True
 
 
+def _startAngles(case):
+	"""Initialize AC angles across transformer phase shifts and nonzero slack angles."""
+	bus, branch = case['bus'], case['branch']
+	if not (branch[branch[:, BR_STATUS] > 0, SHIFT].any() or bus[bus[:, BUS_TYPE] == REF, VA].any()):
+		return
+	internal = ext2int(case)
+	buses, gen = internal['bus'], internal['gen']
+	ref, pv, pq = bustypes(buses, gen)
+	unknown = np.r_[pv, pq]
+	if not len(unknown):
+		return
+	# With just the slack sources connected, Y_uu V_u = -Y_ur V_ref.
+	# A flat start can converge to the low-voltage root. Keep stored
+	# nonzero angles already within 90 degrees of the no-load voltage.
+	y, _, _ = makeYbus(case['baseMVA'], buses, internal['branch'])
+	buses[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
+	source = buses[ref, VM] * np.exp(1j * np.deg2rad(buses[ref, VA]))
+	v = spsolve(y[unknown][:, unknown], -y[unknown][:, ref] @ source)
+	angles = buses[unknown, VA]
+	alignment = np.cos(np.angle(v) - np.deg2rad(angles))
+	update = np.isfinite(v) & ((angles == 0) | (alignment < 0))
+	rows = internal['order']['bus']['status']['on'][unknown]
+	bus[rows[update], VA] = np.angle(v[update], deg=True)
+
+
 def _solve(case, graph, options, limits):
 	"""Apply reactive limits to voltage-controlled buses, re-solving after each conversion."""
 	bus, gen = case['bus'], case['gen']
@@ -99,6 +125,8 @@ def _solve(case, graph, options, limits):
 	limited = []
 	controlled = [REF, PV] if options['PF_ALG'] in (2, 3) else [REF]
 	online = gen[gen[:, GEN_STATUS] > 0, GEN_BUS]
+	if not options['PF_DC']:
+		_startAngles(case)
 	while True:
 		active = bus[bus[:, BUS_TYPE] != NONE]
 		solver = runpf
@@ -109,6 +137,7 @@ def _solve(case, graph, options, limits):
 		if not success and not options['PF_DC']:
 			bus[:, VM] = 1
 			bus[bus[:, BUS_TYPE] != REF, VA] = 0
+			_startAngles(case)
 			results, success = solver(case, options)
 		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
 			raise ValueError('Power flow did not converge. Check the network and solver settings.')

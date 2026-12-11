@@ -159,6 +159,13 @@ def _pandapower_net_to_omt(pp_net):
 		from pandapower.converter import to_mpc
 	except Exception as err:
 		raise ImportError('The installed pandapower package does not include MATPOWER conversion support.') from err
+	if not pp_net.dcline.empty:
+		# Unlike runpp, to_mpc skips the terminal injections and voltage
+		# controls for HVDC links. Use the same equivalent circuit as runpp.
+		from copy import deepcopy
+		from pandapower.auxiliary import _add_dcline_gens
+		pp_net = deepcopy(pp_net)
+		_add_dcline_gens(pp_net)
 	try:
 		mpc_wrapper = to_mpc(pp_net, init='flat', calculate_voltage_angles=True, check_connectivity=False)
 	except TypeError:
@@ -176,6 +183,7 @@ def _pandapower_net_to_omt(pp_net):
 			network[table][str(i + 1)] = _matpower_row_to_dict(row, keys)
 	if not network['bus']:
 		raise ValueError('CGMES/CIM files did not produce any buses.')
+	_restore_external_grid_limits(pp_net, mpc, network)
 	# Pandapower exports these pi-model shunts separately from its MATPOWER
 	# rows. Keep them with the branch through edits, switching and deletion.
 	for field in ('branch_g', 'branch_g_asym', 'branch_b_asym'):
@@ -186,6 +194,26 @@ def _pandapower_net_to_omt(pp_net):
 	_attach_generator_costs(network, mpc.get('gencost', []))
 	_add_pandapower_bus_coordinates(pp_net, network)
 	return network
+
+def _restore_external_grid_limits(pp_net, mpc, network):
+	"""A power flow export gives external grids placeholder P limits and zero Q range."""
+	from pandas import isna
+	lookup = pp_net._pd2ppc_lookups.get('ext_grid')
+	if lookup is None:
+		return
+	# Pandapower's lookup uses unfiltered generator rows. Only in-service
+	# units at connected buses are in the MATPOWER table.
+	rows = dict(zip(np.flatnonzero(mpc['internal']['gen_is']), network['gen'].values()))
+	for index, source in pp_net.ext_grid.iterrows():
+		gen = rows.get(lookup[index]) if index < len(lookup) else None
+		if gen is None:
+			continue
+		for quantity, unit in [('p', 'mw'), ('q', 'mvar')]:
+			# Use pandapower's ordinary generator defaults for unspecified limits.
+			limit = pp_net._options[quantity + '_lim_default']
+			for bound, default in [('min', -limit), ('max', limit)]:
+				value = source.get(f'{bound}_{quantity}_{unit}')
+				gen[quantity.upper() + bound] = _matpower_value_to_string(default if isna(value) else value)
 
 def _matpower_row_to_dict(row, keys):
 	"""

@@ -64,3 +64,35 @@ class TransmissionSettingsTests(unittest.TestCase):
                 self.assertEqual(options[key], 4)
         with self.assertRaisesRegex(ValueError, 'converge'):
             transmission.work(self.model, {'iteration': '1'})
+
+    def test_large_transformer_shift_rotates_voltage_without_changing_power(self):
+        import pandapower as pp
+        from omf import transmission as network
+
+        grid = pp.create_empty_network(sn_mva=100)
+        high = pp.create_bus(grid, 110, geodata=(1, 1))
+        low = pp.create_bus(grid, 10, geodata=(2, 1))
+        pp.create_ext_grid(grid, high, vm_pu=1.02, va_degree=7)
+        pp.create_load(grid, low, p_mw=10, q_mvar=3)
+        pp.create_transformer_from_parameters(
+            grid, high, low, sn_mva=40, vn_hv_kv=110, vn_lv_kv=10, vkr_percent=.5,
+            vk_percent=12, pfe_kw=80, i0_percent=.3)
+        case = network._pandapower_net_to_omt(grid)
+        case['bus'] = {'3': dict(case['bus']['2'], bus_i='13', type='4'), **case['bus']}
+        path = Path(self.model, 'case9.omt')
+        network.save(case, path)
+        reference = transmission.work(self.model, {})['tableData']
+        self.assertAlmostEqual(reference['volts'][1][2], 1.009288, places=5)
+        self.assertAlmostEqual(reference['powerReal'][1][1], -10.095843, places=5)
+        for shift, start in [(120, 0), (150, -2), (-150, 0)]:
+            with self.subTest(shift=shift):
+                case['branch']['1']['angle'] = str(shift)
+                case['bus']['2']['Va'] = str(start)
+                network.save(case, path)
+                result = transmission.work(self.model, {})['tableData']
+                self.assertIsNone(result['angles'][1][0])
+                self.assertAlmostEqual(result['angles'][1][1], 7)
+                self.assertAlmostEqual(result['angles'][1][2], reference['angles'][1][2] - shift, places=5)
+                for key in ('volts', 'powerReal', 'powerReact'):
+                    for actual, expected in zip(result[key][1][1:], reference[key][1][1:]):
+                        self.assertAlmostEqual(actual, expected, places=5)
