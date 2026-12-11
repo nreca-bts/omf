@@ -422,8 +422,8 @@ def ParamEst_LinearRegression(voltage,pAvg,qAvg,saveFlag=True,savePath=-1):
             if v1.shape[0] == 0:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
-                mseMatrix[custCtr,ctr] = 1
-                mseMatrix[ctr,custCtr] = 1
+                mseMatrix[custCtr,ctr] = np.inf
+                mseMatrix[ctr,custCtr] = np.inf
             else:
                 # Setup regression
                 y = v1-v2
@@ -555,8 +555,8 @@ def ParamEst_LinearRegression_NoQ(voltage,p,savePath=-1):
             if v1.shape[0] == 0:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
-                mseMatrix[custCtr,ctr] = 1
-                mseMatrix[ctr,custCtr] = 1
+                mseMatrix[custCtr,ctr] = np.inf
+                mseMatrix[ctr,custCtr] = np.inf
             else:
                 # Setup regression
                 y = v1-v2
@@ -705,9 +705,8 @@ def FindMinMSE(mseMatrix,additiveFactor):
             mseThreshold: float - the min mse + the additive factor
         '''
     
-    mseNo0 = deepcopy(mseMatrix)
-    mseNo0[mseNo0==0] = 1000
-    minMSE = np.min(np.min(mseNo0))
+    # A perfect fit between two different meters is a valid zero error.
+    minMSE = np.min(mseMatrix[np.triu_indices_from(mseMatrix, k=1)])
     # print('minMSE value =  ' + str(minMSE))
     mseThreshold = minMSE + additiveFactor
     return minMSE, mseThreshold
@@ -972,6 +971,8 @@ def ReadPairingInputs(voltagePath, powerPath, idPath, labelPath, verifiedPath, *
         return values
 
     voltage = measurements(voltagePath)
+    # AMI can report zero volts during an outage. These samples have no usable P/V or Q/V.
+    voltage = np.where(voltage == 0, np.nan, voltage)
     if voltage.shape[1] != len(ids) or len(voltage) < 385:
         raise ValueError("Voltage data needs one column per customer and at least 385 rows for 384 voltage differences.")
     power = measurements(powerPath)
