@@ -189,7 +189,7 @@ class CSSS:
         sum_sources = np.zeros((self.N,1))
 
         ## Initialize constraints as those custom created
-        con = self.constraints
+        con = list(self.constraints)
 
         ## For each model
         #    - Add cost to objective function
@@ -210,7 +210,13 @@ class CSSS:
 
         ## Solve problem
         prob = cvp.Problem(cvp.Minimize(obj), con)
-        return prob.solve()
+        try:
+            return prob.solve()
+        except cvp.error.SolverError:
+            # OSQP can exhaust its iterations on a feasible seasonal load fit.
+            if 'CLARABEL' not in cvp.installed_solvers():
+                raise
+            return prob.solve(solver='CLARABEL')
 
     def admmSolve(self,rho, MaxIter=500,ABSTOL= 1e-4,RELTOL=1e-1, verbose=False):
         ### This method constructs and solves the optimization using ADMM
