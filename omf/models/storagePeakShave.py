@@ -129,7 +129,7 @@ def work(modelDir, inputDict):
 		threshold = float(inputDict['transformerThreshold']) * 1000
 		avoidedCost, yearsToReplace = float(inputDict['avoidedCost']), float(inputDict['yearsToReplace'])
 		# This also dispatches the battery.
-		cellQuantity = _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate)
+		cellQuantity = _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate, battEff)
 	else:
 		cellQuantity = float(inputDict['cellQuantity'])
 		if not 0 < cellQuantity < inf:
@@ -150,10 +150,16 @@ def work(modelDir, inputDict):
 		chargePriceThreshold = float(inputDict.get('chargePriceThreshold'))
 		dischargePriceThreshold = float(inputDict.get('dischargePriceThreshold'))
 		# Discharge if the price is at or above the discharge threshold, otherwise charge if it is at or below the charge threshold.
-		_dispatch(dc, [-inf if p >= dischargePriceThreshold else inf if p <= chargePriceThreshold else 0 for p in prices],
-			battCapacity, battCharge, battDischarge, battEff)
+		requests = [-battDischarge if p >= dischargePriceThreshold else battCharge if p <= chargePriceThreshold else 0 for p in prices]
+		# The cash flow repeats this price year. Find an opening inventory the year's dispatch restores.
+		# With net charging opportunity the repeating schedule touches full; with net discharge it touches empty.
+		changes = [p * battEff if p > 0 else p for p in requests]
+		opening = battCapacity if fsum(changes) >= 0 else 0
+		for change in changes:
+			opening = min(battCapacity, max(0, opening + change))
+		_dispatch(dc, requests, battCapacity, battCharge, battDischarge, battEff, opening)
 		# Arbitrage shows the stored energy at the start of each hour.
-		for r, before in zip(dc, [battCapacity] + [r['battSoC'] for r in dc]):
+		for r, before in zip(dc, [opening] + [r['battSoC'] for r in dc]):
 			r['battSoC'] = before
 	elif dispatch == 'optimal':
 		# Find each month's lowest feasible target to within one watt.
@@ -224,7 +230,7 @@ def work(modelDir, inputDict):
 		out['benefitNet'] = [ds-cc for cc, ds in zip(out['costToRecharge'], out['dischargeSavings'])]
 		out['price'] = prices
 		yearlyBenefit = sum(out['dischargeSavings']) - sum(out['costToRecharge'])
-		out['LCOE'] = chargePriceThreshold + capitalPerKwh if discharged else None
+		out['LCOE'] = sum(out['costToRecharge']) / discharged + capitalPerKwh if discharged else None
 	else:
 		demandCharge, retailCost = [float(inputDict[x]) for x in ('demandCharge', 'retailCost')]
 		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(12)]
@@ -241,18 +247,18 @@ def work(modelDir, inputDict):
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
 
-def _dispatch(dc, wants, battCapacity, battCharge, battDischarge, efficiency=1):
-	''' Run the battery through the hours of dc, starting full. Each hour's want is the energy (kWh) the strategy asks the
+def _dispatch(dc, wants, battCapacity, battCharge, battDischarge, efficiency=1, initial=None):
+	''' Run the battery through the hours of dc, starting full unless initial energy is given. Each hour's want is the energy (kWh) the strategy asks the
 	battery to take in, or to give out when negative; the charge and discharge ratings and the stored energy limit it.
 	Add the load with the battery (netpower) and the energy stored at the end of the hour (battSoC) to each hour's row. '''
-	SoC = battCapacity
+	SoC = battCapacity if initial is None else initial
 	for r, want in zip(dc, wants):
 		charge = min(want, battCharge, (battCapacity - SoC) / efficiency) if want > 0 else -min(-want, battDischarge, SoC)
 		r['netpower'] = r['power'] + charge
 		SoC += charge * efficiency if charge > 0 else charge
 		r['battSoC'] = SoC
 
-def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate):
+def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, dischargeRate, efficiency=1):
 	''' Find and dispatch the smallest fleet that holds signed hourly loading within ±threshold (kW). '''
 	usable = cellCapacity * dodFactor
 	if any(not isfinite(x) or x <= 0 for x in (usable, chargeRate, dischargeRate)):
@@ -279,17 +285,21 @@ def _deferralUnits(dc, threshold, cellCapacity, dodFactor, chargeRate, discharge
 			maxChange = min(charge, threshold - power)
 			if save:
 				ceilings.append(high)
-			low = max(0, low - maxChange)
-			high = min(capacity, high - minChange)
-			if minChange > maxChange + 1e-9 or low > high + energyTolerance:
+			if minChange > maxChange + 1e-9:
+				return False
+			# Convert each endpoint of the allowed meter power range to an hourly change in stored energy.
+			low = max(0, low - (maxChange * efficiency if maxChange > 0 else maxChange))
+			high = min(capacity, high - (minChange * efficiency if minChange > 0 else minChange))
+			if low > high + energyTolerance:
 				return False
 		if save:
 			# Start as full as possible and recharge up to the headroom needed for later backfeed.
 			energy = max(0, high)
 			for row, power, ceiling in zip(dc, loads, reversed(ceilings)):
-				change = min(charge, threshold - power, ceiling - energy)
+				space = ceiling - energy
+				change = min(charge, threshold - power, space / efficiency if space > 0 else space)
 				row['netpower'] = power + change
-				energy = row['battSoC'] = max(0, energy + change)
+				energy = row['battSoC'] = max(0, energy + (change * efficiency if change > 0 else change))
 		return True
 
 	# With enough energy for every overload combined and power for either peak, no
