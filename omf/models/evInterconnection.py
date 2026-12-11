@@ -184,17 +184,19 @@ def work(modelDir, inputDict):
 
 	# calculate and display EV Charging Demand image
 	# carpet plot image of 8760 load shapes
-	maxLoadValue, demandImg, carpetPlotImg, hourlyConValue, combinedLoadShapeValue = plotEVShape(
-		modelDir,
-		numVehicles=numVehiclesValue,
-		chargeRate=chargeRateValue,
-		batterySize=batterySizeValue,
-		startHour=startHourValue,
-		endHour=endHourValue,
-		chargeLimit=chargeLimitValue,
-		minCharge=minChargeValue,
-		maxCharge=maxChargeValue,
-		loadShape=loadShapeValue)
+	uncontrolled, controlled = _chargingProfiles(numVehiclesValue, chargeRateValue, batterySizeValue,
+		startHourValue, endHourValue, chargeLimitValue, minChargeValue, maxChargeValue)
+	_, demandImg, carpetPlotImg, hourlyConValue, combinedLoadShapeValue = _plotCharging(
+		modelDir, loadShapeValue, uncontrolled, controlled)
+	# Hold the building demand constant within each input hour. Keep coincident minute peaks for the feeder
+	# snapshots and hourly averages for energy and the REopt tariff.
+	chargingPeaks = controlled.sum(axis=0).reshape(24, 60).max(axis=1)
+	peakAboveHourly = chargingPeaks - hourlyConValue
+	def feederPeak(gridHourly):
+		return float(max(load + peakAboveHourly[i % 24] for i, load in enumerate(gridHourly)))
+	maxLoadValue = feederPeak(combinedLoadShapeValue)
+	outData['feederPeakKW'] = maxLoadValue
+	outData['hourlyChargingPeakKW'] = chargingPeaks.tolist()
 	outData['hourlyChargingKW'] = hourlyConValue
 	outData['dailyChargingKWh'] = sum(hourlyConValue)
 	demandImg.savefig(pJoin(modelDir, "evChargingDemand.png"))
@@ -364,7 +366,7 @@ def work(modelDir, inputDict):
 	with open(pJoin(modelDir, "REoptCarpetPlot.png"), "rb") as cpFile:
 		outData["REoptCarpetPlot"] = base64.standard_b64encode(cpFile.read()).decode('ascii')
 	# Create 3rd powerflow run with maximum load from new ReOpt output load shape
-	REoptVoltPlotChart, REoptProtDevTable = voltplot_protdev(max_value=max(REoptLoadShape), load_name=loadNameValue)
+	REoptVoltPlotChart, REoptProtDevTable = voltplot_protdev(max_value=feederPeak(REoptLoadShape), load_name=loadNameValue)
 	REoptVoltPlotChart.savefig(pJoin(modelDir, "REoptVoltPlot.png"))
 	with open(pJoin(modelDir, "REoptStatusTable.html"), "w") as tabFile:
 		tabFile.write(REoptProtDevTable)
@@ -541,6 +543,10 @@ def plotEVShape(modelDir, numVehicles=None, chargeRate=None, batterySize=None, s
 	"""Plot one repeated day and export building plus EV demand in hourly kW."""
 	uncontrolled, controlled = _chargingProfiles(numVehicles, chargeRate, batterySize,
 		startHour, endHour, chargeLimit, minCharge, maxCharge)
+	return _plotCharging(modelDir, loadShape, uncontrolled, controlled)
+
+
+def _plotCharging(modelDir, loadShape, uncontrolled, controlled):
 	total = controlled.sum(axis=0)
 	hours = np.arange(len(total)) / 60
 	fig, ax = plt.subplots()
@@ -637,7 +643,10 @@ def _tests():
 	assert least <= sum(charging[:24]) <= most, "The fleet gets the charge its vehicles need."
 	assert 0 < max(charging) < float(inputs["chargeLimit"]) + 1e-6, "Charging is held under the Charge Limit."
 	# The flow without EVs comes first. REopt's grid series is the combined load here, so the second and third flows match.
-	assert len(loadPowers) == 3 and np.allclose(loadPowers[1:], max(combined) * 1000), "Both power flows with EVs put the site's peak on the Load Name object."
+	with open(pJoin(modelLoc, "allOutputData.json")) as f:
+		outData = json.load(f)
+	peak = max(load + outData['hourlyChargingPeakKW'][i % 24] for i, load in enumerate(base))
+	assert len(loadPowers) == 3 and np.allclose(loadPowers[1:], peak * 1000), "Both power flows with EVs put the site's minute peak on the Load Name object."
 
 if __name__ == '__main__':
 	_tests()
