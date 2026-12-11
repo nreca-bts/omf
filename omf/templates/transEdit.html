@@ -407,21 +407,28 @@ function buildNetwork() {
 		iToSVGLookup[networkData.bus[String(parseInt(bus))]['bus_i']] = String(parseInt(bus))
 		sVGToiLookup[String(parseInt(bus))] = networkData.bus[String(parseInt(bus))]['bus_i']
 	}
-	var maxLon = 100
-	var maxLat = 100
+	let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity
 	var busNumMap = {}
 	for (var num in networkData.bus) {
 		var busNum = networkData.bus[num]['bus_i']
 		busNumMap[busNum] = num
-		if (networkData.bus[num]['longitude'] > maxLon) {maxLon = networkData.bus[num]['longitude']}
-		if (networkData.bus[num]['latitude'] > maxLat) {maxLat = networkData.bus[num]['latitude']}
+		const x = Number(networkData.bus[num].longitude), y = Number(networkData.bus[num].latitude)
+		if (Number.isFinite(x) && Number.isFinite(y)) {
+			minLon = Math.min(minLon, x)
+			maxLon = Math.max(maxLon, x)
+			minLat = Math.min(minLat, y)
+			maxLat = Math.max(maxLat, y)
+		}
 	}
-	maxLon = Math.round(maxLon + 20.0)
-	maxLat = Math.round(maxLat + 20.0)
+	if (!Number.isFinite(minLon)) {
+		minLon = minLat = 0
+		maxLon = maxLat = 100
+	}
+	const viewWidth = maxLon - minLon + 20, viewHeight = maxLat - minLat + 20
 	var svgOb = document.getElementById('svgContainer')
-	svgOb.setAttribute('width', maxLon)
-	svgOb.setAttribute('height', maxLat)
-	svgOb.setAttribute('viewBox','-10.0 -10.0 ' + maxLon + ' ' + maxLat)
+	svgOb.setAttribute('width', viewWidth)
+	svgOb.setAttribute('height', viewHeight)
+	svgOb.setAttribute('viewBox', [minLon - 10, minLat - 10, viewWidth, viewHeight].join(' '))
 	// Attach the pan/zoom behavior.
 	window.panZoom = svgPanZoom('#svgContainer', {
 		zoomEnabled: true,
@@ -481,22 +488,13 @@ function mouseUp(event) {
 }
 
 function clickLatLon(event) {
-	// Return real lat/lon location of current click.
-	var pan = window.panZoom.getPan();
-	//var zoom = panZoom.getZoom();
-	var sizes = window.panZoom.getSizes();
-	var zoom = sizes.realZoom;
-	var x, y, pt;
-	var svg = document.getElementById('svgContainer');
-	var pt = svg.createSVGPoint();
-	pt.x = event.clientX;
-	pt.y = event.clientY;
-	pt = pt.matrixTransform(svg.getScreenCTM().inverse());
-	x = pt.x;
-	y = pt.y;
-	x = (x - pan.x) / zoom;
-	y = (y - pan.y) / zoom;
-	return [x,y];
+	const svg = document.getElementById('svgContainer')
+	const point = svg.createSVGPoint()
+	point.x = event.clientX
+	point.y = event.clientY
+	const viewport = svg.querySelector('.svg-pan-zoom_viewport')
+	const position = point.matrixTransform(viewport.getScreenCTM().inverse())
+	return [position.x, position.y]
 }
 
 function svgClick(event) {
