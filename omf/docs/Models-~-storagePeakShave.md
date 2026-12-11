@@ -8,7 +8,7 @@ The storagePeakShave model estimates the value of a battery fleet owned by a dis
 
 Arbitrage replaces the former storageArbitrage model, and Upgrade Deferral the former storageDeferral model: saved storageArbitrage and storageDeferral models open as storagePeakShave models in Arbitrage or Upgrade Deferral mode, with their inputs and results.
 
-Peak Shaving offers four dispatch strategies. Optimal, Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations that run without a solver or internet connection. Prediction forecasts the load with a neural network (TensorFlow/Keras, through the OMF `forecast.py` library) and schedules the battery each day with a small linear program solved by PuLP. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
+Peak Shaving offers four dispatch strategies. Optimal uses the HiGHS linear solver in SciPy to set monthly targets for the whole year. Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations. All three run offline. Prediction forecasts the load with a neural network (TensorFlow/Keras, through the OMF `forecast.py` library) and schedules the battery each day with a small linear program solved by PuLP. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
 
 ## Walkthrough
 
@@ -212,11 +212,10 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 ### Peak Shaving
 
-**Optimal** (a perfect-foresight heuristic, not a mathematical optimization):
+**Optimal** uses perfect foresight over the study year.
 
-1. The target for each month is its original peak minus the shave amount. The fleet's discharge rating limits the reduction, and the target cannot fall below that month's minimum load. A flat load leaves the battery idle.
+1. A linear program minimizes the sum of the 12 monthly import peaks. Each target lies between the month's minimum and maximum import. The fleet starts full and carries stored energy across month boundaries. For example, a 10 kWh battery can shave 1 kW for the final ten hours of January or save the energy to shave 10 kW in the first hour of February. The latter saves more on annual demand charges.
 2. The year is simulated hour by hour. When the load is above the target, the battery discharges min(load - target, fleet discharge power, stored energy). When the load is below the target, it charges min(target - load, fleet charge power, empty space / AC round-trip efficiency) from the grid and stores that amount times AC round-trip efficiency, so recharging never pushes the load above the target.
-3. Bisection finds the lowest feasible target to within 1 W. The next month starts with the previous month’s remaining energy.
 
 **Daily:** every day the battery discharges at full fleet power (until empty) during the hours from Starting Peak Hour through Ending Peak Hour, and charges at full fleet power (until full) in all other hours. The load does not affect dispatch.
 
