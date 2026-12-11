@@ -156,13 +156,13 @@
 					"line":{"marker":{"enabled":false}},
 					"area":{"stacking":true, "lineWidth":0, "shadow":false, "marker":{"enabled":false}, "enableMouseTracking":false, "showInLegend":false}},
 				"xAxis":{"tickColor":"#D3D3D3", "lineColor":"gray", "type":"datetime", "dateTimeLabelFormats":{"month":'%b', "year":''}},
-				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto", "min":0},
+				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto"},
 				"title":{"text":null},
 				"series":allOutputData.previous_months,
 				"chart":{"marginBottom":55, "zoomType":"x", "renderTo":"loadPredictions", "type":"area", "marginRight":20, "height":350, "width":1000},
 				"tooltip":{"valueDecimals":1},
 				"legend":{"verticalAlign":"top", "align":"top", "borderWidth":0, "x":50, "y":-10, "layout":"horizontal"}
-			}, function(chart){ chart.get('transparent').area.hide(); })
+			}, function(chart){ const base = chart.get('transparent'); if (base) base.area.hide(); })
 		</script>
 	</div>
 	<p class="reportTitle" style="page-break-before:always">Peak forecast</p>
@@ -171,7 +171,7 @@
 		<script>
 			new Highcharts.Chart({"credits":{"enabled":false},
 				"xAxis":{"tickColor":"#D3D3D3", "lineColor":"gray", "categories":["historical distribution", "highest peak this month", "tomorrow's predicted peak", "2-day predicted peak", "3-day predicted peak"]},
-				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto", "min":0},
+				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto"},
 				"title":{"text":null},
 				"series":[
 					{"name":"peak forecast", "color":'grey', "type":'column', "data":allOutputData.predicted_peak},
