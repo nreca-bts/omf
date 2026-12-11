@@ -14,7 +14,9 @@
 				let id = list[i].id;
 				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
 				let data = id in allOutputData ? allOutputData[id] : '';
-				if (id.startsWith("reductionElectricBillFraction") && data === null) data = "N/A";
+				if (id.startsWith("paybackYears") && data === null) data = "No payback";
+				if (id.startsWith("irr") && typeof data === "number") data *= 100;
+				if (data === null) data = "N/A";
 				if (id.startsWith("degradationRatePVFraction") && data !== '') data *= 100;
 				const int_data = parseFloat(data);
 				if (!isNaN(int_data)) {
@@ -280,6 +282,14 @@
 							'<tr>'+
 								'<th>Year 1 optimal export credits before tax ($)</th>'+
 								'<td id="yearOneExportBenefit' + indexString + '"></td>'+
+							'</tr>'+
+							'<tr>'+
+								'<th>Year 1 business-as-usual bill after export credits ($)</th>'+
+								'<td id="netYearOneBillBAU' + indexString + '"></td>'+
+							'</tr>'+
+							'<tr>'+
+								'<th>Year 1 optimal bill after export credits ($)</th>'+
+								'<td id="netYearOneBill' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
 								'<th>Existing PV electricity produced (kWh), Year 1</th>'+

@@ -25,6 +25,29 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The microGridDesign model uses a 1yr load profile to determine the most economical combination of solar, wind, and storage technologies to use in a microgrid. The model also provides basic resiliency analysis."
 hidden = False
 
+def _project_returns(financial):
+	"""Compare the single owner's cash flows against continuing business as usual."""
+	optimal = financial['offtaker_annual_free_cashflows']
+	baseline = financial['offtaker_annual_free_cashflows_bau']
+	# REopt reports both series to cents. Use cents for exact break-even tests.
+	flows = np.rint(np.subtract(optimal, baseline) * 100).astype(np.int64)
+	balance = flows.cumsum()
+	# REopt 0.59.2 stops before the final cash flow and uses zero for no payback.
+	# Count through the last deficit, including any later replacement costs.
+	deficits = np.flatnonzero(balance < 0)
+	payback = 0
+	if balance[-1] < 0:
+		payback = None
+	elif len(deficits):
+		i = int(deficits[-1])
+		payback = round(i - int(balance[i]) / int(flows[i + 1]), 2)
+	irr = financial['internal_rate_of_return']
+	# A solver zero can also mean no root was found. A real 0% IRR breaks even.
+	if irr == 0 and (balance[-1] != 0 or not flows.any()):
+		irr = None
+	return (flows / 100).tolist(), payback, irr
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	# - When this model is run though microgridup_gui.py, boolean parameters are stored as False and True.
@@ -129,12 +152,12 @@ def work(modelDir, inputDict):
 	criticalLoadShape = np.array(critical_load_df)
 	numRows = loadShape.shape[0]
 	numCols = loadShape.shape[1]
-	outData['numScenarios'] = numCols+1
+	outData['numScenarios'] = numCols + 1 if numCols > 1 else 1
 	totalLoad = np.zeros(numRows)
 	totalCriticalLoad = np.zeros(numRows)
 	workbook = Workbook()
 	workbook.active.title = "Results Summary and Inputs"
-	for i in range(0,1+numCols):
+	for i in range(outData['numScenarios']):
 		indexString = str(i+1)
 		if i == numCols:
 			load = totalLoad
@@ -391,8 +414,10 @@ def work(modelDir, inputDict):
 		#['year_one_om_costs_before_tax_us_dollars'],0)
 		
 		#getting extra data for reopt.jl proforma analysis
-		outData['irr' + indexString] = results['Financial']['internal_rate_of_return']
-		outData['paybackYears' + indexString] = results['Financial']['simple_payback_years']
+		projectFlows, payback, irr = _project_returns(results['Financial'])
+		outData['projectFreeCashFlows' + indexString] = projectFlows
+		outData['irr' + indexString] = irr
+		outData['paybackYears' + indexString] = payback
 
 		yearOneBill = results['ElectricTariff']['year_one_bill_before_tax']
 		yearOneBillBAU = results['ElectricTariff']['year_one_bill_before_tax_bau']
@@ -403,7 +428,12 @@ def work(modelDir, inputDict):
 		outData['totalElectricityProduced' + indexString] = 0
 
 		outData['totalRenewableEnergyProduced' + indexString] = results['Site']['annual_onsite_renewable_electricity_kwh']
-		outData['reductionElectricBillFraction' + indexString] = (yearOneBillBAU - yearOneBill) / yearOneBillBAU * 100 if yearOneBillBAU else None
+		# REopt reports export credits separately from the before-tax charges.
+		netBase = yearOneBillBAU - outData['yearOneExportBenefitBAU' + indexString]
+		netBill = yearOneBill - outData['yearOneExportBenefit' + indexString]
+		outData['netYearOneBillBAU' + indexString] = netBase
+		outData['netYearOneBill' + indexString] = netBill
+		outData['reductionElectricBillFraction' + indexString] = (netBase - netBill) / netBase * 100 if netBase > 0 else None
 		outData['yearOneEmissionsTonsBAU' + indexString] = y1_emissions_bau
 		outData['utilityYearOneEmissionsTons' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2']
 		outData['utilityYearOneEmissionsTonsBAU' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2_bau']
@@ -698,8 +728,8 @@ def work(modelDir, inputDict):
 			['Business as usual LCC, $', outData.get('totalCostBAU' + indexString,0)],
 			['Optimal LCC, $', outData.get('totalCost' + indexString,0)],
 			['NPV, $', outData.get('savings' + indexString,0)],
-			['IRR, %', outData.get('irr' + indexString,0)],
-			['Simple Payback Period, years', outData.get('paybackYears' + indexString,0)]
+			['IRR, %', 100 * irr if irr is not None else 'N/A'],
+			['Simple Payback Period, years', payback if payback is not None else 'No payback']
 		]
 
 		write_table(proforma_results,"RESULTS",excel_row,excel_col)
@@ -711,13 +741,15 @@ def work(modelDir, inputDict):
 			['Year 1 business-as-usual export credits before tax ($)', outData.get('yearOneExportBenefitBAU' + indexString,0)],
 			['Year 1 optimal utility bill before tax ($)', outData.get('yearOneBill' + indexString,0)],
 			['Year 1 optimal export credits before tax ($)', outData.get('yearOneExportBenefit' + indexString,0)],
+			['Year 1 business-as-usual bill after export credits ($)', netBase],
+			['Year 1 optimal bill after export credits ($)', netBill],
 			['Existing PV electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProducedBAU' + indexString,0)],
 			['Total PV optimal electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProduced' + indexString,0)],
 			['Nominal annual optimal wind electricity produced (kWh/year)', outData.get('windAnnualEnergyProduced' + indexString,0)],
 			['Nominal annual optimal backup generator electricity produced (kWh/year)', outData.get('dieselAnnualEnergyProduced' + indexString,0)],
 			['Total optimal electricity produced (kWh/year)', outData.get('totalElectricityProduced' + indexString,0)],
 			['Percent of load served by on-site and grid renewables', outData.get('yearOnePercentRenewable' + indexString,0)],
-			['Year 1 utility bill reduction (%)', outData['reductionElectricBillFraction' + indexString] if yearOneBillBAU else 'N/A'],
+			['Year 1 utility bill reduction (%)', outData['reductionElectricBillFraction' + indexString] if netBase > 0 else 'N/A'],
 			['Year one total site carbon dioxide emissions (ton CO2)', outData.get('yearOneEmissionsTons' + indexString,0)],
 			['Year one total site carbon dioxide emissions BAU (ton CO2)', outData.get('yearOneEmissionsTonsBAU' + indexString,0)],
 			['Year one total carbon dioxide emissions from electric utility purchases (ton CO2)', outData.get('utilityYearOneEmissionsTons' + indexString,0)],
@@ -889,8 +921,10 @@ def work(modelDir, inputDict):
 			['PV Federal depreciation percentages (fraction)'],
 			['Wind Federal depreciation percentages (fraction)'],
 			['Battery Federal depreciation percentages (fraction)'],
-			['Free Cash Flow'],
-			['Cumulative Free Cash Flow']
+			['Optimal Site Free Cash Flow'] + outData['freeCashFlows' + indexString],
+			['Business as Usual Free Cash Flow'] + results['Financial']['offtaker_annual_free_cashflows_bau'],
+			['Project Free Cash Flow'] + projectFlows,
+			['Cumulative Project Free Cash Flow'] + np.cumsum(projectFlows).round(2).tolist()
 		]
 
 		def get_macrs(i, macrs):
@@ -913,9 +947,6 @@ def work(modelDir, inputDict):
 			annual_values_proforma[5].append(get_macrs(i, solarMacrsOptionYears))
 			annual_values_proforma[6].append(get_macrs(i, windMacrsOptionYears))
 			annual_values_proforma[7].append(get_macrs(i, batteryMacrsOptionYears))
-
-		annual_values_proforma[8].extend(outData['freeCashFlows' + indexString])
-		annual_values_proforma[9].extend(np.cumsum(outData['freeCashFlows' + indexString]))
 
 		write_table(annual_values_proforma,"",excel_row,excel_col)
 		excel_row += len(annual_values_proforma) + 1
@@ -1090,9 +1121,6 @@ def work(modelDir, inputDict):
 			plotlyLayout['xaxis'].update(title='Outage Length (Hours)')
 			outData["resilienceProbData" + indexString] = json.dumps(plotData, cls=plotly.utils.PlotlyJSONEncoder)
 			outData["resilienceProbLayout"  + indexString] = json.dumps(plotlyLayout, cls=plotly.utils.PlotlyJSONEncoder)
-		if numCols == 1:
-			#todo: test reopt.jl updates with multiple loads
-			break # if we only have a single load, don't run an additional combined load shape run.
 
 	workbook.save(os.path.join(modelDir, "ProForma.xlsx"))
 	return outData
@@ -1221,6 +1249,16 @@ def _tests():
 		report = json.load(f)
 	assert len(report['powerPV1']) == 8760
 	assert report['pvYearOneEnergyProduced1'] > 0
+	# Check the actual Julia solver output against the published project cash flows.
+	with open(pJoin(modelLoc, 'results.json')) as f:
+		financial = json.load(f)['Financial']
+	project = np.subtract(financial['offtaker_annual_free_cashflows'], financial['offtaker_annual_free_cashflows_bau'])
+	assert len(project) == report['analysisYears1'] + 1
+	np.testing.assert_allclose(report['projectFreeCashFlows1'], project, atol=0.005, rtol=0)
+	from openpyxl import load_workbook
+	sheet = load_workbook(pJoin(modelLoc, 'ProForma.xlsx'), data_only=True).active
+	row = next(r for r in sheet.values if r[0] == 'Cumulative Project Free Cash Flow')
+	np.testing.assert_allclose(row[1:len(project) + 1], np.cumsum(project), atol=0.005, rtol=0)
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 
