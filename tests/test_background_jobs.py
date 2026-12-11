@@ -360,6 +360,25 @@ class FeederImportTests(unittest.TestCase):
         self.assertTrue(players)
         self.assertEqual([p for p in players if p not in feeder['attachments']], [])
 
+    def test_split_phase_ami_uses_interval_energy_and_replaces_the_existing_service_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model, readings = root / 'service.omd', root / 'meter.csv'
+            model.write_text(json.dumps({'tree': {'1': dict(object='triplex_load', name='site',
+                phases='AS', base_power_12='500', constant_power_1='800+160j')}}))
+            readings.write_text('meterName,phase,readDateTime,wh,var\n'
+                                'site,S,2020-01-01 05:15:00Z,-50,-25\n'
+                                'site,S,2020-01-01 00:00:00 EST,250,75\n')
+            for _ in range(2):
+                loadModelingAmi.writeNewGlmAndPlayers(model, readings, root / 'amiOutput')
+            saved = json.loads(model.read_text())
+            players = [o for o in saved['tree'].values() if o.get('object') == 'player']
+            self.assertEqual([(p['property'], p['parent']) for p in players], [('constant_power_12', 'site')])
+            self.assertNotIn('base_power_12', saved['tree']['1'])
+            self.assertNotIn('constant_power_1', saved['tree']['1'])
+            self.assertEqual(saved['attachments'][players[0]['file']].splitlines(),
+                             ['2020-01-01 05:00:00 GMT,1000+300j', '2020-01-01 05:15:00 GMT,-200-100j'])
+
 
 class ProductionAppTests(unittest.TestCase):
     def test_webprod_imports_from_the_package(self):
