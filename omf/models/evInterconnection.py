@@ -8,6 +8,7 @@ import os
 import shutil
 import csv
 import calendar
+import re
 import base64
 from os.path import join as pJoin
 from pathlib import Path
@@ -69,6 +70,34 @@ def _runReopt(modelDir, scenario):
 	return result
 
 
+def _applySitePeak(tree, loadName, watts):
+	"""Set the load in a snapshot and stop metered profiles from overriding it."""
+	if not loadName:
+		raise ValueError('Load Name must be specified.')
+	name = loadName.strip("'\"")
+	load = next((obj for obj in tree.values() if obj.get('name', '').strip("'\"") == name), None)
+	if load is None:
+		raise ValueError(f'No load named {loadName!r} in the selected feeder.')
+	_setPeakLoad(load, watts)
+	# GridLAB-D players write their first reading after the GLM is initialized.
+	# Leave unrelated players (including voltage and reactive power) in place.
+	def writesDemand(obj):
+		if obj.get('object', '').partition(':')[0] != 'player':
+			return False
+		prop = obj.get('property', '').strip("'\"")
+		return prop == 'Pp' or re.fullmatch(
+			r'(?:(?:constant_)?(?:power|current|impedance)|base_power|shunt)_'
+			r'(?:[ABC]N?|AB|BC|CA|1|2|12|N)(?:_real)?', prop)
+
+	for key, obj in list(tree.items()):
+		if obj.get('parent', '').strip("'\"") == name and writesDemand(obj):
+			del tree[key]
+	for key, obj in list(load.items()):
+		if isinstance(obj, dict) and writesDemand(obj):
+			del load[key]
+	return load['name']
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
@@ -79,10 +108,6 @@ def work(modelDir, inputDict):
 		if len(feeders) != 1:
 			raise ValueError('Select a single input feeder for EV charging.')
 		inputDict['feederName1'] = feederName = feeders[0]
-	# Create voltage drop plot.
-	# print "*DEBUG: feederName:", feederName
-	with open(pJoin(modelDir, feederName + '.omd')) as f:
-		omd = json.load(f)
 	if inputDict.get("layoutAlgorithm", "geospatial") == "geospatial":
 		neato = False
 	else:
@@ -239,69 +264,17 @@ def work(modelDir, inputDict):
 		tabFile.write(protDevTable)
 	outData['protDevTableHtml'] = protDevTable
 
-	def voltplot_protdev(max_value=None, load_name=None):
-		with open(pJoin(modelDir, feederName + ".omd")) as f:
-			omd = json.load(f)
-		tree = omd.get('tree', {})
-		attachments = omd.get('attachments', [])
-
-		# check to see that maximum load value is passed in
-		maxValue = max_value
-		loadName = load_name
-		# maxValue = maxLoadValue
-		# loadName = loadNameValue
-		if maxValue != None:
-			maxValue = float(maxValue)
-			maxValueWatts = maxValue * 1000
-			# print "maxValue = " + str(maxValue)
-			# print "maxValueWatts = " + str(maxValueWatts)
-			# check to see that loadName is specified
-			if loadName != None:
-				# Map to speed up name lookups.
-				nameToIndex = {tree[key].get('name', ''): key for key in tree.keys()}
-				#ccheck if the specified load name is in the tree
-				if loadName in nameToIndex:
-					key = nameToIndex[loadName]
-					_setPeakLoad(tree[key], maxValueWatts)
-					# run gridlab-d simulation with specified load set to max value
-					omd['tree'] = tree
-					feederName2 = EV_LOAD_FEEDER
-					with open(modelDir + '/' + feederName2, "w+") as write_file:
-						json.dump(omd, write_file)
-
-					tempVoltPlotChart = voltageDrop.drawPlot(
-						pJoin(modelDir, feederName2),
-						neatoLayout=neato,
-						edgeCol="PercentOfRating",
-						nodeCol="perUnitVoltage",
-						nodeLabs="Load",
-						edgeLabs=None,
-						customColormap=False,
-						scaleMin=.9,
-						scaleMax=1.1,
-						rezSqIn=225,
-						workDir=modelDir,
-						loadLoc=loadName)
-					# loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
-					# with open(pJoin(modelDir, "loadStatusTable.html"), "w") as tabFile:
-					# 	tabFile.write(loadProtDevTable)
-					# outData['loadProtDevTableHtml'] = loadProtDevTable
-					# with open(pJoin(modelDir, "loadVoltPlot.png"),"rb") as inFile:
-					# 	outData["loadVoltageDrop"] = inFile.read().encode("base64")
-					tempProtDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName2))
-					return tempVoltPlotChart, tempProtDevTable
-				else:
-					print("Didn't find the gridlab object named " + loadName)
-					# raise an exception if loadName isn't in the tree
-					raise Exception('Specified load name does not correspond to an object in the tree.')
-			else:
-				print("loadName is None")
-				# raise an exception if loadName isn't specified
-				raise Exception('Invalid request. Load Name must be specified.')
-		else:
-			print("maxValue is None")
-			# raise an exception if maximum load value is not being passed in
-			raise Exception('Error retrieving maximum load value from load shape.')
+	def voltplot_protdev(max_value, load_name):
+		with open(pJoin(modelDir, feederName + ".omd")) as source:
+			snapshot = json.load(source)
+		site = _applySitePeak(snapshot['tree'], load_name, max_value * 1000)
+		path = pJoin(modelDir, EV_LOAD_FEEDER)
+		with open(path, "w") as dest:
+			json.dump(snapshot, dest)
+		chart = voltageDrop.drawPlot(path, neatoLayout=neato, edgeCol="PercentOfRating",
+			nodeCol="perUnitVoltage", nodeLabs="Load", scaleMin=.9, scaleMax=1.1,
+			rezSqIn=225, workDir=modelDir, loadLoc=site)
+		return chart, voltageDrop.drawTable(path)
 
 	# run and display voltage drop image and protective device status table with updated glm where the node with the specified load name is changed to the max value
 	loadVoltPlotChart, loadProtDevTable = voltplot_protdev(max_value=maxLoadValue, load_name=loadNameValue)

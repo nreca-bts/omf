@@ -1,3 +1,5 @@
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +9,44 @@ from omf.models import evInterconnection as ev
 
 
 class EVInterconnectionTests(unittest.TestCase):
+    def test_only_the_site_demand_player_is_replaced_in_the_ev_snapshot(self):
+        tree = {
+            '1': dict(object='load', phases='AN', name='"office"'),
+            '2': dict(object='player', parent='office', property='constant_power_A'),
+            '3': dict(object='player', parent='house', property='constant_power_A'),
+            '4': dict(object='player', parent='"office"', property='constant_power_A_reac'),
+            '5': dict(object='player', parent='"office"', property='voltage_A'),
+        }
+        self.assertEqual(ev._applySitePeak(tree, 'office', 12000), '"office"')
+        self.assertEqual(tree['1']['constant_power_A_real'], 12000)
+        self.assertEqual(set(tree), {'1', '3', '4', '5'})
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_meter_sees_the_ev_peak_instead_of_the_ami_reading(self):
+        from omf.solvers import gridlabd
+
+        tree = {
+            '0': dict(clock='clock', timezone='EST+5EDT', starttime="'2000-01-01 00:00:00'",
+                      stoptime="'2000-01-01 00:00:05'"),
+            '1': dict(module='powerflow'), '2': dict(module='tape'),
+            '3': dict(object='meter', name='source', bustype='SWING', phases='AN', nominal_voltage=7200),
+            '4': dict(object='load', name='site', parent='source', phases='AN', nominal_voltage=7200),
+            '5': dict(object='player', parent='site', property='constant_power_A', file='ami.csv'),
+            '6': dict(object='recorder', parent='source', interval=1, file='power.csv',
+                      property='measured_real_power'),
+        }
+        readings = {'ami.csv': '2000-01-01 00:00:00,6000+50j\n2000-01-01 00:30:00,6500+50j\n'}
+
+        def measure():
+            with tempfile.TemporaryDirectory() as folder:
+                result = gridlabd.runInFilesystem(tree, attachments=readings, workDir=folder)
+                self.assertIn('power.csv', result, result['stderr'])
+                return result['power.csv']['measured_real_power'][-1]
+
+        self.assertAlmostEqual(measure(), 6000)
+        ev._applySitePeak(tree, 'site', 12000)
+        self.assertAlmostEqual(measure(), 12000)
+
     def test_charge_after_midnight_counts_toward_the_daily_profile(self):
         uncontrolled, controlled = ev._chargingProfiles(1, 7, 10, 23, 23, 5, 0, 0)
         self.assertAlmostEqual(uncontrolled.sum() / 60, 10)
@@ -41,7 +81,6 @@ class EVInterconnectionTests(unittest.TestCase):
 
     def test_failed_reopt_rerun_cannot_report_the_previous_bill(self):
         import json
-        import tempfile
         from pathlib import Path
 
         with tempfile.TemporaryDirectory() as folder:

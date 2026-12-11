@@ -90,7 +90,7 @@ Fleet and charging:
 **Voltage Drop Diagram.** Three tabs of feeder maps from GridLAB-D power flows at 2000-01-01 00:00. Nodes are coloured by per-unit voltage on a 0.9 to 1.1 scale and lines by percent of their rating.
 
 - Base: the feeder as it is.
-- With Load: the Load Name object set to the peak one-minute site demand. Each minute includes that hour's building load and the fleet's controlled charging power. The node is labelled "LOAD: <name>".
+- With Load: the Load Name object set to the peak one-minute site demand. Both EV snapshots disconnect demand players on the selected object so recorded readings cannot override its peak. The base feeder keeps its original players. Each minute includes that hour's building load and the fleet's controlled charging power. The node is labelled "LOAD: <name>".
 - With Load and REopt: the Load Name object set to the peak of REopt's grid-to-load series adjusted for the within-hour EV charging peak. With no technologies in the scenario, this is the same peak as With Load.
 
 ![Voltage drop diagram](images/evInterconnection_voltageDrop.png)
