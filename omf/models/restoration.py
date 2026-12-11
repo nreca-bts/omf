@@ -1475,7 +1475,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	simTimeSteps = [t - simTimeStepsRaw[0] + startTime for t in simTimeStepsRaw]
 	
 	timelineActions = []
-	cumulativeLoadsShed = []
+	outageDurations = {}
 	prevLoadsShed = []
 	powerflowOld = {}
 	switchConfigsOld = {switch:'closed' for switch in deviceActionTimeline[0]['Switch configurations'].keys()}
@@ -1501,7 +1501,11 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		# Load timeline actions
 		loadActions = []
 		allShed = deviceActions['Shedded loads']
-		cumulativeLoadsShed = cumulativeLoadsShed + allShed
+		for load in allShed:
+			if load in prevLoadsShed:
+				outageDurations[load][-1] += 1
+			else:
+				outageDurations.setdefault(load, []).append(1)
 		loadsPickedUp = [load for load in prevLoadsShed if load not in allShed]
 		newShed = [load for load in allShed if load not in prevLoadsShed]
 		for load in newShed:
@@ -1726,7 +1730,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		customerOutageData = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
 	else:
 		# Saved models can omit Customer Information. A load can first be shed at any hour.
-		loadsShed = set(cumulativeLoadsShed)
+		loadsShed = outageDurations
 		customerOutageData = pd.DataFrame(columns=['Customer Name','Season','Business Type','Load Name'])
 		for elementDict in tree.values():
 			if elementDict['object'] == 'load' and float(elementDict['kw'])>.1 and elementDict['name'].lower() in loadsShed:
@@ -1754,42 +1758,48 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 				loadShapesActual[dssLine['object'].split('.')[1]] = loadShape
 			else: 
 				loadShapesMult[dssLine['object'].split('.')[1]] = loadShape
+	# Utility kWh cover every feeder load, including loads without a customer survey row.
+	for element in dssTree:
+		kind, _, name = element.get('object', '').partition('.')
+		if kind != 'load' or str(element.get('enabled', 'yes')).lower() in ('no', 'false', '0'):
+			continue
+		shape = element.get('daily', '')
+		if shape in loadShapesActual:
+			profile = loadShapesActual[shape]
+		elif shape in loadShapesMult:
+			profile = [mult * float(element['kw']) for mult in loadShapesMult[shape]]
+		elif shape.lower() in ('', 'none'):
+			profile = [float(element['kw'])] * numTimeSteps
+		else:
+			raise ValueError(f'Load {name} needs a daily loadshape with real power values.')
+		if len(profile) < numTimeSteps:
+			raise ValueError(f'Load {name} has {len(profile)} hourly values for {numTimeSteps} simulation hours.')
+		loadShapesPerLoad[name] = profile[:numTimeSteps]
+	longestOutage = 0
 	while row < customerOutageData.shape[0]:
 		customerName = str(customerOutageData.loc[row, 'Customer Name'])
 		loadName = str(customerOutageData.loc[row, 'Load Name']).lower()
 		businessType = str(customerOutageData.loc[row, 'Business Type'])
-		duration = str(0)
-		# durationFloatCapAt25 capped at 25 hours for cost calculation purposes because it is used as an index to a 26-element cost list in customerCost1 function
-		durationFloatCapAt25 = 0.0
-		averagekWperhr = str(0)
-		for elementDict in dssTree:
-			if 'object' in elementDict and elementDict['object'].split('.')[0] == 'load' and elementDict['object'].split('.')[1] == loadName:
-				shape = elementDict.get('daily')
-				if shape in loadShapesActual:
-					profile = loadShapesActual[shape]
-				elif shape in loadShapesMult:
-					profile = [x * float(elementDict['kw']) for x in loadShapesMult[shape]]
-				else:
-					raise ValueError(f'Load {loadName} needs a daily loadshape with real power values.')
-				if len(profile) < numTimeSteps:
-					raise ValueError(f'Load {loadName} has {len(profile)} hourly values for {numTimeSteps} simulation hours.')
-				# Cost and lost energy must use the same kW values over the same hours.
-				loadShapesPerLoad[loadName] = profile[:numTimeSteps]
-				averagekWperhr = math.fsum(loadShapesPerLoad[loadName]) / numTimeSteps
-				duration = str(cumulativeLoadsShed.count(loadName) * stepSize)
-				durationFloatCapAt25 = min(float(duration), 25.0)
-				# TODO: Verify with Lisa that the break is good i.e. each object should only be defined once and this won't be skipping an expected second definition.
-				break
-		if float(duration) >= .1 and float(averagekWperhr) >= .1:
-			durationColumn.append(duration)
-			avgkWColumn.append(float(averagekWperhr))
+		profile = loadShapesPerLoad.get(loadName, [])
+		averagekWperhr = math.fsum(profile) / numTimeSteps
+		interruptions = outageDurations.get(loadName, [])
+		duration = sum(interruptions) * stepSize
+		if duration >= .1 and averagekWperhr >= .1:
+			durationColumn.append(str(duration))
+			avgkWColumn.append(averagekWperhr)
 			season = str(customerOutageData.loc[row, 'Season'])
-			customerOutageCost, kWperhrEstimate = customerCost1(durationFloatCapAt25, season, averagekWperhr, businessType)
+			longestOutage = max(longestOutage, max(interruptions))
+			_, costCurve = customerCost1(0, season, averagekWperhr, businessType)
+			costByHour = [0.0]
+			for hours in interruptions:
+				priorCost = costByHour[-1]
+				costByHour.extend(priorCost + costCurve[min(hour, 25)] for hour in range(1, hours+1))
+			customerOutageCost = costByHour[-1]
 			outageCost.append(customerOutageCost)
 			outageCostsByType[businessType].append(customerOutageCost)
 			trace = go.Scatter(
-				x = [*range(0,1+int(durationFloatCapAt25))],
-				y = [float(a) for a in kWperhrEstimate[:1+int(durationFloatCapAt25)]],
+				x = list(range(len(costByHour))),
+				y = costByHour,
 				name = customerName,
 				mode='lines+markers',
 				hoverlabel = dict(namelength = -1),
@@ -1803,26 +1813,13 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			customerOutageData = customerOutageData.reset_index(drop=True)
 	customerOutageData.insert(1, "Duration", durationColumn, True)
 	customerOutageData.insert(3, "Time Average kW", avgkWColumn, True)
-	durations = customerOutageData.get('Duration',['0'])
-	try:
-		maxDuration = max([float(x) for x in durations])
-	except:
-		maxDuration = 12.0 #HACKCOBB: Duration comes back as 'Duration'
-	customersOutByTime = [{busType: 0 for busType in businessTypes} for x in range(math.ceil(maxDuration)+1)]
-	customerCostByTime = [{busType: 0.0 for busType in businessTypes} for x in range(math.ceil(maxDuration)+1)]
-	customerCountByType = {busType: 0 for busType in businessTypes}
-	# def deciles(dList): return [0.0] + quantiles([float(x) for x in dList], n=10) + [max([float(x) for x in dList])]
-	# outageDeciles = deciles(customerOutageData['Duration'].tolist())
-	# costDeciles = deciles(outageCost)
-	if not outageCost: outageCost = [.001]
-	minCustomerCost = min(outageCost)
-	maxCustomerCost = max(outageCost)
-	numBins = 45
-	binSize = (maxCustomerCost-minCustomerCost)/numBins
-	totalCustomerCost = sum(outageCost)
-	meanCustomerCost = totalCustomerCost / len(outageCost)
+	minCustomerCost = min(outageCost, default=0)
+	maxCustomerCost = max(outageCost, default=0)
+	binSize = (maxCustomerCost - minCustomerCost) / 45 or 1
+	totalCustomerCost = math.fsum(outageCost)
+	meanCustomerCost = totalCustomerCost / len(outageCost) if outageCost else 0
 
-	durationWarning = None if maxDuration <= 25.0 else 'Some durations exceed 25 hours but cost calculations are capped there because of available data.'
+	durationWarning = 'Costs are capped at 25 hours per interruption.' if longestOutage > 25 else None
 	fig.update_layout(
 		title = durationWarning,
 		xaxis_title = 'Total Outage Duration (hours)',
@@ -1903,8 +1900,6 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	gens, mgGensFigs = genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, kWLost, kWLostPerMg, kWTotal)
 
 
-	try: customerOutageCost = customerOutageCost
-	except: customerOutageCost = 0
 	return {'utilOutFig': 	utilOutFig, 
 			'customerOutageHtml': 	customerOutageHtml, 
 			'timelineStatsHtml': 	timelineStatsHtml,
@@ -1919,7 +1914,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 			'fig': 					fig, 
 			'lciTaodiScatter':		lciTaodiScatter,
 			'lciTaofiScatter':		lciTaofiScatter,
-			'customerOutageCost': 	customerOutageCost, 
+			'customerOutageCost': 	totalCustomerCost,
 			'endTime': 				simTimeSteps[-1], 
 			'stepSize': 			stepSize, 
 			'startTime': 			startTime,
@@ -2122,8 +2117,7 @@ def work(modelDir, inputDict):
 		raise Exception('ERROR - No Event Information (.json file) was found. Please choose one and run the model again.')
 
 	# Write in the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	with open(f'{modelDir}/{feederName}.omd', 'r') as omdFile:
 		omd = json.load(omdFile)
 	tree = omd['tree']

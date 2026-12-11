@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton
+from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching
 
 
 class ModelLifecycleTests(unittest.TestCase):
@@ -19,6 +19,19 @@ class ModelLifecycleTests(unittest.TestCase):
         self.ppid = self.model / 'PPID.txt'
         self.pid = os.getpid() + 1
         self.inputs.write_text('{"modelType":"modelSkeleton","input1":"2","input2":"3"}')
+
+    def test_single_feeder_study_validates_the_selected_circuit(self):
+        (self.model / 'retired.omd').write_text('{"syntax":"DSS","tree":{}}')
+        (self.model / 'active.omd').write_text('{"tree":{"1":{"object":"meter"}}}')
+        settings = {'modelType': 'smartSwitching', 'feederName1': 'active'}
+        self.inputs.write_text(json.dumps(settings))
+        with patch.object(smartSwitching, 'work', side_effect=lambda d, i: {'used': lifecycle.selectedFeederName(d, i)}):
+            lifecycle.heavyProcessing(self.model, test_mode=True)
+        self.assertEqual(json.loads(self.outputs.read_text())['used'], 'active')
+        with self.assertRaisesRegex(ValueError, 'Select an input feeder'):
+            lifecycle.selectedFeederName(self.model, {})
+        (self.model / 'retired.omd').unlink()
+        self.assertEqual(lifecycle.selectedFeederName(self.model, {}), 'active')
 
     def test_unreadable_inputs_survive_a_failed_run(self):
         for original in ('{"broken":', '[]'):

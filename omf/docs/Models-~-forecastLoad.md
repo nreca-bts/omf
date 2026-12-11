@@ -200,7 +200,7 @@ The page first shows the banner "Showing predictions starting <weekday, month da
 **Load forecast.** A zoomable chart of hourly load (kW) for tomorrow's month, starting on the 1st:
 
 - Light grey lines: the same month in each earlier year of history, overlaid on the current month's dates.
-- Black line: the current month's actual load up to the end of the history.
+- Black line: available readings in the current month before the forecast starts. A missing hour leaves a gap at that hour.
 - Blue line: all 72 forecast hours, including days in the next month. Every day has 24 hours on this chart, even across daylight saving transitions. Missing history leaves a gap.
 - Shaded band around the forecast: a fixed band of about ±2% in the first hour that widens to about ±10% by hour 72 (largest, about ±11%, near hour 65). The band is a hard-coded list of percentages and is not computed from the model's errors.
 
@@ -285,7 +285,7 @@ The method uses the actual temperature for hour *w*, not a forecast.
 
 The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neural_net` and `neural_net_next_day` from `omf/forecast.py`.
 
-1. **Prepare history.** Each row's timestamp is built from `year`, `month`, `day` and `hour`. The rows are sorted, and days missing any hour or repeating an hour are dropped.
+1. **Prepare history.** Each row's timestamp is built from `year`, `month`, `day` and `hour`. The networks and historical daily peak distribution use complete days with one reading per hour. Every available measurement before the forecast starts counts toward the month-to-date record, including readings on incomplete days.
 2. **Append forecast days.** The next day's 24 forecast temperatures are added as new rows. Their load is set to a placeholder value of −999999. Day 2 and day 3 are appended the same way, in turn.
 3. **Build features.** For each hour the model builds 53 features:
    - the load 24, 48 or 72 hours earlier (for the 1-, 2- and 3-day networks)

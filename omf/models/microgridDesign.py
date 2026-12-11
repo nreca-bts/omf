@@ -115,17 +115,8 @@ def work(modelDir, inputDict):
 		raise ValueError('Use an outage start of 0 to 8760 and duration of 1 to 8760 hours.')
 	outage_end_hour = min(8760, outage_start_hour + outage_duration - 1) if outage_start_hour else 0
 	value_of_lost_load = float(inputDict['value_of_lost_load'])
-	solarCanExport = inputDict['solarCanExport']
-	solarCanCurtail = inputDict['solarCanCurtail']
-	# explicitly convert string inputs from microgridDesign.html into usable boolean for REopt Scenario
-	if inputDict['solarCanExport']:
-		solarCanExport = True
-	else:
-		solarCanExport = False
-	if inputDict['solarCanCurtail']:
-		solarCanCurtail = True
-	else:
-		solarCanCurtail = False
+	solarCanExport = bool(inputDict['solarCanExport'])
+	solarCanCurtail = bool(inputDict['solarCanCurtail'])
 	dieselMax = float(inputDict['dieselMax'])
 	dieselMin = float(inputDict['dieselMin'])
 	dieselFuelCostGal = float(inputDict['dieselFuelCostGal'])
@@ -177,6 +168,7 @@ def work(modelDir, inputDict):
 				},
 				"ElectricLoad": { #"LoadProfile": {
 					"loads_kw": jsonifiableLoad,
+					"loads_kw_is_net": False,
 					"year": year
 				},
 				"Financial": {
@@ -192,6 +184,8 @@ def work(modelDir, inputDict):
 					"installed_cost_per_kw": solarCost,
 					#"installed_cost_us_dollars_per_kw": solarCost,
 					"min_kw": solarMin,
+					"can_net_meter": solarCanExport,
+					"can_wholesale": solarCanExport,
 					"can_export_beyond_nem_limit": solarCanExport,
 					#"can_export_beyond_site_load": solarCanExport,
 					"can_curtail": solarCanCurtail,
@@ -219,6 +213,8 @@ def work(modelDir, inputDict):
 				"Wind": {
 					"installed_cost_per_kw": windCost,
 					#"installed_cost_us_dollars_per_kw": windCost,
+					"can_net_meter": solarCanExport,
+					"can_wholesale": solarCanExport,
 					"can_export_beyond_nem_limit": solarCanExport,
 					"can_curtail": solarCanCurtail,
 					"min_kw": windMin,
@@ -246,16 +242,7 @@ def work(modelDir, inputDict):
 		# solar and battery have default 'max_kw' == 1000000000; Wind has default 'max_kw' == 0 and thus must be set explicitly; Check https://developer.nlr.gov/docs/energy-optimization/reopt/v3/ for updates
 		
 		scenario['PV']['existing_kw'] = solarExisting
-		if not solar:
-			scenario['PV']['max_kw'] = 0
-		else:
-			scenario['PV']['max_kw'] = solarMax
-			scenario['ElectricLoad']['loads_kw_is_net'] = False
-			# To turn off energy export/net-metering, set wholesaleCost to "0" and excess PV gen will be curtailed
-			if not solarCanExport:
-				#scenario['Scenario']['ElectricTariff']["wholesale_rate_above_site_load_us_dollars_per_kwh"] = 0
-				scenario['ElectricTariff']['wholesale_rate'] = 0
-				#["wholesale_rate_us_dollars_per_kwh"] = 0
+		scenario['PV']['max_kw'] = solarMax if solar else 0
 		# REopt.jl's Wind struct does not support existing_kw (unlike PV which does).
 		# To give REopt the correct ceiling, manually add windExisting to windMax here, mirroring the effect of PV's existing_kw which REopt adds to max_kw internally
 		# Wind and Battery 'No' allow no new capacity beyond what exists, as Solar 'No' does.

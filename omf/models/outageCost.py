@@ -885,8 +885,7 @@ def work(modelDir, inputDict):
 	outData = {}
 
 	# Write in the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	# Run the main functions of the program
 	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
 	pathToData1 = pJoin(modelDir, inputDict['tieDataFileName'])

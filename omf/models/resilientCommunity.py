@@ -1246,8 +1246,7 @@ def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
 	# files
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd') and x != 'color_test.omd'][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict, excluded=('color_test.omd',))
 	pathToOmd = pJoin(modelDir, feederName+'.omd')
 	census_nri_path = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
 	geoJson_shapes_file = pJoin(modelDir, 'geoshapes.geojson')

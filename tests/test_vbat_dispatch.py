@@ -71,6 +71,22 @@ class StackedDispatchTests(unittest.TestCase):
                 self.assertEqual(list(result['Net load (kW)']), [90, 100])
                 self.assertEqual(list(result['Hour used']), [0, 1])
 
+    def test_regulation_limit_picks_the_larger_symmetric_offer(self):
+        inputs = dict(capacitance=2, resistance=1, userHourLimit=1, use_arbitrage='off',
+                      use_deferral='off', use_regulation='on', annual_peak_charge=0,
+                      avg_demand_charge=0, fuel_charge=0, peakPercentile=.9,
+                      peakMultiplier=5, electricityCost=.04)
+        # In hour 1 the fleet is at full draw. The nominal 100 kWh band permits
+        # only 25 kW symmetric reserve. Hour 2 can offer the full 45 kW.
+        data = pd.DataFrame({'Load (kW)': 1000, 'Reg-up Price ($/MW)': 100,
+                             'Reg-dn Price ($/MW)': 100, 'VB Power lower (kW)': -100,
+                             'VB Power upper (kW)': [0, 100], 'VB Energy lower (kWh)': [-50, -45],
+                             'VB Energy upper (kWh)': [50, 45]}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([1000, 1000],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['Regulation (kW)']), [0, 45])
+
     def test_peak_only_tariff_uses_the_limited_hour_at_the_peak(self):
         inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='on',
                       use_deferral='off', use_regulation='off', annual_peak_charge=100,

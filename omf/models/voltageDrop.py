@@ -33,8 +33,7 @@ FAULTABLE = ('overhead_line', 'underground_line', 'fuse', 'switch')
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	feederPath = pJoin(modelDir, feederName + ".omd")
 	with open(feederPath) as f:
 		omd = json.load(f)
@@ -104,6 +103,7 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 	states = _protDevStates(tree)[2 if gridlab else 1]
 	if faultType and not gridlab:
 		raise Exception('Faults need a GridLAB-D feeder, as they follow how its protective devices respond. Choose No Fault to solve this OpenDSS feeder.')
+	elements = {}
 	if gridlab:
 		base = tree
 		circuit = base
@@ -130,13 +130,15 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 		circuit = solved
 		with warnings.catch_warnings(record=True) as caught:
 			warnings.simplefilter('always')
-			busOf = gldToDss.gldTreeToDss(circuit, dssPath, values)
+			busOf = gldToDss.gldTreeToDss(circuit, dssPath, values, linkElements=elements)
 		notes += ['Converting the feeder to OpenDSS: ' + str(w.message) for w in caught if issubclass(w.category, UserWarning)]
 	else:
 		dssConvert.treeToDss([ob for ob in dssConvert.evilGldTreeToDssTree(tree) if str(ob.get('!CMD')).lower() not in ('export', 'show', 'plot')], dssPath)
 		# Every bus, and each object on one, such as a load, which takes its bus's voltages.
 		busOf = {}
 		for ob in tree.values():
+			if ob.get('object') in ('line', 'transformer') and 'from' in ob:
+				elements[ob['name']] = [ob['object'] + '.' + ob['name']]
 			busOf.update({ob[end]: ob[end] for end in ('from', 'to') if end in ob})
 			if ob.get('object') == 'bus' or 'parent' in ob:
 				busOf[ob['name']] = ob.get('parent', ob['name'])
@@ -147,7 +149,6 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 			dss.Error.Number() # Reading the last error clears it, so the calls below don't raise it.
 			if not dss.Circuit.NumBuses() or not dss.Solution.Converged():
 				raise ValueError('OpenDSS did not converge. Check the feeder and its load before using voltage or current results.')
-			elements = _linkElements(tree, busOf)
 			if after:
 				after(busOf, elements)
 				dss.Error.Number()
@@ -174,7 +175,8 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 	for name, linkElements in elements.items():
 		phases = currents.setdefault(name, [0j, 0j, 0j])
 		for element in linkElements:
-			dss.Circuit.SetActiveElement(element)
+			if dss.Circuit.SetActiveElement(element) < 0:
+				raise ValueError(f'OpenDSS could not find {element} to read currents for {name}.')
 			amps[name] = max(amps.get(name, 0), dss.CktElement.NormalAmps())
 			if dss.CktElement.Enabled():
 				conductors = dss.CktElement.NumConductors()
@@ -187,7 +189,7 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 		# OpenDSS leaves any part of the circuit that is cut off from its source floating, where GridLAB-D gives it 0 V and 0 A.
 		buses, links = _topology(base)
 		for name in set(links) - set(_topology(circuit)[1]): # A transformer or regulator the fault removed, or a link with no live phase,
-			currents.setdefault(name, [0.0, 0.0, 0.0]) # keeping the current of a live link in parallel, which the map draws under its name.
+			currents[name] = [0.0, 0.0, 0.0]
 		def zero(values, ob, *ends):
 			''' Zero the phases of a node's or link's values that are dead at any of its ends. A split-phase one's values are its legs. '''
 			phases = set.intersection(*(live.get(buses.get(end, end), set()) for end in ends))
@@ -202,24 +204,6 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 	if not dss.Solution.Converged() or not all(math.isfinite(volt) for phases in volts.values() for volt in phases):
 		raise Exception(' '.join(['The feeder did not solve in OpenDSS.'] + errors))
 	return (volts, bases, currents, _ratings(tree) if gridlab else amps, states), notes
-
-def _linkElements(tree, busOf):
-	''' Return the lines and transformers of the circuit OpenDSS has loaded that make up each named link of the feeder tree, which the map
-	draws, by link name, matching the buses they join: a regulator, which the converter writes as one transformer per phase, gets all of
-	them, and so do parallel links, which the map draws as one line. busOf is the OpenDSS bus of each node, by name. '''
-	linkByBuses, elements = {}, {}
-	for key, ob in tree.items():
-		if 'from' in ob and 'to' in ob:
-			linkName = ob.get('name', f"{ob['object']}_{key}")
-			linkByBuses[frozenset(busOf.get(ob[end].strip('\'"'), '').lower() for end in ('from', 'to'))] = linkName.replace('"', '')
-	for element in opendss.dss.Circuit.AllElementNames():
-		if element.split('.')[0].lower() not in ('line', 'transformer'):
-			continue
-		opendss.dss.Circuit.SetActiveElement(element)
-		name = linkByBuses.get(frozenset(bus.split('.')[0].lower() for bus in opendss.dss.CktElement.BusNames()[:2]))
-		if name is not None:
-			elements.setdefault(name, []).append(element)
-	return elements
 
 def _fault(tree, faultLoc, faultType):
 	''' Put the fault faultType on the link named faultLoc in a copy of the GridLAB-D tree, and operate its protective devices as GridLAB-D
@@ -575,17 +559,31 @@ def _readDump(path):
 		return {row[0]: [math.sqrt(float(row[i]) ** 2 + float(row[i + 1]) ** 2) for i in (1, 3, 5)] for row in reader}
 
 def _nominalVolts(tree, names):
-	''' Return the volts that are one per unit at each GridLAB-D node in names: its nominal_voltage, or else the swing bus's. '''
-	feedVoltage, nameToObject = None, {}
-	for ob in tree.values():
-		if type(ob)==dict and ob.get('bustype','')=='SWING':
-			feedVoltage = gldToDss._num(ob, 'nominal_voltage', 'V', 1)
-		nameToObject[ob.get('name','').strip("'\"")] = ob
+	"""Resolve voltage bases for solver objects and the solar map's named measurement records."""
+	circuit = _gridlabNames(tree)
+	records = [circuit.get(key, ob) for key, ob in tree.items()]
+	named = {ob['name'].strip("'\""): ob for ob in records if 'name' in ob}
+	feedVoltage = next((gldToDss._num(ob, 'nominal_voltage', 'V', 1) for ob in records
+		if ob.get('bustype', '').upper().startswith('SWING')), None)
+	bases = {}
 	nominals = {}
 	for name in names:
-		ob = nameToObject.get(name, {})
-		nominals[name] = gldToDss._num(ob, 'nominal_voltage', 'V') if ob.get('nominal_voltage') else feedVoltage
+		node = name
+		path = set()
+		while node in named and node not in bases:
+			if node in path:
+				raise ValueError(f'GridLAB-D node parent cycle at {node}.')
+			path.add(node)
+			base = gldToDss._num(named[node], 'nominal_voltage', 'V')
+			if base:
+				bases[node] = base
+				break
+			parent = named[node].get('parent')
+			node = parent.strip("'\"") if isinstance(parent, str) else None
+		nominals[name] = bases.get(node, feedVoltage)
+		bases.update(dict.fromkeys(path, nominals[name]))
 	return nominals
+
 
 def _ratings(tree):
 	''' Return the continuous rating that GridLAB-D 4.0 gives each line (amps), transformer (kVA), regulator, fuse and switch in the GridLAB-D tree,

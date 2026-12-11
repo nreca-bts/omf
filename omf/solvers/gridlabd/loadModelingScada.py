@@ -2,7 +2,7 @@
 Calibrate feeder load models against SCADA measurements and voltage observations for
 GridLAB-D simulations.
 """
-import csv, datetime as dt, json, tempfile, os, random, platform, re
+import csv, datetime as dt, json, math, tempfile, os, random, platform, re
 from os.path import join as pJoin
 import numpy as np
 import matplotlib
@@ -10,6 +10,7 @@ from matplotlib import pyplot as plt
 import omf
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
+from omf.solvers.SteinmetzController import parse_complex
 
 def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLengthUnits, solver="FBS", calibrateError=(0.05,5), trim=5):
 	'''calibrates a feeder and saves the calibrated tree at a location.
@@ -41,12 +42,16 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 		tree[maxKey+1] = {'omftype':'class player','argument':'{double value;}'}
 	tree[playerKey] = playerOb
 	def player_power(value):
-		# Rectangular power is P+jQ. A GridLAB-D value ending in d is
-		# already in magnitude/angle form and _strClean returns its magnitude.
+		# A negative real component represents local generation. Preserve its direction in the ZIP multiplier.
 		text = str(value).strip()
 		if text.lower().startswith('scadaloads.value*'):
 			text = text.split('*', 1)[1]
-		magnitude = abs(complex(text)) if text.endswith('j') else gridlabd._strClean(text)
+		try:
+			power = parse_complex(text)
+			magnitude = math.copysign(abs(power), power.real)
+		except ValueError:
+			# Other valid GLM expressions remain expressions.
+			magnitude = text
 		return f'scadaLoads.value*{magnitude}'
 
 	for key, ob in tree.items():
@@ -100,9 +105,8 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	attachments = feederJson.get('attachments') or {}
 	support = {}
 	for name, content in attachments.items():
-		if name != os.path.basename(name) or name in ('', '.', '..'):
-			raise ValueError(f'Invalid feeder attachment name: {name!r}')
-		if name in ('caliSub.csv', 'caliSubCheck.csv') or re.fullmatch(r'subScada(?:Calibrated\d*)?\.player', name):
+		normalized = os.path.normpath(name)
+		if normalized in ('caliSub.csv', 'caliSubCheck.csv') or re.fullmatch(r'subScada(?:Calibrated\d*)?\.player', normalized):
 			continue
 		support[name] = content
 	# Run Gridlabd, calculate scaling constant.
@@ -150,6 +154,8 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 			measured = measuredKw(outRealPowIter)
 			error = (measured - targetKw) / targetKw
 			iteration+=1
+		if abs(error) > calibrateError[0]:
+			raise ValueError(f"SCADA calibration did not converge after {iteration} runs. Substation energy error was {abs(error):.1%} (target {calibrateError[0]:.1%}).")
 		print("Calibration done: Error: %s, Iteration: %s, SCAL_CONST: %s"%(str(round(abs(error*100),2)), str(iteration), round(SCAL_CONST,2)))
 		return outRealPow, outRealPowIter, lastFile, iteration
 	target = scadaSubPower[trim:simLength]
@@ -159,7 +165,7 @@ def omfCalibrate(workDir, feederPath, scadaPath, simStartDate, simLength, simLen
 	caliPowVectors = [target, [float(element)/1000 for element in outRealPow], [float(element)/1000 for element in outRealPowIter]]
 	labels = ["scadaSubPower","initialGuess","finalGuess"]
 	colors = ['red','lightblue','blue']
-	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate['timeZone']}
+	chartData = {"Title":"Substation Calibration Check (Iterated "+str(iteration)+"X)", "fileName":"caliCheckPlot", "colors":colors,"labels":labels, "timeZone":simStartDate.get('timeZone', 'feeder local time')}
 	# Trimming vectors to make them all the same length as the smallest vector
 	minCaliPowVecLen = min(len(caliPowVectors[0]), len(caliPowVectors[1]), len(caliPowVectors[2]))
 	caliPowVectors[0] = caliPowVectors[0][:minCaliPowVecLen]
@@ -200,9 +206,10 @@ def _processScadaData(workDir, scadaPath, simStartDate, simLengthUnits):
 	maxPower = max(power for _, power in samples)
 	if maxPower == 0:
 		raise ValueError('Cannot normalize a SCADA profile with a zero peak.')
+	zone = ' ' + simStartDate['timeZone'] if simStartDate.get('timeZone') else ''
 	with open(pJoin(workDir, 'subScada.player'), 'w') as playFile:
 		for stamp, power in selected:
-			playFile.write(f"{stamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{power / maxPower}\n")
+			playFile.write(f"{stamp:%Y-%m-%d %H:%M:%S}{zone},{power / maxPower}\n")
 	return [power for _, power in selected]
 
 
@@ -220,12 +227,16 @@ def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simS
 		firstDateTime = simStartDate['Date']
 		timeStamp = [firstDateTime + i * interval for i in range(count)]
 		players = {}
+		zone = ' ' + simStartDate['timeZone'] if simStartDate.get('timeZone') else ''
 		for phase, vector in zip('ABC', (voltVectorA, voltVectorB, voltVectorC)):
 			lines = []
 			for timestamp, value in zip(timeStamp, vector):
-				imaginary = '+0' if phase == 'A' else ('-' if phase == 'B' else '+') + f'{random.uniform(6449,6460):.4f}'
-				voltage = f'{float(value):.2f}{imaginary}j'
-				lines.append(f"{timestamp:%Y-%m-%d %H:%M:%S} {simStartDate['timeZone']},{voltage}\n")
+				# Historical callers supply signed real components. A balanced B or C phasor
+				# has real part -V/2 and imaginary part ±sqrt(3)*V/2.
+				real = float(value)
+				imag = 0 if phase == 'A' else real * (math.sqrt(3) if phase == 'B' else -math.sqrt(3))
+				voltage = f'{real:.2f}{imag:+.7g}j'
+				lines.append(f"{timestamp:%Y-%m-%d %H:%M:%S}{zone},{voltage}\n")
 			players[f"phase{phase}Voltage.player"] = ''.join(lines)
 		with open(feederPath, "r") as jsonIn:
 			feederJson = json.load(jsonIn)
@@ -247,7 +258,9 @@ def attachVolts(workDir, feederPath, voltVectorA, voltVectorB, voltVectorC, simS
 					del tree[key]
 			feeder.insert(tree, {'object':'player', 'property':prop, 'file':filename, 'loop':'0', 'parent':swingName})
 		feeder.adjustTime(tree, simLength, simLengthUnits, firstDateTime.strftime("%Y-%m-%d %H:%M:%S"))
-		gridlabd.runInFilesystem(tree, attachments=feederJson['attachments'], keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+		result = gridlabd.runInFilesystem(tree, attachments=feederJson['attachments'], keepFiles=True, workDir=pJoin(workDir,"gridlabD"))
+		if any(marker in result.get('stderr', '') for marker in ('ERROR', 'FATAL', 'Traceback')):
+			return "", False
 		with open(pJoin(workDir,"calibratedFeeder.omd"),"w") as outJson:
 			feederJson["tree"] = tree
 			json.dump(feederJson, outJson, indent=4)

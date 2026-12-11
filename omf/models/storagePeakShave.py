@@ -123,7 +123,7 @@ def work(modelDir, inputDict):
 
 	# list of 12 lists of monthly demands
 	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(12)]
-	monthlyPeakDemand = [max(lDemands) for lDemands in demandByMonth]
+	monthlyPeakDemand = [max(0, max(loads)) for loads in demandByMonth]
 	if mode == 'deferral':
 		# Assume unity power factor when converting the MVA limit to kW.
 		threshold = float(inputDict['transformerThreshold']) * 1000
@@ -181,9 +181,9 @@ def work(modelDir, inputDict):
 						row['battSoC'] = energy
 				return energy
 
-			high = max(loads)
+			high = max(0, max(loads))
 			# A target below the monthly minimum drains stored energy even on a flat load.
-			low = max(min(loads), high - battDischarge)
+			low = max(0, min(loads), high - battDischarge)
 			if simulate(low) is not None:
 				high = low
 			while high - low > 0.001:
@@ -234,7 +234,7 @@ def work(modelDir, inputDict):
 	else:
 		demandCharge, retailCost = [float(inputDict[x]) for x in ('demandCharge', 'retailCost')]
 		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(12)]
-		monthlyPeakNet = [max(net) for net in netByMonth]
+		monthlyPeakNet = [max(0, max(net)) for net in netByMonth]
 		ps = [h-s for h, s in zip(monthlyPeakDemand, monthlyPeakNet)]
 
 		# Monthly Cost Comparison Table

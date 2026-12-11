@@ -18,7 +18,8 @@ from numpy_financial import npv
 
 ## OMF imports
 from omf.models import __neoMetaModel__
-from omf.models.derUtilityCost import construct_monthly_demand_charge_array, _energy_periods, _energy_rates
+from omf.models.derUtilityCost import (construct_monthly_demand_charge_array, _energy_periods, _energy_rates,
+	_minimum_bills, _tariff_charges, _dispatch_tariff)
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
@@ -48,32 +49,6 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 	fval[nonzero_case] = numerator[nonzero_case] / denominator[nonzero_case]
 
 	return fval
-
-def _minimum_bills(tariff):
-	"""URDB v3 allows separate monthly and annual minimums. Newer rates specify one amount and unit."""
-	unit = tariff.get('minchargeunits')
-	if unit in ('$/day', '$/month', '$/year') and tariff.get('mincharge') is not None:
-		return {unit: float(tariff['mincharge'])}
-	return {units: float(tariff[key]) for key, units in
-		[('minmonthlycharge', '$/month'), ('annualmincharge', '$/year')] if tariff.get(key) is not None}
-
-def _tariff_charges(tariff, minimums, usageCharges, monthHours):
-	"""Add fixed charges and the shortfall below each applicable URDB bill minimum."""
-	days = np.array([(end - start) / 24 for start, end in monthHours])
-	fixed = float(tariff.get('fixedmonthlycharge') or 0)
-	if not fixed:
-		unit = tariff.get('fixedchargeunits')
-		fixed = float(tariff.get('fixedchargefirstmeter') or 0) * {
-			'$/month': 1, '$/day': days, '$/year': 1 / 12
-		}.get(unit, 0)
-	bill = np.asarray(usageCharges) + fixed
-	if minimums.get('$/day'):
-		bill = np.maximum(bill, minimums['$/day'] * days)
-	if minimums.get('$/month'):
-		bill = np.maximum(bill, minimums['$/month'])
-	if minimums.get('$/year'):
-		bill[-1] += max(0, minimums['$/year'] - bill.sum())
-	return bill - usageCharges
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
@@ -185,13 +160,7 @@ def work(modelDir, inputDict):
 	## Adjust the Electric Tariff input to REopt based on the user's preference of either the Wholesale Energy Rate Structure (.json) or Wholesale Energy Rate Curve (.csv)
 	if useJSON:
 		## Use the Wholesale Energy Rate Structure (.json) file
-		dispatchTariff = response_file.copy()
-		if minimums:
-			# REopt accepts one modern minimum and applies its annual equivalent.
-			periodsPerYear = {'$/day': 365.25, '$/month': 12, '$/year': 1}
-			unit = max(minimums, key=lambda u: minimums[u] * periodsPerYear[u])
-			dispatchTariff.update(minchargeunits=unit, mincharge=minimums[unit])
-		scenario['ElectricTariff']['urdb_response'] = dispatchTariff
+		scenario['ElectricTariff']['urdb_response'] = _dispatch_tariff(response_file, minimums)
 	else: 
 		## Use the Wholesale Energy Rate Curve (.csv) file
 		scenario['ElectricTariff']['tou_energy_rates_per_kwh'] = energy_rate_array.tolist()

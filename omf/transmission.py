@@ -69,7 +69,7 @@ def _dictConversion(inputStr, filePath=True):
 	text = re.sub(r'%[^\r\n]*', '', text.lstrip('\ufeff'))
 	text = re.sub(r'\.\.\.[ \t]*\r?\n', ' ', text)
 	network = {'baseMVA': '100.0', 'mpcVersion': '2.0', 'bus': {}, 'gen': {}, 'branch': {}}
-	for field in ('version', 'baseMVA', *_MATPOWER_COLUMNS):
+	for field in ('version', 'baseMVA', *_MATPOWER_COLUMNS, 'gencost'):
 		assignment = re.search(rf'(?im)(?:^|;)\s*mpc\.{field}\s*=\s*', text)
 		if not assignment:
 			continue
@@ -89,12 +89,14 @@ def _dictConversion(inputStr, filePath=True):
 		matrix = re.match(r'\[([^\]]*)\][ \t]*(?:;|\r?\n|$)', value)
 		if not matrix:
 			raise ValueError(f'Expected a numeric matrix for mpc.{field}.')
+		table = [re.split(r'\s*,\s*|\s+', line.strip())
+			for line in re.split(r'[;\r\n]', matrix.group(1)) if line.strip()]
+		if field == 'gencost':
+			_attach_generator_costs(network, table)
+			continue
 		keys = _MATPOWER_COLUMNS[field]
 		rows = network[field]
-		for line in re.split(r'[;\r\n]', matrix.group(1)):
-			if not line.strip():
-				continue
-			cells = re.split(r'\s*,\s*|\s+', line.strip())
+		for cells in table:
 			# A generator may omit the trailing v2 capability and ramp columns.
 			minimum = 10 if field == 'gen' else len(keys)
 			if len(cells) < minimum or any(np.isnan(float(cell)) for cell in cells):
@@ -116,6 +118,24 @@ def _dictConversion(inputStr, filePath=True):
 		if any(row[key] not in buses for row in network[field].values() for key in refs):
 			raise ValueError(f'Unknown bus number in mpc.{field}.')
 	return network
+
+
+def _attach_generator_costs(network, rows):
+	"""MATPOWER orders all active cost rows first, then optionally all reactive cost rows."""
+	if not len(rows):
+		return
+	generators = list(network['gen'].values())
+	count = len(generators)
+	if len(rows) not in (count, 2 * count):
+		raise ValueError('MATPOWER gencost needs one active cost per generator and optionally one reactive cost per generator.')
+	for index, row in enumerate(rows):
+		values = [str(v) for v in row]
+		if len(values) < 4:
+			raise ValueError('Incomplete MATPOWER generator cost row.')
+		if not all(np.isfinite(float(v)) for v in values):
+			raise ValueError('MATPOWER generator cost coefficients must be finite.')
+		field = 'gencost' if index < count else 'gencostQ'
+		generators[index % count][field] = ' '.join(values)
 
 
 def _get_pandapower_from_cim():
@@ -156,6 +176,7 @@ def _pandapower_net_to_omt(pp_net):
 			network[table][str(i + 1)] = _matpower_row_to_dict(row, keys)
 	if not network['bus']:
 		raise ValueError('CGMES/CIM files did not produce any buses.')
+	_attach_generator_costs(network, mpc.get('gencost', []))
 	_add_pandapower_bus_coordinates(pp_net, network)
 	return network
 
@@ -275,6 +296,20 @@ def netToMat(inNet, networkName):
 			matStr.append('\t'+electricalValues+';\n')
 		matStr.append('];\n')
 		matStr.append('\n')
+	# Keep costs on generator records so deleting or reordering a generator moves its costs with it.
+	generators = inNet['gen'].values()
+	cost_rows = []
+	for field in ('gencost', 'gencostQ'):
+		if any(field in gen for gen in generators):
+			if any(field not in gen for gen in generators) or (field == 'gencostQ' and not cost_rows):
+				raise ValueError(f'Add {field} to every generator before exporting its MATPOWER cost table.')
+			cost_rows.extend(gen[field].split() for gen in generators)
+	if cost_rows:
+		width = max(len(row) for row in cost_rows)
+		matStr.append('mpc.gencost = [\n')
+		for row in cost_rows:
+			matStr.append('\t' + '\t'.join(row + ['0'] * (width - len(row))) + ';\n')
+		matStr.append('];\n')
 	return matStr
 
 def netToPpc(inNet):

@@ -6,7 +6,7 @@ possible to randomly generate fault data, or to use pre-existing fault data for 
 model. smartSwitching makes use of the reliability module in GridLAB-D and bases the
 outage cost calculation on customer cost, restoration cost, and hardware cost.
 """
-import json, os, tempfile, shutil, csv, math, itertools, base64, re
+import json, os, tempfile, shutil, csv, math, base64, re
 from os.path import join as pJoin
 import pandas as pd
 import numpy as np
@@ -36,12 +36,31 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'GridLAB-D'
 hidden = False
 
-def get_footer(file_):
-	'helper function returning the length of a variable footer'
-	with open(file_) as f:
-		g = itertools.dropwhile(lambda x: 'SAIFI' not in x, f)
-		footer_len = len([i for i, _ in enumerate(g)])
-	return footer_len
+def _annualEvents(report):
+	"""Read completed faults starting in the study year across GridLAB-D's 365-day report blocks."""
+	customers = studyStart = header = None
+	events = []
+	with open(report, newline='') as source:
+		for row in csv.reader(source):
+			if not row:
+				continue
+			first = row[0].strip()
+			if first.startswith('Number of customers ='):
+				customers = float(first.split('=', 1)[1])
+			elif first.startswith('Events for year starting at ') and studyStart is None:
+				studyStart = pd.Timestamp(first.removeprefix('Events for year starting at '))
+			elif first == 'Annual Event #':
+				header = row
+			elif header is not None and first.isdigit():
+				events.append(row)
+	if customers is None or studyStart is None or header is None:
+		raise ValueError('GridLAB-D reliability report is missing the customer count, study date or event header.')
+	frame = pd.DataFrame(events, columns=header).rename(columns={
+		'Metric Interval Event #': 'Task', 'Starting DateTime (YYYY-MM-DD hh:mm:ss)': 'Start',
+		'Ending DateTime (YYYY-MM-DD hh:mm:ss)': 'Finish'})
+	starts = pd.to_datetime(frame['Start'])
+	return customers, frame.loc[(starts >= studyStart) & (starts < studyStart + pd.DateOffset(years=1))]
+
 
 def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser):
 	'helper function which pulls out reliability metric data (SAIDI/SAIFI).'
@@ -59,29 +78,8 @@ def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForReclo
 	if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not os.path.isfile(report):
 		raise RuntimeError('GridLAB-D did not produce a valid reliability report. ' + errors)
 
-	#Pull out number of customers
-	numberOfCustomers = 0.0
-	with open(report, newline='') as csvfile:
-		file = csv.reader(csvfile)
-		for line in file:
-			k = 0
-			while k < len(line):
-				if 'Number of customers' in line[k]:
-					for i in line[k].split():
-						try:
-							numberOfCustomers = float(i)
-							break
-						except:
-							continue
-				k += 1
+	numberOfCustomers, mc = _annualEvents(report)
 
-	# return the Metrics_Output fault data for a year, without any extra data in a cvs format
-	footer_len = get_footer(report)
-	with open(report, newline='') as f:
-		row_count = sum(1 for row in csv.reader(f)) - footer_len - 8
-	mc = pd.read_csv(report, skiprows=6, nrows=row_count, dtype={'Object Name': str}, keep_default_na=False)
-	mc = mc.rename(columns={'Metric Interval Event #': 'Task', 'Starting DateTime (YYYY-MM-DD hh:mm:ss)': 'Start', 'Ending DateTime (YYYY-MM-DD hh:mm:ss)': 'Finish'})
-	
 	# find SAIDI/SAIFI/MAIFI measures by calculating manually based on a given sustained outage threshold
 	SAIDI_returned, SAIFI_returned, MAIFI_returned = manualOutageStatsSmart(numberOfCustomers, mc, sustainedOutageThreshold, lineNameForRecloser)
 
@@ -885,8 +883,7 @@ def work(modelDir, inputDict):
 	"""
 	outData = {}
 	# Write the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	feeder.omdToGlm(modelDir + '/' + feederName + '.omd', modelDir)
 	#test the main functions of the program
 	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])

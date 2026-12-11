@@ -123,7 +123,8 @@ def work(modelDir, inputDict):
 	#print(hod)
 
 	#Waiting on algo update for tempregress 
-	Tmin, Tmax, tempregress = createTempInput(pdTemps['temperature'], 20)
+	# Homes consume power even at the lower edge of the first temperature bin.
+	Tmin, Tmax, tempregress = createTempInput(pdTemps['temperature'], 20, intercept=True)
 	loadregressors = tempregress
 	#print(pdTemps['date'].values)
 	#print(tempregress)

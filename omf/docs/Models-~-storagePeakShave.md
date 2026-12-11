@@ -173,8 +173,8 @@ The page shows these results, in this order; some appear in some modes only.
 
 **Monthly Cost Comparison** (Peak Shaving and Arbitrage) is a table with one column per month (Jan to Dec). In Peak Shaving mode its rows are:
 
-- Existing Peak (kW) shows the highest hourly load in each month.
-- Peak with Battery (kW) shows the highest hourly load after dispatch, including charging.
+- Existing Peak (kW) shows the highest hourly import in each month. A month spent entirely exporting has zero billing demand.
+- Peak with Battery (kW) shows the highest hourly import after dispatch, including charging.
 - Reduction Amount (kW): original monthly peak minus the monthly peak with the battery. Correct for all strategies.
 - Value of Reduction ($): Reduction Amount x Demand Charge Cost.
 

@@ -92,16 +92,20 @@ def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 		json.dump(omd, outFile, indent=4)
 
 
-def _attachmentPaths(directory, attachments):
-	"""Resolve all feeder-supplied filenames before writing any attachments."""
+def writeAttachments(directory, attachments):
+	"""Write simulator text files. Saved map layers are structured data inside the OMD."""
 	root = Path(directory).resolve()
 	paths = {}
-	for name in attachments:
+	for name in attachments or ():
+		if not isinstance(attachments[name], str):
+			continue
 		path = (root / name).resolve()
 		if Path(name).is_absolute() or path == root or not path.is_relative_to(root):
 			raise ValueError(f'Invalid feeder attachment path: {name!r}')
 		paths[name] = path
-	return paths
+	for name, path in paths.items():
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.write_text(attachments[name])
 
 
 def omdToGlm(omdPath, outDir):
@@ -110,10 +114,7 @@ def omdToGlm(omdPath, outDir):
 	with open(omdPath) as f:
 		omd = json.load(f)
 	# Write attachments and glm.
-	attachments = omd.get('attachments','')
-	for attach, path in _attachmentPaths(outDir, attachments).items():
-		with open(path, 'w') as attachFile:
-			attachFile.write(attachments[attach])
+	writeAttachments(outDir, omd.get('attachments'))
 	# Write the glm.
 	glmString = sortedWrite(omd['tree'])
 	glmName = os.path.basename(omdPath)[0:-4] + '.glm'

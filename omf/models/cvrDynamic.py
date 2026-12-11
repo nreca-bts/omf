@@ -55,8 +55,7 @@ def _monthlySavings(timestamps, base, controlled, losses, controlledLosses, rate
 
 def work(modelDir,inputDict):
 	'''This reads a glm file, changes the method of powerflow and reruns. The quickEstimate mode runs _quickEstimate instead.'''
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	feederPath = pJoin(modelDir,feederName+'.omd')
 	# Reads a pre-calibrated feeder.
 	with open(feederPath, 'r') as jsonIn:

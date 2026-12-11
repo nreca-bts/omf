@@ -335,6 +335,16 @@ def gt_hourly_rates(ind, gt_demand):
     return float(ind["electricityCost"]) * np.where(loads >= threshold, float(ind["peakMultiplier"]), 1.0)
 
 
+def _regulation_values(data):
+    """Estimate the value of a symmetric one-hour offer from a neutral thermal state."""
+    # At this hourly resolution both the kW limits and available kWh constrain the bid.
+    lower = np.maximum(data["VB Power lower (kW)"], -data["Load (kW)"].clip(lower=0))
+    lower = np.maximum(lower, data["VB Energy lower (kWh)"])
+    upper = np.minimum(data["VB Power upper (kW)"], data["VB Energy upper (kWh)"])
+    symmetric_kw = (upper - lower).clip(lower=0) / 2
+    return symmetric_kw * (data["Reg-up Price ($/MW)"] + data["Reg-dn Price ($/MW)"]) / 1000
+
+
 def _eligible_hours(ind, data, profits, limit):
     """Reserve hours needed for deferral before ranking optional hours by value."""
     if not 0 <= limit <= len(profits):
@@ -374,13 +384,14 @@ def run_fhec(ind, gt_demand, Input):
     deferral_option = ind["use_deferral"] == "on"
     
     # calculate the predicted profits for all 8760 hours
+    regulation_value = _regulation_values(Input) if regulation_option else None
     use_prft = []
     for hour in Input.index:
         temp = 0
         if arbitrage_option or deferral_option:
             temp += rates[hour] * (Input.loc[hour, "VB Energy upper (kWh)"] - Input.loc[hour, "VB Energy lower (kWh)"])
         if regulation_option:
-            temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
+            temp += regulation_value.loc[hour]
         use_prft.append({'Hour': hour, 'Profit': temp})
     
     use_list = _eligible_hours(ind, Input, use_prft, use_hour)
@@ -518,6 +529,7 @@ def run_okec(ind, Input):
     # The eligibility screen must value the same tariff components as the LP.
     hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
     peak = Input["Load (kW)"].max()
+    regulation_value = _regulation_values(Input) if regulation_option else None
     use_prft = []
     for hour in Input.index:
         temp = 0
@@ -527,7 +539,7 @@ def run_okec(ind, Input):
                 shed = min(peak, -Input.loc[hour, "VB Power lower (kW)"], -Input.loc[hour, "VB Energy lower (kWh)"])
                 temp += okec_peak_charge * max(0, shed)
         if regulation_option:
-            temp += (Input.loc[hour, "Reg-up Price ($/MW)"]+Input.loc[hour, "Reg-dn Price ($/MW)"])/1000*(Input.loc[hour, "VB Energy upper (kWh)"]-Input.loc[hour, "VB Energy lower (kWh)"])
+            temp += regulation_value.loc[hour]
         use_prft.append({'Hour': hour, 'Profit': temp})
     
     use_list = _eligible_hours(ind, Input, use_prft, use_hour)
