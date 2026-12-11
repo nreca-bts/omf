@@ -45,3 +45,37 @@ new object=generator.g bus1=b.2 phases=1 kv=7.2 kw=3 pf=0.8""")
         self.assertTrue(load[['V2', 'I2', 'VAngle2', 'IAngle2']].isna().all().all())
         self.assertAlmostEqual(gen['Q2(kvar)'][0], -2.25, places=3)
         self.assertTrue(gen[['Q1(kvar)', 'Q3(kvar)']].isna().all().all())
+
+    def test_line_to_line_load_uses_bus_base_for_node_voltages(self):
+        self.simulate('new load.alley phases=1 bus1=b.2.3 conn=delta kw=15 kv=12.47 pf=1')
+        load = pd.read_csv(self.folder / 'timeseries_load.csv')
+        self.assertAlmostEqual(load['V2(PU)'][0], 1, places=3)
+        self.assertAlmostEqual(load['V3(PU)'][0], 1, places=3)
+        self.assertTrue(load['V1(PU)'].isna().all())
+
+    def test_monitors_follow_edits_and_the_implicit_source_once(self):
+        self.simulate("""new load.home phases=1 bus1=b.2 kw=15 kv=7.2 pf=1
+edit load.home kw=30
+new load.shed bus1=b.1 phases=1 kw=10 kv=7.2
+disable load.shed""")
+        load = pd.read_csv(self.folder / 'timeseries_load.csv')
+        self.assertEqual(load['Name'].tolist(), ['monload-home'] * 2)
+        source = pd.read_csv(self.folder / 'timeseries_source.csv')
+        self.assertEqual(source['Name'].tolist(), ['monvsource-source'] * 2)
+        self.assertAlmostEqual(source['P2(kW)'][0], 30, places=2)
+
+    def test_quoted_load_and_single_phase_source_use_the_correct_channel(self):
+        self.simulate("""new "load.my house" phases=1 bus1=b.3 kw=6 kv=7.2 pf=1
+new vsource.second phases=1 bus1=other.2 basekv=7.2 pu=1
+new load.garage phases=1 bus1=other.2 kw=4 kv=7.2 pf=1""")
+        load = pd.read_csv(self.folder / 'timeseries_load.csv')
+        self.assertIn('monload-my house', set(load['Name']))
+        source = pd.read_csv(self.folder / 'timeseries_source.csv')
+        second = source[source['Name'] == 'monvsource-second']
+        self.assertAlmostEqual(second['P2(kW)'].iloc[0], 4, places=3)
+        self.assertTrue(second['P1(kW)'].isna().all())
+
+    def test_capacitor_state_appears_in_the_shared_control_column(self):
+        self.simulate('new capacitor.bank bus1=b phases=3 kv=12.47 kvar=50')
+        control = pd.read_csv(self.folder / 'timeseries_control.csv')
+        self.assertEqual(control['Tap(pu)'].tolist(), [1, 1])

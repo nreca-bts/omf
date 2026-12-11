@@ -59,10 +59,8 @@ def getCoords(dssFilePath):
 	coords['radius'] = np.hypot(coords['X'], coords['Y'])
 	return coords
 
-def _monitorPhases(frame, device, channels):
+def _monitorPhases(frame, nodes, channels):
 	"""Move first-terminal conductor channels to their actual phase columns."""
-	dss.Circuit.SetActiveElement(device['object'])
-	nodes = dss.CktElement.NodeOrder()[:dss.CktElement.NumConductors()]
 	for template in channels:
 		# Read every source before replacing any columns (e.g. phases 3,1).
 		values = {node: frame[template.format(i)] for i, node in enumerate(nodes, 1)
@@ -72,56 +70,50 @@ def _monitorPhases(frame, device, channels):
 
 
 def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, actions={}, filePrefix='timeseries'):
-	'''QSTS with native opendsscmd binary to avoid segfaults in opendssdirect.'''
+	"""Run a quasi-static time series and export per-device samples by phase."""
 	filePath = os.path.abspath(filePath)
 	dssFileLoc = os.path.dirname(filePath)
+	# Discover the actual circuit after redirects, edits and implicit source creation.
+	# Keep a standalone runner for replay, but compile and run each command only once.
+	circuit = dss.NewContext()
+	circuit.Basic.AllowChangeDir(False)
+	setup = (f'clear\nset datapath="{dssFileLoc}"\nredirect "{filePath}"\nset datapath="{dssFileLoc}"\n'
+		'set maxcontroliter=1000\ncalcvoltagebases\n')
+	circuit.Text.Commands(setup)
 	dss_run_file = ''
-	dss_run_file += f'redirect "{filePath}"\n'
-	dss_run_file += f'set datapath="{dssFileLoc}"\n'
-	dss_run_file += f'set maxcontroliter=1000\n'
-	dss_run_file += f'calcvoltagebases\n'
-	# Attach Monitors
-	tree = dssConvert.dssToTree(filePath)
-	mon_names = []
-	mon_devices = {}
-	circ_name = 'NONE'
-	base_kvs = pd.DataFrame()
-	for ob in tree:
-		obData = ob.get('object','NONE.NONE')
-		obType, name = obData.split('.', 1)
-		mon_name = f'mon{obType}-{name}'
-		if obData.startswith('circuit.'):
-			circ_name = name
-		elif obData.startswith('vsource.'):
-			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
-			mon_names.append(mon_name)
-		elif obData.startswith('isource.'):
-			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
-			mon_names.append(mon_name)
-		elif obData.startswith('generator.') or obData.startswith('isource.') or obData.startswith('storage.') or obData.startswith('pvsystem.'):
+	mon_nodes = {}
+	base_kvs = {}
+	modes = {'vsource': '0', 'isource': '0', 'load': '0', 'capacitor': '6', 'regcontrol': '2',
+		'generator': '1 ppolar=no', 'pvsystem': '1 ppolar=no', 'storage': '1 ppolar=no'}
+	for element in circuit.Circuit.AllElementNames():
+		kind, name = element.lower().split('.', 1)
+		if kind not in modes:
+			continue
+		circuit.Circuit.SetActiveElement(element)
+		device = circuit.CktElement
+		if not device.Enabled():
+			continue
+		mon_name = f'mon{kind}-{name}'
+		if kind in ('generator', 'pvsystem', 'storage'):
 			mon_name = f'mongenerator-{name}'
-			if mon_name in mon_devices:
-				mon_name = f'mongenerator-{obType}.{name}'
-			mon_devices[mon_name] = ob
-			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=1 ppolar=no\n'
-			mon_names.append(mon_name)
-		elif ob.get('object','').startswith('load.'):
-			mon_devices[mon_name] = ob
-			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=0\n'
-			mon_names.append(mon_name)
-			# Monitors report node-to-ground volts. Multiphase load kV is line-to-line.
-			kv = float(ob.get('kv', 1.0))
-			phase_kv = kv / math.sqrt(3) if int(ob.get('phases', 3)) > 1 else kv
-			new_kv = pd.DataFrame({'kv': [kv], 'phase_kv': [phase_kv], 'Name': [mon_name]})
-			base_kvs = pd.concat([base_kvs,new_kv])
-		elif ob.get('object','').startswith('capacitor.'):
-			dss_run_file += f'new object=monitor.{mon_name} element={obType}.{name} terminal=1 mode=6\n'
-			mon_names.append(mon_name)
-		elif ob.get('object','').startswith('regcontrol.'):
-			tformer = ob.get('transformer','NONE')
-			winding = ob.get('winding',1)
-			dss_run_file += f'new object=monitor.{mon_name} element=transformer.{tformer} terminal={winding} mode=2\n'
-			mon_names.append(mon_name)
+			if mon_name in mon_nodes:
+				mon_name = f'mongenerator-{kind}.{name}'
+		mon_nodes[mon_name] = device.NodeOrder()[:device.NumConductors()]
+		terminal = 1
+		if kind == 'load':
+			# Monitors measure node-to-ground volts, even for a line-to-line
+			# delta or split-phase load. Use the same base as the bus report.
+			bus = device.BusNames()[0].partition('.')[0]
+			circuit.Circuit.SetActiveBus(bus)
+			circuit.Loads.Name(name)
+			base_kvs[mon_name] = (circuit.Loads.kV(), circuit.Bus.kVBase())
+		elif kind == 'regcontrol':
+			circuit.RegControls.Name(name)
+			element = 'transformer.' + circuit.RegControls.Transformer()
+			terminal = circuit.RegControls.Winding()
+		monitor = dssConvert._dss_name('monitor.' + mon_name)
+		target = dssConvert._dss_name(element)
+		dss_run_file += f'new object={monitor} element={target} terminal={terminal} mode={modes[kind]}\n'
 	# Run DSS
 	dss_run_file += f'set mode=yearly stepsize={stepSizeInMinutes}m \n'
 	if actions == {}:
@@ -137,45 +129,40 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 				print(f'Step {step} executing:', action)
 				dss_run_file += action.rstrip() + '\n'
 			dss_run_file += 'solve\n'
-	# Export all monitors
-	for name in mon_names:
-		dss_run_file += f'export monitors monitorname={name}\n'
-	# Write runner file and run.
+	exports = {name: f'export monitors monitorname={dssConvert._dss_name(name)}' for name in mon_nodes}
 	with open(f'{dssFileLoc}/dss_run_file.dss', 'w') as run_file:
-		run_file.write(dss_run_file)
-	# Run in the right directory and suppress the output
-	runDSS(os.path.join(dssFileLoc, 'dss_run_file.dss'))
+		run_file.write(setup + dss_run_file + '\n'.join(exports.values()) + '\n')
+	circuit.Text.Commands(dss_run_file)
+	if not circuit.Solution.Converged():
+		raise ValueError(f'OpenDSS time series did not converge for {filePath}.')
 	# Aggregate monitors
 	all_gen_df = pd.DataFrame()
 	all_load_df = pd.DataFrame()
 	all_source_df = pd.DataFrame()
 	all_control_df = pd.DataFrame()
-	for name in mon_names:
-		csv_path = f'{dssFileLoc}/{circ_name}_Mon_{name}_1.csv'
+	for name, command in exports.items():
+		circuit.Text.Command(command)
+		csv_path = circuit.Text.Result()
 		df = pd.read_csv(csv_path)
-		if name.startswith('monload-'):
-			_monitorPhases(df, mon_devices[name], ('V{}', 'VAngle{}', 'I{}', 'IAngle{}'))
-			df['Name'] = name
-			all_load_df = pd.concat([all_load_df, df], ignore_index=True, sort=False)
-		elif name.startswith('mongenerator-'):
-			_monitorPhases(df, mon_devices[name], ('P{} (kW)', 'Q{} (kvar)'))
-			df['Name'] = name
+		df.columns = df.columns.str.strip()
+		df['Name'] = name
+		if name.startswith('mongenerator-'):
+			_monitorPhases(df, mon_nodes[name], ('P{} (kW)', 'Q{} (kvar)'))
 			all_gen_df = pd.concat([all_gen_df, df], ignore_index=True, sort=False)
-		elif name.startswith('monvsource-'):
-			df['Name'] = name
-			all_source_df = pd.concat([all_source_df, df], ignore_index=True, sort=False)
-		elif name.startswith('monisource-'):
-			df['Name'] = name
-			all_source_df = pd.concat([all_source_df, df], ignore_index=True, sort=False)
+		elif name.startswith(('monload-', 'monvsource-', 'monisource-')):
+			_monitorPhases(df, mon_nodes[name], ('V{}', 'VAngle{}', 'I{}', 'IAngle{}'))
+			if name.startswith('monload-'):
+				df['kv'], df['phase_kv'] = base_kvs[name]
+				all_load_df = pd.concat([all_load_df, df], ignore_index=True, sort=False)
+			else:
+				all_source_df = pd.concat([all_source_df, df], ignore_index=True, sort=False)
 		elif name.startswith('moncapacitor-'):
 			df['Type'] = 'Capacitor'
-			df['Name'] = name
-			df = df.rename({' Step_1 ': 'Tap(pu)'}, axis='columns') #HACK: rename to match regulator tap name
+			df = df.rename(columns={'Step_1': 'Tap(pu)'})
 			all_control_df = pd.concat([all_control_df, df], ignore_index=True, sort=False)
 		elif name.startswith('monregcontrol-'):
 			df['Type'] = 'Transformer'
-			df['Name'] = name
-			df = df.rename({' Tap (pu)': 'Tap(pu)'}, axis='columns') #HACK: rename to match cap tap name
+			df = df.rename(columns={'Tap (pu)': 'Tap(pu)'})
 			all_control_df = pd.concat([all_control_df, df], ignore_index=True, sort=False)
 		if not keepAllFiles:
 			os.remove(csv_path)
@@ -215,13 +202,8 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 	if not all_load_df.empty:
 		all_load_df.sort_values(['Name','hour'], inplace=True)
 		all_load_df.columns = all_load_df.columns.str.replace(r'[ "]','',regex=True)
-		all_load_df = all_load_df.join(base_kvs.set_index('Name'), on='Name')
-		# TODO: insert ANSI bands here based on base_kv?  How to not display two bands per load with the appended CSV format?
-		all_load_df['V1(PU)'] = all_load_df['V1'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
-		# HACK: reassigning 0V to "NaN" as below does not removes 0V phases but could impact 2 phase systems
-		#all_load_df['V2'][(all_load_df['VAngle2']==0) & (all_load_df['V2']==0)] = "NaN"
-		all_load_df['V2(PU)'] = all_load_df['V2'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
-		all_load_df['V3(PU)'] = all_load_df['V3'].astype(float) / (all_load_df['phase_kv'].astype(float) * 1000.0)
+		for phase in (1, 2, 3):
+			all_load_df[f'V{phase}(PU)'] = all_load_df[f'V{phase}'] / (all_load_df['phase_kv'] * 1000)
 		all_load_df.drop(columns='phase_kv').to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
 
 def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float):
@@ -470,6 +452,7 @@ def get_meter_buses(dss_file):
 	"""Find connected loads after DSS resolves redirects, bus aliases and edits."""
 	circuit = dss.NewContext()
 	circuit.Basic.AllowChangeDir(False)
+	circuit.Basic.DataPath(os.path.dirname(os.path.abspath(dss_file)))
 	circuit.Text.Command(f'redirect "{os.path.abspath(dss_file)}"')
 	buses = []
 	index = circuit.Loads.First()
