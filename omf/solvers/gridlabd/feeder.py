@@ -708,9 +708,16 @@ def _dictToString(inDict):
 		return '#define ' + inDict['#define'] + '\n'
 	elif '#set' in inDict:
 		return '#set ' + inDict['#set'] + '\n'
-	#Following was made to help with gridballast gridlabd functionality, so that frequency player doesn't need to be reopened
-	elif 'class' in inDict and inDict['class'] =='player':
-		return 'class' + ' ' + inDict['class'] + ' {\n' + '     ' + 'double' + ' ' + inDict['double'] + ';' + '\n};\n'
+	elif inDict.get('class') == 'player':
+		# Older calibrated OMDs store one type and name per declared property.
+		if 'double' in inDict:
+			fields = [('double', inDict['double'])]
+		else:
+			types, names = inDict.get('variable_types'), inDict.get('variable_names')
+			if not isinstance(types, list) or not isinstance(names, list) or not types or len(types) != len(names):
+				raise ValueError('A player class needs a type and name for each property.')
+			fields = zip(types, names)
+		return 'class player {\n' + ''.join(f'\t{kind} {name};\n' for kind, name in fields) + '};\n'
 	# elif 'collector' in inDict and 'group' in inDict and inDict['group'] =='class=ZIPload':
 	# 	return 'object' + ' ' + inDict['object'] + ' {\n' + '	' + 'name' + ' ' + 'collector_ZIPloads' + ';'+'\n' +'group' + ' ' + inDict['group']+';'+'\n'+'property' +' '+inDict['property']+';'+'\n'+'interval'+' '+inDict['interval']+';'+'\n'+'file'+' '+inDict['file']+'\n};\n'
 
