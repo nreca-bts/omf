@@ -21,6 +21,9 @@ import pulp
 from os.path import join as pJoin
 from numpy_financial import npv
 import pandas as pd
+import numpy as np
+from scipy import sparse
+from scipy.optimize import linprog
 
 from omf import forecast as fc
 from omf.models import __neoMetaModel__
@@ -162,37 +165,10 @@ def work(modelDir, inputDict):
 		for r, before in zip(dc, [opening] + [r['battSoC'] for r in dc]):
 			r['battSoC'] = before
 	elif dispatch == 'optimal':
-		# Find each month's lowest feasible target to within one watt.
-		stored = battCapacity
-		start = 0
-		for loads in demandByMonth:
-			rows = dc[start:start+len(loads)]
-			start += len(rows)
-			def simulate(target, save=False):
-				energy = stored
-				for row in rows:
-					headroom = target - row['power']
-					if headroom < -min(energy, battDischarge):
-						return None
-					change = min(headroom, battCharge, (battCapacity - energy) / battEff)
-					energy += change * battEff if change > 0 else change
-					if save:
-						row['netpower'] = row['power'] + change
-						row['battSoC'] = energy
-				return energy
-
-			high = max(0, max(loads))
-			# A target below the monthly minimum drains stored energy even on a flat load.
-			low = max(0, min(loads), high - battDischarge)
-			if simulate(low) is not None:
-				high = low
-			while high - low > 0.001:
-				mid = (high + low) / 2
-				if simulate(mid) is None:
-					low = mid
-				else:
-					high = mid
-			stored = simulate(high, save=True)
+		targets = _optimalTargets(demandByMonth, battCapacity, battCharge, battDischarge, battEff)
+		# Fill available headroom to carry as much energy as possible to the next peak.
+		requests = [targets[r['month']] - r['power'] for r in dc]
+		_dispatch(dc, requests, battCapacity, battCharge, battDischarge, battEff)
 	elif dispatch == 'daily':
 		start = int(inputDict.get('startPeakHour'))
 		end = int(inputDict.get('endPeakHour'))
@@ -246,6 +222,34 @@ def work(modelDir, inputDict):
 		out['LCOE'] = retailCost / battEff + capitalPerKwh if discharged else None
 	_cashFlow(out, yearlyBenefit, cellCost*cellQuantity, int(inputDict['projYears']), float(inputDict.get('discountRate')) / 100.0)
 	return out
+
+def _optimalTargets(months, capacity, charge, discharge, efficiency):
+	"""Minimize the sum of monthly import peaks with one shared year of stored energy."""
+	load = np.concatenate(months)
+	n = len(load)
+	# Variables are end-of-hour usable energy followed by each month's target.
+	# The first hour starts full. All other hours inherit the previous hour's energy.
+	change = sparse.diags([1., -1.], [0, -1], shape=(n, n))
+	initial = np.zeros(n)
+	initial[0] = capacity
+	month = np.repeat(np.arange(len(months)), [len(m) for m in months])
+	target = sparse.csr_matrix((np.ones(n), (np.arange(n), month)), shape=(n, len(months)))
+
+	# Grid power is max(delta, delta / efficiency) for a stored-energy change delta.
+	# Bound both expressions by the hourly headroom, avoiding simultaneous flows.
+	constraints = sparse.bmat([
+		[change, None], [-change, None],
+		[change, -target], [change, -efficiency * target]
+	], format='csr')
+	limits = np.concatenate([initial + charge * efficiency, discharge - initial,
+		initial - load, initial - efficiency * load])
+	# Preserve the monthly floor (no draining on flat loads) and never raise a peak.
+	bounds = [(0, capacity)] * n + [(max(0, min(m), max(m) - discharge), max(0, max(m))) for m in months]
+	result = linprog(np.r_[np.zeros(n), np.ones(len(months))], A_ub=constraints, b_ub=limits,
+		bounds=bounds, method='highs')
+	if not result.success:
+		raise ValueError('Could not solve the annual storage dispatch: ' + result.message)
+	return result.x[n:]
 
 def _dispatch(dc, wants, battCapacity, battCharge, battDischarge, efficiency=1, initial=None):
 	''' Run the battery through the hours of dc, starting full unless initial energy is given. Each hour's want is the energy (kWh) the strategy asks the

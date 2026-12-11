@@ -59,19 +59,20 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Operational Costs - Ongoing ($/month) (`operationalCosts_ongoing`) | 1000 | $/month | Charged every month of every year. |
 | Compensation - Per Dispatch/Event ($) (`compensation_perEvent`) | 0 | $ per hour of generator output | Amount paid to the participant for each hour in which the generator produces power. |
 | Energy Compensation Rate ($/kWh) (`compensation_rateEnergy`) | 0.02 | $/kWh | Amount paid to the participant for each kWh the generator delivers to load. |
-| Cost to Produce Gas ($/cubic ft) (`gasProductionCost`) | 0.50 | $/ft³ | Passed to REopt as the generator fuel cost (REopt treats it as $ per gallon). |
+| Cost to Produce Gas ($/cubic ft) (`gasProductionCost`) | 0.50 | $/ft³ | Converted to a price per energy-equivalent gallon for dispatch. |
 
 #### Waste Characterization Inputs
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Gas Production Curve (cubic ft/hr) (.csv file) (stored as `input_gasProductionCurve.csv`, named in `gasProductionCurveDataFileName`; name shown in `gasProductionFileName`) | `example_gas_production.csv` | ft³/h | Hourly gas production, 8760 values. Read and saved by the model but not used in the calculation (see Limitations). |
+| Gas Production Curve (cubic ft/hr) (.csv file) (stored as `input_gasProductionCurve.csv`, named in `gasProductionCurveDataFileName`; name shown in `gasProductionFileName`) | `example_gas_production.csv` | ft³/h | Hourly gas production, 8760 values. The sum supplies the annual fuel budget. |
 
 #### Conversion Inputs
 
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Conversion Type (`conversion_type`) | 1 (Anaerobic Digestion (Biogas Product)) | choice | 1 = Anaerobic Digestion (Biogas Product), 2 = Plasma Gasification (Syngas Product). Not used in the calculation. |
+| Gas HHV (`gasHeatingValue`) | 600 | Btu/ft³ | Higher heating value per cubic foot. The default is a biogas example. Enter the value for your gas, especially for syngas. |
 | Rated Generator Power Capacity (kW) (`existing_gen_kw`) | 20 | kW | Size of the generator, modeled in REopt as one existing generator. A rating of zero runs the grid-only case. REopt is not allowed to add new generator capacity. |
 
 ### Input file formats
@@ -105,7 +106,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 50
 ```
 
-**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. Fuel availability currently uses a fixed quantity. Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
+**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. A year with no production runs the grid-only case. Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
 
 ```
 4.17
@@ -181,15 +182,17 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 3. **REopt run.** The REopt scenario contains the site latitude and longitude, the hourly demand as the electric load, the tariff, the entered projection length and discount rate, and a generator with:
    - existing capacity = Rated Generator Power Capacity (one unit), with new capacity fixed at 0 kW;
    - allowed to run at any time, not only during outages;
-   - fuel available fixed at 22,180 (REopt reads this as gallons);
-   - fuel cost = Cost to Produce Gas (REopt reads this as $ per gallon).
+   - annual fuel in equivalent gallons = sum of hourly cubic feet × gas HHV / 3,412 Btu per kWh / 40.7 kWh per gallon
+   - fuel price per equivalent gallon = price per cubic foot × 3,412 × 40.7 / gas HHV.
+
+   For example, 1,000 ft³ at 600 Btu/ft³ supplies about 175.85 kWh of heat, or 56.62 kWh of electricity at REopt’s default 32.2% efficiency. At $0.02/ft³, burning all of it costs $20. The price affects dispatch. The utility pays the participant according to the compensation inputs.
 
    REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`.
 4. **Adjusted demand.** Adjusted demand = demand - generator output, hour by hour.
 5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Tiered tariffs use each curve’s own cumulative monthly kWh. Energy savings are the difference.
 6. **Demand cost.**
    - CSV route: for each month, the peak hour of the original and adjusted demand is found; demand charge = peak kW x the month's $/kW.
-   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month.
+   - JSON route: each demand period is billed once at its highest kW across the month. Any facility demand charge applies separately to the highest kW across the whole month. A tariff can set a floor for that charge with `lookbackpercent`, a fraction of the highest import in the previous `lookbackrange` months or the months marked in `lookbackmonths`. A rolling lookback wraps January to December. The reported peak and time-of-use charges still use measured hourly values.
    - Demand savings equal the difference between original and adjusted demand charges. The JSON calculation assigns that difference to the sole generator. The CSV calculation scales output at the original peak by the ratio of peak reduction to generator output at that hour, so a shift in peak hour counts only once.
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
@@ -199,7 +202,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
 ## Assumptions and Limitations
 
-- The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
+- REopt pools all production into an annual budget. This assumes sufficient gas storage and ignores the timing of production, storage limits and losses. Conversion Type records the process. It does not change the heating value or the generic generator efficiency. Saved studies without a heating value use 600 Btu/ft³ on rerun.
 - The bill report applies daily and monthly minimums to each billing month. For dispatch, REopt converts daily charges using 30.4375 days per month and applies the largest annualized minimum. The report uses the modeled calendar days and applies each monthly minimum separately, so dispatch and reported bills can differ.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.

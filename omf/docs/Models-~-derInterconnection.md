@@ -43,7 +43,7 @@ The **Peak Load (.csv file)** (stored as `input_peakLoad.csv`) and **Min Load (.
 1235,980.0
 ```
 
-The model writes each value into that object's `power_12` property (the load on a triplex node). Windows and Unix line breaks both work. A key that is not in the tree stops the run with an error. Values from a Peak Load file stay in the feeder for the minimum load runs, so a generated minimum load is based on them. There is no example load file in the repository.
+The model replaces the line-to-line power on a triplex node or meter (`power_12`) or triplex load (`constant_power_12`). The override takes precedence over `base_power_12` and leaves the separate leg loads intact. Windows and Unix line breaks both work. A key that is not in the tree stops the run with an error. Values from a Peak Load file stay in the feeder for the minimum load runs, so a generated minimum load is based on them. There is no example load file in the repository.
 
 With no peak load file, the feeder supplies the peak loads. With no minimum load file, each load receives a factor of one third plus 0.1 times a triangular draw between −1 and 1, centered on zero. A single draw scales the load's real and reactive demand together across all connected phases or triplex legs. Constant-power, constant-current, impedance and ZIP loads retain their voltage dependence. Both minimum-load DER scenarios use the same draw. A new run samples the factors again.
 
@@ -67,11 +67,11 @@ The Load Flow Analysis radio buttons determine the scenario for which the load f
 
 ![volt table](./images/derInterconnection_volts.png)
 
-**Voltage Values:** Voltage values at every node in the feeder under all four DER and Load combinations. Percent change reflects the change from the nominal value as a percent of the nominal value. Voltage values non-compliant with ANSI C84.1 Range A Service voltages are displayed in red. In the code this means a voltage at or above 1.05 times nominal, or at or below 0.95 times nominal for nodes with a nominal voltage of 600 V or less (0.975 times nominal for nodes above 600 V).
+**Voltage Values:** The table checks each energized phase (A, B or C) or split-phase leg (L1 or L2) separately. An entirely de-energized node gets one zero-voltage row. The overview and voltage maps retain their node averages. Percent change reflects the change from the nominal value as a percent of the nominal value. Voltage values non-compliant with ANSI C84.1 Range A Service voltages are displayed in red. In the code this means a voltage at or above 1.05 times nominal, or at or below 0.95 times nominal for nodes with a nominal voltage of 600 V or less (0.975 times nominal for nodes above 600 V).
 
 ![flicker table](./images/derInterconnection_flicker.png)
 
-**Voltage Flicker when DER is turned off:** Voltage flicker at every node in the feeder under the two load conditions. Flicker is computed as 100*(1-(DER off volts/DER on volts)). Negative values mean the voltage when the DER was turned off were higher than when the DER was on. Flicker values whose size is greater than or equal to the input **Max Voltage Flicker**, positive or negative, are displayed in red; the GridLAB-D version flagged positive values only. A node with no voltage with the DER on shows 0.
+**Voltage Flicker when DER is turned off:** The table compares each energized phase or leg to the same conductor with the DER off. The map shows the signed change of largest magnitude at each node. Flicker is computed as 100*(1-(DER off volts/DER on volts)). Negative values mean the voltage when the DER was turned off were higher than when the DER was on. Flicker values whose size is greater than or equal to the input **Max Voltage Flicker**, positive or negative, are displayed in red; the GridLAB-D version flagged positive values only. A node with no voltage with the DER on shows 0.
 
 ![thermal loading table](./images/derInterconnection_thermal.png)
 

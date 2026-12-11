@@ -58,3 +58,25 @@ solve
                 self.assertAlmostEqual(-workPlan.opendss.dss.Circuit.TotalPower()[0], 10, delta=.1)
             finally:
                 os.chdir(cwd)
+
+    def test_new_service_requires_each_connected_phase_to_be_live(self):
+        # OpenDSS can converge and serve only 60 or 0 kW of the specified 90 kW.
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                circuit = Path(folder, "service.dss")
+                for opened in ("1", "1 1", "2 1"):
+                    with self.subTest(opened=opened):
+                        circuit.write_text(f"""clear
+new circuit.fixture bus1=source basekv=12.47 pu=1 phases=3
+new line.a bus1=source bus2=customer phases=3 length=0.1 units=mi normamps=200
+open line.a {opened}
+set voltagebases=[12.47]
+calcvoltagebases
+solve
+""")
+                        self.assertTrue(workPlan.solveYear(circuit, 1, []))
+                        with self.assertRaisesRegex(ValueError, 'customer.*de-energized'):
+                            workPlan.solveYear(circuit, 1, [('customer', 90, 1)])
+            finally:
+                os.chdir(cwd)

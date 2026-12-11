@@ -43,3 +43,25 @@ class RestorationSolverTests(unittest.TestCase):
             source.write_text('{}')
             restoration.runMicrogridControlSim(tmp, '0.05', None, None, None, source, source)
             self.assertEqual(Path(tmp, 'output.json').read_text(), '{}')
+
+    def test_simplification_removes_commands_and_defaults_without_deleting_customer_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, 'feeder.dss')
+            destination = Path(tmp, 'simplified.dss')
+            circuit = ('new object=circuit.shop\n'
+                       'new object=loadshape.default.day npts=3 interval=1 mult=[0.5,0.75,1]\n'
+                       'new object=load.showroom kw=10\n'
+                       'new object=load.shop kw=40 daily=default.day\n'
+                       'new object=load.office kw=5\n')
+            source.write_text(circuit + 'new object=fuse.f monitoredobj=line.x\nshow voltage\n')
+
+            def saved_circuit(raw, clean):
+                self.assertEqual(Path(raw).read_text(), circuit)
+                Path(clean).write_text('set defaultbasefreq=50\n'
+                                       'new object=loadshape.default npts=24 interval=1\n'
+                                       'new object=spectrum.defaultload numharm=7\n'
+                                       + circuit + 'set voltagebases=(12.47)\ncalcv\nsolve\nshow quantity=voltage\n')
+
+            with patch.object(restoration, 'dss_to_clean_via_save', side_effect=saved_circuit):
+                restoration.simplifyFeeder(source, destination)
+            self.assertEqual(destination.read_text(), 'set defaultbasefreq=50\n' + circuit)

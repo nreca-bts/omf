@@ -45,7 +45,7 @@ def work(modelDir, inputDict):
 		filename=Path(modelDir, "output_tmy_data.csv"))
 	if response.status_code != 200:
 		raise RuntimeError("solarConsumer.py: API request failed")
-	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv", hourly_tmy=True)
 	if len(results_df) != 8760:
 		raise ValueError("PVWatts must return a full typical year of hourly AC output.")
 

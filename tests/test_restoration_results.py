@@ -164,3 +164,72 @@ class RestorationResultsTests(unittest.TestCase):
         self.assertEqual(profiles['Diesel DG'], [0, 0, 10])
         local = {trace.name: list(trace.y) for trace in result['mgGensFigs']['1'].data}
         self.assertEqual(local['Diesel DG'], [0, 0, 10])
+
+    def test_customer_season_and_class_do_not_change_above_ten_kw(self):
+        # The residential survey has the same base costs from 8 to 100 kW.
+        self.dss.write_text('new load.house kw=12\n')
+        self.customers.write_text('Customer Name,Season,Business Type,Load Name\nA,Summer,Residential,House\n')
+        summer = restoration.customerCost1(1, 'summer', 9, 'residential')[0]
+        self.assertAlmostEqual(restoration.customerCost1(1, 'summer', 12, 'residential')[0], summer)
+        self.assertAlmostEqual(self.replay()['customerOutageCost'], summer)
+        self.customers.write_text('Customer Name,Season,Business Type,Load Name\nA,spring,residential,house\n')
+        with self.assertRaisesRegex(ValueError, 'Season'):
+            self.replay()
+
+    def test_unserved_load_and_generation_follow_their_own_microgrids(self):
+        self.tree['2'] = dict(name='house', object='generator', parent='other')
+        self.flow[1] = {'generator': {'house': {'real power setpoint (kW)': [4]}}}
+        settings = self.root / 'settings.json'
+        settings.write_text('{"bus":{"bus":{"microgrid_id":"1"},"other":{"microgrid_id":"2"}}}')
+        for order in (['1', '2'], ['2', '1']):
+            self.tree = {index: self.tree[index] for index in order}
+            self.feeder.write_text(json.dumps({'tree': self.tree}))
+            info = restoration.getMicrogridInfo(self.root, self.feeder, settings)
+            report = self.replay(info)
+            plots = report['mgGensFigs']
+            for mg, served, lost in [('1', 0, 7.5), ('2', 4, 0)]:
+                series = {trace.name: trace.y[1] for trace in plots[mg].data}
+                self.assertEqual(series, {'Diesel DG': served, 'Demand Not Served': lost})
+
+    def test_shed_loads_match_case_insensitively_without_double_counting(self):
+        self.shed = [['HOUSE', 'house'], ['HOUSE'], []]
+        result = self.replay()
+        self.assertEqual(result['lostKWh'], [5, 7.5, 0])
+        self.assertEqual(result['timelineStatsHtml'].count('Load Shed'), 1)
+        self.assertEqual(result['timelineStatsHtml'].count('Load Pickup'), 1)
+        self.assertIn('<td>2.0</td>', result['customerOutageHtml'])
+
+    def test_subhourly_profile_is_not_priced_as_hourly_energy(self):
+        for interval in ('interval=0.25', 'minterval=15', 'sinterval=900'):
+            self.dss.write_text(f'new loadshape.day npts=3 {interval} mult=(0.5,0.75,1)\n'
+                                'new load.house kw=10 daily=day\n')
+            with self.subTest(interval=interval), self.assertRaisesRegex(ValueError, 'hourly'):
+                self.replay()
+
+    def test_generation_scale_includes_simultaneous_storage_charging_across_microgrids(self):
+        hour = {'storage': {name: {'real power setpoint (kW)': [40]} for name in ('x', 'y')},
+                'voltage_source': {'source': {'real power setpoint (kW)': [100]}}}
+        system, _ = restoration.genProfilesByMicrogrid(
+            {'1', '2'}, {'x': '1', 'y': '2', 'source': '1'}, [hour, hour], [1, 2], 1,
+            [0, 0], {'1': [0, 0], '2': [0, 0]}, [20, 20])
+        self.assertEqual(list(system.data[0].y), [-80, -80])
+        self.assertLessEqual(system.layout.yaxis.range[0], -80)
+        self.assertGreaterEqual(system.layout.yaxis.range[1], 100)
+
+    def test_priorities_for_inactive_loads_do_not_change_the_weight_of_active_loads(self):
+        def weight():
+            path = restoration.combineLoadPriorityWithLCI(
+                self.root, ['house'], self.priorities, {'house': 1}, 1)
+            return json.loads(Path(path).read_text())['house']
+
+        baseline = weight()
+        self.assertEqual(baseline, 100)
+        self.priorities.write_text('{"spare": 100}')
+        self.assertEqual(weight(), baseline)
+
+    def test_priority_and_lci_must_be_finite_and_within_range(self):
+        for priority, index in [('NaN', .5), (10, -1), (10, 1.1), (10, float('nan'))]:
+            self.priorities.write_text(json.dumps({'house': priority}))
+            with self.subTest(priority=priority, index=index), self.assertRaisesRegex(ValueError, 'priority|LCI'):
+                restoration.combineLoadPriorityWithLCI(
+                    self.root, ['house'], self.priorities, {'house': index}, 1)

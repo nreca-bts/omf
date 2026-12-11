@@ -29,6 +29,7 @@ from omf.models.__neoMetaModel__ import *
 from omf.solvers.opendss import *
 from omf.comms import *
 from omf.solvers.opendss.dssConvert import *
+from omf.solvers.opendss.dssConvert import _windingEnds
 from omf.solvers.opendss.dssConvert import _dssToOmd_toBeTested as dssToOmd
 from omf.solvers.opendss.dssConvert import _evilDssTreeToGldTree_toBeTested as evilDssTreeToGldTree
 from omf.solvers.opendss.dssConvert import _treeToDss_toBeTested as treeToDss
@@ -335,7 +336,7 @@ def runCalculations(modelDir, pathToOmd, custInfoPath, avgPeakDemand, equipmentL
 	# Section code
 	sectionsDict, distanceDict, totalSections = runSections(pathToOmd, omd)
 	# create loadDicts
-	custInfoDF = pd.read_csv(custInfoPath)
+	custInfoDF = pd.read_csv(custInfoPath, dtype=str, keep_default_na=False)
 	restrictToResidential = useOipCustVars(oipInputDict)
 	loadDict, loadCoordsDict = makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential)
 	# create blockgroupDicts with Outage Impact Metric (OIP) for each blockgroup and provide messages about what variables had to be removed from the analysis
@@ -388,25 +389,46 @@ _FEET_PER_UNIT = {'ft': 1, 'kft': 1000, 'mi': 5280, 'in': 1 / 12, 'm': 1 / 0.304
 	'km': 1000 / 0.3048, 'cm': 0.01 / 0.3048, 'mm': 0.001 / 0.3048, 'none': 1, '': 1}
 
 
+def _enabled(ob):
+	return str(ob.get('enabled', '')).strip().lower() not in ('n', 'no', 'f', 'false', '0')
+
+
 def _sectionGraph(omd):
 	graph = nx.MultiDiGraph()
 	for key, ob in omd.get('tree', {}).items():
-		if str(ob.get('enabled', '')).lower() in ('n', 'no', 'f', 'false'):
+		if not _enabled(ob):
 			continue
 		if 'from' in ob and 'to' in ob:
-			start, end = ob['from'], ob['to']
-			isSwitch = str(ob.get('switch', '')).lower() in ('y', 'yes', 't', 'true')
+			isSwitch = str(ob.get('switch', '')).strip().lower() in ('y', 'yes', 't', 'true', '1')
 			units = str(ob.get('units', 'ft')).lower()
 			if units not in _FEET_PER_UNIT:
 				raise ValueError(f'Unknown line length unit {units!r} on {ob.get("name", key)}.')
 			length = float(ob.get('length', 0)) * _FEET_PER_UNIT[units]
 			if not math.isfinite(length) or length < 0:
 				raise ValueError(f'Invalid line length on {ob.get("name", key)}.')
-			graph.add_edge(start, end, key=key, weight=length, switch=isSwitch)
+			for terminal, _ in _windingEnds(ob)[1:]:
+				graph.add_edge(ob['from'], ob[terminal], key=key, weight=length, switch=isSwitch)
 		elif 'parent' in ob and 'name' in ob:
-			graph.add_edge(ob['parent'], ob['name'], key=key, weight=0, switch=False)
+			# OpenDSS names are unique only within an object class. A load can
+			# share a name with a bus elsewhere without connecting those buses.
+			node = (ob['object'], ob['name'])
+			if node == ('vsource', 'source'):
+				node = 'source'
+			graph.add_edge(ob['parent'], node, key=key, weight=0, switch=False)
 		elif ob.get('object') == 'bus':
 			graph.add_node(ob['name'])
+
+	# Orient radial connections away from the source, even across zero-length
+	# regulator banks. Parallel phases share a bus pair. Within a mesh there
+	# is no unique downstream side, so preserve the supplied orientation.
+	if 'source' in graph:
+		links = nx.Graph(graph)
+		hops = nx.single_source_shortest_path_length(links, 'source')
+		for a, b in nx.bridges(links, root='source'):
+			near, far = (a, b) if hops[a] < hops[b] else (b, a)
+			for key, data in list(graph.get_edge_data(far, near, default={}).items()):
+				graph.remove_edge(far, near, key)
+				graph.add_edge(near, far, key=key, **data)
 	return graph
 
 
@@ -421,6 +443,11 @@ def runSections(pathToOmd, omd):
 	for number, nodes, edges in sections:
 		sectionDict.update((node, number) for node in nodes)
 		sectionDict.update((str(edge), number) for edge in edges)
+	# Keep bare-name lookups for loads without a same-named bus.
+	for node in list(distanceToSource):
+		if isinstance(node, tuple) and node[0] == 'load':
+			sectionDict.setdefault(node[1], sectionDict[node])
+			distanceToSource.setdefault(node[1], distanceToSource[node])
 	return sectionDict, distanceToSource, len(sections)
 
 
@@ -429,7 +456,10 @@ def section_circuit(graph):
 	unswitched = nx.Graph()
 	unswitched.add_nodes_from(graph)
 	unswitched.add_edges_from((a, b) for a, b, data in graph.edges(data=True) if not data.get('switch'))
-	components = sorted(nx.connected_components(unswitched), key=lambda nodes: ('source' not in nodes, min(nodes)))
+	def sectionOrder(nodes):
+		names = [node[1] if isinstance(node, tuple) else node for node in nodes]
+		return 'source' not in nodes, min(names), min(map(str, nodes))
+	components = sorted(nx.connected_components(unswitched), key=sectionOrder)
 	sections = [(number, nodes, set()) for number, nodes in enumerate(components, 1)]
 	byNode = {node: section for section in sections for node in section[1]}
 	for start, end in graph.edges():
@@ -507,14 +537,15 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 		obType = ob['object']
 		obName = ob['name']
 		obKey = f'{obType}.{obName}'
-		if (obType == 'load') and (loadIsResidential(custInfoDF, obName) or not restrictToResidential):
+		if obType == 'load' and _enabled(ob) and (loadIsResidential(custInfoDF, obName) or not restrictToResidential):
 			loadDict[obKey] = {}
 			kw, kvar, kva = getPowerMeasures(ob)
 			loadDict[obKey]['kva'] = kva
-			if obName not in distanceDict:
+			node = (obType, obName) if (obType, obName) in distanceDict else obName
+			if node not in distanceDict:
 				raise ValueError(f'Load {obName} has no connected path to source.')
-			loadDict[obKey]['distance_from_source'] = distanceDict[obName]
-			loadDict[obKey]['section'] = sectionsDict.get(obName)
+			loadDict[obKey]['distance_from_source'] = distanceDict[node]
+			loadDict[obKey]['section'] = sectionsDict[node]
 			loadCoordsDict[obKey] = {
 				'long':	float(ob['longitude']),
 				'lat':	float(ob['latitude'])
@@ -1110,44 +1141,41 @@ def makeEquipmentDict(pathToOmd, omd, sectionsDict, loadDict, equipmentList):
 
 		'section', 'downlineObs', 'downlineLoads', 'base crit score', 'locational crit score', 'base crit index', 'locational crit index'
 	'''
-	# Make a dict of all objects in the omd and a namesToKeys dict
-	obDict = {}
-	namesToKeys = {}
-	for ob in omd.get('tree', {}).values():
-		obType = ob['object']
-		obName = ob['name']
-		obKey = f'{obType}.{obName}'
-		namesToKeys[obName] = obKey
-		# Add ob section and ob data from omd to all obs
-		obDict[obKey] = ob
-		fromField = ob.get('from', None)
-		toField = ob.get('to', None)
-		sectionKey = str((fromField, toField))
-		if sectionKey in sectionsDict and fromField and toField:
-			obDict[obKey]['section'] = sectionsDict[sectionKey]
-		else: 
-			# .get because we DO want None if obName isn't in sectionsDict
-			obDict[obKey]['section'] = sectionsDict.get(obName)
-	# Add downline loads and downline obs (which includes loads) to each object in obDict using networkX
+	tree = omd.get('tree', {})
 	digraph = _sectionGraph(omd)
-	nodes = digraph.nodes()
-	for ob in obDict.values():
-		ob['downlineObs'] = set()
-		ob['downlineLoads'] = set()
-		if ob['object'] in equipmentList and str(ob.get('enabled', '')).lower() not in ('n', 'no', 'f', 'false'):
-			startingPoint = ob.get('to', ob['name'])
-			if startingPoint not in nodes or startingPoint not in sectionsDict:
-				continue
-			descendants = nx.descendants(digraph, startingPoint)
-			for desName in descendants:
-				desKey = namesToKeys.get(desName)
-				if desKey == None:
-					raise Exception(f'ERROR: Element {desName} referenced by another object does not have its own entry in the omd')
-				ob['downlineObs'].add(desKey)
-				if desKey.split('.')[0] == 'load':
-					ob['downlineLoads'].add(desKey)
-	# Create equipmentDict with equipment metrics based on downline loads
-	equipmentDict = {k:v for k,v in obDict.items() if v.get('object') in equipmentList}
+	branchEnds = {}
+	for _, end, key in digraph.edges(keys=True):
+		ob = tree[key]
+		if 'from' in ob and 'to' in ob:
+			branchEnds.setdefault(f"{ob['object']}.{ob['name']}".lower(), []).append(end)
+
+	equipmentDict = {}
+	for ob in tree.values():
+		kind, name = ob['object'], ob['name']
+		if kind not in equipmentList or not _enabled(ob):
+			continue
+		obKey = f'{kind}.{name}'
+		if kind == 'bus':
+			starts = [name]
+		elif kind == 'fuse' and 'to' not in ob:
+			# OpenDSS fuses control another branch. The OMD converter
+			# strips the default line class from monitoredobj.
+			target = (ob.get('switchedobj') or ob.get('monitoredobj', '')).lower()
+			starts = branchEnds.get(target, branchEnds.get('line.' + target, []))
+		else:
+			starts = branchEnds.get(obKey.lower(), [])
+		equip = equipmentDict[obKey] = dict(ob, section=None, downlineObs=set(), downlineLoads=set())
+		# Several windings may share a bus or reach the same load.
+		descendants = set()
+		for start in starts:
+			if start in digraph and start in sectionsDict:
+				equip['section'] = sectionsDict[start]
+				descendants.update(nx.descendants(digraph, start))
+		for node in descendants:
+			downstream = '.'.join(node) if isinstance(node, tuple) else f'bus.{node}'
+			equip['downlineObs'].add(downstream)
+			if downstream.startswith('load.'):
+				equip['downlineLoads'].add(downstream)
 	for equipData in equipmentDict.values():
 		bcSum = 0
 		lcSum = 0
@@ -1213,7 +1241,7 @@ def addEquipLifeData(omdTree, equipLifePath):
 			Input: omdTree -> tree dict representation of omd
 			Input: equipLifePath -> Path to equipment lifetime csv
 	'''
-	equipLifeDF = pd.read_csv(equipLifePath)
+	equipLifeDF = pd.read_csv(equipLifePath, dtype={'equipment name': str}, keep_default_na=False)
 	equipNames2Consider = equipLifeDF['equipment name']
 	if not equipNames2Consider.is_unique:
 		raise Exception('ERROR: All entries in the \'equipment name\' column of Equipment Lifetime (.csv file) must be unique')
@@ -1235,8 +1263,8 @@ def createColorCSVBlockGroup(modelDir, loadsDict, objectsDict):
 	modelDir -> model directory
 	loadsDict -> dict of loads
 	'''
-	newloadsDict = {k.split('load.')[1]:v for k,v in loadsDict.items()}
-	newobjectsDict = {k.split('.')[1]:v for k,v in objectsDict.items()}
+	newloadsDict = {k.partition('.')[2]:v for k,v in loadsDict.items()}
+	newobjectsDict = {k.partition('.')[2]:v for k,v in objectsDict.items()}
 	combined_dict = {**newloadsDict, **newobjectsDict}
 	new_df = pd.DataFrame.from_dict(combined_dict, orient='index')
 	new_df = new_df.fillna(-1)
@@ -1270,7 +1298,7 @@ def work(modelDir, inputDict):
 	# Section the Feeder
 	sectionsDict, distanceDict, totalSections = runSections(pathToOmd, omd)
 	# Create loadDict
-	custInfoDF = pd.read_csv(custInfoPath)
+	custInfoDF = pd.read_csv(custInfoPath, dtype=str, keep_default_na=False)
 	restrictToResidential = useOipCustVars(oipInputDict)
 	loadDict, loadCoordsDict = makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential)
 	# Create blockgroupDict

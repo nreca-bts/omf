@@ -44,6 +44,7 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 		for name in loadNames:
 			dss.Loads.Name(name)
 			dss.Loads.Status(0)  # Variable
+	serviceBuses = set()
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
 			raise Exception(f'New load bus "{bus}" is not in the feeder.')
@@ -52,6 +53,7 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 		if not nodes or base <= 0:
 			raise ValueError(f'New load bus "{bus}" needs an energized phase and a voltage base.')
 		kv = base * (math.sqrt(3) if len(nodes) > 1 else 1)
+		serviceBuses.add(dss.Bus.Name())
 		# A new primary customer may be the first service point at this bus.
 		if voltageBuses is not None and isPrimary(base * 1000):
 			voltageBuses.add(dss.Bus.Name().lower())
@@ -63,7 +65,16 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 		terminal = opendss.dssConvert._dss_name(dss.Bus.Name() + '.' + '.'.join(map(str, nodes)))
 		opendss.runDssCommand(f'new load.{name} bus1={terminal} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed', strict=True)
 	opendss.runDssCommand('solve', strict=True)
-	return dss.Solution.Converged() and dss.Circuit.NumBuses() > 0
+	if not dss.Solution.Converged() or not dss.Circuit.NumBuses():
+		return False
+	# Open terminals retain their bus nodes and nominal voltage. Check after
+	# applying the load because an unloaded open conductor can float above 0.1 pu.
+	for bus in sorted(serviceBuses):
+		dss.Circuit.SetActiveBus(bus)
+		for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2]):
+			if 1 <= node <= 3 and (not math.isfinite(pu) or pu <= 0.1):
+				raise ValueError(f'New load bus "{bus}" has a de-energized phase ({node}). Check the service connection.')
+	return True
 
 def readCircuit(tree):
 	''' Facts that do not change with load: bus base volts, rated primary lines, and the power transformers and regulators. '''

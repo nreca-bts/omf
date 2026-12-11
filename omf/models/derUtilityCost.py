@@ -77,7 +77,14 @@ def _tariff_charges(tariff, minimums, usageCharges, monthHours):
 	return bill - usageCharges
 
 def _dispatch_tariff(tariff, minimums):
-	"""REopt accepts one minimum and applies its annual equivalent."""
+	"""Translate URDB defaults to REopt's mutually exclusive tariff settings."""
+	# Some rolling tariffs include a twelve-month array of zeros. REopt
+	# rejects a 12-element array alongside a range even when no month is set.
+	if tariff.get('lookbackrange') and tariff.get('lookbackmonths'):
+		if any(tariff['lookbackmonths']):
+			raise ValueError('Use either lookbackrange or lookbackmonths for demand charges.')
+		tariff = tariff.copy()
+		del tariff['lookbackmonths']
 	if not minimums:
 		return tariff
 	periodsPerYear = {'$/day': 365.25, '$/month': 12, '$/year': 1}
@@ -155,11 +162,37 @@ def _avoided_energy_rates(periods, baseline, adjusted, month_hours):
 	return rates
 
 
-def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours):
-	"""Return monthly charges, peak kW and [hour, charge, rate] for each billed demand period."""
+def _facility_peak(tariff, month, peak_hours, demand):
+	"""Return the hour setting the facility charge and its billed kW, including any ratchet."""
+	hour = peak_hours[month]
+	kw = max(0., demand[hour])
+	fraction = float(tariff.get('lookbackpercent', 0))
+	if not 0 <= fraction <= 1:
+		raise ValueError('Use a fraction between 0 and 1 for lookbackpercent.')
+	if not fraction:
+		return hour, kw
+
+	# REopt repeats the modeled year, so January looks back into December.
+	months = int(tariff.get('lookbackrange', 0))
+	if months:
+		prior = [peak_hours[month - offset] for offset in range(1, min(len(peak_hours), months) + 1)]
+	else:
+		prior = [h for h, selected in zip(peak_hours, tariff.get('lookbackmonths', [])) if selected]
+	if prior:
+		source = max(prior, key=lambda h: demand[h])
+		if fraction * demand[source] > kw:
+			return source, fraction * demand[source]
+	return hour, kw
+
+def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours, *, details=False):
+	"""Return monthly charges, measured peaks and [source hour, charge, rate] for each period.
+	Include billing month and billed kW for allocating ratcheted charges to devices when requested.
+	"""
 	demand = np.asarray(demand)
 	costs = np.zeros(12)
+	peak_hours = [start + np.argmax(demand[start:stop]) for start, stop in monthHours]
 	peaks = np.zeros(12)
+	peaks[:len(peak_hours)] = demand[peak_hours]
 	billed = []
 	tou = response_file.get('demandratestructure')
 	flat = response_file.get('flatdemandstructure')
@@ -177,70 +210,18 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 			for period in np.unique(monthly_periods):
 				hours = start + np.flatnonzero(monthly_periods == period)
 				hour = hours[np.argmax(demand[hours])]
-				charges.append((hour, tou[period]))
+				charges.append((hour, max(0., demand[hour]), tou[period]))
 		if flat and response_file.get('flatdemandmonths'):
 			period = response_file['flatdemandmonths'][month]
-			hour = start + np.argmax(demand[start:stop])
-			charges.append((hour, flat[period]))
+			hour, kw = _facility_peak(response_file, month, peak_hours, demand)
+			charges.append((hour, kw, flat[period]))
 
-		# Report the physical monthly peak once, even when both types of demand charge apply.
-		peaks[month] = np.max(demand[start:stop])
-		for hour, tiers in charges:
-			kw = max(0.0, demand[hour])
+		for hour, kw, tiers in charges:
 			rate = _tier_rate(tiers, 0, kw)
 			cost = kw * rate
-			billed.append([hour, cost, rate])
+			billed.append([hour, cost, rate, month, kw] if details else [hour, cost, rate])
 			costs[month] += cost
 	return costs, peaks, billed
-
-def adjust_charging_and_discharging(df, priority_order, available_priority_tech):
-	"""
-	Adjusts the charging and discharging arrays for TESS technologies that compete for charge time.
-	When two or more TESS technologies compete for charge time at a given hour, the highest priority tech will prevail. All other low priority tech will have the charge (kW) set to zero, and subsequent discharge will be removed to reflect the amount of charge that was removed.
-
-	Inputs:
-	- df (dataFrame): Contains the hourly charging, discharging, and total power columns for each TESS technology for an entire year.
-	- priority_order (dict): Priority order mapping between the tech name and the priority number with 0 corresponding to the highest priority technology (e.g. {vbatResults_wh_charging: 0, vbatResults_ac_charging: 1}).
-
-	Outputs:
-	- df (dataFrame): Contains the adjusted hourly charging, discharging, and total power for each TESS technology based on the charge priorization scheme.
-	
-	"""
-	for index in df.index:
-		competing_technologies = [tech for tech in available_priority_tech if df.at[index, tech] > 0]
-
-		if len(competing_technologies) > 1:
-			## Identify the highest priority technology
-			highest_priority_tech = sorted(competing_technologies, key=lambda x: priority_order[x])[0]
-			charge_removal_amounts = {tech: df.at[index, tech] for tech in competing_technologies if tech != highest_priority_tech}
-
-			## Process lower priority technologies
-			for tech, amount in charge_removal_amounts.items():
-				discharge_col_name = tech.replace('charging', 'discharging')
-				df.at[index, tech] = 0  ## Set charge to zero at the current index
-
-				## Accumulate the amount of discharge to be removed
-				total_charge_removed = amount
-
-				## Iterate through subsequent indices to remove the discharge up to and including the amount of charge that was removed
-				next_index = index + 1
-				while total_charge_removed > 0 and next_index < len(df):
-					current_discharging = df.at[next_index, discharge_col_name]
-					if current_discharging > 0:
-						if current_discharging <= total_charge_removed:
-							total_charge_removed -= current_discharging
-							df.at[next_index, discharge_col_name] = 0  ## Remove all discharge
-						else:
-							df.at[next_index, discharge_col_name] -= total_charge_removed
-							total_charge_removed = 0  ## Discharge removal met
-					next_index += 1
-
-	## Update the total power for each technology
-	for tech in available_priority_tech:
-		discharge_col_name = tech.replace('charging', 'discharging')
-		total_power_col_name = tech.replace('charging', 'totalpower')
-		df[total_power_col_name] = df[discharge_col_name] - df[tech]  ## New total power (after priority adjustments) = discharge - charge 
-	return df
 
 def _programNpv(discountRate, netCashFlow, recurringSavings):
 	"""Discount constant annual operating savings at year end, keeping upfront and replacement costs on their dates."""
@@ -276,7 +257,7 @@ def work(modelDir, inputDict):
 				   'demand_input_derConsumer.csv', 'temperature_input_derConsumer.csv',
 				   'residential_rate_structure_input_derConsumer.json', 'urdbLabel_responseFile_input_derConsumer.json',
 				   'urdbLabel_responseFile_input_derUtilityCost.json',
-				   'vbat_random_numbers.csv', 'vbat_monthly_demand_charges.csv',
+				   'vbat_random_numbers.csv', 'vbat_monthly_demand_charges.csv', 'water_heater_random_numbers.csv',
 				   'vbatDispatch_inputs_ac.json', 'vbatDispatch_results_ac.json',
 				   'vbatDispatch_inputs_hp.json', 'vbatDispatch_results_hp.json',
 				   'vbatDispatch_inputs_wh.json', 'vbatDispatch_results_wh.json',
@@ -284,18 +265,19 @@ def work(modelDir, inputDict):
 	thermal_suffixes = ['_wh', '_ac', '_hp']
 	inputPaths = {Path(modelDir, name).resolve() for key, name in inputDict.items()
 		if key.endswith('DataFileName') and name}
-	thermalDemandFiles = {}
-	for suffix in thermal_suffixes:
-		name = 'vbat_demand' + suffix + '.csv'
+	def outputName(name):
+		"""Keep generated files separate from active attachments on saved models."""
 		while Path(modelDir, name).resolve() in inputPaths:
 			name = 'derived_' + name
-		thermalDemandFiles[suffix] = name
-		inputFileNames.append(name)
-	for FileName in inputFileNames:
-		try:
-			os.remove(pJoin(modelDir, FileName))
-		except OSError:
-			pass
+		return name
+
+	# All thermal fleets share this directory. Clear old results once, before
+	# any fleet writes its dispatch or water draw profile.
+	thermalDemandFiles = {suffix: outputName('vbat_demand' + suffix + '.csv') for suffix in thermal_suffixes}
+	for name in inputFileNames + list(thermalDemandFiles.values()):
+		path = Path(modelDir, name)
+		if path.resolve() not in inputPaths:
+			path.unlink(missing_ok=True)
 
 	########################################################################################################################
 	## Process input demand, temperature, and other input variables
@@ -376,7 +358,7 @@ def work(modelDir, inputDict):
 		response_file = items[0]
 
 		## Save response file to the model directory
-		with open(pJoin(modelDir, 'urdbLabel_responseFile_input_derUtilityCost.json'), 'w') as jsonFile:
+		with open(pJoin(modelDir, outputName('urdbLabel_responseFile_input_derUtilityCost.json')), 'w') as jsonFile:
 			json.dump(response_file, jsonFile)
 	elif useJSON:
 		## Load the Rate Structure JSON file
@@ -513,7 +495,7 @@ def work(modelDir, inputDict):
 		random_seed_HiGHS = np.random.randint(0,2147483647)
 
 	## Save HiGHS random seed to the output with the rest of the random seeds (e.g. CBC MILP solver seeds for the thermal DERs)
-	with open(pJoin(modelDir, 'random_seeds.csv'), 'a') as f:
+	with open(pJoin(modelDir, outputName('random_seeds.csv')), 'w') as f:
 		f.write('BESS & GEN: ' + str(random_seed_HiGHS) + '\n')
 
 	## Run REopt
@@ -557,11 +539,14 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	
 	## vbatDispatch reads its input files from modelDir. Write the temperatures (deg C) and energy rates in the format it expects.
-	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
-	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array)
+	temperatureFile = outputName('vbat_temperature_degC.csv')
+	energyFile = outputName('vbat_energy_rate.csv')
+	monthlyFile = outputName('vbat_monthly_demand_charges.csv') if useJSON else inputDict['monthlyDemandChargesDataFileName']
+	np.savetxt(pJoin(modelDir, temperatureFile), temperatures_degC, fmt='%.2f')
+	np.savetxt(pJoin(modelDir, energyFile), energy_rate_array)
 	if useJSON:
 		# vbatDispatch requires a monthly file for its own report. We bill JSON demand rates after dispatch.
-		np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), np.zeros(12), fmt='%.2f')
+		np.savetxt(pJoin(modelDir, monthlyFile), np.zeros(12), fmt='%.2f')
 
 	inputDict_vbatDispatch = {
 		'year': year,
@@ -575,13 +560,13 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '0.0', ## set to zero: assuming utility does not pay for this
 		'unitUpkeepCost': '0.0', ## set to zero: assuming utility does not pay for this
-		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if useJSON else inputDict['monthlyDemandChargesDataFileName'],
+		'monthlyDemandChargesDataFileName': monthlyFile,
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
-		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
+		'temperatureCurveDataFileName': temperatureFile,
+		'energyRateCurveDataFileName': energyFile,
 		'set_random_numbers': inputDict['set_random_numbers'],
 		#'random_seed_PuLP': inputDict['random_seed_PuLP'],
 		'randomNumbersFileName': inputDict['randomNumbersFileName'],
@@ -593,6 +578,7 @@ def work(modelDir, inputDict):
 	# shed. Neither a battery's charging load nor another thermal device's charge
 	# is part of the original load available to the next device.
 	remainingLoad = np.maximum(0., np.asarray(demand) - BESS - generator)
+	thermalCharging = np.zeros(len(demand))
 	thermal_variables=['load_type','number_devices','power','capacitance','resistance','cop','setpoint','deadband','TESS_subsidy_ongoing','TESS_subsidy_onetime','random_seed_PuLP']
 	if member: ## The member pays for its devices' retrofits
 		thermal_variables += ['unitDeviceCost','unitUpkeepCost']
@@ -616,20 +602,26 @@ def work(modelDir, inputDict):
 			inputDict_vbatDispatch['demandCurveDataFileName'] = thermalDemandFiles[suffix]
 			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
 
+			# The peak includes previous charging, but only remainingLoad can be shed.
+			# Enforce WH > AC > HP before solving to preserve thermal energy balance.
+			inputDict_vbatDispatch['meterDemand'] = (remainingLoad + grid_charging_BESS + thermalCharging).tolist()
+			inputDict_vbatDispatch['reservedChargeHours'] = np.flatnonzero(thermalCharging > 0).tolist()
+
 			## Save the vbatDispatch inputs
-			with open(pJoin(modelDir, 'vbatDispatch_inputs'+suffix+'.json'), 'w') as jsonFile:
+			with open(pJoin(modelDir, outputName('vbatDispatch_inputs'+suffix+'.json')), 'w') as jsonFile:
 				json.dump(inputDict_vbatDispatch, jsonFile)
 			
 			## Run vbatDispatch for the thermal device
-			vbatResults = vb.work(modelDir,inputDict_vbatDispatch)
+			vbatResults = vb.work(modelDir, inputDict_vbatDispatch, parentInputs=inputPaths)
 			remainingLoad = np.maximum(0., remainingLoad - np.maximum(0., vbatResults['VBpower']))
+			thermalCharging -= np.minimum(0., vbatResults['VBpower'])
 			
 			## Update the vbatResults to include subsidies (for easier usage later)
 			vbatResults['TESS_subsidy_onetime'] = float(inputDict_vbatDispatch['TESS_subsidy_onetime'])*int(inputDict['number_devices'+suffix])
 			vbatResults['TESS_subsidy_ongoing'] = float(inputDict_vbatDispatch['TESS_subsidy_ongoing'])*int(inputDict['number_devices'+suffix])
 
 			## Save the vbatDispatch results
-			with open(pJoin(modelDir, 'vbatDispatch_results'+suffix+'.json'), 'w') as jsonFile:
+			with open(pJoin(modelDir, outputName('vbatDispatch_results'+suffix+'.json')), 'w') as jsonFile:
 				json.dump(vbatResults, jsonFile)
 			
 			## Save the PuLP random seed to the ouput file
@@ -639,43 +631,11 @@ def work(modelDir, inputDict):
 				tech_name = 'Water Heater'
 			if suffix == '_ac':
 				tech_name = 'Air Conditioner'
-			with open(pJoin(modelDir, 'random_seeds.csv'), 'a') as f:
+			with open(pJoin(modelDir, outputName('random_seeds.csv')), 'a') as f:
 				f.write(tech_name + ': ' + str(vbatResults['random_seed_PuLP']) + '\n')
 
 			## Store the results in all_device_results dictionary
 			single_device_results['vbatResults'+suffix] = vbatResults
-
-	########################################################################################################################
-	## Enact charge prioritization of TESS devices when there is competition for charge time
-	## NOTE: This is hard-coded for the following TESS tech priority order: WH > AC > HP
-	## NOTE: This prioritization is meant to account for the TESS tech competing for charge time (due to the decoupled 
-	## nature of vbatDispatch runs, where only one kind of thermal tech can be specified in a given run. This can create a 
-	## larger, more expensive peak demand when 2+ thermal technologies want to charge at the same time.
-	########################################################################################################################
-	vbat_power_df = pd.DataFrame(index=None)
-	charging_devices = []
-
-	## Separate out the charging and discharging arrays for each TESS device enabled by the user
-	for device_name in single_device_results:
-		single_device_vbatPower = single_device_results[device_name]['VBpower']
-		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
-		single_device_vbatPower_series.replace(-0.0, 0.0, inplace=True)
-		charge_component = single_device_vbatPower_series.where(single_device_vbatPower_series < 0.0, 0.0) * -1.0
-		discharge_component = single_device_vbatPower_series.where(single_device_vbatPower_series > 0.0, 0.0)
-		vbat_power_df[device_name + '_totalpower'] = single_device_vbatPower_series
-		vbat_power_df[device_name + '_charging'] = charge_component.replace(-0.0, 0.0)
-		vbat_power_df[device_name + '_discharging'] = discharge_component
-		charging_devices.append(device_name + '_charging') ## record the names of the TESS technologies that will be charging
-		
-	## Among the TESS devices available to charge, sort the devices according to the priority order.
-	priority_tech = ['vbatResults' + suffix + '_charging' for suffix in thermal_suffixes]
-	available_priority_tech = [tech for tech in priority_tech if tech in charging_devices]
-
-	## Create a priority order mapping between the tech name (str) and an integer (0,1,2) so Python can work with it
-	priority_order = {key: i for i, key in enumerate(priority_tech)}
-
-	## The adjusted dataframe for all TESS technolgies based on the priority charging order
-	adjusted_vbat_power_df = adjust_charging_and_discharging(vbat_power_df, priority_order, available_priority_tech)
 
 	########################################################################################################################
 	## Individual and combined Thermal Energy Storage System (TESS) technology calculations 
@@ -712,8 +672,7 @@ def work(modelDir, inputDict):
 	thermal_device_savings = {}
 	## Combine all thermal device variable data for plotting
 	for device_result in single_device_results:
-		single_device_vbatPower = adjusted_vbat_power_df[device_result+'_totalpower']
-		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
+		single_device_vbatPower = single_device_results[device_result]['VBpower']
 		combined_device_results['vbatPower'] = [sum(x) for x in zip(combined_device_results['vbatPower'], single_device_vbatPower)]
 		combined_device_results['vbatMinEnergyCapacity'] = [sum(x) for x in zip(combined_device_results['vbatMinEnergyCapacity'], single_device_results[device_result]['minEnergySeries'])]
 		combined_device_results['vbatMaxEnergyCapacity'] = [sum(x) for x in zip(combined_device_results['vbatMaxEnergyCapacity'], single_device_results[device_result]['maxEnergySeries'])]
@@ -740,7 +699,7 @@ def work(modelDir, inputDict):
 	## Calculate the subsidies, compensation rate, and consumption cost (kWh) for each individual thermal tech device
 	## NOTE: This loop must come after the calculation of the combined TESS devices in order to correctly calculate the single_device_vbat_discharge/charge components
 	for device_result in single_device_results:
-		single_device_vbatPower = adjusted_vbat_power_df[device_result+'_totalpower']
+		single_device_vbatPower = single_device_results[device_result]['VBpower']
 		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
 		single_device_vbat_discharge_component = single_device_vbatPower_series.where(combined_TESS_vbatPower_series >= 0, 0) ##positive values = discharging 
 		single_device_vbat_charge_component = single_device_vbatPower_series.where(combined_TESS_vbatPower_series < 0, 0) ##negative values = charging
@@ -833,8 +792,8 @@ def work(modelDir, inputDict):
 		'flatdemandmonths': list(range(12)),
 		'flatdemandstructure': [[{'rate': rate}] for rate in peakDemandCharge]
 	}
-	base_cost, base_peak, base_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, demand, monthHours)
-	new_cost, new_peak, new_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, adjusted_demand, monthHours)
+	base_cost, base_peak, base_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, demand, monthHours, details=True)
+	new_cost, new_peak, new_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, adjusted_demand, monthHours, details=True)
 	outData['monthlyPeakDemand'] = base_peak.tolist()
 	outData['monthlyPeakDemandCost'] = base_cost.tolist()
 	outData['monthlyAdjustedPeakDemand'] = new_peak.tolist()
@@ -845,12 +804,12 @@ def work(modelDir, inputDict):
 	# peak. Devices may have been idle when the original peak occurred.
 	monthly_savings = np.zeros((3, 12))
 	if base_periods:
-		old_hours, old_costs, _ = map(np.asarray, zip(*base_periods))
-		new_hours, new_costs, _ = map(np.asarray, zip(*new_periods))
-		hours = np.where(adjusted_demand[new_hours] > demand[old_hours], new_hours, old_hours)
+		# A ratchet can make December's dispatch change January's bill.
+		old_hours, old_costs, _, months, old_kw = map(np.asarray, zip(*base_periods))
+		new_hours, new_costs, _, _, new_kw = map(np.asarray, zip(*new_periods))
+		hours = np.where(new_kw > old_kw, new_hours, old_hours)
 		contributions = np.stack([BESS_demand, TESS_demand, GEN_demand])[:, hours]
 		dollars_per_kw = calculate_fval(old_costs, new_costs, contributions.sum(axis=0))
-		months = timestamps[hours].month - 1
 		for m in range(12):
 			mask = months == m
 			monthly_savings[:, m] = contributions[:, mask] @ dollars_per_kw[mask]

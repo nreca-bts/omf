@@ -50,3 +50,32 @@ class HostingSolveTests(unittest.TestCase):
         self.assertEqual(Path.cwd(), self.path.parent)
         for report in ('output_tradHC.csv', 'colorByModelBased.csv'):
             self.assertIn('0012,4', (model / report).read_text())
+
+    def test_trial_output_is_fixed_but_existing_generation_still_scales(self):
+        import opendssdirect as dss
+
+        # 10 A of reverse flow on a 12.47 kV three-phase line is about 216 kW.
+        self.path.write_text("""clear
+new circuit.test bus1=source basekv=12.47
+new line.main bus1=source bus2=b length=.1 units=mi normamps=10
+new load.house bus1=b kv=12.47 kw=15 pf=1
+new generator.existing bus1=b kv=12.47 kw=20 pf=1
+set voltagebases=[12.47]
+set genmult=.5
+""")
+        result = opendss.get_hosting_capacity_of_single_bus(str(self.path), 'b', 500)
+        self.assertTrue(result['thermally_limited'])
+        self.assertAlmostEqual(result['max_kw'], 3**.5 * 12.47 * 10 + 15 - 10, delta=.25)
+        dss.Circuit.SetActiveElement('generator.existing')
+        self.assertAlmostEqual(sum(dss.CktElement.Powers()[::2]), -10, places=3)
+
+    def test_load_buses_come_from_the_compiled_circuit(self):
+        (self.path.parent / 'customers.dss').write_text("""new load.a bus=0012.1 phases=1 kv=7.2 kw=5
+new load.b bus1=source enabled=no
+""")
+        self.path.write_text(CIRCUIT.split('new object=load')[0] +
+                             'redirect customers.dss\nset voltagebases=[12.47]\n')
+        original = os.getcwd()
+        rows = opendss.hosting_capacity_all(self.path, 1)
+        self.assertEqual([(r['bus'], r['max_kw']) for r in rows], [('0012', 1)])
+        self.assertEqual(os.getcwd(), original)

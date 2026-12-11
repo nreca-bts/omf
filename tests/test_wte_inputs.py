@@ -27,3 +27,30 @@ class WasteToEnergyTests(unittest.TestCase):
         with patch.object(wte.reopt_jl, 'run_reopt_jl', return_value='failed'):
             with self.assertRaisesRegex(RuntimeError, 'REopt.*failed'):
                 wte.work(self.path, self.options)
+
+    def scenario(self, **options):
+        with patch.object(wte.reopt_jl, 'run_reopt_jl', side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                wte.work(self.path, dict(self.options, **options))
+        return json.loads((self.path / 'reopt_input_scenario.json').read_text())
+
+    def test_dispatch_conserves_fuel_energy_and_annual_gas_cost(self):
+        # Two separated production intervals supply 1,000 cubic feet total.
+        gas = self.path / self.options['gasProductionCurveDataFileName']
+        gas.write_text('400\n' + '0\n' * 8758 + '600\n')
+        for heating_value in (600, 150):
+            with self.subTest(btu_per_ft3=heating_value):
+                gen = self.scenario(gasHeatingValue=heating_value, gasProductionCost=.02)['Generator']
+                gallons = gen['fuel_avail_gal']
+                self.assertAlmostEqual(gallons * gen['fuel_cost_per_gallon'], 20)
+                self.assertAlmostEqual(gallons * gen['fuel_higher_heating_value_kwh_per_gal'],
+                                       1000 * heating_value / 3412)
+
+    def test_zero_gas_year_cannot_supply_any_load(self):
+        (self.path / self.options['gasProductionCurveDataFileName']).write_text('0\n' * 8760)
+        self.assertNotIn('Generator', self.scenario())
+
+    def test_reject_unusable_heating_value_before_dispatch(self):
+        for value in (0, -1, 'NaN', 'inf'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'heating value'):
+                self.scenario(gasHeatingValue=value)

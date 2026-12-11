@@ -89,9 +89,10 @@ Below the grid:
 - From Solar: residential PV generation, equal to one system's monthly output x that month's residential consumers x the solar percentage.
 - Net from G&T: energy the co-op imports, including line losses. A negative value is the surplus delivered to the supplier after line losses.
 
-**Annual Cash and Power Flows.** A diagram of the solar case. Orange arrows are energy (MWh) and green arrows are money ($):
+**Annual Cash and Power Flows.** A diagram of the solar case. Orange arrows show energy (MWh) and green arrows show money ($). Negative flows reverse the arrows. A net exporter may still pay a positive bill because of service charges.
 
 - G&T or Other Power Suppliers: energy purchased and its cost.
+- Power Production Expense and Other Electric Revenue show Form 7 lines A.2 and R.13 when nonzero. Other Electric Revenue contributes to operating revenue separately from C&I sales.
 - Technical Losses: energy lost between purchase and sale.
 - Non-Power Costs: Form 7 lines A.4 to A.10 and A.12 to A.18 (every expense line except A.2 Power Production Expense and A.3 Cost of Purchased Power), less lines A.21 to A.27 (non-operating margins, capital credits and extraordinary items). The BAU value is shown; it is the same in both cases.
 - Patronage Capital: A.28 Patronage Capital or Margins in the solar case.

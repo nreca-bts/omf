@@ -173,9 +173,9 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 **ProForma Analysis.** Tables that follow REopt's ProForma layout:
 
-- RESULTS: Business as usual LCC, Optimal LCC, NPV, IRR and Simple Payback Period.
+- RESULTS: Business as usual LCC, Optimal LCC, NPV, IRR in percent and simple payback in years. The workbook subtracts business-as-usual cash flow from optimal site cash flow each year, including year zero. Payback is the point where the cumulative difference reaches zero and stays nonnegative, interpolated within the recovery year. An unrecovered investment shows “No payback”. A zero returned when the solver could not determine IRR shows “N/A”.
 - OPTIMAL SYSTEM DESIGN (with existing): purchased and existing PV, PV degradation rate, PV LCOE, purchased wind and wind LCOE, purchased and existing generator capacity, battery kW and kWh.
-- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent of load served by on-site and grid renewables, year-one bill reduction (N/A if the baseline bill is zero), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
+- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent of load served by on-site and grid renewables, year-one bill reduction after subtracting export credits from both bills (N/A for a zero or negative net baseline), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
 - SYSTEM COSTS and O&M: installed cost in total and by technology, fixed PV, wind and generator O&M, variable generator O&M, fuel cost (optimal and business as usual) and battery replacement costs and years.
 - ANALYSIS PARAMETERS: analysis period, O&M escalation, electricity cost escalation (REopt default) and discount rate, in % per year.
 - TAX AND INSURANCE PARAMETERS: federal income tax rate (REopt default).

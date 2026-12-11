@@ -110,3 +110,56 @@ class MatpowerTests(unittest.TestCase):
         branch['status'] = '1'
         network['bus']['2']['type'] = '4'
         self.assertEqual(transmission.netToPpc(network)['bus'][:, GS].tolist(), [1, 0])
+
+    def test_external_grid_limits_apply_to_the_imported_slack(self):
+        import pandapower as pp
+        from omf.models import transmission as model
+
+        grid = pp.create_empty_network(sn_mva=100)
+        source = pp.create_bus(grid, 110, geodata=(1, 2))
+        load = pp.create_bus(grid, 110, geodata=(3, 4))
+        pp.create_ext_grid(grid, source, index=3, in_service=False, max_q_mvar=1)
+        pp.create_ext_grid(grid, source, index=20, min_q_mvar=-40, max_q_mvar=40,
+                           min_p_mw=-75, max_p_mw=100)
+        pp.create_line_from_parameters(grid, source, load, 1, .1, .2, 0, .5)
+        pp.create_load(grid, load, p_mw=10, q_mvar=3)
+        for bound, expected in [(40, 40), (float('nan'), 1e9), (0, 0)]:
+            with self.subTest(bound=bound), TemporaryDirectory() as folder:
+                grid.ext_grid.loc[20, 'max_q_mvar'] = bound
+                network = transmission._pandapower_net_to_omt(grid)
+                slack = network['gen']['1']
+                self.assertEqual([float(slack[k]) for k in ('Pmin', 'Pmax', 'Qmin', 'Qmax')],
+                                 [-75, 100, -40, expected])
+                transmission.save(network, Path(folder, 'grid.omt'))
+                if bound == 0:
+                    with self.assertRaisesRegex(ValueError, 'Reactive limits'):
+                        model.work(folder, {'genLimits': 1})
+                else:
+                    result = model.work(folder, {'genLimits': 1})
+                    self.assertEqual(result['limitedBuses'], [])
+                    self.assertAlmostEqual(result['tableData']['powerReact'][1][0], -3, places=2)
+
+    def test_hvdc_terminal_power_losses_and_voltage_survive_import(self):
+        import pandapower as pp
+        from pypower.api import ppoption, runpf
+
+        grid = pp.create_empty_network(sn_mva=100)
+        source, sending, receiving = pp.create_buses(grid, 3, 110)
+        pp.create_ext_grid(grid, source)
+        for bus in (sending, receiving):
+            pp.create_line_from_parameters(grid, source, bus, 10, .1, .2, 0, .5)
+        pp.create_dcline(grid, sending, receiving, p_mw=20, loss_percent=2, loss_mw=.1,
+                         vm_from_pu=1.01, vm_to_pu=1.02, max_p_mw=25)
+        pp.create_dcline(grid, receiving, sending, p_mw=10, loss_percent=0, loss_mw=0,
+                         vm_from_pu=1, vm_to_pu=1, in_service=False)
+        for _ in range(2):
+            network = transmission._pandapower_net_to_omt(grid)
+            self.assertEqual(len(grid.gen), 0)
+            self.assertEqual(len(network['gen']), 3)
+        case = transmission.parse(transmission.write(network), filePath=False)
+        solved, ok = runpf(transmission.netToPpc(case), ppoption(VERBOSE=0, OUT_ALL=0))
+        self.assertTrue(ok)
+        self.assertAlmostEqual(solved['bus'][sending, 7], 1.01)
+        self.assertAlmostEqual(solved['bus'][receiving, 7], 1.02)
+        self.assertEqual({int(g[0]): g[1] for g in solved['gen'] if g[0] != 1},
+                         {sending + 1: -20, receiving + 1: 19.5})

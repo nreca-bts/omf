@@ -159,6 +159,25 @@ class StorageResultsTests(unittest.TestCase):
                 self.assertEqual(out['demandAfterBattery'][:3], [90000, 110000, 102500])
                 self.assertAlmostEqual(out['LCOE'], 0.10 / 0.8 + 0.02)
 
+    def test_optimal_reserves_energy_for_a_larger_peak_across_months(self):
+        # Spending 10 kWh on January's final ten hours shaves only 1 kW.
+        # Saving them for February's opening hour shaves 10 kW instead.
+        loads = [100] * 734 + [101] * 10 + [110] + [100] * 8015
+        out = self.run_storage(loads, mode='peakShave', dispatchStrategy='optimal')
+        self.assertEqual(out['monthlyDemandRed'][:2], [101, 100])
+        self.assertEqual(out['batterySoc'][743:745], [100, 0])
+        self.assertEqual(sum(out['benefitMonthly']), 200)
+        self.assertEqual(out['SPP'], 5)
+
+    def test_optimal_reserves_only_energy_that_cannot_be_recharged(self):
+        # A 5 kW valley restores 4 kWh between the two peaks. Spend 4 kWh
+        # shaving the two January hours and 10 kWh on the February peak.
+        loads = [100] * 741 + [105, 105, 98, 110] + [100] * 8015
+        out = self.run_storage(loads, mode='peakShave', dispatchStrategy='optimal', batteryEfficiency='80')
+        self.assertEqual(out['monthlyDemandRed'][:2], [103, 100])
+        self.assertEqual(out['batterySoc'][741:745], [80, 60, 100, 0])
+        self.assertEqual(sum(out['benefitMonthly']), 240)
+
     def test_optimal_target_requires_enough_recharge_between_peaks(self):
         out = self.run_storage([110, 90, 110] + [100] * 8757, mode='peakShave',
                                dispatchStrategy='optimal', batteryEfficiency='80')

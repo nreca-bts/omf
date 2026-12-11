@@ -13,7 +13,8 @@ import json, shutil, math
 from itertools import accumulate
 import pandas as pd
 from os.path import join as pJoin
-from numpy_financial import irr, npv, pmt, ipmt
+from numpy import roots
+from numpy_financial import npv, pmt
 from openpyxl import Workbook
 from pathlib import Path
 from math import prod
@@ -35,6 +36,23 @@ def _fraction(inputs, key, default):
 	if not 0 <= value <= 100:
 		raise ValueError(f"{key} must be between 0% and 100%.")
 	return value / 100
+
+def _irr_rates(flows):
+	"""Return distinct real discount rates above -100% that give zero NPV."""
+	if not min(flows) < 0 < max(flows):
+		return []
+	# In x = 1 / (1 + r), NPV is a polynomial with cash flows as coefficients.
+	# High early SREC income followed by net expenses can yield several roots.
+	factors = roots(flows[::-1])
+	# A repeated root can split into a nearby pair in floating point.
+	rates = sorted(1 / x.real - 1 for x in factors if x.real > 0 and abs(x.imag) <= 1e-7 * x.real)
+	distinct = []
+	for rate in rates:
+		if not math.isfinite(rate) or rate <= -1:
+			continue
+		if not distinct or not math.isclose(rate, distinct[-1], abs_tol=1e-7, rel_tol=1e-7):
+			distinct.append(rate)
+	return distinct
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. The sunda mode runs _sunda instead. '''
@@ -90,8 +108,9 @@ def work(modelDir, inputDict):
 	costs = installCost + lifeSpan * omCost
 	outData["ROI"] = sum(flows) / costs if costs else None
 	outData["NPV"] = npv(discountRate, flows)
-	rate = irr(flows) if min(flows) < 0 < max(flows) else None
-	outData["IRR"] = rate if rate is not None and math.isfinite(rate) else None
+	outData["irrRates"] = _irr_rates(flows)
+	# Preserve numpy-financial's nearest-to-zero scalar for saved-model consumers.
+	outData["IRR"] = min(outData["irrRates"], key=abs, default=None)
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
 	outData["stderr"] = ""
@@ -110,7 +129,7 @@ def _pvwatts(modelDir, inputDict):
 		api_key=pysam.NLR_KEY, attributes=attributes, filename=Path(modelDir, "output_tmy_data.csv"))
 	if response.status_code != 200:
 		raise RuntimeError("Could not retrieve typical-year solar weather data.")
-	pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv", hourly_tmy=True)
 	return {'latitude': pvwatts_model.Outputs.lat, 'longitude': pvwatts_model.Outputs.lon, 'elev': pvwatts_model.Outputs.elev}, results_df
 
 def _generation(hourly, inverterSize, outData, acRetention=1):
@@ -231,15 +250,16 @@ def _sunda(modelDir, inputDict):
 	### Full Ownership, Direct Loan: level payments over 25 years.
 	netFinancingCostsDirect = pmt(float(inputDict.get("loanRate",0))/100, loanYears, totalCost)
 	direct = [om + netFinancingCostsDirect - adder for om, adder in zip(OMInsuranceETC, distAdder)]
-	### NCREBs Financing: semiannual payments over 22 years at 1.1 times the NCREB rate, less a credit of 70% of the interest at that rate.
-	ncrebsRate = float(inputDict.get("NCREBRate",4.060))/100
-	ncreb = []
-	for i, (om, adder) in enumerate(zip(OMInsuranceETC, distAdder), 1):
-		financingCost = 0
-		if i <= 22:
-			ncrebsCredit = -0.7 * (ipmt(ncrebsRate / 2, 2 * i - 1, 44, totalCost) + ipmt(ncrebsRate / 2, 2 * i, 44, totalCost))
-			financingCost = ncrebsCredit + 2 * pmt(1.1 * ncrebsRate/2.0, 44, totalCost)
-		ncreb.append(financingCost + om - adder)
+	### NCREBs Financing: apply the Treasury credit to the actual outstanding
+	# principal. Only the borrowing rate determines how quickly the bond amortizes.
+	creditRate = float(inputDict.get("NCREBRate", 4.06)) / 100 / 2
+	borrowRate = 1.1 * creditRate
+	payment = float(pmt(borrowRate, 44, totalCost))
+	principal = totalCost
+	ncreb = [om - adder for om, adder in zip(OMInsuranceETC, distAdder)]
+	for period in range(44):
+		ncreb[period // 2] += payment + 0.7 * creditRate * principal
+		principal += principal * borrowRate + payment
 	### Lease Buyback: 12 yearly payments, at a rate 2.61 points lower in years 10 to 12, and a buyout of 20% of the cost in year 12.
 	leaseRate = float(inputDict.get("taxLeaseRate", 0))
 	if leaseRate <= -97.39:

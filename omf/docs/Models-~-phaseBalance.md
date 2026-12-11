@@ -32,7 +32,7 @@ GridLAB-D solves the Base, Solar and Controlled cases. Decentralized control als
 | Retail Energy Cost ($/kWh) (`retailCost`) | 0.05 | $/kWh | The retail rate. Used in Energy Revenue. |
 | PF Penalty (`pf_penalty`) | 50000 | $ | Penalty applied in a case when the substation power factor is at or below the threshold. |
 | PF Threshold (`pf_threshold`) | 0.95 | power factor | Threshold for the penalty. |
-| Avg motor value ($/MW) (`motor_value`) | 67000 | $ per motor (see Limitations) | Multiplied by the number of three-phase buses to give Motor Inefficiency. |
+| Avg motor value ($/MW) (`motor_value`) | 67000 | $/MW | Used to value estimated motor capacity lost to derating. |
 | Avg motor lifetime (years) (`motor_lifetime`) | 20 | years | Used in the motor life-reduction formula. |
 | Discount Rate (%) (`discountRate`) | 7 | % | Not used in any calculation. |
 
@@ -72,17 +72,18 @@ There are no file uploads.
 
 **Feeder Power Summary.** A table with columns Base Case, With Solar and Controlled Solar. All values come from the first recorded time step of a snapshot run.
 
-- Load (W): total real power drawn by load objects and triplex nodes. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
+- Load (W): total real power drawn by load objects, triplex nodes and triplex loads. The split-phase total includes both 120 V legs and the 240 V connection. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
 - Distributed Generation (W): total real power from the PV.
 - Losses (W): total real-power losses in transformers and overhead, underground and triplex lines.
-- VARs: reactive power consumed by the recorded customer loads and branch losses minus reactive power supplied by PV. The Delta load collector already includes the signed PV contribution.
-- Substation Power Factor: P / sqrt(P² + Q²), where P and Q are the first recorded sample of `measured_power_A`, `_B` and `_C` at the SWING bus, summed over the three phases. The sign follows P, so the value is negative if power flows back toward the substation, and a negative value always triggers the PF Penalty. It does not say whether the power factor is leading or lagging.
-- Max Derating: the largest motor derating (%) over all three-phase buses.
-- Average Motor Lifetime Reduction (Years): the mean of the life-reduction value over all three-phase buses.
+- Substation Power (W): total real power measured at the SWING bus. Negative values indicate export.
+- Substation VARs: total measured reactive power at the SWING bus. This includes the effects of capacitor banks and inverter dispatch.
+- Substation Power Factor: P / sqrt(P² + Q²), where P and Q are the first recorded sample of `measured_power_A`, `_B` and `_C` at the SWING bus, summed over the three phases. The sign follows P, so the value is negative if power flows back toward the substation, and a negative value always triggers the PF Penalty. It does not say whether the power factor is leading or lagging. At zero apparent power the factor is unavailable and no penalty applies.
+- Max Derating: the largest motor derating (%) over the motors in the table below.
+- Average Motor Lifetime Reduction (Years): the mean of the life-reduction value over the motors in the table below.
 
-The last two rows include every three-phase bus, also the ones with no load that are left out of the motor tables below.
+The last two rows show N/A when no loaded three-phase devices are found.
 
-**Financial Summary.** Same columns. Rows: Energy Cost, Energy Revenue, PF Penalty and Motor Inefficiency (formulas under Methodology). Costs are shown with a leading minus sign.
+**Financial Summary.** Same columns. Rows: Energy Cost, Energy Revenue, PF Penalty and Estimated Value of Derated Motor Capacity (formulas under Methodology). Costs are shown with a leading minus sign.
 
 **Inverter Power Outputs.** One row per PV unit, with complex power in VA for the Uncontrolled Solar and Controlled Solar cases. Columns are A, B, C for Wye connection and AB, BC, AC for Delta. Positive real power is generation. Wye fixed-PQ output is divided equally among the unit’s connected primary phases. A split-phase inverter’s entire output appears on its supplying primary phase. The table can be sorted and searched.
 
@@ -90,7 +91,7 @@ The last two rows include every three-phase bus, also the ones with no load that
 
 The screenshot was taken with an earlier version of the test feeder, so its power values (1000 to 3000 W) differ from the current file's 5000 and 10000 W.
 
-**Three Phase Motor Loads Voltage and Imbalance.** Three tables, Base, Solar and Controlled. Each has one row for every three-phase load or node with positive phase-A real power. Columns:
+**Three Phase Motor Loads Voltage and Imbalance.** Three tables, Base, Solar and Controlled. Each has one row for every three-phase load or node with positive real power on each of the three phases. Columns:
 
 - Name
 - Watts and VARs: sum over the three phases.
@@ -105,10 +106,10 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
 ## Methodology
 
-1. **Base case.** The model reads the feeder and sets every `solar` and `inverter` object to OFFLINE. It tags each load or node object that has phases A, B and C as a three-phase bus ("motor"). It then adds collectors for load, triplex-node power, losses and inverter output, and a recorder for measured power at the SWING bus. The case is solved with the voltageDrop model's `drawPlot` function: a 20-second GridLAB-D run starting 2000-01-01 00:00:00, with schedules and climate removed and a voltage dump at the end.
+1. **Base case.** The model reads the feeder and sets every `solar` and `inverter` object to OFFLINE. It tags each load or node object that has phases A, B and C as a three-phase bus to check for motor load. It then adds collectors for load, split-phase power, losses and inverter output, and a recorder for measured power at the SWING bus. The case is solved with the voltageDrop model's `drawPlot` function: a 20-second GridLAB-D run starting 2000-01-01 00:00:00, with schedules and climate removed and a voltage dump at the end.
 2. **Controller.** `SteinmetzController` writes the feeder to GLM and finds the SWING bus, the feeder's topology, the line feeding the critical node and the PV downstream of it. Each PV's maximum reactive power is Q_max = sqrt(rated_power² − P_Out²). An inverter already running at its rating, as with the 10000 W units in the test feeder, has Q_max = 0. For decentralized control, the controller then repeats the following steps:
    - It runs GridLAB-D for one simulated minute.
-   - It reads the voltages at the critical node and the currents on the line feeding it.
+   - It measures voltage and current at the critical node. The current points toward the node, even if the feeder defines the link in the opposite direction. The topology search skips fully open links, including normally open ties.
    - It computes the per-phase reactive power for a Steinmetz compensator. For Wye with VUF, this cancels the negative-sequence current. For Wye with I0, it cancels the zero-sequence current. For Delta with VUF, it uses the line-to-line Steinmetz formulas.
    - It splits each phase's reactive power among the downstream PV on that phase in proportion to their ratings, limits each share to ±Q_max, and writes the new setpoints (`Q_Out` for Wye, the PV loads' `constant_power` for Delta).
 
@@ -127,15 +128,15 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
    - Energy Cost ($/h) = productionCost × Load (W) / 1,000
    - Energy Revenue ($/h) = (retailCost × Load (W) − productionCost × Distributed Generation (W)) / 1,000
    - PF Penalty = pf_penalty if the substation power factor is ≤ pf_threshold, otherwise 0
-   - Motor Inefficiency = motor_value × the number of three-phase buses
+   - Estimated Value of Derated Motor Capacity ($) = motor_value ($/MW) × sum of each motor’s real power (MW) times its derating percentage divided by 100.
 
 ## Assumptions and Limitations
 
-- Each case is a single snapshot. PV output is each inverter's fixed `P_Out` from the feeder file, not output based on weather or time of day, and loads are at their values at the snapshot time.
+- Offline inverters do not participate in Delta conversion or reactive power dispatch. Each case is a single snapshot. PV output is each inverter's fixed `P_Out` from the feeder file, not output based on weather or time of day, and loads are at their values at the snapshot time.
 - The energy rows assume one hour at the snapshot power levels. They do not estimate annual energy costs or revenue.
 - Objective Function = Phase to Phase (I0) cannot be combined with PV Connection = Delta. The run stops with an error.
 - Zip Code and Discount Rate are not used.
-- "Avg motor value ($/MW)" is used as dollars per three-phase bus, not per MW. Every load or node object with phases A, B and C counts as a motor, including plain three-phase junction nodes. So Motor Inefficiency is the same in all three cases and does not depend on unbalance.
+- Each loaded three-phase device in the motor table stands in for a motor. Its snapshot real power approximates installed motor capacity. The value of derated capacity is a screening estimate and should be kept separate from hourly energy costs and annual penalties.
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.
 - The model uses the selected feeder or the sole input feeder after a rename. It excludes the generated `_solar.omd` and `_controlled.omd` files on reruns.
 - The results tables load the DataTables library from cdn.datatables.net for sorting and searching. Without internet access the tables still display but cannot be sorted or searched.

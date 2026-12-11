@@ -46,3 +46,66 @@ class MicrogridScenarioTests(unittest.TestCase):
                 microgrid.work(self.path, self.options)
         for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
             self.assertFalse((self.path / filename).exists())
+
+    def report(self, flows, irr, payback, baseline_credit=100):
+        """Replay the tariff and pro forma records from a two-year, single-owner study."""
+        from openpyxl import load_workbook
+
+        base_bill = 1000 - baseline_credit
+        results = {
+            'status': 'optimal',
+            'ElectricTariff': {
+                'year_one_bill_before_tax_bau': 1000, 'year_one_export_benefit_before_tax_bau': baseline_credit,
+                'year_one_bill_before_tax': 900, 'year_one_export_benefit_before_tax': 55,
+                **{'lifecycle_' + item + '_cost_after_tax' + suffix: 0
+                   for item in ('fixed', 'demand', 'energy') for suffix in ('', '_bau')},
+            },
+            'Financial': {
+                'lcc': 1800, 'lcc_bau': 1800, 'npv': 0, 'year_one_om_costs_before_tax': 0,
+                'initial_capital_costs': 100, 'initial_capital_costs_after_incentives': 100,
+                'internal_rate_of_return': irr, 'simple_payback_years': payback,
+                'offtaker_annual_free_cashflows': flows,
+                'offtaker_annual_free_cashflows_bau': [0, -base_bill, -base_bill],
+            },
+            'ElectricUtility': {'electric_to_load_series_kw': [1], 'electric_to_storage_series_kw': [0],
+                                'annual_emissions_tonnes_CO2': 1, 'annual_emissions_tonnes_CO2_bau': 1},
+            'ElectricLoad': {'load_series_kw': [1]},
+            'Site': {'annual_emissions_tonnes_CO2': 1, 'annual_emissions_tonnes_CO2_bau': 1,
+                     'annual_emissions_from_fuelburn_tonnes_CO2': 0, 'annual_emissions_from_fuelburn_tonnes_CO2_bau': 0,
+                     'annual_onsite_renewable_electricity_kwh': 0, 'onsite_and_grid_renewable_energy_fraction_of_total_load': 0},
+        }
+        financial = dict(elec_cost_escalation_rate_fraction=0, offtaker_tax_rate_fraction=0,
+                         macrs_five_year=[], macrs_seven_year=[])
+
+        def solve(*args, **kwargs):
+            (self.path / 'results.json').write_text(json.dumps(results))
+            (self.path / 'REoptInputs.json').write_text(json.dumps({'s': {'financial': financial}}))
+
+        with patch.object(microgrid.reopt_jl, 'run_reopt_jl', side_effect=solve):
+            report = microgrid.work(self.path, dict(self.options, analysisYears=2, outage_start_hour=0))
+        sheet = load_workbook(self.path / 'ProForma.xlsx', data_only=True).active
+        rows = {row[0]: row[1:4] for row in sheet.values}
+        rows.update({row[3]: row[4] for row in sheet.values if row[3] in ('IRR, %', 'Simple Payback Period, years')})
+        return report, rows
+
+    def test_credit_adjusted_bills_and_incremental_cashflows_match_workbook(self):
+        report, rows = self.report([-100, -845, -839.50], .10, 1)
+        self.assertAlmostEqual(report['reductionElectricBillFraction1'], 100 * 55 / 900)
+        self.assertAlmostEqual(rows['Year 1 utility bill reduction (%)'][0], 100 * 55 / 900)
+        self.assertEqual(rows['IRR, %'], 10)
+        self.assertEqual(rows['Project Free Cash Flow'], (-100, 55, 60.5))
+        self.assertEqual(rows['Cumulative Project Free Cash Flow'], (-100, -45, 15.5))
+        self.assertEqual(rows['Simple Payback Period, years'], 1.74)
+        self.assertEqual(report['numScenarios'], 1)
+
+    def test_unrecovered_investment_and_fully_credited_baseline(self):
+        report, rows = self.report([-100, -845, -845], 0, 0, baseline_credit=1000)
+        self.assertIsNone(report['reductionElectricBillFraction1'])
+        self.assertEqual(rows['Year 1 utility bill reduction (%)'][0], 'N/A')
+        self.assertEqual(rows['IRR, %'], 'N/A')
+        self.assertEqual(rows['Simple Payback Period, years'], 'No payback')
+
+    def test_exact_break_even_in_last_year_is_neither_missing_nor_immediate(self):
+        report, rows = self.report([-100, -845, -855], 0, 1)
+        self.assertEqual(report['paybackYears1'], 2)
+        self.assertEqual(rows['IRR, %'], 0)

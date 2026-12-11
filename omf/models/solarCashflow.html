@@ -347,10 +347,10 @@
 			<svg width="1000px" height="520px" viewBox="0.00 0.00 1000.00 500.00">
 				<g id="graph0" class="graph">
 					<defs>
-						<marker id="greenArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto" markerUnits="strokeWidth">
+						<marker id="greenArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto-start-reverse" markerUnits="strokeWidth">
 							<path d="M0,0 L10,5 L0,10 Z" style="fill:green"/>
 						</marker>
-						<marker id="orangeArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto" markerUnits="strokeWidth">
+						<marker id="orangeArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto-start-reverse" markerUnits="strokeWidth">
 							<path d="M0,0 L10,5 L0,10 Z" style="fill:orange"/>
 						</marker>
 					</defs>
@@ -363,6 +363,18 @@
 					<g id="solarConNode" class="node"><rect x="750" y="120" width="200" height="90"></rect><text x="850" y="165" text-anchor="middle">Solar Res. Consumers</text></g>
 					<g id="nonSolarConNode" class="node"><rect x="750" y="240" width="200" height="90"></rect><text x="850" y="285" text-anchor="middle">Non-Solar Res. Consumers</text></g>
 					<g id="commConNode" class="node"><rect x="750" y="350" width="200" height="90"></rect><text x="850" y="395" text-anchor="middle">C&amp;I Consumers</text></g>
+					<g id="otherRevenueNode" class="node">
+						<rect x="590" y="25" width="180" height="50"></rect>
+						<text x="680" y="55" text-anchor="middle">Other Electric Revenue</text>
+						<path id="otherRevenueCashLink" class="link" d="M625,80 L585,130" style="stroke:green; marker-end:url(#greenArrow)"/>
+						<text id="otherRevenueCashLabel" fill="green" x="630" y="100" text-anchor="start"></text>
+					</g>
+					<g id="productionNode" class="node">
+						<rect x="405" y="425" width="190" height="50"></rect>
+						<text x="500" y="455" text-anchor="middle">Power Production Expense</text>
+						<path id="productionCashLink" class="link" d="M500,355 L500,405" style="stroke:green; marker-end:url(#greenArrow)"/>
+						<text id="productionCashLabel" fill="green" x="490" y="390" text-anchor="end"></text>
+					</g>
 					<path id="patronageCashLink" class="link" d="M500,140 L500,120" style="stroke:green; marker-end:url(#greenArrow)"/>
 					<path id="lossesEnergyLink" class="link" d="M395,145 L310,90" style="stroke:orange; marker-end:url(#orangeArrow)"/>
 					<path id="vendorCashLink" class="link" d="M395,355 L310,420" style="stroke:green; marker-end:url(#greenArrow)"/>
@@ -389,31 +401,44 @@
 					<text id="commConCashLabel" fill="green" x="710" y="410" text-anchor="end"></text>
 					<text id="panelsEnergyLabel" fill="orange" x="870" y="95" text-anchor="start"></text>
 					<text id="panelsCashLabel" fill="green" x="830" y="95" text-anchor="end"></text>
-					<text id="avgNonSolarBill" fill="darkgray" x="850" y="305" text-anchor="middle"></text>
-					<text id="avgSolarBill" fill="darkgray" x="850" y="185" text-anchor="middle"></text>
-					<text id="currentRate" fill="darkgray" x="500" y="280" text-anchor="middle"></text>
-					<text id="costofService" fill="darkgray" x="500" y="300" text-anchor="middle"></text>
+					<text id="avgNonSolarBill" fill="#333" x="850" y="305" text-anchor="middle"></text>
+					<text id="avgSolarBill" fill="#333" x="850" y="185" text-anchor="middle"></text>
+					<text id="currentRate" fill="#333" x="500" y="280" text-anchor="middle"></text>
+					<text id="costofService" fill="#333" x="500" y="300" text-anchor="middle"></text>
 					<script type="text/javascript">
-						function convertunits(value, places){
-							return value / Math.pow(10, places)
+						function showFlow(id, value) {
+							const link = gebi(id + "Link")
+							if (value < 0) {
+								link.style.markerStart = link.style.markerEnd
+								link.style.markerEnd = "none"
+							} else if (value === 0) {
+								link.style.display = "none"
+							}
+							gebi(id + "Label").textContent = id.endsWith("Energy")
+								? delimitNumbers((value / 1000).toFixed(0)) + " MWh"
+								: (value < 0 ? "-$" : "$") + delimitNumbers(Math.abs(value).toFixed(0))
 						}
 						function formatMetric(value, decimals, unit){
 							return value == null ? "N/A" : delimitNumbers(value.toFixed(decimals)) + " " + unit
 						}
-						gebi("patronageCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.patCapital.toFixed(0))
-						gebi("lossesEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.losses, 3).toFixed(0)) +" MWh"
-						gebi("vendorCashLabel").textContent = "$" + delimitNumbers(allOutputData.BAU.nonPowerCosts.toFixed(0))
-						gebi("gtEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.totalKWhPurchased, 3).toFixed(0)) + " MWh"
-						gebi("gtCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.costPurchasedPower.toFixed(0))
-						gebi("vendorCashLabel").textContent = "$" + delimitNumbers(allOutputData.BAU.nonPowerCosts.toFixed(0))
-						gebi("solarConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.solarResSold, 3).toFixed(0)) + " MWh"
-						gebi("solarConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.solarResRev.toFixed(0))
-						gebi("nonSolarConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.resNonSolarKWhSold, 3).toFixed(0)) + " MWh"
-						gebi("nonSolarConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.resNonSolarRev.toFixed(0))
-						gebi("commConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.nonResKWhSold, 3).toFixed(0)) + " MWh"
-						gebi("commConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.nonResRev.toFixed(0))
-						gebi("panelsEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.annualSolarGen, 3).toFixed(0)) + " MWh"
-						gebi("panelsCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.costSolarGen.toFixed(0))
+						const solar = allOutputData.Solar
+						showFlow("patronageCash", solar.patCapital)
+						showFlow("lossesEnergy", solar.losses)
+						showFlow("vendorCash", allOutputData.BAU.nonPowerCosts)
+						if (solar.powerProExpense) showFlow("productionCash", solar.powerProExpense)
+						else gebi("productionNode").style.display = "none"
+						showFlow("gtEnergy", solar.totalKWhPurchased)
+						showFlow("gtCash", solar.costPurchasedPower)
+						showFlow("solarConEnergy", solar.solarResSold)
+						showFlow("solarConCash", solar.solarResRev)
+						showFlow("nonSolarConEnergy", solar.resNonSolarKWhSold)
+						showFlow("nonSolarConCash", solar.resNonSolarRev)
+						showFlow("commConEnergy", solar.nonResKWhSold)
+						if (solar.otherElecRevenue) showFlow("otherRevenueCash", solar.otherElecRevenue)
+						else gebi("otherRevenueNode").style.display = "none"
+						showFlow("commConCash", solar.nonResRev)
+						showFlow("panelsEnergy", solar.annualSolarGen)
+						showFlow("panelsCash", solar.costSolarGen)
 						gebi("avgNonSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillNonSolarCus, 0, "$/Month")
 						gebi("avgSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillSolarCus, 0, "$/Month")
 						gebi("currentRate").textContent = "BAU Costs " + delimitNumbers(allOutputData.BAU.costofService.toFixed(3)) + " $/kWh"

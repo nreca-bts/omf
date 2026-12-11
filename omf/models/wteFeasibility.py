@@ -171,21 +171,31 @@ def work(modelDir, inputDict):
 	gasProduction = [float(value) for value in inputText(modelDir, inputDict, 'gasProductionCurveDataFileName').split('\n') if value.strip()]
 	if len(gasProduction) != 8760 or not np.isfinite(gasProduction).all() or min(gasProduction) < 0:
 		raise ValueError(f'Gas Production Curve must have 8760 finite, nonnegative hourly values. Received {len(gasProduction)} rows.')
-	availableFuel = 22180 #Value from paper for rough size in cubic ft #sum(gasProduction)
+	availableFuel = sum(gasProduction)  # Annual cubic feet from hourly ft³/h.
 	gasProductionCost = float(inputDict['gasProductionCost'])
 
 	## Add generator to input scenario
 	generatorKW = float(inputDict['existing_gen_kw'])
 	if not np.isfinite(generatorKW) or generatorKW < 0:
 		raise ValueError('Rated generator capacity must be a finite, nonnegative kW value.')
-	if generatorKW:
+	if generatorKW and availableFuel:
+		# REopt budgets fuel annually in gallons. Scale quantity and price inversely
+		# so both the available thermal energy and the cost of that gas are conserved.
+		heatingValue = float(inputDict.get('gasHeatingValue', 600))
+		if not np.isfinite(heatingValue) or heatingValue <= 0:
+			raise ValueError('Gas heating value must be finite and positive in Btu per cubic foot.')
+		if not np.isfinite(gasProductionCost) or gasProductionCost < 0:
+			raise ValueError('Gas production cost must be finite and nonnegative.')
+		kwhPerGallon = 40.7
+		gallonsPerCubicFoot = heatingValue / 3412.0 / kwhPerGallon
 		scenario['Generator'] = {
 			'existing_kw': generatorKW,
-			'max_kw': 0.0, ## New generator minumum
-			'min_kw': 0.0, ## New generator maximum
+			'max_kw': 0.0,
+			'min_kw': 0.0,
 			'only_runs_during_grid_outage': False,
-			'fuel_avail_gal': availableFuel, #float(inputDict['fuel_avail']) * number_devices_GEN,
-			'fuel_cost_per_gallon': gasProductionCost #float(inputDict['fuel_cost']),
+			'fuel_avail_gal': availableFuel * gallonsPerCubicFoot,
+			'fuel_cost_per_gallon': gasProductionCost / gallonsPerCubicFoot,
+			'fuel_higher_heating_value_kwh_per_gal': kwhPerGallon,
 		}
 	
 	## Save the scenario file
@@ -220,7 +230,7 @@ def work(modelDir, inputDict):
 	except FileNotFoundError:
 		raise RuntimeError('REopt failed to produce results.json for this run.')
 
-	if generatorKW:
+	if 'Generator' in scenario:
 		try:
 			generator = np.array(reoptResults['Generator']['electric_to_load_series_kw'])
 		except KeyError:
@@ -648,6 +658,7 @@ def new(modelDir):
 		'gasProductionCurveDataFileName': 'input_gasProductionCurve.csv',
 
 		'gasProductionCost': 0.50,
+		'gasHeatingValue': 600,
 		## Generator Inputs (for REopt)
 		## Modeled after Generac 20 kW diesel model with max tank of 95 gallons
 		#'fossilGenerator': 'No',

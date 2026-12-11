@@ -101,6 +101,40 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyAdjustedPeakDemandCost'][0], 8)
                 self.assertAlmostEqual(bill['savings_peakDemand_GEN_allyears'][0], 25)
 
+    def test_december_generation_reduces_january_ratchet_but_not_tou(self):
+        load, generation = np.full(8760, 10.), np.zeros(8760)
+        load[0], load[-1], generation[-1] = 20, 50, 20
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': 0}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 10}]], lookbackrange=1, lookbackpercent=.8,
+                      demandweekdayschedule=schedule, demandweekendschedule=schedule,
+                      demandratestructure=[[{'rate': 2}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, generation, tariff)
+                # December sets January's facility minimum at 40 kW before, 24 kW after.
+                self.assertEqual(bill['monthlyPeakDemand'][0], 20)
+                self.assertEqual(bill['monthlyPeakDemandCost'][0], 40 * 10 + 20 * 2)
+                self.assertEqual(bill['monthlyAdjustedPeakDemandCost'][0], 24 * 10 + 20 * 2)
+                self.assertEqual(bill['monthlyPeakDemandSavings'], [160] + [0] * 10 + [240])
+                self.assertEqual(bill['savings_peakDemand_GEN_allyears'][0], 400)
+                self.assertEqual(bill['savingsAllYears'][0], 400)
+
+    def test_device_attribution_uses_ratcheted_kw_when_peak_source_changes(self):
+        load, generation, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[0], generation[0], load[-1], charge[-1] = 90, 20, 100, 10
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': 0}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 10}]], lookbackrange=1, lookbackpercent=.8)
+        bill = self.bill(der, load, generation, tariff, charge=charge)
+        # January drops from 90 kW to 88 kW (80% of 110). The generator
+        # also lowers February's ratchet from 72 to 56 kW.
+        self.assertEqual(bill['monthlyPeakDemandSavings'], [20, 160] + [0] * 9 + [-100])
+        self.assertEqual(bill['savings_peakDemand_GEN_allyears'][0], 180)
+        self.assertEqual(bill['savings_peakDemand_BESS_allyears'][0], -100)
+
     def test_tariff_adjustments_apply_to_all_billed_components(self):
         load, output = np.zeros(8760), np.zeros(8760)
         load[0], output[0] = 10, 2
@@ -174,6 +208,71 @@ class BillingTests(unittest.TestCase):
         self.assertAlmostEqual(bill['savings_consumption_TESS_allyears'][0], .60)
         self.assertAlmostEqual(bill['vbatResults_ac_consumption_savings_allyears'][0], .60)
         self.assertEqual(bill['vbatResults_hp_consumption_savings_allyears'][0], 0)
+
+    def test_thermal_dispatch_sees_battery_charging_at_the_meter(self):
+        # Both hours already import 10 kW. Adding a thermal charge in the
+        # first hour to shed load in the second would raise the billed peak.
+        load, charge = np.zeros(8760), np.zeros(8760)
+        load[1], charge[0] = 10, 10
+        with patch.object(der.vb, 'pyVbat', return_value=(load, charge, charge)):
+            bill = self.bill(der, load, np.zeros(8760), None, charge=charge, load_type_ac='1',
+                             set_random_numbers='Yes')
+        self.assertEqual(bill['adjustedDemand'][:2], [10, 10])
+        self.assertEqual(bill['monthlyPeakDemandSavings'][0], 0)
+
+    def test_lower_priority_fleet_can_charge_earlier_with_thermal_decay(self):
+        # AC can only charge in hour 1. HP can also use hour 0. Both
+        # return to neutral after serving a 10 kW peak in hour 2.
+        load, shed, store = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[2], shed[2], store[:2] = 10, 1, 1
+        charge = store.copy()
+        charge[0] = 0
+        capacity = 1 / np.log(2)  # 50% retention per hour with R = 1
+        with patch.object(der.vb, 'pyVbat', side_effect=[(shed, charge, store), (shed, store, store)]):
+            bill = self.bill(der, load, np.zeros(8760), None, load_type_ac='1', load_type_hp='2',
+                             capacitance_ac=capacity, capacitance_hp=capacity,
+                             resistance_ac='1', resistance_hp='1', set_random_numbers='Yes')
+        self.assertEqual(bill['adjustedDemand'][:3], [1, 1, 10 - .50 - .25])
+        self.assertAlmostEqual(bill['vbatResults_ac_peakDemand_savings_allyears'][0], .50 * 50)
+        self.assertAlmostEqual(bill['vbatResults_hp_peakDemand_savings_allyears'][0], .25 * 50)
+
+    def test_legacy_demand_attachment_survives_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            der.new(path, demandCurveDataFileName='demand_input_derUtilityCost.csv')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            demand_file = path / inputs['demandCurveDataFileName']
+            original = demand_file.read_bytes()
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=StopIteration):
+                with self.assertRaises(StopIteration):
+                    der.work(path, inputs)
+            self.assertEqual(demand_file.read_bytes(), original)
+
+    def test_later_fleets_preserve_water_draws_and_parent_attachments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            der.new(path, enableBESS='No', load_type_hp='0', demandCurveDataFileName='demand.csv',
+                    temperatureCurveDataFileName='vbat_temperature_degC.csv')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            originals = {name: (path / name).read_bytes() for name in ['demand.csv', 'vbat_temperature_degC.csv']}
+            limits = ([0.] * 8760,) * 3
+            draws = [[1, -2, .25]] * 50
+            result = {'Messages': {'errors': []}, 'ElectricUtility': {'electric_to_load_series_kw': [0] * 8760}}
+
+            def solve(*args, **kwargs):
+                (path / 'results.json').write_text(json.dumps(result))
+
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=solve), \
+                    patch.object(der.vb, 'pyVbat', side_effect=[(*limits, draws), limits, limits]), \
+                    patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')), \
+                    patch.object(der.go.Figure, 'write_html'):
+                der.work(path, inputs)
+                random_file = path / 'water_heater_random_numbers.csv'
+                np.testing.assert_allclose(np.loadtxt(random_file, delimiter=','), draws)
+                for name, original in originals.items():
+                    self.assertEqual((path / name).read_bytes(), original)
+                der.work(path, dict(inputs, load_type_wh='0'))
+                self.assertFalse(random_file.exists())
 
     def test_member_pays_thermal_upkeep_even_when_idle(self):
         with patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')):

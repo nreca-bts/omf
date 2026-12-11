@@ -128,7 +128,22 @@ def _read_nsrdb(path):
 	return metadata, observations
 
 
-def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file.csv", setYear: bool=False, year: str=None) -> tuple:
+def _check_tmy(index):
+	"""Validate the sample grid by month and day. TMY months can come from different years."""
+	per_hour, remainder = divmod(len(index), 8760)
+	message = "Expected a complete typical year of equally spaced weather samples without February 29."
+	if remainder or not per_hour or 60 % per_hour:
+		raise ValueError(message)
+	step = 60 // per_hour
+	offset = index.minute[0]
+	expected = pd.date_range('2001-01-01', periods=len(index), freq=f'{step}min') + pd.Timedelta(minutes=int(offset))
+	if offset >= step or any(not getattr(index, part).equals(getattr(expected, part))
+			for part in ('month', 'day', 'hour', 'minute')):
+		raise ValueError(message)
+
+
+def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file.csv", setYear: bool=False,
+		year: str=None, hourly_tmy: bool=False) -> tuple:
 	'''
 
 	Runs PySAM PvWattsv8 with the given system design and solar resource data.
@@ -144,6 +159,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 
 	- setYear (bool): TMY is a bunch of years of data put together - if you want to set the year to be a specific year, set this to True
 	- year (str): If setYear is True, this is the year to set the data to.
+	- hourly_tmy (bool): Require a complete typical year and return hourly means after simulation.
 
 	returns:
 	- pvwatts_model: The PySAM pvWattsv8 model object.
@@ -188,6 +204,11 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 		}
 	wind_data['datetime'] = pd.to_datetime(datetime_components_dict)
 	wind_data = wind_data.set_index(wind_data["datetime"])
+	if hourly_tmy:
+		_check_tmy(wind_data.index)
+		for column in required_columns:
+			if not np.isfinite(wind_data[column].to_numpy(dtype=float)).all():
+				raise ValueError(f"Expected finite {column} values throughout the typical year.")
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
@@ -233,6 +254,10 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 		rating = pvwatts_model.Outputs.system_capacity_ac * 1000
 		available = np.array(pvwatts_model.Outputs.dc) * pvwatts_model.Outputs.inverter_efficiency / 100
 		results_df['ac_unclipped'] = np.where(np.isclose(ac, rating), np.maximum(ac, available), ac)
+	if hourly_tmy and len(results_df) > 8760:
+		# Integrate equal-duration samples after conversion and clipping. Each
+		# hourly mean in W then contributes the same number of Wh to the bill.
+		results_df = results_df.groupby(results_df.index.floor('h'), sort=False).mean()
 	return pvwatts_model, results_df
 
 def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output_aggregated_clearsky_data.csv") -> tuple:

@@ -50,7 +50,7 @@ The New Loads File is a CSV with a header row and one row per known new load:
 | `kw` | Peak demand in kW. It stays at this value; load growth does not scale it. |
 | `pf` | Power factor. |
 
-The load connects to every phase present at the bus, at the bus's voltage. New primary service points enter the voltage checks in their first year of service.
+The load connects to every phase present at the bus, at the bus's voltage. If any connected phase has no usable voltage (0.1 pu or less) after the load is applied, the study stops and identifies the bus and phase. New primary service points enter the voltage checks in their first year of service.
 
 ### Outputs
 

@@ -516,11 +516,13 @@
 				gebi("lifeOM").innerHTML = "$" + delimitNumbers((parseFloat(allInputData.omCost)*parseFloat(allInputData.lifeSpan)).toFixed(0))
 				gebi("lifeEnergy").innerHTML = "$" + delimitNumbers(allOutputData.lifeEnergySales.toFixed(0))
 				function formatReturn(value) {
-					return Number.isFinite(value) ? value.toFixed(3) : "N/A"
+					return Number.isFinite(value) ? (value * 100).toFixed(2) + "%" : "N/A"
 				}
 				gebi("ROI").textContent = formatReturn(allOutputData.ROI)
-				gebi("NPV").textContent = "$" + delimitNumbers(allOutputData.NPV.toFixed(0))
-				gebi("IRR").textContent = formatReturn(allOutputData.IRR)
+				const npvDollars = Number(allOutputData.NPV.toFixed(2))
+				gebi("NPV").textContent = (npvDollars < 0 ? "-$" : "$") + delimitNumbers(Math.abs(npvDollars).toFixed(2))
+				const rates = allOutputData.irrRates || [allOutputData.IRR]
+				gebi("IRR").textContent = rates.length > 1 ? "Multiple rates (" + rates.map(formatReturn).join(", ") + ")" : formatReturn(allOutputData.IRR)
 			</script>
 		</div>
 		<p class="reportTitle">{{ 'Daily Average' if allInputDataDict.simLengthUnits == 'days' else 'Hourly' if allInputDataDict.simLengthUnits == 'hours' else 'Minute' }} Solar Generation</p>

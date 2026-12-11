@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omf import weather
-from omf.models import pvWatts
+from omf.models import pvWatts, solarFinancial
 
 
 class PVWattsTests(unittest.TestCase):
@@ -77,3 +77,43 @@ class PVWattsTests(unittest.TestCase):
             actual = pvWatts.work(self.model, self.settings)
         self.assertEqual(actual['elev'], 200)
         self.assertEqual(actual['Consumption']['Power'], expected['Consumption']['Power'])
+
+    def test_weather_gap_or_blank_irradiance_cannot_pass_as_zero_generation(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        noon = 3 + 18  # 18:30 UTC near noon at the test site
+        fields = rows[noon].split(',')
+        fields[5] = ''
+        for replacement, message in [(rows[noon - 1], 'typical year'), (','.join(fields), 'DNI')]:
+            with self.subTest(message=message):
+                rows[noon] = replacement
+                data.write_text(''.join(rows))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, message):
+                        pvWatts.work(self.model, self.settings)
+
+    def test_half_hour_output_matches_solver_energy_and_hourly_receipts(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        with data.open('w') as stream:
+            stream.writelines(rows[:3])
+            for row in rows[3:]:
+                fields = row.split(',')
+                # TMY months can come from different source years.
+                if fields[1] == '2':
+                    fields[0] = '2016'
+                for minute in ('0', '30'):
+                    fields[4] = minute
+                    stream.write(','.join(fields))
+        inputs = dict(self.settings, modelType='solarFinancial', simStartDate='2023-01-01',
+                      simLength='8760', retailCost='0.15', inverterSize='2', acWiring='100')
+        # Compare billed generation with PVWatts' own integrated annual AC output.
+        model = pvWatts.pysam.pvwatts.new()
+        with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}), \
+                patch.object(pvWatts.pysam.pvwatts, 'new', return_value=model):
+            out = solarFinancial.work(self.model, inputs)
+        self.assertAlmostEqual(sum(out['InvClipped']) / 1000, model.Outputs.ac_annual)
+        self.assertAlmostEqual(out['oneYearGenerationWh'] / 1000, model.Outputs.ac_annual)
+        self.assertAlmostEqual(out['lifeGenerationDollars'][1], model.Outputs.ac_annual * .15)

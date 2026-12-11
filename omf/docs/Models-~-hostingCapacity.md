@@ -197,7 +197,7 @@ Data table of value outputs from the MoHCA algorithm based on AMI data. Columns:
 
 ### Model-Based Outputs
 
-The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a unity power factor generator on the energized phases at that bus. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is a voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation.
+The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a unity power factor generator on the energized phases at that bus. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is a voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation. OpenDSS resolves the load buses after redirects and edits. The trial generator injects the specified kW even when the circuit uses a generation multiplier (`GenMult`) to scale existing resources.
 
 The runtime of the model-based calculation is shown first.
 
