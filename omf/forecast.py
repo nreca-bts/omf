@@ -94,7 +94,10 @@ def rollingDylanForecast(rawData, upBound, lowBound, rolling_window=5, hist_wind
 		else:
 			slope, intercept = np.polyfit(x, y, 1)
 			pred = slope * temps[w] + intercept
-		forecasted[w] = np.clip(pred, lowBound * y.min(), upBound * y.max())
+		# Net-export hours are negative. Apply each allowance to the magnitude
+		# so the floor still moves down and the ceiling moves up.
+		lo, hi = y.min(), y.max()
+		forecasted[w] = np.clip(pred, lo - (1 - lowBound) * abs(lo), hi + (upBound - 1) * abs(hi))
 	MAPE = _mape_fraction(forecasted[first:], actual[first:])
 	nan_indices = np.where(np.isnan(forecasted))
 	forecasted = forecasted.tolist()
@@ -477,35 +480,38 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 		# Include the last possible window, which is midnight through 23:00 on the forecast day.
 		# A view avoids materializing 24 copies of each hourly feature row.
 		windows = np.lib.stride_tricks.sliding_window_view(data.to_numpy(dtype=np.float32), 24, axis=0)
-		return windows.swapaxes(1, -1)
+		windows = windows.swapaxes(1, -1)
+		return windows if complete.all() else windows[complete]
 	# add dates
 	if 'dates' not in df.columns:
 		df['dates'] = df.apply(lambda x: dt(int(x['year']), int(x['month']), int(x['day']), int(x['hour'])), axis=1)
 	# SciPy returns positional arrays, but pandas aligns the calendar fields by index.
 	r_df = pd.DataFrame(index=df.index)
-	# load processing
-	r_df["load_n"] = standardized(df["load"])
-	r_df["load_prev_n"] = r_df["load_n"].shift(hours_prior)
-	r_df["load_prev_n"] = r_df["load_prev_n"].bfill()
+	# Index by clock hour. A missing reading must not shift the daily profiles
+	# for every subsequent day, or change a 72-hour lag into a 96-hour lag.
+	days = df["dates"].dt.tz_localize(None).dt.normalize()
+	loads = np.asarray(standardized(df["load"]))
+	profiles = pd.DataFrame({"date": days, "hour": df.dates.dt.hour, "load": loads}).pivot(
+		index="date", columns="hour", values="load")
+	# For a missing hour, carry the latest measurement at that hour forward.
+	# Before any such measurement is available, use the initial load.
+	profiles = profiles.reindex(columns=range(24)).ffill().fillna(loads[0])
+	prior = df.dates.dt.tz_localize(None) - pd.Timedelta(hours=hours_prior)
+	day_indices = profiles.index.get_indexer(prior.dt.normalize(), method="pad")
+	# Reserve the final row for -1 (a requested day before the history began).
+	load_by_hour = np.vstack([profiles.to_numpy(), np.full(24, loads[0])])
+	r_df["load_prev_n"] = load_by_hour[day_indices, prior.dt.hour]
 	if structure != '3D':
-		# Keep a partial last day in the backtest. Only the feature matrix
-		# needs rectangular days, and the lag keeps padding out of the inputs.
-		loads = r_df["load_n"].to_numpy()
-		days = np.pad(loads, (0, -len(loads) % 24), constant_values=np.nan).reshape(-1, 24)
-		n = np.repeat(days, 24, axis=0)[:len(loads)]
-		l = ["l" + str(i) for i in range(24)]
-		for i, s in enumerate(l):
-			r_df[s] = n[:, i]
-			r_df[s] = r_df[s].shift(hours_prior)
-			r_df[s] = r_df[s].bfill()
-	r_df.drop(['load_n'], axis=1, inplace=True)
+		r_df[[f"l{i}" for i in range(24)]] = load_by_hour[day_indices]
 	# DATE
 	r_df["years_n"] = standardized(df["dates"].dt.year)
-	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.hour, prefix='hour')], axis=1)
-	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.dayofweek, prefix='day')], axis=1)
-	r_df = pd.concat([r_df, pd.get_dummies(df.dates.dt.month, prefix='month')], axis=1)
+	# The stored networks expect all calendar indicators in their training order,
+	# even when an archive omits a weekday or a month.
+	for name, field, categories in [('hour', df.dates.dt.hour, range(24)),
+			('day', df.dates.dt.dayofweek, range(7)), ('month', df.dates.dt.month, range(1, 13))]:
+		calendar = field.astype(pd.CategoricalDtype(categories=categories))
+		r_df = pd.concat([r_df, pd.get_dummies(calendar, prefix=name)], axis=1)
 	# Keep the feature order expected by the bundled peak networks.
-	days = df["dates"].dt.tz_localize(None).dt.normalize()
 	start, end = days.min(), days.max()
 	r_df["New Year's Day"] = days.isin(holiday_dates("New Year's Day", 1, 1))
 	r_df["Memorial Day"] = days.isin(USMemorialDay.dates(start, end))
@@ -517,7 +523,11 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	temp_noise = df['tempc'] + np.random.normal(0, noise, df.shape[0])
 	r_df["temp_n"] = standardized(temp_noise)
 	r_df['temp_n^2'] = standardized(temp_noise ** 2)
-	return (r_df, df['load']) if structure != '3D' else (_data_transform_3d(r_df), _data_transform_3d(df['load']))
+	if structure != '3D':
+		return r_df, df['load']
+	# Exclude windows whose adjacent readings straddle an outage or omitted day.
+	complete = df.dates.diff(23).iloc[23:].eq(pd.Timedelta(hours=23)).to_numpy()
+	return _data_transform_3d(r_df), _data_transform_3d(df['load'])
 
 def _mape_fraction(predictions, answers):
 	"""Exclude zero observations, whose percentage error is undefined."""

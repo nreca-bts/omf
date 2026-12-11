@@ -108,7 +108,7 @@ Each mode shows its own results, in the order below. Both show the lifetime savi
 
 **Capacitor Switch Positions.** Two charts (With CVR, No CVR) of the switch state of phases A, B and C of the first capacitor in the feeder. The OMF reads GridLAB-D's `OPEN` as 1 and `CLOSED` as 0, so 1 = open and 0 = closed. These charts are empty if the feeder has no capacitors.
 
-**Substation Voltages.** Two charts (With CVR, No CVR) of the phase A, B and C voltage magnitude at the output (`to` node) of the substation regulator, divided by 60 to put a 7.2 kV phase-to-neutral voltage on a 120 V base.
+**Substation Voltages.** Two charts (With CVR, No CVR) of the phase A, B and C voltage magnitude at the output (`to` node) of the substation regulator, scaled to a 120 V base using the nominal phase-to-neutral voltage at that node.
 
 **Projected Savings From CVR by Month.** The table shows one row per simulated calendar month with three dollar amounts.
 
@@ -155,7 +155,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 ### Hourly Simulation
 
 1. **Feeder preparation.** The model reads the feeder (`.omd`) in the model folder and sets every `solver_method` to FBS (forward-backward sweep). It locates the SWING bus and the regulator connected from it. Capacitors whose `control` is MANUAL are changed to VOLT control; this applies to both runs.
-2. **Recorders.** Hourly recorders and collectors are attached for: real and reactive losses summed over all overhead lines, underground lines and transformers (phases A, B, C); substation regulator taps and `power_in`; minimum, mean, maximum and standard deviation of `voltage_12` magnitude over all triplex meters; voltages at the SWING node and at the regulator output node; and switch states of every capacitor. The clock is set to start at `simStart` 00:00 and run for `simLengthHours` with a 3600 s interval.
+2. **Recorders.** Hourly recorders and collectors are attached for: real and reactive losses summed over all overhead, underground and triplex lines and transformers (phases A, B, C); substation regulator taps and `power_in`; minimum, mean, maximum and standard deviation of `voltage_12` magnitude over all triplex meters; voltages at the SWING node and at the regulator output node; and switch states of every capacitor. The clock is set to start at `simStart` 00:00 and run for `simLengthHours` with a 3600 s interval.
 3. **No CVR run.** GridLAB-D runs the feeder with its existing regulator and capacitor controls.
 4. **With CVR run.** A `volt_var_control` object named `IVVC1` is added with these fixed settings:
     - `control_method`: ACTIVE
@@ -181,7 +181,7 @@ The per-load-level power flow results are not shown on the page. They are in the
     - The GridLAB-D clock is set to a single time step at 2013-01-01 00:00.
     - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
     - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
-    - Recorders capture: real and reactive losses summed over overhead lines, underground lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
+    - Recorders capture: real and reactive losses summed over overhead, underground and triplex lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
 2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.
 3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their total base power equals the level, and GridLAB-D solves the feeder at `baselineTap`.
 4. **CVR runs.** For each load level, the CVR tap is chosen from that level's baseline minimum meter voltage Vmin (120 V base):
@@ -189,7 +189,7 @@ The per-load-level power flow results are not shown on the page. They are in the
     - If lower is negative, the CVR tap equals `baselineTap`; otherwise CVR tap = `baselineTap` - lower.
 
     This lowers voltage in 1% steps while aiming to keep the lowest meter voltage at or above about 114 V. GridLAB-D then solves the feeder again at the CVR tap.
-5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total real losses (W) from lines and transformers, average of the three phase voltage magnitudes at the regulator output divided by 60, and minimum and maximum meter voltage divided by 2.
+5. **Recorded results per run.** Substation real power (W), power factor (P/S at the regulator input), total real losses (W) from lines and transformers, average of the three phase voltage magnitudes at the regulator output on a 120 V base, and minimum and maximum meter voltage divided by 2.
 6. **Monthly reductions.** For each month, the peak reduction (baseline minus CVR substation real power) is linearly interpolated between two load levels around Peak Load. At Avg Load the model subtracts the real loss reduction from the substation reduction to obtain the reduction in delivered power.
 7. **Dollars.** The quick estimate uses the hours in each month of its 2013 simulation year (8,760 hours total).
     - Energy ($) = delivered power reduction (kW) x hours in month x (wholesale cost - retail price)
@@ -212,7 +212,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 - The Voltage Node Name has no default and is not checked unless the feeder includes `subScadaCalibrated1.player`. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
 - Capacitors in MANUAL control are switched to VOLT control in both runs, so the No CVR case may differ from the feeder as built.
 - Only the first capacitor is charted; only the substation regulator is recorded.
-- Voltages are put on a 120 V base by fixed factors: substation voltage divided by 60 (assumes 7.2 kV phase-to-neutral) and meter `voltage_12` divided by 2 (assumes 240 V triplex service).
+- The substation voltage base comes from the regulator output node or, if unspecified, the SWING bus. Meter `voltage_12` is divided by 2 for 240 V triplex service.
 - The IVVC settings (desired power factor 0.99, `d_max` 0.6, `d_min` 0.1, 300 s capacitor delay) are fixed and cannot be changed from the input form.
 
 ### Quick Estimate

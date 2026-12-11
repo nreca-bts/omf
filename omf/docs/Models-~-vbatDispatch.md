@@ -284,7 +284,7 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 
 ### Monthly Peak Shaving
 
-1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Standalone runs use a 365-day non-leap calendar. Runs from derUtilityCost use its data year, keeping February 29 and dropping December 31 in leap years. The problem is built with PuLP and solved by CBC using 8 threads.
+1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = exp(-1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Standalone runs use a 365-day non-leap calendar. Runs from derUtilityCost use its data year, keeping February 29 and dropping December 31 in leap years. The problem is built with PuLP and solved by CBC using 8 threads.
 2. **Monthly costs.** Adjusted demand = demand - dispatch. Energy costs use the hourly Energy Rate Curve; demand charges use each month's peak and that month's demand charge.
 3. **Cash flow.** Capital cost equals Unit Cost × Number of Devices in year 0. Each operating year earns the sum of monthly savings less Upkeep Cost × Number of Devices. NPV discounts these savings to year 0 and subtracts capital cost. Simple payback equals capital cost divided by annual net savings. It is unavailable when annual net savings are zero or negative.
 
@@ -316,7 +316,6 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 ### Monthly Peak Shaving
 
 - The dispatch minimizes the sum of monthly peaks in kW. The monthly demand charges and the energy prices are applied only after the schedule is chosen, so the schedule is not cost-optimal when monthly charges differ or energy prices vary by hour. Energy cost using VBAT can be higher than without it.
-- The dispatch LP's self-discharge factor is 1 - 1/(C × R). It becomes negative if C × R is less than 1.
 - The PuLP Random Seed is ignored when "Use the user-provided random numbers?" is No.
 - Input lengths are checked only for the demand and temperature files (8760 rows). An Energy Rate Curve that is not 8760 rows, a Monthly Demand Charges file that is not 12 rows, or a random-numbers file that is not 50 rows of 3 values causes an error rather than a clear message.
 - The dates on the hourly chart's x-axis are nominal (the chart does not use a data year).

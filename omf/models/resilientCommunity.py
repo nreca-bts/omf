@@ -16,7 +16,7 @@ import numpy as np
 import json
 import math
 import pandas as pd
-from shapely.geometry import Polygon, Point, mapping
+from shapely.geometry import Polygon, Point, mapping, shape
 import networkx as nx
 import time
 from collections import OrderedDict
@@ -384,212 +384,63 @@ def all_vals(obj):
 #================================================== !!! END CURRENTLY UNUSED !!! ==================================================
 
 ############################## Sections Code ##################################
-def runSections(pathToOmd, omd):
-	#omd = json.load(open(omdFilePath))
-	#dssTree = omdToTree(omdFilePath)
-	"""
-	Run the sections workflow and return its results.
-	"""
-	G = createGraph(pathToOmd)
-	disconnected_nodes = [node for node in G.nodes if G.degree[node] == 0]
-	# add data to nodes
-	for ob in omd.get('tree', {}).values():
-		node = ob.get('name', '')
-		if node in G.nodes:
-			G.nodes[node].update(ob)
-		else:
-			G.add_node(node, **ob)
-		# Add edge data from OMD to the graph, setting weight to 0 for all edges
+_FEET_PER_UNIT = {'ft': 1, 'kft': 1000, 'mi': 5280, 'in': 1 / 12, 'm': 1 / 0.3048,
+	'km': 1000 / 0.3048, 'cm': 0.01 / 0.3048, 'mm': 0.001 / 0.3048, 'none': 1, '': 1}
+
+
+def _sectionGraph(omd):
+	graph = nx.MultiDiGraph()
+	for key, ob in omd.get('tree', {}).items():
+		if str(ob.get('enabled', '')).lower() in ('n', 'no', 'f', 'false'):
+			continue
 		if 'from' in ob and 'to' in ob:
-			if ob.get('enabled') == 'n':
-				G.remove_edge(ob['from'], ob['to'])
-			elif not G.has_edge(ob['from'], ob['to']):
-				length = float(ob.get('length', 0))
-				name = ob.get('name', '')
-				G[ob['from']][ob['to']]['name'] = name
-				G.add_edge(ob['from'], ob['to'], weight=int(length))
-			else:
-				length = float(ob.get('length', 0))
-				name = ob.get('name', '')
-				# conversion to float then int because the string '0.01' for example can't be converted straight into the int 0
-				G[ob['from']][ob['to']]['weight'] = int(length)
-	# Create edges based on parent relationships
-	for node, data in G.nodes(data=True):
-		if "parent" in data:
-			parent = data["parent"]
-			if parent not in G.nodes:
-				G.add_node(parent)  # Add the parent node if it doesn't exist
-			if not G.has_edge(parent, node):
-				G.add_edge(parent, node, weight=0)  # Add an edge with a default weight
-				#print(f"Edge created between parent '{parent}' and node '{node}'.")
-	# Identify edges with switches
-	from_to_tuples_with_switch = [
-		(entry.get("from"), entry.get("to"))
-		for entry in omd.get('tree', {}).values()
-		if str(entry.get("switch")).lower() in ["y","yes","t","true"] and str(entry.get("enabled")).lower() not in ["n","no","f","false"] and "from" in entry and "to" in entry
-	]
-	for i in from_to_tuples_with_switch:
-		G[i[0]][i[1]]['switch'] = True
-	# Remove disconnected nodes
-	for node in list(nx.isolates(G)):
-		G.remove_node(node)
-	disconnected_nodes = [node for node in G.nodes if G.degree[node] == 0]
-	#print(len(disconnected_nodes))
-	sections = section_circuit(G)
-	distanceToSource = calculate_distances_to_source(G, 'source')
-	#print(distanceToSource)
-	# Combine sections into a dictionary
+			start, end = ob['from'], ob['to']
+			isSwitch = str(ob.get('switch', '')).lower() in ('y', 'yes', 't', 'true')
+			units = str(ob.get('units', 'ft')).lower()
+			if units not in _FEET_PER_UNIT:
+				raise ValueError(f'Unknown line length unit {units!r} on {ob.get("name", key)}.')
+			length = float(ob.get('length', 0)) * _FEET_PER_UNIT[units]
+			if not math.isfinite(length) or length < 0:
+				raise ValueError(f'Invalid line length on {ob.get("name", key)}.')
+			graph.add_edge(start, end, key=key, weight=length, switch=isSwitch)
+		elif 'parent' in ob and 'name' in ob:
+			graph.add_edge(ob['parent'], ob['name'], key=key, weight=0, switch=False)
+		elif ob.get('object') == 'bus':
+			graph.add_node(ob['name'])
+	return graph
+
+
+def runSections(pathToOmd, omd):
+	"""Find switch-bounded sections and load distances on the connected feeder."""
+	graph = _sectionGraph(omd)
+	if 'source' not in graph:
+		raise ValueError('Resilient Community requires a source named source.')
+	distanceToSource = calculate_distances_to_source(graph, 'source')
+	sections = section_circuit(graph.subgraph(distanceToSource))
 	sectionDict = {}
-	for section_number, nodes, edges in sections:  # Unpack section_number
-		for node in nodes:
-			sectionDict[node] = section_number
-		for edge in edges:
-			sectionDict[str(edge)] = section_number
+	for number, nodes, edges in sections:
+		sectionDict.update((node, number) for node in nodes)
+		sectionDict.update((str(edge), number) for edge in edges)
 	return sectionDict, distanceToSource, len(sections)
 
+
 def section_circuit(graph):
-	"""
-	Perform section circuit processing for the resilient community model.
-	"""
-	visited_edges = set()  # Tracks visited edges
-	sections = []		  # List of finalized sections: [(section_number, nodes, edges)]
-	locked_nodes = {}
-	current_section = None # The current active section
-	section_counter = 0	# Counter for section numbering
-	def start_new_section(edge):
-		"""Start a new section with the given switch edge."""
-		nonlocal current_section, section_counter
-		section_nodes = set(edge)
-		section_edges = {edge}
-		current_section = (section_counter, section_nodes, section_edges)
-		start_node = str(edge[0])
-		if section_counter == 0:
-			section_counter += 1
-			current_section = (section_counter, section_nodes, section_edges)
-			locked_nodes.setdefault(start_node, section_counter)
-		else:
-			locked_nodes.setdefault(start_node, section_counter - 1)
-			section_counter+=1
-			current_section = (section_counter, section_nodes, section_edges)
-	def finalize_current_section():
-		"""Finalize the current active section."""
-		nonlocal current_section
-		if current_section:
-			section_number, section_nodes, section_edges = current_section
-			# Filter out locked nodes that belong to a different section
-			valid_nodes = set()
-			for node in section_nodes:
-				if node not in locked_nodes:
-					valid_nodes.add(node)  # Node is not locked, include in the section
-				elif locked_nodes[node] == section_number:
-					valid_nodes.add(node)  # Node is locked and in the correct section
-			# Finalize the current section with valid nodes and edges
-			sections.append((section_number, valid_nodes, section_edges))
-			# Clear the current section after finalizing
-			current_section = None
-	def traverse_from_node(start_node):
-		"""Explore all reachable nodes and edges for the current section."""
-		stack = [start_node]
-		deferred_switches = []  # Store switch edges to process later
-		while stack:
-			node = stack.pop()
-			for neighbor in graph.neighbors(node):
-				edge = (node, neighbor) if (node, neighbor) in graph.edges else (neighbor, node)
-				if edge in visited_edges or edge[::-1] in visited_edges:
-					continue  # Skip already visited edges
-				visited_edges.add(edge)
-				visited_edges.add(edge[::-1])
-				edge_data = graph.get_edge_data(*edge)
-				if edge_data.get("switch", False):
-					# Defer handling switches until all non-switch paths are explored
-					#print(f"Switch encountered at edge {edge}. Deferring for later.")
-					deferred_switches.append((neighbor, edge))
-					continue
-				# Add non-switch edge to the current section
-				if current_section:
-					_, section_nodes, section_edges = current_section
-					section_nodes.add(neighbor)
-					section_edges.add(edge)
-					stack.append(neighbor)
-		# Process deferred switches for the current section
-		for neighbor, switch_edge in deferred_switches:
-			finalize_current_section()  # Finalize the current section
-			start_new_section(switch_edge)  # Start a new section at the switch
-			traverse_from_node(neighbor)  # Explore the new section
-	# Main edge traversal
-	for u, v, data in graph.edges(data=True):
-		edge = (u, v)
-		if edge in visited_edges or edge[::-1] in visited_edges:
-			continue  # Skip already visited edges
-		visited_edges.add(edge)
-		visited_edges.add(edge[::-1])
-		if data.get("switch", False):
-			# Switch edge triggers a new section
-			if current_section:
-				finalize_current_section()
-			start_new_section(edge)
-			traverse_from_node(v)  # Start traversal from the v node of (u, v)
-		else:
-			# Non-switch edge starts or extends the current section
-			if current_section:
-				_, section_nodes, section_edges = current_section
-				section_nodes.update([u, v])
-				section_edges.add(edge)
-			else:
-				# If no current section, start a new one
-				start_new_section(edge)
-				traverse_from_node(u)
-	# Finalize any remaining section
-	finalize_current_section()
+	"""Partition buses and their attached loads at switches, independent of file order."""
+	unswitched = nx.Graph()
+	unswitched.add_nodes_from(graph)
+	unswitched.add_edges_from((a, b) for a, b, data in graph.edges(data=True) if not data.get('switch'))
+	components = sorted(nx.connected_components(unswitched), key=lambda nodes: ('source' not in nodes, min(nodes)))
+	sections = [(number, nodes, set()) for number, nodes in enumerate(components, 1)]
+	byNode = {node: section for section in sections for node in section[1]}
+	for start, end in graph.edges():
+		# Assign boundary switches to their to-terminal section.
+		byNode[end][2].add((start, end))
 	return sections
 
+
 def calculate_distances_to_source(graph, source):
-	# Reverse the graph to calculate distances to the source.
-	# This flips the direction of edges, making it easier to compute distances to the source node.
-	"""
-	Calculate distances to source for this analysis.
-	"""
-	reversed_graph = graph.reverse(copy=True)
-	# Initialize distances to all nodes as infinity.
-	# Distance to the source itself is set to 0 since it's the starting point.
-	distance_to_source = {node: float("inf") for node in reversed_graph.nodes}
-	distance_to_source[source] = 0
-	# Set to keep track of visited nodes to avoid processing the same node multiple times.
-	visited = set()
-	# Queue for breadth-first search (BFS). Starts with the source node at distance 0.
-	queue = [(source, 0)]
-	# Perform BFS to compute shortest distances.
-	while queue:
-		# Dequeue the next node and its current distance.
-		current_node, current_distance = queue.pop(0)
-		# Mark the current node as visited.
-		visited.add(current_node)
-		# Process neighbors of the current node in the reversed graph.
-		for neighbor in reversed_graph.neighbors(current_node):
-			# Get the weight of the edge; default to 1 if not specified.
-			edge_weight = reversed_graph[current_node][neighbor].get("weight", 0)
-			# Calculate the new potential distance to the neighbor.
-			new_distance = current_distance + edge_weight
-			# Update the distance if the new distance is shorter.
-			if new_distance < distance_to_source[neighbor]:
-				distance_to_source[neighbor] = new_distance
-				# Add the neighbor to the queue for further processing.
-				queue.append((neighbor, new_distance))
-		# Process predecessors of the current node in the reversed graph.
-		for predecessor in reversed_graph.predecessors(current_node):
-			# Get the weight of the edge; default to 0 if not specified.
-			edge_weight = reversed_graph[predecessor][current_node].get("weight", 0)
-			# Calculate the new potential distance to the predecessor.
-			new_distance = current_distance + edge_weight
-			# Update the distance if the new distance is shorter.
-			if new_distance < distance_to_source[predecessor]:
-				distance_to_source[predecessor] = new_distance
-				# Add the predecessor to the queue for further processing.
-				queue.append((predecessor, new_distance))
-	# print statement to show calculated distances to the source.
-	# print("Distances to source:", distance_to_source)
-	# Return the dictionary of distances to the source node.
-	return distance_to_source
+	"""Shortest physical path from the source, independent of line orientation."""
+	return nx.single_source_dijkstra_path_length(graph.to_undirected(), source, weight='weight')
 ############################## End Sections Code ##############################
 
 ############################## makeLoadDicts Code ##################################
@@ -660,7 +511,9 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 			loadDict[obKey] = {}
 			kw, kvar, kva = getPowerMeasures(ob)
 			loadDict[obKey]['kva'] = kva
-			loadDict[obKey]['distance_from_source'] = int(distanceDict.get(obName, 0))
+			if obName not in distanceDict:
+				raise ValueError(f'Load {obName} has no connected path to source.')
+			loadDict[obKey]['distance_from_source'] = distanceDict[obName]
 			loadDict[obKey]['section'] = sectionsDict.get(obName)
 			loadCoordsDict[obKey] = {
 				'long':	float(ob['longitude']),
@@ -670,52 +523,20 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 ############################## End makeLoadDicts Code ##############################
 
 ############################## makeBlockgroupDicts Code ######################################
+def _blockgroupShape(geometry):
+	"""Read GeoJSON polygons and exterior rings from existing single-polygon caches."""
+	if isinstance(geometry, dict):
+		return shape(geometry)
+	if len(geometry) == 1:
+		geometry = geometry[0]
+	return Polygon(geometry)
+
+
 def coordCheck(long, lat, geoList):
-	"""
-	Check if a point defined by longitude and latitude intersects any polygons in a given geospatial list.
-	
-	Args:
-		long (float): Longitude of the point.
-		lat (float): Latitude of the point.
-		geoList (dict): A dictionary containing geospatial data, where keys represent identifiers
-						and values include a 'geometry' key with a list of polygon coordinates.
-	
-	Returns:
-		str: The key of the geospatial entry that the point intersects with, or an empty string if none.
-	"""
-	try:
-		# Ensure valid input types
-		if not isinstance(long, (int, float)):
-			raise ValueError("Longitude must be a number.")
-		if not isinstance(lat, (int, float)):
-			raise ValueError("Latitude must be a number.")
-		if not isinstance(geoList, dict):
-			raise ValueError("geoList must be a dictionary.")
-		# Create a point from the given coordinates
-		point = Point(long, lat)
-		# Iterate through the geospatial list
-		for k, v in geoList.items():
-			if 'geometry' not in v or not isinstance(v['geometry'], list):
-				raise KeyError(f"Missing or invalid 'geometry' key in entry {k}.")
-			# Handle single polygon or list of polygons
-			if len(v['geometry']) == 1:
-				coords = v['geometry'][0]
-			else:
-				coords = v['geometry']
-			# Check if the polygon intersects with the point
-			try:
-				poly = Polygon(coords)
-				if poly.intersects(point):
-					return k
-			except Exception as e:
-				# Handle potential errors in creating or processing polygons
-				print(f"Error processing polygon for key {k}: {e}")
-				continue
-		# Return an empty string if no intersection is found
-		return ''
-	except Exception as e:
-		print(f"Error in coordCheck: {e}")
-		return ''
+	"""Return the blockgroup covering this load, including polygon boundaries."""
+	point = Point(long, lat)
+	return next((key for key, data in geoList.items()
+		if _blockgroupShape(data['geometry']).covers(point)), '')
 
 def findCensusBlockgroup(lat,lon):
 	'''
@@ -896,15 +717,8 @@ def buildBlockgroup(blockgroupFIPS):
 	}
 	tigrisResponse = requests.get(tigris_url, params=params,timeout=50)
 	tigrisData = tigrisResponse.json()
-	if (tigrisData['features'][0]['geometry']['type'] == 'Polygon'):
-		coordList = tigrisData['features'][0]['geometry']['coordinates'][0]
-	else:
-		coordList = []
-		for i in tigrisData['features'][0]['geometry']['coordinates']:
-			for j in i:
-				coordList.append(j)
 	bgVarsDict['blockgroupFIPS'] = str(blockgroupFIPS)
-	bgVarsDict['geometry'] = coordList
+	bgVarsDict['geometry'] = tigrisData['features'][0]['geometry']
 	return bgVarsDict
 
 def addWeatherToBlockgroups(blockgroupDict):
@@ -955,7 +769,7 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 	loads2BgDict = {}
 	# desired keys is all the non-weather keys that normally get pulled from the web.
 	desiredKeys = [	'oip_poverty', 'oip_employed', 'oip_income', 'oip_nongrad', 'oip_age65', 'oip_below19', 'oip_disabled', 'oip_lim_eng', 'oip_multi', 'oip_mobile', 
-					'oip_crowding','oip_no_vehicle', 'blockgroupFIPS', 'geometry', 'avg_hh_occupants']
+					'oip_crowding','oip_no_vehicle', 'blockgroupFIPS', 'geometry', 'avg_hh_occupants', 'LAND_AREA']
 
 	# Load blockgroupDict (if the feederName hasn't changed since last run and if it has all the desired keys for each blockgroup)
 	blockgroupDictFilePath = pJoin(modelDir, 'blockgroupDictData.json')
@@ -967,7 +781,11 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 		desKeysInAllBg = all(hasDesKeys(bgProps) for bgProps in prevBgDict.values())
 		prevFeederName = bgAndFeederNameDict.get('feederName')
 		if feederName == prevFeederName and desKeysInAllBg:
-			blockgroupDict = prevBgDict
+			# Older multipart caches flattened exterior rings and holes together.
+			# Their topology cannot be recovered. Fetch those shapes again.
+			blockgroupDict = {bg: props for bg, props in prevBgDict.items()
+				if isinstance(props['geometry'], dict) or (
+					props['geometry'] and isinstance(props['geometry'][0][0], (int, float)))}
 	# Build blockgroup entries that aren't already populated
 	webDataUpdated = False
 	for loadKey, coordsDict in loadCoordsDict.items():
@@ -991,6 +809,9 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 			}
 			json.dump(bgAndFeederNameDict, f)
 	# Add weather data to blockgroupDict. Done here rather than in the loop because it loads and unloads a big file and we only want to do that once per run. 
+	# The cache may include areas with no eligible loads in this run. Including
+	# them changes the min/max and percentiles used to rank the active loads.
+	blockgroupDict = {bg: blockgroupDict[bg] for bg in dict.fromkeys(loads2BgDict.values())}
 	addWeatherToBlockgroups(blockgroupDict)
 	return blockgroupDict, loads2BgDict
 ############################## End makeBlockgroupDicts Code ##################################
@@ -1269,7 +1090,7 @@ def organizeInfoIntoDFs (loadDict, blockgroupDict, totalSections):
 		('geometry','geometry')
 	])
 	bgDF = bgDF[list(orderedVar2DisplayName.keys())]
-	bgDF['geometry'] = bgDF['geometry'].apply(Polygon)
+	bgDF['geometry'] = bgDF['geometry'].apply(_blockgroupShape)
 	bgGeoDF = bgDF.rename(columns=orderedVar2DisplayName)
 	bgDF = bgDF.drop(columns=['geometry'])
 	# Create sectionLoadSummaryDF, filling in any missing values that may occur
@@ -1308,21 +1129,16 @@ def makeEquipmentDict(pathToOmd, omd, sectionsDict, loadDict, equipmentList):
 			# .get because we DO want None if obName isn't in sectionsDict
 			obDict[obKey]['section'] = sectionsDict.get(obName)
 	# Add downline loads and downline obs (which includes loads) to each object in obDict using networkX
-	digraph = createGraph(pathToOmd)
+	digraph = _sectionGraph(omd)
 	nodes = digraph.nodes()
 	for ob in obDict.values():
-		obName = ob['name']
-		obTo = ob.get('to')
-		if obName in nodes:
-			startingPoint = obName
-		elif obTo in nodes:
-			startingPoint = obTo
-		else:
-			continue
-		descendants = nx.descendants(digraph, startingPoint)
 		ob['downlineObs'] = set()
 		ob['downlineLoads'] = set()
-		if ob['object'] in equipmentList:
+		if ob['object'] in equipmentList and str(ob.get('enabled', '')).lower() not in ('n', 'no', 'f', 'false'):
+			startingPoint = ob.get('to', ob['name'])
+			if startingPoint not in nodes or startingPoint not in sectionsDict:
+				continue
+			descendants = nx.descendants(digraph, startingPoint)
 			for desName in descendants:
 				desKey = namesToKeys.get(desName)
 				if desKey == None:

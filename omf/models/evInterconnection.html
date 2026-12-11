@@ -227,6 +227,9 @@
 		</div>
 		<!-- Voltage Drop Diagram Images -->
 		<p class="reportTitle" style="page-break-before:always">Voltage Drop Diagram</p>
+		{% if allOutputDataDict.get('feederPeakKW') is not none %}
+		<p>Peak site demand with EV charging is <b>{{ "{:,.2f}".format(allOutputDataDict.feederPeakKW) }} kW</b> over one minute.</p>
+		{% endif %}
 		<!-- Tab links -->
 		<div class="tab">
 			<button id='firstTabButton1' class="tabLinks1 active" onclick="openTab(event, 'baseVoltageDrop', '1')">Base</button>

@@ -59,6 +59,14 @@ class ForecastFeatureTests(unittest.TestCase):
         self.assertTrue((features[['load_prev_n', 'l23', 'years_n', 'temp_n', 'temp_n^2']] == 0).all().all())
         self.assertTrue((actual == 5).all())
 
+    def test_missing_hour_does_not_shift_later_daily_load_profiles(self):
+        dates = pd.date_range('2024-03-01', periods=96, freq='h')
+        history = pd.DataFrame({'dates': dates, 'load': np.arange(96), 'tempc': 10.}, index=dates)
+        history = history.drop(dates[4])
+        features, load = forecast.makeUsefulDf(history, noise=0)
+        profile = features.loc['2024-03-04 12:00', [f'l{i}' for i in range(24)]].to_numpy(dtype=float)
+        np.testing.assert_allclose(profile * load.std(ddof=0) + load.mean(), history.loc['2024-03-03', 'load'])
+
     def test_sliced_history_retains_its_index(self):
         dates = pd.date_range('2023-12-31', periods=72, freq='h')
         history = pd.DataFrame({'dates': dates, 'load': np.arange(72), 'tempc': dates.hour},

@@ -306,8 +306,6 @@ def _sunda(modelDir, inputDict):
 			high = cents - 1
 		else:
 			low = cents + 1
-	### PPA Comparison: the co-op buys the energy at a price that escalates each year.
-	ppa = [-mwh*float(inputDict.get("firstYearEnergyCostPPA",0))*math.pow((1 + float(inputDict.get("annualEscRatePPA", 0))/100),(i-1)) - adder for i, (mwh, adder) in enumerate(zip(yearlyMWh, distAdder), 1)]
 	outData["firstYearCostKWhPPA"] = float(inputDict.get("firstYearEnergyCostPPA",0))
 	outData["yearlyEscalationPPA"] = float(inputDict.get("annualEscRatePPA", 0))
 	# Discount year-one energy and payments by one period.
@@ -315,17 +313,23 @@ def _sunda(modelDir, inputDict):
 	discRate = float(inputDict.get("discRate", 0))/100
 	NPVallYearGenerationMWh = npv(discRate, [0] + yearlyMWh)
 	outData["LevelizedCosts"] = []
-	for key, name, costToCustomer in [("Direct", "Direct Loan", direct), ("NCREB", "NCREBs Financing", ncreb), ("TaxLease", "Lease Buyback", lease), ("TaxEquity", "Tax Equity Flip", taxEquity), ("PPA", "PPA Comparison", ppa)]:
+	for key, name, costToCustomer in [("Direct", "Direct Loan", direct), ("NCREB", "NCREBs Financing", ncreb), ("TaxLease", "Lease Buyback", lease), ("TaxEquity", "Tax Equity Flip", taxEquity)]:
 		if costToCustomer is None:
 			outData["levelCost" + key] = outData["costPanel" + key] = outData["cost10WPanel" + key] = None
 			outData["LevelizedCosts"].append([name, None])
 			continue
 		NPVLoan = npv(discRate, [0] + costToCustomer)
 		outData["levelCost" + key] = -NPVLoan/NPVallYearGenerationMWh
-		if key != "PPA":
-			outData["costPanel" + key] = abs(NPVLoan/numberPanels)
-			outData["cost10WPanel" + key] = (outData["costPanel" + key]/panelSize)*10
-			outData["LevelizedCosts"].append([name, outData["levelCost" + key]])
+		outData["costPanel" + key] = abs(NPVLoan/numberPanels)
+		outData["cost10WPanel" + key] = (outData["costPanel" + key]/panelSize)*10
+		outData["LevelizedCosts"].append([name, outData["levelCost" + key]])
+	# The form reserves a zero quote for projects without a competing PPA.
+	outData["levelCostPPA"] = None
+	price = outData["firstYearCostKWhPPA"]
+	if price:
+		escalation = 1 + outData["yearlyEscalationPPA"] / 100
+		ppaCosts = [mwh * price * escalation**year + adder for year, (mwh, adder) in enumerate(zip(yearlyMWh, distAdder))]
+		outData["levelCostPPA"] = npv(discRate, [0] + ppaCosts) / NPVallYearGenerationMWh
 	outData["LevelizedCosts"].append({"name":"PPA Comparison", "y":outData["levelCostPPA"], "color":"gold"})
 	# Stdout/stderr.
 	outData["stdout"] = "Success"

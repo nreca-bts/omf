@@ -212,7 +212,7 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     finalClusterLabels,noVotesIndex,noVotesIDs,clusteredIDs,caMatrix,custWindowCounts = CAE.CAEnsemble(vNDV,kVector,kFinal,custIDUnique,windowSize,numPhases=numPhases)
 
     if np.isscalar(noVotesIndex):
-        raise ValueError("No usable clustering window. At least seven meters need complete voltage readings in the same window.")
+        raise ValueError("No usable clustering window. At least seven meters need complete voltage readings with at least one change in the same window.")
 
     # Remove any omitted customers from the list of phase labels
     if len(noVotesIndex) != 0:
@@ -240,7 +240,7 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     print('')
     print('Spectral Clustering Ensemble Phase Identification Results')
     print('There are ' + str(diffIndices.shape[0]) + ' customers with different phase labels compared to the original phase labeling.')
-    print('There are ' + str(len(noVotesIndex)) + ' customers not predicted due to missing data')
+    print('There are ' + str(len(noVotesIndex)) + ' customers without a usable clustering window')
     print('')
 
     # If the ground-truth labels are available, this will calculate a true accuracy

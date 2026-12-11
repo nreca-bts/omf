@@ -88,7 +88,7 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Use Wholesale Energy & Demand Rate Structure (.json) file?<span class="classic">If checked, the model will use only the (.json) Wholesale Energy Rate Structure file in lieu of the two optional (.csv) inputs: Wholesale Energy Rate Curve and Monthly Demand Charges.</span></label>
-				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool %} checked {% endif %}/>
+				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
@@ -104,7 +104,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
-				<input type="text" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" step="1" min="1" max="75" required="required">
+				<input type="number" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" step="1" min="1" max="75" required="required">
 			</div>
 			<!-- 
 			<div class="shortInput">
@@ -114,7 +114,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
+				<input type="number" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" min="0" step="any" required="required">
 			</div>
 
 			<!-- WTE Financial Inputs -->
@@ -279,8 +279,8 @@
 			</div>
 			-->
 			<div class="shortInput">
-				<label class="tooltip">Rated Generator Power Capacity (kW)<span class="classic">Specify the operating power of the generator.</span></label>
-				<input type="text" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
+				<label class="tooltip">Rated Generator Power Capacity (kW)<span class="classic">Specify the generator rating. Enter 0 kW for a grid-only comparison.</span></label>
+				<input type="number" min="0" step="any" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
 			</div>
 			<!--
 			<div class="shortInput">
@@ -353,6 +353,10 @@
 					insertMetric("monthlySummaryTable","Energy Cost ($)", allOutputData.monthlyEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Adjusted Energy Cost ($)", allOutputData.monthlyAdjustedEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Energy Cost Savings ($)", allOutputData.monthlyEnergyConsumptionSavings)
+					if (allOutputData.monthlyOtherTariffCharges && (allOutputData.monthlyOtherTariffCharges.some(v => v !== 0) || allOutputData.monthlyAdjustedOtherTariffCharges.some(v => v !== 0))) {
+						insertMetric("monthlySummaryTable","Fixed and Minimum Bill Charges ($)", allOutputData.monthlyOtherTariffCharges)
+						insertMetric("monthlySummaryTable","Adjusted Fixed and Minimum Bill Charges ($)", allOutputData.monthlyAdjustedOtherTariffCharges)
+					}
 					insertMetric("monthlySummaryTable","Total Cost of Service ($)", allOutputData.monthlyTotalCostService)
 					insertMetric("monthlySummaryTable","Adjusted Total Cost of Service ($)", allOutputData.monthlyTotalCostAdjustedService)
 					insertMetric("monthlySummaryTable","Total Consumer Compensation ($)", allOutputData.totalCost_paidToConsumer)
@@ -371,7 +375,7 @@
 			<div id="cashFlowChartDiv"></div>
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
+					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false,"pointStart":1},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
 					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + (allOutputData.SPP == null ? "No payback" : allOutputData.SPP.toFixed(3) + " years"), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
@@ -395,7 +399,7 @@
 			{% else %}
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
+					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false,"pointStart":1},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
 					"title":{"text":"", "verticalAlign":"top", "align":"right", "y":35, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
@@ -403,6 +407,8 @@
 						//{"name":"Total Utility Savings", "data": allOutputData.savingsAllYears, "color": "green"},
 						{"name":"Generator Demand Savings", "data": allOutputData.savings_peakDemand_GEN_allyears, "color": "rgba(139,195,27,1)"},
 						{"name":"Generator Consumption Savings", "data": allOutputData.savings_consumption_GEN_allyears, "color": "rgba(139,195,27,0.5)"},
+						...(allOutputData.savings_otherTariffCharges_allyears?.some(value => value !== 0)
+							? [{"name":"Change in Minimum Bill Charges","data":allOutputData.savings_otherTariffCharges_allyears}] : []),
 						//{"name":"Generator Incentives", "data": allOutputData.totalCosts_GEN_allyears, "color": "rgb(195,164,207)"},
 						{"name":"PPA Compensation", "data": allOutputData.totalCosts_GEN_allyears, "color": "rgb(195,164,207)"},
 						//{"name":"Peak Shift Savings", "data": allOutputData.timeshift_savings_allTech_allyears, "color": "rgb(152,251,152)"},

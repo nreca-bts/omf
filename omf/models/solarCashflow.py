@@ -29,7 +29,8 @@ def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	lat = float(inputDict['latitude'])
 	long = float(inputDict['longitude'])
-	sys_design = pysam._pysam_sysDesignSetup(inputDict, lat, long)
+	# Residential rooftops stay fixed. Preserve explicit designs from API callers.
+	sys_design = pysam._pysam_sysDesignSetup({"trackingMode": 1, **inputDict}, lat, long)
 	solarFraction = float(inputDict.get("resPenetration", 5)) / 100
 	if not 0 <= solarFraction <= 1:
 		raise ValueError("Residential solar penetration must be between 0 and 100 percent.")
@@ -134,10 +135,12 @@ def work(modelDir, inputDict):
 	outData["Solar"]["annualSolarGen"] = sum([outData["monthlySolarkWhGenerated"][i][1] for i in range(12)])
 	# F24 = E24-F27
 	outData["Solar"]["totalKWhSales"] = totalkWhLoad - outData["Solar"]["annualSolarGen"]
-	# F23 =F24/(1-E26)
-	outData["Solar"]["totalKWhPurchased"] = outData["Solar"]["totalKWhSales"]/ (1-outData["BAU"]["effectiveLossRate"])
-	outData["totalsolarmonthly"] = [[month, net / (1 - outData["BAU"]["effectiveLossRate"])]
+	# Line losses occur in the direction of flow. Import enough to meet demand,
+	# or deliver only the surplus that reaches the bulk supplier after losses.
+	deliveryFraction = totalkWhLoad / purchased
+	outData["totalsolarmonthly"] = [[month, net / deliveryFraction if net >= 0 else net * deliveryFraction]
 		for month, net in outData["monthlyTotalNetLoadAfterSolar"]]
+	outData["Solar"]["totalKWhPurchased"] = math.fsum(net for _, net in outData["totalsolarmonthly"])
 	# F25 = F23-F24
 	outData["Solar"]["losses"] = (outData["Solar"]["totalKWhPurchased"] - outData["Solar"]["totalKWhSales"])
 	# F26 = E26

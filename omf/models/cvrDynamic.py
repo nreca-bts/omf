@@ -14,6 +14,7 @@ from matplotlib import pyplot as plt
 # OMF feeder
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
+from omf.solvers.opendss.gldToDss import _num
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -96,7 +97,8 @@ def work(modelDir,inputDict):
 	# Attach recorders relevant to CVR, and one of switch states for each capacitor.
 	capRecorders = [{'object': 'recorder', 'file': 'ZcapSwitch' + str(key) + '.csv', 'limit': '0', 'parent': localTree[key]['name'],
 		'property': 'switchA,switchB,switchC'} for key in capKeys]
-	_attachRecorders(localTree, swing, reg, capRecorders)
+	substationBase = _substationBase(localTree, swing, reg)
+	lossFiles = _attachRecorders(localTree, swing, reg, capRecorders)
 	#run a reference load flow
 	HOURS = float(inputDict['simLengthHours'])
 	simStartDate = inputDict['simStart']
@@ -143,7 +145,7 @@ def work(modelDir,inputDict):
 		''' Give a zero vector of input length. '''
 		return [0 for x in range(length)]
 	(realLoss, imagLoss, realLossnew, imagLossnew) = (zeroVec(len(p)) for x in range(4))
-	for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
+	for device in lossFiles:
 		for letter in ['A','B','C']:
 			realLoss = vecSum(realLoss, output[device]['sum(power_losses_' + letter + '.real)'])
 			imagLoss = vecSum(imagLoss, output[device]['sum(power_losses_' + letter + '.imag)'])
@@ -171,8 +173,8 @@ def work(modelDir,inputDict):
 		if capKeys != []:
 			switch[letter] = output['ZcapSwitch' + str(int(capKeys[0])) + '.csv']['switch'+ letter]
 			switchnew[letter] = output1['NewZcapSwitch' + str(int(capKeys[0])) + '.csv']['switch'+ letter]
-		volt[letter] = list(map(returnMag,output['ZsubstationBottom.csv']['voltage_'+letter]))
-		voltnew[letter] = list(map(returnMag,output1['NewZsubstationBottom.csv']['voltage_'+letter]))
+		volt[letter] = [returnMag(v, substationBase) for v in output['ZsubstationBottom.csv']['voltage_'+letter]]
+		voltnew[letter] = [returnMag(v, substationBase) for v in output1['NewZsubstationBottom.csv']['voltage_'+letter]]
 	lowVoltage = list(map(divby2,output['ZvoltageJiggle.csv']['min(voltage_12.mag)']))
 	lowVoltagenew = list(map(divby2,output1['NewZvoltageJiggle.csv']['min(voltage_12.mag)']))
 	meanVoltage = list(map(divby2,output['ZvoltageJiggle.csv']['mean(voltage_12.mag)']))
@@ -440,7 +442,8 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 	tree[regConfIndex] = {'name':reg['configuration'], 'object':'regulator_configuration', 'connect_type':'1', 'raise_taps':'10',
 		'lower_taps':'10', 'CT_phase':'ABC', 'PT_phase':'ABC', 'regulation':'0.10', 'Control':'MANUAL', 'control_level':'INDIVIDUAL',
 		'Type':'A', 'tap_pos_A':str(baselineTap), 'tap_pos_B':str(baselineTap), 'tap_pos_C':str(baselineTap)}
-	_attachRecorders(tree, swing, reg)
+	substationBase = _substationBase(tree, swing, reg)
+	lossFiles = _attachRecorders(tree, swing, reg)
 	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12.
 	for key in tree:
 		node = tree[key]
@@ -474,12 +477,12 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 			p = output['Zregulator.csv']['power_in.real'][0]
 			q = output['Zregulator.csv']['power_in.imag'][0]
 			lossTotal = 0.0
-			for device in ['ZlossesOverhead.csv','ZlossesTransformer.csv','ZlossesUnderground.csv']:
+			for device in lossFiles:
 				for letter in ['A','B','C']:
 					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][0]
 			subVolts = output['ZsubstationBottom.csv']
 			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
-				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][0]) for phase in 'ABC')/3,
+				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][0], substationBase) for phase in 'ABC')/3,
 				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][0]/2,
 				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
 	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
@@ -536,9 +539,12 @@ def _attachRecorders(tree, swing, reg, extra=[]):
 	''' Add recorders to tree, in files starting with Z, of line and transformer losses, the substation regulator reg's taps and input power,
 	triplex meter voltages, and the voltages at the swing bus and below reg; then the extra recorders. '''
 	losses = 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'
-	recorders = [{'object': 'collector', 'file': 'Zlosses' + name + '.csv', 'group': 'class=' + group, 'limit': '0', 'property': losses}
-		for name, group in [('Transformer', 'transformer'), ('Underground', 'underground_line'), ('Overhead', 'overhead_line')]]
-	recorders += [
+	classes = {obj.get('object') for obj in tree.values()}
+	lossGroups = [('Transformer', 'transformer'), ('Underground', 'underground_line'),
+		('Overhead', 'overhead_line'), ('Triplex', 'triplex_line')]
+	lossRecorders = [{'object': 'collector', 'file': 'Zlosses' + name + '.csv', 'group': 'class=' + group, 'limit': '0', 'property': losses}
+		for name, group in lossGroups if group in classes]
+	recorders = lossRecorders + [
 		{'object': 'recorder', 'file': 'Zregulator.csv', 'limit': '0', 'parent': reg['name'], 'property': 'tap_A,tap_B,tap_C,power_in.real,power_in.imag'},
 		{'object': 'collector', 'file': 'ZvoltageJiggle.csv', 'group': 'class=triplex_meter', 'limit': '0',
 			'property': 'min(voltage_12.mag),mean(voltage_12.mag),max(voltage_12.mag),std(voltage_12.mag)'},
@@ -547,6 +553,7 @@ def _attachRecorders(tree, swing, reg, extra=[]):
 	biggest = 1 + max([int(k) for k in tree.keys()])
 	for index, rec in enumerate(recorders):
 		tree[biggest + index] = rec
+	return [rec['file'] for rec in lossRecorders]
 
 def _lifetimeSavings(modelDir, inputDict, annualSavings):
 	''' Return the cumulative savings in years 0 to 30 after installation, and plot them on the current figure in savingsChart.png. '''
@@ -606,9 +613,17 @@ def new(modelDir, **inputs):
 		return False
 	return creationCode
 
-def returnMag(value):
-	"""Scale a GridLAB-D magnitude or rectangular phasor from 7200 V to a 120 V base."""
-	return abs(complex(str(value).replace('i', 'j'))) / 60.0
+def _substationBase(tree, swing, reg):
+	"""Phase-to-neutral voltage at the recorder, in volts."""
+	outputNode = next((obj for obj in tree.values() if obj.get('name') == reg['to']), {})
+	if outputNode.get('nominal_voltage'):
+		return _num(outputNode, 'nominal_voltage', 'V')
+	return _num(swing, 'nominal_voltage', 'V', 7200)
+
+
+def returnMag(value, nominalVoltage=7200):
+	"""Express the magnitude of a GridLAB-D voltage on a 120 V base."""
+	return 120.0 * abs(complex(str(value).replace('i', 'j'))) / nominalVoltage
 
 @neoMetaModel_test_setup
 def _tests():

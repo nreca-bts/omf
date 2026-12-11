@@ -62,7 +62,7 @@
 				<input type="text" id="rateIncrease" name="rateIncrease" value="{{allInputDataDict.rateIncrease}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label>Value of Solar Monthly Rate ($)</label>
+				<label>Value of Solar Rate ($/kWh)</label>
 				<input type="text" id="valueOfSolarRate" name="valueOfSolarRate" value="{{allInputDataDict.valueOfSolarRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
@@ -86,7 +86,7 @@
 				<input type="text" id="utilitySolarMonthlyCharge" name="utilitySolarMonthlyCharge" value="{{allInputDataDict.utilitySolarMonthlyCharge}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label>3rd Party Rate ($)</label>
+				<label>3rd Party Rate ($/kWh)</label>
 				<input type="text" id="ThirdPartyRate" name="ThirdPartyRate" value="{{allInputDataDict.ThirdPartyRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
@@ -102,7 +102,7 @@
 				<input type="text" id="comMonthlyCharge" name="comMonthlyCharge" value="{{allInputDataDict.comMonthlyCharge}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">
-				<label>Community Solar Rate ($/kWh)</label>
+				<label class="tooltip">Community Solar Rate ($/kWh)<span class="classic">Subscription charge for each kWh the subscribed array produces. Grid purchases use the retail rate.</span></label>
 				<input type="text" id="comRate" name="comRate" value="{{allInputDataDict.comRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput">

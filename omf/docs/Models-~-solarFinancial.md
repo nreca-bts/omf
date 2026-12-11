@@ -83,7 +83,7 @@ Enter `5` for 5%. After a run, use **Duplicate** to compare scenarios or **Share
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| First year energy cost ($/MWh) (`firstYearEnergyCostPPA`) | 57.5 | $/MWh | Price of a third-party PPA in year 1. A zero price leaves only the Distribution Adder. |
+| First year energy cost ($/MWh) (`firstYearEnergyCostPPA`) | 57.5 | $/MWh | Price of a third-party PPA in year 1. Enter zero if there is no PPA offer. The comparison then displays N/A. |
 | Annual Escalation Rate (%) (`annualEscRatePPA`) | 3 | %/year | Yearly escalation of the PPA price. |
 
 **Advanced Options**

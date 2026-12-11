@@ -4,7 +4,7 @@ as GridLAB-D files, OpenDSS files, and OMF feeder trees.
 """
 
 import datetime, copy, os, re, warnings, json, platform
-from functools import reduce
+from collections import deque
 from pathlib import Path
 import networkx as nx
 import omf
@@ -190,7 +190,7 @@ def adjustTime(tree, simLength, simLengthUnits, simStartDate):
 			# We're trying limitless for the time being.
 			# leaf['limit'] = str(simLength)
 			# Also, set the file since we're already inside this data structure.
-			if leaf['file'] == 'meterRecorder_XXX.csv':
+			if leaf.get('file') == 'meterRecorder_XXX.csv':
 				leaf['file'] = 'meterRecorder_' + leaf['name'] + '.csv'
 		elif 'argument' in leaf and leaf['argument'].startswith('minimum_timestep'):
 			leaf['argument'] = 'minimum_timestep=' + str(interval)
@@ -598,20 +598,18 @@ def _parseTokenList(tokenList):
 		current[key] = value
 	def listToString(listIn):
 		# Helper function to turn a list of strings into one string with some decent formatting.
-		if len(listIn) == 0:
-			return ''
-		else:
-			return reduce(lambda x,y:str(x)+' '+str(y),listIn[1:-1])
+		return ' '.join(listIn[1:-1])
 	# Tree variables.
 	tree = {}
 	guid = 0
 	guidStack = []
 	# Pop off a full token, put it on the tree, rinse, repeat.
-	while tokenList != []:
+	tokens = deque(tokenList)
+	while tokens:
 		# Pop, then keep going until we have a full token (i.e. 'object house', not just 'object')
 		fullToken = []
 		while fullToken == [] or fullToken[-1] not in ['{',';','}']:
-			fullToken.append(tokenList.pop(0))
+			fullToken.append(tokens.popleft())
 		# Work with what we've collected.
 		if fullToken[-1] == ';':
 			# Special case when we have zero-attribute items (like #include, #set, module).
@@ -632,13 +630,13 @@ def _parseTokenList(tokenList):
 		elif fullToken[0] == 'schedule':
 			# Special code for those ugly schedule objects:
 			while fullToken[-1] not in ['}']:
-				fullToken.append(tokenList.pop(0))
+				fullToken.append(tokens.popleft())
 			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':
 			# Special code for the weirdo class objects:
 			while fullToken[-1] not in ['}']:
-				fullToken.append(tokenList.pop(0))
+				fullToken.append(tokens.popleft())
 			tree[guid] = {'omftype':'class ' + fullToken[1],'argument':'{\n\t' + ' '.join(fullToken[3:-2]) + ';\n}'}
 			guid += 1
 		elif fullToken[-1] == '{':
@@ -692,8 +690,11 @@ def _dictToString(inDict):
 			clock_string += '\ttimezone ' + timezone + ';\n'
 		else:
 			warnings.warn('clock object did not have a timezone property', RuntimeWarning)
-		clock_string += '\tstarttime ' + inDict['starttime'] + ';\n' + '\tstoptime ' + inDict['stoptime'] + ';\n};\n'
-		return clock_string
+		start = 'starttime' if 'starttime' in inDict else 'timestamp'
+		for key in (start, 'stoptime'):
+			if key in inDict:
+				clock_string += f'\t{key} {inDict[key]};\n'
+		return clock_string + '};\n'
 	elif 'object' in inDict and inDict['object'] == 'schedule':
 		return 'schedule ' + inDict['name'] + ' {\n' + inDict['cron'] + '\n};\n'
 	elif 'object' in inDict:
@@ -718,53 +719,28 @@ def _deEmbedOnce(glmTree):
 	Note that this function only removes things embedded one level deep. The fullyDeEmbed runs this until
 	it can't deEmbed any more. 
 	'''
-	iterTree = copy.deepcopy(glmTree)
-	for x in iterTree:
-		for y in iterTree[x]:
-			if type(iterTree[x][y]) is dict and 'object' in iterTree[x][y]:
-				# set the parent and name attributes:
-				glmTree[x][y]['parent'] = glmTree[x]['name']
-				if 'name' in glmTree[x][y]:
-					pass
-				else:
-					glmTree[x][y]['name'] = glmTree[x]['name'] + glmTree[x][y]['object'] + str(y)
-				# check for key collision, which should technically be impossible:
-				if y in glmTree.keys():
-					print('KEY COLLISION!')
-					z = y
-					while z in glmTree.keys():
-						z += 1
-					# put the embedded object back up in the glmTree:
-					glmTree[z] = glmTree[x][y]
-				else:
-					# put the embedded object back up in the glmTree:
-					glmTree[y] = glmTree[x][y]
-				# delete the embedded copy:
-				del glmTree[x][y]
-			if type(iterTree[x][y]) is dict and 'omfEmbeddedConfigObject' in iterTree[x][y]:
-				configList = iterTree[x][y]['omfEmbeddedConfigObject'].split()
-				# set the name attribute and the parent's reference:
-				if 'name' in glmTree[x][y]:
-					pass
-				else:
-					glmTree[x][y]['name'] = glmTree[x]['name'] + configList[2] + str(y)
-				glmTree[x][y]['object'] = configList[2]
-				glmTree[x][configList[0]] = glmTree[x][y]['name']
-				# get rid of the omfEmbeddedConfigObject string:
-				del glmTree[x][y]['omfEmbeddedConfigObject']
-				# check for key collision, which should technically be impossible BECAUSE Y AND X ARE DIFFERENT INTEGERS IN [1,...,numberOfDicts]:
-				if y in glmTree.keys():
-					print('KEY COLLISION!')
-					z = y
-					while z in glmTree.keys():
-						z += 1
-					# put the embedded object back up in the glmTree:
-					glmTree[z] = glmTree[x][y]
-				else:
-					# put the embedded object back up in the glmTree:
-					glmTree[y] = glmTree[x][y]
-				# delete the embedded copy:
-				del glmTree[x][y]
+	for parentKey, parent in list(glmTree.items()):
+		for childKey, child in list(parent.items()):
+			if not isinstance(child, dict):
+				continue
+			if 'object' in child:
+				child['parent'] = parent['name']
+				if 'name' not in child:
+					child['name'] = parent['name'] + child['object'] + str(childKey)
+			elif 'omfEmbeddedConfigObject' in child:
+				parts = child.pop('omfEmbeddedConfigObject').split()
+				propertyName, kind = parts[0], parts[2]
+				child['object'] = kind
+				if 'name' not in child:
+					child['name'] = parent['name'] + kind + str(childKey)
+				parent[propertyName] = child['name']
+			else:
+				continue
+			# Embedded keys may already be occupied after an OMD editor reorders objects.
+			key = int(childKey)
+			while key in glmTree or str(key) in glmTree:
+				key += 1
+			glmTree[str(key) if isinstance(parentKey, str) else key] = parent.pop(childKey)
 
 
 def _phaseCount(phaseString):

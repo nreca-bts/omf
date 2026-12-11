@@ -228,14 +228,11 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 	'''
 	- Return the maximum hosting capacity at a single bus that is possible before a thermal violation or voltage violation is reached
 		- Report the limiting flags at the smallest tested size that violated either constraint.
-	- Special case: if a single bus experiences a violation at 1 kW, then this function will return 1 kW with thermally_limited == True and/or
-		voltage_limited == True. In this case, the hosting capacity isn't known. We only know it's < 1 kW
 	'''
-	# - Get lower and upper bounds for the hosting capacity of a single bus
-	thermally_limited = False
-	voltage_limited = False
-	lower_kw_bound = 1
-	upper_kw_bound = 1
+	if not math.isfinite(max_test_kw) or max_test_kw < 0:
+		raise ValueError('Maximum tested generation must be finite and nonnegative.')
+	lower_kw_bound = 0.0
+	upper_kw_bound = min(1.0, max_test_kw)
 	while True:
 		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, upper_kw_bound)
 		thermally_limited = results['thermally_limited']
@@ -293,27 +290,21 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 		raise ValueError(f'Bus {BUS_NAME} has no energized phases.')
 	# OpenDSS wye generators use line-to-line kV when there is more than one phase.
 	kv = dss.Bus.kVBase() * (math.sqrt(3) if len(phases) > 1 else 1)
-	tree = dssConvert.dssToTree(fullpath)
-	insertion_index = next((i for i, ob in enumerate(tree)
-		if ob['!CMD'] in ('makebuslist', 'calcvoltagebases', 'solve')), len(tree))
-	# Step through generator sizes, add to circuit, measure voltages.
-	new_tree = deepcopy(tree)
-	# Insert generator.
-	new_gen = {
-		'!CMD': 'new',
-		'object': f'generator.hostcap_{BUS_NAME}',
-		'bus1': BUS_NAME + ''.join(f'.{node}' for node in phases),
-		'kw': kwValue,
-		'pf': '1.0',
-		'conn': 'wye',
-		'phases': str(len(phases)),
-		'kv': kv,
-		'model': '1' }
-	# Make DSS and run.
-	new_tree.insert(insertion_index, new_gen)
-	trial = os.path.join(filedir, 'HOSTCAP.dss')
-	dssConvert.treeToDss(new_tree, trial)
-	runDSS(trial, strict=True)
+	# Add only the trial generator to the compiled circuit. A DSS input may
+	# redirect other files or already contain generators at the selected bus.
+	bus = dss.Bus.Name()
+	name = 'omf_hostcap'
+	existing = set(dss.Generators.AllNames())
+	while name in existing:
+		name += '_'
+	runDssCommand(f'new generator.{name} phases={len(phases)}', strict=True)
+	dss.Generators.Bus1(bus + ''.join(f'.{node}' for node in phases))
+	dss.Generators.kV(kv)
+	dss.Generators.kW(kwValue)
+	dss.Generators.PF(1.0)
+	dss.Solution.SolveSnap()
+	if not dss.Solution.Converged():
+		raise ValueError(f'OpenDSS power flow did not converge with {kwValue:g} kW at {bus}.')
 	# Calc max voltages.
 	runDssCommand(f'export voltages "{filedir}/volts.csv"', strict=True)
 	volt_df = pd.read_csv(f'{filedir}/volts.csv')

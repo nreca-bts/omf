@@ -47,8 +47,8 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
 | (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
 | (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
-| Financial Projection Length (years) (`projectionLength`) | 25 | years | Number of years in the cash-flow projection. Also passed to REopt as the analysis period. The tooltip states a range of 1 to 75. |
-| Discount Rate (%) (`discountRate`) | 1 | percent | Discount rate for the NPV. The form only accepts whole numbers from 1 to 999. |
+| Financial Projection Length (years) (`projectionLength`) | 25 | years | Number of years in the cash-flow projection. Also passed to REopt as the analysis period. Accepts 1 to 75 whole years. |
+| Discount Rate (%) (`discountRate`) | 1 | percent | Nonnegative annual discount rate for the NPV and the REopt offtaker. Fractional rates and zero are supported. |
 
 #### WTE Financial Inputs
 
@@ -72,7 +72,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Conversion Type (`conversion_type`) | 1 (Anaerobic Digestion (Biogas Product)) | choice | 1 = Anaerobic Digestion (Biogas Product), 2 = Plasma Gasification (Syngas Product). Not used in the calculation. |
-| Rated Generator Power Capacity (kW) (`existing_gen_kw`) | 20 | kW | Size of the generator, modeled in REopt as one existing generator. REopt is not allowed to add new generator capacity. |
+| Rated Generator Power Capacity (kW) (`existing_gen_kw`) | 20 | kW | Size of the generator, modeled in REopt as one existing generator. A rating of zero runs the grid-only case. REopt is not allowed to add new generator capacity. |
 
 ### Input file formats
 
@@ -157,17 +157,18 @@ The output sections appear in this order.
 | Energy Cost ($) | Sum over the month of hourly kWh x hourly rate. |
 | Adjusted Energy Cost ($) | The same, after the generator. |
 | Energy Cost Savings ($) | Energy Cost minus Adjusted Energy Cost. |
-| Total Cost of Service ($) | Energy Cost plus Demand Charge. |
-| Adjusted Total Cost of Service ($) | Adjusted Energy Cost plus Adjusted Demand Charge. |
+| Fixed and Minimum Bill Charges ($), original and adjusted | Fixed charge plus any amount required to meet the tariff minimum. Shown when applicable. |
+| Total Cost of Service ($) | Sum of energy, demand, fixed and minimum bill charges. |
+| Adjusted Total Cost of Service ($) | Same charges calculated after dispatch. |
 | Total Consumer Compensation ($) | Payment for generator output in that month. |
 | Program Startup and Operational Costs ($) | Ongoing operational cost each month, plus the startup and one-time operational costs in January. |
-| Total Utility Savings ($) | Demand Cost Savings plus Energy Cost Savings. |
+| Total Utility Savings ($) | Original total bill minus adjusted total bill. |
 | Total Utility Costs ($) | Consumer compensation plus startup and operational costs. |
 | Net Utility Savings ($) | Total Utility Savings minus Total Utility Costs. |
 
 **Cash Flow Projection.** A column chart by year after installation: *Utility Savings* (positive), *Utility Costs* (negative) and a *Cumulative Return* line (running sum of net savings). The chart title shows the NPV in dollars and the SPP in years. It shows “No payback” if annual savings do not exceed recurring costs.
 
-**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). If the generator never runs, the chart is replaced by the message "No DER technologies were specified or built by the model."
+**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). A separate series shows the change in minimum bill charges when the minimum limits savings. If the generator never runs, the chart is replaced by the message "No DER technologies were specified or built by the model."
 
 The raw output files include the REopt input scenario (`reopt_input_scenario.json`), REopt's results (`results.json`), the saved input files, `random_seeds.csv`, and standalone Plotly copies of the two demand charts (`Plot_NewDemand.html`, `Plot_DerServingLoadOverview.html`).
 
@@ -176,8 +177,8 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 1. **Input checks and calendar.** The demand curve must contain exactly 8760 values. Hourly timestamps are built for the Year input; for a leap year, February 29 is kept and December 31 is dropped. Fixed hour ranges mark the start and end of each month.
 2. **Tariff.**
    - CSV route (checkbox unticked): the hourly energy rate curve (8760 values) and 12 monthly demand rates are read and sent to REopt as `tou_energy_rates_per_kwh` and `monthly_demand_rates`.
-   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (an hour that crosses a monthly kWh threshold is split between the applicable tiers). The JSON is sent to REopt as `urdb_response`.
-3. **REopt run.** The REopt scenario contains the site latitude and longitude, the hourly demand as the electric load, the tariff, an analysis period equal to the projection length, and a generator with:
+   - JSON route (checkbox ticked): an hourly energy rate array is built from the weekday/weekend schedules, the rate periods and any kWh tiers (an hour that crosses a monthly kWh threshold is split between the applicable tiers). The JSON is sent to REopt as `urdb_response`. The billing report includes the first-meter fixed charge and any minimum bill. A daily charge applies to the modeled days in each month. An annual fixed charge is spread over 12 months. Any shortfall against an annual minimum is charged in December. For URDB v3 files, the report applies both `minmonthlycharge` and `annualmincharge` when present. A modern `mincharge` with a supported `minchargeunits` takes precedence, including an explicit zero.
+3. **REopt run.** The REopt scenario contains the site latitude and longitude, the hourly demand as the electric load, the tariff, the entered projection length and discount rate, and a generator with:
    - existing capacity = Rated Generator Power Capacity (one unit), with new capacity fixed at 0 kW;
    - allowed to run at any time, not only during outages;
    - fuel available fixed at 22,180 (REopt reads this as gallons);
@@ -193,12 +194,13 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 7. **Costs.**
    - For each month, add the payment per kWh delivered to the load and the payment per hour of positive generation. The annual cost is the sum of those monthly payments.
    - Operational costs = ongoing $/month x 12 each year, plus the one-time amount in year 1. Startup costs are added in year 1.
-8. **Savings over time.** Year-1 utility savings (energy plus demand) are repeated unchanged for every year of the projection, as are the recurring costs.
+8. **Savings over time.** Year-1 utility savings (original bill minus adjusted bill) are repeated unchanged for every year of the projection, as are the recurring costs.
 9. **NPV and payback.** NPV subtracts startup and one-time operational costs at installation and discounts each year’s net operating savings from year end. SPP = (startup costs + one-time operational costs) / (year-1 savings - year-1 recurring costs).
 
 ## Assumptions and Limitations
 
 - The gas production curve and Conversion Type do not affect the results. Generator fuel availability is fixed at 22,180 units, and the $/cubic-foot gas cost is passed to REopt as a $/gallon fuel cost. REopt's generic (diesel-style) generator model stands in for a biogas or syngas generator.
+- The bill report applies daily and monthly minimums to each billing month. For dispatch, REopt converts daily charges using 30.4375 days per month and applies the largest annualized minimum. The report uses the modeled calendar days and applies each monthly minimum separately, so dispatch and reported bills can differ.
 - Savings and costs are the same every year after year 1: no load growth, rate escalation, or equipment degradation is modeled.
 - `random_seeds.csv` is not cleared between runs, so it grows with one line per run.
 - The model needs Julia and REopt.jl. The first run installs Julia and builds the REopt system image, which can take a long time. REopt may contact NREL web services during a run, so the server should have internet access.
