@@ -297,7 +297,9 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	existing = set(dss.Generators.AllNames())
 	while name in existing:
 		name += '_'
-	runDssCommand(f'new generator.{name} phases={len(phases)}', strict=True)
+	# GenMult describes the existing fleet. The added kW must be tested in full,
+	# including on feeders whose scheduled generation is currently zero.
+	runDssCommand(f'new generator.{name} phases={len(phases)} status=fixed', strict=True)
 	dss.Generators.Bus1(bus + ''.join(f'.{node}' for node in phases))
 	dss.Generators.kV(kv)
 	dss.Generators.kW(kwValue)
@@ -465,12 +467,19 @@ def _activeDevices(tree):
 
 
 def get_meter_buses(dss_file):
-	''' return all bus names which have loads attached (i.e. meter buses.)'''
-	tree = dssConvert.dssToTree(dss_file)
-	meters = [x for x in _activeDevices(tree) if x['object'].startswith('load.')]
-	bus_names = [x['bus1'] for x in meters if 'bus1' in x]
-	just_name_no_conn = [x.split('.')[0] for x in bus_names]
-	return just_name_no_conn
+	"""Find connected loads after DSS resolves redirects, bus aliases and edits."""
+	circuit = dss.NewContext()
+	circuit.Basic.AllowChangeDir(False)
+	circuit.Text.Command(f'redirect "{os.path.abspath(dss_file)}"')
+	buses = []
+	index = circuit.Loads.First()
+	while index:
+		load = circuit.CktElement
+		if load.Enabled() and any(not load.IsOpen(1, i) for i in range(1, load.NumPhases() + 1)):
+			buses.append(load.BusNames()[0].partition('.')[0])
+		index = circuit.Loads.Next()
+	return buses
+
 
 def _busNames(tree):
 	"""Collect buses in circuit order, independent of optional setbusxy records."""
