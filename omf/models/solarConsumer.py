@@ -116,7 +116,13 @@ def tjCode(inputs, outData):
 	def payback(bills, upfront):
 		balance = upfront
 		for i, (base, bill) in enumerate(zip(monthlyBillsBaseCase, bills)):
+			# Equal rates can give slightly different totals when grid and solar
+			# purchases are billed separately. Ignore only floating-point noise.
+			if math.isclose(base, bill, rel_tol=1e-12, abs_tol=1e-9):
+				continue
 			savings = base - bill
+			if savings > 0 and math.isclose(savings, balance, rel_tol=1e-12, abs_tol=1e-9):
+				return (i + 1) / 12
 			if savings > 0 and savings >= balance:
 				return (i + balance / savings) / 12
 			balance -= savings

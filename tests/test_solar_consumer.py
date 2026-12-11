@@ -28,6 +28,19 @@ class ConsumerBillingTests(unittest.TestCase):
         self.assertEqual(better['sppRoof'], 1.5 / 12)
         self.assertEqual(self.bills([100] * 12, ThirdPartyRate=.10)['spp3rdParty'], 0)
 
+    def test_equal_rates_do_not_pay_back_on_roundoff(self):
+        # 2499 kWh from the grid plus 501 kWh at the same rate costs exactly $450.
+        result = self.bills([501] * 12, retailCost=.15, ThirdPartyRate=.15,
+                            comRate=.15, comMonthlyCharge=0, comUpfrontCosts=0)
+        for name in ('3rdParty', 'ComS'):
+            self.assertAlmostEqual(result['totalSavedBy' + name], 0)
+            self.assertIsNone(result['spp' + name])
+
+    def test_exact_final_month_payback(self):
+        # Twelve months of 502 kWh at $0.11/kWh cover a $662.64 purchase.
+        result = self.bills([502] * 12, roofUpfrontCosts=662.64)
+        self.assertEqual(result['sppRoof'], 1)
+
     def test_grid_fuel_mix_is_a_percentage(self):
         with patch.object(solar.weather, 'nlr_get_nsrdb_data') as weather:
             for percent in (-1, 120, 'NaN'):
