@@ -34,12 +34,12 @@ _System Parameters_
 2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`).
     * Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a copy of the IEEE/Iowa 240-bus feeder with coordinates moved to Florida.
     * A feeder can be converted from DSS format in the feeder editor by clicking File &rarr; OpenDSS conversion 
-    * Feeder requirements: every load needs `latitude` and `longitude` (used to find its census blockgroup) and enough power data to compute kVA (`kw` and `kvar`, `kw` and `pf`, or `kva` and `pf`). The feeder must contain a bus named `source`, which is used to compute each element's distance from the source. The default feeder is an OpenDSS feeder converted to OMD.
+    * Feeder requirements: every enabled load needs `latitude` and `longitude` (used to find its census blockgroup) and enough power data to compute kVA (`kw` and `kvar`, `kw` and `pf`, or `kva` and `pf`). The feeder must contain a bus or voltage source named `source`, which is used to compute each element's distance from the source. The default feeder is an OpenDSS feeder converted to OMD.
 3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `restorationLoads.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * The primary use of this file in Resilient Community is to determine which loads are labeled `residential` (not case-sensitive) under the `Business Type` column. The format was chosen to match the format of the same input in the [Restoration model.](Models-~-restoration.md)
-    * This file is required and must contain exactly one entry for every load on the feeder (matched on `Load Name`). A load with no entry or with more than one entry stops the run with an error.
+    * This file is required and must contain exactly one entry for every enabled load on the feeder (matched on `Load Name`). A load with no entry or with more than one entry stops the run with an error.
 4. An **Equipment Lifetime (.csv file)** (stored as `input_equipLife.csv`, named in `equipLifeDataFileName`; name shown in `equipLifeFileName`), specifying the percentage of the way through the planned usable lifetime and the average restoration time for each piece of equipment listed. 
     * This is a CSV with the header: \
     `equipment name,% through planned usable lifetime,avg hrs to restore`
@@ -56,7 +56,8 @@ _System Parameters_
 _Include In Analysis_
 
 7. The choice to include **Lines** (`lines`), **Transformers** (`transformers`), and **Fuses** (`fuses`) in the analysis (Yes or No; default Yes for all three). Equipment included in the analysis will have criticality metrics calculated for them which can be viewed in their map tooltips and in the Equipment Data Table model output. 
-    * Buses are always included in the analysis, while Lines, Transformers, and Fuses are optional. 
+    * Buses are always included in the analysis, while Lines, Transformers, and Fuses are optional. Disabled equipment and loads are excluded.
+    * The model traces radial branches away from the source, regardless of terminal order. Parallel phases share a downstream bus. On a loop the model follows the supplied branch directions, so check those directions before interpreting downstream scores. A fuse controls its switched branch or, if unspecified, its monitored branch.
 
 _Outage Impact Potential (OIP)_
 
