@@ -29,6 +29,7 @@ from omf.models.__neoMetaModel__ import *
 from omf.solvers.opendss import *
 from omf.comms import *
 from omf.solvers.opendss.dssConvert import *
+from omf.solvers.opendss.dssConvert import _windingEnds
 from omf.solvers.opendss.dssConvert import _dssToOmd_toBeTested as dssToOmd
 from omf.solvers.opendss.dssConvert import _evilDssTreeToGldTree_toBeTested as evilDssTreeToGldTree
 from omf.solvers.opendss.dssConvert import _treeToDss_toBeTested as treeToDss
@@ -398,7 +399,6 @@ def _sectionGraph(omd):
 		if not _enabled(ob):
 			continue
 		if 'from' in ob and 'to' in ob:
-			start, end = ob['from'], ob['to']
 			isSwitch = str(ob.get('switch', '')).strip().lower() in ('y', 'yes', 't', 'true', '1')
 			units = str(ob.get('units', 'ft')).lower()
 			if units not in _FEET_PER_UNIT:
@@ -406,7 +406,8 @@ def _sectionGraph(omd):
 			length = float(ob.get('length', 0)) * _FEET_PER_UNIT[units]
 			if not math.isfinite(length) or length < 0:
 				raise ValueError(f'Invalid line length on {ob.get("name", key)}.')
-			graph.add_edge(start, end, key=key, weight=length, switch=isSwitch)
+			for terminal, _ in _windingEnds(ob)[1:]:
+				graph.add_edge(ob['from'], ob[terminal], key=key, weight=length, switch=isSwitch)
 		elif 'parent' in ob and 'name' in ob:
 			# OpenDSS names are unique only within an object class. A load can
 			# share a name with a bus elsewhere without connecting those buses.
@@ -1146,7 +1147,7 @@ def makeEquipmentDict(pathToOmd, omd, sectionsDict, loadDict, equipmentList):
 	for _, end, key in digraph.edges(keys=True):
 		ob = tree[key]
 		if 'from' in ob and 'to' in ob:
-			branchEnds[f"{ob['object']}.{ob['name']}".lower()] = end
+			branchEnds.setdefault(f"{ob['object']}.{ob['name']}".lower(), []).append(end)
 
 	equipmentDict = {}
 	for ob in tree.values():
@@ -1155,19 +1156,22 @@ def makeEquipmentDict(pathToOmd, omd, sectionsDict, loadDict, equipmentList):
 			continue
 		obKey = f'{kind}.{name}'
 		if kind == 'bus':
-			start = name
+			starts = [name]
 		elif kind == 'fuse' and 'to' not in ob:
 			# OpenDSS fuses control another branch. The OMD converter
 			# strips the default line class from monitoredobj.
 			target = (ob.get('switchedobj') or ob.get('monitoredobj', '')).lower()
-			start = branchEnds.get(target, branchEnds.get('line.' + target))
+			starts = branchEnds.get(target, branchEnds.get('line.' + target, []))
 		else:
-			start = branchEnds.get(obKey.lower())
-		equip = equipmentDict[obKey] = dict(ob, section=sectionsDict.get(start),
-			downlineObs=set(), downlineLoads=set())
-		if start not in digraph or start not in sectionsDict:
-			continue
-		for node in nx.descendants(digraph, start):
+			starts = branchEnds.get(obKey.lower(), [])
+		equip = equipmentDict[obKey] = dict(ob, section=None, downlineObs=set(), downlineLoads=set())
+		# Several windings may share a bus or reach the same load.
+		descendants = set()
+		for start in starts:
+			if start in digraph and start in sectionsDict:
+				equip['section'] = sectionsDict[start]
+				descendants.update(nx.descendants(digraph, start))
+		for node in descendants:
 			downstream = '.'.join(node) if isinstance(node, tuple) else f'bus.{node}'
 			equip['downlineObs'].add(downstream)
 			if downstream.startswith('load.'):

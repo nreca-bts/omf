@@ -87,3 +87,19 @@ class ResilientCommunityPowerTests(unittest.TestCase):
             resilientCommunity.createColorCSVBlockGroup(folder, {}, {'line.branch.1': scores, 'line.branch.2': scores})
             table = pd.read_csv(Path(folder) / 'color_by.csv', index_col=0)
             self.assertEqual(list(table.index), ['branch.1', 'branch.2'])
+
+    def test_multiwinding_transformer_serves_each_load_once(self):
+        tree = {
+            '1': dict(object='bus', name='source'),
+            '2': dict(object='bus', name='a'),
+            '3': dict(object='bus', name='b'),
+            '4': {'object': 'transformer', 'name': 'bank', 'from': 'source', 'to': 'a', 'to2': 'a', 'to3': 'b'},
+            '5': dict(object='load', name='one', parent='a'),
+            '6': dict(object='load', name='two', parent='b'),
+        }
+        omd = {'tree': tree}
+        sections, distances, _ = resilientCommunity.runSections(None, omd)
+        self.assertEqual(distances['two'], 0)
+        equipment = resilientCommunity.makeEquipmentDict(None, omd, sections, {}, ['bus', 'transformer'])
+        for name in ('bus.source', 'transformer.bank'):
+            self.assertEqual(equipment[name]['downlineLoads'], {'load.one', 'load.two'})
