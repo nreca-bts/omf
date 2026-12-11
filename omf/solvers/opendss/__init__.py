@@ -611,29 +611,19 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 	G.add_edges_from( edges )
 
 	# new object=transformer.reg1 buses=[650.1,rg60.1] phases=1 bank=reg1 xhl=0.01 kvas=[1666,1666] kvs=[2.4,2.4] %loadloss=0.01
-	transformers = [x for x in tree if x.get('object', 'N/A').startswith('transformer.')]
-	transformer_name = [x.split('.')[1] for x in [x['object'] for x in transformers if 'object' in x]]
+	transformers = [x for x in tree if 'buses' in x and x['object'].startswith(('transformer.', 'autotrans.'))]
+	transformer_name = [x['object'].split('.', 1)[1] for x in transformers]
 	transformer_buses_string = [x['buses'] for x in transformers if 'buses' in x] #['x.y,x.y,x.y']
 	transformer_bus_names_full_conn = [ x.strip('[]').split(',') for x in transformer_buses_string] #['x.y', 'x.y', 'x.y']
 	transformer_buses_names_only = [[prefix.split('.')[0].strip() for prefix in sublist.strip('[]').split(',')] for sublist in transformer_buses_string] #['x', 'x', 'x']
 	transformer_edges = []
 	for buses_full_conn, buses_name_only, transformer_name in zip(transformer_bus_names_full_conn, transformer_buses_names_only, transformer_name ):
-		# new object=transformer.t_3160 windings=3 buses=[bus3160.3.0,t_bus3160_l.1.0,t_bus3160_l.0.2] phases=1 xhl=2.76 xht=2.76 xlt=1.84 conns=[wye,wye,wye] kvs=[7.9677,0.12,0.12] kvas=[25,25,25] taps=[1,1,1] %rs=[0.7,1.4,1.4]
-		# [bus3160.3.0,t_bus3160_l.1.0,t_bus3160_l.0.2]
-		# [bus3160, t_bus3160_l]
-		if len(buses_name_only) == 2:
-			bus0 = buses_name_only[0]
-			bus1 = buses_name_only[1]
-			bus1_full_conn_name = buses_full_conn[1]
-			transformer_edges.append ( (bus0, bus1, {'object': 'transformer', 'transformer_name': transformer_name, 'transformer_1': bus1_full_conn_name }) )
-		elif len(buses_name_only) == 3:
-			# A center-tapped service shares a secondary bus. A tertiary can have its own.
-			primary, secondary, tertiary = buses_name_only
-			for bus in dict.fromkeys((secondary, tertiary)):
-				transformer_edges.append((primary, bus, {
-					'object': 'transformer', 'transformer_name': transformer_name,
-					'transformer_1': buses_full_conn[1], 'transformer_2': buses_full_conn[2]}))
-		# Need to make this bullet proof for any number of transformers
+		# A center-tapped service can share a secondary bus. Every other
+		# winding can serve independent loads, including the fourth and later.
+		terminals = {f'transformer_{i}': conn for i, conn in enumerate(buses_full_conn[1:], 1)}
+		for bus in dict.fromkeys(buses_name_only[1:]):
+			transformer_edges.append((buses_name_only[0], bus, {
+				'object': 'transformer', 'transformer_name': transformer_name, **terminals}))
 	G.add_edges_from( transformer_edges )
 
 	if fullData:

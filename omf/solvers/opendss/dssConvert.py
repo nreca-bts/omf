@@ -327,7 +327,7 @@ def _dss_command_rows(line):
 			value = value.lower()
 		if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
 			value = value.strip('"\'')
-		if key == 'wdg' and command in ('new', 'edit') and base.get('object', '').startswith('transformer.'):
+		if key == 'wdg' and command in ('new', 'edit') and base.get('object', '').startswith(('transformer.', 'autotrans.', 'xfmrcode.')):
 			row = {'!CMD': 'edit', 'object': base['object']}
 			windings.append(row)
 		row[key] = value
@@ -476,12 +476,12 @@ def evilDssTreeToGldTree(dssTree):
 						'!FROCODE': froCode, '!TOCODE': toCode
 					}
 					bus_names.extend([fro, to])
-					if len(bb)==3:
-						b3 = bb[2]
-						to2, to2Code = _splitBus(b3)
-						gldobj['!TO2CODE'] = to2Code
-						gldobj['to2'] = to2
-						bus_names.append(to2)
+					# Each additional winding has its own terminal and node suffix.
+					for i, terminal in enumerate(bb[2:], 2):
+						bus, nodes = _splitBus(terminal)
+						gldobj[f'to{i}'] = bus
+						gldobj[f'!TO{i}CODE'] = nodes
+						bus_names.append(bus)
 					gldTree[str(g_id)] = gldobj
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','buses','!CMD'])
 				elif 'bus' in ob:
@@ -742,6 +742,19 @@ def _evilDssTreeToGldTree_toBeTested(dssTree):
 		#warnings.warn(f"Buses without coordinates:{no_coord_buses}")
 	return gldTree
 
+_ELEMENT_CONTROLS = ('capcontrol', 'energymeter', 'monitor', 'sensor', 'storagecontroller', 'gendispatcher')
+
+
+def _windingEnds(ob):
+	"""OMD terminal names and their optional DSS node suffixes in winding order."""
+	ends = [('from', '!FROCODE'), ('to', '!TOCODE')]
+	i = 2
+	while ob.get(f'to{i}'):
+		ends.append((f'to{i}', f'!TO{i}CODE'))
+		i += 1
+	return ends
+
+
 def evilGldTreeToDssTree(evil_gld_tree):
 	''' Inverse frontend to DSS converter. Still evil. '''
 	dssTree = []
@@ -759,7 +772,7 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					'y': ob['latitude']
 				}
 				dssTree.append(new_ob)
-			elif 'from' in ob and 'to' in ob and ob.get('object') != 'transformer':
+			elif 'from' in ob and 'to' in ob and ob.get('object') not in ('transformer', 'autotrans'):
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],
@@ -768,12 +781,11 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				}
 				_extend_with_exc(ob, new_ob, ['!CMD','from','to','name','object','latitude','longitude','!FROCODE', '!TOCODE'])
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'transformer' and 'from' in ob:
-				ends = [('from', '!FROCODE'), ('to', '!TOCODE')]
-				if ob.get('to2'):
-					ends.append(('to2', '!TO2CODE'))
+			elif ob.get('object') in ('transformer', 'autotrans') and 'from' in ob:
+				ends = _windingEnds(ob)
 				buses = '[' + ','.join(_dss_name(ob[bus] + ob.get(code, '')) for bus, code in ends) + ']'
-				exclist = ['!CMD','from','to','to2','name','object','latitude','longitude','!FROCODE','!TOCODE','!TO2CODE','windings']
+				exclist = ['!CMD','name','object','latitude','longitude','windings']
+				exclist.extend(field for end in ends for field in end)
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],
@@ -792,25 +804,8 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					new_ob['bus'] = ob['parent'] + ob.get('!CONNCODE', '')
 				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'capcontrol':
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob.get('name',''),
-					'element': ob['parent'] + ob.get('!CONNCODE', '')
-				}
-				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
-				dssTree.append(new_ob)
-			elif ob.get('object') == 'energymeter':
-				#TODO this block of code is the same as 'capcontrol' above. Consider combining.
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob.get('name',''),
-					'element': ob['parent'] + ob.get('!CONNCODE', '')
-				}
-				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
-				dssTree.append(new_ob)
-			elif ob.get('object') == 'monitor':
-				#TODO this block of code is the same as 'capcontrol' above. Consider combining.
+			elif ob.get('object') in _ELEMENT_CONTROLS and 'parent' in ob:
+				# These devices reference a circuit element, not a bus.
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob.get('name',''),
@@ -884,10 +879,12 @@ def dssToOmd(dssFilePath, omdFilePath, RADIUS=0.0002, write_out=True):
 		if ob['object'] == 'capcontrol':
 			capacitor = objects.get(('capacitor', ob['capacitor']), {})
 			parent = capacitor.get('parent', capacitor.get('from'))
-		elif ob['object'] in ('energymeter', 'monitor'):
+		elif ob['object'] in _ELEMENT_CONTROLS:
 			target = objects.get(tuple(parent.split('.', 1)), {})
 			terminal = str(ob.get('terminal', '1'))
-			endpoint = {'1': 'from', '2': 'to', '3': 'to2'}.get(terminal)
+			endpoint = {'1': 'from', '2': 'to'}.get(terminal)
+			if terminal.isdigit() and int(terminal) >= 3:
+				endpoint = f'to{int(terminal) - 1}'
 			parent = target.get(endpoint, target.get('parent'))
 		bus = objects.get(('bus', parent))
 		if bus is not None:
@@ -971,19 +968,21 @@ def _dssToOmd_toBeTested(dssFilePath, omdFilePath, RADIUS=0.0002, write_out=True
 
 def omdToTree(omdFilePath):
 	''' Get a nice opendss tree in memory from an OMD. '''
-	omd = json.load(open(omdFilePath))
+	with open(omdFilePath) as file:
+		omd = json.load(file)
 	evil_tree = omd.get('tree',{})
 	dss_tree = evilGldTreeToDssTree(evil_tree)
 	return dss_tree
 
 def dss_to_networkx(dssFilePath, tree=None, omd=None):
 	''' Return a networkx directed graph from a dss file. If tree is provided, build graph from that instead of the file. '''
-	if tree == None:
+	if omd is None and tree is None:
 		tree = dssToTree(dssFilePath)
-	if omd == None:
+	if omd is None:
 		omd = evilDssTreeToGldTree(tree)
 	# Gather edges, leave out source and circuit objects
-	edges = [(ob['from'],ob['to']) for ob in omd.values() if 'from' in ob and 'to' in ob]
+	edges = [(ob['from'], ob[end]) for ob in omd.values() if 'from' in ob and 'to' in ob
+		for end, _ in _windingEnds(ob)[1:]]
 	edges_sub = [
 		(ob['parent'],ob['name']) for ob in omd.values()
 		if 'name' in ob and 'parent' in ob and ob.get('object') not in ['circuit', 'vsource']

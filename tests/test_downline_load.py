@@ -43,3 +43,14 @@ close object=line.l term=1
 open object=line.tie term=1
 """)
         self.assertEqual(result, {'source': 7, 'b': 7, 'c': 30})
+
+    def test_downline_load_includes_autotransformers_and_later_windings(self):
+        result = downline("""new circuit.test bus1=source
+new autotrans.a windings=2 buses=[source,primary]
+new transformer.t windings=4 buses=[primary,north,south,east]
+new load.a bus1=north kw=3
+new load.b bus1=south kw=5
+new load.c bus1=east kw=12
+""")
+        self.assertEqual(result['primary'], 20)
+        self.assertEqual(result['source'], 20)
