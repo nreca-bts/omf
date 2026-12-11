@@ -10,13 +10,16 @@ from matplotlib import pyplot as plt
 import matplotlib.cm as cm
 import networkx as nx
 import numpy as np
+from scipy.sparse.linalg import splu
 from pypower.api import ppoption, runpf
 from pypower.ext2int import ext2int
 from pypower.int2ext import int2ext
+from pypower.makeB import makeB
+from pypower.makeSbus import makeSbus
 from pypower.makeYbus import makeYbus
 from pypower.pfsoln import pfsoln
 from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, QT
-from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
+from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, VM, VA
 from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG
 from omf import transmission as network
 from omf.models import __neoMetaModel__
@@ -47,10 +50,8 @@ def _solverOptions(inputs):
 	return options, int(limits) if mode == 'AC' else 0
 
 
-def _fixedVoltageSolution(case):
-	"""Evaluate AC injections when every energized bus has a fixed voltage and angle."""
-	# PYPOWER's iterative methods cannot take a norm of an empty mismatch
-	# vector. Use its usual network and dispatch calculations at the known V.
+def _fixedVoltageSolution(case, options):
+	"""Solve AC cases with fixed voltage magnitudes and no PQ mismatches."""
 	branch = case['branch']
 	branch = np.pad(branch, ((0, 0), (0, max(0, QT + 1 - branch.shape[1]))))
 	internal = ext2int({**case, 'branch': branch})
@@ -58,12 +59,28 @@ def _fixedVoltageSolution(case):
 	bus[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
 	voltage = bus[:, VM] * np.exp(1j * np.deg2rad(bus[:, VA]))
 	admittance = makeYbus(base, bus, branch)
+	ref = np.flatnonzero(bus[:, BUS_TYPE] == REF)
+	pv = np.flatnonzero(bus[:, BUS_TYPE] == PV)
+	if len(pv):
+		# PYPOWER's fast-decoupled solver takes a norm of an empty Q vector
+		# without PQ buses. Only its P iteration is needed to solve PV angles.
+		bp, _ = makeB(base, bus, branch, options['PF_ALG'])
+		solver = splu(bp[pv][:, pv].tocsc())
+		target = makeSbus(base, bus, gen).real
+		for iteration in range(options['PF_MAX_IT_FD'] + 1):
+			injection = (voltage * (admittance[0] @ voltage).conj()).real
+			mismatch = (injection[pv] - target[pv]) / bus[pv, VM]
+			if np.linalg.norm(mismatch, np.inf) < options['PF_TOL']:
+				break
+			if iteration == options['PF_MAX_IT_FD']:
+				return None, False
+			voltage[pv] *= np.exp(-1j * solver.solve(mismatch))
 	internal['bus'], internal['gen'], internal['branch'] = pfsoln(
-		base, bus, gen, branch, *admittance, voltage, np.arange(len(bus)), [], [])
+		base, bus, gen, branch, *admittance, voltage, ref, pv, [])
 	results = int2ext(internal)
 	offline = results['order']['gen']['status']['off']
 	results['gen'][np.ix_(offline, [PG, QG])] = 0
-	return results
+	return results, True
 
 
 def _solve(case, graph, options, limits):
@@ -80,16 +97,19 @@ def _solve(case, graph, options, limits):
 				raise ValueError('Each generator needs Qmin less than or equal to Qmax.')
 			groups.setdefault(gen[i, GEN_BUS], []).append(i)
 	limited = []
+	controlled = [REF, PV] if options['PF_ALG'] in (2, 3) else [REF]
+	online = gen[gen[:, GEN_STATUS] > 0, GEN_BUS]
 	while True:
-		if (not options['PF_DC'] and np.isin(bus[:, BUS_TYPE], [REF, NONE]).all() and
-				np.isin(bus[bus[:, BUS_TYPE] == REF, BUS_I], gen[gen[:, GEN_STATUS] > 0, GEN_BUS]).all()):
-			results, success = _fixedVoltageSolution(case), True
-		else:
-			results, success = runpf(case, options)
+		active = bus[bus[:, BUS_TYPE] != NONE]
+		solver = runpf
+		if (not options['PF_DC'] and np.isin(active[:, BUS_TYPE], controlled).all() and
+				np.isin(active[:, BUS_I], online).all()):
+			solver = _fixedVoltageSolution
+		results, success = solver(case, options)
 		if not success and not options['PF_DC']:
 			bus[:, VM] = 1
 			bus[bus[:, BUS_TYPE] != REF, VA] = 0
-			results, success = runpf(case, options)
+			results, success = solver(case, options)
 		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
 			raise ValueError('Power flow did not converge. Check the network and solver settings.')
 		if not limits:
@@ -170,8 +190,11 @@ def work(modelDir, inputDict):
 	genAtBus = gen[:, GEN_BUS, None] == bus[:, BUS_I]
 	bus_labels = [f'bus{int(x) - 1}' for x in bus[:, BUS_I]]
 	volt_amounts = [None if offline else float(v) for offline, v in zip(off, bus[:, VM])]
-	pow_amounts = np.where(off, 0, bus[:, PD] + bus[:, GS] * bus[:, VM]**2 - gen[:, PG] @ genAtBus).tolist()
-	react_amounts = np.where(off, 0, bus[:, QD] - bus[:, BS] * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
+	# Only original bus shunts are local demand. The solver also represents
+	# CIM transformer core losses and line leakage as equivalent shunts.
+	gs, bs = np.array([[float(b['Gs']), float(b['Bs'])] for b in networkJson['bus'].values()]).T
+	pow_amounts = np.where(off, 0, bus[:, PD] + gs * bus[:, VM]**2 - gen[:, PG] @ genAtBus).tolist()
+	react_amounts = np.where(off, 0, bus[:, QD] - bs * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
 	if options['PF_DC']:
 		react_amounts = [None] * len(bus)
 	outData['tableData'] = {

@@ -12,14 +12,15 @@ class SolarCashFlowTests(unittest.TestCase):
         # A 2 kW available peak is clipped to 1 kW for one hour each day.
         index = pd.date_range('2019-01-01 00:30', periods=8760, freq='h')
         self.hourly = pd.DataFrame({'ac': (index.hour == 23) * 2000.0}, index=index)
-        self.inputs = dict(modelType='solarFinancial', inverterSize='1', simStartDate='2024-12-31',
+        self.inputs = dict(modelType='solarFinancial', inverterSize='1', acWiring='100', simStartDate='2024-12-31',
                            simLength='1', simLengthUnits='days', lifeSpan='2', degradation='10',
                            retailCost='1', installCost='500', omCost='10', discountRate='5',
                            srecCashFlow='100, 25.50, 999')
 
     def simulate(self, **options):
-        with patch.object(solar, '_pvwatts', return_value=({}, self.hourly)):
+        with patch.object(solar, '_pvwatts', return_value=({}, self.hourly)) as pv:
             result = solar.work(None, dict(self.inputs, **options))
+        self.design = pv.call_args.args[1]
         json.dumps(result, allow_nan=False)
         return result
 
@@ -48,6 +49,16 @@ class SolarCashFlowTests(unittest.TestCase):
         self.assertAlmostEqual(result['NPV'], -500 + 455 / 1.05 + 344 / 1.05**2)
         factor = 1 + result['IRR']
         self.assertAlmostEqual(-500 + 455 / factor + 344 / factor**2, 0)
+
+    def test_wiring_and_downtime_reduce_even_clipped_output(self):
+        result = self.simulate(acWiring='90', sysAvail='80', simLengthUnits='hours', simLength='24')
+        self.assertAlmostEqual(self.design['losses'], 100 * (1 - .98 * .995 * .98 * .95))
+        self.assertAlmostEqual(result['InvClipped'][23], 720)
+        self.assertAlmostEqual(result['powerOutputAc'][23], 1440)
+        self.assertAlmostEqual(result['percentClipped'], 50)
+        self.assertAlmostEqual(result['oneYearGenerationWh'], 365 * 720)
+        self.assertAlmostEqual(result['lifeGenerationDollars'][1], 365 * .72)
+        self.assertEqual(self.simulate(sysAvail='0')['oneYearGenerationWh'], 0)
 
     def test_no_cost_or_no_return_is_json_safe(self):
         result = self.simulate(installCost='0', omCost='0', srecCashFlow='')

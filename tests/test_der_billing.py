@@ -151,3 +151,39 @@ class BillingTests(unittest.TestCase):
                         self.assertAlmostEqual(gallons * gen['fuel_cost_per_gallon'], 1000 * price)
                         self.assertAlmostEqual(gallons * gen['fuel_higher_heating_value_kwh_per_gal']
                                                * gen['electric_efficiency_full_load'], 1000 * btu / 3412 * efficiency)
+
+    def test_thermal_fleets_can_only_shed_remaining_site_load(self):
+        load, output, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[0], output[0], charge[1] = 10, 7, 2
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .20}]])
+        demands = []
+
+        def dispatch(inputs, demand, *args):
+            # Each independent fleet can shed up to 4 kW in either hour.
+            demands.append((inputs['load_type'], demand[:2]))
+            power = [-min(4, kw) for kw in demand]
+            return power, [0] * 8760, '1'
+
+        with patch.object(der.vb, 'pulpFunc', side_effect=dispatch):
+            bill = self.bill(der, load, output, tariff, charge=charge, load_type_ac='1', load_type_hp='2')
+        self.assertEqual(demands, [('1', [3, 0]), ('2', [0, 0])])
+        self.assertEqual(bill['adjustedDemand'][:2], [0, 2])
+        self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], 1.60)
+        self.assertAlmostEqual(bill['savings_consumption_TESS_allyears'][0], .60)
+        self.assertAlmostEqual(bill['vbatResults_ac_consumption_savings_allyears'][0], .60)
+        self.assertEqual(bill['vbatResults_hp_consumption_savings_allyears'][0], 0)
+
+    def test_member_pays_thermal_upkeep_even_when_idle(self):
+        with patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')):
+            bill = self.bill(der, np.full(8760, 4.), np.zeros(8760), None, perspective='member',
+                             fossilGenerator='No', projectionLength='3', discountRate='0',
+                             load_type_ac='1', unitDeviceCost_ac='36', unitUpkeepCost_ac='24',
+                             TESS_subsidy_ongoing_ac='4', unitUpkeepCost_hp='120')
+        self.assertEqual(bill['costs_year1_array'], [38] + [2] * 11)
+        for key in ('costs_allyears_array', 'costs_allyears_TESS', 'costs_allyears_ac'):
+            self.assertEqual(bill[key], [-60, -24, -24])
+        self.assertEqual(bill['cumulativeCashflow_total'], [-12, 12, 36])
+        self.assertAlmostEqual(bill['NPV'], 36)
+        self.assertAlmostEqual(bill['SPP'], 1.5)

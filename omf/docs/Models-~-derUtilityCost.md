@@ -751,7 +751,7 @@ This detailed view of the thermal technologies allows a utility to analyze the b
 The plot is zoomed into a two-day timescale here.
 
 ### Prioritization of Water Heater, Air Conditioner, and Heat Pump
-Each type of thermal technology (WH, AC, HP) is calculated independently from the others because of the constraints of the vbatDispatch model. A result of this decoupling is instances of two or more technologies charging at the same time, which can create a larger peak demand (and thus larger expense) for the utility. To address this, a thermal DER prioritization plan was introduced into the code that prevents multiple devices from charging simultaneously. The thermal technologies are prioritized in the following order: 
+The model first subtracts the load served by the battery and generator. Each thermal fleet then runs a separate dispatch on the site load that remains after higher-priority fleets have shed load. For example, if a generator serves 7 kW of a 10 kW load, all thermal fleets together can shed at most 3 kW. A device cannot shed another device’s charging load. Both shedding and charging use this priority order.
 
                   Water Heater > Air Conditioner > Heat Pump
 
@@ -857,7 +857,7 @@ The member pays REopt’s first-year fuel expense. Monthly fuel costs follow eac
 Member savings equal the difference between service bills plus [Utility Subsidies Paid](#utility-subsidies-paid). The demand component uses the full change in demand charges, including added costs when charging creates a higher peak. The per-device breakdown allocates decreases by net output at the original peak and increases by net charging at the new peak.
 
 ### Total Consumer Costs ($\$$): 
-For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the battery, generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1.
+Each month includes [Generator Fuel Cost](#generator-fuel-cost) and one twelfth of the member’s annual upkeep for enrolled thermal devices. The saved inputs `unitUpkeepCost_ac`, `unitUpkeepCost_hp` and `unitUpkeepCost_wh` default to zero and are hidden on the form. January also includes retrofit costs. Replacement costs do not occur in year 1.
 
 ### Net Consumer Savings ($\$$): 
 This is the net savings for the consumer given by [Total Consumer Savings](#total-consumer-savings) - [Total Consumer Costs](#total-consumer-costs).
@@ -868,7 +868,7 @@ This plot shows the yearly cash flow projection based only on the results from y
 
 For example, with the default financial inputs the year 0 costs include $200,000 startup, $20,000 one-time operational and $12,000 ongoing operational costs plus subsidies, and later years include $12,000 of operational costs plus the monthly subsidies. A positive NPV means the discounted savings over the projection exceed the discounted costs; the SPP is the number of years of net savings needed to recover the initial investment.
 
-In the Member perspective, the bar at 0 holds the first year's savings together with the upfront subsidies and retrofit costs. The `Member Savings` are the yearly bill savings plus subsidies (the upfront subsidies only in year 0), and the `Member Costs` are the yearly costs, plotted as negative values: generator fuel (REopt first-year fuel expense) every year, retrofit costs in year 0, and generator, battery and inverter replacement costs in each year that is a multiple of the corresponding lifetime (for example years 10 and 20 for a 10-year lifetime). The `Cumulative Return` series is the running total of Member Savings minus Member Costs, year by year. The monthly fuel costs sum to the first-year fuel cost in this plot.
+In the Member perspective, the bar at 0 holds the first year's savings together with the upfront subsidies and retrofit costs. The `Member Savings` are the yearly bill savings plus subsidies (the upfront subsidies only in year 0), and the `Member Costs` are the yearly costs, plotted as negative values: generator fuel and thermal device upkeep every year, retrofit costs in year 0, and generator, battery and inverter replacement costs in each year that is a multiple of the corresponding lifetime (for example years 10 and 20 for a 10-year lifetime). The `Cumulative Return` series is the running total of Member Savings minus Member Costs, year by year. The monthly fuel costs sum to the first-year fuel cost in this plot.
 
 Simply click on the variable names to toggle them on/off.
 
@@ -892,7 +892,7 @@ For the member, `values` = (`Member Savings` – `Member Costs`)$_t$, where:
 
 `Member Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$) + all subsidies ($\$$)
 
-`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
+`Member Costs` = generator fuel and thermal device upkeep costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
 
 ### Simple Payback Period
 The SPP is the number of years it takes to recover all initial costs based on the first year’s cash flows. It is represented by the following equation:
@@ -908,7 +908,7 @@ Where `Initial Investment` = startup costs ($\$$) + one-time operational costs (
 For the member, divide the net upfront cost by recurring annual savings.
 
 - The net upfront cost includes the battery, generator, air conditioner, heat pump and water heater retrofit costs, less one-time subsidies.
-- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel costs. Future replacements affect NPV and cash flow only.
+- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel and thermal upkeep costs. Future replacements affect NPV and cash flow only.
 
 Both perspectives show N/A when recurring net savings are zero or negative. With positive annual savings, the payback is zero if subsidies cover the entire upfront cost.
 
@@ -923,11 +923,11 @@ This plot is useful for technology-specific insights for evaluating the overall 
 
 The incentives represent the subsidy amounts paid for each technology (per-device amounts times the number of devices), plotted as negative values. If no DER is enabled or none of them dispatches, the plot is replaced by the message "No DER technologies were specified or built by the model." The savings are broken up into a Demand (kW) Savings and a Consumption (kWh) savings for each DER.
 
-In the Member perspective the incentives are replaced by each technology's costs, plotted as negative values: BESS Costs are the BESS Retrofit Cost in year 0 plus the battery and inverter replacement costs; TESS Costs are the thermal device retrofit costs in year 0; Generator Costs are the yearly fuel cost (REopt first-year fuel expense), the generator replacement costs and the generator Retrofit Cost in year 0. Subsidies are not shown in this plot; they are included in the Member Savings of the Cash Flow Projection.
+In the Member perspective the incentives are replaced by each technology's costs, plotted as negative values: BESS Costs are the BESS Retrofit Cost in year 0 plus the battery and inverter replacement costs; TESS Costs include annual upkeep and the thermal device retrofit costs in year 0; Generator Costs are the yearly fuel cost (REopt first-year fuel expense), the generator replacement costs and the generator Retrofit Cost in year 0. Subsidies are not shown in this plot; they are included in the Member Savings of the Cash Flow Projection.
 
 ## Plot: Savings Breakdown of Thermal Technologies
 ![TESS Savings Breakdown Plot](./images/derUtilityCost_outputs_savingsBreakdownTESS.png)
-This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. Energy-only tariffs show each device’s consumption savings and zero demand savings. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device's retrofit cost in year 0, as negative values.
+This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. Energy-only tariffs show each device’s consumption savings and zero demand savings. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device’s annual upkeep plus its retrofit cost in year 0, shown as negative values.
 
 This is useful for evaluating the individual thermal DER. If no thermal device is enabled, the plot is replaced by the message "No thermal technologies were specified or built by the model."
 

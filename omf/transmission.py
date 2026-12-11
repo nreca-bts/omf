@@ -176,6 +176,13 @@ def _pandapower_net_to_omt(pp_net):
 			network[table][str(i + 1)] = _matpower_row_to_dict(row, keys)
 	if not network['bus']:
 		raise ValueError('CGMES/CIM files did not produce any buses.')
+	# Pandapower exports these pi-model shunts separately from its MATPOWER
+	# rows. Keep them with the branch through edits, switching and deletion.
+	for field in ('branch_g', 'branch_g_asym', 'branch_b_asym'):
+		if field in mpc:
+			for branch, value in zip(network['branch'].values(), mpc[field]):
+				if value:
+					branch[field] = _matpower_value_to_string(value)
 	_attach_generator_costs(network, mpc.get('gencost', []))
 	_add_pandapower_bus_coordinates(pp_net, network)
 	return network
@@ -221,19 +228,31 @@ def _add_pandapower_bus_coordinates(pp_net, network):
 		bus = bus_by_i.get(str(ppc_bus_index + 1))
 		if bus is not None:
 			bus['longitude'], bus['latitude'] = coords
+	# A CIM diagram may omit buses, including auxiliary buses created during
+	# conversion. Anchor its known points and lay out only the missing ones.
+	points = {key: (bus['longitude'], bus['latitude']) for key, bus in bus_by_i.items()
+		if 'longitude' in bus and 'latitude' in bus}
+	if points and len(points) < len(bus_by_i):
+		coordinates = np.array(list(points.values()))
+		origin = coordinates.min(axis=0)
+		scale = np.ptp(coordinates, axis=0).max() or 1.0
+		anchors = {key: (point - origin) / scale for key, point in points.items()}
+		positions = nx.spring_layout(netToNxGraph(network), pos=anchors, fixed=list(anchors), seed=0)
+		for key in bus_by_i.keys() - points.keys():
+			bus = bus_by_i[key]
+			bus['longitude'], bus['latitude'] = map(float, origin + scale * positions[key])
 
 def _extract_pandapower_point(raw_geo):
 	"""
 	Internal helper for transmission extract pandapower point processing.
 	"""
-	if raw_geo is None or raw_geo != raw_geo:
-		return None
 	try:
 		geo = json.loads(raw_geo) if isinstance(raw_geo, str) else raw_geo
 		coords = geo.get('coordinates') if isinstance(geo, dict) else None
 		if not isinstance(coords, list) or len(coords) < 2 or isinstance(coords[0], list):
 			return None
-		return [float(coords[0]), float(coords[1])]
+		point = [float(coords[0]), float(coords[1])]
+		return point if np.isfinite(point).all() else None
 	except Exception:
 		return None
 
@@ -269,8 +288,32 @@ def latlonToNet(inGraph, inNet):
 			inNet['bus'][idnum]['latitude'] = thisPos[1]
 	return inNet
 
+def _with_branch_shunts(network):
+	"""Express extra pandapower branch admittances as MATPOWER bus shunts."""
+	buses = {key: row.copy() for key, row in network['bus'].items()}
+	by_number = {float(row['bus_i']): row for row in buses.values()}
+	half_base = float(network.get('baseMVA', 100)) / 2
+	for branch in network['branch'].values():
+		g = float(branch.get('branch_g', 0))
+		dg = float(branch.get('branch_g_asym', 0))
+		db = float(branch.get('branch_b_asym', 0))
+		if not (g or dg or db) or float(branch['status']) <= 0:
+			continue
+		start, end = (by_number[float(branch[key])] for key in ('fbus', 'tbus'))
+		if float(start['type']) == 4 or float(end['type']) == 4:
+			continue
+		# The from-end shunt sees the voltage behind the ideal transformer.
+		# MATPOWER already applies the symmetric part of b at both ends.
+		tap = float(branch['ratio']) or 1
+		start['Gs'] = float(start['Gs']) + half_base * g / tap**2
+		end['Gs'] = float(end['Gs']) + half_base * (g + dg)
+		end['Bs'] = float(end['Bs']) + half_base * db
+	return dict(network, bus=buses)
+
+
 def netToMat(inNet, networkName):
 	'''Convert a network dict to .m string. '''
+	inNet = _with_branch_shunts(inNet)
 	# Write header.
 	matStr = []
 	matStr.append('function mpc = '+networkName+'\n')
@@ -314,6 +357,7 @@ def netToMat(inNet, networkName):
 
 def netToPpc(inNet):
 	''' Convert a network dict to a PYPOWER case: baseMVA and the bus, gen and branch tables as arrays in MATPOWER column order. '''
+	inNet = _with_branch_shunts(inNet)
 	ppc = {'baseMVA': float(inNet.get('baseMVA', '100'))}
 	for table, keys in _MATPOWER_COLUMNS.items():
 		ppc[table] = np.array([[float(row[key]) for key in keys] for row in inNet[table].values()]).reshape(-1, len(keys))

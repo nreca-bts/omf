@@ -49,7 +49,7 @@ The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models o
 | Simulation start date (YYYY-MM-DD) (`simStart`) | 2011-01-01 | date | First day of the simulation; the run starts at 00:00 on this date. |
 | Simulation length (HOURS) (`simLengthHours`) | 100 | hours | Number of hourly time steps to simulate. The run must end in the same calendar year it starts in. |
 
-When using a SCADA-driven feeder such as `ABEC Frank Calibrated with Voltage`, keep the simulation dates inside the period covered by its player files (2011 for that feeder). The last SCADA point is 2011-12-31 23:00, so a full 8760-hour run starting 2011-01-01 (which ends at 2012-01-01 00:00) also shows the date warning described below.
+When using a SCADA-driven feeder such as `ABEC Frank Calibrated with Voltage`, keep the simulation dates inside the period covered by its player files (2011 for that feeder). The last SCADA point at 2011-12-31 23:00 covers the final hour of an 8,760-hour run starting 2011-01-01.
 
 **Quick Estimate inputs**
 
@@ -88,7 +88,7 @@ Each mode shows its own results, in the order below. Both show the lifetime savi
 
 #### Hourly Simulation
 
-**Warnings.** A warning box appears only when the feeder includes a `subScadaCalibrated1.player` attachment. It reports if the simulation dates fall outside the SCADA data (and the feeder has no `house` objects), and if the Voltage Node Name does not match any object in the feeder.
+**Warnings.** For a feeder with the OMF `scadaLoads` player, the model checks the first and last recorded hours against that player’s attached data. It warns when either hour falls outside the data range and the feeder has no `house` objects. It also warns if the Voltage Node Name does not match any object in the feeder.
 
 **Total loads and Losses.** Stacked columns for "With CVR" and "No CVR". Each column shows the delivered load (substation energy minus real line and transformer losses) and the real losses, in MWh, summed over the simulated period.
 
@@ -209,7 +209,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 
 - The default feeder (`ABEC Frank pre calib`) has constant loads, so its time series are flat apart from controller actions. Use a feeder with time-varying loads, such as `ABEC Frank Calibrated with Voltage`, for meaningful results.
 - Savings are not annualized. The yearly figure used for the lifetime chart is the total for the simulated hours only (100 hours by default). To get an annual estimate, simulate a full year (8760 hours, starting January 1).
-- The Voltage Node Name has no default and is not checked unless the feeder includes `subScadaCalibrated1.player`. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
+- The Voltage Node Name has no default and is not checked unless the feeder includes the OMF `scadaLoads` player. Enter a valid node name; a blank or incorrect value is passed to GridLAB-D as is.
 - Capacitors in MANUAL control are switched to VOLT control in both runs, so the No CVR case may differ from the feeder as built.
 - Only the first capacitor is charted; only the substation regulator is recorded.
 - The substation voltage base comes from the regulator output node or, if unspecified, the SWING bus. Meter `voltage_12` is divided by 2 for 240 V triplex service.

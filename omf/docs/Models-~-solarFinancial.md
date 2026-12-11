@@ -111,7 +111,7 @@ Both modes use Tilt, Azimuth and Annual Array Degradation. The remaining advance
 | Simulation Length (`simLength`) | 8760 | steps | Number of points on the power and weather charts. Annual results always use the full TMY. |
 | Length Units (`simLengthUnits`) | Hours | - | Minutes, Hours or Days. |
 
-Enter each derate as a percentage of output kept, from 0 to 100 (100 means no loss). PVWatts requires at least 1% of output to remain after combining all derates. The model multiplies all nine derates together and passes the remainder to PVWatts as its total system loss. With the defaults, 0.98 x 0.995 x 0.98 x 0.99 x 0.95 = 0.899, a total loss of about 10.13%.
+Enter each derate as a percentage of output kept, from 0 to 100 (100 means no loss). PVWatts requires the seven DC derates to retain at least 1% of output. The default DC retention is 0.98 × 0.995 × 0.98 × 0.95, or about 90.8%. The model applies AC wiring and system availability to the inverter output. For example, a 20 kW inverter at its limit with 90% AC wiring efficiency and 100% availability delivers 18 kW at the service connection.
 
 Before switching modes on a saved model, check the defaults for any previously missing inputs.
 
@@ -168,7 +168,7 @@ The model warns when the inverter rating is below half the array rating or site 
 
 Each run downloads NSRDB GOES TMY v4.0.0 irradiance, wind and air temperature data in UTC. PVWatts simulates all 8,760 hours using thin-film modules, the site orientation and inverter efficiency. The DC-to-AC ratio equals System Size divided by Inverter Size.
 
-- Owner Cash Flow uses the selected tracking mode and rotation limit. It calculates system losses from the nine derates.
+- Owner Cash Flow uses the selected tracking mode and rotation limit. PVWatts applies DC losses before clipping. The model then applies AC wiring efficiency and average availability uniformly to each hour of delivered and estimated unclipped AC power.
 - Utility-Scale Financing uses single-axis tracking with a 45° rotation limit. System losses equal 100% minus Non-Inverter Efficiency, or 13% at the default setting.
 
 Both modes use the AC power PVWatts delivers after inverter clipping for all energy and financial calculations. Year 1 uses the full TMY. In year `y`, energy equals year 1 energy times `(1 − degradation)^(y − 1)`, with degradation expressed as a fraction.

@@ -71,6 +71,23 @@ class StackedDispatchTests(unittest.TestCase):
                 self.assertEqual(list(result['Net load (kW)']), [90, 100])
                 self.assertEqual(list(result['Hour used']), [0, 1])
 
+    def test_regulation_call_preserves_transformer_deferral(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',
+                      use_deferral='on', use_regulation='on', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=0,
+                      peakPercentile=.9, peakMultiplier=5, electricityCost=.1)
+        # At 105 kW the fleet must shed at least 5 kW even during a down call.
+        # Its 10 kW shed limit leaves 5 kW to split between up and down bids.
+        data = pd.DataFrame({'Load (kW)': [105., 100.], 'Reg-up Price ($/MW)': 100,
+                             'Reg-dn Price ($/MW)': 100, 'VB Power lower (kW)': -10,
+                             'VB Power upper (kW)': 10, 'VB Energy lower (kWh)': -10,
+                             'VB Energy upper (kWh)': 10}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([1, 2],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['Regulation (kW)']), [2.5, 0])
+                self.assertEqual(list(result['Net load (kW)']), [97.5, 100])
+
     def test_regulation_limit_picks_the_larger_symmetric_offer(self):
         inputs = dict(capacitance=2, resistance=1, userHourLimit=1, use_arbitrage='off',
                       use_deferral='off', use_regulation='on', annual_peak_charge=0,

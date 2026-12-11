@@ -590,17 +590,19 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 		tree1, workDir, biggestKey = setupSystemSmart(seed, pathToGlm, workDir)
 		checkRecloserLine(tree1)
 
-		# Add Reliability module
-		tree1[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
+		# GridLAB-D caps eventgen durations at the reliability module's limit.
+		# Keep the module at least as permissive as the selected fault length.
+		limit = math.ceil(_nonnegative(maxOutageLength, 'Maximum fault length'))
+		reliability = {'module': 'reliability', 'maximum_event_length': str(max(18000, limit)), 'report_event_log': 'true'}
+		tree1[str(biggestKey*10)] = reliability.copy()
 		index = 1
+		# The report contains only completed events. Allow the last study-year
+		# fault to finish, even when the selected limit is longer than a week.
 		CLOCK_START = simTime
-		dt_start = parser.parse(CLOCK_START)
-		dt_end = dt_start + relativedelta(months=+12, weeks=+1, day=0, hour=0, minute=0, second=0)
-		CLOCK_END = str(dt_end)
-		CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
+		CLOCK_END = str(parser.parse(simTime) + relativedelta(years=1, seconds=max(7 * 86400, limit)))
 		if faultType != None:
 			# Add eventgen object (the fault)
-			tree1[str(biggestKey*10 + index)] = {'object':'eventgen','name':'RandEvent','parent':'RelMetrics', 'target_group':'class=' + lineFaultType,'fault_type':faultType, 'failure_dist':failureDistribution, 'restoration_dist':restorationDistribution, 'failure_dist_param_1':failure_1, 'failure_dist_param_2':failure_2, 'restoration_dist_param_1':rest_1, 'restoration_dist_param_2':rest_2, 'max_outage_length':maxOutageLength + ' s'}
+			tree1[str(biggestKey*10 + index)] = {'object':'eventgen','name':'RandEvent','parent':'RelMetrics', 'target_group':'class=' + lineFaultType,'fault_type':faultType, 'failure_dist':failureDistribution, 'restoration_dist':restorationDistribution, 'failure_dist_param_1':failure_1, 'failure_dist_param_2':failure_2, 'restoration_dist_param_1':rest_1, 'restoration_dist_param_2':rest_2, 'max_outage_length':f'{maxOutageLength} s'}
 			# Add fault_check object
 			tree1[str(biggestKey*10 + index + 1)] = {'object':'fault_check','name':'test_fault','check_mode':'ONCHANGE', 'eventgen_object':'RandEvent', 'output_filename':'Fault_check_out.txt', 'strictly_radial': 'true'}
 			# Add reliabilty metrics object
@@ -624,14 +626,7 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 				del tree[key]
 				index = index + 1
 
-		# Add Reliability module
-		tree[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
-	
-		CLOCK_START = simTime
-		dt_start = parser.parse(CLOCK_START)
-		dt_end = dt_start + relativedelta(months=+12, weeks=+1, day=0, hour=0, minute=0, second=0)
-		CLOCK_END = str(dt_end)
-		CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
+		tree[str(biggestKey*10)] = reliability.copy()
 		replay_start = index
 		has_replay = False
 		if faultType is not None:

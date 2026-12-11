@@ -250,7 +250,7 @@ The energy series use kWh and the power series use kW. The hourly charts share t
 | Item | Calculation |
 |---|---|
 | Price Structure | Annual power cost under the selected tariff. |
-| Deferral | Carrying cost avoided in the first year by keeping the adjusted peak at or below the threshold when the original load exceeded it. |
+| Deferral | Carrying cost avoided in the first year when the original peak exceeds the threshold and adjusted load plus reserved regulation stays within the threshold every hour. |
 | Regulation | Revenue from offering both regulation up and down at each hour's prices. |
 | Gross Savings | Power cost reduction plus deferral and regulation earnings. |
 | Upkeep Cost | Upkeep Cost × Number of Devices. |
@@ -295,8 +295,8 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
    - **Arbitrage under Peak Percentile Multiplier** adds the annual peak charge times peak net load, the average-demand charge times mean net load and the fuel charge times annual net energy.
    - **Arbitrage under G&T Peak Charge** adds hourly net load times the energy price. The Peak Multiplier applies whenever G&T demand is at or above the selected percentile. The optimizer and the savings table both include every hour tied at that value.
    - **Regulation** subtracts revenue for both directions at each hour's prices.
-   - **Deferral** adds 1,000 times the annual peak of net load to the objective. This gives the optimizer an incentive to reduce the peak. The model checks the Capacity Threshold after dispatch.
-3. **Accounting.** Apply the same tariff to the original load and the net load, including fuel charges under Peak Percentile Multiplier. For each hour, multiply regulation capacity in kW by the sum of that hour's regulation-up and regulation-down prices in $/MW and divide by 1,000. Credit deferral only if the original peak exceeds the Capacity Threshold and the adjusted peak is at or below it.
+   - **Deferral** adds 1,000 times the annual peak of net load to the objective. When Regulation is also enabled and the original peak exceeds the Capacity Threshold, the model applies that weight to the largest overload during a full regulation-down call. Each call increases the scheduled load by the regulation capacity offered in that hour.
+3. **Accounting.** Apply the same tariff to the original load and the scheduled net load, including fuel charges under Peak Percentile Multiplier. For each hour, multiply regulation capacity in kW by the sum of that hour's regulation-up and regulation-down prices in $/MW and divide by 1,000. Credit deferral only if the original peak exceeds the Capacity Threshold and the scheduled net load plus regulation capacity stays at or below it in every hour.
 4. **Cash flow.** Year 0 incurs the equipment cost. Each operating year includes power cost savings and regulation revenue less upkeep. Add the annual carrying cost avoided during the deferral period only. Prorate the final year for a fractional delay. NPV discounts each year's cash flow at the Discount Rate over the projection. Simple payback uses undiscounted savings until they recover the equipment cost, taking the expiration of the deferral credit into account. Payback can extend beyond the projection and is unavailable if the equipment cost cannot be recovered.
 
 ## Assumptions and Limitations

@@ -360,6 +360,21 @@ def _eligible_hours(ind, data, profits, limit):
     return {row["Hour"] for row in ranked[:limit]}
 
 
+def _deferral_peak(ind, model, data, power, reg_dn, scheduled_peak):
+    """Reserve transformer headroom for a load-increasing regulation call."""
+    threshold = float(ind["transformerThreshold"])
+    if ind["use_regulation"] != "on" or data["Load (kW)"].max() <= threshold:
+        return scheduled_peak
+
+    # The tariff still bills scheduled load. For deferral, penalize overload
+    # during a full call, leaving any spare capacity below the limit usable.
+    # An unavoidable overload must not make the entire schedule infeasible.
+    peak = pulp.LpVariable("DeferralPeak", lowBound=threshold)
+    for hour, load in data["Load (kW)"].items():
+        model += peak >= load + power[hour] + reg_dn[hour]
+    return peak
+
+
 def run_fhec(ind, gt_demand, Input):
     
     """
@@ -440,7 +455,7 @@ def run_fhec(ind, gt_demand, Input):
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
     if deferral_option:
-        objective += 1E03 * PeakDemand
+        objective += 1E03 * _deferral_peak(ind, model, Input, VBpower, reg_dn, PeakDemand)
     model += objective
 
     # VB energy state as a function of VB power
@@ -586,7 +601,7 @@ def run_okec(ind, Input):
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
     if deferral_option:
-        objective += 1E03 * PeakDemand
+        objective += 1E03 * _deferral_peak(ind, model, Input, VBpower, reg_dn, PeakDemand)
     model += objective
 
     # VB energy state as a function of VB power
