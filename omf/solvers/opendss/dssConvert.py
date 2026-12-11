@@ -4,13 +4,14 @@ Convert feeder models between OpenDSS, GridLAB-D, and OMF tree representations.
 
 # cyme_to_dss and dss_to_gld need NREL's ditto: `pip install 'git+https://github.com/NREL/ditto.git@master#egg=ditto[all]'`
 import os
+import re
 import json
 import warnings
 import random
 import math
 import tempfile
 import networkx as nx
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 
 # Wireframe for new OMD objects:
 newFeederWireframe = {
@@ -294,65 +295,100 @@ def _dss_to_clean_via_save_toBeTested(dss_file, clean_out_path, add_pf_syntax=Tr
 	with open(clean_out_path, 'w') as out_file:
 		out_file.write(clean_out)
 
+_DSS_ARGUMENT = re.compile(r"""(?:([^\s=]+?)\s*=\s*)?(\[[^\]]*\]|\([^)]*\)|"[^"]*"|'[^']*'|[^\s]+)""")
+_DSS_COMMENT = re.compile(r"""("[^"]*"|'[^']*')|!.*|(?<!\S)//.*""")
+
+def _dss_name(value):
+	"""Quote an object or terminal name as one DSS token."""
+	if any(ch.isspace() or ch == ',' for ch in value) and value[:1] not in ('"', "'"):
+		return f'"{value}"'
+	return value
+
+def _dss_command_rows(line):
+	"""Read the named parameters used by OMF, including native positional object targets."""
+	parts = line.split(None, 1)
+	command = parts[0].lower()
+	base = {'!CMD': command}
+	row = base
+	windings = []
+	positional = {
+		'new': ('object',), 'edit': ('object',), 'open': ('object', 'term', 'cond'),
+		'close': ('object', 'term', 'cond'), 'enable': ('object',), 'disable': ('object',)
+	}.get(command, ())
+	for index, match in enumerate(_DSS_ARGUMENT.finditer(parts[1] if len(parts) > 1 else '')):
+		key, value = match.groups()
+		if key is None:
+			if index >= len(positional):
+				raise ValueError(f'Expected a named OpenDSS parameter at {value!r}.')
+			key = positional[index]
+		key = key.lower()
+		# DSS identifiers are case-insensitive. Paths used by shape data can be case-sensitive.
+		if not key.endswith('file') and '=' not in value:
+			value = value.lower()
+		if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+			value = value.strip('"\'')
+		if key == 'wdg' and command in ('new', 'edit') and base.get('object', '').startswith('transformer.'):
+			row = {'!CMD': 'edit', 'object': base['object']}
+			windings.append(row)
+		row[key] = value
+
+	if windings and command == 'new' and 'buses' not in base:
+		# Lift the winding bus names into the editable transformer's topology.
+		# Keep the other winding assignments in their original order as DSS edits.
+		buses = {int(row['wdg']): row['bus'] for row in windings if 'bus' in row}
+		count = int(base.get('windings', 2))
+		if len(buses) == count and all(i in buses for i in range(1, count + 1)):
+			base['buses'] = '[' + ','.join(_dss_name(buses[i]) for i in range(1, count + 1)) + ']'
+			for row in windings:
+				row.pop('bus', None)
+	if windings and command == 'edit' and len(base) == 2:
+		return windings
+	return [base, *windings]
+
+
 def dssToTree(pathToDssOrString, is_path=True):
-	''' Convert a .dss file to an in-memory, OMF-compatible 'tree' object.
-	Note that we only support a VERY specifically-formatted DSS file.'''
-	# TODO: Consider removing the handling for 'wdg=' syntax within this block, as we will not support it in an input file. 
-	# Ingest file.
+	"""Convert a single DSS file or string to an ordered list of circuit commands."""
 	if is_path:
-		with open(pathToDssOrString, 'r') as dssFile:
-			contents = dssFile.readlines()
+		with open(pathToDssOrString, encoding='utf-8-sig') as dss_file:
+			lines = dss_file.readlines()
 	else:
-		contents = pathToDssOrString.splitlines()
-	# Preserve the first physical line number of each command for lexer errors.
+		lines = pathToDssOrString.splitlines()
 	commands = {}
 	previous = None
-	for i, raw in enumerate(contents):
-		line = raw.partition('!')[0].strip().lower()
+	for number, raw in enumerate(lines, 1):
+		line = _DSS_COMMENT.sub(lambda match: match.group(1) or '', raw).strip()
 		if not line:
 			continue
 		if line.startswith('~'):
 			if previous is None:
-				raise ValueError(f'OpenDSS continuation on line {i + 1} has no preceding command.')
+				raise ValueError(f'OpenDSS continuation on line {number} has no preceding command.')
 			commands[previous] += ' ' + line[1:].lstrip()
 		else:
-			commands[i] = line
-			previous = i
-	contents = commands
-	# Lex it
-	for i, line in contents.items():
-		jpos = 0
+			commands[number] = line
+			previous = number
+	tree = []
+	for number, line in commands.items():
 		try:
-			#HACK: only support white space separation of attributes.
-			contents[i] = line.split()
-			#HACK: only support = assignment of values.
-			ob = OrderedDict() 
-			ob['!CMD'] = contents[i][0]
-			if len(contents[i]) > 1:
-				for j in range(1, len(contents[i])):
-					jpos = j
-					k,v = contents[i][j].split('=')
-					ob[k] = v
-			contents[i] = ob
-		except:
-			raise Exception(f'Error encountered in group (space delimited) #{jpos+1} of line {i + 1}: {line}')
-		contents[i] = ob
-	return list(contents.values())
+			tree.extend(_dss_command_rows(line))
+		except ValueError as err:
+			raise ValueError(f'OpenDSS line {number}: {err}') from err
+	return tree
+
 
 def treeToDss(treeObject, outputPath):
-	"""
-	Perform tree to dss processing for the wrapped solver workflow.
-	"""
-	outFile = open(outputPath, 'w')
-	for ob in treeObject:
-		line = ob['!CMD']
-		for key in ob:
-			if not key.startswith('!'):
-				line = f"{line} {key}={ob[key]}"
-			if key.startswith('!TEST'):
-				line = f"{line} {ob['!TEST']}"
-		outFile.write(line + '\n')
-	outFile.close()
+	"""Write circuit commands in execution order, quoting object names that contain spaces."""
+	with open(outputPath, 'w') as outFile:
+		for ob in treeObject:
+			fields = [ob['!CMD']]
+			for key, value in ob.items():
+				if key == '!TEST':
+					fields.append(value)
+				elif not key.startswith('!'):
+					if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+						value = _dss_name(value)
+					fields.append(f'{key}={value}')
+			outFile.write(' '.join(fields) + '\n')
+
 
 def _treeToDss_toBeTested(treeObject, outputPath):
 	''' Contains clearly marked additions that have not been rigorously tested yet.'''
@@ -384,7 +420,7 @@ def _extend_with_exc(from_d, to_d, exclude_list):
 
 def _splitBus(connection):
 	"""Keep the optional node suffix intact, including an explicit grounded neutral."""
-	bus, dot, nodes = connection.partition('.')
+	bus, dot, nodes = connection.strip('"\'').partition('.')
 	return bus, dot + nodes
 
 
@@ -427,7 +463,7 @@ def evilDssTreeToGldTree(dssTree):
 				elif 'buses' in ob:
 					#transformer-like object.
 					bb = ob['buses']
-					bb = bb.replace(']','').replace('[','').split(',')
+					bb = re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", bb.strip('[]() '))
 					b1 = bb[0]
 					fro, froCode = _splitBus(b1)
 					b2 = bb[1]
@@ -732,15 +768,12 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				}
 				_extend_with_exc(ob, new_ob, ['!CMD','from','to','name','object','latitude','longitude','!FROCODE', '!TOCODE'])
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'transformer':
-				buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')}]" # for 2-winding xfrmrs
-				exclist = ['!CMD','from','to','to2','name','object','latitude','longitude','!FROCODE','!TOCODE','windings']
-				if ob.get('to2'): # for 3-winding xfrmrs
-					exclist.extend(['to2','!TO2CODE'])
-					buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')},{ob['to2']}{ob.get('!TO2CODE','')}]"
-				#if ob.get('to3'): # for 4-winding xfrmrs (rare)
-				#	exclist.extend(['to3','!TO3CODE'])
-				#	buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')},{ob['to2']}{ob.get('!TO2CODE','')},{ob['to3']}{ob.get('!TO3CODE','')}]"
+			elif ob.get('object') == 'transformer' and 'from' in ob:
+				ends = [('from', '!FROCODE'), ('to', '!TOCODE')]
+				if ob.get('to2'):
+					ends.append(('to2', '!TO2CODE'))
+				buses = '[' + ','.join(_dss_name(ob[bus] + ob.get(code, '')) for bus, code in ends) + ']'
+				exclist = ['!CMD','from','to','to2','name','object','latitude','longitude','!FROCODE','!TOCODE','!TO2CODE','windings']
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],

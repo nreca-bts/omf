@@ -52,3 +52,21 @@ new object=energymeter.service element=line.service terminal=2
             if row['object'] in ('load', 'energymeter'):
                 self.assertAlmostEqual(float(row['longitude']), 10, delta=.0002)
                 self.assertAlmostEqual(float(row['latitude']), 5, delta=.0002)
+
+    def test_native_targets_and_per_winding_edits_survive_import(self):
+        text = """New Transformer.Service Phases=3 Windings=2 XHL=2
+~ Wdg=1 Bus="North Side.1.2.3" kV=12.47 kVA=250 %R=.5
+~ Wdg=2 Bus="South Side.1.2.3" kV=.48 kVA=250 %R=.75
+New Loadshape.day npts=3 mult=(0.25 0.75 1.0)
+Open Line.tie 2
+"""
+        rows = round_trip(text)
+        self.assertEqual(rows[0]['buses'], '["north side.1.2.3","south side.1.2.3"]')
+        self.assertEqual([(r['wdg'], r['kv'], r['%r']) for r in rows if r['!CMD'] == 'edit'],
+                         [('1', '12.47', '.5'), ('2', '.48', '.75')])
+        self.assertEqual(rows[3]['mult'], '(0.25 0.75 1.0)')
+        self.assertEqual(rows[4], {'!CMD': 'open', 'object': 'line.tie', 'term': '2'})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'case.dss')
+            convert.treeToDss(rows, path)
+            self.assertEqual(convert.dssToTree(path), rows)
