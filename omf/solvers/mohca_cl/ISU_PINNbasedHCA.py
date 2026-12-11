@@ -9,6 +9,13 @@ import os
 import random
 from pathlib import Path
 
+def _max_voltage_deviation(predicted_squared_voltages):
+    squared = np.asarray(predicted_squared_voltages)
+    if not np.isfinite(squared).all() or (squared < 0).any():
+        raise ValueError("Iowa State PINN produced an invalid squared voltage; cannot determine hosting capacity.")
+    return (np.power(squared, 0.5) - 1).max()
+
+
 def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
 
     """
@@ -374,7 +381,7 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
                         predict_test_results = predict_test_results + predict.reshape(-1).tolist()
                         
     
-                    V_constrain = (np.power(np.array(predict_test_results),0.5)-1).max()
+                    V_constrain = _max_voltage_deviation(predict_test_results)
                     V_location = np.where((np.power(np.array(predict_test_results),0.5)-1) == V_constrain)
                     V = np.power(np.array(predict.cpu()),0.5)[0,select_node-1]
             
