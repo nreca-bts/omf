@@ -519,9 +519,9 @@ function svgClick(event) {
 		var clickType = event.target.id.split("_")[0]
 		var clickID = event.target.id.split("_")[1]
 		lastElementSelected = event.target
-		if (selection.indexOf(networkData[clickType]) === -1){
+		if (networkData[clickType]?.[clickID] && !selection.includes(event.target)){
 			tableDestroy()
-			tableCreate(networkData[clickType][clickID])
+			tableCreate(networkData[clickType][clickID], event.target.id)
 			selection.push(event.target)
 		}
 	} else {
@@ -570,16 +570,8 @@ function hotkeys() {
 	}
 }
 
-function tableCreate(inputObject) {
-	// If object contains element_id, get the ID and type of object from the object
-	if (inputObject.element_id) {
-		objType = inputObject.element_id.split('_')[0]
-		objId = inputObject.element_id.split('_')[1]
-	} // Otherwise check what was clicked
-	else {
-		objType = event.target.id.split("_")[0]
-		objId = event.target.id.split("_")[1]
-	}
+function tableCreate(inputObject, elementId) {
+	const [objType, objId] = elementId.split('_')
 	// Draw the table for the selected object (i.e. inputObject).
 	tabScroll = document.getElementById('tableScroller')
 	tbl = document.createElement('table')
@@ -798,7 +790,7 @@ function newNode(typeOfNode) {
 	document.body.style.cursor = 'crosshair'
 }
 
-function newNodeListener() {
+function newNodeListener(event) {
 	// Helper function that finishes node creation after user clicks on a location.
 	// NB. maxBusID is the ID of the new bus.
 	var newBusGenObj = {
@@ -828,6 +820,7 @@ function newNodeListener() {
 	networkData[newType][String(maxBusID)] = newBusGenObj
 	networkData[newType][String(maxBusID)].longitude = xloc
 	networkData[newType][String(maxBusID)].latitude = yloc
+	unsavedChanges = true
 	// Draw on svg
 	x = networkData[newType][String(maxBusID)].longitude
 	y = networkData[newType][String(maxBusID)].latitude
@@ -848,7 +841,7 @@ function moveBus() {
 	document.body.style.cursor = 'crosshair'
 }
 
-function moveBusListener() {
+function moveBusListener(event) {
 	// Helper to complete bus movement after user clicks new location.
 	currSel = lastElementSelected
 	selectionIDSplit = currSel.id.split("_")
@@ -858,6 +851,7 @@ function moveBusListener() {
 	coords = clickLatLon(event)
 	selBus.longitude = coords[0]
 	selBus.latitude = coords[1]
+	unsavedChanges = true
 	for (num in networkData.branch) {
 		selBranch = networkData.branch[String(parseInt(num))]
 		fBusID = selBranch['fbus']
@@ -980,9 +974,8 @@ function moveBusListener() {
 
 function newGen() {
 	// Create new generator.
-	currSel = selection[0]
-	selectionIDSplit = currSel.id.split("_")
-	if(selection.length === 1 && String(selectionIDSplit[0]) == "bus") {
+	if (selection.length === 1 && selection[0].id.startsWith('bus_')) {
+		const selectionIDSplit = selection[0].id.split('_')
 		const newGenID = ++maxGenID
 		newGenObj = {}
 		selBusID = parseInt(selectionIDSplit[1])
@@ -1030,14 +1023,15 @@ function newGen() {
 			newRect.setAttribute('y', latitude - (height*scaleTracker/4))
 		}
 		networkData["gen"][String(newGenID)] = newGenObj
+		unsavedChanges = true
 	}
 }
 
 function newLink() {
 	// Add a branch.
-	busOne = selection[0].id.split("_")
-	busTwo = selection[1].id.split("_")
-	if (selection.length === 2 && String(busOne[0]) == "bus" && String(busTwo[0]) == "bus") {
+	if (selection.length === 2 && selection.every(element => element.id.startsWith('bus_')) && selection[0].id !== selection[1].id) {
+		const busOne = selection[0].id.split('_')
+		const busTwo = selection[1].id.split('_')
 		maxBranchID = String(parseInt(maxBranchID) + 1)
 		var newCompID = maxBranchID
 		var fBusID = parseInt(busOne[1])
@@ -1060,6 +1054,7 @@ function newLink() {
 		}
 		// Save to tree
 		networkData.branch[String(newCompID)] = newLink
+		unsavedChanges = true
 		// Draw on svg
 		x1 = networkData.bus[String(fBusID)].longitude
 		y1 = networkData.bus[String(fBusID)].latitude
@@ -1396,30 +1391,13 @@ function anonymize() {
  * @param  {string} inputString
  * @return {Object[]} results
  */
- function findElementsViaString(inputString) {
-	results = []
-	for (branchIndex in networkData.branch) {
-		branch = networkData.branch[branchIndex]
-		subIndex = JSON.stringify(branch).indexOf(inputString)
-		if (subIndex != -1) {
-			branch.element_id = 'branch_' + branchIndex
-			results.push(branch)
-		}
-	}
-	for (busIndex in networkData.bus) {
-		bus = networkData.bus[busIndex]
-		subIndex = JSON.stringify(bus).indexOf(inputString)
-		if (subIndex != -1) {
-			bus.element_id = 'bus_' + busIndex
-			results.push(bus)
-		}
-	}
-	for (genIndex in networkData.gen) {
-		gen = networkData.gen[genIndex]
-		subIndex = JSON.stringify(gen).indexOf(inputString)
-		if (subIndex != -1) {
-			gen.element_id = 'gen_' + genIndex
-			results.push(gen)
+function findElementsViaString(inputString) {
+	const results = []
+	for (const type of ['branch', 'bus', 'gen']) {
+		for (const [id, object] of Object.entries(networkData[type])) {
+			if (JSON.stringify(object).includes(inputString)) {
+				results.push({object, element_id: type + '_' + id})
+			}
 		}
 	}
 	return results
@@ -1477,7 +1455,7 @@ function findNext() {
 			}
 		}
 		hit = hits[searchCursor]
-		tableCreate(hit)
+		tableCreate(hit.object, hit.element_id)
 		element = document.getElementById(hit.element_id)
 		// Save, delete and move use the same targets as a direct click.
 		previousTarget = element
