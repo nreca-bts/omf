@@ -25,3 +25,23 @@ test('owner cash flow labels returns and shows multiple IRRs without losing save
 	assert.equal(render({...allOutputData, IRR: null, irrRates: []}).IRR.textContent, 'N/A')
 	assert.equal(render({...allOutputData, irrRates: [.1, .2]}).IRR.textContent, 'Multiple rates (10.00%, 20.00%)')
 })
+
+test('utility diagram shows production expense and reverses net exports independently of bills', () => {
+	const script = reportScript('solarCashflow', 'avgSolarBill')
+	const Solar = {patCapital: 1, losses: 1000, totalKWhPurchased: -4000, costPurchasedPower: -320,
+		powerProExpense: 45000, otherElecRevenue: 3000, solarResSold: -6000, solarResRev: 5, resNonSolarKWhSold: 0,
+		resNonSolarRev: 0, nonResKWhSold: 1000, nonResRev: 80, annualSolarGen: 9500, costSolarGen: 855}
+	const fields = {}
+	const gebi = id => fields[id] ??= {style: {markerEnd: id.includes('Cash') ? 'green' : 'orange'}}
+	vm.runInNewContext(script, {allOutputData: {Solar, BAU: {nonPowerCosts: 1, costofService: .1}},
+		gebi, delimitNumbers: String})
+	assert.equal(gebi('productionCashLabel').textContent, '$45000')
+	assert.equal(gebi('otherRevenueCashLabel').textContent, '$3000')
+	assert.equal(gebi('commConCashLabel').textContent, '$80')
+	assert.equal(gebi('gtEnergyLink').style.markerStart, 'orange')
+	assert.equal(gebi('gtCashLink').style.markerStart, 'green')
+	assert.equal(gebi('solarConEnergyLink').style.markerStart, 'orange')
+	assert.equal(gebi('solarConEnergyLink').style.markerEnd, 'none')
+	assert.equal(gebi('solarConCashLink').style.markerEnd, 'green')
+	assert.equal(gebi('nonSolarConEnergyLink').style.display, 'none')
+})

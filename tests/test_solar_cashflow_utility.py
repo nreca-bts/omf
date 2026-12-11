@@ -61,3 +61,12 @@ class UtilitySolarTests(unittest.TestCase):
         for name in ('BAU', 'Solar'):
             self.assertAlmostEqual(aligned[name]['dollarAllBal'], 0)
             self.assertEqual(aligned[name]['patCapital'], result[name]['patCapital'])
+
+    def test_other_electric_revenue_is_separate_from_customer_sales(self):
+        out = self.simulate(5)
+        sales = sum(value for _, value in out['monthlyTotalRevenue'])
+        residential = sum(value for _, value in out['monthlyResidentialRevenue'])
+        for case in ('BAU', 'Solar'):
+            self.assertEqual(out[case]['nonResRev'], sales - residential)
+            self.assertEqual(out[case]['otherElecRevenue'], 1544165)
+        self.assertEqual(out['BAU']['operRevPatroCap'], sales + 1544165)

@@ -111,8 +111,10 @@ def work(modelDir, inputDict):
 	outData["BAU"]["nonResKWhSold"] = outData["BAU"]["totalKWhSales"] - outData["BAU"]["resNonSolarKWhSold"]
 	# E32 = 0
 	outData["BAU"]["costSolarGen"] = 0
-	# E33 = SUM(E20:P20)-SUM(E18:P18)+E10
-	outData["BAU"]["nonResRev"] = sum([monthlyTotalRevenue[i][1] for i in range(12)]) - sum([monthlyResidentialRevenue[i][1] for i in range(12)]) + float(inputDict.get("otherElecRevenue"))
+	# Form 7 line R.13 is separate from revenue from sales to customers.
+	salesRevenue = sum(value for _, value in monthlyTotalRevenue)
+	outData["BAU"]["nonResRev"] = salesRevenue - sum(value for _, value in monthlyResidentialRevenue)
+	outData["BAU"]["otherElecRevenue"] = float(inputDict.get("otherElecRevenue", 0))
 	# E34 = (SUM(E18:P18)-SUM(E16:P16)*E6)/SUM(E17:P17):Buggy and complicated line calculating effectiveResRate replaced with retailCost. Was somehow messing up solar fixed charges.
 	# outData["BAU"]["effectiveResRate"] = (sum ([monthlyResidentialRevenue[i][1] for i in range(12)]) - sum([monthlyConsumers[i][1] for i in range(12)])*customerServiceCharge)/sum([monthlyResidentialkWhLoad[i][1] for i in range(12)])
 	# E35 = E34*E28+SUM(E16:P16)*E6
@@ -157,6 +159,7 @@ def work(modelDir, inputDict):
 	outData["Solar"]["costSolarGen"] = solarLCoE*outData["Solar"]["annualSolarGen"]
 	# F33 = E33
 	outData["Solar"]["nonResRev"] = outData["BAU"]["nonResRev"]
+	outData["Solar"]["otherElecRevenue"] = outData["BAU"]["otherElecRevenue"]
 	# F34 = E34
 	outData["Solar"]["effectiveResRate"] = retailCost
 	# F35 = E35*(1-E5)
@@ -231,7 +234,7 @@ def work(modelDir, inputDict):
 	outData["Solar"]["extraItems"] = outData["BAU"]["extraItems"] = float(inputDict.get("extraItems", 0))
 	# Calculation
 	# E45 = SUM(E20:P20)+E10
-	outData["BAU"]["operRevPatroCap"] = sum([monthlyTotalRevenue[i][1] for i in range(12)])+float(inputDict.get("otherElecRevenue", 0))
+	outData["BAU"]["operRevPatroCap"] = salesRevenue + outData["BAU"]["otherElecRevenue"]
 	# E55 = SUM(E46:E54)
 	outData["BAU"]["totalOMExpense"] = float(inputDict.get("powerProExpense")) \
 		+ float(inputDict.get("costPurchasedPower")) \
@@ -330,7 +333,7 @@ def work(modelDir, inputDict):
 		if outData["Solar"]["totalKWhSales"] > 0 else None)
 	# Reconcile tariff-based customer receipts to the costs and margins in Form 7.
 	for case in (outData["BAU"], outData["Solar"]):
-		receipts = case["solarResRev"] + case["nonResRev"] + case["resNonSolarRev"]
+		receipts = case["solarResRev"] + case["nonResRev"] + case["resNonSolarRev"] + case["otherElecRevenue"]
 		case["dollarAllBal"] = receipts - (case["costPurchasedPower"] + case["powerProExpense"]
 			+ case["patCapital"] + case["nonPowerCosts"])
 	# Stdout/stderr.
