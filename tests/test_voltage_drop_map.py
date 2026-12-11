@@ -74,6 +74,25 @@ class VoltageMapTests(unittest.TestCase):
         self.assertEqual([t.get_text() for t in chart.axes[0].texts], ['0.40'])
         self.assertNotIn('name', self.tree['3'])
 
+    def test_parallel_links_keep_individual_currents_when_drawn_in_opposite_directions(self):
+        self.tree['1'].update(bustype='SWING', phases='ABCN', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        self.tree['3'].update(object='switch', name='first path')
+        self.tree['5'] = dict(self.tree['3'], name='first_path', **{'from': 'b', 'to': 'a'})
+        self.tree['4'].update(phases='ABCN', constant_power_A='144 kVA')
+        with tempfile.TemporaryDirectory() as folder:
+            (_, _, currents, _, _), _ = model.solveOpenDss({'tree': self.tree}, folder)
+        self.assertEqual(set(currents), {'first path', 'first_path'})
+        for amps in currents.values():
+            self.assertAlmostEqual(amps[0], 10, places=4)
+
+    def test_child_load_inherits_secondary_voltage_base(self):
+        tree = {'1': dict(object='node', name='primary', nominal_voltage='7.2 kV', bustype='SWING'),
+                '2': dict(object='meter', name='secondary', nominal_voltage='277 V'),
+                '3': dict(object='load', name='store', parent='secondary')}
+        self.assertEqual(model._nominalVolts(tree, ['primary', 'secondary', 'store']),
+                         {'primary': 7200, 'secondary': 277, 'store': 277})
+
     def test_cyclic_parent_references_stop_before_loadflow(self):
         self.tree['1']['parent'] = 'b'
         self.tree['2']['parent'] = 'a'

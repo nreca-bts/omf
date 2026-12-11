@@ -36,7 +36,7 @@ _TRANSFORMER_TYPES = {'1': 'WYE_WYE', '2': 'DELTA_DELTA', '3': 'DELTA_GWYE', '4'
 _REGULATOR_TYPES = {'1': 'WYE_WYE', '2': 'OPEN_DELTA_ABBC', '3': 'OPEN_DELTA_BCAC', '4': 'OPEN_DELTA_CABA', '5': 'CLOSED_DELTA'}
 _ANGLES = {'A': 0, 'B': -120, 'C': 120, 'AB': 30, 'BC': -90, 'CA': 150} # Nominal phase and line-to-line angles, degrees.
 
-def gldTreeToDss(tree, outputPath, values=None):
+def gldTreeToDss(tree, outputPath, values=None, linkElements=None):
 	''' Write the GridLAB-D feeder tree (left unchanged) to outputPath as an OpenDSS circuit and return {gldNodeName:
 	dssBusName}; a child node maps to its parent's bus. Phases A, B, C are OpenDSS nodes 1, 2, 3, and a split-phase
 	secondary's legs are nodes 1 and 2. values maps 'object.property', or a player or schedule name, to its value at
@@ -44,7 +44,8 @@ def gldTreeToDss(tree, outputPath, values=None):
 	example {'scadaLoads.value': 0.98, 'FRIENDSHIP.voltage_A': 7402.96+0j, 'pv1.VA_Out': 4000+0j}; a 'NAME*scale' load
 	whose NAME is missing from values takes NAME as 1.0, with a warning. Houses and their
 	end uses have no static OpenDSS equivalent and are skipped with a warning; to keep their snapshot load, put it on
-	the parent meter, for example {'meter1.power_1': 1200+300j, 'meter1.power_2': 1100+250j}. '''
+	the parent meter, for example {'meter1.power_1': 1200+300j, 'meter1.power_2': 1100+250j}.
+	When supplied, linkElements receives each original link name and the DSS elements written for it. '''
 	values = values or {}
 	obs = _prepare(tree, values)
 	nodes = {name: ob for name, ob in obs.items() if ob['object'] in _NODES}
@@ -135,9 +136,16 @@ def gldTreeToDss(tree, outputPath, values=None):
 			if _TRANSFORMER_TYPES.get(config['connect_type'], config['connect_type']) == 'DELTA_DELTA':
 				deltaBuses.add(toBus)
 		else:
-			out += _regulator(config, ob, name, fromBus, toBus, phases, base[roots[ob['from']]])
+			regulatorWindings = _regulator(config, ob, name, fromBus, toBus, phases, base[roots[ob['from']]], names)
+			out.extend(regulatorWindings.values())
 			if _REGULATOR_TYPES.get(config['connect_type'], config['connect_type']) != 'WYE_WYE':
 				deltaBuses.add(toBus)
+		if linkElements is not None:
+			if kind == 'regulator':
+				linkElements[ob['name']] = list(regulatorWindings)
+			else:
+				elementClass = 'transformer' if kind == 'transformer' else 'line'
+				linkElements[ob['name']] = [f'{elementClass}.{name}']
 		if kind not in _SWITCHES or closed: # OpenDSS leaves out a bus that no enabled element names, and setbusxy would fail on it.
 			linked |= {fromBus, toBus}
 	# GridLAB-D holds a delta secondary's zero-sequence voltage at zero; this reactor gives OpenDSS the same reference.
@@ -387,20 +395,21 @@ def _transformer(config, gldName, name, fromBus, toBus, phases):
 		f'conns=[{conns}] kvs=[{primary:.9g},{secondary:.9g}] kvas=[{kva:.9g},{kva:.9g}] %rs=[{50 * z.real:.9g},{50 * z.real:.9g}] '
 		f'xhl={100 * z.imag:.9g}{core}')
 
-def _regulator(config, ob, name, fromBus, toBus, phases, volts):
+def _regulator(config, ob, name, fromBus, toBus, phases, volts, names):
 	''' A single-phase OpenDSS transformer for each regulated phase or phase pair, held at GridLAB-D's tap ratio:
 	1 + step * tap for type A and 1 / (1 - step * tap) for type B. OPEN_DELTA_ABBC regulates A-B and B-C. '''
 	kind = _REGULATOR_TYPES.get(config['connect_type'], config['connect_type'])
 	pairs = {'WYE_WYE': [(p, p) for p in phases], 'OPEN_DELTA_ABBC': [('A', 'AB'), ('B', 'BC')]}
 	if kind not in pairs:
 		raise ValueError(f"Regulator {ob['name']} has connect_type {kind}, which is not supported.")
-	step, out = _num(config, 'regulation') / _num(config, 'raise_taps'), []
+	step, out = _num(config, 'regulation') / _num(config, 'raise_taps'), {}
 	for tapPhase, wired in pairs[kind]:
 		tap = _num(ob, 'tap_' + tapPhase, default=_num(config, 'tap_pos_' + tapPhase))
 		ratio = 1 + step * tap if config.get('Type', 'B').upper() in ('A', '1') else 1 / (1 - step * tap)
 		kv = volts * (3 ** 0.5 if len(wired) > 1 else 1) / 1000
 		percentR = 100 * _SWITCH_OHMS / 2 / (kv ** 2 / 10) # Half of GridLAB-D's 1e-4 ohm in each winding, on a 10 MVA base.
-		out.append(f'new object=transformer.{name}_{tapPhase} phases=1 windings=2 '
+		element = 'transformer.' + _dssName(f'{name}_{tapPhase}', names)
+		out[element] = (f'new object={element} phases=1 windings=2 '
 			f'buses=[{fromBus}{_dssNodes(wired)},{toBus}{_dssNodes(wired)}] kvs=[{kv:.9g},{kv:.9g}] kvas=[10000,10000] '
 			f'%rs=[{percentR:.9g},{percentR:.9g}] xhl=0.0001 taps=[1,{ratio:.9g}]')
 	return out
