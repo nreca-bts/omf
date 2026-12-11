@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -39,6 +40,33 @@ class SmartSwitchingTests(unittest.TestCase):
         self.assertEqual(model._addManualEvents(tree, 10, 2, self.outages, '01', 'TLG'), 3)
         self.assertEqual(tree['102']['name'], 'ManualEventGen_1')
         self.assertTrue(tree['102']['manual_outages'].startswith('"02, '))
+
+    def test_random_fault_limit_applies_to_both_solves_and_completion_window(self):
+        # A fault at the end of the study year can run past the usual one-week grace period.
+        events = pd.DataFrame([['02', '2024-12-31 18:00:00', '2025-01-08 18:00:00']],
+                              columns=['Object Name', 'Start', 'Finish'])
+        with TemporaryDirectory() as directory:
+            glm = Path(directory) / 'test.glm'
+            glm.write_text('''clock { timezone UTC0; }
+object overhead_line { name 01; from source; to service; phases AN; }
+object overhead_line { name 02; from service; to house; phases AN; }
+object meter { name house; phases AN; nominal_voltage 120; }
+''')
+            with patch.object(model, 'pullOutValuesSmart', return_value=(1, 1, 192, 0, events)) as solve:
+                model.recloserAnalysis(str(glm), None, directory, 'True', 'overhead_line', '01',
+                                       'EXPONENTIAL', '8e-9', '0', 'UNIFORM', '691200', '691201',
+                                       '691200', '2024-01-01 12:00:00', 'TLG', 60)
+        self.assertEqual(solve.call_count, 2)
+        for call in solve.call_args_list:
+            objects = call.args[0].values()
+            module = next(obj for obj in objects if obj.get('module') == 'reliability')
+            clock = next(obj for obj in objects if 'clock' in obj)
+            self.assertEqual(module['maximum_event_length'], '691200')
+            self.assertEqual(clock['stoptime'], "'2025-01-09 12:00:00'")
+        generated, replayed = [next(obj for obj in call.args[0].values() if obj.get('object') == 'eventgen')
+                               for call in solve.call_args_list]
+        self.assertEqual(generated['max_outage_length'], '691200 s')
+        self.assertEqual(replayed['manual_outages'], '"02, 2024-12-31 18:00:00, 2025-01-08 18:00:00"')
 
     def test_final_day_of_leap_year_counts_once_across_annual_report_blocks(self):
         with TemporaryDirectory() as directory:
