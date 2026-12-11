@@ -35,9 +35,15 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	# Stop at the offending command before using that circuit for any projections.
 	path = Path(dssPath).resolve()
 	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
-			'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+			'set mode=snapshot', 'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
 		opendss.runDssCommand(command, strict=True)
 	loadNames = {name.lower() for name in dss.Loads.AllNames()}
+	# The study growth rate applies to every existing load. Fixed and exempt
+	# loads would otherwise ignore the global multiplier during a snapshot.
+	if loadMult != 1:
+		for name in loadNames:
+			dss.Loads.Name(name)
+			dss.Loads.Status(0)  # Variable
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
 			raise Exception(f'New load bus "{bus}" is not in the feeder.')
@@ -54,7 +60,8 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 			name += '_'
 		loadNames.add(name)
 		# status=fixed holds a known new load at its stated kW instead of growing it with loadmult.
-		opendss.runDssCommand(f'new load.{name} bus1={dss.Bus.Name()}.{".".join(map(str, nodes))} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed', strict=True)
+		terminal = opendss.dssConvert._dss_name(dss.Bus.Name() + '.' + '.'.join(map(str, nodes)))
+		opendss.runDssCommand(f'new load.{name} bus1={terminal} phases={len(nodes)} kv={kv} kw={kw} pf={pf} status=fixed', strict=True)
 	opendss.runDssCommand('solve', strict=True)
 	return dss.Solution.Converged() and dss.Circuit.NumBuses() > 0
 
@@ -71,27 +78,27 @@ def readCircuit(tree):
 			lines[r.Name.lower()] = (r.NormAmps, r.Length * MILES_PER_UNIT[r.Units] if r.Units in MILES_PER_UNIT else None, r.Bus1.split('.')[0].lower(), r.Bus2.split('.')[0].lower())
 		else:
 			unrated += 1
-	regulated = set()
-	for name in dss.RegControls.AllNames():
-		dss.RegControls.Name(name)
-		regulated.add(dss.RegControls.Transformer().lower())
+	# First/Next iteration skips disabled objects. AllNames also lists out-of-service
+	# equipment, which can create voltage projects for buses with no active service.
+	regulated = {control.Transformer().lower() for control in dss.RegControls}
 	equipment, distribution, voltageBuses = {}, 0, set()
-	for name in dss.Transformers.AllNames():
-		dss.Transformers.Name(name)
+	for transformer in dss.Transformers:
+		name = transformer.Name()
+		buses = [b.split('.')[0].lower() for b in dss.CktElement.BusNames()]
 		kvs = []
-		for w in range(dss.Transformers.NumWindings(), 0, -1): # end on winding 1, whose kVA is the nameplate
-			dss.Transformers.Wdg(w)
-			kvs.append(dss.Transformers.kV())
+		for w in range(1, transformer.NumWindings() + 1):
+			transformer.Wdg(w)
+			kvs.append(transformer.kV())
 		if min(kvs) < 1:
 			distribution += 1 # distribution transformers are non-site-specific 601 work, estimated from history
-			voltageBuses.add(dss.CktElement.BusNames()[0].split('.')[0].lower()) # RUS measures primary voltage drop to the last distribution transformer
+			voltageBuses.update(bus for bus, kv in zip(buses, kvs) if kv >= 1)
 			continue
 		# A regulator is a 1:1 transformer that a regcontrol drives. A substation transformer with an LTC stays a power transformer.
 		kind = 'Regulator' if name in regulated and max(kvs) < 1.01 * min(kvs) else 'Power transformer'
-		equipment[name] = (kind, dss.Transformers.kVA(), {b.split('.')[0] for b in dss.CktElement.BusNames()})
-	for name in dss.Loads.AllNames(): # loads served at primary voltage
-		dss.Loads.Name(name)
-		if dss.Loads.kV() >= 1:
+		transformer.Wdg(1)
+		equipment[name] = (kind, transformer.kVA(), set(buses))
+	for load in dss.Loads: # loads served at primary voltage
+		if load.kV() >= 1:
 			voltageBuses.add(dss.CktElement.BusNames()[0].split('.')[0].lower())
 	return lines, unrated, equipment, distribution, voltageBuses
 

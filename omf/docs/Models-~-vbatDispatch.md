@@ -250,7 +250,7 @@ The energy series use kWh and the power series use kW. The hourly charts share t
 | Item | Calculation |
 |---|---|
 | Price Structure | Annual power cost under the selected tariff. |
-| Deferral | Carrying cost avoided in the first year by keeping the adjusted peak at or below the threshold when the original load exceeded it. |
+| Deferral | Carrying cost avoided in the first year when the original peak exceeds the threshold and adjusted load plus reserved regulation stays within the threshold every hour. |
 | Regulation | Revenue from offering both regulation up and down at each hour's prices. |
 | Gross Savings | Power cost reduction plus deferral and regulation earnings. |
 | Upkeep Cost | Upkeep Cost × Number of Devices. |
@@ -284,19 +284,19 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 
 ### Monthly Peak Shaving
 
-1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = (1 - 1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Standalone runs use a 365-day non-leap calendar. Runs from derUtilityCost use its data year, keeping February 29 and dropping December 31 in leap years. The problem is built with PuLP and solved by CBC using 8 threads.
+1. **Dispatch.** A linear program over the 8760 hours chooses the fleet's hourly power within its power limits, with stored energy following energy(t) = exp(-1/(C × R)) × energy(t-1) + power(t), starting from 0 and kept within the energy limits. The objective is to minimize the sum of the 12 monthly peaks of demand plus fleet power. Standalone runs use a 365-day non-leap calendar. Runs from derUtilityCost use its data year, keeping February 29 and dropping December 31 in leap years. The problem is built with PuLP and solved by CBC using 8 threads.
 2. **Monthly costs.** Adjusted demand = demand - dispatch. Energy costs use the hourly Energy Rate Curve; demand charges use each month's peak and that month's demand charge.
 3. **Cash flow.** Capital cost equals Unit Cost × Number of Devices in year 0. Each operating year earns the sum of monthly savings less Upkeep Cost × Number of Devices. NPV discounts these savings to year 0 and subtracts capital cost. Simple payback equals capital cost divided by annual net savings. It is unavailable when annual net savings are zero or negative.
 
 ### Stacked Services
 
-1. **Choosing usable hours.** With deferral enabled, hours above the transformer threshold with available load to shed get priority. The model ranks hours within each group by the width of the fleet's energy band times a price estimate. Under Peak Percentile Multiplier the arbitrage estimate includes the average-demand charge divided by 8,760, the fuel charge and the value of possible reductions at the annual peak. G&T Peak Charge uses the hourly energy price. Regulation adds the sum of the two hourly regulation prices divided by 1,000. The Dispatch Limit caps the number of eligible hours. Setting it to zero or turning off all services leaves the fleet idle.
+1. **Choosing usable hours.** With deferral enabled, hours above the transformer threshold with available load to shed get priority. The model ranks hours within each group by the width of the fleet's energy band times a price estimate. Under Peak Percentile Multiplier the arbitrage estimate includes the average-demand charge divided by 8,760, the fuel charge and the value of possible reductions at the annual peak. G&T Peak Charge uses the hourly energy price. Regulation ranks hours by the value of a symmetric one-hour bid. The estimate starts at a neutral thermal state and uses the available power, thermal energy, and site load. The optimizer then enforces the actual hourly thermal state. The Dispatch Limit caps the number of eligible hours. Setting it to zero or turning off all services leaves the fleet idle.
 2. **Optimization.** A linear program over 8,760 hours chooses the fleet's hourly power and regulation capacity. Stored energy follows `energy(t) = exp(-1/(C × R)) × energy(t−1) + power(t)`, starting at 0 and staying within the energy limits. Regulation up and down are equal each hour. The scheduled power plus or minus regulation must fit within the hourly power limits. The fleet must also have enough energy for one hour of regulation in either direction. The objective includes each enabled service.
    - **Arbitrage under Peak Percentile Multiplier** adds the annual peak charge times peak net load, the average-demand charge times mean net load and the fuel charge times annual net energy.
    - **Arbitrage under G&T Peak Charge** adds hourly net load times the energy price. The Peak Multiplier applies whenever G&T demand is at or above the selected percentile. The optimizer and the savings table both include every hour tied at that value.
    - **Regulation** subtracts revenue for both directions at each hour's prices.
-   - **Deferral** adds 1,000 times the annual peak of net load to the objective. This gives the optimizer an incentive to reduce the peak. The model checks the Capacity Threshold after dispatch.
-3. **Accounting.** Apply the same tariff to the original load and the net load, including fuel charges under Peak Percentile Multiplier. For each hour, multiply regulation capacity in kW by the sum of that hour's regulation-up and regulation-down prices in $/MW and divide by 1,000. Credit deferral only if the original peak exceeds the Capacity Threshold and the adjusted peak is at or below it.
+   - **Deferral** adds 1,000 times the annual peak of net load to the objective. When Regulation is also enabled and the original peak exceeds the Capacity Threshold, the model applies that weight to the largest overload during a full regulation-down call. Each call increases the scheduled load by the regulation capacity offered in that hour.
+3. **Accounting.** Apply the same tariff to the original load and the scheduled net load, including fuel charges under Peak Percentile Multiplier. For each hour, multiply regulation capacity in kW by the sum of that hour's regulation-up and regulation-down prices in $/MW and divide by 1,000. Credit deferral only if the original peak exceeds the Capacity Threshold and the scheduled net load plus regulation capacity stays at or below it in every hour.
 4. **Cash flow.** Year 0 incurs the equipment cost. Each operating year includes power cost savings and regulation revenue less upkeep. Add the annual carrying cost avoided during the deferral period only. Prorate the final year for a fractional delay. NPV discounts each year's cash flow at the Discount Rate over the projection. Simple payback uses undiscounted savings until they recover the equipment cost, taking the expiration of the deferral credit into account. Payback can extend beyond the projection and is unavailable if the equipment cost cannot be recovered.
 
 ## Assumptions and Limitations
@@ -316,7 +316,6 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 ### Monthly Peak Shaving
 
 - The dispatch minimizes the sum of monthly peaks in kW. The monthly demand charges and the energy prices are applied only after the schedule is chosen, so the schedule is not cost-optimal when monthly charges differ or energy prices vary by hour. Energy cost using VBAT can be higher than without it.
-- The dispatch LP's self-discharge factor is 1 - 1/(C × R). It becomes negative if C × R is less than 1.
 - The PuLP Random Seed is ignored when "Use the user-provided random numbers?" is No.
 - Input lengths are checked only for the demand and temperature files (8760 rows). An Energy Rate Curve that is not 8760 rows, a Monthly Demand Charges file that is not 12 rows, or a random-numbers file that is not 50 rows of 3 values causes an error rather than a clear message.
 - The dates on the hourly chart's x-axis are nominal (the chart does not use a data year).

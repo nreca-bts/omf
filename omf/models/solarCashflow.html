@@ -49,7 +49,7 @@
 				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">System Size (kWp-DC)<span class="classic">Average residential PV system size in your service territory, in kilowatts-DC.</span></label>
+				<label class="tooltip">System Size (kWp-DC)<span class="classic">Average residential rooftop PV system size in your service territory, in kilowatts-DC. The model uses a fixed roof mount.</span></label>
 				<input type="text" id="systemSize" name="systemSize" value="{{allInputDataDict.systemSize}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shorterInput">
@@ -65,8 +65,8 @@
 				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Average Cost of Purchased Power ($/kWh)<span class="classic">Automatically calculated from other inputs as: Form 7 R.17.m/R.15.m.</span></label>
-				<input type="text" id="costofPower" name="costofPower" value="{{allInputDataDict.costofPower}}" value = "0.081" readonly/>
+				<label class="tooltip">Average Cost of Purchased Power ($/kWh)<span class="classic">Form 7 A.3.b Cost of Purchased Power divided by L.5.c Total kWh Purchased.</span></label>
+				<input type="text" id="costofPower" name="costofPower" value="{{allInputDataDict.costofPower}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar Service Charge ($/month)<span class="classic">Monthly charge for residential customers with solar installed.</span></label>
@@ -335,7 +335,7 @@
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"line":{"marker":{"enabled":false}}},
 					"xAxis":{"type":"category","tickColor":"gray","lineColor":"gray"},
 					"title":{"text":null},
-					"series":[{"name":"From Solar", "color":"orange", "data":allOutputData.monthlySolarkWhGenerated, "dataLabels":{"enabled":false}},{"name":"From G&T", "color":"green", "data":allOutputData.totalsolarmonthly, "dataLabels":{"enabled":false}}],
+					"series":[{"name":"From Solar", "color":"orange", "data":allOutputData.monthlySolarkWhGenerated, "dataLabels":{"enabled":false}},{"name":"Net from G&T", "color":"green", "data":allOutputData.totalsolarmonthly, "dataLabels":{"enabled":false}}],
 					"yAxis":[{"title":{"text":"Energy (kWh)","style":{"color":"gray"}}}],
 					"chart":{"marginBottom":40,"zoomType":"disabled","renderTo":"monthlyPerformanceDiv","type":"column","marginRight":20,"height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},

@@ -28,7 +28,7 @@ Before using your own data, have the co-op's Form 7 (Financial and Operating Rep
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Retail Energy Cost ($/kWh) (`retailCost`) | 0.10 | $/kWh | Residential energy rate. It is also the rate at which solar generation offsets the solar members' purchases (net metering at retail). |
-| Average Cost of Purchased Power ($/kWh) (`costofPower`) | blank until the first run | $/kWh | Read-only. After a run it shows A.3.b Cost of Purchased Power divided by L.5.c TOTAL kWh Purchased, rounded to three decimals (0.081 for the defaults). The model always recalculates it; anything shown here is not used as an input. The field's tooltip gives the formula as Form 7 R.17.m/R.15.m, but the code uses A.3.b / L.5.c. |
+| Average Cost of Purchased Power ($/kWh) (`costofPower`) | blank until the first run | $/kWh | Read-only. After a run it shows A.3.b Cost of Purchased Power divided by L.5.c TOTAL kWh Purchased, rounded to three decimals (0.081 for the defaults). The model always recalculates it; anything shown here is not used as an input. |
 | Solar Service Charge ($/month) (`solarServiceCharge`) | 0 | $/month | Extra monthly charge for each residential member with solar. |
 | Solar Levelized Cost of Energy ($/kWh) (`solarLCoE`) | 0.09 | $/kWh | Solar members' own cost of the energy from their PV. It is added to the solar members' average bill and shown as the dollar flow to the Solar node; it does not change the co-op's costs or cost of service. |
 | Customer Service Charge ($) (`customServiceCharge`) | 20 | $/month | Fixed monthly charge per residential member. |
@@ -87,7 +87,7 @@ Below the grid:
 **Monthly Utility Energy Consumption.** The stacked columns show monthly energy in kWh.
 
 - From Solar: residential PV generation, equal to one system's monthly output x that month's residential consumers x the solar percentage.
-- From G&T: energy the co-op must buy, equal to (total kWh sold - From Solar) / (1 - loss rate).
+- Net from G&T: energy the co-op imports, including line losses. A negative value is the surplus delivered to the supplier after line losses.
 
 **Annual Cash and Power Flows.** A diagram of the solar case. Orange arrows are energy (MWh) and green arrows are money ($):
 
@@ -111,14 +111,14 @@ Below the grid:
 
 ## Methodology
 
-1. **PV output.** The model downloads hourly NSRDB GOES TMY v4 data (DNI, DHI, GHI, wind speed and air temperature) for the entered location and runs PySAM PVWatts v8 for one system of the entered size. The form does not set the array design, so the wrapper defaults apply: 1-axis tracking (array type 2), tilt 45 degrees, azimuth 180 degrees, rotation limit 45 degrees, DC losses 15.53%, inverter efficiency 96%, thin-film module type. Hourly AC output is summed by month at full precision. Only the display rounds results.
+1. **PV output.** The model downloads hourly NSRDB GOES TMY v4 data (DNI, DHI, GHI, wind speed and air temperature) for the entered location and runs PySAM PVWatts v8 for one system of the entered size. The model uses a fixed roof mount (array type 1), tilt 45 degrees, azimuth 180 degrees, DC losses 15.53%, inverter efficiency 96%, thin-film module type. Hourly AC output is summed by month at full precision. Only the display rounds results.
 2. **Residential solar.** Monthly solar kWh = one system's monthly kWh x residential consumers served that month x (penetration / 100). Annual solar S is the sum of the 12 months.
 3. **Energy balance.**
    - Loss rate L = (L.5.c kWh purchased - total kWh sold) / kWh purchased.
-   - Solar case: total kWh sold falls by S, and kWh purchased = solar-case kWh sold / (1 - L).
+   - Solar-case net sales fall by S. For each month with net imports, G&T energy equals net sales divided by (1 - L). For each month with net exports, G&T energy equals net sales times (1 - L). Annual net purchases sum these monthly exchanges.
    - Non-solar residential kWh = (1 - penetration) x residential kWh sold. Solar members' consumption = penetration x residential kWh sold, and their net purchases = that consumption - S.
    - C&I (non-residential) kWh = total kWh sold - residential kWh sold, the same in both cases.
-4. **Power cost.** Average cost of power = A.3.b / L.5.c. Solar-case cost of purchased power = solar-case kWh purchased x average cost of power. All other expense lines are the same in both cases.
+4. **Power cost.** Average cost of power = A.3.b / L.5.c. Solar-case cost of purchased power = solar-case net kWh purchased x average cost of power. Monthly exports receive credit at the same average rate. All other expense lines are the same in both cases.
 5. **Revenue.**
    - BAU operating revenue (7.A.1.b) = sum of monthly Total Revenue + Other Electric Revenue.
    - Solar-case operating revenue = BAU revenue - retail rate x S + residential member-months x penetration x solar service charge.
@@ -135,7 +135,7 @@ Below the grid:
 - **Net metering at retail.** Solar generation offsets members' purchases at the full retail rate, netted over the year. There is no export rate, value-of-solar rate or hourly netting option.
 - **Power cost at average energy cost.** Avoided purchases are valued at A.3.b / L.5.c. Demand, capacity and transmission charges, and the time of day of solar output, are not modeled.
 - **Non-power costs fixed.** Distribution, administrative, depreciation, interest and tax lines do not change with solar.
-- **PV design.** The array is simulated with 1-axis tracking, which is not typical of rooftop systems and gives more output than a fixed roof-mounted array. Tilt, azimuth and losses cannot be changed from the form.
+- **PV design.** The form models a fixed roof-mounted array with one representative tilt, azimuth and loss factor for all participating members.
 - Annual purchased energy, annual energy sales and total residential customer-months must each be positive.
 - **Residential Revenue row.** The monthly Residential Revenue inputs affect only the C&I revenue (total minus residential) and the Monthly Data Table. Residential revenue in the diagram and the bills is recalculated from the retail rate and customer service charge. The report flags any difference of at least one cent between modeled and entered residential revenue. The raw `dollarAllBal` is positive when modeled receipts exceed the sum of power costs, non-power costs and margins from Form 7.
 - **Weather.** Results use a single typical meteorological year. Each run downloads weather from the NLR developer API, so an internet connection is required; if the request fails the run stops with an error that begins "nlr_get_nsrdb_data() :: API Request Failed" and gives the HTTP status code.

@@ -19,7 +19,7 @@ omf.models.resilientCommunity can be used to:
 
 > After running an instance of resilientCommunity for the first time, subsequent runs of the same instance will be much faster, allowing for quick analysis with different input values. This is because data is cached for future use once retrieved from the web. 
 
-> The first run for a feeder needs internet access. For each blockgroup containing an analyzed load, the model calls the FCC Census Block API (with the Census Geocoder as a fallback, up to 10 attempts 3 seconds apart) to find the blockgroup, the Census Data API (2022 ACS 5-year and 2022 Planning Database tables) for customer statistics, and the Census TIGERweb service for the blockgroup outline. The results are cached in `blockgroupDictData.json` in the model folder and reused while the feeder name stays the same. Only locations in the United States can be analyzed. Weather hazard values are not downloaded; they come from a FEMA National Risk Index file bundled with OMF (`omf/static/testFiles/resilientCommunity/census_and_NRI_database_properties_by_tractFIPS.json`).
+> The first run for a feeder needs internet access. For each blockgroup containing an analyzed load, the model calls the FCC Census Block API (with the Census Geocoder as a fallback, up to 10 attempts 3 seconds apart) to find the blockgroup, the Census Data API (2022 ACS 5-year and 2022 Planning Database tables) for customer statistics, and the Census TIGERweb service for the blockgroup outline. The results are cached in `blockgroupDictData.json` in the model folder and reused while the feeder name stays the same. Only blockgroups containing an eligible load in the current run enter the OIP scores, percentiles and map. New queries preserve islands and interior holes in TIGERweb outlines. Older single-ring caches retain their saved outlines. Only locations in the United States can be analyzed. Weather hazard values are not downloaded; they come from a FEMA National Risk Index file bundled with OMF (`omf/static/testFiles/resilientCommunity/census_and_NRI_database_properties_by_tractFIPS.json`).
 
 ***
 
@@ -47,7 +47,7 @@ _System Parameters_
     * Equipment lifetime values are only added to the map tooltips of matching elements. They do not change any score or index.
 5. A **Feeder Map Coloring By** dropdown (`loadCol`, default "Base Criticality Index"), specifying how loads should be colored in the Resilient Community Map output when the model is run.
    * "No Node Coloring" can be selected to use the default feeder map editor coloring.
-   * "Feeder Sections" can be selected to visualize sections of the feeder bounded by switch locations.
+   * "Feeder Sections" displays connected groups of buses and loads separated by enabled switches. Section 1 contains the source. The other section numbers follow their lowest circuit object names.
    * The other options can be selected to visualize the distribution of criticality metrics across the feeder.
    * This coloring can be changed after the model is run without rerunning the model by clicking "Edit" &rarr; "Color circuit" in the Resilient Community Map. 
 6. The **Average Peak Demand (kva)** (`averageDemand`) for a household in the area. Default 2.0 kVA; minimum 0.01.
@@ -226,7 +226,7 @@ Blockgroup outlines come from the Census TIGERweb service (`tigerWMS_ACS2021`). 
 * Coastal flooding, riverine flooding, tornado, tsunami and volcanic activity from the NRI are not offered as hazards. A hazard value of -9999 in the NRI file is treated as not available, which removes that variable from the analysis (see 12.).
 * Any variable with a missing, nonnumeric or nonfinite value for even one blockgroup is dropped from OIP for all blockgroups. Ratios with a zero census population are treated as missing.
 * OIP Rating, OIP Index, BCI and LCI are relative to the feeder being analyzed and cannot be compared across models.
-* The feeder must have a bus named `source`; feeders without one (for example most GridLAB-D feeders) fail when distances are computed. Line lengths are truncated to whole numbers when computing distance from source.
+* The feeder must have a bus named `source`; feeders without one (for example most GridLAB-D feeders) fail when distances are computed. Each analyzed load needs a connected path to that source. Distances preserve fractional lengths and convert declared OpenDSS length units to feet. A line with unspecified units uses feet.
 * Every load on the feeder must appear exactly once in the Customer Information file, even when only residential loads are analyzed or when all customer-variable weights are 0.
 * The Equipment Lifetime file cannot be left empty; upload a header-only file to skip it. Its values are shown in tooltips only.
 * No power flow is run. Scores depend only on load size, household size, blockgroup statistics and feeder topology.

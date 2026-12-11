@@ -39,7 +39,7 @@ All inputs are under **Model Specifications**.
 | Energy Price (`kwh_cost`) | 1 | $/kWh | Revenue per kWh of interrupted sales. |
 | Restoration Cost (`restoration_cost`) | 1 | $ per second of outage | Multiplied by the total outage duration in seconds. |
 | Average Hardware Cost (`average_hardware_cost`) | 1 | $ per outage event | Multiplied by the number of outage events. |
-| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The simulation stops 12 months and 1 week later, at midnight. |
+| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The study covers one year. The simulation continues for one extra week so late faults can finish. In random mode, a longer Maximum Fault Length extends this extra time to that limit. |
 | Fault type (`faultType`) | `TLG` | - | GridLAB-D fault type applied to every event, for example `SLG-A`, `DLG-AB`, `LL-BC`, `TLG` or `OC-A`. This is a free-text field. The same codes are listed in the Fault Type Filter of the [outageCost](Models-~-outageCost.md) model. |
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 60 | seconds | Events longer than this count as sustained interruptions (SAIDI, SAIFI). Events at or below it count as momentary interruptions (MAIFI). |
 
@@ -92,11 +92,11 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 ## Methodology
 
-1. **Feeder preparation.** The model converts the feeder `.omd` to a GridLAB-D `.glm`. It adds a meter (group `METERTEST`) to every load with no parent, and puts every meter and triplex meter in that group, which defines the customers. Weather and schedule objects are removed. It adds the GridLAB-D reliability module (`maximum_event_length` 18000 s), a `metrics` object (SAIFI, SAIDI, CAIDI, ASAI, MAIFI; `report_interval` 1 yr), a `power_metrics` object (1 h base) and a `fault_check` object (`strictly_radial` true). The clock runs from Simulation Start Time to 12 months and 1 week later.
+1. **Feeder preparation.** The model converts the feeder `.omd` to a GridLAB-D `.glm`. It adds a meter (group `METERTEST`) to every load with no parent, and puts every meter and triplex meter in that group, which defines the customers. Weather and schedule objects are removed. It adds the GridLAB-D reliability module (`maximum_event_length` 18000 s or the selected maximum in random mode, whichever is longer), a `metrics` object (SAIFI, SAIDI, CAIDI, ASAI, MAIFI; `report_interval` 1 yr), a `power_metrics` object (1 h base) and a `fault_check` object (`strictly_radial` true). Only faults starting in the study year count toward the comparison.
 2. **Random-fault mode, Run A (no recloser).** An `eventgen` object targets every object of the chosen line class with the chosen fault type, distributions, parameters and Maximum Fault Length. A random seed between 1 and 999 is set for each model run.
 3. **Random-fault mode, Run B (with recloser).** The line named in Recloser Location is replaced by a `recloser` object with `retry_time` 1 s and `max_number_of_tries` 3. Every Run A event that was not on that line is replayed as a manual `eventgen` outage with the same line, start and finish. If there are no eligible faults, the model skips the replay and reports zero interruptions in both scenarios.
 4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row is required. Run A is simulated without the recloser and Run B with it.
-5. **Indices.** For each run, the model reads the events in the first annual block of `Metrics_Output.csv`. N is the "Number of customers" reported by GridLAB-D. Events on the recloser line are excluded. Duration is finish minus start, in seconds.
+5. **Indices.** For each run, the model reads events starting in the study year across all report blocks of `Metrics_Output.csv`. N is the "Number of customers" reported by GridLAB-D. Events on the recloser line are excluded. Duration is finish minus start, in seconds.
    - SAIDI = sum over sustained events of (duration in hours x customers affected) / N
    - SAIFI = sum over sustained events of customers affected / N
    - MAIFI = sum over momentary events of customers affected / N
@@ -111,7 +111,7 @@ Distribution inputs follow [GridLAB-D random variates](https://github.com/gridla
 - Recloser Location must identify an overhead, underground or triplex line by its exact name. A missing line or a bus name stops the comparison before simulation.
 - In random-fault mode, results are stochastic. A new random seed is drawn each run, there is no seed input, and there is no averaging over multiple runs.
 - With the default distributions most generated outages last only a few seconds. In one default run there were about 430 events with a median length of 2 seconds, and only 7 lasted longer than 60 seconds. As a result MAIFI is large, and SAIDI, SAIFI and the cost table often come out the same with and without the recloser. Runs with only momentary interruptions have zero SAIDI and SAIFI.
-- Only events in the first GridLAB-D annual report interval are analyzed. That interval is 365 days long (with the default start it ends at 2000-12-31 00:00:00), so the extra week of simulation is not used.
+- GridLAB-D writes 365-day report blocks. The model includes events starting on the last day of a leap year and excludes events starting on or after the next anniversary.
 - CSV mode limitations:
   - The model uses exact node names for line endpoints. Locations must lie on a line segment within 1e-9 in the feeder's display coordinates. An unmatched location stops the run and appears in the error message.
 - The feeder must work with GridLAB-D's radial `fault_check` and must contain meters or parent-less loads. Otherwise the run stops with "No meters detected on the circuit".

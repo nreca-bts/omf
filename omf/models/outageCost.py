@@ -141,14 +141,9 @@ def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause
 				else:
 					duration[datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))] = 1
 	
-	# comp type will store which causes and fault types can occur for a given line type
-	if mc.loc[row, 'Component Type'] in compType.keys():
-		if causefault not in compType[mc.loc[row, 'Component Type']]['causes']:
-			compType[mc.loc[row, 'Component Type']]['causes'].append(causefault)
-	else:
-		compType[mc.loc[row, 'Component Type']] = {}
-		compType[mc.loc[row, 'Component Type']]['causes'] = []
-		compType[mc.loc[row, 'Component Type']]['causes'].append(causefault)
+	# Preserve the historical frequency of each pair on this component type.
+	pairCounts = compType.setdefault(mc.loc[row, 'Component Type'], {}).setdefault('causes', {})
+	pairCounts[causefault] = pairCounts.get(causefault, 0) + 1
 
 	# causes and fault types for the faults
 	if causefault in cause.keys():
@@ -361,19 +356,8 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 						duration = np.random.choice(list(heatmap['duration'].keys()), replace=True, p=list(heatmap['duration'].values()))
 						start = str(start)
 						finish = str(datetime.datetime.strptime(start, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=duration))
-		# choose a cause and fault type that is possible (dependency), given the component type
-		causeChosen = False
-		while causeChosen == False:
-			rand = random.random()
-			total = 0
-			for k, v in heatmap['cause'].items():
-				total += v
-				if rand <= total:
-					chooseCause = k
-					break
-			if chooseCause in heatmap['compType'][compType]['causes']:
-				causefault = chooseCause
-				causeChosen = True
+		pairCounts = heatmap['compType'][compType]['causes']
+		causefault = random.choices(list(pairCounts), weights=list(pairCounts.values()))[0]
 		# If we want to generate durations assuming dependency of variables		
 		if test == 'dependent':
 			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, location)
@@ -400,8 +384,10 @@ def locationMap(mc, gridLines, lines, test):
 	coords = []
 	lineNameMeters = {}
 	durLocation = {}
-	coordDuration = []
+	durationsBySite = {}
+	linesByType = {kind: subset for kind, subset in lines.groupby('component_type')} if 'component_type' in lines else {}
 	
+	eligibleNames = {kind: set(subset['line_name']) for kind, subset in linesByType.items()}
 	# populate the lists
 	row = 0
 	row_count_mc = mc.shape[0]
@@ -413,8 +399,14 @@ def locationMap(mc, gridLines, lines, test):
 		latitudes.append(latitude)
 		longitudes.append(longitude)
 		coords.append(coord)
-		coordDuration.append(tempDuration)
-		lineName = locationToName(locString, lines)
+		if test == 'dependent':
+			durationsBySite.setdefault(tuple(coord), []).append(str(tempDuration))
+		# Crossing lines can share a location but serve different meters.
+		eligible = linesByType.get(mc.loc[row, 'Component Type']) if linesByType else lines
+		lineName = 'None'
+		if eligible is not None and not eligible.empty:
+			recorded = str(mc.loc[row, 'Object Name']).strip() if 'Object Name' in mc else ''
+			lineName = recorded if recorded in eligibleNames.get(mc.loc[row, 'Component Type'], ()) else locationToName(locString, eligible)
 		if lineName != 'None' and str(lineName) not in lineNameMeters:
 			lineNameMeters[str(lineName)] = metersAffected
 		row += 1
@@ -443,8 +435,9 @@ def locationMap(mc, gridLines, lines, test):
 		weights = 1 / radii
 	nth_distance = (weights / weights.sum()).tolist()
 	if test == 'dependent':
+		siteSamples = {site: ' '.join(samples) for site, samples in durationsBySite.items()}
 		for (x, y), index in zip(points, indices[:, 0]):
-			durLocation[f'{x} {y}'] = str(coordDuration[index])
+			durLocation[f'{x} {y}'] = siteSamples[tuple(coords[index])]
 
 	return nth_distance, xv, yv, lineNameMeters, durLocation
 
@@ -531,6 +524,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 		raise ValueError('No feeder lines match the selected component type and outage history.')
 	lines = pd.read_csv(workDir + '/lines.csv', dtype=str, keep_default_na=False)
 
+	lines['component_type'] = lines['line_name'].map(lineTypes)
 	nth_distance, xv, yv, lineNameMeters, durLocation = locationMap(mc, gridLines, lines, test)
 
 	with open(workDir + '/faultLines.csv', mode='w', newline='') as faultLines:
@@ -549,6 +543,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	faultLines.close()
 
 	faultLines = pd.read_csv(workDir + '/faultLines.csv', dtype=str, keep_default_na=False)
+	faultLinesByType = {kind: subset for kind, subset in faultLines.groupby(faultLines['line_name'].map(lineTypes))}
 	heatMap, durCause, durTime = heatMapRefined(mc, test)
 	# Create lists to store the new outage data.
 	component_types = []
@@ -588,22 +583,16 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 		lineType = lineTypes[lineName]
 		trueLocation = f'{x} {y}'
 		# Keep the line identity. Projecting again can select the wrong line at a shared endpoint.
-		nearest = _nearestSegment(location, faultLines)
-		metersAffected = lineNameMeters[str(nearest[0])] if nearest else ''
-		# choose a cause and fault type that are possible using the heatmap, given the component type
-		causeChosen = False
-		while causeChosen == False:
-			rand = random.random()
-			total = 0
-			for k, v in heatMap['cause'].items():
-				total += v
-				if rand <= total:
-					chooseCause = k
-					break
-			if chooseCause in heatMap['compType'][lineType]['causes']:
-				causefault = chooseCause
-				causeChosen = True
-		
+		if lineName in lineNameMeters:
+			metersAffected = lineNameMeters[lineName]
+		elif lineType in faultLinesByType:
+			nearest = _nearestSegment(trueLocation, faultLinesByType[lineType])
+			metersAffected = lineNameMeters[nearest[0]]
+		else:
+			metersAffected = ''
+		pairCounts = heatMap['compType'][lineType]['causes']
+		causefault = random.choices(list(pairCounts), weights=list(pairCounts.values()))[0]
+
 		# If we want to generate durations assuming dependency of variables		
 		if test == 'dependent':
 			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, location)
@@ -896,8 +885,7 @@ def work(modelDir, inputDict):
 	outData = {}
 
 	# Write in the feeder
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	# Run the main functions of the program
 	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
 	pathToData1 = pJoin(modelDir, inputDict['tieDataFileName'])

@@ -51,3 +51,23 @@ class PeakLikelihoodTests(unittest.TestCase):
                 self.assertEqual(inputs['newModel'], 'False')
                 chart = next(s for s in result['previous_months'] if s['name'] == 'forecast')
                 self.assertEqual(chart['data'], [None] * (tomorrow.day - 1) * 24 + [100] * 72)
+
+    def test_partial_day_retains_measured_peak_and_export_forecast_band(self):
+        dates = pd.date_range('2023-07-01', '2024-07-03 23:00', freq='h')
+        dates = dates[dates != pd.Timestamp('2024-07-02 19:00')]
+        loads = np.where(dates == pd.Timestamp('2024-07-02 07:00'), 200., 50.)
+        frame = pd.DataFrame(dict(dates=dates, load=loads, tempc=15., year=dates.year,
+                                  month=dates.month, day=dates.day, hour=dates.hour))
+        inputs = dict(newModel='True', epochs='1', tempCurveDataFileName='weather.csv')
+        inputs.update({f'{day}_day_modelDataFileName': f'{day}.h5' for day in ('one', 'two', 'three')})
+        prediction = ([-10.] * 23 + [100.], None, {'train': 0., 'test': 0.})
+        with patch.object(forecastLoad, '_history', return_value=frame), \
+                patch.object(forecastLoad, 'inputText', return_value='15\n' * 72), \
+                patch.object(forecast, 'makeUsefulDf', return_value=(None, None)), \
+                patch.object(forecast, 'neural_net_next_day', return_value=prediction):
+            result = forecastLoad._peakLikelihood('.', inputs)
+        self.assertEqual(result['predicted_peak'][1], 200.)
+        plots = {s['name']: s['data'] for s in result['previous_months']}
+        self.assertEqual(plots[2024][31], 200.)
+        self.assertIsNone(plots[2024][43])
+        np.testing.assert_allclose(plots['uncertainty'][3 * 24], [-10.202, -9.798])

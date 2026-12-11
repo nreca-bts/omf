@@ -19,8 +19,8 @@ The **Network** input is an **Open Editor** button. It opens the OMF transmissio
 
 The editor's **File** menu (not shown to non-administrators on public models) has **Save**, **Rename**, **New Blank Network...**, **Download .omt File**, and two importers:
 
-- **MATPOWER case file (.m).** Give the network a name and choose the file. Only version 2 of the MATPOWER case format is supported; a file with no recognizable case data is rejected with "The .m file does not contain any valid data." A version 1 case can be converted to version 2 with MATPOWER's `loadcase` and `savecase` functions. The importer reads literal bus, generator and branch matrices with space, tab or comma separators. It does not run MATLAB code or import generator cost data. An imported network replaces the existing one in the model.
-- **CGMES/CIM files** (`.xml`, `.rdf` or `.zip`; CGMES version 2.4.15 or 3.0). These are converted to the OMF network format through pandapower. If the files carry no bus coordinates, the OMF generates a layout for the network (MATPOWER imports are always given a generated layout).
+- **MATPOWER case file (.m).** Give the network a name and choose the file. The importer reads version 2 cases with literal bus, generator, branch and optional generator cost matrices. Columns can be separated by spaces, tabs or commas. The importer generates a network layout and replaces the selected network in the model. Generator cost data stays with each unit for export and does not affect the power flow.
+- **CGMES/CIM files** (`.xml`, `.rdf` or `.zip`, CGMES version 2.4.15 or 3.0). Pandapower converts the network to OMF format. OMF keeps supplied bus coordinates and generates positions for any missing buses. Check these positions in the editor before using the diagram.
 
 The model always runs the network (`.omt` file) that is stored in the model folder.
 
@@ -59,18 +59,20 @@ Values are shown unrounded. A bus that is isolated (type 4), or that in-service 
 1. The model reads the selected `.omt` network file in the model folder, falling back to the only file when the saved name is stale. This JSON file holds MATPOWER-style `bus`, `gen` and `branch` tables, `baseMVA` and `mpcVersion`.
 2. `omf.transmission.netToPpc` converts `baseMVA` and the `bus`, `gen` and `branch` tables to a PYPOWER case: arrays in MATPOWER column order. No case file is written.
 3. Buses that in-service branches do not connect to a slack bus (MATPOWER bus type 3) with an in-service generator are taken out of service. If no such slack bus exists, the run fails with an error. As in MATPOWER, the branches and generators of every bus out of service, whether cut off or isolated (type 4), are left out of the power flow.
-4. PYPOWER runs the selected solver. An AC solve starts from the stored voltages and retries once from 1 pu and 0 degrees if needed. Generators at voltage-controlled buses should share a voltage setpoint. The slack generator balances real power. If only energized slack buses remain, the AC model calculates their injections directly from their voltage setpoints and angles. Branches use the MATPOWER pi model, including line charging on branches with taps or phase shifts.
+4. PYPOWER runs the selected solver. An AC solve starts from the stored voltages and retries once from 1 pu and 0 degrees at non-reference buses if needed. Generators at voltage-controlled buses should share a voltage setpoint. The slack generator balances real power. If every energized bus has a fixed voltage magnitude, the fast-decoupled methods only need to solve for angles at PV buses. If only slack buses remain, the model calculates their injections directly from their voltage setpoints and angles.
 5. When enabled, reactive limits apply to the combined capability of online generators at each PV or slack bus. A bus outside its range switches to fixed real and reactive power at the applicable bound. The model solves again until no violations remain. If the slack bus reaches a limit, another voltage-controlled bus on the same island must be available to take over. The report lists converted buses by their MATPOWER numbers.
 6. The table reports bus voltage, angle and net demand. The map uses the network editor coordinates. For the default example the slack generator supplies 71.95 MW in AC and 67 MW in lossless DC.
 
 With the default AC settings the results match those of the earlier pandapower version of this model to about 1e-6. They differ where pandapower converted the network differently from MATPOWER: it turned line charging on a branch with a tap ratio or phase shift into transformer magnetizing current, put the tap of a transformer entered from its low-voltage bus on the wrong side, kept lines to an isolated bus energized from their other end, and let only the first generator listed at a bus control its voltage, even when that generator was out of service.
+
+CIM imports retain transformer core losses and line leakage on the corresponding branch. PYPOWER and MATPOWER use equivalent shunts at the two ends, adjusted for the transformer tap. The OMF results table counts these losses on the branch so they remain visible in the net power supplied by the source. A MATPOWER export includes the equivalent shunts in the bus data for the current switch positions.
 
 ## Assumptions and Limitations
 
 - Bus voltages, angles and net power are reported. Branch flows, branch loading, losses, generator dispatch and convergence information are not shown. If the power flow does not converge, the run fails with an error instead of producing results.
 - No voltage limits are checked; out-of-range voltages are not flagged.
 - The map is a static PNG drawn from editor coordinates, not a geographic map.
-- The MATPOWER importer splits bus, generator and branch rows on tab characters. A case file whose rows are separated only by spaces is not read correctly and the import can fail without an error message. A version 1 case file is not read correctly, because the importer looks for the `mpc.bus`, `mpc.gen` and `mpc.branch` tables of the version 2 format.
+- The importer does not execute MATLAB code. For a version 1 case or a file that calculates table entries, use MATPOWER's `loadcase` and `savecase` to produce a literal version 2 case before importing.
 - The model runs entirely on the OMF server and needs no internet access.
 
 ## Related Models

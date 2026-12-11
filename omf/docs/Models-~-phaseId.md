@@ -45,7 +45,7 @@ Data length:
 
 - At least 2,880 readings per meter is recommended, which is one month of 15-minute data. A year of hourly readings (8,760 points) should also be enough.
 - The method is an ensemble, so more data generally helps, especially when the data has missing values.
-- A window needs one more reading than the number of differences. For the default, at least seven meters must have 385 complete readings in the same window.
+- The model excludes a meter from any window in which its voltage stays constant. A window needs one more reading than the number of differences. For the default, at least seven meters must have 385 complete readings in the same window.
 - 15-minute readings are preferred; 30- and 60-minute readings also work.
 
 Three-phase loads:
@@ -89,12 +89,12 @@ Meters that could not be analysed appear at the end of the table. Their predicti
 1. **Convert to per unit.** Each meter's voltages are divided by the base voltage nearest its mean: 120, 208, 240, 277, 480 or 7,200 V.
 2. **Filter bad data.** Readings at or above 1.1 pu, or at or below 0.8 pu, are treated as missing.
 3. **Take differences.** Each time series becomes the change in voltage from one reading to the next.
-4. **Cluster each window.** The data is split into consecutive windows of Window Size voltage differences. In each window, meters with any missing value are left out. The remaining meters are grouped by spectral clustering four times, with 6, 12, 15 and 30 clusters. A clustering is skipped when there are not more meters than clusters.
+4. **Cluster each window.** The data is split into consecutive windows of Window Size voltage differences. In each window, meters with missing or entirely constant voltage readings are left out. The remaining meters are grouped by spectral clustering four times, with 6, 12, 15 and 30 clusters. A clustering is skipped when there are not more meters than clusters.
 5. **Build the co-association matrix.** The model counts how often each pair of meters lands in the same cluster, across all windows and all four clusterings.
 6. **Find the final clusters.** Spectral clustering of the co-association matrix gives Clusters (`kFinal`) final groups.
 7. **Assign phases.** Each final group is assigned the most common original phase label among its meters. Every meter in the group gets that phase as its predicted phase.
 8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The within-cluster mean excludes the meter itself. The comparison uses the nearest cluster assigned a different phase. A singleton cluster, no alternative phase or two zero distances give a score of zero.
-9. **Omit meters with no data.** Meters that were left out of every window because of missing data get the value -99.
+9. **Omit meters with no data.** Meters that did not participate in any clustering window get the value -99.
 
 ## Assumptions and Limitations
 

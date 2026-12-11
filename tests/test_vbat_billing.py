@@ -17,7 +17,7 @@ class StackedBillingTests(unittest.TestCase):
         tariff['peakPercentile'] = '1'
         self.assertEqual(list(vbat.VB.gt_hourly_rates(tariff, demand)), [0.1, 0.5, 0.1, 0.1, 0.1])
 
-    def bill(self, before=110, after=100, **options):
+    def bill(self, before=110, after=100, regulation=(1000, 500), **options):
         inputs = dict(mode='stacked', payment_structure='ppm', load_type='1',
                       inputCsvDataFileName='prices.csv', tempCurveDataFileName='temp.csv',
                       number_devices='1', unitDeviceCost='150', unitUpkeepCost='0',
@@ -36,7 +36,7 @@ class StackedBillingTests(unittest.TestCase):
         schedule['VB power (kW)'] = schedule['Net load (kW)'] - schedule['Load (kW)']
         schedule['VB energy (kWh)'] = 0
         if inputs['use_regulation'] == 'on':
-            schedule['Regulation (kW)'] = [1000] + [0] * 8758 + [500]
+            schedule['Regulation (kW)'] = [regulation[0]] + [0] * 8758 + [regulation[1]]
         with tempfile.TemporaryDirectory() as folder:
             prices.to_csv(Path(folder, 'prices.csv'), index=False)
             Path(folder, 'temp.csv').write_text('25\n' * 8760)
@@ -57,10 +57,26 @@ class StackedBillingTests(unittest.TestCase):
         self.assertAlmostEqual(out['SPP'], 1.5)
         self.assertIsNone(self.bill(unitDeviceCost='250')['SPP'])
 
+    def test_deferral_requires_headroom_for_each_regulation_call(self):
+        # Scheduled loads in the bid hours are 95 and 80 kW. Only a bid
+        # within each hour's headroom keeps the transformer at or below 100.
+        for bid, credit in [((5, 20), 100), ((6, 20), 0), ((5, 21), 0)]:
+            with self.subTest(bid=bid):
+                out = self.bill(after=95, use_regulation='on', regulation=bid)
+                self.assertEqual(out['annualDeferralSavings'], credit)
+                self.assertAlmostEqual(out['netCashflow'][1], credit + out['regulationRevenue'])
+
     def test_partial_final_year_leaves_recurring_bill_savings(self):
         out = self.bill(yearsToReplace='1.5', fuel_charge='1', unitDeviceCost='180')
         self.assertEqual(out['netCashflow'], [-180, 110, 60, 10, 10])
         self.assertAlmostEqual(out['SPP'], 3)
+
+    def test_rounded_cbc_setpoints_preserve_a_binding_limit(self):
+        for excess, credit in [(0.000005, 100), (0.001, 0)]:
+            with self.subTest(excess=excess):
+                out = self.bill(before=3559, after=3300 + excess, use_regulation='on',
+                                transformerThreshold='3500', regulation=(200, 0))
+                self.assertEqual(out['annualDeferralSavings'], credit)
 
     def test_no_deferral_without_an_avoided_overload(self):
         for before, after, upkeep in [(100, 90, 0), (110, 101, 5)]:

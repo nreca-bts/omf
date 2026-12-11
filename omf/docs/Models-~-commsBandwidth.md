@@ -15,14 +15,14 @@ The feeder must be a GridLAB-D-style circuit with:
 * latitude and longitude on its nodes,
 * a substation marked `bustype SWING` or `SWING_PQ` (the first designated source if several exist),
 * `meter` or `triplex_meter` objects, and
-* at least one closed switch, reachable from the substation by following the circuit's `from`/`to` direction.
+* at least one closed switch, connected to the substation.
 
-The model skips open switches. It requires a GridLAB-D feeder with a path from the substation to every collector. The analysis uses circuit connectivity and runs no power flow.
+An individually operated switch remains connected while any of its installed phases is closed. A fully open switch is skipped. It requires a GridLAB-D feeder with a path from the substation to every collector. The analysis uses circuit connectivity and runs no power flow.
 
 The model generates a communications network as follows:
 Fiber is created between the substation and switches, following the grid (the path with the fewest circuit connections from the substation to each collector).
 
-An RF collector is created at each closed switch, on the switch's upstream ("from") node. Only one collector is placed at any one location.
+An RF collector is created at each closed switch, at the endpoint closer to the substation by circuit hops. The stored direction of a line or switch does not affect radial feeder routes. Only one collector is placed at any one location.
 
 Each meter and triplex_meter sends data to the closest RF collector by ground distance on the WGS84 ellipsoid. Equipment without coordinates inherits its parent's location when available. The model does not simulate RF range or propagation.
 

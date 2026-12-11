@@ -15,6 +15,18 @@ class FeederTests(unittest.TestCase):
         self.assertEqual(tree, expected)
         self.assertEqual(feeder.parse(feeder.write(tree), False), expected)
 
+    def test_player_declarations_from_calibrated_feeders(self):
+        legacy = {"class": "player", "variable_types": ["double"], "variable_names": ["value"]}
+        parsed = feeder.parse("class player { double value; };", False)
+        self.assertEqual(feeder.parse(feeder.sortedWrite({"1": legacy}), False), parsed)
+        self.assertEqual(feeder.parse(feeder.write(parsed), False), parsed)
+
+        legacy.update(variable_types=["double", "double"], variable_names=["p", "q"])
+        self.assertEqual(feeder.write({0: legacy}).split(), "class player { double p; double q; };".split())
+        legacy["variable_names"].pop()
+        with self.assertRaisesRegex(ValueError, "type and name"):
+            feeder.write({0: legacy})
+
     def test_schedule_last_value_survives_repeated_exports(self):
         for ending in ('', ';'):
             source = 'schedule LIGHTS { * 0 * * * 0.4; * 1 * * * 0.58' + ending + ' }'

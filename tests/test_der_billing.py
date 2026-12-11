@@ -116,3 +116,74 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyEnergyConsumptionCost'][0], 1.30)
                 self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 52.50)
                 self.assertAlmostEqual(bill['monthlyTotalSavingsAdjustedService'][0], 2 * (5.25 + .13))
+
+    def test_bill_minimum_limits_generator_savings(self):
+        load, generation = np.full(8760, 10.), np.full(8760, 5.)
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .10}]], fixedmonthlycharge=100)
+        # The base bill totals $9,960. Dispatch puts every month below the $650 minimum.
+        for minimums, annual_bill in [
+                (dict(minmonthlycharge=650, annualmincharge=8500), 8500),
+                (dict(mincharge=650, minchargeunits='$/month', annualmincharge=8500), 12 * 650)]:
+            for model in (der, wte):
+                with self.subTest(model=model.modelName, minimums=minimums):
+                    bill = self.bill(model, load, generation, dict(tariff, **minimums))
+                    self.assertAlmostEqual(bill['monthlyTotalCostService'][0], 844)
+                    self.assertAlmostEqual(bill['monthlyTotalCostAdjustedService'][0], 650)
+                    self.assertAlmostEqual(sum(bill['monthlyTotalCostAdjustedService']), annual_bill)
+                    self.assertAlmostEqual(bill['savingsAllYears'][0], 9960 - annual_bill)
+
+    def test_generator_dispatch_uses_available_fuel_energy_and_price(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'model'
+            der.new(path, number_devices_GEN='1', fossilGenerator='Yes', fuel_avail='1000')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            # Stop at the solver boundary after writing the dispatch inputs.
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=StopIteration):
+                for fuel, btu, efficiency, price in [('1', 1030, .30, .00386), ('2', 92000, .25, 2.70),
+                                                     ('3', 138000, .35, 3.80), ('4', 120214, .25, 3.17)]:
+                    with self.subTest(fuel=fuel):
+                        with self.assertRaises(StopIteration):
+                            der.work(path, dict(inputs, fuel_type=fuel, thermal_efficiency=100*efficiency, fuel_cost=price))
+                        gen = json.loads((path / 'reopt_input_scenario.json').read_text())['Generator']
+                        gallons = gen['fuel_avail_gal']
+                        self.assertAlmostEqual(gallons * gen['fuel_cost_per_gallon'], 1000 * price)
+                        self.assertAlmostEqual(gallons * gen['fuel_higher_heating_value_kwh_per_gal']
+                                               * gen['electric_efficiency_full_load'], 1000 * btu / 3412 * efficiency)
+
+    def test_thermal_fleets_can_only_shed_remaining_site_load(self):
+        load, output, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[0], output[0], charge[1] = 10, 7, 2
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': .20}]])
+        demands = []
+
+        def dispatch(inputs, demand, *args):
+            # Each independent fleet can shed up to 4 kW in either hour.
+            demands.append((inputs['load_type'], demand[:2]))
+            power = [-min(4, kw) for kw in demand]
+            return power, [0] * 8760, '1'
+
+        with patch.object(der.vb, 'pulpFunc', side_effect=dispatch):
+            bill = self.bill(der, load, output, tariff, charge=charge, load_type_ac='1', load_type_hp='2')
+        self.assertEqual(demands, [('1', [3, 0]), ('2', [0, 0])])
+        self.assertEqual(bill['adjustedDemand'][:2], [0, 2])
+        self.assertAlmostEqual(bill['monthlyEnergyConsumptionSavings'][0], 1.60)
+        self.assertAlmostEqual(bill['savings_consumption_TESS_allyears'][0], .60)
+        self.assertAlmostEqual(bill['vbatResults_ac_consumption_savings_allyears'][0], .60)
+        self.assertEqual(bill['vbatResults_hp_consumption_savings_allyears'][0], 0)
+
+    def test_member_pays_thermal_upkeep_even_when_idle(self):
+        with patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')):
+            bill = self.bill(der, np.full(8760, 4.), np.zeros(8760), None, perspective='member',
+                             fossilGenerator='No', projectionLength='3', discountRate='0',
+                             load_type_ac='1', unitDeviceCost_ac='36', unitUpkeepCost_ac='24',
+                             TESS_subsidy_ongoing_ac='4', unitUpkeepCost_hp='120')
+        self.assertEqual(bill['costs_year1_array'], [38] + [2] * 11)
+        for key in ('costs_allyears_array', 'costs_allyears_TESS', 'costs_allyears_ac'):
+            self.assertEqual(bill[key], [-60, -24, -24])
+        self.assertEqual(bill['cumulativeCashflow_total'], [-12, 12, 36])
+        self.assertAlmostEqual(bill['NPV'], 36)
+        self.assertAlmostEqual(bill['SPP'], 1.5)

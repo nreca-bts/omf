@@ -69,7 +69,7 @@ def _dictConversion(inputStr, filePath=True):
 	text = re.sub(r'%[^\r\n]*', '', text.lstrip('\ufeff'))
 	text = re.sub(r'\.\.\.[ \t]*\r?\n', ' ', text)
 	network = {'baseMVA': '100.0', 'mpcVersion': '2.0', 'bus': {}, 'gen': {}, 'branch': {}}
-	for field in ('version', 'baseMVA', *_MATPOWER_COLUMNS):
+	for field in ('version', 'baseMVA', *_MATPOWER_COLUMNS, 'gencost'):
 		assignment = re.search(rf'(?im)(?:^|;)\s*mpc\.{field}\s*=\s*', text)
 		if not assignment:
 			continue
@@ -89,12 +89,14 @@ def _dictConversion(inputStr, filePath=True):
 		matrix = re.match(r'\[([^\]]*)\][ \t]*(?:;|\r?\n|$)', value)
 		if not matrix:
 			raise ValueError(f'Expected a numeric matrix for mpc.{field}.')
+		table = [re.split(r'\s*,\s*|\s+', line.strip())
+			for line in re.split(r'[;\r\n]', matrix.group(1)) if line.strip()]
+		if field == 'gencost':
+			_attach_generator_costs(network, table)
+			continue
 		keys = _MATPOWER_COLUMNS[field]
 		rows = network[field]
-		for line in re.split(r'[;\r\n]', matrix.group(1)):
-			if not line.strip():
-				continue
-			cells = re.split(r'\s*,\s*|\s+', line.strip())
+		for cells in table:
 			# A generator may omit the trailing v2 capability and ramp columns.
 			minimum = 10 if field == 'gen' else len(keys)
 			if len(cells) < minimum or any(np.isnan(float(cell)) for cell in cells):
@@ -116,6 +118,24 @@ def _dictConversion(inputStr, filePath=True):
 		if any(row[key] not in buses for row in network[field].values() for key in refs):
 			raise ValueError(f'Unknown bus number in mpc.{field}.')
 	return network
+
+
+def _attach_generator_costs(network, rows):
+	"""MATPOWER orders all active cost rows first, then optionally all reactive cost rows."""
+	if not len(rows):
+		return
+	generators = list(network['gen'].values())
+	count = len(generators)
+	if len(rows) not in (count, 2 * count):
+		raise ValueError('MATPOWER gencost needs one active cost per generator and optionally one reactive cost per generator.')
+	for index, row in enumerate(rows):
+		values = [str(v) for v in row]
+		if len(values) < 4:
+			raise ValueError('Incomplete MATPOWER generator cost row.')
+		if not all(np.isfinite(float(v)) for v in values):
+			raise ValueError('MATPOWER generator cost coefficients must be finite.')
+		field = 'gencost' if index < count else 'gencostQ'
+		generators[index % count][field] = ' '.join(values)
 
 
 def _get_pandapower_from_cim():
@@ -156,6 +176,14 @@ def _pandapower_net_to_omt(pp_net):
 			network[table][str(i + 1)] = _matpower_row_to_dict(row, keys)
 	if not network['bus']:
 		raise ValueError('CGMES/CIM files did not produce any buses.')
+	# Pandapower exports these pi-model shunts separately from its MATPOWER
+	# rows. Keep them with the branch through edits, switching and deletion.
+	for field in ('branch_g', 'branch_g_asym', 'branch_b_asym'):
+		if field in mpc:
+			for branch, value in zip(network['branch'].values(), mpc[field]):
+				if value:
+					branch[field] = _matpower_value_to_string(value)
+	_attach_generator_costs(network, mpc.get('gencost', []))
 	_add_pandapower_bus_coordinates(pp_net, network)
 	return network
 
@@ -200,19 +228,31 @@ def _add_pandapower_bus_coordinates(pp_net, network):
 		bus = bus_by_i.get(str(ppc_bus_index + 1))
 		if bus is not None:
 			bus['longitude'], bus['latitude'] = coords
+	# A CIM diagram may omit buses, including auxiliary buses created during
+	# conversion. Anchor its known points and lay out only the missing ones.
+	points = {key: (bus['longitude'], bus['latitude']) for key, bus in bus_by_i.items()
+		if 'longitude' in bus and 'latitude' in bus}
+	if points and len(points) < len(bus_by_i):
+		coordinates = np.array(list(points.values()))
+		origin = coordinates.min(axis=0)
+		scale = np.ptp(coordinates, axis=0).max() or 1.0
+		anchors = {key: (point - origin) / scale for key, point in points.items()}
+		positions = nx.spring_layout(netToNxGraph(network), pos=anchors, fixed=list(anchors), seed=0)
+		for key in bus_by_i.keys() - points.keys():
+			bus = bus_by_i[key]
+			bus['longitude'], bus['latitude'] = map(float, origin + scale * positions[key])
 
 def _extract_pandapower_point(raw_geo):
 	"""
 	Internal helper for transmission extract pandapower point processing.
 	"""
-	if raw_geo is None or raw_geo != raw_geo:
-		return None
 	try:
 		geo = json.loads(raw_geo) if isinstance(raw_geo, str) else raw_geo
 		coords = geo.get('coordinates') if isinstance(geo, dict) else None
 		if not isinstance(coords, list) or len(coords) < 2 or isinstance(coords[0], list):
 			return None
-		return [float(coords[0]), float(coords[1])]
+		point = [float(coords[0]), float(coords[1])]
+		return point if np.isfinite(point).all() else None
 	except Exception:
 		return None
 
@@ -248,8 +288,32 @@ def latlonToNet(inGraph, inNet):
 			inNet['bus'][idnum]['latitude'] = thisPos[1]
 	return inNet
 
+def _with_branch_shunts(network):
+	"""Express extra pandapower branch admittances as MATPOWER bus shunts."""
+	buses = {key: row.copy() for key, row in network['bus'].items()}
+	by_number = {float(row['bus_i']): row for row in buses.values()}
+	half_base = float(network.get('baseMVA', 100)) / 2
+	for branch in network['branch'].values():
+		g = float(branch.get('branch_g', 0))
+		dg = float(branch.get('branch_g_asym', 0))
+		db = float(branch.get('branch_b_asym', 0))
+		if not (g or dg or db) or float(branch['status']) <= 0:
+			continue
+		start, end = (by_number[float(branch[key])] for key in ('fbus', 'tbus'))
+		if float(start['type']) == 4 or float(end['type']) == 4:
+			continue
+		# The from-end shunt sees the voltage behind the ideal transformer.
+		# MATPOWER already applies the symmetric part of b at both ends.
+		tap = float(branch['ratio']) or 1
+		start['Gs'] = float(start['Gs']) + half_base * g / tap**2
+		end['Gs'] = float(end['Gs']) + half_base * (g + dg)
+		end['Bs'] = float(end['Bs']) + half_base * db
+	return dict(network, bus=buses)
+
+
 def netToMat(inNet, networkName):
 	'''Convert a network dict to .m string. '''
+	inNet = _with_branch_shunts(inNet)
 	# Write header.
 	matStr = []
 	matStr.append('function mpc = '+networkName+'\n')
@@ -275,10 +339,25 @@ def netToMat(inNet, networkName):
 			matStr.append('\t'+electricalValues+';\n')
 		matStr.append('];\n')
 		matStr.append('\n')
+	# Keep costs on generator records so deleting or reordering a generator moves its costs with it.
+	generators = inNet['gen'].values()
+	cost_rows = []
+	for field in ('gencost', 'gencostQ'):
+		if any(field in gen for gen in generators):
+			if any(field not in gen for gen in generators) or (field == 'gencostQ' and not cost_rows):
+				raise ValueError(f'Add {field} to every generator before exporting its MATPOWER cost table.')
+			cost_rows.extend(gen[field].split() for gen in generators)
+	if cost_rows:
+		width = max(len(row) for row in cost_rows)
+		matStr.append('mpc.gencost = [\n')
+		for row in cost_rows:
+			matStr.append('\t' + '\t'.join(row + ['0'] * (width - len(row))) + ';\n')
+		matStr.append('];\n')
 	return matStr
 
 def netToPpc(inNet):
 	''' Convert a network dict to a PYPOWER case: baseMVA and the bus, gen and branch tables as arrays in MATPOWER column order. '''
+	inNet = _with_branch_shunts(inNet)
 	ppc = {'baseMVA': float(inNet.get('baseMVA', '100'))}
 	for table, keys in _MATPOWER_COLUMNS.items():
 		ppc[table] = np.array([[float(row[key]) for key in keys] for row in inNet[table].values()]).reshape(-1, len(keys))

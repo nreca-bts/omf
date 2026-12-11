@@ -14,7 +14,7 @@ Modeling resources used in this model include the National Laboratory of the Roc
 ## Requirements
 - The model runs REopt.jl through Julia (`omf.solvers.reopt_jl`). On the first run OMF downloads and installs Julia and the REopt.jl packages and builds a system image, which is why the first run is slow.
 - The model is currently hidden: it does not appear in the New Model menu on the OMF home page.
-- When [Use URDB Label?](#use-urdb-label) is checked (Member perspective), the model needs internet access: it downloads the tariff from the OpenEI URDB API (`https://api.openei.org/utility_rates`), and REopt.jl is also given the URDB label and fetches the rate itself.
+- When [Use URDB Label?](#use-urdb-label) is checked (Member perspective), the model needs internet access: it downloads the tariff from the OpenEI URDB API (`https://api.openei.org/utility_rates`), and passes the retrieved tariff to REopt.jl for dispatch.
 
 ## How the model works
 1. **Tariff.** With a JSON tariff, the model builds an hourly energy rate array from `energyweekdayschedule`, `energyweekendschedule` and `energyratestructure` (tiers are applied separately to the original and adjusted monthly kWh), and REopt.jl receives the JSON as the tariff. The utility uses its wholesale tariff: the JSON option, or with the CSV option (the default) the 8760 hourly $/kWh values and the 12 monthly $/kW demand charges, used directly and passed to REopt.jl as time-of-use energy rates and monthly demand rates. The member uses its residential tariff, from the uploaded JSON file or from the URDB API.
@@ -22,7 +22,7 @@ Modeling resources used in this model include the National Laboratory of the Roc
 3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the demand curve and the tariff. The battery has zero installed cost and may charge from the grid. The generator may run at any time (not only during outages). For the utility the battery has zero replacement cost, and the Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost. For the member, REopt.jl also gets the battery, inverter and generator replacement costs and years, and fuel is a member cost.
 4. **Thermal devices (vbatDispatch).** For each enabled thermal device type the model runs the OMF vbatDispatch model once, with that type's Number of Devices (one for the member) and against the original demand curve (not the demand after the BESS and generator). vbatDispatch dispatches the devices as a virtual battery with a linear program (PuLP/CBC) that minimizes the sum of monthly peak demands. Temperatures, setpoints and deadbands are converted from degF to degC first. When two thermal types charge in the same hour, only the highest priority type keeps its charge (Water Heater > Air Conditioner > Heat Pump); the other types lose that hour's charge and the same amount of their later discharge (see [Prioritization of Water Heater, Air Conditioner, and Heat Pump](#prioritization-of-water-heater-air-conditioner-and-heat-pump)).
 5. **Savings.** Energy and demand charges are computed for the original and adjusted demand (see [Table: Monthly Cost Comparison](#table-monthly-cost-comparison)). Demand savings are split between BESS, TESS and GEN with a linear scaling factor (Fval) so that the per-DER savings add up to the total demand savings.
-6. **Costs.** Subsidies are the per-device amounts times the number of devices. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies (all three types together) are paid only if the combined thermal discharge is not zero. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the battery, generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
+6. **Costs.** Subsidies are the per-device amounts times the number of devices. Upfront and recurring subsidies apply to every enrolled device, including devices that remain idle. For the utility, startup, one-time operational and upfront subsidy costs occur in year 0; monthly operational costs and monthly subsidies occur every year. For the member, the subsidies are income, and the costs are generator fuel every year, the battery, generator and thermal device retrofit costs in year 0, and the generator, battery and inverter replacement costs in each year that is a multiple of their lifetimes.
 7. **Cash flow.** Year 1 savings and recurring costs are repeated for every year of the [Financial Projection Length](#financial-projection-length).
 
 The estimated runtime of the model (for the first time; including building and compiling the REopt Julia system image) is about 8.5 minutes for MacOS running with an Apple M2 CPU. On a Windows machine, the first run can take about 1.5 hours. Fortunately after the first run, the model should compile much faster (e.g. on the order of 30 seconds to 1 min for the same MacOS system). Runtimes may vary depending on computer specifications.
@@ -268,7 +268,7 @@ An example of a valid .json file (this is the default file):
 ```
 The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
 
-For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model applies any signed `adj` to each energy and demand tier. It omits fixed customer charges.
+For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
 
 ### (Optional) Wholesale Energy Rate Curve
 Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
@@ -303,7 +303,7 @@ Example of a valid .csv (shortened for brevity):
 ```
 
 ### (Optional) Monthly Demand Charges 
-Utility perspective only. The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). This file is also always passed to vbatDispatch, even when the JSON option is used; vbatDispatch uses it only for its own reporting, not for dispatch, but a file that does not hold 12 values can still make the run fail when a thermal device is enabled. For example:
+Utility perspective only. The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). With a JSON tariff, the model supplies a placeholder to the thermal solver and prices the final peak demand using the JSON schedule. For example:
 
 Field name: `monthlyDemandChargesDataFileName` (stored as `input_monthlyDemandCharges.csv`; name shown in `monthlyDemandChargesFileName`). Default: `example_utility_monthly_demand_charges.csv` (.csv)
 
@@ -457,7 +457,7 @@ This toggle enables or disables the fossil fuel generator technology in the anal
 Field name: `fossilGenerator`. Default: `No` (Yes/No)
 
 ### Fuel Type
-The type of fossil fuel used for all generators. Choosing a fuel type in the form fills in the Fuel Cost, Efficiency and Available Fuel inputs with the values in the table below; the filled-in values can then be edited. Only the Fuel Cost and Available Fuel values are passed to REopt; for the member, the fuel type also sets the fuel energy content used for the monthly [Generator Fuel Cost](#generator-fuel-cost) estimate.
+The type of fossil fuel used for all generators. Choosing a fuel type in the form fills in the Fuel Cost, Efficiency and Available Fuel inputs with the values in the table below; the filled-in values can then be edited. The model converts the fuel quantity and price to energy-equivalent diesel gallons and sends both the fuel budget and the selected electrical efficiency to REopt.
 
 Field name: `fuel_type`. Default: `Diesel` (Natural Gas/Propane/Diesel/Gasoline)
 
@@ -481,7 +481,7 @@ The average capacity size (kW) of each home fossil fuel generator. The default v
 Field name: `existing_gen_kw`. Default: `20` (int, unit: kW) 
 
 ### Efficiency 
-Member perspective only. The combustion efficiency of the generator. The default value corresponds to a diesel fuel generator. 
+The percentage of fuel energy delivered as electricity. Both perspectives apply this efficiency to dispatch at all output levels.
 
 Field name: `thermal_efficiency`. Default: `35` (int, unit: \%)
 
@@ -491,7 +491,7 @@ Member perspective only. Specify the cost to enable the generator for utility co
 Field name: `gen_retrofit_cost`. Default: `0.0` (decimal, unit: $\$$)
 
 ### Available Fuel
-The amount of generator fuel available per device for the year (gallons, or cubic feet for natural gas). The model multiplies it by the number of generators and passes it to REopt as the fuel limit. The default value of a new model is based on a Generac 20 kW diesel model with a fuel tank capacity of 95 gallons. This input will change to the table value if a fuel type is selected (see table above). 
+The amount of generator fuel available per device for the year (gallons, or cubic feet for natural gas). The fleet fuel limit equals the amount per device times the number of enrolled generators. REopt receives this energy in equivalent diesel gallons. The default value of a new model is based on a Generac 20 kW diesel model with a fuel tank capacity of 95 gallons. This input will change to the table value if a fuel type is selected (see table above).
 
 Field name: `fuel_avail`. Default: `95` (int, unit: gallons)
 
@@ -751,7 +751,7 @@ This detailed view of the thermal technologies allows a utility to analyze the b
 The plot is zoomed into a two-day timescale here.
 
 ### Prioritization of Water Heater, Air Conditioner, and Heat Pump
-Each type of thermal technology (WH, AC, HP) is calculated independently from the others because of the constraints of the vbatDispatch model. A result of this decoupling is instances of two or more technologies charging at the same time, which can create a larger peak demand (and thus larger expense) for the utility. To address this, a thermal DER prioritization plan was introduced into the code that prevents multiple devices from charging simultaneously. The thermal technologies are prioritized in the following order: 
+The model first subtracts the load served by the battery and generator. Each thermal fleet then runs a separate dispatch on the site load that remains after higher-priority fleets have shed load. For example, if a generator serves 7 kW of a 10 kW load, all thermal fleets together can shed at most 3 kW. A device cannot shed another device’s charging load. Both shedding and charging use this priority order.
 
                   Water Heater > Air Conditioner > Heat Pump
 
@@ -827,19 +827,19 @@ A device that reduces demand early in a month can delay a tier change later in t
 This is calculated by taking the difference between the Energy Cost and Adjusted Energy Cost: [Energy Cost](#energy-cost) - [Adjusted Energy Cost](#adjusted-energy-cost).
 
 ### Total Cost of Service ($\$$): 
-This is calculated by adding Energy Cost and Demand Charge: [Energy Cost](#energy-cost) + [Demand Charge](#demand-charge). 
+The baseline bill includes energy, demand and fixed service charges. Any shortfall below the applicable tariff minimum is added to the bill.
 
 ### Adjusted Total Cost of Service ($\$$): 
-This is calculated by adding Adjusted Energy Cost and Adjusted Demand Charge: [Adjusted Energy Cost](#adjusted-energy-cost) and [Adjusted Demand Charge](#adjusted-demand-charge).
+The adjusted bill applies the same tariff to the post-dispatch load. A binding bill minimum limits the savings from dispatch.
 
 ### Total Consumer Compensation ($\$$): 
-This is the sum total dollar amount paid to member-consumers for all subsidies (per-device amounts times the number of devices). Upfront subsidies are added to January and monthly subsidies to every month. BESS and generator subsidies are paid only if that DER type discharges at some point in the year; the thermal subsidies are paid only if the combined thermal discharge is not zero.
+This is the sum total dollar amount paid to member-consumers for all subsidies (per-device amounts times the number of devices). Upfront subsidies are added to January and monthly subsidies to every month. Each enrolled device earns these payments even in a year with zero dispatch.
 
 ### Program Startup and Operational Costs ($\$$): 
 This row is the [Ongoing Operational Costs](#ongoing-operational-costs) in every month, plus the [Program Startup Costs](#program-startup-costs) and [One-time Operational Costs](#one-time-operational-costs) in January.
 
 ### Total Utility Savings ($\$$): 
-This is the total savings for the utility given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings)
+The utility saves the difference between its baseline and adjusted service bills.
 
 ### Total Utility Costs ($\$$): 
 For each month, this is the total costs for the utility given by [Program Startup and Operational Costs](#program-startup-and-operational-costs) + subsidies paid to consumer.
@@ -848,16 +848,16 @@ For each month, this is the total costs for the utility given by [Program Startu
 This is the net savings for the utility given by [Total Utility Savings](#total-utility-savings) - [Total Utility Costs](#total-utility-costs).
 
 ### Utility Subsidies Paid ($\$$): 
-This is the sum total dollar amount paid to the member-consumer for all subsidies. The upfront subsidies are added to January and the monthly subsidies to every month. A technology's subsidies are paid only if it is enabled and discharges at some point in the year (for the thermal devices, if the combined thermal discharge is not zero).
+This is the sum total dollar amount paid to the member-consumer for all subsidies. The upfront subsidies are added to January and the monthly subsidies to every month. Each enrolled device earns these payments even in a year with zero dispatch.
 
 ### Generator Fuel Cost ($\$$): 
-The cost to the consumer for all fossil fuel consumption used in the program. For this table the monthly fuel is estimated from the generator's monthly kWh: kWh x 3412 BTU/kWh / (Efficiency x fuel energy content), times the Fuel Cost. The fuel energy contents used are 1030 BTU/cu.ft. for natural gas, 92,000 BTU/gal for propane, 138,000 BTU/gal for diesel and 120,214 BTU/gal for gasoline. The yearly fuel cost in the [Plot: Cash Flow Projection](#plot-cash-flow-projection) is calculated differently: REopt's annual fuel consumption times the Fuel Cost. The two values can differ.
+The member pays REopt’s first-year fuel expense. Monthly fuel costs follow each month’s share of total generator output, including power sent to storage. The model uses 1,030 BTU/ft³ for natural gas, 92,000 BTU/gal for propane, 138,000 BTU/gal for diesel and 120,214 BTU/gal for gasoline.
 
 ### Total Consumer Savings ($\$$): 
-This is the total savings for the consumer given by [Energy Cost Savings](#energy-cost-savings) + [Demand Cost Savings](#demand-cost-savings) + [Utility Subsidies Paid](#utility-subsidies-paid). The demand component uses the full change in demand charges, including added costs when charging creates a higher peak. The per-device breakdown allocates decreases by net output at the original peak and increases by net charging at the new peak.
+Member savings equal the difference between service bills plus [Utility Subsidies Paid](#utility-subsidies-paid). The demand component uses the full change in demand charges, including added costs when charging creates a higher peak. The per-device breakdown allocates decreases by net output at the original peak and increases by net charging at the new peak.
 
 ### Total Consumer Costs ($\$$): 
-For each month, this is the total cost to the consumer in year 1: the [Generator Fuel Cost](#generator-fuel-cost) plus, in January, the battery, generator, air conditioner, heat pump and water heater retrofit costs. Replacement costs do not occur in year 1.
+Each month includes [Generator Fuel Cost](#generator-fuel-cost) and one twelfth of the member’s annual upkeep for enrolled thermal devices. The saved inputs `unitUpkeepCost_ac`, `unitUpkeepCost_hp` and `unitUpkeepCost_wh` default to zero and are hidden on the form. January also includes retrofit costs. Replacement costs do not occur in year 1.
 
 ### Net Consumer Savings ($\$$): 
 This is the net savings for the consumer given by [Total Consumer Savings](#total-consumer-savings) - [Total Consumer Costs](#total-consumer-costs).
@@ -868,7 +868,7 @@ This plot shows the yearly cash flow projection based only on the results from y
 
 For example, with the default financial inputs the year 0 costs include $200,000 startup, $20,000 one-time operational and $12,000 ongoing operational costs plus subsidies, and later years include $12,000 of operational costs plus the monthly subsidies. A positive NPV means the discounted savings over the projection exceed the discounted costs; the SPP is the number of years of net savings needed to recover the initial investment.
 
-In the Member perspective, the bar at 0 holds the first year's savings together with the upfront subsidies and retrofit costs. The `Member Savings` are the yearly bill savings plus subsidies (the upfront subsidies only in year 0), and the `Member Costs` are the yearly costs, plotted as negative values: generator fuel (REopt fuel use x Fuel Cost) every year, retrofit costs in year 0, and generator, battery and inverter replacement costs in each year that is a multiple of the corresponding lifetime (for example years 10 and 20 for a 10-year lifetime). The `Cumulative Return` series is the running total of Member Savings minus Member Costs, year by year. It is based on the yearly values in this plot, not on the monthly [Net Consumer Savings](#net-consumer-savings) row of the table (which uses the efficiency-based fuel estimate).
+In the Member perspective, the bar at 0 holds the first year's savings together with the upfront subsidies and retrofit costs. The `Member Savings` are the yearly bill savings plus subsidies (the upfront subsidies only in year 0), and the `Member Costs` are the yearly costs, plotted as negative values: generator fuel and thermal device upkeep every year, retrofit costs in year 0, and generator, battery and inverter replacement costs in each year that is a multiple of the corresponding lifetime (for example years 10 and 20 for a 10-year lifetime). The `Cumulative Return` series is the running total of Member Savings minus Member Costs, year by year. The monthly fuel costs sum to the first-year fuel cost in this plot.
 
 Simply click on the variable names to toggle them on/off.
 
@@ -892,7 +892,7 @@ For the member, `values` = (`Member Savings` – `Member Costs`)$_t$, where:
 
 `Member Savings` = all DER kW Demand Savings ($\$$) + all DER kWh Consumption Savings ($\$$) + all subsidies ($\$$)
 
-`Member Costs` = generator fuel costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
+`Member Costs` = generator fuel and thermal device upkeep costs ($\$$) + generator, battery and inverter replacement costs ($\$$) + battery, generator and thermal device retrofit costs ($\$$, year 0 only)
 
 ### Simple Payback Period
 The SPP is the number of years it takes to recover all initial costs based on the first year’s cash flows. It is represented by the following equation:
@@ -908,7 +908,7 @@ Where `Initial Investment` = startup costs ($\$$) + one-time operational costs (
 For the member, divide the net upfront cost by recurring annual savings.
 
 - The net upfront cost includes the battery, generator, air conditioner, heat pump and water heater retrofit costs, less one-time subsidies.
-- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel costs. Future replacements affect NPV and cash flow only.
+- Recurring savings include demand and energy bill savings and ongoing subsidies, less annual generator fuel and thermal upkeep costs. Future replacements affect NPV and cash flow only.
 
 Both perspectives show N/A when recurring net savings are zero or negative. With positive annual savings, the payback is zero if subsidies cover the entire upfront cost.
 
@@ -923,11 +923,11 @@ This plot is useful for technology-specific insights for evaluating the overall 
 
 The incentives represent the subsidy amounts paid for each technology (per-device amounts times the number of devices), plotted as negative values. If no DER is enabled or none of them dispatches, the plot is replaced by the message "No DER technologies were specified or built by the model." The savings are broken up into a Demand (kW) Savings and a Consumption (kWh) savings for each DER.
 
-In the Member perspective the incentives are replaced by each technology's costs, plotted as negative values: BESS Costs are the BESS Retrofit Cost in year 0 plus the battery and inverter replacement costs; TESS Costs are the thermal device retrofit costs in year 0; Generator Costs are the yearly fuel cost (REopt fuel use x Fuel Cost), the generator replacement costs and the generator Retrofit Cost in year 0. Subsidies are not shown in this plot; they are included in the Member Savings of the Cash Flow Projection.
+In the Member perspective the incentives are replaced by each technology's costs, plotted as negative values: BESS Costs are the BESS Retrofit Cost in year 0 plus the battery and inverter replacement costs; TESS Costs include annual upkeep and the thermal device retrofit costs in year 0; Generator Costs are the yearly fuel cost (REopt first-year fuel expense), the generator replacement costs and the generator Retrofit Cost in year 0. Subsidies are not shown in this plot; they are included in the Member Savings of the Cash Flow Projection.
 
 ## Plot: Savings Breakdown of Thermal Technologies
 ![TESS Savings Breakdown Plot](./images/derUtilityCost_outputs_savingsBreakdownTESS.png)
-This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. Energy-only tariffs show each device’s consumption savings and zero demand savings. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device's retrofit cost in year 0, as negative values.
+This plot shows the yearly savings and incentives breakdown of only the TESS technologies: Water Heater, Heat Pump, and Air Conditioner, if enabled. Energy-only tariffs show each device’s consumption savings and zero demand savings. The Water Heater, Heat Pump and Air Conditioner Incentives are each type's subsidies times its Number of Devices; unlike the Cash Flow Projection, they are shown even if the combined thermal discharge is zero. In the Member perspective they are replaced by the Water Heater, Heat Pump and Air Conditioner Costs: each device’s annual upkeep plus its retrofit cost in year 0, shown as negative values.
 
 This is useful for evaluating the individual thermal DER. If no thermal device is enabled, the plot is replaced by the message "No thermal technologies were specified or built by the model."
 
@@ -968,11 +968,11 @@ At the very end of the model outputs is a collection of all raw inputs and outpu
 This model is limited in scope. Below are some considerations for users:
 - Leap years. If demand curve data correspond to a leap year, it is recommended to remove Dec 31 before uploading data to the model. The corresponding temperature curve should also reflect this change.
 - Real time market fluctuations. This model does not currently consider real time data or anaylses.
-- The model applies any signed `adj` to each energy and demand tier. It omits fixed customer charges.
+- The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
 - Thermal DER dispatch schedule optimized with tariff information. All thermal DERs considered in this model use the omf.models.vbatDispatch model to simulate the thermal DER virtual battery dispatch schedule. It creates this schedule using the demand curve and temperature curve information, but not information of the demand or energy rate structure. This can sometimes lead to negative demand savings in the outputs if the thermal DER is dispatching when the $/kW tariff is more expensive.
 - DER sizes and counts are fixed inputs; the model does not size the fleet. Year 1 results are repeated for every year, with no escalation or degradation.
 - The member's battery and generator have no capital cost, only retrofit and replacement costs.
-- The member's generator fuel cost is computed two ways (see [Generator Fuel Cost](#generator-fuel-cost)). The Efficiency input affects only the monthly table, not REopt's dispatch. For natural gas, the $/cu.ft. price and cu.ft. of available fuel are passed to REopt in its per-gallon fields.
+- REopt represents tariff minimums as a single annual floor when optimizing dispatch. The reported bills apply each billing-period minimum and any annual true-up. Daily charges use the number of days in each modeled month.
 - When [Use URDB Label?](#use-urdb-label) is checked and the URDB request fails, the model stops with an error.
 - The ranges given for the thermal device inputs (for example Rated Power between 0.1 and 7.2) are guidance only; neither the page nor the model checks them.
 - Be mindful of bias among the thermal DER dispatch/charging. The dispatch and charging of thermal DER are prioritized in order of highest to lowest priority as follows: 1. Water heaters 2. Air Conditioners 3. Heat Pump. This prioritization is in place to prevent a new, more expensive peak demand from forming that is the result of the underlying thermal model (vbatDispatch) not currently able to account for a simultaneous mix of technologies in its optimization. 

@@ -1,5 +1,9 @@
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
+	{% macro yes_no_options(value) -%}
+		<option value="true" {{ 'selected' if value|string|lower == 'true' }}>Yes</option>
+		<option value="false" {{ 'selected' if value|string|lower == 'false' }}>No</option>
+	{%- endmacro %}
 	{{ omfHeaders }}
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script type="text/javascript">
@@ -574,7 +578,7 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape.</span></label>
+				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Enter gross hourly site demand in kW before subtracting existing generation.</span></label>
 				{{ file_chooser('loadShapeFile', 'fileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
@@ -612,8 +616,7 @@
 			<div class="shortInput">
 				<label class="tooltip">Use URDB Rate?<span class="classic">Utilizing a rate from the Utility Rate Database overrides Cost of Energy and Cost of Demand rates above. See https://openei.org/services/<br>doc/rest/util_rates/</span></label>
 				<select id="urdbLabelSwitch" name="urdbLabelSwitch">
-					<option value="true" {{ 'selected' if allInputDataDict.urdbLabelSwitch == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.urdbLabelSwitch == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.urdbLabelSwitch) }}
 				</select>
 			</div>
 			<div class="shortInput">
@@ -643,22 +646,19 @@
 			<div class="shortInput">
 				<label class="tooltip">Solar<span class="classic">Include solar in the microgrid design?</span></label>
 				<select id="solar" name="solar">
-					<option value='true' {{ 'selected' if allInputDataDict.solar == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solar == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solar) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wind<span class="classic">Include wind in the microgrid design?</span></label>
 				<select id="wind" name="wind">
-					<option value="true" {{ 'selected' if allInputDataDict.wind == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.wind == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.wind) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Battery<span class="classic">Include batteries in the microgrid design?</span></label>
 				<select id="battery" name="battery">
-					<option value="true" {{ 'selected' if allInputDataDict.battery == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.battery == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.battery) }}
 				</select>
 			</div>
 			<div class="shortInput solarDisplayInput">
@@ -680,23 +680,21 @@
 			<div class="shortInput">
 				<label class="tooltip">Solar power can be curtailed?<span class="classic">Allows for excess solar power to be automatically curtailed.</span></label>
 				<select id="solarCanCurtail" name="solarCanCurtail">
-					<option value='true' {{ 'selected' if allInputDataDict.solarCanCurtail == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solarCanCurtail == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solarCanCurtail) }}
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Solar power can be exported?<span class="classic">Allows for excess solar power to be sold back to the grid.</span></label>
+				<label class="tooltip">Solar power can be exported?<span class="classic">Allows PV and wind to export under net metering or wholesale rates.</span></label>
 				<select id="solarCanExport" name="solarCanExport">
-					<option value='true' {{ 'selected' if allInputDataDict.solarCanExport == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solarCanExport == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solarCanExport) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="solarMacrsOptionYears" name="solarMacrsOptionYears" value="{{allInputDataDict.solarMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -718,9 +716,9 @@
 			<div class="shortInput">
 				<label class="tooltip">Wind MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="windMacrsOptionYears" name="windMacrsOptionYears" value="{{allInputDataDict.windMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -758,9 +756,9 @@
 			<div class="shortInput">
 				<label class="tooltip">Battery MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="batteryMacrsOptionYears" name="batteryMacrsOptionYears" value="{{allInputDataDict.batteryMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -798,8 +796,7 @@
 			<div class="shortInput">
 				<label class="tooltip">User-supplied Critical Load Shape (.csv)?<span class="classic">Check "Yes" if user uploads Optional Critical Load Shape (.csv). Else, indicate "Critical Load Factor"</span></label>
 				<select id="userCriticalLoadShape" name="userCriticalLoadShape">
-					<option value='true' {{ 'selected' if allInputDataDict.userCriticalLoadShape == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.userCriticalLoadShape == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.userCriticalLoadShape) }}
 				</select>
 			</div>
 			<div class="shortInput">
@@ -853,16 +850,15 @@
 			<div class="shortInput">
 				<label class="tooltip">Fossil gen only runs during outage?<span class="classic">"No" signifies that fossil generator is enabled to run at any point in the year.</span></label>
 				<select id="dieselOnlyRunsDuringOutage" name="dieselOnlyRunsDuringOutage">
-					<option value='true' {{ 'selected' if allInputDataDict.dieselOnlyRunsDuringOutage == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.dieselOnlyRunsDuringOutage == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.dieselOnlyRunsDuringOutage) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Fossil MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="dieselMacrsOptionYears" name="dieselMacrsOptionYears" value="{{allInputDataDict.dieselMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			{{ omfModelButtons }}

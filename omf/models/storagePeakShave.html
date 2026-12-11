@@ -167,11 +167,11 @@
 			</div>
 			<div class="shortInput arbitrage">
 				<label class="tooltip">Price Threshold for Discharge ($/kWh)<span class="classic">The battery discharges at or above this price.</span></label>
-				<input type="text" id="dischargePriceThreshold" name="dischargePriceThreshold" value="{{allInputDataDict.dischargePriceThreshold|default('0.15')}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="dischargePriceThreshold" name="dischargePriceThreshold" value="{{allInputDataDict.dischargePriceThreshold|default('0.15')}}" required="required" pattern="^-?\d+\.?\d*?$"/>
 			</div>
 			<div class="shortInput arbitrage">
 				<label class="tooltip">Price Threshold for Charge ($/kWh)<span class="classic">The battery charges at or below this price unless the discharge threshold is also met.</span></label>
-				<input type="text" id="chargePriceThreshold" name="chargePriceThreshold" value="{{allInputDataDict.chargePriceThreshold|default('0.07')}}" required="required" pattern="^\d+\.?\d*?$"/>
+				<input type="text" id="chargePriceThreshold" name="chargePriceThreshold" value="{{allInputDataDict.chargePriceThreshold|default('0.07')}}" required="required" pattern="^-?\d+\.?\d*?$"/>
 			</div>
 			<div class="wideInput deferral">
 				<p class="inputSectionHeader">Transformer Deferral</p>
@@ -276,7 +276,7 @@
 						"width": 2,
 						"min": 0,
 						"label":{"text":"Max Power:" + delimitNumbers(allOutputData.batteryDischargekWMax.toFixed(3)/1000) + "kW", "align":"right","y":-5,"x":-790, "style":{"color":"gray", "fontsize":"12px"}},
-						"value": allOutputData.batteryDischargekWMax,"zIndex": 10}]{% if mode != 'deferral' %},"min":-1{% endif %}},
+						"value": allOutputData.batteryDischargekWMax,"zIndex": 10}]},
 					"title":{"text":null},
 					"series":[
 						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
@@ -315,7 +315,7 @@
 						"plotLines":[{"color": "gray",
 						"dashStyle": "ShortDash",
 						"width": 2,
-						"label":{"text":"Max specified DOD:" + (100 - allInputData.dodFactor) + "%","align":"right","y":-5,"x":-775, "style":{"color":"gray", "fontsize":"12px"}},
+						"label":{"text":"Minimum SoC: " + dodFactor + "%","align":"right","y":-5,"x":-775, "style":{"color":"gray", "fontsize":"12px"}},
 						"value": dodFactor,"zIndex": 10}],"min":0},
 					"title":{"text":"Cycle Equivalents: " + delimitNumbers(allOutputData.cycleEquivalents.toFixed(1)) + "  Battery Life: " + batteryLifeText, "verticalAlign":"bottom", "align":"right", "y":-28-dodFactor*2, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
@@ -348,8 +348,8 @@
 						"dateTimeLabelFormats":{ month: '%b', year: ''}
 					},
 					"yAxis":
-						{"title":{"text":"Price Point ($/kWh)","style":{"color":"gray"}}, "min":0,
-						"minorTickColor":"gray", "minorTickInterval":5},
+						{"title":{"text":"Price Point ($/kWh)","style":{"color":"gray"}},
+						"minorTickColor":"gray", "minorTickInterval":"auto"},
 					"title":{"text":null},
 					"series":[
 						{"name":"Price Curve","marker":{"enabled":false},"color":"gray","data":allOutputData.price}

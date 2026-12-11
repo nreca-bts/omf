@@ -107,21 +107,21 @@ Load from model, New blank feeder and the conversions delete or overwrite the cu
 **Edit > Add AMI profiles...** attaches measured load profiles from advanced metering infrastructure (AMI) to the loads of a GridLAB-D feeder. Choose a CSV file and click **Import**. For each meter in the file:
 
 - a `load` with the same name gets a GridLAB-D player that sets its `constant_power_A`, `constant_power_B` or `constant_power_C` from the rows for that phase;
-- a `triplex_node` with the same name gets a player that sets its `power_12` from the rows with phase `S`.
+- a `triplex_node` or `triplex_load` receives the total measured split-phase service power across the 240 V connection. The measurement replaces the modeled load on both legs.
 
-Rows whose name matches no load or triplex node are ignored. The players appear on the map as child objects of their loads, and their data is stored with the feeder as attachments. The model's simulation start date should fall within the file's dates.
+Unmatched meter names are ignored. On a polyphase load, phases absent from the file retain their original load. The players appear on the map as child objects of their loads, and their data is stored with the feeder as attachments. The model's simulation start date should fall within the file's dates.
 
 The file has a header row and these columns, separated by commas:
 
 | Column | Contents |
 |---|---|
-| `meterName` | The `name` of a `load` or `triplex_node` in the feeder |
+| `meterName` | The `name` of a `load`, `triplex_load` or `triplex_node` in the feeder |
 | `phase` | `A`, `B` or `C` for a load; `S` for a triplex node |
 | `readDateTime` | Time of the reading, as `YYYY-MM-DD HH:MM:SS` followed by a time zone, such as `2001-01-01 00:00:00 EST` |
 | `wh` | Real energy in the interval, in watt-hours |
 | `var` | Reactive energy in the interval, in var-hours |
 
-Each row becomes the player entry `readDateTime,wh+varj`, which GridLAB-D reads as power, so hourly readings act as the average power in each hour. Keep each meter's rows in time order. An example, with rows from the test file `Input - AMI measurements 13 node.csv` in `omf/static/testFiles`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
+Each timestamp marks the start of an interval. The importer divides watt-hours and var-hours by the hours until the next reading for the same meter and phase. For example, 250 Wh and 75 varh over 15 minutes give 1,000 W and 300 var. The final reading uses the preceding interval length. A meter phase with a single reading uses one hour. If two rows have the same meter, phase and instant, the last entry supplies that interval. An example, with rows from the test file `Input - AMI measurements 13 node.csv` in `omf/static/testFiles`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
 
 ```
 meterName,phase,readDateTime,wh,var
@@ -137,9 +137,9 @@ trip,S,2001-01-01 01:00:00 EST,1169,83
 
 1. turns each load, and each triplex node that carries load, into a ZIP load whose power is its original power times each reading divided by the largest reading;
 2. runs GridLAB-D over the period of the file and compares the substation power with the readings, then scales the loads and runs again, up to five runs in all, until the total energy is within 5%;
-3. replaces the feeder with the calibrated one, and keeps the old feeder in the model's folder as `<feeder name>.omd.backup`.
+3. on convergence, replaces the feeder with the calibrated one and keeps a copy in the model's folder as `<feeder name>.omd.backup`. If the energy error remains above 5%, the editor reports it and retains the original feeder.
 
-The file has a header row, a `timestamp` column in `MM/DD/YYYY HH:MM:SS` format with one row per hour, and a `power` column with the substation's real power in kW. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `FrankScadaValidCSV.csv` in `omf/static/testFiles`, a year of hourly readings:
+Supply a comma- or tab-separated file with a header row, one `timestamp` in `MM/DD/YYYY HH:MM:SS` format per minute or per hour, and a `power` column with substation real power in kW. Use the local time of the feeder clock. The first five readings allow the simulation to settle. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `FrankScadaValidCSV.csv` in `omf/static/testFiles`, a year of hourly readings:
 
 ```
 timestamp,power
@@ -148,9 +148,6 @@ timestamp,power
 01/01/2011 02:00:00,2397.6
 ```
 
-This tool does not work at present; see [Known problems](#known-problems).
-
 ## Known problems
 
 - **Anonymization** fails with "The anonymization process failed" when **Smooth AMI Loadshapes** is checked, unless the feeder has a `subScadaCalibrated1.player` attachment with readings on the hour. None of the chosen options are then applied.
-- **SCADA loadshapes** fails for every file with "The CSV used is incorrectly formatted": the upload step reads the file as comma-separated and the calibration reads it as tab-separated. A comma-separated file such as `FrankScadaValidCSV.csv` fails in the calibration, and a tab-separated one such as the test file `FrankScada.csv` fails on upload.

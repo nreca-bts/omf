@@ -3,7 +3,7 @@ Attach AMI-derived load shapes to OMF distribution models and write the GridLAB-
 files needed to replay those measurements.
 """
 
-import csv, json, os, tempfile
+import csv, datetime as dt, json, os, tempfile
 from os.path import join as pJoin
 from os.path import basename
 import omf
@@ -13,29 +13,44 @@ from omf.solvers.gridlabd import feeder
 def amiImport(filepath):
 	'''Take in a CSV, return a [{...},{...},...] database of the data.'''
 	amiData = []
-	with open(filepath, newline='') as inFile:
+	with open(filepath, encoding='utf-8-sig', newline='') as inFile:
 		dictReader = csv.DictReader(inFile)
 		for row in dictReader:
 			amiData.append(row)
 	return amiData
 
+# GridLAB-D recorder timestamps use these North American abbreviations across daylight changes.
+_ZONE_HOURS = {'EDT': -4, 'EST': -5, 'CDT': -5, 'CST': -6, 'MDT': -6, 'MST': -7, 'PDT': -7, 'PST': -8,
+	'ADT': -3, 'AST': -4, 'AKDT': -8, 'AKST': -9, 'HST': -10}
+
+def _readingTime(timestamp):
+	"""Convert the printed clock to elapsed time for interval length and chronological ordering."""
+	stamp = dt.datetime.fromisoformat(timestamp[:19])
+	zone = timestamp[19:].strip()
+	if zone.startswith(('+', '-')):
+		return dt.datetime.fromisoformat(timestamp[:19] + zone).astimezone(dt.timezone.utc).replace(tzinfo=None)
+	return stamp - dt.timedelta(hours=_ZONE_HOURS.get(zone, 0))
+
 def createPlayerFile(amiData, meterName, phase, outFileName):
-	''' Put a subsection of an amiData object in to a format ready for writing to a csv.'''
-	readings = []
+	"""Convert interval energy to average power over each measured interval."""
+	byTime = {}
 	for row in amiData:
-		if row.get('meterName') != meterName or row.get('phase') != phase:
-			continue
-		timestamp = row['readDateTime'].strip()
-		real = row['wh'].strip()
-		reactive = row['var'].strip()
-		# Preserve the input precision and any explicit sign on reactive power.
-		if not reactive.startswith(('+', '-')):
-			reactive = '+' + reactive
-		readings.append((timestamp, f'{real}{reactive}j'))
-	# GridLAB-D timestamps use year-month-day order. Preserve input order for ties.
-	readings.sort(key=lambda reading: reading[0])
-	with open(outFileName, 'w') as outFile:
-		outFile.write('\n'.join(f'{stamp},{power}' for stamp, power in readings))
+		if row['meterName'] == meterName and row['phase'] == phase:
+			stamp = row['readDateTime'].strip()
+			instant = _readingTime(stamp)
+			zone = stamp[19:].strip()
+			if zone in _ZONE_HOURS or zone in ('UTC', 'Z') or zone.startswith(('+', '-')):
+				# GMT is recognized independently of the time zone in the feeder clock.
+				stamp = f'{instant:%Y-%m-%d %H:%M:%S} GMT'
+			# Repeated timestamps represent successive revisions for the same interval.
+			byTime[instant] = (stamp, float(row['wh']), float(row['var']))
+	readings = sorted(byTime.items())
+	with open(outFileName, 'w') as player:
+		hours = 1.0  # Retain the hourly convention for an isolated observation.
+		for i, (start, (stamp, wh, varh)) in enumerate(readings):
+			if i + 1 < len(readings):
+				hours = (readings[i + 1][0] - start).total_seconds() / 3600
+			player.write(f'{stamp},{wh / hours:.15g}{varh / hours:+.15g}j\n')
 
 def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 	''' Take a glm and an AMI data set, and create a new GLM and set of players that combine them. '''
@@ -59,28 +74,44 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 	for key, obj in feederObj.items():
 		if obj.get('object') == 'player':
 			existing.setdefault((obj.get('parent'), obj.get('property'), obj.get('file')), []).append(key)
-	phases = {}
+	profiles = {}
 	for row in amiData:
-		phases.setdefault(row['meterName'], set()).add(row['phase'])
+		profiles.setdefault(row['meterName'], {}).setdefault(row['phase'], []).append(row)
 	for obj in list(feederObj.values()):
 		name = obj.get('name')
-		if name not in phases or obj.get('object') not in ('load', 'triplex_node'):
+		kind = obj.get('object', '').split(':', 1)[0]
+		if name not in profiles or kind not in ('load', 'triplex_node', 'triplex_load'):
 			continue
-		for phase in sorted(phases[name]):
-			if obj['object'] == 'load' and phase in ('A', 'B', 'C'):
+		for phase, readings in sorted(profiles[name].items()):
+			if kind == 'load' and phase in ('A', 'B', 'C'):
 				prop = 'constant_power_' + phase
-			elif obj['object'] == 'triplex_node' and phase == 'S':
-				prop = 'power_12'
+				explicit = {'A': 'AB', 'B': 'BC', 'C': 'CA'}[phase] if 'D' in obj.get('phases', '') else phase + 'N'
+				legs = (phase, explicit)
+			elif kind.startswith('triplex_') and phase == 'S':
+				prop = 'constant_power_12' if kind == 'triplex_load' else 'power_12'
+				legs = ('1', '2', '12')
 			else:
 				raise ValueError(f'Invalid AMI phase {phase!r} for {name}.')
+			# The measurement includes all existing power, current and impedance load
+			# on this phase. A split-phase service meter covers both 120 V legs.
+			for leg in legs:
+				obj.pop('base_power_' + leg, None)
+				for prefix in ('constant_power_', 'constant_current_', 'constant_impedance_', 'power_', 'current_', 'impedance_'):
+					for suffix in ('', '_real', '_reac'):
+						obj.pop(prefix + leg + suffix, None)
 			filename = f'player_{name}_{phase}.csv'
 			if basename(filename) != filename:
 				raise ValueError(f'Invalid AMI player filename for {name}.')
 			path = pJoin(outputDir, filename)
-			createPlayerFile(amiData, name, phase, path)
+			createPlayerFile(readings, name, phase, path)
 			with open(path) as player:
 				omdObj.setdefault('attachments', {})[filename] = player.read()
 			keys = existing.get((name, prop, filename), [])
+			if kind == 'triplex_load':
+				# SCADA can convert a previously metered triplex_node to a triplex_load.
+				keys += existing.get((name, 'power_12', filename), [])
+				if keys:
+					feederObj[keys[0]]['property'] = prop
 			if not keys:
 				feeder.insert(feederObj, {'object':'player', 'property':prop, 'file':filename, 'parent':name})
 			for duplicate in keys[1:]:

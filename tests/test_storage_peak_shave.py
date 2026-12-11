@@ -88,6 +88,12 @@ class StorageResultsTests(unittest.TestCase):
         self.assertEqual(out['batteryCost'], 2000 + 20 / 0.8 * 0.10 * 2.5)
         self.assertAlmostEqual(out['netAvoidedCost'], 100000.5 * 0.07 * 2.5 - out['batteryCost'])
 
+    def test_deferral_sizes_for_charging_losses_between_peaks(self):
+        # Both peaks require 10 kWh, but the intervening 10 kW of headroom restores only 8 kWh.
+        out = self.run_storage([1010, 990, 1010] + [1000] * 8757, batteryEfficiency='80')
+        self.assertEqual(out['numOfBatteries'], 2)
+        self.assertEqual(out['batterySoc'][:3], [50, 90, 40])
+
     def test_reverse_only_overload_is_charging(self):
         out = self.run_storage([-1010] * 8760)
         self.assertEqual(out['numOfBatteries'], 8760)
@@ -115,6 +121,14 @@ class StorageResultsTests(unittest.TestCase):
                 self.assertIsNone(out['batteryLife'])
                 self.assertIsNone(out['LCOE'])
                 self.assertIsNone(out['SPP'])
+
+    def test_export_only_feeder_has_no_import_peak_to_shave(self):
+        loads = ([-5] + [-15] * 23) * 365
+        out = self.run_storage(loads, mode='peakShave', dispatchStrategy='optimal')
+        self.assertEqual(out['benefitMonthly'], [0] * 12)
+        self.assertEqual(out['monthlyDemand'], [0] * 12)
+        self.assertEqual(out['monthlyDemandRed'], [0] * 12)
+        self.assertEqual(out['cycleEquivalents'], 0)
 
     def test_optimal_dispatch_shaves_only_the_fractional_peak(self):
         loads = [100] * 8760

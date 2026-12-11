@@ -2060,35 +2060,43 @@ def matpowerImport(owner):
 	return 'Success'
 
 
+def _install_imported_network(owner, modelName, networkName, networkNum, network):
+	"""Install the converted network and select it before retiring the previous file."""
+	import tempfile
+	model_dir = Path(path_manager.join('data', 'Model', owner, modelName))
+	destination = Path(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'))
+	input_path = model_dir / 'allInputData.json'
+	metadata = _get_model_metadata(owner, modelName)
+	key = 'networkName' + str(networkNum)
+	previous = metadata.get(key)
+	metadata[key] = networkName
+	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
+		converted = Path(staging, 'network.omt')
+		with converted.open('w', encoding='utf-8') as output:
+			json.dump(network, output, indent=4)
+		pending = Path(staging, 'allInputData.json')
+		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+		shutil.copymode(input_path, pending)
+		# Publish the complete file without overwriting a network saved during the import.
+		os.link(converted, destination)
+		try:
+			os.replace(pending, input_path)
+		except OSError:
+			destination.unlink()
+			raise
+	if previous and not any(value == previous for field, value in metadata.items() if field.startswith('networkName')):
+		Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+
+
 def _mat_import_background(owner, modelName, networkName, networkNum):
 	"""Keep the import busy until either the new network or its error is visible."""
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
-	destination = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	try:
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
-		with locked_open(network_filepath, 'w') as f:
-			json.dump(newNet, f, indent=4)
-		import tempfile
-		key = 'networkName' + str(networkNum)
-		metadata = _get_model_metadata(owner, modelName)
-		previous = metadata.get(key)
-		metadata[key] = networkName
-		# A failed metadata write must not truncate the old model or orphan the new network.
-		input_path = Path(model_dir, 'allInputData.json')
-		with tempfile.TemporaryDirectory(dir=model_dir, prefix='.mat-') as staging:
-			pending = Path(staging, 'allInputData.json')
-			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
-			shutil.copymode(input_path, pending)
-			os.rename(network_filepath, destination)
-			try:
-				os.replace(pending, input_path)
-			except OSError:
-				os.rename(destination, network_filepath)
-				raise
-		if previous and previous != networkName:
-			Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
+		Path(network_filepath).unlink()
 	except Exception:
 		app.logger.exception('MATPOWER import failed')
 		with locked_open(os.path.join(model_dir, 'matError.txt'), 'w') as errorFile:
@@ -2161,16 +2169,12 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 	''' Function to run in the background for CGMES/CIM import. '''
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	pid_filepath = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
-	new_network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'cimError.txt')
 	try:
 		newNet = transmission.parseCim(cim_filepaths, cgmes_version=cgmes_version)
 		if not any('latitude' in bus and 'longitude' in bus for bus in newNet.get('bus', {}).values()):
 			transmission.layout(newNet)
-		with locked_open(new_network_filepath, 'w') as f:
-			json.dump(newNet, f, indent=4)
-		_remove_network(owner, modelName, networkNum)
-		_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
+		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
 	except ImportError:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('pandapowerCimError')
@@ -2327,7 +2331,8 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 				b[0] - a[0] != step for a, b in zip(samples, samples[1:])):
 			raise ValueError('SCADA readings must be spaced one hour or one minute apart.')
 		simLengthUnits = 'hours' if step == dt.timedelta(hours=1) else 'minutes'
-		simStartDate = {'Date': samples[0][0], 'timeZone': 'PST'}
+		# The uploaded timestamps are local to the feeder clock. GridLAB-D resolves its time zone.
+		simStartDate = {'Date': samples[0][0]}
 		# omfCalibrate adds the warm-up steps back when setting the simulation clock.
 		simLength = len(samples) - trim
 		solver = 'FBS'
@@ -2340,10 +2345,8 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		shutil.copy2(feederPath, feederPath + '.backup')
 		os.replace(calibrated, feederPath)
 	except Exception as error:
-		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
-		 	errorFile.write('The CSV used is incorrectly formatted. Please refer to the OMF Wiki for CSV formatting information. '
-				'The Wiki can be access by clicking the Help button on the toolbar.')
+			errorFile.write(str(error) if isinstance(error, ValueError) else 'SCADA calibration failed. Check the feeder and uploaded measurements.')
 	os.remove(pid_filepath)
 
 

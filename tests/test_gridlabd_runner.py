@@ -32,9 +32,11 @@ class GridlabRunnerTests(unittest.TestCase):
             self.assertIn('attachment path', result['stderr'])
             self.assertFalse((self.run_dir / 'ok.txt').exists())
             self.assertEqual(outside.read_text(), 'original')
-        omd.write_text(json.dumps({'tree': {}, 'attachments': {'ok.txt': 'data'}}))
+        attachments = {'players/load.player': 'data', 'geojsonFiles': {'overlay': {'features': []}}}
+        omd.write_text(json.dumps({'tree': {}, 'attachments': attachments}))
         feeder.omdToGlm(omd, self.run_dir)
-        self.assertEqual((self.run_dir / 'ok.txt').read_text(), 'data')
+        self.assertEqual((self.run_dir / 'players/load.player').read_text(), 'data')
+        self.assertFalse((self.run_dir / 'geojsonFiles').exists())
 
     def test_nonzero_exit_excludes_old_results_and_keeps_diagnostics(self):
         (self.run_dir / 'stale.csv').write_text('\n' * 8 + 'timestamp,kW\nnow,100\n')

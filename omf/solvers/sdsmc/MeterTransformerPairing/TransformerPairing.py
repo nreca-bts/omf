@@ -144,9 +144,8 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Alternatively you could set the mse threshold manually
     #mseThreshold = 0.3
 
-    # Plot CDF for adjusted reactance distance
-    replacementValue = np.max(np.max(xDist))
-    xDistAdjusted = M2TFuncs.AdjustDistFromThreshold(mseMatrix,xDist,mseThreshold, replacementValue)
+    # Rejected pairs must remain outside the physical reactance threshold even on short services.
+    xDistAdjusted = M2TFuncs.AdjustDistFromThreshold(mseMatrix,xDist,mseThreshold, np.inf)
 
 
     # Select a particular set of ranked results using a correlation coefficient threshold

@@ -31,7 +31,7 @@ _Model Specifications_
 2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`). Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a 24-hour Iowa 240-bus test case with coordinates in Florida.
     * Simulation time steps are defined in the OMD file by `npts` and the dimensions of `mult` and `qmult` variables in loadshapes, which must all match. Due to restrictions from PowerModelsONM, `interval` must be set to `1`, indicating that each point represents one hour. These definitions will be utilized by the model according to the OpenDSS usage. For example: in a 24-hour simulation window, each loadshape should have `"npts": "24"`, `"interval": "1"`,  and each `mult` and `qmult` should contain 24 values.
     * PV scaling can be defined as a loadshape used by PV systems in the OMD file. [PVWatts](https://pvwatts.nrel.gov/) and [PySoda](https://github.com/Ignacio-Losada/SoDa) are available tools to use for generating PV profiles. 
-    * Loadshapes must be assigned to other circuit objects through the `daily` property due to the timescale of interest for this model and PowerModelsONM. Every load listed in the Customer Information file must have a `daily` loadshape; the model uses it to estimate the load's average kW and lost kWh.
+    * Loadshapes must be assigned to other circuit objects through the `daily` property due to the timescale of interest for this model and PowerModelsONM. The report uses each load's daily profile to estimate average kW and lost kWh. A load without a daily shape uses its fixed kW.
     * Loadshapes must not use the `useactual` property or they must have it set to `"useactual": "no"`. If you have loadshapes with `"useactual": "yes"`, you can convert them to electrically equivalent definitions in the following way:
         * Replace all `mult` and `qmult` values in loadshapes that have `"useactual": "yes"` with half of their original values like so: `"mult": "(2,4,6)"` &rarr; `"mult": "(1,2,3)"`.
         * For all loads that use those loadshapes, set `"kw": "2"`.
@@ -151,7 +151,7 @@ _Utility Outage Cost_
     * Outage cost curves for each load are estimated by interpolating data from [this analysis](https://eta-publications.lbl.gov/sites/default/files/lbnl-54365.pdf) by Lawton et al. to match the curve associated with the average kW of that load during the simulation. 
     * That estimated outage cost curve is then scaled based on business type and season using data from that same analysis and subsequently adjusted for inflation from the time that data was collected (a fixed factor of 1.78).
     * Outage duration for a load is the number of hours it is shed during the simulation.
-    * Outage cost curves are capped at 25 hours due to the limitations of the data even if outage durations extend past that point.
+    * Each interruption is priced separately. Costs accumulate across restorations and subsequent interruptions, with each individual interruption capped at 25 hours of survey data.
     
 16. A customer outage cost table containing sortable columns of the information graphed in 15.: Customer Name, Duration (hours), Season, Time Average kW, Business Type, Load Name, Outage Cost ($).
     * Only loads from the Customer Information file with an outage duration of at least 0.1 hours and a time average of at least 0.1 kW appear in 15., 16. and 17. Loads that are never shed are left out.
@@ -164,7 +164,7 @@ With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, wi
 * Restoration Hardware Cost: Hardware Cost.
 * Utility Outage Cost: the sum of the three.
 
-18. A graph of utility outage plots, illustrating lost kWh sales resulting from outages both hourly ("kWh Sales Lost at Timestep") and cumulatively ("kWh Sales Lost Cumulative") over the course of the simulation. Values are in kWh; the plot title notes that they can be converted to dollars by multiplying by your $/kWh rate.
+18. A graph of utility outage plots, illustrating lost kWh sales for all feeder loads, including loads omitted from the optional Customer Information file, both hourly ("kWh Sales Lost at Timestep") and cumulatively ("kWh Sales Lost Cumulative") over the course of the simulation. Values are in kWh; the plot title notes that they can be converted to dollars by multiplying by your $/kWh rate.
 
 ![image](images/restoration_screenshots/resto_outputs_3_taofi_taodi.png)
 
@@ -205,6 +205,7 @@ With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, wi
 
 25. A table of simulation-constrained (SC) metrics for the whole system, for each microgrid, and for areas considered to be part of no microgrid. SC metrics are calculated for the course of the simulation, unlike their annual counterparts.
     * Columns: Microgrid, SC-SAIDI, SC-SAIFI, SC-CAIDI, SC-CAIFI, Loads Served.
+    * Disabled loads are excluded from load priorities, interruption indices, outage incidence and unserved energy.
     * Definitions, for the set of loads in the row: CS (customers served) = number of loads; CI (customer interruptions) = number of load shed actions; CMI (customer minutes interrupted) = total hours that loads are offline x 60; DCI (distinct customers interrupted) = number of loads offline at any point. SC-SAIDI = CMI / CS (minutes), SC-SAIFI = CI / CS, SC-CAIDI = CMI / CI (minutes), SC-CAIFI = CI / DCI. Loads Served is CS.
     * The columns "Est. People Served", "LCI of Average Load", and "Avg. Load Priorities modified by LCI" rely on locational data and only appear conditionally when the Use LCI dropdown in 9. is set to "Yes".
     * Est. People Served is the sum of the base crit scores (BCS) from the Load LCI Data file. LCI of Average Load is the percentile rank of the average locational crit score of the row's loads among all loads. Avg. Load Priorities modified by LCI is the mean merged priority of those loads.
@@ -258,9 +259,9 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 
 * The model is hidden and under development.
 * Each time step is assumed to be one hour starting at hour 1: CMI multiplies offline time steps by 60 minutes, and TAOFI does not scale by step size.
-* Customer outage costs are capped at 25 hours of outage; when any duration exceeds 25 hours, the Customer Outage Plots title says so.
+* Customer outage costs are capped at 25 hours per interruption. The Customer Outage Plots title flags longer interruptions.
 * When a Customer Information file is supplied, lost kWh and Demand Not Served only include the loads it lists.
-* Every load in the Customer Information file must have a `daily` loadshape in the feeder.
+* Loads without a daily loadshape use their fixed kW.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
 * The feeder simplification step drops any line of the converted OpenDSS file that contains the text `default`, `solve`, `show`, `calcv`, `voltagebases`, `tcc_curve`, `spectrum.dss`, `object=spectrum`, `growthshape.dss` or `object=growthshape`, which can also remove objects whose names or properties contain those words.

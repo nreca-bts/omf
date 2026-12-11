@@ -44,15 +44,16 @@ def work(modelDir, inputDict):
 	inverter = float(inputDict.get("inverterSize", 0))
 	if not 0 < inverter < math.inf:
 		raise ValueError("Owner Cash Flow needs an Inverter Size above 0 kW-AC.")
-	derates = {"pvModuleDerate": 100, "mismatch": 98, "diodes": 99.5, "dcWiring": 98,
-		"acWiring": 99, "soiling": 95, "shading": 100, "sysAvail": 100, "age": 100}
+	dcDerates = {"pvModuleDerate": 100, "mismatch": 98, "diodes": 99.5, "dcWiring": 98,
+		"soiling": 95, "shading": 100, "age": 100}
 	degradation = _fraction(inputDict, "degradation", 0.5)
-	efficiency = prod(_fraction(inputDict, key, default) for key, default in derates.items())
-	if efficiency < 0.01:
-		raise ValueError("The combined derates must retain at least 1% of output for PVWatts.")
-	outData, hourly = _pvwatts(modelDir, dict(inputDict, losses=(1 - efficiency) * 100))
+	dcEfficiency = prod(_fraction(inputDict, key, default) for key, default in dcDerates.items())
+	if dcEfficiency < 0.01:
+		raise ValueError("The combined DC derates must retain at least 1% of output for PVWatts.")
+	acRetention = _fraction(inputDict, "acWiring", 99) * _fraction(inputDict, "sysAvail", 100)
+	outData, hourly = _pvwatts(modelDir, dict(inputDict, losses=(1 - dcEfficiency) * 100))
 	# Clip before aggregating. A daily average below the rating can hide midday clipping.
-	hourly = _generation(hourly, inverter, outData)
+	hourly = _generation(hourly, inverter, outData, acRetention)
 	window = pysam.pvwatts_window(hourly, inputDict)
 	outData["timeStamps"] = window.index.strftime("%Y-%m-%d %H:%M:%S UTC").tolist()
 	outData["climate"] = pysam.pvwatts_climate(window)
@@ -112,10 +113,12 @@ def _pvwatts(modelDir, inputDict):
 	pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
 	return {'latitude': pvwatts_model.Outputs.lat, 'longitude': pvwatts_model.Outputs.lon, 'elev': pvwatts_model.Outputs.elev}, results_df
 
-def _generation(hourly, inverterSize, outData):
+def _generation(hourly, inverterSize, outData, acRetention=1):
 	"""Use delivered hourly AC for energy, and estimated pre-clip AC only for reporting."""
-	available = hourly.get("ac_unclipped", hourly["ac"])
-	delivered = hourly["ac"].clip(upper=inverterSize * 1000)
+	# AC wiring losses and downtime reduce energy even when the inverter is
+	# saturated. Apply both to the comparison series to isolate clipping losses.
+	available = hourly.get("ac_unclipped", hourly["ac"]) * acRetention
+	delivered = hourly["ac"].clip(upper=inverterSize * 1000) * acRetention
 	outData["oneYearGenerationWh"] = float(delivered.sum())
 	potential = available.sum()
 	outData["percentClipped"] = 100 * (1 - outData["oneYearGenerationWh"] / potential) if potential else 0
@@ -306,8 +309,6 @@ def _sunda(modelDir, inputDict):
 			high = cents - 1
 		else:
 			low = cents + 1
-	### PPA Comparison: the co-op buys the energy at a price that escalates each year.
-	ppa = [-mwh*float(inputDict.get("firstYearEnergyCostPPA",0))*math.pow((1 + float(inputDict.get("annualEscRatePPA", 0))/100),(i-1)) - adder for i, (mwh, adder) in enumerate(zip(yearlyMWh, distAdder), 1)]
 	outData["firstYearCostKWhPPA"] = float(inputDict.get("firstYearEnergyCostPPA",0))
 	outData["yearlyEscalationPPA"] = float(inputDict.get("annualEscRatePPA", 0))
 	# Discount year-one energy and payments by one period.
@@ -315,17 +316,23 @@ def _sunda(modelDir, inputDict):
 	discRate = float(inputDict.get("discRate", 0))/100
 	NPVallYearGenerationMWh = npv(discRate, [0] + yearlyMWh)
 	outData["LevelizedCosts"] = []
-	for key, name, costToCustomer in [("Direct", "Direct Loan", direct), ("NCREB", "NCREBs Financing", ncreb), ("TaxLease", "Lease Buyback", lease), ("TaxEquity", "Tax Equity Flip", taxEquity), ("PPA", "PPA Comparison", ppa)]:
+	for key, name, costToCustomer in [("Direct", "Direct Loan", direct), ("NCREB", "NCREBs Financing", ncreb), ("TaxLease", "Lease Buyback", lease), ("TaxEquity", "Tax Equity Flip", taxEquity)]:
 		if costToCustomer is None:
 			outData["levelCost" + key] = outData["costPanel" + key] = outData["cost10WPanel" + key] = None
 			outData["LevelizedCosts"].append([name, None])
 			continue
 		NPVLoan = npv(discRate, [0] + costToCustomer)
 		outData["levelCost" + key] = -NPVLoan/NPVallYearGenerationMWh
-		if key != "PPA":
-			outData["costPanel" + key] = abs(NPVLoan/numberPanels)
-			outData["cost10WPanel" + key] = (outData["costPanel" + key]/panelSize)*10
-			outData["LevelizedCosts"].append([name, outData["levelCost" + key]])
+		outData["costPanel" + key] = abs(NPVLoan/numberPanels)
+		outData["cost10WPanel" + key] = (outData["costPanel" + key]/panelSize)*10
+		outData["LevelizedCosts"].append([name, outData["levelCost" + key]])
+	# The form reserves a zero quote for projects without a competing PPA.
+	outData["levelCostPPA"] = None
+	price = outData["firstYearCostKWhPPA"]
+	if price:
+		escalation = 1 + outData["yearlyEscalationPPA"] / 100
+		ppaCosts = [mwh * price * escalation**year + adder for year, (mwh, adder) in enumerate(zip(yearlyMWh, distAdder))]
+		outData["levelCostPPA"] = npv(discRate, [0] + ppaCosts) / NPVallYearGenerationMWh
 	outData["LevelizedCosts"].append({"name":"PPA Comparison", "y":outData["levelCostPPA"], "color":"gold"})
 	# Stdout/stderr.
 	outData["stdout"] = "Success"

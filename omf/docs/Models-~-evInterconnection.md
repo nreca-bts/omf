@@ -90,8 +90,8 @@ Fleet and charging:
 **Voltage Drop Diagram.** Three tabs of feeder maps from GridLAB-D power flows at 2000-01-01 00:00. Nodes are coloured by per-unit voltage on a 0.9 to 1.1 scale and lines by percent of their rating.
 
 - Base: the feeder as it is.
-- With Load: the Load Name object set to the peak of the combined (building + EV) load shape. The node is labelled "LOAD: <name>".
-- With Load and REopt: the Load Name object set to the peak of REopt's grid-to-load series. With no technologies in the scenario, this is the same peak as With Load.
+- With Load: the Load Name object set to the peak one-minute site demand. Both EV snapshots disconnect demand players on the selected object so recorded readings cannot override its peak. The base feeder keeps its original players. Each minute includes that hour's building load and the fleet's controlled charging power. The node is labelled "LOAD: <name>".
+- With Load and REopt: the Load Name object set to the peak of REopt's grid-to-load series adjusted for the within-hour EV charging peak. With no technologies in the scenario, this is the same peak as With Load.
 
 ![Voltage drop diagram](images/evInterconnection_voltageDrop.png)
 
@@ -130,7 +130,7 @@ Each vehicle needs (1 − arrival state of charge) × `batterySize` kWh. Uncontr
 
 Fleet totals multiply each by `numVehicles`.
 
-**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `voltageDrop.drawTable` for the protective devices: once unchanged, once with the Load Name object set to max(combined load) kW, and once with it set to the maximum of REopt's grid-to-load series. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` the peak is split equally among its connected A, B and C phases. For example, a 90 kW site on phases B and C receives 45 kW on each. If the feeder omits the phases property, the model assumes three phases. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
+**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `voltageDrop.drawTable` for the protective devices: once unchanged, once at the maximum one-minute site demand, and once at the corresponding maximum grid supply with REopt. The model treats building demand as constant within each hour. It adds the difference between the peak and mean charging power for that hour to the hourly site or grid supply. A 60 kW charger running for 15 minutes on a 10 kW building load gives a 70 kW feeder snapshot and a 25 kW billing-hour average. For a `triplex_node` or `triplex_load` the full peak in watts is written to `power_12_real`; for a `load` or `pqload` the peak is split equally among its connected A, B and C phases. For example, a 90 kW site on phases B and C receives 45 kW on each. If the feeder omits the phases property, the model assumes three phases. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
 
 **REopt.** The combined 8760-hour load, the year, the site latitude and longitude, and the blended energy and demand rates are written to `Scenario_test_POST.json` and solved with REopt.jl through `omf.solvers.reopt_jl`. No PV, storage or generator technologies are included. The model reads `ElectricTariff.year_one_bill_before_tax_bau`, `ElectricTariff.year_one_bill_before_tax` and `ElectricUtility.electric_to_load_series_kw`. If REopt does not return an optimal status, the run stops with "Error: REopt results generated are invalid".
 

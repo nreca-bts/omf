@@ -33,7 +33,7 @@ The default inputs also hold example files for the other strategies, `omf/static
 
 1. Set **Mode** to Upgrade Deferral. The form then shows the "Transformer Deferral" inputs and hides Unit Quantity (this mode finds the number of units), Demand Charge Cost, Financial Projection Length, Discount Rate and the "Dispatch Strategy" inputs. The defaults describe a loading limit of 26 MVA (treated as 26,000 kW) and a $2,000,000 upgrade that would otherwise be needed in 2 years, with a 7% per year carrying cost.
 2. Choose a demand curve that exceeds the limit in at least one hour in either direction. A new model's default, Texas_1yr_Load.csv, is over the limit in 5 hours, and the run finds 184 units.
-3. The former storageDeferral example has a Capacity Threshold of 6.3 MVA, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/testFiles/negativeDemand.csv`. That file holds 8760 hourly loadings from -6,746 kW to 5,348 kW. Negative values mean reverse power flow; 5,818 hours are negative. The magnitude exceeds 6,300 kW in 15 hours, all of them reverse-flow hours, so the example sizes storage to reduce backfeed. Enter these to reproduce it. The run finds 223 units. Installation costs $1,592,220 and two years of recharge energy cost about $463. Subtracting both from the $280,000 avoided carrying cost gives a net avoided cost of −$1,312,683.
+3. The former storageDeferral example has a Capacity Threshold of 6.3 MVA, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/testFiles/negativeDemand.csv`. That file holds 8760 hourly loadings from -6,746 kW to 5,348 kW. Negative values mean reverse power flow; 5,818 hours are negative. The magnitude exceeds 6,300 kW in 15 hours, all of them reverse-flow hours, so the example sizes storage to reduce backfeed. Enter these to reproduce it. The run finds 195 units. Installation costs $1,392,300 and two years of recharge energy cost about $405. Subtracting both from the $280,000 avoided carrying cost gives a net avoided cost of −$1,112,705.
 4. Click **Run Model**. The model reports the number of units it found, the state of charge over the year, and the avoided-cost comparison.
 
 ### Inputs
@@ -151,7 +151,7 @@ The example file has 48 hours set to 1. Because a 0 always means charge, set 1 f
 
 The six-column format (`load,tempc,year,month,day,hour`) also works. Start at midnight and provide complete 24-hour days. For leap years, the model accepts histories that omit February 29 or December 31, as well as complete years.
 
-**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). The same rules as the demand curve: no header row, exactly one column and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
+**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). Prices and thresholds may be negative. Use one column, no header and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
 
 ```csv
 0.06
@@ -173,8 +173,8 @@ The page shows these results, in this order; some appear in some modes only.
 
 **Monthly Cost Comparison** (Peak Shaving and Arbitrage) is a table with one column per month (Jan to Dec). In Peak Shaving mode its rows are:
 
-- Existing Peak (kW) shows the highest hourly load in each month.
-- Peak with Battery (kW) shows the highest hourly load after dispatch, including charging.
+- Existing Peak (kW) shows the highest hourly import in each month. A month spent entirely exporting has zero billing demand.
+- Peak with Battery (kW) shows the highest hourly import after dispatch, including charging.
 - Reduction Amount (kW): original monthly peak minus the monthly peak with the battery. Correct for all strategies.
 - Value of Reduction ($): Reduction Amount x Demand Charge Cost.
 
@@ -188,7 +188,7 @@ In Arbitrage mode its rows are:
 
 **Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). Prediction adds a "Day-ahead Prediction" series showing forecast load in watts. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
 
-**Battery State of Charge** shows the hourly state of charge (SoC, %) relative to nameplate energy, with a dashed line labeled "Max specified DOD" at the lowest allowed SoC (100% minus the depth of discharge). The caption gives the annual Cycle Equivalents and the Battery Life in years.
+**Battery State of Charge** shows the hourly state of charge (SoC, %) relative to nameplate energy, with a dashed line labeled "Minimum SoC" at the lowest allowed SoC (100% minus the depth of discharge). The caption gives the annual Cycle Equivalents and the Battery Life in years.
 
 **Price Input** (Arbitrage only) plots the uploaded hourly price curve in $/kWh.
 
@@ -208,7 +208,7 @@ The page ends with links to the raw input and output files of the run: the store
 
 ## Methodology
 
-Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. Peak Shaving and Arbitrage apply AC round-trip losses when charging. Upgrade Deferral accounts for losses in the cost of recharge energy.
+Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet charge power = number of units x Charge Rating; fleet discharge power = number of units x Discharge Rating (kW). The number of units is Unit Quantity in Peak Shaving and Arbitrage; Upgrade Deferral finds it (see below). Optimal, Daily, Custom Dispatch and Arbitrage use a 2011 calendar to assign hours to months and days. All modes apply AC round-trip losses to grid energy drawn during charging.
 
 ### Peak Shaving
 
@@ -235,14 +235,15 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 ### Arbitrage
 
 1. **Hourly dispatch.** For each hour of the year, in order: if price >= discharge threshold, discharge min(fleet discharge power, stored energy); otherwise, if price <= charge threshold, draw min(fleet charge power, remaining space / AC round-trip efficiency) from the grid and store that draw times the AC round-trip efficiency; otherwise, do nothing.
-2. **Monthly accounting.** Sum grid imports for charging and energy delivered on discharge. Multiply each by its hourly price. Charging losses already appear in the grid meter readings.
-3. **Annual benefit** = total discharge value - total recharge cost.
-4. **LCOE** ($/kWh) = Price Threshold for Charge + Unit Cost / (Battery Cycles in Lifetime x Unit Capacity).
+2. **Opening inventory.** The battery ends the year with the same stored energy it had at the start. This lets December purchases supply January discharges and makes the projected annual savings repeatable.
+3. **Monthly accounting.** Sum grid imports for charging and energy delivered on discharge. Multiply each by its hourly price. Charging losses already appear in the grid meter readings.
+4. **Annual benefit** = total discharge value - total recharge cost.
+5. **LCOE** ($/kWh) = Annual Recharge Cost / Annual Energy Delivered + Unit Cost / (Battery Cycles in Lifetime x Unit Capacity).
 
 ### Upgrade Deferral
 
 1. Convert the equipment limit to kW at unity power factor. Positive load above the limit requires discharge. Backfeed beyond the negative limit requires charging.
-2. Test a candidate number of units. For a signed load `P`, a limit `T`, a fleet charge rating `C` and a fleet discharge rating `D`, the allowed change in stored energy over one hour ranges from `max(-D, -T - P)` to `min(C, T - P)` kWh. An empty range rules out that fleet.
+2. Test a candidate number of units. For a signed load `P`, a limit `T`, a fleet charge rating `C` and a fleet discharge rating `D`, the allowed meter power ranges from `max(-D, -T - P)` to `min(C, T - P)` kW. An empty range rules out that fleet. Multiply each positive endpoint by AC round-trip efficiency to find the hourly change in stored kWh. Each negative endpoint directly reduces stored kWh.
 3. Work backward from the last hour. Any final energy between empty and full is allowed. If the next hour needs energy in `[low, high]`, this hour must start in `[low - maximum change, high - minimum change]`, clipped to the usable capacity. An empty interval rules out that fleet.
 4. Use binary search to find the smallest whole number of units that passes every hour. The upper bound has enough energy to cover all overloads without recharging between them and enough power to handle the largest overload in either direction.
 5. Dispatch the selected fleet forward. Start at the highest feasible state of charge. Recharge whenever possible while leaving space for future backfeed. With only positive loads the battery starts full.
@@ -261,7 +262,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 ### All modes
 
 - Each mode counts one value stream: Peak Shaving only demand charges, Arbitrage only energy-price arbitrage, and Upgrade Deferral only the carrying cost of the deferred upgrade. O&M, degradation, battery replacement and price escalation are not modeled, and the Peak Shaving and Arbitrage cash flows are not shortened when the calculated battery life is shorter than the projection.
-- Peak Shaving and Arbitrage start with a full battery at no initial cost. Upgrade Deferral reserves room for backfeed when necessary.
+- Peak Shaving starts with a full battery at no initial cost. Arbitrage uses a repeating annual state of charge. Upgrade Deferral reserves room for backfeed when necessary.
 - If the battery never discharges, the charts show N/A for battery life and LCOE. Zero or negative annual benefits give no payback period.
 - Battery Cycles in Lifetime must be a whole number. The form accepts decimals, but a decimal value stops the run with an error.
 - Prediction groups actual loads by month using the history timestamps. Its chart starts at the first study date and assumes consecutive hours, so omitted dates can shift chart labels. Other runs use a 2011 calendar.
@@ -284,7 +285,6 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - Charging consumes grid energy at the charge rating. The battery stores that energy times AC round-trip efficiency.
 - The demand curve does not limit discharge, so "After Storage" demand can fall below zero. The demand curve has no effect on any dollar result.
 - The discharge test is applied first. If the charge threshold is at or above the discharge threshold, hours that meet both tests discharge.
-- LCOE values all stored energy at the charge threshold price, not at the prices actually paid, and ignores efficiency and depth of discharge.
 
 ### Upgrade Deferral
 

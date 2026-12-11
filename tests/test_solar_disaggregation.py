@@ -43,6 +43,7 @@ class SolarInputTests(unittest.TestCase):
         self.assertEqual(values[5], 58)
         self.assertEqual(values[-1], 58)
         self.assertAlmostEqual(solver.call_args.kwargs['loadregressors'][1, 0], 20 * 10 / 60)
+        self.assertTrue((solver.call_args.kwargs['loadregressors'][:, -1] == 1).all())
 
 
 class MeterNameTests(unittest.TestCase):

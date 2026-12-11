@@ -359,7 +359,8 @@ def attachHistoricalWeather(omd_path, year, station):
 	solar_diff = USCRNDataType(13, -99999, flag_index=14, transformation_function=lambda x: int(round(_watts_per_meter_sq_to_watts_per_ft_sq(x) * 0.25, 0)))
 	solar_global = USCRNDataType(13, -99999, flag_index=14, transformation_function=lambda x: int(round(_watts_per_meter_sq_to_watts_per_ft_sq(x), 0)))
 	hourly_data_types = [temperature, humidity, solar_dir, solar_diff, solar_global]
-	wind_speed = USCRNDataType(21, -99.00, flag_index=22, transformation_function=lambda x: round(x, 2))
+	# USCRN reports m/s. GridLAB-D's weather CSV reader takes mph, as in its TMY2 recorder.
+	wind_speed = USCRNDataType(21, -99.00, flag_index=22, transformation_function=lambda x: round(x / 0.44704, 4))
 	subhourly_data_types = [wind_speed]
 	_write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_types)
 	start_date = dt.datetime(year, 1, 1)
@@ -1416,29 +1417,20 @@ def cds_processWeatherData(modelDir, dataDirName:str="copernicusData", outputDat
 	'''
 	from zipfile import ZipFile
 	import xarray as xr # type: ignore
-	total_weather_data_ds = xr.Dataset()
-	total_weather_data_df = pd.DataFrame()
-	# For each file we downloaded ( month-1-2-data.zip )
-	zip_files = os.listdir(Path(modelDir, dataDirName))
-	for file in zip_files:
-		with ZipFile(Path(modelDir, dataDirName, file)) as zObject:
-			# extract it to unzipped_data
-			zObject.extractall(path=Path(modelDir,"./copernicus_unzipped_data/", Path(file).with_suffix('')))
-			#"data_stream-oper_stepType-accum.nc"
-			#"data_stream-oper_stepType-instant.nc"
-			# Each in their respective directory
-	unzippedDir = Path(modelDir, "./copernicus_unzipped_data")
-	for unzipped_month_dir in unzippedDir.iterdir():
-		file_accum = Path(unzipped_month_dir, "data_stream-oper_stepType-accum.nc")
-		file_instant = Path(unzipped_month_dir, "data_stream-oper_stepType-instant.nc")
-		weather_ds_accum = xr.open_dataset(file_accum, engine="netcdf4")
-		weather_ds_instant = xr.open_dataset(file_instant, engine="netcdf4")
-		# Combine the accumulated data + the instant data = one dataset for the month
-		month_weather_data = weather_ds_accum.combine_first(weather_ds_instant)
-		total_weather_data_ds.update(month_weather_data)
-		month_weather_data_df = month_weather_data.to_dataframe()
-		# print(month_weather_data_df.head)
-		total_weather_data_df = pd.concat([total_weather_data_df, month_weather_data_df])
+	# Join by the time coordinate. Dataset.update aligns each new archive to
+	# the first archive's dates and drops the remaining months.
+	months = []
+	for archive in Path(modelDir, dataDirName).glob("*.zip"):
+		directory = Path(modelDir, "copernicus_unzipped_data", archive.stem)
+		with ZipFile(archive) as bundle:
+			accum = bundle.extract("data_stream-oper_stepType-accum.nc", directory)
+			instant = bundle.extract("data_stream-oper_stepType-instant.nc", directory)
+		with xr.open_dataset(accum, engine="netcdf4") as accumulated, xr.open_dataset(instant, engine="netcdf4") as instantaneous:
+			months.append(accumulated.combine_first(instantaneous).load())
+	if not months:
+		raise ValueError("No Copernicus weather archives were found.")
+	total_weather_data_ds = xr.combine_by_coords(months, combine_attrs="override")
+	total_weather_data_df = total_weather_data_ds.to_dataframe()
 	total_weather_data_df.to_csv(Path(modelDir, outputDataFile))
 	print(f"{outputDataFile} created")
 	return [outputDataFile, total_weather_data_ds, total_weather_data_df]

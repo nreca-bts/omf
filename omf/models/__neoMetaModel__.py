@@ -49,7 +49,19 @@ def feederFormat(omd):
 		return 'GridLAB-D' if gridlabd else 'OpenDSS'
 	return None
 
-def checkFeederEngine(modelDir, modelType):
+def selectedFeederName(modelDir, inputs, excluded=()):
+	"""Use the feeder named by the editor. Older studies may have a single unnamed input."""
+	feeders = [p.stem for p in pathlib.Path(modelDir).glob('*.omd') if p.name not in excluded and p.is_file()]
+	name = inputs.get('feederName1')
+	if name not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select an input feeder for this study.')
+		name = feeders[0]
+		inputs['feederName1'] = name
+	return name
+
+
+def checkFeederEngine(modelDir, modelType, selected=None):
 	''' Raise a clear error when a feeder in modelDir is in a format the model does not take.
 	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
 	it takes in feederFormats; feeders of unclear format are allowed. '''
@@ -59,9 +71,11 @@ def checkFeederEngine(modelDir, modelType):
 	if engine is None or getattr(model, 'checksFeedersIndividually', False):
 		return
 	formats = getattr(model, 'feederFormats', [engine])
-	for fileName in sorted(os.listdir(modelDir)):
-		if not fileName.endswith('.omd'):
-			continue
+	files = sorted(p.name for p in pathlib.Path(modelDir).glob('*.omd') if p.is_file())
+	selectedFile = f'{selected}.omd'
+	if selected is not None and selectedFile in files:
+		files = [selectedFile]
+	for fileName in files:
 		try:
 			with open(pJoin(modelDir, fileName)) as f:
 				omd = json.load(f)
@@ -108,7 +122,7 @@ def heavyProcessing(modelDir, test_mode=False):
 			pass
 		_saveRunInputs(inputPath, inputDict)
 		# Stop early with a clear message if a feeder here was built for the other simulation engine.
-		checkFeederEngine(modelDir, inputDict['modelType'])
+		checkFeederEngine(modelDir, inputDict['modelType'], inputDict.get('feederName1'))
 		# Get the function and run it.
 		work = getattr(omf.models, inputDict['modelType']).work
 		outData = work(modelDir, inputDict)

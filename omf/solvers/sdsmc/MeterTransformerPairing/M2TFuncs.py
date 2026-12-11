@@ -194,7 +194,7 @@ def AdjustDistFromThreshold(compMatrix,matrix2Adjust,threshold,replacementValue)
     adjustedMatrix = deepcopy(matrix2Adjust)
     for rowCtr in range(0,compMatrix.shape[0]):
         for colCtr in range(0,compMatrix.shape[0]):
-            if compMatrix[rowCtr,colCtr] > threshold:
+            if not np.isfinite(compMatrix[rowCtr,colCtr]) or compMatrix[rowCtr,colCtr] > threshold:
                 adjustedMatrix[rowCtr,colCtr] =  replacementValue               
             if adjustedMatrix[rowCtr,colCtr] < 0:
                 adjustedMatrix[rowCtr,colCtr] = replacementValue
@@ -391,18 +391,6 @@ def CorrectFlaggedTransformers_WithDist(mseMatrixInput, ccMatrix,
                     transformer labels in str form
             """      
     
-    minMSEList = []
-    minCustIndices = []
-    minCustID = []
-    minMSECCList = []
-    orgFlagIDs = []
-    orgCustIndices = []
-    orgTrans= []
-    orgStrTrans = []
-    minTrans = []
-    minStrTrans= []
-    dist2NewTrans = []
-    maxMSE = np.max(mseMatrixInput)
     currNewLabel = -1
     predictedTransLabels = deepcopy(transLabelsOriginal)
     if type(transStrInput) != int:
@@ -417,48 +405,14 @@ def CorrectFlaggedTransformers_WithDist(mseMatrixInput, ccMatrix,
         
         for custCtr in range(0,len(currentIndices)):
             currentIndex = currentIndices[custCtr]
-            orgCustIndices.append(currentIndex)
-            orgFlagIDs.append(custIDInput[currentIndex])
-            orgTrans.append(transLabelsOriginal[0,currentIndex])
-            
-            # Find customer with the minimum mse
-            currMSE = deepcopy(mseMatrixInput[currentIndex,:])
-            currMSE[currentIndex] = maxMSE
-            minIndex=np.argmin(currMSE)
-            minMSEList.append(np.min(currMSE))
-            minCustIndices.append(np.argmin(currMSE))
-            minCustID.append(custIDInput[minIndex])
-            #currMinTrans = transLabelsOriginal[0,minIndex]
-            currMinTrans = predictedTransLabels[0,minIndex]
-            minTrans.append(currMinTrans)
-            
-            # Find the CC for the min mse customer
-            minMSECC = np.round(ccMatrix[currentIndex,minIndex],decimals=3)
-            minMSECCList.append(minMSECC)
-            if type(transStrInput) != int:
-                minStrTrans.append(transStrInput[minIndex])
-                orgStrTrans.append(transStrInput[currentIndex])
-                
-            # Find the distance between the current transformer and the min mse transformer
+            # Select the best regression fit among admissible peers.
+            mse = mseMatrixInput[currentIndex]
+            eligible = np.isfinite(mse) & (ccMatrix[currentIndex] >= ccThresh)
+            eligible[currentIndex] = False
             if useDistFlag:
-                #if type(transStrInput) != int:
-                #    transLoc1 = transLatLon[transStrInput[currentIndex]]
-                #    transLoc2 = transLatLon[transStrInput[minIndex]]
-                #else:
-                #    transLoc1 = transLatLon[transLabelsOriginal[currentIndex]]
-                #    transLoc2 = transLatLon[transLabelsOriginal[minIndex]]                
-                #distance = np.round(M2TUtils._haversine_distance(transLoc1,transLoc2,units='m'),decimals=2)
-                distance = distMatrix[currentIndex,minIndex]
-                dist2NewTrans.append(distance)                
-                
-            sctFlag = False
-            if minMSECC < ccThresh: # check if the new transformer violates the CC Threshold
-                #print('The minMSE customer would violate the CC threshold -> this customer was give a new label (single customer transformer) ' + str(currentIndex) )
-                sctFlag = True
-            elif useDistFlag and (distance > distThreshold): # check if the new transformer violates the distance threshold
-                sctFlag = True    
-                
-            if sctFlag:
+                eligible &= distMatrix[currentIndex] <= distThreshold
+            candidates = np.flatnonzero(eligible)
+            if not len(candidates):
                 # Check if the current customer is the only remaining customer on the transformer (i.e. all other customers were already re-assigned)
                     # In this case this customer retains the original transformer label   
                 currTransIndices = np.where(predictedTransLabels==currTrans)[1]
@@ -469,7 +423,7 @@ def CorrectFlaggedTransformers_WithDist(mseMatrixInput, ccMatrix,
                     currNewLabel = currNewLabel - 1                
                 
             else: # Otherwise assign the new transformer label based on the label of the customer with the minimum MSE
-                #predictedTransLabels[0,currentIndex] = transLabelsOriginal[0,minIndex]
+                minIndex = candidates[np.argmin(mse[candidates])]
                 predictedTransLabels[0,currentIndex] = predictedTransLabels[0,minIndex]
                 if type(transStrInput) != int:
                     predictedTransStrLabels[currentIndex] = predictedTransStrLabels[minIndex]

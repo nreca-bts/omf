@@ -35,9 +35,11 @@ def work(modelDir, inputDict):
 		weeks = int(str(inputDict.get("rollingWindow", 4)))
 	except ValueError as exc:
 		raise ValueError("Rolling Window must be a whole number of weeks.") from exc
-	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
+	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None, skip_blank_lines=False)
 	if demand.shape[1] != 2:
 		raise ValueError("The demand and temperature CSV needs two columns.")
+	if demand.isna().all(axis=1).any():
+		raise ValueError("The demand and temperature CSV has an empty hourly row. Fill the missing hour before running the forecast.")
 	if weeks < 2 or len(demand) <= 168 * weeks:
 		raise ValueError("Use at least two weeks for Rolling Window and provide more hourly rows than the window covers.")
 	rawData = demand.fillna(0).to_numpy(dtype=float).tolist()
@@ -171,13 +173,13 @@ def _peakLikelihood(modelDir, inputDict):
 	except ValueError as exc:
 		raise ValueError('The Weather Forecast file needs 72 hourly temperatures, one number per line.') from exc
 
-	# Discard partial days, including days with 24 rows but a duplicated or missing hour.
+	# The networks need complete days. Keep all readings for the measured peak and chart.
 	history = history.sort_values('dates')
 	days = history.groupby(history.dates.dt.normalize())['dates']
-	history = history[(days.transform('size') == 24) & (days.transform('nunique') == 24)]
-	if history.empty:
+	completeDays = history[(days.transform('size') == 24) & (days.transform('nunique') == 24)]
+	if completeDays.empty:
 		raise ValueError('The history needs complete days with one load for each hour.')
-	df = history
+	df = completeDays
 	loads, accuracies, forecastDays = [], [], []
 	for day, (network, noise) in enumerate([('one_day_model', 2.5), ('two_day_model', 5), ('three_day_model', 15)]):
 		df, forecastDay = loadForecast.add_day(df, weather[24*day:24*day + 24])
@@ -195,9 +197,10 @@ def _peakLikelihood(modelDir, inputDict):
 	# Compare only actuals from the original history, never the network's placeholder rows.
 	month = history[history['month'] == tomorrow.month]
 	earlier = month[month['year'] < tomorrow.year]
-	current = month[month['year'] == tomorrow.year]
+	current = month[(month['year'] == tomorrow.year) & (month.dates < tomorrow)]
 	previous = float(current['load'].max()) if not current.empty else None
-	daily = earlier.groupby(earlier.dates.dt.date)['load'].max()
+	priorDays = completeDays[(completeDays['month'] == tomorrow.month) & (completeDays['year'] < tomorrow.year)]
+	daily = priorDays.groupby(priorDays.dates.dt.date)['load'].max()
 	if daily.empty:
 		raise ValueError("The history needs complete days in tomorrow's month in an earlier year.")
 	horizon = sum(day.month == tomorrow.month for day in forecastDays)
@@ -230,8 +233,8 @@ def _peakLikelihood(modelDir, inputDict):
 		for year, rows in earlier.groupby('year')] + [
 		monthSeries(tomorrow.year, current, len(before), 'black'),
 		{'name': 'forecast', 'color': 'blue', 'data': before + forecast, 'type': 'line', 'zIndex': 5},
-		{'name': 'uncertainty', 'color': '#b3b3ff', 'data': before + [x*u*.01*2 for u, x in zip(_UNCERTAINTY, forecast)]},
-		{'id': 'transparent', 'color': 'rgba(255,255,255,0)', 'data': before + [x*(1 - u*.01) for u, x in zip(_UNCERTAINTY, forecast)]}]
+		{'name': 'uncertainty', 'color': '#b3b3ff', 'type': 'arearange',
+		 'data': before + [[x - abs(x)*u*.01, x + abs(x)*u*.01] for u, x in zip(_UNCERTAINTY, forecast)]}]
 	# Keep the legacy load accuracy fields for readers of saved model results.
 	for name, accuracy in zip(['tomorrow', 'two_day_peak', 'three_day_peak'], accuracies):
 		outData[name + '_train_accuracy'], outData[name + '_test_accuracy'] = round(accuracy['train'], 2), round(accuracy['test'], 2)

@@ -50,7 +50,7 @@ All files are CSVs **without a header row**. Each customer must be in the same p
 
 The model checks dimensions and customer ID uniqueness before running. It cannot detect a different customer order in files with matching dimensions. Include at least two customers and 385 time steps for a full window of 384 voltage differences.
 
-**Voltage, real power and reactive power files.** Each row is one time step and each column is one customer. All three files must have the same number of rows and columns. Voltages must be in volts, not per unit. Each customer's average voltage is matched to the nearest of 120 V, 240 V or 7,200 V. The run fails if the rounded average differs from that nearest level by more than 80% of it (for example, a 507 V average or a per-unit value near 1.0). Missing readings can be left as empty cells; the demo voltage file has 4,375 of them. The demo files have 11,520 rows. Example (first values of `voltageData_AMI.csv`):
+**Voltage, real power and reactive power files.** Each row is one time step and each column is one customer. All three files must have the same number of rows and columns. Voltages must be in volts, not per unit. Each customer's average voltage is matched to the nearest of 120 V, 240 V or 7,200 V. The run fails if the rounded average differs from that nearest level by more than 80% of it (for example, a 507 V average or a per-unit value near 1.0). Zero-volt outage readings are treated as missing. Missing readings can be left as empty cells; the demo voltage file has 4,375 of them. The demo files have 11,520 rows. Example (first values of `voltageData_AMI.csv`):
 
 ```text
 247.67053244732978,247.9814015254873,248.04338466810964,247.3189453606155,...
@@ -130,11 +130,9 @@ Both algorithms share the first three steps.
         - On each flagged transformer, a customer that correlates with none of its labeled neighbors is either given its own new transformer or grouped with the customers within a reactance distance of 0.046.
         - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, or no other transformer exists, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
         - The majority group keeps its label.
-    - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. Each customer on a flagged transformer is paired with the customer that has the lowest MSE and takes that customer's transformer label. The move is rejected if:
-        - the two customers' voltage correlation is below 0.7, or
-        - they are more than 300 coordinate units apart.
+    - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. A customer on a flagged transformer takes the transformer label of the eligible peer with the lowest MSE. A peer must have a valid regression fit, a voltage correlation of at least 0.7, and be within 300 coordinate units.
 
-        When a move is rejected, the customer gets a new negative label. The exception is a customer who is the last one left on its original transformer, who keeps the original label.
+        When no peer qualifies, the customer gets a new negative label. The exception is a customer who is the last one left on its original transformer, who keeps the original label.
 
 5. **Optional scoring.** When verified labels are available, the model compares each original and predicted group with the verified groups and counts incorrectly grouped transformers.
 

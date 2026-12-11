@@ -232,6 +232,10 @@ def CAEnsemble(voltage,kVector,kFinal,custID,windowSize,numPhases=-1,lowWindowsT
         #Select the next time series window and remove customers with missing data in that window
         windowDistances = PIUtils.GetVoltWindow(voltage,windowSize,ensCtr)
         currentDistances,currentIDs = PIUtils.CleanVoltWindowNoLabels(deepcopy(windowDistances), deepcopy(custID))
+        # A frozen register carries no voltage-change information in this window.
+        changing = np.any(currentDistances != 0, axis=0)
+        currentDistances = currentDistances[:, changing]
+        currentIDs = currentIDs[changing]
         custWindowCounts = PIUtils.UpdateCustWindowCounts(custWindowCounts,currentIDs,custID)
        
         # Check for the case where the entire distance matrix is nans

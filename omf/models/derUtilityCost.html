@@ -151,7 +151,7 @@
 			{# Inputs that a saved model of the other perspective lacks get a new model's defaults, so it can switch perspectives. #}
 			<div class="shortInput utility">
 				<label class="tooltip">Use Wholesale Energy & Demand Rate Structure (.json) file?<span class="classic">If checked, the model will use only the (.json) Wholesale Energy Rate Structure file in lieu of the two optional (.csv) inputs: Wholesale Energy Rate Curve and Monthly Demand Charges.</span></label>
-				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool %} checked {% endif %}/>
+				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput utility">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
@@ -167,7 +167,7 @@
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">Use URDB Label?<span class="classic">If checked, the model will use the URDB label instead of the Residential Rate Structure (.json) file to obtain the energy rate structure information.</span></label>
-				<input type="checkbox" id="urdbLabelBool" name="urdbLabelBool" {% if allInputDataDict.urdbLabelBool %} checked {% endif %}/>
+				<input type="checkbox" id="urdbLabelBool" name="urdbLabelBool" {% if allInputDataDict.urdbLabelBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">URDB Label<span class="classic">Input the string found at the end of the URDB Rate URL, For example https://openei.org/apps/<br>IURDB/rate/view/<br> 5b75cfe95457a3454faf0aea <br> would yield "5b75cfe95457a3454faf0aea". Your utility can help you identify your rate.</span></label>
@@ -189,7 +189,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
+				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput utility">
 				<label class="tooltip">Program Startup Costs ($)<span class="classic">The total startup costs of the utility program ($).</span></label>
@@ -258,33 +258,32 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Fuel Type<span class="classic">Type of fossil fuel used for the generator.</span></label>
+				{% set fuelType = allInputDataDict.fuel_type|default('3')|string %}
+				{% set fuelEfficiencies = {'1': 30, '2': 25, '3': 35, '4': 25} %}
 				<select id="fuel_type" onchange="loadDefaultParameters()" name="fuel_type">
 				<script type="text/javascript">
 					function loadDefaultParameters(){
 						var x = gebi('fuel_type').value;
+						gebi('thermal_efficiency').value = {{ fuelEfficiencies|tojson }}[x];
 						if (x == 1){ // Natural Gas
 							gebi('fuel_cost').value = '0.00386'; // units: $/cubic ft
-							gebi('thermal_efficiency').value = '30';
 							gebi('fuel_avail').value = '1000'; // units: cubic ft
 						} else if (x == 2){ // Propane
 							gebi('fuel_cost').value = '2.70'; // units: $/gal
-							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else if (x == 3) { // Diesel
 							gebi('fuel_cost').value = '3.80'; // units: $/gal
-							gebi('thermal_efficiency').value = '35';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						} else { // Gasoline
 							gebi('fuel_cost').value = '3.17'; // units: $/gal
-							gebi('thermal_efficiency').value = '25';
 							gebi('fuel_avail').value = '1000'; // units: gallons
 						}
 					}
 				</script>
-					<option value="1" {{ 'selected' if allInputDataDict.fuel_type == '1' }}>Natural Gas</option>
-					<option value="2" {{ 'selected' if allInputDataDict.fuel_type == '2' }}>Propane</option>
-					<option value="3" {{ 'selected' if allInputDataDict.fuel_type == '3' }}>Diesel</option>
-					<option value="4" {{ 'selected' if allInputDataDict.fuel_type == '4' }}>Gasoline</option>
+					<option value="1" {{ 'selected' if fuelType == '1' }}>Natural Gas</option>
+					<option value="2" {{ 'selected' if fuelType == '2' }}>Propane</option>
+					<option value="3" {{ 'selected' if fuelType == '3' }}>Diesel</option>
+					<option value="4" {{ 'selected' if fuelType == '4' }}>Gasoline</option>
 				</select>
 			</div>
 			<div class="shortInput utility">
@@ -295,9 +294,9 @@
 				<label class="tooltip">Rated Power Capacity (kW)<span class="classic">Specify the operating power of the fossil fuel generator.</span></label>
 				<input type="text" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
 			</div>
-			<div class="shortInput member">
+			<div class="shortInput">
 				<label class="tooltip">Efficiency (%)<span class="classic">Specify the efficiency of the generator.</span></label>
-				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default('35')}}" required="required"/>
+				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default(fuelEfficiencies[fuelType])}}" required="required"/>
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">Retrofit Cost ($)<span class="classic">Specify the cost to enable the generator for utility control.</span></label>
@@ -624,6 +623,10 @@
 					insertMetric("monthlySummaryTable","Energy Cost ($)", allOutputData.monthlyEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Adjusted Energy Cost ($)", allOutputData.monthlyAdjustedEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Energy Cost Savings ($)", allOutputData.monthlyEnergyConsumptionSavings)
+					if (allOutputData.monthlyOtherTariffCharges && (allOutputData.monthlyOtherTariffCharges.some(v => v !== 0) || allOutputData.monthlyAdjustedOtherTariffCharges.some(v => v !== 0))) {
+						insertMetric("monthlySummaryTable","Fixed and Minimum Bill Charges ($)", allOutputData.monthlyOtherTariffCharges)
+						insertMetric("monthlySummaryTable","Adjusted Fixed and Minimum Bill Charges ($)", allOutputData.monthlyAdjustedOtherTariffCharges)
+					}
 					insertMetric("monthlySummaryTable","Total Cost of Service ($)", allOutputData.monthlyTotalCostService)
 					insertMetric("monthlySummaryTable","Adjusted Total Cost of Service ($)", allOutputData.monthlyTotalCostAdjustedService)
 					{% if member %}
@@ -682,6 +685,8 @@
 					"title":{"text":"", "verticalAlign":"top", "align":"right", "y":35, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
 						//{"name":"Net Benefits", "data": allOutputData.netCashflow, "color": "rgb(102,102,255)"},
+						...(allOutputData.savings_otherTariffCharges_allyears?.some(value => value !== 0)
+							? [{"name":"Change in Minimum Bill Charges","data":allOutputData.savings_otherTariffCharges_allyears}] : []),
 						//{"name":"Total Utility Savings", "data": allOutputData.savingsAllYears, "color": "green"},
 						{"name":"BESS Demand Savings", "data": allOutputData.savings_peakDemand_BESS_allyears, "color": "rgba(27,121,57,1)"},
 						{"name":"BESS Consumption Savings", "data": allOutputData.savings_consumption_BESS_allyears, "color": "rgba(27,121,57,0.5)"},

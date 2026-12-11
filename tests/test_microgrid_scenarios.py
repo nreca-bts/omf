@@ -29,6 +29,15 @@ class MicrogridScenarioTests(unittest.TestCase):
                 self.assertEqual(grid['outage_start_time_step'], start)
                 self.assertEqual(grid['outage_end_time_step'], end)
 
+    def test_existing_pv_uses_gross_site_load_and_respects_no_export(self):
+        for build_pv in (False, True):
+            scenario = self.scenario(solarExisting=20, solar=build_pv, solarCanExport='false')
+            self.assertFalse(scenario['ElectricLoad']['loads_kw_is_net'])
+            self.assertEqual(scenario['PV']['existing_kw'], 20)
+            for tech in ('PV', 'Wind'):
+                for route in ('can_net_meter', 'can_wholesale', 'can_export_beyond_nem_limit'):
+                    self.assertFalse(scenario[tech][route])
+
     def test_missing_solver_output_cannot_reuse_a_previous_scenario(self):
         for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
             (self.path / filename).write_text('{}')

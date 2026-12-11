@@ -50,6 +50,40 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 
 	return fval
 
+def _minimum_bills(tariff):
+	"""URDB v3 allows separate monthly and annual minimums. Newer rates specify one amount and unit."""
+	unit = tariff.get('minchargeunits')
+	if unit in ('$/day', '$/month', '$/year') and tariff.get('mincharge') is not None:
+		return {unit: float(tariff['mincharge'])}
+	return {units: float(tariff[key]) for key, units in
+		[('minmonthlycharge', '$/month'), ('annualmincharge', '$/year')] if tariff.get(key) is not None}
+
+def _tariff_charges(tariff, minimums, usageCharges, monthHours):
+	"""Add fixed charges and the shortfall below each applicable URDB bill minimum."""
+	days = np.array([(end - start) / 24 for start, end in monthHours])
+	fixed = float(tariff.get('fixedmonthlycharge') or 0)
+	if not fixed:
+		unit = tariff.get('fixedchargeunits')
+		fixed = float(tariff.get('fixedchargefirstmeter') or 0) * {
+			'$/month': 1, '$/day': days, '$/year': 1 / 12
+		}.get(unit, 0)
+	bill = np.asarray(usageCharges) + fixed
+	if minimums.get('$/day'):
+		bill = np.maximum(bill, minimums['$/day'] * days)
+	if minimums.get('$/month'):
+		bill = np.maximum(bill, minimums['$/month'])
+	if minimums.get('$/year'):
+		bill[-1] += max(0, minimums['$/year'] - bill.sum())
+	return bill - usageCharges
+
+def _dispatch_tariff(tariff, minimums):
+	"""REopt accepts one minimum and applies its annual equivalent."""
+	if not minimums:
+		return tariff
+	periodsPerYear = {'$/day': 365.25, '$/month': 12, '$/year': 1}
+	unit = max(minimums, key=lambda u: minimums[u] * periodsPerYear[u])
+	return dict(tariff, minchargeunits=unit, mincharge=minimums[unit])
+
 def _unit_rate(tier):
 	"""URDB adjustments carry the same units and sign as the tier rate."""
 	return tier.get('rate', 0) + tier.get('adj', 0)
@@ -247,6 +281,16 @@ def work(modelDir, inputDict):
 				   'vbatDispatch_inputs_hp.json', 'vbatDispatch_results_hp.json',
 				   'vbatDispatch_inputs_wh.json', 'vbatDispatch_results_wh.json',
 				   'random_seeds.csv']
+	thermal_suffixes = ['_wh', '_ac', '_hp']
+	inputPaths = {Path(modelDir, name).resolve() for key, name in inputDict.items()
+		if key.endswith('DataFileName') and name}
+	thermalDemandFiles = {}
+	for suffix in thermal_suffixes:
+		name = 'vbat_demand' + suffix + '.csv'
+		while Path(modelDir, name).resolve() in inputPaths:
+			name = 'derived_' + name
+		thermalDemandFiles[suffix] = name
+		inputFileNames.append(name)
 	for FileName in inputFileNames:
 		try:
 			os.remove(pJoin(modelDir, FileName))
@@ -303,9 +347,11 @@ def work(modelDir, inputDict):
 	## Construct the energy and demand rate arrays from a rate structure (.json) file or, for the utility, from rate curve and monthly demand
 	## charge (.csv) files. The member's residential rate structure comes from its file or from its URDB label.
 	########################################################################################################################################################
-	useJSON = member or inputDict.get('useWholesaleJSONBool') ## The utility's checkbox to use the .json file is unchecked by default
+	useJSON = member or str(inputDict.get('useWholesaleJSONBool', '')).strip().lower() in ('true', 'on', 'yes', '1')
+	useLabel = member and str(inputDict.get('urdbLabelBool', '')).strip().lower() in ('true', 'on', 'yes', '1')
+	minimums = {}
 	rateFile = 'Residential Rate Structure (.json)' if member else 'Wholesale Energy & Demand Rate Structure (.json)'
-	if member and inputDict.get('urdbLabelBool'): ## Checkbox to use the URDB label is unchecked by default
+	if useLabel: ## Checkbox to use the URDB label is unchecked by default
 		## NOTE: Uses the URDB label to obtain the energy rate structure .json information via REopt API in order to construct an energy rate array that is used in the analysis.
 		## NOTE: This functionality is for cases where the user only has the URDB label but no .csv or .json describing the energy rate structure from their co-op.
 		api_url = 'https://api.openei.org/utility_rates?parameters'
@@ -347,6 +393,7 @@ def work(modelDir, inputDict):
 				raise Exception('Try re-uploading the JSON file and running the model again.')
 
 	if useJSON:
+		minimums = _minimum_bills(response_file)
 		energy_periods = _energy_periods(response_file, timestamps, rateFile)
 		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
@@ -379,16 +426,15 @@ def work(modelDir, inputDict):
 			'year': year
 		},
 		'Financial': {
-			'analysis_years': projectionLength
+			'analysis_years': projectionLength,
+			'offtaker_discount_rate_fraction': float(inputDict['discountRate']) / 100
 		}
 	}
 
 	## Give REopt the URDB label, the rate structure (.json), or the Wholesale Energy Rate Curve (.csv) and monthly demand charges
-	if member and inputDict.get('urdbLabelBool'):
-		scenario['ElectricTariff']['urdb_label'] = inputDict['urdbLabel']
-	elif useJSON:
-		## Use the Rate Structure (.json) file
-		scenario['ElectricTariff']['urdb_response'] = response_file
+	if useJSON:
+		# Price dispatch and the report from the same tariff, including rates fetched by label.
+		scenario['ElectricTariff']['urdb_response'] = _dispatch_tariff(response_file, minimums)
 	else:
 		## Use the Wholesale Energy Rate Curve (.csv) file
 		scenario['ElectricTariff']['tou_energy_rates_per_kwh'] = energy_rate_array.tolist()
@@ -397,13 +443,25 @@ def work(modelDir, inputDict):
 	## Add fossil fuel generator to input scenario, if enabled
 	if inputDict['fossilGenerator'] == 'Yes' and int(inputDict['number_devices_GEN']) > 0:
 		GENcheck = 'enabled'
+		# Express fuel quantity and price in energy-equivalent diesel gallons for REopt.
+		# The form takes ft³ for natural gas and liquid gallons for other fuels.
+		fuelType = str(inputDict.get('fuel_type', '3'))
+		btuPerUnit, defaultEfficiency = {'1': (1030, 30), '2': (92000, 25), '3': (138000, 35), '4': (120214, 25)}[fuelType]
+		kwhPerDieselGallon = 40.7
+		gallonsPerUnit = btuPerUnit / 3412.0 / kwhPerDieselGallon
+		efficiency = float(inputDict.get('thermal_efficiency', defaultEfficiency)) / 100
+		if not 0 < efficiency <= 1:
+			raise ValueError('Generator electrical efficiency must be greater than zero and at most 100%.')
 		scenario['Generator'] = {
 			'existing_kw': float(inputDict['existing_gen_kw']) * int(inputDict['number_devices_GEN']),
 			'max_kw': 0.0, ## New generator minumum
 			'min_kw': 0.0, ## New generator maximum
 			'only_runs_during_grid_outage': False,
-			'fuel_avail_gal': float(inputDict['fuel_avail']) * int(inputDict['number_devices_GEN']),
-			'fuel_cost_per_gallon': float(inputDict['fuel_cost']),
+			'fuel_avail_gal': float(inputDict['fuel_avail']) * int(inputDict['number_devices_GEN']) * gallonsPerUnit,
+			'fuel_cost_per_gallon': float(inputDict['fuel_cost']) / gallonsPerUnit,
+			'fuel_higher_heating_value_kwh_per_gal': kwhPerDieselGallon,
+			'electric_efficiency_full_load': efficiency,
+			'electric_efficiency_half_load': efficiency,
 		}
 		if member: ## The member replaces its generator at its own cost
 			scenario['Generator'].update({'replacement_year': int(inputDict['generator_replacement_year']), 'replace_cost_per_kw': float(inputDict['replace_cost_generator_per_kw'])})
@@ -522,7 +580,6 @@ def work(modelDir, inputDict):
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'demandCurveDataFileName': inputDict['demandCurveDataFileName'],
 		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
 		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
 		'set_random_numbers': inputDict['set_random_numbers'],
@@ -532,7 +589,10 @@ def work(modelDir, inputDict):
 	}
 
 	## Define thermal variables that change depending on the thermal technology(ies) enabled by the user
-	thermal_suffixes = ['_ac', '_hp', '_wh'] ## heat pump, air conditioner, water heater - (Add more suffixes here after establishing inputs in the defaultInputs and derUtilityCost.html)
+	# Dispatch in priority order. Only the remaining grid-served site load can be
+	# shed. Neither a battery's charging load nor another thermal device's charge
+	# is part of the original load available to the next device.
+	remainingLoad = np.maximum(0., np.asarray(demand) - BESS - generator)
 	thermal_variables=['load_type','number_devices','power','capacitance','resistance','cop','setpoint','deadband','TESS_subsidy_ongoing','TESS_subsidy_onetime','random_seed_PuLP']
 	if member: ## The member pays for its devices' retrofits
 		thermal_variables += ['unitDeviceCost','unitUpkeepCost']
@@ -541,7 +601,7 @@ def work(modelDir, inputDict):
 	single_device_results = {} 
 	for suffix in thermal_suffixes:
 		## Include only the thermal devices specified by the user
-		if float(inputDict['load_type'+suffix]) > 0: ## NOTE: The load_type_X variable will be 0 if the user has disabled that technology
+		if float(inputDict['load_type'+suffix]) > 0 and int(inputDict['number_devices'+suffix]) > 0:
 			all_device_suffixes.append(suffix)
 
 			## Add the appropriate thermal device variables to the inputDict_vbatDispatch dictionary
@@ -552,12 +612,17 @@ def work(modelDir, inputDict):
 			inputDict_vbatDispatch['setpoint'] = str((float(inputDict_vbatDispatch['setpoint'])-32.0)*(5/9))
 			inputDict_vbatDispatch['deadband'] = str(float(inputDict_vbatDispatch['deadband'])/1.8)
 
+			# Save each solver's own demand curve so its inputs can be replayed.
+			inputDict_vbatDispatch['demandCurveDataFileName'] = thermalDemandFiles[suffix]
+			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
+
 			## Save the vbatDispatch inputs
 			with open(pJoin(modelDir, 'vbatDispatch_inputs'+suffix+'.json'), 'w') as jsonFile:
 				json.dump(inputDict_vbatDispatch, jsonFile)
 			
 			## Run vbatDispatch for the thermal device
 			vbatResults = vb.work(modelDir,inputDict_vbatDispatch)
+			remainingLoad = np.maximum(0., remainingLoad - np.maximum(0., vbatResults['VBpower']))
 			
 			## Update the vbatResults to include subsidies (for easier usage later)
 			vbatResults['TESS_subsidy_onetime'] = float(inputDict_vbatDispatch['TESS_subsidy_onetime'])*int(inputDict['number_devices'+suffix])
@@ -603,7 +668,7 @@ def work(modelDir, inputDict):
 		charging_devices.append(device_name + '_charging') ## record the names of the TESS technologies that will be charging
 		
 	## Among the TESS devices available to charge, sort the devices according to the priority order.
-	priority_tech = ['vbatResults_wh_charging', 'vbatResults_ac_charging', 'vbatResults_hp_charging'] 
+	priority_tech = ['vbatResults' + suffix + '_charging' for suffix in thermal_suffixes]
 	available_priority_tech = [tech for tech in priority_tech if tech in charging_devices]
 
 	## Create a priority order mapping between the tech name (str) and an integer (0,1,2) so Python can work with it
@@ -797,9 +862,20 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	## Calculate the combined (energy cost + demand cost) savings between the base demand curve and adjusted demand curve
 	########################################################################################################################
-	outData['monthlyTotalCostService'] = [ec+dcm for ec, dcm in zip(monthlyEnergyConsumptionCost, outData['monthlyPeakDemandCost'])] ## total cost of energy and demand charge prior to DERs
-	outData['monthlyTotalCostAdjustedService'] = [eca+dca for eca, dca in zip(monthlyAdjustedEnergyConsumptionCost, outData['monthlyAdjustedPeakDemandCost'])] ## total cost of energy and peak demand from including DERs
-	outData['monthlyTotalSavingsAdjustedService'] = [tot-tota for tot, tota in zip(outData['monthlyTotalCostService'], outData['monthlyTotalCostAdjustedService'])] ## total savings from all DERs
+	baseUsageCharges = np.add(monthlyEnergyConsumptionCost, outData['monthlyPeakDemandCost'])
+	adjustedUsageCharges = np.add(monthlyAdjustedEnergyConsumptionCost, outData['monthlyAdjustedPeakDemandCost'])
+	tariff = response_file if useJSON else {}
+	baseCharges = _tariff_charges(tariff, minimums, baseUsageCharges, monthHours)
+	adjustedCharges = _tariff_charges(tariff, minimums, adjustedUsageCharges, monthHours)
+	baseBill = baseUsageCharges + baseCharges
+	adjustedBill = adjustedUsageCharges + adjustedCharges
+	outData['monthlyOtherTariffCharges'] = baseCharges.tolist()
+	outData['monthlyAdjustedOtherTariffCharges'] = adjustedCharges.tolist()
+	outData['monthlyTotalCostService'] = baseBill.tolist()
+	outData['monthlyTotalCostAdjustedService'] = adjustedBill.tolist()
+	billSavings = baseBill - adjustedBill
+	outData['monthlyTotalSavingsAdjustedService'] = billSavings.tolist()
+	outData['savings_otherTariffCharges_allyears'] = [float(sum(baseCharges - adjustedCharges))] * projectionLength
 
 	#########################################################################################################################################################
 	### Calculate the individual (BESS, TESS, and GEN) contributions to the consumption and peak demand savings
@@ -839,27 +915,23 @@ def work(modelDir, inputDict):
 	## SUBSIDIES paid by the utility to the member(s) for their DERs
 	######################################################################################################################################################
 
-	## If the DER tech is disabled or the discharge array is empty, then set all its subsidies equal to zero.
-	if batteryEnrolled and np.sum(BESS) > 0.0:
+	# The program pays for enrolling each device and for continued participation.
+	if batteryEnrolled:
 		BESS_subsidy_ongoing = float(inputDict['BESS_subsidy_ongoing'])*int(inputDict['number_devices_BESS'])
 		BESS_subsidy_onetime = float(inputDict['BESS_subsidy_onetime'])*int(inputDict['number_devices_BESS'])
 	else:
 		BESS_subsidy_ongoing = 0
 		BESS_subsidy_onetime = 0
 
-	if GENcheck == 'enabled' and np.sum(generator) > 0.0:
+	if GENcheck == 'enabled':
 		GEN_subsidy_ongoing = float(inputDict['GEN_subsidy_ongoing'])*int(inputDict['number_devices_GEN'])
 		GEN_subsidy_onetime = float(inputDict['GEN_subsidy_onetime'])*int(inputDict['number_devices_GEN'])
 	else:
 		GEN_subsidy_ongoing = 0
 		GEN_subsidy_onetime = 0
 
-	if sum(np.array(vbat_discharge_component)) == 0:
-		TESS_subsidy_ongoing = 0
-		TESS_subsidy_onetime = 0
-	else:
-		TESS_subsidy_ongoing = combined_device_results['combinedTESS_subsidy_ongoing']
-		TESS_subsidy_onetime = combined_device_results['combinedTESS_subsidy_onetime']
+	TESS_subsidy_ongoing = combined_device_results['combinedTESS_subsidy_ongoing']
+	TESS_subsidy_onetime = combined_device_results['combinedTESS_subsidy_onetime']
 
 	## Calculate the BESS subsidy for year 1 and the projection length (all years)
 	## Year 1 includes the onetime subsidy, but subsequent years do not.
@@ -918,7 +990,7 @@ def work(modelDir, inputDict):
 	outData['savings_peakDemand_GEN_allyears'] = GEN_peakDemand_savings_allyears.tolist()
 
 	## Add a flag for the case when no DER technology is specified. The Savings Breakdown plot will then display a placeholder plot with no available data.
-	outData['techCheck'] = float(sum(BESS) + sum(vbat_discharge_component) + sum(generator))
+	outData['techCheck'] = int(batteryEnrolled or GENcheck == 'enabled' or bool(single_device_results))
 
 	if member:
 		######################################################################################################################################################
@@ -941,15 +1013,16 @@ def work(modelDir, inputDict):
 					tech_costs[year] += cost
 
 		if GENcheck == 'enabled':
-			## GEN fuel cost. NOTE: The monthly fuel cost uses the generator's kWh, its efficiency and the fuel's heat content, but the yearly fuel cost uses REopt's fuel use.
-			gen_annual_fuel_consumption_gal = reoptResults['Generator']['annual_fuel_consumption_gal'] if 'Generator' in reoptResults else 0.0
-			gen_fuel_cost = float(inputDict['fuel_cost'])
-			## BTU per cubic foot of natural gas, or per gallon of propane, diesel or gasoline, from https://portfoliomanager.energystar.gov/pdf/reference/Thermal%20Conversions.pdf and https://www.eia.gov/energyexplained/units-and-calculators/energy-conversion-calculators.php (gasoline)
-			btu_per_fuel_unit = {1: 1030.0, 2: 92000, 3: 138000, 4: 120214}[int(inputDict['fuel_type'])]
-			monthly_GEN_consumption_total = np.array([sum(GEN_demand[s:f]) for s,f in monthHours])
-			monthly_fuel_cost += (monthly_GEN_consumption_total * 3412.0) / (float(inputDict['thermal_efficiency'])/100. * btu_per_fuel_unit) * gen_fuel_cost ## 3412 BTU per kWh
+			# With the specified constant efficiency, allocate the annual fuel expense
+			# by total generator output, including energy sent to the battery or grid.
+			gen = reoptResults['Generator']
+			annualFuelCost = gen['year_one_fuel_cost_before_tax']
+			production = generator + gen.get('electric_to_storage_series_kw', 0) + gen.get('electric_to_grid_series_kw', 0)
+			monthlyProduction = np.array([production[start:stop].sum() for start, stop in monthHours])
+			if monthlyProduction.sum() > 0:
+				monthly_fuel_cost = annualFuelCost * monthlyProduction / monthlyProduction.sum()
 			costs_year1_array += monthly_fuel_cost
-			costs_allyears_gen_fuel = np.full(projectionLength, gen_fuel_cost * gen_annual_fuel_consumption_gal)
+			costs_allyears_gen_fuel = np.full(projectionLength, annualFuelCost)
 			costs_allyears_GEN += costs_allyears_gen_fuel
 			costs_allyears_array += costs_allyears_gen_fuel
 
@@ -959,13 +1032,18 @@ def work(modelDir, inputDict):
 			costs_allyears_GEN[0] += retrofit_cost_GEN
 			retrofit_cost_total += retrofit_cost_GEN
 
-		## Thermal retrofit costs of the enabled devices (Savings Breakdown of Thermal Technology plot variables)
-		for suffix in ['_wh', '_ac', '_hp']:
+		## The member enrolls one of each enabled thermal device. Spread its
+		## annual upkeep across the months and pay its retrofit cost just once.
+		for suffix in thermal_suffixes:
 			costs_allyears_device = np.zeros(projectionLength)
-			if float(inputDict['load_type'+suffix]) > 0:
+			if suffix in all_device_suffixes:
 				retrofit_cost = float(inputDict['unitDeviceCost'+suffix])
+				upkeep = float(inputDict['unitUpkeepCost'+suffix])
+				costs_year1_array += upkeep / 12
+				costs_allyears_array += upkeep
+				costs_allyears_device += upkeep
 				costs_allyears_device[0] += retrofit_cost
-				costs_allyears_TESS[0] += retrofit_cost
+				costs_allyears_TESS += costs_allyears_device
 				retrofit_cost_total += retrofit_cost
 			outData['costs_allyears'+suffix] = list(-1.0*(costs_allyears_device))
 
@@ -987,9 +1065,8 @@ def work(modelDir, inputDict):
 		######################################################################################################################################################
 		# Charging can create a higher peak even when no device ran at the original peak.
 		# Use the bill difference for cash flow and reserve the per-device split for the breakdown.
-		allDevices_peakDemand_savings_year1_monthly = np.array(outData['monthlyPeakDemandSavings'])
-		savings_year1_monthly_array = allDevices_subsidy_year1_monthly_array + (allDevices_peakDemand_savings_year1_monthly + monthlyEnergyConsumptionSavings)
-		savings_allyears_array = np.full(projectionLength, sum(monthlyEnergyConsumptionSavings)) + allDevices_subsidy_allyears_array + np.full(projectionLength, sum(allDevices_peakDemand_savings_year1_monthly))
+		savings_year1_monthly_array = allDevices_subsidy_year1_monthly_array + billSavings
+		savings_allyears_array = allDevices_subsidy_allyears_array + billSavings.sum()
 		net_savings_allyears_array = savings_allyears_array - costs_allyears_array
 
 		## Monthly Cost Comparison, Cash Flow Projection and Savings Breakdown Per Technology plot variables. NOTE: Costs are negative for plotting purposes.
@@ -1063,7 +1140,7 @@ def work(modelDir, inputDict):
 		## Calculate the financial savings of controlling member-consumer DERs
 		## NOTE: The savings are the sum of the energy consumption savings and peak demand savings
 		######################################################################################################################################################
-		utilitySavings_year1_monthly_array = np.array(outData['monthlyPeakDemandSavings']) + monthlyEnergyConsumptionSavings
+		utilitySavings_year1_monthly_array = billSavings
 		utilitySavings_year1_total = np.sum(utilitySavings_year1_monthly_array)
 		utilitySavings_allyears_array = np.full(projectionLength, utilitySavings_year1_total)
 		utilitySavings_allyears_total = np.sum(utilitySavings_allyears_array)

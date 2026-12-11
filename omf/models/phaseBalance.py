@@ -7,6 +7,7 @@ overall, but also the financial consequences of the implementation.
 
 import json, os, shutil, math, base64, html
 from os.path import join as pJoin
+from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -14,6 +15,7 @@ import pandas as pd
 from omf.solvers.gridlabd import feeder
 from omf.models import voltageDrop
 from omf.solvers import SteinmetzController
+from omf.solvers.SteinmetzController import parse_complex
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -28,10 +30,8 @@ def get_loss_items(tree):
 	"""
 	Return the loss items needed by this workflow.
 	"""
-	s = set()
-	for i, d in tree.items():
-		s.add(d.get('object', ''))
-	return [l for l in ['transformer', 'underground_line', 'overhead_line', 'triplex_line'] if any([l in x for x in s])]
+	kinds = {obj.get('object', '').partition(':')[0] for obj in tree.values()}
+	return [kind for kind in ('transformer', 'underground_line', 'overhead_line', 'triplex_line') if kind in kinds]
 
 def motor_efficiency(x):
 	"""
@@ -63,17 +63,6 @@ def floats(f):
 	"""
 	return float(f.replace(',', ''))
 
-def parse_complex(x):
-    """
-    Parse complex data into an OMF-friendly representation.
-    """
-    value = str(x).strip()
-    if value.endswith('d'):
-        polar = complex(value[:-1] + 'j')
-        radians = math.radians(polar.imag)
-        return polar.real * complex(math.cos(radians), math.sin(radians))
-    return complex(value.replace('i', 'j'))
-
 def respect_pf(x, constant_pf):
 	"""Write the signed Delta PV load setpoint in GridLAB-D rectangular notation."""
 	if not 0 < constant_pf < 2:
@@ -87,9 +76,12 @@ def respect_pf(x, constant_pf):
 
 
 def _setPVLoads(tree, strategy, setting):
-	"""Tag the Delta PV loads and apply a constant factor to each populated phase."""
+	"""Apply the constant PF setpoint using the load or generator sign convention."""
 	for obj in tree.values():
-		if obj.get('object') != 'load' or 'PV' not in obj.get('groupid', ''):
+		if obj.get('object', '').partition(':')[0] == 'inverter' and strategy == 'constant':
+			target = -parse_complex(respect_pf(-float(obj['P_Out']), float(setting)))
+			obj.update(P_Out=str(target.real), Q_Out=str(target.imag))
+		if obj.get('object', '').partition(':')[0] != 'load' or 'PV' not in obj.get('groupid', ''):
 			continue
 		if strategy == 'constant':
 			for phase in 'ABC':
@@ -103,9 +95,8 @@ def work(modelDir, ind):
 	''' Run the model in its directory. '''
 	o = {}
 	
-	assert not (ind['pvConnection'] == 'Delta' and ind['objectiveFunction'] == 'I0'), (
-		'Delta function does not currently support I0 minimization function.'
-	)
+	if ind['pvConnection'] == 'Delta' and ind['objectiveFunction'] == 'I0':
+		raise ValueError('Delta connection does not support I0 minimization.')
 
 	SIGN_CORRECTION = -1 if ind['pvConnection'] == 'Delta' else 1
 	
@@ -126,8 +117,10 @@ def work(modelDir, ind):
 		selected = feeders[0]
 		ind['feederName1'] = selected[:-4]
 	with open(pJoin(modelDir, selected)) as f:
-		tree_base = json.load(f)['tree']
-	
+		inputFeeder = json.load(f)
+	tree_base = inputFeeder['tree']
+	feeder.writeAttachments(modelDir, inputFeeder.get('attachments'))
+
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
 		treeString = feeder.sortedWrite(tree_base)
 		f.write(treeString)
@@ -139,24 +132,32 @@ def work(modelDir, ind):
 		treeString = feeder.sortedWrite(tree_base)
 		f.write(treeString)
 	
-	voltageDrop.drawPlot(
-		pJoin(modelDir, "_base.glm"), workDir=modelDir, neatoLayout=neato, 
-		edgeCol=edgeColValue, nodeCol=nodeColValue, nodeLabs=nodeLabsValue, 
-		edgeLabs=edgeLabsValue, customColormap=customColormapValue, rezSqIn=int(ind["rezSqIn"]), 
-			scaleMin=float(ind['colorMin']) if ind['colorMin'].lower() != 'auto' else None, 
-			scaleMax=float(ind['colorMax']) if ind['colorMax'].lower() != 'auto' else None
-	).savefig(pJoin(modelDir,"output" + base_suffix + ".png"))
-	with open(pJoin(modelDir,"output" + base_suffix + ".png"),"rb") as f:
-		o['base_image'] = base64.standard_b64encode(f.read()).decode()
-	os.rename(pJoin(modelDir, "voltDump.csv"), pJoin(modelDir, "voltDump_base.csv"))
-	
+	def plotCase(suffix):
+		figure = voltageDrop.drawPlot(
+			pJoin(modelDir, suffix + '.glm'), workDir=modelDir, neatoLayout=neato,
+			edgeCol=edgeColValue, nodeCol=nodeColValue, nodeLabs=nodeLabsValue, edgeLabs=edgeLabsValue,
+			customColormap=customColormapValue, rezSqIn=int(ind['rezSqIn']),
+			scaleMin=float(ind['colorMin']) if ind['colorMin'].lower() != 'auto' else None,
+			scaleMax=float(ind['colorMax']) if ind['colorMax'].lower() != 'auto' else None)
+		image = pJoin(modelDir, 'output' + suffix + '.png')
+		try:
+			figure.savefig(image)
+		finally:
+			plt.close(figure)
+		with open(image, 'rb') as saved:
+			o[suffix[1:] + '_image'] = base64.standard_b64encode(saved.read()).decode()
+		os.replace(pJoin(modelDir, 'voltDump.csv'), pJoin(modelDir, 'voltDump' + suffix + '.csv'))
+
+	plotCase(base_suffix)
+
 	# ---------------------------- CONTROLLED CHART ----------------------------- #
 	
 	controlled_suffix = '_controlled'
 	
 	SteinmetzController.SteinmetzController(pJoin(modelDir, 'input.glm'),
 		ind['pvConnection'], ind['criticalNode'], 
-		int(ind['iterations']), ind['objectiveFunction'], modelDir)
+		0 if ind['strategy'] == 'constant' else int(ind['iterations']), ind['objectiveFunction'], modelDir,
+		recordStartingPower=False)
 
 	if ind["pvConnection"] == 'Delta':
 		glmPath = pJoin(modelDir, 'input_NewDeltaPV_Final.glm')
@@ -175,18 +176,8 @@ def work(modelDir, ind):
 		treeString = feeder.sortedWrite(tree_controlled)
 		f.write(treeString)
 	
-	voltageDrop.drawPlot(
-		pJoin(modelDir, "_controlled.glm"), workDir=modelDir, neatoLayout=neato, 
-		edgeCol=edgeColValue, nodeCol=nodeColValue, nodeLabs=nodeLabsValue, 
-		edgeLabs=edgeLabsValue, customColormap=customColormapValue, rezSqIn=int(ind["rezSqIn"]), 
-			scaleMin=float(ind['colorMin']) if ind['colorMin'] != 'auto' else None,
-			scaleMax=float(ind['colorMax']) if ind['colorMax'] != 'auto' else None
-	).savefig(pJoin(modelDir,"output" + controlled_suffix + ".png"))
-	with open(pJoin(modelDir,"output" + controlled_suffix + ".png"),"rb") as f:
-		o['controlled_image'] = base64.standard_b64encode(f.read()).decode()
+	plotCase(controlled_suffix)
 
-	os.rename(pJoin(modelDir, "voltDump.csv"), pJoin(modelDir, "voltDump_controlled.csv"))
-	
 	# ---------------------------- SOLAR CHART ----------------------------- #
 
 	if ind["pvConnection"] == 'Delta':
@@ -205,99 +196,60 @@ def work(modelDir, ind):
 
 	solar_suffix = "_solar"
 	tree_solar = _addCollectors(tree_solar, suffix=solar_suffix, pvConnection=ind['pvConnection'])
-	with open(modelDir + '/_solar.glm', 'w') as f:
+	with open(pJoin(modelDir, '_solar.glm'), 'w') as f:
 		treeString = feeder.sortedWrite(tree_solar)
 		f.write(treeString)
 	
-	voltageDrop.drawPlot(
-		pJoin(modelDir, "_solar.glm"), workDir=modelDir, neatoLayout=neato, 
-		edgeCol=edgeColValue, nodeCol=nodeColValue, nodeLabs=nodeLabsValue, 
-		edgeLabs=edgeLabsValue, customColormap=customColormapValue, rezSqIn=int(ind["rezSqIn"]), 
-			scaleMin=float(ind['colorMin']) if ind['colorMin'] != 'auto' else None,
-			scaleMax=float(ind['colorMax']) if ind['colorMax'] != 'auto' else None
-	).savefig(pJoin(modelDir,"output" + solar_suffix + ".png"))
-	with open(pJoin(modelDir,"output" + solar_suffix + ".png"),"rb") as f:
-		o['solar_image'] = base64.standard_b64encode(f.read()).decode()
-
-	os.rename(pJoin(modelDir, "voltDump.csv"), pJoin(modelDir, "voltDump_solar.csv"))
+	plotCase(solar_suffix)
 
 	# --------------------------- SERVICE TABLE ----------------------------- 
 	
+	cases = {base_suffix: tree_base, solar_suffix: tree_solar, controlled_suffix: tree_controlled}
 	df_invs = {}
-	sums = {}
-	for suffix in [base_suffix, solar_suffix, controlled_suffix]:
-		df_invs[suffix] = { phase: _readCSV(pJoin(modelDir, 'all_inverters_VA_Out_AC_' + phase + suffix + '.csv')) for phase in 'ABC' }
-
-	for suffix in [base_suffix, solar_suffix, controlled_suffix]:
-		df_invs[suffix] = {}
-		sums[suffix] = 0
-		for phase in 'ABC':
-			df = _readCSV(pJoin(modelDir, 'all_inverters_VA_Out_AC_' + phase + suffix + '.csv'))
-			df_invs[suffix][phase] = df
-			sums[suffix] += complex(df['real'].sum(), df['imag'].sum())
-
-	loss_items = get_loss_items(tree_base)
-
-	o['service_cost'] = {
-		'load': {
-			'base': n(_totals(pJoin(modelDir, 'load' + base_suffix + '.csv'), 'real') + _totals(pJoin(modelDir, 'load_node' + base_suffix + '.csv'), 'real')),
-			'solar': n(_totals(pJoin(modelDir, 'load' + solar_suffix + '.csv'), 'real') + _totals(pJoin(modelDir, 'load_node' + solar_suffix + '.csv'), 'real')),
-			'controlled': n(_totals(pJoin(modelDir, 'load' + controlled_suffix + '.csv'), 'real') + _totals(pJoin(modelDir, 'load_node' + controlled_suffix + '.csv'), 'real'))
-		},
-		'distributed_gen': {
-			'base': n(sums[base_suffix].real),
-			'solar': n(SIGN_CORRECTION*sums[solar_suffix].real),
-			'controlled': n(SIGN_CORRECTION*sums[controlled_suffix].real)
-		},
-		'losses': {
-			'base': n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + base_suffix + '.csv'), 'real') for loss in 
-				loss_items])),
-			'solar': n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + solar_suffix + '.csv'), 'real') for loss in 
-				loss_items])),
-			'controlled':n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + controlled_suffix + '.csv'), 'real') for loss in 
-				loss_items])),
-		},
-		'VARs': {
-			'base': n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + base_suffix + '.csv'), 'imag') for loss in 
-				loss_items]) + sums[base_suffix].imag +
-				_totals(pJoin(modelDir, 'load' + base_suffix + '.csv'), 'imag') + _totals(pJoin(modelDir, 'load_node' + base_suffix + '.csv'), 'imag')
-			),
-			'solar': n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + solar_suffix + '.csv'), 'imag') for loss in 
-				loss_items]) + sums[solar_suffix].imag +
-				_totals(pJoin(modelDir, 'load' + solar_suffix + '.csv'), 'imag') + _totals(pJoin(modelDir, 'load_node' + solar_suffix + '.csv'), 'imag')
-			),
-			'controlled': n(sum([_totals(pJoin(modelDir, 'Zlosses_' + loss + controlled_suffix + '.csv'), 'imag') for loss in 
-				loss_items]) + sums[controlled_suffix].imag +
-				_totals(pJoin(modelDir, 'load' + controlled_suffix + '.csv'), 'imag') + _totals(pJoin(modelDir, 'load_node' + controlled_suffix + '.csv'), 'imag')
-			)
-		},
-		# Motor derating and lifespan below.
-		'motor_derating': {},
-		'lifespan': {}
-	}
-
-	# hack correction
-	if ind['pvConnection'] == 'Delta':
-		o['service_cost']['load']['controlled'] = n(floats(o['service_cost']['load']['controlled']) + floats(o['service_cost']['distributed_gen']['controlled']))
-		o['service_cost']['load']['solar'] = n(floats(o['service_cost']['load']['solar']) + floats(o['service_cost']['distributed_gen']['solar']))
+	snapshots = {}
+	for suffix, tree in cases.items():
+		# An absent device class contributes zero. A declared recorder must have produced data.
+		recorded = {ob.get('file') for ob in tree.values() if ob.get('object') in ('collector', 'group_recorder')}
+		byPhase = {phase: [] for phase in 'ABC'}
+		generation = 0j
+		for phases in ('A', 'B', 'C', 'AB', 'AC', 'BC', 'ABC'):
+			filename = 'all_inverters_VA_Out_AC_' + phases + suffix + '.csv'
+			if filename in recorded:
+				power = _readCSV(pJoin(modelDir, filename))
+				generation += complex(power['real'].sum(), power['imag'].sum())
+				# A fixed-PQ Wye inverter delivers equal power on each connected phase.
+				# VA_Out is the total, including for split-phase secondary inverters.
+				for phase in phases:
+					byPhase[phase].append(power / len(phases))
+		df_invs[suffix] = {phase: pd.concat(frames) if frames else pd.DataFrame(columns=['real', 'imag'])
+			for phase, frames in byPhase.items()}
+		deltaLoads = ind['pvConnection'] == 'Delta' and suffix != base_suffix
+		if deltaLoads:
+			generation = -generation
+		load = loss = 0j
+		for prefix in ('load', 'load_node'):
+			filename = prefix + suffix + '.csv'
+			if filename in recorded:
+				load += _collectorPower(pJoin(modelDir, filename))
+		if deltaLoads:
+			load += generation  # The class=load collector includes the negative PV loads.
+		for kind in get_loss_items(tree):
+			loss += _collectorPower(pJoin(modelDir, 'Zlosses_' + kind + suffix + '.csv'))
+		snapshots[suffix[1:]] = dict(load=n(load.real), distributed_gen=n(generation.real),
+			losses=n(loss.real), VARs=n(load.imag + loss.imag - generation.imag))
+	o['service_cost'] = {key: {case: row[key] for case, row in snapshots.items()}
+		for key in ('load', 'distributed_gen', 'losses', 'VARs')}
+	o['service_cost'].update(motor_derating={}, lifespan={})
 
 	# power factor
-	sub_df = {
-		'base': _readCSV('substation_power' + base_suffix + '.csv', voltage=False),
-		'solar': _readCSV('substation_power' + solar_suffix + '.csv', voltage=False),
-		'controlled': _readCSV('substation_power' + controlled_suffix + '.csv', voltage=False),
-	}
+	sub_df = {suffix[1:]: _readCSV(pJoin(modelDir, 'substation_power' + suffix + '.csv')) for suffix in cases}
 	power_factors = {case: pf(df['real'].sum(), df['imag'].sum()) for case, df in sub_df.items()}
 	o['service_cost']['power_factor'] = {case: f'{factor:.4f}' for case, factor in power_factors.items()}
 	# ----------------------------------------------------------------------- #
 	
 	# -------------------------- INVERTER TABLE ----------------------------- #
-	if ind['pvConnection'] == 'Wye':
-		inverter_list = set(
-			list(df_invs[controlled_suffix]['A'].index) + list(df_invs[controlled_suffix]['B'].index) + list(df_invs[controlled_suffix]['C'].index)
-		)
-	else:
-		inverter_list = df_invs[controlled_suffix]['A'].index
+	inverter_list = sorted({name for suffix in (solar_suffix, controlled_suffix)
+		for phase in 'ABC' for name in df_invs[suffix][phase].index})
 	inverter_rows = {
 		inverter: {
 			'_solarA': '0j',
@@ -312,9 +264,8 @@ def work(modelDir, ind):
 	for suffix in [solar_suffix, controlled_suffix]:
 		for phase in 'ABC':
 			for inverter, row in df_invs[suffix][phase].iterrows():
-				inverter_rows[inverter][suffix + phase] = str(
-					SIGN_CORRECTION*complex(row['real'], row['imag'])
-				).strip('()')
+				power = SIGN_CORRECTION * complex(row['real'], row['imag'])
+				inverter_rows[inverter][suffix + phase] = format(power, '.7g')
 
 	o['inverter_table'] = ''.join([(
 		"<tr>"
@@ -408,53 +359,43 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 	"""
 	Internal helper for phase balance add collectors processing.
 	"""
-	for x in tree.values():
-		if 'object' in x and ('load' in x['object'].lower() or 'node' in x['object'].lower()) and all([phase in x['phases'] for phase in 'ABC']):
-			x['groupid'] = 'threePhase'
+	kinds = {obj.get('object', '').partition(':')[0] for obj in tree.values()}
+	for obj in tree.values():
+		if obj.get('object', '').partition(':')[0] in ('load', 'node') and all(p in obj.get('phases', '') for p in 'ABC'):
+			obj['groupid'] = 'threePhase'
 
 	loss_items = get_loss_items(tree)
-
-	# load on system and inverters
 	all_power = 'sum(power_A.real),sum(power_A.imag),sum(power_B.real),sum(power_B.imag),sum(power_C.real),sum(power_C.imag)'
-	
-	tree[len(tree)] = {'property': all_power, 'object': 'collector', 'group': 'class=load', 'limit': '0', 'file': 'load' + suffix + '.csv'}
-	tree[len(tree)] = {'property': 'sum(power_12.real),sum(power_12.imag)', 'object': 'collector', 'group': 'class=triplex_node', 'limit': '0', 'file': 'load_node' + suffix + '.csv'}
+	if 'load' in kinds:
+		feeder.insert(tree, {'property': all_power, 'object': 'collector', 'group': 'class=load', 'limit': '0', 'file': 'load' + suffix + '.csv'})
+	if 'triplex_node' in kinds:
+		feeder.insert(tree, {'property': 'sum(power_12.real),sum(power_12.imag)', 'object': 'collector', 'group': 'class=triplex_node', 'limit': '0', 'file': 'load_node' + suffix + '.csv'})
 
 	# GridLAB-D 4.0 stops on the next sync if a group recorder hits its limit.
-	# Keep the motor and PV recorders open. _readCSV uses the first sample.
 	for phase in 'ABC':
-		tree[len(tree)] = {'property':'power_' + phase, 'object':'group_recorder', 'group':'groupid=threePhase', 'limit': '0', 'file':'threephase_VA_'+ phase + suffix + '.csv'}
-	
-	# Loss across system
+		feeder.insert(tree, {'property':'power_' + phase, 'object':'group_recorder', 'group':'groupid=threePhase', 'limit': '0', 'file':'threephase_VA_'+ phase + suffix + '.csv'})
+
 	all_losses = 'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'
 	for loss in loss_items:
-		tree[len(tree)] = {'property': all_losses, 'object': 'collector', 'group': 'class='+loss, 'limit': '0', 'file': 'Zlosses_'+loss + suffix +'.csv'}
+		feeder.insert(tree, {'property': all_losses, 'object': 'collector', 'group': 'class='+loss, 'limit': '0', 'file': 'Zlosses_'+loss + suffix +'.csv'})
 
-	solar_A, solar_B, solar_C = False, False, False
-	if suffix not in ['_controlled', '_solar'] or pvConnection == 'Wye':
-		for x in tree.values():
-			if x.get('object', '') == 'inverter':
-				if 'A' in x['phases']:
-					x['groupid'] = 'PVA'
-					solar_A = True
-				elif 'B' in x['phases']:
-					x['groupid'] = 'PVB'
-					solar_B = True
-				elif 'C' in x['phases']:
-					x['groupid'] = 'PVC'
-					solar_C = True
-
-		if solar_A:
-			tree[len(tree)] = {'property':'VA_Out', 'object':'group_recorder', 'group':'class=inverter AND groupid=PVA', 'limit':'0', 'file':'all_inverters_VA_Out_AC_A' + suffix + '.csv'}
-		if solar_B: 
-			tree[len(tree)] = {'property':'VA_Out', 'object':'group_recorder', 'group':'class=inverter AND groupid=PVB', 'limit':'0', 'file':'all_inverters_VA_Out_AC_B' + suffix + '.csv'}
-		if solar_C:
-			tree[len(tree)] = {'property':'VA_Out', 'object':'group_recorder', 'group':'class=inverter AND groupid=PVC', 'limit':'0', 'file':'all_inverters_VA_Out_AC_C' + suffix + '.csv'}
-		
+	if suffix not in ('_controlled', '_solar') or pvConnection == 'Wye':
+		connections = set()
+		for obj in tree.values():
+			if obj.get('object', '').partition(':')[0] == 'inverter':
+				phases = ''.join(p for p in 'ABC' if p in obj['phases'])
+				if not phases:
+					raise ValueError(f"Inverter {obj.get('name')} needs a primary phase A, B, or C.")
+				obj['groupid'] = 'PV' + phases
+				connections.add(phases)
+		for phases in sorted(connections):
+			feeder.insert(tree, {'property': 'VA_Out', 'object': 'group_recorder',
+				'group': 'class=inverter AND groupid=PV' + phases, 'limit': '0',
+				'file': 'all_inverters_VA_Out_AC_' + phases + suffix + '.csv'})
 	else:
-		tree[len(tree)] = {'property':'constant_power_A', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_A' + suffix + '.csv'}
-		tree[len(tree)] = {'property':'constant_power_B', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_B' + suffix + '.csv'}
-		tree[len(tree)] = {'property':'constant_power_C', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_C' + suffix + '.csv'}
+		feeder.insert(tree, {'property':'constant_power_A', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_A' + suffix + '.csv'})
+		feeder.insert(tree, {'property':'constant_power_B', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_B' + suffix + '.csv'})
+		feeder.insert(tree, {'property':'constant_power_C', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_C' + suffix + '.csv'})
 
 
 	substation = None
@@ -464,14 +405,14 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 			x['object'] = 'meter'
 	assert substation != None, "substation not found"
 
-	tree[len(tree)] = {
+	feeder.insert(tree, {
 		'object': 'recorder',
 		'parent': substation,
 		'interval': '10',
 		'limit': '1440',
 		'file': 'substation_power' + suffix + '.csv',
 		'property': 'measured_power_A,measured_power_B,measured_power_C'
-	}
+	})
 
 	return tree
 
@@ -480,7 +421,7 @@ def _turnOffSolar(tree):
 	Internal helper for phase balance turn off solar processing.
 	"""
 	for k, v in tree.items():
-		if v.get("object", "") in ["solar", "inverter"]:
+		if v.get("object", "").partition(":")[0] in ("solar", "inverter"):
 			tree[k]["generator_status"] = "OFFLINE"
 	return tree
 
@@ -537,17 +478,11 @@ def _readCSV(filename, voltage=True):
 	df = df.drop([0], axis=1)
 	return df
 
-def _totals(filename, component=None):
-	"""
-	Internal helper for phase balance totals processing.
-	"""
-	df = pd.read_csv(filename, skiprows=8)
-	df = df.T
-	df = df[~df.index.str.startswith('#')]
-	if component == "real":
-		return sum(df[df.index.str.contains('real')][0])
-	else:
-		return sum(df[df.index.str.contains('imag')][0])
+def _collectorPower(filename):
+	"""Sum the real and reactive phase powers in the first recorded snapshot."""
+	sample = pd.read_csv(filename, skiprows=8, nrows=1).iloc[0]
+	return complex(sample[sample.index.str.endswith('.real)')].sum(),
+	               sample[sample.index.str.endswith('.imag)')].sum())
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''

@@ -18,7 +18,8 @@ from numpy_financial import npv
 
 ## OMF imports
 from omf.models import __neoMetaModel__
-from omf.models.derUtilityCost import construct_monthly_demand_charge_array, _energy_periods, _energy_rates
+from omf.models.derUtilityCost import (construct_monthly_demand_charge_array, _energy_periods, _energy_rates,
+	_minimum_bills, _tariff_charges, _dispatch_tariff)
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
@@ -68,8 +69,11 @@ def work(modelDir, inputDict):
 	longitude = float(inputDict['longitude'])
 	year = int(inputDict['year'])
 	projectionLength = int(inputDict['projectionLength'])
-	if projectionLength < 1:
-		raise ValueError('Projection length must be at least one year.')
+	if not 1 <= projectionLength <= 75:
+		raise ValueError('Projection length must be between 1 and 75 years.')
+	discountRate = float(inputDict['discountRate']) / 100
+	if not np.isfinite(discountRate) or discountRate < 0:
+		raise ValueError('Discount rate must be a finite, nonnegative percentage.')
 	
 	########################################################################################################################################################
 	## Construct the timestamp array
@@ -99,7 +103,9 @@ def work(modelDir, inputDict):
 	########################################################################################################################################################
 	## Construct the wholesale energy and demand rate arrays using either the Wholesale Tariff JSON response file or user-provided .csv files
 	########################################################################################################################################################
-	if inputDict.get('useWholesaleJSONBool'): ## Checkbox to use the .json file is True by default
+	useJSON = str(inputDict.get('useWholesaleJSONBool', '')).strip().lower() in ('true', 'on', 'yes', '1')
+	minimums = {}
+	if useJSON:
 		## Load the Wholesale Energy Rate Structure JSON file
 		wholesaleRateStructure = inputText(modelDir, inputDict, 'wholesaleRateStructureDataFileName')
 		try:
@@ -115,6 +121,7 @@ def work(modelDir, inputDict):
 		
 		energy_periods = _energy_periods(response_file, timestamps, 'Wholesale Energy & Demand Rate Structure (.json)')
 		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
+		minimums = _minimum_bills(response_file)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
 		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
 		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
@@ -145,14 +152,15 @@ def work(modelDir, inputDict):
 			'year': year
 		},
 		'Financial': {
-			'analysis_years': projectionLength
+			'analysis_years': projectionLength,
+			'offtaker_discount_rate_fraction': discountRate
 		}
 	}
 
 	## Adjust the Electric Tariff input to REopt based on the user's preference of either the Wholesale Energy Rate Structure (.json) or Wholesale Energy Rate Curve (.csv)
-	if inputDict.get('useWholesaleJSONBool'): 
+	if useJSON:
 		## Use the Wholesale Energy Rate Structure (.json) file
-		scenario['ElectricTariff']['urdb_response'] = response_file
+		scenario['ElectricTariff']['urdb_response'] = _dispatch_tariff(response_file, minimums)
 	else: 
 		## Use the Wholesale Energy Rate Curve (.csv) file
 		scenario['ElectricTariff']['tou_energy_rates_per_kwh'] = energy_rate_array.tolist()
@@ -167,19 +175,18 @@ def work(modelDir, inputDict):
 	gasProductionCost = float(inputDict['gasProductionCost'])
 
 	## Add generator to input scenario
-	number_devices_GEN = 1 # int(inputDict['number_devices_GEN'])
-	if number_devices_GEN > 0:
-		GENcheck = 'enabled'
+	generatorKW = float(inputDict['existing_gen_kw'])
+	if not np.isfinite(generatorKW) or generatorKW < 0:
+		raise ValueError('Rated generator capacity must be a finite, nonnegative kW value.')
+	if generatorKW:
 		scenario['Generator'] = {
-			'existing_kw': float(inputDict['existing_gen_kw']) * number_devices_GEN,
+			'existing_kw': generatorKW,
 			'max_kw': 0.0, ## New generator minumum
 			'min_kw': 0.0, ## New generator maximum
 			'only_runs_during_grid_outage': False,
 			'fuel_avail_gal': availableFuel, #float(inputDict['fuel_avail']) * number_devices_GEN,
 			'fuel_cost_per_gallon': gasProductionCost #float(inputDict['fuel_cost']),
 		}
-	else:
-		GENcheck = 'disabled'
 	
 	## Save the scenario file
 	## NOTE: reopt_jl currently requires a path for the input file, so the file must be saved to a location - preferrably in the modelDir directory
@@ -213,7 +220,7 @@ def work(modelDir, inputDict):
 	except FileNotFoundError:
 		raise RuntimeError('REopt failed to produce results.json for this run.')
 
-	if GENcheck == 'enabled':
+	if generatorKW:
 		try:
 			generator = np.array(reoptResults['Generator']['electric_to_load_series_kw'])
 		except KeyError:
@@ -238,7 +245,7 @@ def work(modelDir, inputDict):
 	outData['adjustedDemand'] = list(adjusted_demand)
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
-	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if inputDict.get('useWholesaleJSONBool') else energy_rate_array
+	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if useJSON else energy_rate_array
 	adjustedConsumptionCost = adjusted_demand * adjusted_rates
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
@@ -256,7 +263,7 @@ def work(modelDir, inputDict):
 	## Convert negative zeros into positive zeros to avoid sign errors
 	GEN_demand[GEN_demand == -0.0] = 0.0 
 
-	if inputDict.get('useWholesaleJSONBool'):
+	if useJSON:
 		monthly_demand_charge_cost_withoutDERs, monthly_total_kw_withoutDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours)
 		monthly_demand_charge_cost_withDERs, monthly_total_kw_withDERs, _ = construct_monthly_demand_charge_array(response_file, timestamps, adjusted_demand, monthHours)
 		# The generator is the only resource, so its savings are the full difference in monthly bills.
@@ -313,9 +320,18 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	## Calculate the combined (energy cost + demand cost) savings between the base demand curve and adjusted demand curve
 	########################################################################################################################
-	outData['monthlyTotalCostService'] = [ec+dcm for ec, dcm in zip(monthlyEnergyConsumptionCost, outData['monthlyPeakDemandCost'])] ## total cost of energy and demand charge prior to DERs
-	outData['monthlyTotalCostAdjustedService'] = [eca+dca for eca, dca in zip(monthlyAdjustedEnergyConsumptionCost, outData['monthlyAdjustedPeakDemandCost'])] ## total cost of energy and peak demand from including DERs
-	outData['monthlyTotalSavingsAdjustedService'] = [tot-tota for tot, tota in zip(outData['monthlyTotalCostService'], outData['monthlyTotalCostAdjustedService'])] ## total savings from all DERs
+	baseUsageCharges = np.add(monthlyEnergyConsumptionCost, outData['monthlyPeakDemandCost'])
+	adjustedUsageCharges = np.add(monthlyAdjustedEnergyConsumptionCost, outData['monthlyAdjustedPeakDemandCost'])
+	tariff = response_file if useJSON else {}
+	baseCharges = _tariff_charges(tariff, minimums, baseUsageCharges, monthHours)
+	adjustedCharges = _tariff_charges(tariff, minimums, adjustedUsageCharges, monthHours)
+	baseBill = baseUsageCharges + baseCharges
+	adjustedBill = adjustedUsageCharges + adjustedCharges
+	outData['monthlyOtherTariffCharges'] = baseCharges.tolist()
+	outData['monthlyAdjustedOtherTariffCharges'] = adjustedCharges.tolist()
+	outData['monthlyTotalCostService'] = baseBill.tolist()
+	outData['monthlyTotalCostAdjustedService'] = adjustedBill.tolist()
+	outData['monthlyTotalSavingsAdjustedService'] = (baseBill - adjustedBill).tolist()
 
 	#########################################################################################################################################################
 	### Calculate the individual (GEN) contributions to the consumption and peak demand savings
@@ -384,7 +400,7 @@ def work(modelDir, inputDict):
 	## Calculate the financial savings of controlling member-consumer DERs
 	## NOTE: The savings are the sum of the energy consumption savings and peak demand savings
 	######################################################################################################################################################
-	utilitySavings_year1_monthly_array = np.array(outData['monthlyPeakDemandSavings']) + monthlyEnergyConsumptionSavings
+	utilitySavings_year1_monthly_array = baseBill - adjustedBill
 	utilitySavings_year1_total = np.sum(utilitySavings_year1_monthly_array)
 	utilitySavings_allyears_array = np.full(projectionLength, utilitySavings_year1_total)
 	utilitySavings_allyears_total = np.sum(utilitySavings_allyears_array)
@@ -405,7 +421,7 @@ def work(modelDir, inputDict):
 	annualNet = utilitySavings_year1_total - recurringCosts
 	outData['SPP'] = initialInvestment / annualNet if annualNet > 0 else None
 	# Pay startup costs now. Each year's operating savings arrive at year end.
-	outData['NPV'] = npv(float(inputDict['discountRate']) / 100, [-initialInvestment] + [annualNet] * projectionLength)
+	outData['NPV'] = npv(discountRate, [-initialInvestment] + [annualNet] * projectionLength)
 
 	## Energy consumption variables ($/kW)
 	outData['monthlyEnergyConsumption'] = monthlyEnergyConsumption
@@ -459,6 +475,7 @@ def work(modelDir, inputDict):
 	outData['savings_consumption_GEN_allyears'] = GEN_consumption_savings_allyears.tolist()
 	
 	outData['savings_peakDemand_GEN_allyears'] = GEN_peakDemand_savings_allyears.tolist()
+	outData['savings_otherTariffCharges_allyears'] = np.full(projectionLength, sum(baseCharges - adjustedCharges)).tolist()
 	
 	outData['totalCosts_GEN_allyears'] = (-1.0*totalCosts_GEN_allyears_array).tolist() ## Costs are negative for plotting purposes
 	outData['cumulativeSavings_total'] = np.cumsum(utilitySavings_allyears_array).tolist()

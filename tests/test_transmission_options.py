@@ -22,6 +22,26 @@ class TransmissionSettingsTests(unittest.TestCase):
         self.assertEqual(table['volts'][1], [1] * 9)
         self.assertEqual(len(table['angles'][1]), 9)
 
+    def test_fast_decoupled_without_pq_buses_solves_generator_angles(self):
+        path = Path(self.model) / 'case9.omt'
+        case = json.loads(path.read_text())
+        case['bus'] = {'1': case['bus']['1'], '2': dict(case['bus']['2'], bus_i='7', Pd='75')}
+        case['gen'] = {'1': case['gen']['1'], '2': dict(case['gen']['2'], bus='7')}
+        case['branch'] = {'1': dict(case['branch']['1'], tbus='7')}
+        path.write_text(json.dumps(case))
+        reference = transmission.work(self.model, {'algorithm': 'NR'})['tableData']
+        for algorithm in ['FDXB', 'FDBX']:
+            with self.subTest(algorithm=algorithm):
+                table = transmission.work(self.model, {'algorithm': algorithm})['tableData']
+                self.assertEqual(table['angles'][0], ['bus0', 'bus6'])
+                self.assertAlmostEqual(table['angles'][1][1], 2.905454, places=5)
+                self.assertAlmostEqual(table['powerReal'][1][0], 88, places=5)
+                for key in table:
+                    for actual, expected in zip(table[key][1], reference[key][1]):
+                        self.assertAlmostEqual(actual, expected, places=5)
+                with self.assertRaisesRegex(ValueError, 'converge'):
+                    transmission.work(self.model, {'algorithm': algorithm, 'iteration': '1'})
+
     def test_enforce_reactive_limit_and_select_network(self):
         folder = Path(self.model)
         case = json.loads((folder / 'case9.omt').read_text())

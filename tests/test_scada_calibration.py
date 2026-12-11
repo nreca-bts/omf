@@ -36,13 +36,14 @@ class CalibrationTests(unittest.TestCase):
         self.tree['3'] = dict(object='triplex_load', name='tr', phases='AS', power_1='30+40j',
                               constant_power_2='9+12j', power_12='60+80j')
         self.tree['4'] = dict(object='load', name='ld', phases='ABCN',
-                              constant_power_A='3+4j', constant_current_B='4+3j')
+                              constant_power_A='3+4j', constant_current_B='4+3j', constant_power_C='-3+4j')
         tree = self.calibrate({'tree': self.tree, 'attachments': {}})['tree']
         for leg, va in [('1', 50), ('2', 15), ('12', 100)]:
             self.assertEqual(tree['3']['base_power_' + leg], f'scadaLoads.value*{va}.0')
         self.assertNotIn('constant_power_2', tree['3'])
         self.assertEqual(tree['4']['constant_current_B'], '4+3j')
         self.assertNotIn('constant_power_A', tree['4'])
+        self.assertEqual(tree['4']['base_power_C'], 'scadaLoads.value*-5.0')
 
     def test_each_power_flow_has_feeder_files_and_the_new_load_player(self):
         self.run_gridlabd.side_effect = [
@@ -59,6 +60,13 @@ class CalibrationTests(unittest.TestCase):
         saved = self.calibrate({'tree': self.tree})
         self.assertIn('PST,1.0', saved['attachments']['subScada.player'])
 
+    def test_unconverged_calibration_does_not_publish_a_feeder(self):
+        self.run_gridlabd.return_value = {name: {'measured_real_power': [500, 500]}
+                                          for name in ('caliSub.csv', 'caliSubCheck.csv')}
+        with self.assertRaisesRegex(ValueError, 'did not converge.*50.0%'):
+            self.calibrate({'tree': self.tree})
+        self.assertFalse((self.path / 'calibratedFeeder.omd').exists())
+
     def test_voltage_players_and_clock_share_the_requested_start_and_step(self):
         self.feeder.write_text(json.dumps({'tree': self.tree, 'attachments': {}}))
         output, success = scada.attachVolts(self.path, self.feeder, [7200, 7190], [-3600] * 2,
@@ -69,6 +77,10 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(saved['tree']['1']['stoptime'], "'2020-01-01 00:02:00'")
         self.assertEqual(saved['attachments']['phaseAVoltage.player'].splitlines(),
                          ['2020-01-01 00:00:00 PST,7200.00+0j', '2020-01-01 00:01:00 PST,7190.00+0j'])
+
+        for phase, expected in [('B', -6235.38), ('C', 6235.38)]:
+            sample = saved['attachments'][f'phase{phase}Voltage.player'].splitlines()[0]
+            self.assertAlmostEqual(complex(sample.split(',')[1]).imag, expected, places=2)
 
     def test_updated_voltages_reach_both_simulation_and_saved_feeder(self):
         self.tree['3'] = dict(object='player', property='voltage_A', file='phaseAVoltage.player', parent='source')
