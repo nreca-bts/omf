@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
@@ -37,6 +39,23 @@ class SmartSwitchingTests(unittest.TestCase):
         self.assertEqual(model._addManualEvents(tree, 10, 2, self.outages, '01', 'TLG'), 3)
         self.assertEqual(tree['102']['name'], 'ManualEventGen_1')
         self.assertTrue(tree['102']['manual_outages'].startswith('"02, '))
+
+    def test_final_day_of_leap_year_counts_once_across_annual_report_blocks(self):
+        with TemporaryDirectory() as directory:
+            report = Path(directory) / 'Metrics_Output.csv'
+            report.write_text("""Number of customers = 10
+Events for year starting at 2024-01-01 00:00:00
+Annual Event #,Metric Interval Event #,Starting DateTime (YYYY-MM-DD hh:mm:ss),Ending DateTime (YYYY-MM-DD hh:mm:ss),Object Name,Number customers affected
+1,1,2024-12-30 01:00:00,2024-12-30 03:00:00,01,5
+
+SAIFI = 0.5, SAIDI = 1.0
+New Annual Interval started at 2024-12-31 00:00:00
+1,2,2024-12-31 01:00:00,2024-12-31 03:00:00,02,5
+2,3,2025-01-01 01:00:00,2025-01-01 03:00:00,03,5
+""")
+            customers, events = model._annualEvents(report)
+            self.assertEqual(list(events['Object Name']), ['01', '02'])
+            self.assertEqual(model.manualOutageStatsOutage(customers, events, 60), (2, 1, 0))
 
     def test_invalid_report(self):
         with self.assertRaises(ValueError):
