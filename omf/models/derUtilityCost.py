@@ -257,7 +257,7 @@ def work(modelDir, inputDict):
 				   'demand_input_derConsumer.csv', 'temperature_input_derConsumer.csv',
 				   'residential_rate_structure_input_derConsumer.json', 'urdbLabel_responseFile_input_derConsumer.json',
 				   'urdbLabel_responseFile_input_derUtilityCost.json',
-				   'vbat_random_numbers.csv', 'vbat_monthly_demand_charges.csv',
+				   'vbat_random_numbers.csv', 'vbat_monthly_demand_charges.csv', 'water_heater_random_numbers.csv',
 				   'vbatDispatch_inputs_ac.json', 'vbatDispatch_results_ac.json',
 				   'vbatDispatch_inputs_hp.json', 'vbatDispatch_results_hp.json',
 				   'vbatDispatch_inputs_wh.json', 'vbatDispatch_results_wh.json',
@@ -265,18 +265,19 @@ def work(modelDir, inputDict):
 	thermal_suffixes = ['_wh', '_ac', '_hp']
 	inputPaths = {Path(modelDir, name).resolve() for key, name in inputDict.items()
 		if key.endswith('DataFileName') and name}
-	thermalDemandFiles = {}
-	for suffix in thermal_suffixes:
-		name = 'vbat_demand' + suffix + '.csv'
+	def outputName(name):
+		"""Keep generated files separate from active attachments on saved models."""
 		while Path(modelDir, name).resolve() in inputPaths:
 			name = 'derived_' + name
-		thermalDemandFiles[suffix] = name
-		inputFileNames.append(name)
-	for FileName in inputFileNames:
-		try:
-			os.remove(pJoin(modelDir, FileName))
-		except OSError:
-			pass
+		return name
+
+	# All thermal fleets share this directory. Clear old results once, before
+	# any fleet writes its dispatch or water draw profile.
+	thermalDemandFiles = {suffix: outputName('vbat_demand' + suffix + '.csv') for suffix in thermal_suffixes}
+	for name in inputFileNames + list(thermalDemandFiles.values()):
+		path = Path(modelDir, name)
+		if path.resolve() not in inputPaths:
+			path.unlink(missing_ok=True)
 
 	########################################################################################################################
 	## Process input demand, temperature, and other input variables
@@ -357,7 +358,7 @@ def work(modelDir, inputDict):
 		response_file = items[0]
 
 		## Save response file to the model directory
-		with open(pJoin(modelDir, 'urdbLabel_responseFile_input_derUtilityCost.json'), 'w') as jsonFile:
+		with open(pJoin(modelDir, outputName('urdbLabel_responseFile_input_derUtilityCost.json')), 'w') as jsonFile:
 			json.dump(response_file, jsonFile)
 	elif useJSON:
 		## Load the Rate Structure JSON file
@@ -494,7 +495,7 @@ def work(modelDir, inputDict):
 		random_seed_HiGHS = np.random.randint(0,2147483647)
 
 	## Save HiGHS random seed to the output with the rest of the random seeds (e.g. CBC MILP solver seeds for the thermal DERs)
-	with open(pJoin(modelDir, 'random_seeds.csv'), 'a') as f:
+	with open(pJoin(modelDir, outputName('random_seeds.csv')), 'w') as f:
 		f.write('BESS & GEN: ' + str(random_seed_HiGHS) + '\n')
 
 	## Run REopt
@@ -538,11 +539,14 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	
 	## vbatDispatch reads its input files from modelDir. Write the temperatures (deg C) and energy rates in the format it expects.
-	np.savetxt(pJoin(modelDir, 'vbat_temperature_degC.csv'), temperatures_degC, fmt='%.2f')
-	np.savetxt(pJoin(modelDir, 'vbat_energy_rate.csv'), energy_rate_array)
+	temperatureFile = outputName('vbat_temperature_degC.csv')
+	energyFile = outputName('vbat_energy_rate.csv')
+	monthlyFile = outputName('vbat_monthly_demand_charges.csv') if useJSON else inputDict['monthlyDemandChargesDataFileName']
+	np.savetxt(pJoin(modelDir, temperatureFile), temperatures_degC, fmt='%.2f')
+	np.savetxt(pJoin(modelDir, energyFile), energy_rate_array)
 	if useJSON:
 		# vbatDispatch requires a monthly file for its own report. We bill JSON demand rates after dispatch.
-		np.savetxt(pJoin(modelDir, 'vbat_monthly_demand_charges.csv'), np.zeros(12), fmt='%.2f')
+		np.savetxt(pJoin(modelDir, monthlyFile), np.zeros(12), fmt='%.2f')
 
 	inputDict_vbatDispatch = {
 		'year': year,
@@ -556,13 +560,13 @@ def work(modelDir, inputDict):
 		'deadband': '',
 		'unitDeviceCost': '0.0', ## set to zero: assuming utility does not pay for this
 		'unitUpkeepCost': '0.0', ## set to zero: assuming utility does not pay for this
-		'monthlyDemandChargesDataFileName': 'vbat_monthly_demand_charges.csv' if useJSON else inputDict['monthlyDemandChargesDataFileName'],
+		'monthlyDemandChargesDataFileName': monthlyFile,
 		'projectionLength': inputDict['projectionLength'],
 		'discountRate': inputDict['discountRate'],
 		'fileName': inputDict.get('fileName', inputDict.get('demandFileName')), ## Saved derConsumer models name their demand file demandFileName
 		'temperatureFileName': inputDict['temperatureFileName'],
-		'temperatureCurveDataFileName': 'vbat_temperature_degC.csv',
-		'energyRateCurveDataFileName': 'vbat_energy_rate.csv',
+		'temperatureCurveDataFileName': temperatureFile,
+		'energyRateCurveDataFileName': energyFile,
 		'set_random_numbers': inputDict['set_random_numbers'],
 		#'random_seed_PuLP': inputDict['random_seed_PuLP'],
 		'randomNumbersFileName': inputDict['randomNumbersFileName'],
@@ -604,11 +608,11 @@ def work(modelDir, inputDict):
 			inputDict_vbatDispatch['reservedChargeHours'] = np.flatnonzero(thermalCharging > 0).tolist()
 
 			## Save the vbatDispatch inputs
-			with open(pJoin(modelDir, 'vbatDispatch_inputs'+suffix+'.json'), 'w') as jsonFile:
+			with open(pJoin(modelDir, outputName('vbatDispatch_inputs'+suffix+'.json')), 'w') as jsonFile:
 				json.dump(inputDict_vbatDispatch, jsonFile)
 			
 			## Run vbatDispatch for the thermal device
-			vbatResults = vb.work(modelDir,inputDict_vbatDispatch)
+			vbatResults = vb.work(modelDir, inputDict_vbatDispatch, parentInputs=inputPaths)
 			remainingLoad = np.maximum(0., remainingLoad - np.maximum(0., vbatResults['VBpower']))
 			thermalCharging -= np.minimum(0., vbatResults['VBpower'])
 			
@@ -617,7 +621,7 @@ def work(modelDir, inputDict):
 			vbatResults['TESS_subsidy_ongoing'] = float(inputDict_vbatDispatch['TESS_subsidy_ongoing'])*int(inputDict['number_devices'+suffix])
 
 			## Save the vbatDispatch results
-			with open(pJoin(modelDir, 'vbatDispatch_results'+suffix+'.json'), 'w') as jsonFile:
+			with open(pJoin(modelDir, outputName('vbatDispatch_results'+suffix+'.json')), 'w') as jsonFile:
 				json.dump(vbatResults, jsonFile)
 			
 			## Save the PuLP random seed to the ouput file
@@ -627,7 +631,7 @@ def work(modelDir, inputDict):
 				tech_name = 'Water Heater'
 			if suffix == '_ac':
 				tech_name = 'Air Conditioner'
-			with open(pJoin(modelDir, 'random_seeds.csv'), 'a') as f:
+			with open(pJoin(modelDir, outputName('random_seeds.csv')), 'a') as f:
 				f.write(tech_name + ': ' + str(vbatResults['random_seed_PuLP']) + '\n')
 
 			## Store the results in all_device_results dictionary

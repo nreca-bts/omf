@@ -135,7 +135,7 @@ def _curve(modelDir, inputs, key, label, count):
 		raise ValueError(f"{label} must contain {count} finite values.")
 	return values
 
-def work(modelDir, inputDict):
+def work(modelDir, inputDict, *, parentInputs=None):
 	''' Run the model in its directory. The stacked mode values the fleet across stacked services instead of monthly peak shaving. '''
 
 	out = {}
@@ -147,10 +147,15 @@ def work(modelDir, inputDict):
 	inputPaths = {os.path.realpath(pJoin(modelDir, name)) for key, name in inputDict.items()
 		if key.endswith('DataFileName') and name}
 	randomPath = pJoin(modelDir, 'water_heater_random_numbers.csv')
-	for name in ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']:
-		path = pJoin(modelDir, name)
-		if os.path.realpath(path) not in inputPaths and os.path.isfile(path):
-			os.remove(path)
+	# derUtilityCost cleans the shared model directory once for all fleets.
+	# A later fleet must not discard the water heaters' random numbers.
+	if parentInputs is None:
+		for name in ['water_heater_random_numbers.csv', 'demand.csv', 'temperature.csv', 'inputCsv.csv']:
+			path = pJoin(modelDir, name)
+			if os.path.realpath(path) not in inputPaths and os.path.isfile(path):
+				os.remove(path)
+	else:
+		inputPaths.update(map(str, parentInputs))
 
 	if stacked:
 		## Get the hourly load and regulation prices and, for the G&T Peak Charge, the G&T system's hourly load

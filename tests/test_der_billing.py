@@ -236,6 +236,44 @@ class BillingTests(unittest.TestCase):
         self.assertAlmostEqual(bill['vbatResults_ac_peakDemand_savings_allyears'][0], .50 * 50)
         self.assertAlmostEqual(bill['vbatResults_hp_peakDemand_savings_allyears'][0], .25 * 50)
 
+    def test_legacy_demand_attachment_survives_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            der.new(path, demandCurveDataFileName='demand_input_derUtilityCost.csv')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            demand_file = path / inputs['demandCurveDataFileName']
+            original = demand_file.read_bytes()
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=StopIteration):
+                with self.assertRaises(StopIteration):
+                    der.work(path, inputs)
+            self.assertEqual(demand_file.read_bytes(), original)
+
+    def test_later_fleets_preserve_water_draws_and_parent_attachments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            der.new(path, enableBESS='No', load_type_hp='0', demandCurveDataFileName='demand.csv',
+                    temperatureCurveDataFileName='vbat_temperature_degC.csv')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            originals = {name: (path / name).read_bytes() for name in ['demand.csv', 'vbat_temperature_degC.csv']}
+            limits = ([0.] * 8760,) * 3
+            draws = [[1, -2, .25]] * 50
+            result = {'Messages': {'errors': []}, 'ElectricUtility': {'electric_to_load_series_kw': [0] * 8760}}
+
+            def solve(*args, **kwargs):
+                (path / 'results.json').write_text(json.dumps(result))
+
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=solve), \
+                    patch.object(der.vb, 'pyVbat', side_effect=[(*limits, draws), limits, limits]), \
+                    patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')), \
+                    patch.object(der.go.Figure, 'write_html'):
+                der.work(path, inputs)
+                random_file = path / 'water_heater_random_numbers.csv'
+                np.testing.assert_allclose(np.loadtxt(random_file, delimiter=','), draws)
+                for name, original in originals.items():
+                    self.assertEqual((path / name).read_bytes(), original)
+                der.work(path, dict(inputs, load_type_wh='0'))
+                self.assertFalse(random_file.exists())
+
     def test_member_pays_thermal_upkeep_even_when_idle(self):
         with patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')):
             bill = self.bill(der, np.full(8760, 4.), np.zeros(8760), None, perspective='member',
