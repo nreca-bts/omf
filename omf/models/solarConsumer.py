@@ -85,7 +85,7 @@ def tjCode(inputs, outData):
 		monthSum = monthSum / 1000
 		outData["monthlySolarGen"].append(monthSum)
 	# Keep first-year output for the report. Apply degradation only to later bills.
-	totalSolarGen = []
+	solarServingDemand = 0.0
 	monthlyBillsBaseCase, monthlyBillsComS, monthlyBillsRoof, monthlyBills3rdParty = [], [], [], []
 
 	def gridBill(rate, demand, generation):
@@ -104,10 +104,11 @@ def tjCode(inputs, outData):
 		ppa = inputs['ThirdPartyRate'] * (1 + inputs['ThirdPartyRateIncrease'] / 100) ** year
 		for demand, initial in zip(inputs['monthlyDemand'], outData['monthlySolarGen']):
 			pv = initial * 0.995 ** year
-			totalSolarGen.append(pv)
+			solarServingDemand += min(demand, pv)
 			monthlyBillsBaseCase.append(retail * demand)
-			monthlyBillsComS.append(gridBill(community, demand, pv) + inputs["comMonthlyCharge"])
-			roof = gridBill(retail, demand, pv) + inputs["utilitySolarMonthlyCharge"]
+			utilityBill = gridBill(retail, demand, pv)
+			monthlyBillsComS.append(utilityBill + community * pv + inputs["comMonthlyCharge"])
+			roof = utilityBill + inputs["utilitySolarMonthlyCharge"]
 			monthlyBillsRoof.append(roof)
 			monthlyBills3rdParty.append(roof + ppa * pv)
 
@@ -151,14 +152,10 @@ def tjCode(inputs, outData):
 	outData['cumulativeComS'] = cumulativeComS = [sum(monthlyBillsComS[0:i+1]) for i,d in enumerate(monthlyBillsComS)]
 	outData['cumulative3rdParty'] = cumulative3rdParty = [sum(monthlyBills3rdParty[0:i+1]) for i,d in enumerate(monthlyBills3rdParty)]
 	outData['cumulativeRoof'] = cumulativeRoof = [sum(monthlyBillsRoof[0:i+1]) for i,d in enumerate(monthlyBillsRoof)]
-	# Green electron calculations:
+	# A monthly surplus earns a bill credit but cannot serve another month's demand.
 	sumDemand = sum(inputs["monthlyDemand"])*inputs['years']
-	sumSolarGen = sum(totalSolarGen)
-	sumSolarDemandDif = sumDemand - sumSolarGen
-	if sumSolarGen>= sumDemand:
-		outData["greenElectrons"]=100
-	else:
-		outData["greenElectrons"]=(sumSolarDemandDif/sumDemand)*inputs["greenFuelMix"]+(sumSolarGen/sumDemand)*100
+	solarShare = solarServingDemand / sumDemand
+	outData["greenElectrons"] = 100 * solarShare + inputs["greenFuelMix"] * (1 - solarShare)
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''

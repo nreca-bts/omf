@@ -27,16 +27,16 @@ On the OMF home page, choose **solarConsumer** from the New Model menu and give 
 |---|---|---|---|
 | Retail Energy Cost ($/kWh) (`retailCost`) | 0.11 | $/kWh | Residential retail energy rate in year 1. |
 | Rate Increase (%) (`rateIncrease`) | 2.5 | %/year | Yearly escalation of the retail rate. |
-| Value of Solar Monthly Rate ($) (`valueOfSolarRate`) | 0.07 | $/kWh | Credit paid per kWh of solar under the Production and Excess Energy Metering rules. Despite the label, it is a per-kWh rate. It does not escalate. |
+| Value of Solar Rate ($/kWh) (`valueOfSolarRate`) | 0.07 | $/kWh | Credit paid per kWh of solar under the Production and Excess Energy Metering rules. It does not escalate. |
 | Metering Type (`meteringType`) | Net Energy Metering | - | Billing rule for the solar cases: Net Energy Metering (`netEnergyMetering`), Production (`production`) or Excess Energy Metering (`excessEnergyMetering`). See Methodology. |
 | Renewables in G&T Fuel Mix (%) (`greenFuelMix`) | 12 | % | Share of renewable energy in the power the member buys from the grid. Used only for the renewables column of the results table. |
 | Rooftop Upfront Costs ($) (`roofUpfrontCosts`) | 17,500 | $ | One-time cost of buying the rooftop system. The tooltip gives a typical range of $2.75 to $4.15 per Wdc. |
 | Utility Solar Charge ($) (`utilitySolarMonthlyCharge`) | 0 | $/month | Monthly charge the utility adds to the bill of a rooftop or third-party solar member. Not applied to the community solar case. |
-| 3rd Party Rate ($) (`ThirdPartyRate`) | 0.09 | $/kWh | Price the member pays the third party for each kWh the array produces. |
+| 3rd Party Rate ($/kWh) (`ThirdPartyRate`) | 0.09 | $/kWh | Price the member pays the third party for each kWh the array produces. |
 | 3rd Party Annual Rate Increase (%) (`ThirdPartyRateIncrease`) | 3.5 | %/year | Yearly escalation of the third-party rate. |
 | Community Solar Upfront Cost ($) (`comUpfrontCosts`) | 10,000 | $ | One-time cost of the community solar subscription. |
 | Community Solar Monthly Charge ($) (`comMonthlyCharge`) | 10 | $/month | Fixed monthly community solar fee. |
-| Community Solar Rate ($/kWh) (`comRate`) | 0 | $/kWh | Rate used for energy in the community solar case. In the code it replaces the retail rate for the member's grid energy; see Methodology. |
+| Community Solar Rate ($/kWh) (`comRate`) | 0 | $/kWh | Subscription price for each kWh the community array produces for the member. |
 | Community Solar Rate Increase (%) (`comRateIncrease`) | 0 | %/year | Yearly escalation of the community solar rate. |
 | Monthly Demand (kWh CSV) (`monthlyDemand`) | 3000 for each month | kWh/month | Twelve comma-separated nonnegative numbers with positive annual usage, January to December, giving the member's monthly use in a typical year. The same 12 values are repeated every year. |
 
@@ -50,7 +50,7 @@ All percentages are entered as whole numbers (2.5 means 2.5%).
 
 This screenshot is from an earlier version of the model; the layout is the same but values from a current run will differ.
 
-**Cumulative Costs.** One line per case showing the running total of bills, month by month, over the analysis period. The rooftop and community lines start above zero because the upfront cost is charged in the first month. The point where a solar line crosses below the Base Case line is roughly where that option pays back. The date axis starts in January 2013 and advances 31 days per month, so its dates drift later over a long analysis (about half a year over 25 years); count months rather than reading calendar dates.
+**Cumulative Costs.** One line per case showing the running total of bills, month by month, over the analysis period. The rooftop and community lines start above zero because the upfront cost is charged in the first month. The point where a solar line crosses below the Base Case line is roughly where that option pays back. Each point uses the calendar month of its bill, starting in January 2013.
 
 ![Cumulative Costs chart](images/solarConsumer_Cumulative.jpg)
 
@@ -84,31 +84,30 @@ This screenshot is also from an earlier version of the model.
    - Net Energy Metering:
      - Rooftop: retail rate x net energy + utility solar charge.
      - 3rd party: retail rate x net energy + 3rd party rate x PV + utility solar charge.
-     - Community: community rate x net energy + community monthly charge.
+     - Community: retail rate x net energy + community rate x PV + community monthly charge.
    - Production:
      - Rooftop: retail rate x demand + utility solar charge - VOS x PV.
-     - Community: community rate x demand + community monthly charge - VOS x PV.
+     - Community: retail rate x demand - VOS x PV + community rate x PV + community monthly charge.
      - Third party uses the rooftop grid bill plus the PPA rate times PV.
    - Excess Energy Metering:
-     - Solar offsets on-site consumption at the applicable retail or community rate. Only monthly surplus receives the Value of Solar credit.
+     - Solar offsets demand at the retail rate. Only monthly surplus receives the Value of Solar credit. The community subscriber also pays the community rate times PV and the community monthly charge.
      - Third party uses the rooftop grid bill plus the PPA rate times PV.
    - Under Net Energy Metering a month with more solar than demand produces a negative bill (a credit at the retail rate).
 5. **Upfront costs.** The rooftop and community upfront costs are added to the first month's bill.
 6. **Totals.** Lifetime cost is the sum of all monthly bills. Savings, average monthly bill and $/kWh are computed from it as described under Outputs.
 7. **Simple payback.** Subtract monthly savings from the upfront cost. When positive savings cover the remaining balance, interpolate within that month and convert to years. A zero-upfront offer with no savings has no payback. If the initial months break even, payback starts with the first month of savings. The table shows None if the investment does not pay back during the study.
-8. **Renewables share.** If lifetime solar energy is at least lifetime demand, the share is 100%. Otherwise it is (solar / demand) x 100 + ((demand - solar) / demand) x G&T fuel mix, using lifetime totals. The same value is reported for all three solar cases.
+8. **Renewables share.** For each month, solar serves the smaller of generation and demand. The G&T fuel mix applies to remaining demand. Sum renewable kWh over the study and divide by lifetime demand. Monthly exports earn the applicable bill credit and contribute zero kWh to consumption. The same value is reported for all three solar cases.
 
 There is no discounting, financing, tax credit or incentive in any case, and the base case has no fixed customer charge.
 
 ## Assumptions and Limitations
 
 - **Fixed PV design.** Tilt (45 degrees), azimuth (180 degrees), losses (15.53%), fixed open-rack mounting and thin-film module type are not adjustable from the form. The rooftop, third-party and community solar cases all use the same simulated array output.
-- **Community solar grid energy.** In the community solar case the Community Solar Rate replaces the retail rate for the member's grid energy (and, under Production metering, for all of the member's demand). With the default rate of 0, the community case pays nothing for grid energy, so its lifetime cost is much lower than a member would actually pay.
+- **Community solar grid energy.** The community subscriber pays the retail grid bill under the chosen metering rule plus the subscription charges. A zero subscription price leaves the grid bill, monthly fee and upfront purchase in place.
 - **Value of Solar rate does not escalate**, and the community and rooftop upfront costs are not financed.
 - **Monthly netting.** Solar and demand are netted by month, not by hour, so self-consumption and export within a month are not distinguished.
 - **Weather.** Results use a single typical meteorological year, not a specific year, and the same weather is repeated for every year of the analysis.
 - **Internet required.** Each run downloads weather from the NLR developer API. If the request fails the run stops with an error that begins "nlr_get_nsrdb_data() :: API Request Failed" and gives the HTTP status code.
-- **Labels.** "Value of Solar Monthly Rate ($)" and "3rd Party Rate ($)" are $/kWh rates; the climate chart's temperatures are in degrees Celsius although labeled (F).
 
 ## Related Models
 
