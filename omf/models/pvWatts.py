@@ -27,7 +27,7 @@ def work(modelDir, inputDict):
 	if response.status_code != 200:
 		raise Exception("pvwatts.py: API request failed")
 
-	model, results = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv",
+	model, results = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv", hourly_tmy=True,
 		setYear=True, year=inputDict['simStartDate'][:4])
 	frame = pysam.pvwatts_window(results, inputDict)
 	power = frame["ac"].tolist()

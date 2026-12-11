@@ -110,7 +110,7 @@ def _pvwatts(modelDir, inputDict):
 		api_key=pysam.NLR_KEY, attributes=attributes, filename=Path(modelDir, "output_tmy_data.csv"))
 	if response.status_code != 200:
 		raise RuntimeError("Could not retrieve typical-year solar weather data.")
-	pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	pvwatts_model, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv", hourly_tmy=True)
 	return {'latitude': pvwatts_model.Outputs.lat, 'longitude': pvwatts_model.Outputs.lon, 'elev': pvwatts_model.Outputs.elev}, results_df
 
 def _generation(hourly, inverterSize, outData, acRetention=1):

@@ -166,7 +166,7 @@ The model warns when the inverter rating is below half the array rating or site 
 
 ### Energy production
 
-Each run downloads NSRDB GOES TMY v4.0.0 irradiance, wind and air temperature data in UTC. PVWatts simulates all 8,760 hours using thin-film modules, the site orientation and inverter efficiency. The DC-to-AC ratio equals System Size divided by Inverter Size.
+Each run downloads NSRDB GOES TMY v4.0.0 irradiance, wind and air temperature data in UTC. PVWatts simulates all 8,760 hours using thin-film modules, the site orientation and inverter efficiency. Weather samples must be complete and equally spaced. For subhourly data, the model averages AC power after inverter clipping within each hour before calculating energy and revenue. The DC-to-AC ratio equals System Size divided by Inverter Size.
 
 - Owner Cash Flow uses the selected tracking mode and rotation limit. PVWatts applies DC losses before clipping. The model then applies AC wiring efficiency and average availability uniformly to each hour of delivered and estimated unclipped AC power.
 - Utility-Scale Financing uses single-axis tracking with a 45° rotation limit. System losses equal 100% minus Non-Inverter Efficiency, or 13% at the default setting.

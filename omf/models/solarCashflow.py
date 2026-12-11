@@ -59,7 +59,7 @@ def work(modelDir, inputDict):
 		filename=Path(modelDir, "output_tmy_data.csv"))
 	if response.status_code != 200:
 		raise ValueError("solarCashflow.py: API request failed")
-	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv")
+	_, results_df = pysam.run_pvwatts(modelDir, sys_design=sys_design, dataFile="output_tmy_data.csv", hourly_tmy=True)
 	power = results_df["ac"].tolist()
 	if len(power) != 8760 or not all(map(math.isfinite, power)):
 		raise ValueError("Expected one typical year of 8,760 hourly PVWatts AC power samples.")
