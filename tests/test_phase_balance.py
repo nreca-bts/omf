@@ -85,3 +85,39 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             self.assertEqual(out['cost_table']['motor_inefficiency']['base'], '-$0.00')
             self.assertEqual(out['service_cost']['power_factor']['base'], 'N/A')
             self.assertEqual(out['cost_table']['pf_penalty']['base'], '-$0.00')
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_wye_controller_follows_energized_path_in_either_direction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'feeder.glm')
+            fleet = ''.join(f"""
+object meter {{ name m{phase}; phases {phase}N; parent site; nominal_voltage 7200; }}
+object inverter {{
+    name pv{phase}; phases {phase}N; parent m{phase}; generator_status ONLINE;
+    generator_mode SUPPLY_DRIVEN; inverter_type FOUR_QUADRANT; four_quadrant_control_mode CONSTANT_PQ;
+    P_Out 5000; Q_Out 0; rated_power 20000;
+}}
+""" for phase in 'ABC')
+            for ends, tie in [('from source; to critical;', ''),
+                              ('from critical; to source;', ''),
+                              ('from source; to critical;', 'object switch { name tie; from source; to site; phases ABCN; status OPEN; }')]:
+                with self.subTest(ends=ends, tie=tie):
+                    path.write_text("""
+clock { timezone EST+5EDT; starttime '2000-01-01 0:00:00'; stoptime '2000-01-01 0:00:01'; }
+module powerflow { solver_method NR; }
+module generators;
+module tape;
+object node { name source; phases ABCN; bustype SWING; nominal_voltage 7200; }
+object node { name critical; phases ABCN; nominal_voltage 7200; }
+object node { name site; phases ABCN; nominal_voltage 7200; }
+object switch { name supply; phases ABCN; """ + ends + """ }
+object switch { name branch; phases ABCN; from critical; to site; }
+object load {
+    name load1; phases ABCN; parent critical; nominal_voltage 7200;
+    constant_power_A 22000+9000j; constant_power_B 14000+11000j; constant_power_C 16000+13000j;
+}
+""" + tie + fleet)
+                    controller.SteinmetzController(path, 'Wye', 'critical', 1, 'I0', folder, recordStartingPower=False)
+                    currents = controller.ReadCurrent(Path(folder, 'Node_current.csv'))
+                    # Uncontrolled |I0| is 0.46 A. All three PV units can meet their requests.
+                    self.assertLess(abs(sum(currents.values()) / 3), 1e-4)

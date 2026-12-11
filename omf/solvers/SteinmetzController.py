@@ -7,6 +7,7 @@ import os, math, cmath, csv, shutil, subprocess, tempfile
 from pathlib import Path
 from collections import defaultdict, deque
 from omf.solvers.gridlabd import feeder
+from omf.solvers.opendss import gldToDss
 from shutil import copyfile
 import numpy
 
@@ -88,9 +89,14 @@ def CreateStreamInfo(glmFileName, sourceNode):
 		kind = obj.get('object', '').partition(':')[0]
 		name = obj.get('name', obj.get('object'))
 		if 'from' in obj and 'to' in obj:
+			# A normally open tie must not create a shortcut around the critical node.
+			link = dict(obj, object=kind)
+			phases = gldToDss._phases(link)
+			if link.get('status', '').upper() == 'OPEN' or (phases and all(gldToDss._isOpen(link, p) for p in phases)):
+				continue
 			first, second = obj['from'], obj['to']
 			links = info.LineDic if kind.endswith('_line') else info.GeneralLineDic
-			links[name] = {first, second}
+			links[name] = (first, second)
 		elif kind in ('node', 'load', 'meter', 'triplex_meter', 'triplex_node', 'substation'):
 			info.NodePhaseDic[name] = obj.get('phases', '')
 			if 'parent' not in obj:
@@ -201,7 +207,7 @@ def FindLine(node1, node2, streamInfo):
 	"""
 	for links in (streamInfo.LineDic, streamInfo.GeneralLineDic):
 		for key, ends in links.items():
-			if ends == {node1, node2}:
+			if set(ends) == {node1, node2}:
 				return key
 	return None
 
@@ -379,13 +385,13 @@ def ReadCurrent(currentFileName):
 	return _lastPhasors(currentFileName)
 
 
-def AddRecorder(sourceFileName,criticalNode,line_name):
-	"""
-	Perform add recorder processing for the wrapped solver workflow.
-	"""
+def AddRecorder(sourceFileName, criticalNode, line_name, reverse=False):
+	"""Record voltage and current at the critical node's end of the link."""
+	terminal = 'in' if reverse else 'out'
+	currents = ','.join(f'current_{terminal}_{phase}' for phase in 'ABC')
 	with open(sourceFileName,'a+') as fp:
 		fp.writelines(['object recorder {\n','    parent '+ criticalNode+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_voltage.csv";\n','    property "voltage_A,voltage_B,voltage_C";\n};\n\n'])
-		fp.writelines(['object recorder {\n','    parent '+ line_name+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_current.csv";\n','    property "current_out_A,current_out_B,current_out_C";\n};\n\n'])
+		fp.writelines(['object recorder {\n','    parent '+ line_name+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_current.csv";\n','    property "' + currents + '";\n};\n\n'])
 
 
 def AddPVWyeRecorder(sourceFileName,suffix):
@@ -502,7 +508,7 @@ def _dispatchReactivePower(inverters, downstreamNodes, requested):
 	return applied
 
 
-def _measure(model, directory):
+def _measure(model, directory, reverse=False):
 	"""Solve this iteration and read only its voltage and current samples."""
 	volts = directory / 'Node_voltage.csv'
 	amps = directory / 'Node_current.csv'
@@ -512,7 +518,11 @@ def _measure(model, directory):
 		run = subprocess.run(['gridlabd', '-w', model.name], cwd=directory,
 		                     capture_output=True, text=True)
 		if run.returncode == 0 and volts.is_file() and amps.is_file():
-			return ReadVoltage(volts), ReadCurrent(amps)
+			current = ReadCurrent(amps)
+			if reverse:
+				# current_in flows from the critical node toward the source.
+				current = {phase: -value for phase, value in current.items()}
+			return ReadVoltage(volts), current
 	raise RuntimeError(f'GridLAB-D failed to record voltage and current for {model.name} '
 	                   f'(exit {run.returncode}). {run.stderr.strip()}')
 
@@ -535,7 +545,9 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 	downstream = GetDownStreamNodes(criticalNode, [], streams)
 	model = Path(f'{stem}_Step_0.glm')
 	addIdtoThreephaseload(sourceFileName, model)
-	AddRecorder(model, criticalNode, line)
+	ends = streams.LineDic.get(line) or streams.GeneralLineDic[line]
+	reverse = ends[0] == criticalNode
+	AddRecorder(model, criticalNode, line, reverse)
 
 	if connectionPV == 'Wye':
 		units, indexes = GetWyePVdata(model)
@@ -570,7 +582,7 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 		return 100 * abs(a + rotation**2*b + rotation*c) / abs(a + rotation*b + rotation**2*c)
 
 	if iterNum:
-		voltage, current = _measure(model, directory)
+		voltage, current = _measure(model, directory, reverse)
 		previous = imbalance(voltage, current)
 		for iteration in range(1, iterNum + 1):
 			request = correction(voltage, current, delivered)
@@ -578,7 +590,7 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 			nextModel = Path(f'{stem}_Step_{iteration}.glm')
 			update(model, nextModel, units, indexes)
 			model = nextModel
-			voltage, current = _measure(model, directory)
+			voltage, current = _measure(model, directory, reverse)
 			value = imbalance(voltage, current)
 			if abs(value - previous) <= 1e-5:
 				break

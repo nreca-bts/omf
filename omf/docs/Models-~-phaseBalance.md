@@ -106,10 +106,10 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 
 ## Methodology
 
-1. **Base case.** The model reads the feeder and sets every `solar` and `inverter` object to OFFLINE. It tags each load or node object that has phases A, B and C as a three-phase bus ("motor"). It then adds collectors for load, triplex-node power, losses and inverter output, and a recorder for measured power at the SWING bus. The case is solved with the voltageDrop model's `drawPlot` function: a 20-second GridLAB-D run starting 2000-01-01 00:00:00, with schedules and climate removed and a voltage dump at the end.
+1. **Base case.** The model reads the feeder and sets every `solar` and `inverter` object to OFFLINE. It tags each load or node object that has phases A, B and C as a three-phase bus to check for motor load. It then adds collectors for load, split-phase power, losses and inverter output, and a recorder for measured power at the SWING bus. The case is solved with the voltageDrop model's `drawPlot` function: a 20-second GridLAB-D run starting 2000-01-01 00:00:00, with schedules and climate removed and a voltage dump at the end.
 2. **Controller.** `SteinmetzController` writes the feeder to GLM and finds the SWING bus, the feeder's topology, the line feeding the critical node and the PV downstream of it. Each PV's maximum reactive power is Q_max = sqrt(rated_power² − P_Out²). An inverter already running at its rating, as with the 10000 W units in the test feeder, has Q_max = 0. For decentralized control, the controller then repeats the following steps:
    - It runs GridLAB-D for one simulated minute.
-   - It reads the voltages at the critical node and the currents on the line feeding it.
+   - It measures voltage and current at the critical node. The current points toward the node, even if the feeder defines the link in the opposite direction. The topology search skips fully open links, including normally open ties.
    - It computes the per-phase reactive power for a Steinmetz compensator. For Wye with VUF, this cancels the negative-sequence current. For Wye with I0, it cancels the zero-sequence current. For Delta with VUF, it uses the line-to-line Steinmetz formulas.
    - It splits each phase's reactive power among the downstream PV on that phase in proportion to their ratings, limits each share to ±Q_max, and writes the new setpoints (`Q_Out` for Wye, the PV loads' `constant_power` for Delta).
 
