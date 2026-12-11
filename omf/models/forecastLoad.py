@@ -35,9 +35,11 @@ def work(modelDir, inputDict):
 		weeks = int(str(inputDict.get("rollingWindow", 4)))
 	except ValueError as exc:
 		raise ValueError("Rolling Window must be a whole number of weeks.") from exc
-	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None)
+	demand = pd.read_csv(pJoin(modelDir, inputDict["demandTempDataFileName"]), header=None, skip_blank_lines=False)
 	if demand.shape[1] != 2:
 		raise ValueError("The demand and temperature CSV needs two columns.")
+	if demand.isna().all(axis=1).any():
+		raise ValueError("The demand and temperature CSV has an empty hourly row. Fill the missing hour before running the forecast.")
 	if weeks < 2 or len(demand) <= 168 * weeks:
 		raise ValueError("Use at least two weeks for Rolling Window and provide more hourly rows than the window covers.")
 	rawData = demand.fillna(0).to_numpy(dtype=float).tolist()

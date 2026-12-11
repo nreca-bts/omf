@@ -65,8 +65,8 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Lower Bound (`lowBound`) | 0.95 | multiplier | Forecast floor. It equals Lower Bound × the lowest of the past loads used in the regression. |
-| Upper Bound (`upBound`) | 1.05 | multiplier | Forecast ceiling. It equals Upper Bound × the highest of those past loads. |
+| Lower Bound (`lowBound`) | 0.95 | multiplier | Forecast floor. The default allows the forecast to go 5% of the minimum load's magnitude below that minimum. |
+| Upper Bound (`upBound`) | 1.05 | multiplier | Forecast ceiling. The default allows the forecast to go 5% of the maximum load's magnitude above that maximum. |
 | Rolling Window (number of weeks) (`rollingWindow`) | 4 | weeks | Whole weeks of history for each regression. Use at least two. |
 
 **Peak Likelihood Specs**
@@ -102,7 +102,7 @@ Models saved before the two modes were merged have no inputs for the other mode.
 ...
 ```
 
-Empty cells are replaced with 0. Hours with zero load remain in the forecasts and charts and are excluded from MAPE. Fill gaps before you upload. A file with a header row or with more or fewer than two columns causes the run to fail.
+A single empty cell in an hourly row is replaced with 0. A wholly empty row stops the run because removing it would shift every later timestamp. Hours with zero load remain in the forecasts and charts and are excluded from MAPE. Fill gaps before you upload. A file with a header row or with more or fewer than two columns causes the run to fail.
 
 #### Neural Net Long-Term Curve and Historical Curve
 
@@ -182,7 +182,7 @@ Each mode shows its own results. Both end with **Raw input and output files**, l
 
 All charts are zoomable line charts (click and drag across the chart to zoom in on a time range) of hourly load in kW. The x-axis starts at the Simulation Start Date except on the Neural Network chart. Blue is the forecast and red is the actual load.
 
-1. **Neural Network Forecast.** The model sorts the history by timestamp and rejects duplicate timestamps. It plots predictions and actual loads for the last 8,760 rows at their recorded hours and reports test-year MAPE. With the defaults the chart starts on 2018-01-01. Keep the history contiguous because the network counts lagged observations by row.
+1. **Neural Network Forecast.** The model sorts the history by timestamp and rejects duplicate timestamps. It plots predictions and actual loads for the last 8,760 rows at their recorded hours and reports test-year MAPE. With the defaults the chart starts on 2018-01-01. The network looks up prior loads by calendar day and hour. If a past reading is missing, it uses the most recent earlier reading for that hour, or the first load in the file if none exists.
 2. **Doubly Exponentially Smoothed Forecast Plot.** The Holt forecast and the actual load for the whole Demand and Temp Curve, with MAPE. The first 48 hours have no forecast.
 3. **Hourly Day-of-Week Rolling Forecast.** The rolling regression forecast and the actual load, with MAPE. The first 168 × Rolling Window hours have no forecast (672 by default).
 4. **Daily Peak Demand Forecasted Plot.** The actual hourly load as a red line, and one blue dot per day at the predicted peak time and peak size. The first day supplies the previous day's load. The dots begin on day two and use the same clock as the hourly series.
@@ -247,7 +247,7 @@ Here S is the previous smoothed value and T is the previous trend. Each is initi
 1. After the selected window, take the same hour of the week in each preceding week of the window. For four weeks, hour *w* uses hours *w* − 168, *w* − 336, *w* − 504 and *w* − 672.
 2. Fit a straight line of load against temperature to those points.
 3. Predict hour *w*'s load from hour *w*'s temperature.
-4. Clamp the prediction between Lower Bound × the minimum and Upper Bound × the maximum of the same past loads.
+4. For past loads with minimum *m* and maximum *M*, clamp the prediction to [*m* − (1 − Lower Bound) × |*m*|, *M* + (Upper Bound − 1) × |*M*|]. With the defaults, this allows 5% beyond each extreme for both imports and net exports.
 
 The method uses the actual temperature for hour *w*, not a forecast.
 
@@ -294,7 +294,7 @@ The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neura
    - flags for six NERC holidays: New Year's, Memorial, Independence, Labor, Thanksgiving and Christmas
    - temperature and temperature squared
 
-   Load, year and temperature are z-scored. The supplied networks use the placeholder rows in load normalization. The lagged loads, training targets, recorded peak and charts exclude those placeholders. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. The features are arranged as sliding 24-hour windows, so each sample is 24 hours × 53 features and the target is the matching 24 hourly loads.
+   Load, year and temperature are z-scored. The supplied networks use the placeholder rows in load normalization. The lagged loads, training targets, recorded peak and charts exclude those placeholders. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. Each sample spans 24 consecutive hours with 53 features per hour. The target is the matching 24 hourly loads. Windows crossing a gap in the history are skipped.
 4. **Network.** Five dense ReLU layers, each 53 wide, then Flatten, a dense layer of 636 units and a 24-value output. Training uses the Nadam optimizer (learning rate 0.002), MAPE loss and the number of epochs set on the page, with no early stopping.
 5. **Train and test split.** After removing the forecast windows, the model reserves the last 8,760 windows for testing. It skips the 23 windows that overlap the first test window and trains on the earlier windows. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. In both cases the train and test MAPE come from Keras `evaluate` on the current history.
 6. **Forecast.** The last window runs from 00:00 through 23:00 on the forecast day. When a newer Keras version cannot infer the input shape of a bundled network, OMF recreates the architecture in step 4 and loads the saved weights.
