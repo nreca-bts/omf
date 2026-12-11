@@ -117,7 +117,7 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyPeakDemandCost'][0], 52.50)
                 self.assertAlmostEqual(bill['monthlyTotalSavingsAdjustedService'][0], 2 * (5.25 + .13))
 
-    def test_wte_bill_minimum_limits_generator_savings(self):
+    def test_bill_minimum_limits_generator_savings(self):
         load, generation = np.full(8760, 10.), np.full(8760, 5.)
         schedule = [[0] * 24] * 12
         tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
@@ -126,9 +126,28 @@ class BillingTests(unittest.TestCase):
         for minimums, annual_bill in [
                 (dict(minmonthlycharge=650, annualmincharge=8500), 8500),
                 (dict(mincharge=650, minchargeunits='$/month', annualmincharge=8500), 12 * 650)]:
-            with self.subTest(minimums=minimums):
-                bill = self.bill(wte, load, generation, dict(tariff, **minimums))
-                self.assertAlmostEqual(bill['monthlyTotalCostService'][0], 844)
-                self.assertAlmostEqual(bill['monthlyTotalCostAdjustedService'][0], 650)
-                self.assertAlmostEqual(sum(bill['monthlyTotalCostAdjustedService']), annual_bill)
-                self.assertAlmostEqual(bill['savingsAllYears'][0], 9960 - annual_bill)
+            for model in (der, wte):
+                with self.subTest(model=model.modelName, minimums=minimums):
+                    bill = self.bill(model, load, generation, dict(tariff, **minimums))
+                    self.assertAlmostEqual(bill['monthlyTotalCostService'][0], 844)
+                    self.assertAlmostEqual(bill['monthlyTotalCostAdjustedService'][0], 650)
+                    self.assertAlmostEqual(sum(bill['monthlyTotalCostAdjustedService']), annual_bill)
+                    self.assertAlmostEqual(bill['savingsAllYears'][0], 9960 - annual_bill)
+
+    def test_generator_dispatch_uses_available_fuel_energy_and_price(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'model'
+            der.new(path, number_devices_GEN='1', fossilGenerator='Yes', fuel_avail='1000')
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            # Stop at the solver boundary after writing the dispatch inputs.
+            with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=StopIteration):
+                for fuel, btu, efficiency, price in [('1', 1030, .30, .00386), ('2', 92000, .25, 2.70),
+                                                     ('3', 138000, .35, 3.80), ('4', 120214, .25, 3.17)]:
+                    with self.subTest(fuel=fuel):
+                        with self.assertRaises(StopIteration):
+                            der.work(path, dict(inputs, fuel_type=fuel, thermal_efficiency=100*efficiency, fuel_cost=price))
+                        gen = json.loads((path / 'reopt_input_scenario.json').read_text())['Generator']
+                        gallons = gen['fuel_avail_gal']
+                        self.assertAlmostEqual(gallons * gen['fuel_cost_per_gallon'], 1000 * price)
+                        self.assertAlmostEqual(gallons * gen['fuel_higher_heating_value_kwh_per_gal']
+                                               * gen['electric_efficiency_full_load'], 1000 * btu / 3412 * efficiency)

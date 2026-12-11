@@ -151,7 +151,7 @@
 			{# Inputs that a saved model of the other perspective lacks get a new model's defaults, so it can switch perspectives. #}
 			<div class="shortInput utility">
 				<label class="tooltip">Use Wholesale Energy & Demand Rate Structure (.json) file?<span class="classic">If checked, the model will use only the (.json) Wholesale Energy Rate Structure file in lieu of the two optional (.csv) inputs: Wholesale Energy Rate Curve and Monthly Demand Charges.</span></label>
-				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool %} checked {% endif %}/>
+				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput utility">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
@@ -167,7 +167,7 @@
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">Use URDB Label?<span class="classic">If checked, the model will use the URDB label instead of the Residential Rate Structure (.json) file to obtain the energy rate structure information.</span></label>
-				<input type="checkbox" id="urdbLabelBool" name="urdbLabelBool" {% if allInputDataDict.urdbLabelBool %} checked {% endif %}/>
+				<input type="checkbox" id="urdbLabelBool" name="urdbLabelBool" {% if allInputDataDict.urdbLabelBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput member">
 				<label class="tooltip">URDB Label<span class="classic">Input the string found at the end of the URDB Rate URL, For example https://openei.org/apps/<br>IURDB/rate/view/<br> 5b75cfe95457a3454faf0aea <br> would yield "5b75cfe95457a3454faf0aea". Your utility can help you identify your rate.</span></label>
@@ -189,7 +189,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
+				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shortInput utility">
 				<label class="tooltip">Program Startup Costs ($)<span class="classic">The total startup costs of the utility program ($).</span></label>
@@ -295,7 +295,7 @@
 				<label class="tooltip">Rated Power Capacity (kW)<span class="classic">Specify the operating power of the fossil fuel generator.</span></label>
 				<input type="text" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
 			</div>
-			<div class="shortInput member">
+			<div class="shortInput">
 				<label class="tooltip">Efficiency (%)<span class="classic">Specify the efficiency of the generator.</span></label>
 				<input type="text" id="thermal_efficiency" name="thermal_efficiency" value="{{allInputDataDict.thermal_efficiency|default('35')}}" required="required"/>
 			</div>
@@ -624,6 +624,10 @@
 					insertMetric("monthlySummaryTable","Energy Cost ($)", allOutputData.monthlyEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Adjusted Energy Cost ($)", allOutputData.monthlyAdjustedEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Energy Cost Savings ($)", allOutputData.monthlyEnergyConsumptionSavings)
+					if (allOutputData.monthlyOtherTariffCharges && (allOutputData.monthlyOtherTariffCharges.some(v => v !== 0) || allOutputData.monthlyAdjustedOtherTariffCharges.some(v => v !== 0))) {
+						insertMetric("monthlySummaryTable","Fixed and Minimum Bill Charges ($)", allOutputData.monthlyOtherTariffCharges)
+						insertMetric("monthlySummaryTable","Adjusted Fixed and Minimum Bill Charges ($)", allOutputData.monthlyAdjustedOtherTariffCharges)
+					}
 					insertMetric("monthlySummaryTable","Total Cost of Service ($)", allOutputData.monthlyTotalCostService)
 					insertMetric("monthlySummaryTable","Adjusted Total Cost of Service ($)", allOutputData.monthlyTotalCostAdjustedService)
 					{% if member %}
@@ -682,6 +686,8 @@
 					"title":{"text":"", "verticalAlign":"top", "align":"right", "y":35, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
 						//{"name":"Net Benefits", "data": allOutputData.netCashflow, "color": "rgb(102,102,255)"},
+						...(allOutputData.savings_otherTariffCharges_allyears?.some(value => value !== 0)
+							? [{"name":"Change in Minimum Bill Charges","data":allOutputData.savings_otherTariffCharges_allyears}] : []),
 						//{"name":"Total Utility Savings", "data": allOutputData.savingsAllYears, "color": "green"},
 						{"name":"BESS Demand Savings", "data": allOutputData.savings_peakDemand_BESS_allyears, "color": "rgba(27,121,57,1)"},
 						{"name":"BESS Consumption Savings", "data": allOutputData.savings_consumption_BESS_allyears, "color": "rgba(27,121,57,0.5)"},
