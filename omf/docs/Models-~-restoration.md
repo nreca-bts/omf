@@ -205,6 +205,7 @@ With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, wi
 
 25. A table of simulation-constrained (SC) metrics for the whole system, for each microgrid, and for areas considered to be part of no microgrid. SC metrics are calculated for the course of the simulation, unlike their annual counterparts.
     * Columns: Microgrid, SC-SAIDI, SC-SAIFI, SC-CAIDI, SC-CAIFI, Loads Served.
+    * Disabled loads are excluded from load priorities, interruption indices, outage incidence and unserved energy.
     * Definitions, for the set of loads in the row: CS (customers served) = number of loads; CI (customer interruptions) = number of load shed actions; CMI (customer minutes interrupted) = total hours that loads are offline x 60; DCI (distinct customers interrupted) = number of loads offline at any point. SC-SAIDI = CMI / CS (minutes), SC-SAIFI = CI / CS, SC-CAIDI = CMI / CI (minutes), SC-CAIFI = CI / DCI. Loads Served is CS.
     * The columns "Est. People Served", "LCI of Average Load", and "Avg. Load Priorities modified by LCI" rely on locational data and only appear conditionally when the Use LCI dropdown in 9. is set to "Yes".
     * Est. People Served is the sum of the base crit scores (BCS) from the Load LCI Data file. LCI of Average Load is the percentile rank of the average locational crit score of the row's loads among all loads. Avg. Load Priorities modified by LCI is the mean merged priority of those loads.

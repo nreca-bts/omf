@@ -28,8 +28,10 @@ class RestorationResultsTests(unittest.TestCase):
         self.features = [{'geometry': {'type': 'Point', 'coordinates': [-103.5, 35.5]},
                           'properties': {'name': 'house'}}]
 
-    def replay(self):
+    def replay(self, microgrids=None):
         self.feeder.write_text(json.dumps({'tree': self.tree}))
+        if microgrids is None:
+            microgrids = dict(loadMgDict={'house': '1'}, obMgDict={'house': '1'}, busMgDict={'bus': '1'}, mgIDs={'1'})
         output = {
             'Simulation time steps': [0, 1, 2], 'Generator profiles': {}, 'Storage SOC (%)': {},
             'Voltages': {f'{name} voltage (p.u.)': [1, 1, 1] for name in ('Min', 'Mean', 'Max')},
@@ -40,7 +42,7 @@ class RestorationResultsTests(unittest.TestCase):
         (self.root / 'output.json').write_text(json.dumps(output))
         with patch.object(restoration.geo, 'omdGeoJson', return_value={'features': self.features}):
             return restoration.graphMicrogrid(str(self.root), self.feeder, None, self.customers, self.priorities,
-                                              {'house': '1'}, {'house': '1'}, {'bus': '1'}, {'1'}, {}, {}, {}, 'No')
+                                              **microgrids, loadLciDict={}, loadLcsDict={}, loadBcsDict={}, useLci='No')
 
     def test_utility_pricing_uses_hourly_unserved_energy_and_decimal_costs(self):
         result = self.replay()
@@ -90,6 +92,33 @@ class RestorationResultsTests(unittest.TestCase):
         self.priorities.write_text('{"House": 50}')
         merged = restoration.combineLoadPriorityWithLCI(self.root, names, self.priorities, lci, 0)
         self.assertEqual(json.loads(Path(merged).read_text()), {'house': 50})
+
+    def test_distinct_daily_shapes_keep_their_full_opendss_name(self):
+        for shape, expected in [('day', 4), ('day.retail', 6)]:
+            with self.subTest(shape=shape):
+                self.dss.write_text('new loadshape.day npts=3 interval=1 mult=(0.3,0.4,0.5)\n'
+                                    'new loadshape.day.retail npts=3 interval=1 pmult=(0.4 0.6 1)\n'
+                                    f'new load.house kw=10 daily="{shape}"\n')
+                self.assertEqual(self.replay()['lostKWh'], [0, expected, 0])
+
+    def test_disabled_loads_do_not_dilute_reliability_or_priority_weights(self):
+        self.tree['2'] = dict(name='Spare', object='load', parent='bus', enabled='No', kw='20')
+        self.feeder.write_text(json.dumps({'tree': self.tree}))
+        settings = self.root / 'settings.json'
+        settings.write_text('{"bus":{"bus":{"microgrid_id":"1"}}}')
+        scores = self.root / 'scores.json'
+        scores.write_text('{"load.spare":{"locational crit index":1,"locational crit score":5,"base crit score":8}}')
+        info = restoration.getMicrogridInfo(self.root, self.feeder, settings)
+        self.assertEqual(info['loadMgDict'], {'house': '1'})
+        self.assertEqual(restoration.getResComInfo(self.root, self.feeder, 'Yes', scores), (['house'], {}, {}, {}))
+
+        self.dss.write_text('new object=load.house kw=10\nnew object=load.spare kw=20 enabled=n\n')
+        self.features.append({'geometry': {'type': 'Point', 'coordinates': [-103.5, 35.5]},
+                              'properties': {'name': 'spare'}})
+        self.shed = [[], ['house', 'spare'], []]
+        result = self.replay(info)
+        self.assertEqual(result['lostKWh'], [0, 10, 0])
+        self.assertEqual(list(result['outageIncidenceFig'].data[0].y), [0, 0, 100, 0])
 
     def test_missing_customer_file_includes_loads_first_shed_after_hour_one(self):
         self.customers = None
