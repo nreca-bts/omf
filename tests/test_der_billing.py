@@ -175,6 +175,33 @@ class BillingTests(unittest.TestCase):
         self.assertAlmostEqual(bill['vbatResults_ac_consumption_savings_allyears'][0], .60)
         self.assertEqual(bill['vbatResults_hp_consumption_savings_allyears'][0], 0)
 
+    def test_thermal_dispatch_sees_battery_charging_at_the_meter(self):
+        # Both hours already import 10 kW. Adding a thermal charge in the
+        # first hour to shed load in the second would raise the billed peak.
+        load, charge = np.zeros(8760), np.zeros(8760)
+        load[1], charge[0] = 10, 10
+        with patch.object(der.vb, 'pyVbat', return_value=(load, charge, charge)):
+            bill = self.bill(der, load, np.zeros(8760), None, charge=charge, load_type_ac='1',
+                             set_random_numbers='Yes')
+        self.assertEqual(bill['adjustedDemand'][:2], [10, 10])
+        self.assertEqual(bill['monthlyPeakDemandSavings'][0], 0)
+
+    def test_lower_priority_fleet_can_charge_earlier_with_thermal_decay(self):
+        # AC can only charge in hour 1. HP can also use hour 0. Both
+        # return to neutral after serving a 10 kW peak in hour 2.
+        load, shed, store = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[2], shed[2], store[:2] = 10, 1, 1
+        charge = store.copy()
+        charge[0] = 0
+        capacity = 1 / np.log(2)  # 50% retention per hour with R = 1
+        with patch.object(der.vb, 'pyVbat', side_effect=[(shed, charge, store), (shed, store, store)]):
+            bill = self.bill(der, load, np.zeros(8760), None, load_type_ac='1', load_type_hp='2',
+                             capacitance_ac=capacity, capacitance_hp=capacity,
+                             resistance_ac='1', resistance_hp='1', set_random_numbers='Yes')
+        self.assertEqual(bill['adjustedDemand'][:3], [1, 1, 10 - .50 - .25])
+        self.assertAlmostEqual(bill['vbatResults_ac_peakDemand_savings_allyears'][0], .50 * 50)
+        self.assertAlmostEqual(bill['vbatResults_hp_peakDemand_savings_allyears'][0], .25 * 50)
+
     def test_member_pays_thermal_upkeep_even_when_idle(self):
         with patch.object(der.vb, 'pulpFunc', return_value=([0] * 8760, [0] * 8760, '1')):
             bill = self.bill(der, np.full(8760, 4.), np.zeros(8760), None, perspective='member',

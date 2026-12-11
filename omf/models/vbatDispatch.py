@@ -111,9 +111,12 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	for i in range(1, 8760):
 		model += VBenergy[i] == alpha * VBenergy[i-1] + VBpower[i]
 
+	# DER studies separate the load available to shed from the billed load,
+	# which also includes battery and higher-priority thermal charging.
+	meterDemand = inputDict.get('meterDemand', demand)
 	for month, (s, f) in zip(range(12), monthHours):
 		for i in range(s, f):
-			model += pDemand[month] >= demand[i] + VBpower[i]
+			model += pDemand[month] >= meterDemand[i] + VBpower[i]
 
 	status = model.solve(cbc_solver)
 	if status != pulp.LpStatusOptimal:
@@ -183,6 +186,9 @@ def work(modelDir, inputDict):
 
 	P_lower, P_upper, E_UL = list(P_lower), list(P_upper), list(E_UL)
 
+	for hour in inputDict.get('reservedChargeHours', []):
+		P_upper[hour] = 0
+
 	# The stacked LP reports grid power, while monthly dispatch reports shed load.
 	out["minPowerSeries"] = [-x for x in (P_lower if stacked else P_upper)]
 	out["maxPowerSeries"] = P_upper if stacked else P_lower
@@ -206,6 +212,7 @@ def work(modelDir, inputDict):
 		out["VBpower"] = VBpower
 		out["dispatch_number"] = [len([p for p in VBpower[s:f] if p != 0]) for (s, f) in monthHours]
 
+		demand = inputDict.get('meterDemand', demand)
 		peakDemand = [max(demand[s:f]) for s, f in monthHours] 
 		energyMonthly = [sum(demand[s:f]) for s, f in monthHours]
 		demandAdj = [d-p for d, p in zip(demand, out["VBpower"])]

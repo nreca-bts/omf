@@ -193,55 +193,6 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 			costs[month] += cost
 	return costs, peaks, billed
 
-def adjust_charging_and_discharging(df, priority_order, available_priority_tech):
-	"""
-	Adjusts the charging and discharging arrays for TESS technologies that compete for charge time.
-	When two or more TESS technologies compete for charge time at a given hour, the highest priority tech will prevail. All other low priority tech will have the charge (kW) set to zero, and subsequent discharge will be removed to reflect the amount of charge that was removed.
-
-	Inputs:
-	- df (dataFrame): Contains the hourly charging, discharging, and total power columns for each TESS technology for an entire year.
-	- priority_order (dict): Priority order mapping between the tech name and the priority number with 0 corresponding to the highest priority technology (e.g. {vbatResults_wh_charging: 0, vbatResults_ac_charging: 1}).
-
-	Outputs:
-	- df (dataFrame): Contains the adjusted hourly charging, discharging, and total power for each TESS technology based on the charge priorization scheme.
-	
-	"""
-	for index in df.index:
-		competing_technologies = [tech for tech in available_priority_tech if df.at[index, tech] > 0]
-
-		if len(competing_technologies) > 1:
-			## Identify the highest priority technology
-			highest_priority_tech = sorted(competing_technologies, key=lambda x: priority_order[x])[0]
-			charge_removal_amounts = {tech: df.at[index, tech] for tech in competing_technologies if tech != highest_priority_tech}
-
-			## Process lower priority technologies
-			for tech, amount in charge_removal_amounts.items():
-				discharge_col_name = tech.replace('charging', 'discharging')
-				df.at[index, tech] = 0  ## Set charge to zero at the current index
-
-				## Accumulate the amount of discharge to be removed
-				total_charge_removed = amount
-
-				## Iterate through subsequent indices to remove the discharge up to and including the amount of charge that was removed
-				next_index = index + 1
-				while total_charge_removed > 0 and next_index < len(df):
-					current_discharging = df.at[next_index, discharge_col_name]
-					if current_discharging > 0:
-						if current_discharging <= total_charge_removed:
-							total_charge_removed -= current_discharging
-							df.at[next_index, discharge_col_name] = 0  ## Remove all discharge
-						else:
-							df.at[next_index, discharge_col_name] -= total_charge_removed
-							total_charge_removed = 0  ## Discharge removal met
-					next_index += 1
-
-	## Update the total power for each technology
-	for tech in available_priority_tech:
-		discharge_col_name = tech.replace('charging', 'discharging')
-		total_power_col_name = tech.replace('charging', 'totalpower')
-		df[total_power_col_name] = df[discharge_col_name] - df[tech]  ## New total power (after priority adjustments) = discharge - charge 
-	return df
-
 def _programNpv(discountRate, netCashFlow, recurringSavings):
 	"""Discount constant annual operating savings at year end, keeping upfront and replacement costs on their dates."""
 	# Chart bar zero includes the first operating year. Move one year's net savings to the final year.
@@ -593,6 +544,7 @@ def work(modelDir, inputDict):
 	# shed. Neither a battery's charging load nor another thermal device's charge
 	# is part of the original load available to the next device.
 	remainingLoad = np.maximum(0., np.asarray(demand) - BESS - generator)
+	thermalCharging = np.zeros(len(demand))
 	thermal_variables=['load_type','number_devices','power','capacitance','resistance','cop','setpoint','deadband','TESS_subsidy_ongoing','TESS_subsidy_onetime','random_seed_PuLP']
 	if member: ## The member pays for its devices' retrofits
 		thermal_variables += ['unitDeviceCost','unitUpkeepCost']
@@ -616,6 +568,11 @@ def work(modelDir, inputDict):
 			inputDict_vbatDispatch['demandCurveDataFileName'] = thermalDemandFiles[suffix]
 			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
 
+			# The peak includes previous charging, but only remainingLoad can be shed.
+			# Enforce WH > AC > HP before solving to preserve thermal energy balance.
+			inputDict_vbatDispatch['meterDemand'] = (remainingLoad + grid_charging_BESS + thermalCharging).tolist()
+			inputDict_vbatDispatch['reservedChargeHours'] = np.flatnonzero(thermalCharging > 0).tolist()
+
 			## Save the vbatDispatch inputs
 			with open(pJoin(modelDir, 'vbatDispatch_inputs'+suffix+'.json'), 'w') as jsonFile:
 				json.dump(inputDict_vbatDispatch, jsonFile)
@@ -623,6 +580,7 @@ def work(modelDir, inputDict):
 			## Run vbatDispatch for the thermal device
 			vbatResults = vb.work(modelDir,inputDict_vbatDispatch)
 			remainingLoad = np.maximum(0., remainingLoad - np.maximum(0., vbatResults['VBpower']))
+			thermalCharging -= np.minimum(0., vbatResults['VBpower'])
 			
 			## Update the vbatResults to include subsidies (for easier usage later)
 			vbatResults['TESS_subsidy_onetime'] = float(inputDict_vbatDispatch['TESS_subsidy_onetime'])*int(inputDict['number_devices'+suffix])
@@ -644,38 +602,6 @@ def work(modelDir, inputDict):
 
 			## Store the results in all_device_results dictionary
 			single_device_results['vbatResults'+suffix] = vbatResults
-
-	########################################################################################################################
-	## Enact charge prioritization of TESS devices when there is competition for charge time
-	## NOTE: This is hard-coded for the following TESS tech priority order: WH > AC > HP
-	## NOTE: This prioritization is meant to account for the TESS tech competing for charge time (due to the decoupled 
-	## nature of vbatDispatch runs, where only one kind of thermal tech can be specified in a given run. This can create a 
-	## larger, more expensive peak demand when 2+ thermal technologies want to charge at the same time.
-	########################################################################################################################
-	vbat_power_df = pd.DataFrame(index=None)
-	charging_devices = []
-
-	## Separate out the charging and discharging arrays for each TESS device enabled by the user
-	for device_name in single_device_results:
-		single_device_vbatPower = single_device_results[device_name]['VBpower']
-		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
-		single_device_vbatPower_series.replace(-0.0, 0.0, inplace=True)
-		charge_component = single_device_vbatPower_series.where(single_device_vbatPower_series < 0.0, 0.0) * -1.0
-		discharge_component = single_device_vbatPower_series.where(single_device_vbatPower_series > 0.0, 0.0)
-		vbat_power_df[device_name + '_totalpower'] = single_device_vbatPower_series
-		vbat_power_df[device_name + '_charging'] = charge_component.replace(-0.0, 0.0)
-		vbat_power_df[device_name + '_discharging'] = discharge_component
-		charging_devices.append(device_name + '_charging') ## record the names of the TESS technologies that will be charging
-		
-	## Among the TESS devices available to charge, sort the devices according to the priority order.
-	priority_tech = ['vbatResults' + suffix + '_charging' for suffix in thermal_suffixes]
-	available_priority_tech = [tech for tech in priority_tech if tech in charging_devices]
-
-	## Create a priority order mapping between the tech name (str) and an integer (0,1,2) so Python can work with it
-	priority_order = {key: i for i, key in enumerate(priority_tech)}
-
-	## The adjusted dataframe for all TESS technolgies based on the priority charging order
-	adjusted_vbat_power_df = adjust_charging_and_discharging(vbat_power_df, priority_order, available_priority_tech)
 
 	########################################################################################################################
 	## Individual and combined Thermal Energy Storage System (TESS) technology calculations 
@@ -712,8 +638,7 @@ def work(modelDir, inputDict):
 	thermal_device_savings = {}
 	## Combine all thermal device variable data for plotting
 	for device_result in single_device_results:
-		single_device_vbatPower = adjusted_vbat_power_df[device_result+'_totalpower']
-		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
+		single_device_vbatPower = single_device_results[device_result]['VBpower']
 		combined_device_results['vbatPower'] = [sum(x) for x in zip(combined_device_results['vbatPower'], single_device_vbatPower)]
 		combined_device_results['vbatMinEnergyCapacity'] = [sum(x) for x in zip(combined_device_results['vbatMinEnergyCapacity'], single_device_results[device_result]['minEnergySeries'])]
 		combined_device_results['vbatMaxEnergyCapacity'] = [sum(x) for x in zip(combined_device_results['vbatMaxEnergyCapacity'], single_device_results[device_result]['maxEnergySeries'])]
@@ -740,7 +665,7 @@ def work(modelDir, inputDict):
 	## Calculate the subsidies, compensation rate, and consumption cost (kWh) for each individual thermal tech device
 	## NOTE: This loop must come after the calculation of the combined TESS devices in order to correctly calculate the single_device_vbat_discharge/charge components
 	for device_result in single_device_results:
-		single_device_vbatPower = adjusted_vbat_power_df[device_result+'_totalpower']
+		single_device_vbatPower = single_device_results[device_result]['VBpower']
 		single_device_vbatPower_series = pd.Series(single_device_vbatPower)
 		single_device_vbat_discharge_component = single_device_vbatPower_series.where(combined_TESS_vbatPower_series >= 0, 0) ##positive values = discharging 
 		single_device_vbat_charge_component = single_device_vbatPower_series.where(combined_TESS_vbatPower_series < 0, 0) ##negative values = charging
