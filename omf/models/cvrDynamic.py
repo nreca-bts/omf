@@ -8,7 +8,7 @@ month's average and peak load.
 """
 
 import json, os, shutil, math, base64, html, calendar
-from datetime import datetime as dt, timedelta
+from datetime import datetime as dt
 from os.path import join as pJoin
 from matplotlib import pyplot as plt
 # OMF feeder
@@ -311,7 +311,6 @@ def work(modelDir,inputDict):
 	plt.savefig(pJoin(modelDir,'capacitorSwitch.png'))
 	#plt.show()
 	#monetization
-	simFormattedDate = dt.strptime(simStartDate, '%Y-%m-%d')
 	timestamps = [stamp[:19] for stamp in output['Zregulator.csv']['# timestamp']]
 	if timestamps != [stamp[:19] for stamp in output1['NewZregulator.csv']['# timestamp']]:
 		raise ValueError('Baseline and controlled regulator timestamps must match.')
@@ -363,36 +362,30 @@ def work(modelDir,inputDict):
 	outData['energyLostDollars'] = energyLostDollars
 	outData['lossRedDollars'] = lossRedDollars
 	outData['peakSaveDollars'] = peakSaveDollars
-	# Generate warnings
-	#TODO: Timezone adjustment
-	try:
-		# Check if times for simulation and scada match.
-		scadaDates = []
-		with open(pJoin(modelDir,'subScadaCalibrated1.player'),'r') as scadaFile:
-			for line in scadaFile:
-				(date,val) = line.split(',')
-				scadaDates.append(str(date))
-		simFormattedEndDate = simFormattedDate + timedelta(hours=HOURS)
-		scadaStartDate = dt.strptime(scadaDates[0].split(' PST')[0],"%Y-%m-%d %H:%M:%S")
-		scadaEndDate = dt.strptime(scadaDates[len(scadaDates)-1].split(' PST')[0],"%Y-%m-%d %H:%M:%S")
-		beginRange = (scadaStartDate - simFormattedDate).total_seconds()
-		endRange = (scadaEndDate - simFormattedEndDate).total_seconds()
-		# Check if houses exist.
-		housesExist, voltageNodeExists = False, False
-		for key in localTree:
-			if localTree[key].get('object','') == 'house': housesExist = True
-			if localTree[key].get('name','') == str(inputDict.get('voltageNodes', 0)): voltageNodeExists = True
-		if (beginRange > 0.0 or endRange < 0.0) and not housesExist:
-			outData['warnings'] = '<strong>WARNING:</strong> The simulation dates entered are not compatible with the scada curve in the feeder.'
-		# Check if voltage node exists.
-		if not voltageNodeExists:
-			if outData.get('warnings','') != '':
-				previousWarning = outData['warnings']
-				outData['warnings'] = previousWarning + ' The voltage node: ' + html.escape(str(inputDict.get('voltageNodes', 0))) + ' does not exist in the feeder.'
-			else: outData['warnings'] = '<strong>WARNING:</strong> The voltage node <i>' + html.escape(str(inputDict.get('voltageNodes', 0))) + '</i> does not exist in the feeder.'
-	except:
-		pass
+	warnings = _scadaWarnings(localTree, attachments, timestamps, inputDict.get('voltageNodes', ''))
+	if warnings:
+		outData['warnings'] = '<strong>WARNING:</strong> ' + ' '.join(warnings)
 	return outData
+
+
+def _scadaWarnings(tree, attachments, timestamps, voltageNode):
+	"""Check the active calibration player against the hours actually recorded."""
+	player = next((obj for obj in tree.values() if obj.get('object') == 'player'
+		and obj.get('name', '').strip('"\'') == 'scadaLoads'), None)
+	if not player:
+		return []
+	profile = attachments.get(player.get('file', '').strip('"\''), '')
+	warnings = []
+	if isinstance(profile, str) and not any(obj.get('object') == 'house' for obj in tree.values()):
+		# GridLAB-D timestamps include the feeder zone. OMF calibration files
+		# use the same local clock, with or without the zone abbreviation.
+		dates = [line.strip()[:19] for line in profile.splitlines() if ',' in line and line.lstrip()[:1].isdigit()]
+		if dates and (timestamps[0] < dates[0] or timestamps[-1] > dates[-1]):
+			warnings.append('The simulation includes hours outside the feeder’s SCADA data.')
+	if not any(obj.get('name') == voltageNode for obj in tree.values()):
+		warnings.append(f'The voltage node <i>{html.escape(str(voltageNode))}</i> does not exist in the feeder.')
+	return warnings
+
 
 def _quickEstimate(modelDir, inputDict, tree, attachments):
 	''' Estimate monthly CVR savings from monthly average and peak loads (W). Solve the feeder at ten load levels with the
