@@ -197,7 +197,7 @@ Data table of value outputs from the MoHCA algorithm based on AMI data. Columns:
 
 ### Model-Based Outputs
 
-The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a 3-phase, unity power factor generator at that bus. The generator starts at 1 kW and doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is a voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation.
+The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a unity power factor generator on the energized phases at that bus. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is a voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation.
 
 The runtime of the model-based calculation is shown first.
 
@@ -207,7 +207,7 @@ Bar graph of the hosting capacity (`max_kw`, the largest generator size in kW th
 Data table of value outputs from the Model Based or Traditional Hosting Capacity algorithm. Columns:
 
 * `bus`: load bus name.
-* `max_kw`: hosting capacity in kW. A value of 1 with a limit flag set means a violation already occurred at 1 kW, so the hosting capacity is below 1 kW.
+* `max_kw`: hosting capacity in kW. A violation on the first trial triggers bisection down toward zero. Zero means no positive capacity was found at the search resolution.
 * `reached_max`: True when a violation was found at or below Maximum kW Tested. False when no violation occurred up to Maximum kW Tested; `max_kw` then equals Maximum kW Tested and the true hosting capacity is at least that value.
 * `thermally_limited`: True when the limiting violation was an overload.
 * `voltage_limited`: True when the limiting violation was a voltage above 1.05 pu.
