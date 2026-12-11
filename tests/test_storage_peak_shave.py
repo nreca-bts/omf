@@ -122,6 +122,14 @@ class StorageResultsTests(unittest.TestCase):
                 self.assertIsNone(out['LCOE'])
                 self.assertIsNone(out['SPP'])
 
+    def test_export_only_feeder_has_no_import_peak_to_shave(self):
+        loads = ([-5] + [-15] * 23) * 365
+        out = self.run_storage(loads, mode='peakShave', dispatchStrategy='optimal')
+        self.assertEqual(out['benefitMonthly'], [0] * 12)
+        self.assertEqual(out['monthlyDemand'], [0] * 12)
+        self.assertEqual(out['monthlyDemandRed'], [0] * 12)
+        self.assertEqual(out['cycleEquivalents'], 0)
+
     def test_optimal_dispatch_shaves_only_the_fractional_peak(self):
         loads = [100] * 8760
         loads[1] = 100.5
