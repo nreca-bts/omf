@@ -2331,7 +2331,8 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 				b[0] - a[0] != step for a, b in zip(samples, samples[1:])):
 			raise ValueError('SCADA readings must be spaced one hour or one minute apart.')
 		simLengthUnits = 'hours' if step == dt.timedelta(hours=1) else 'minutes'
-		simStartDate = {'Date': samples[0][0], 'timeZone': 'PST'}
+		# The uploaded timestamps are local to the feeder clock. GridLAB-D resolves its time zone.
+		simStartDate = {'Date': samples[0][0]}
 		# omfCalibrate adds the warm-up steps back when setting the simulation clock.
 		simLength = len(samples) - trim
 		solver = 'FBS'
@@ -2344,10 +2345,8 @@ def _background_scada_loadshape(owner, modelName, feederName, loadName):
 		shutil.copy2(feederPath, feederPath + '.backup')
 		os.replace(calibrated, feederPath)
 	except Exception as error:
-		#errorString = ''.join(error)
 		with locked_open(os.path.join(modelDir, 'error.txt'), 'w') as errorFile:
-		 	errorFile.write('The CSV used is incorrectly formatted. Please refer to the OMF Wiki for CSV formatting information. '
-				'The Wiki can be access by clicking the Help button on the toolbar.')
+			errorFile.write(str(error) if isinstance(error, ValueError) else 'SCADA calibration failed. Check the feeder and uploaded measurements.')
 	os.remove(pid_filepath)
 
 
