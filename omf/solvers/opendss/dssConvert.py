@@ -408,7 +408,7 @@ def evilDssTreeToGldTree(dssTree):
 				}
 				bus_with_coords.append(ob['bus'])
 			elif ob['!CMD'] == 'new':
-				obtype, name = ob['object'].split('.')
+				obtype, name = ob['object'].split('.', 1)
 				if 'bus1' in ob and 'bus2' in ob:
 					# line-like object. includes reactors.
 					fro, froCode = _splitBus(ob['bus1'])
@@ -430,21 +430,20 @@ def evilDssTreeToGldTree(dssTree):
 					bb = bb.replace(']','').replace('[','').split(',')
 					b1 = bb[0]
 					fro, froCode = _splitBus(b1)
-					ob['!FROCODE'] = froCode
 					b2 = bb[1]
 					to, toCode = _splitBus(b2)
-					ob['!TOCODE'] = toCode
 					gldobj = {
 						'object': obtype,
 						'name': name,
 						'from': fro,
-						'to': to
+						'to': to,
+						'!FROCODE': froCode, '!TOCODE': toCode
 					}
 					bus_names.extend([fro, to])
 					if len(bb)==3:
 						b3 = bb[2]
 						to2, to2Code = _splitBus(b3)
-						ob['!TO2CODE'] = to2Code
+						gldobj['!TO2CODE'] = to2Code
 						gldobj['to2'] = to2
 						bus_names.append(to2)
 					gldTree[str(g_id)] = gldobj
@@ -463,11 +462,11 @@ def evilDssTreeToGldTree(dssTree):
 				elif 'bus1' in ob and 'bus2' not in ob:
 					#load-like object, alternate syntax
 					bus_root, connCode = _splitBus(ob['bus1'])
-					ob['!CONNCODE'] = connCode
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'parent': bus_root,
+						'!CONNCODE': connCode
 					}
 					bus_names.append(bus_root)
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus1','!CMD'])
@@ -494,7 +493,7 @@ def evilDssTreeToGldTree(dssTree):
 					}
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','!CMD'])
 			elif ob.get('object','').split('.')[0]=='vsource' and 'bus1' in ob:
-				obtype, name = ob['object'].split('.')
+				obtype, name = ob['object'].split('.', 1)
 				conn, connCode = _splitBus(ob.get('bus1'))
 				gldTree[str(g_id)] = {
 					'object': obtype,
@@ -724,7 +723,7 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					'y': ob['latitude']
 				}
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'line':
+			elif 'from' in ob and 'to' in ob and ob.get('object') != 'transformer':
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],
@@ -750,16 +749,6 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					new_ob['windings'] = ob['windings'] # This is required to ensure correct order (because the 'windings' property triggers memory allocation and resets everything to default values)
 				new_ob['buses'] = buses # 'buses' must come after 'windings', if existing.
 				_extend_with_exc(ob, new_ob, exclist)
-				dssTree.append(new_ob)
-			elif ob.get('object') == 'reactor':
-				#TODO: this block of code is same as for 'line' above. Consider combining.
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob['name'],
-					'bus1': ob['from'] + ob.get('!FROCODE',''),
-					'bus2': ob['to']+ ob.get('!TOCODE',''),
-				}
-				_extend_with_exc(ob, new_ob, ['!CMD','from','to','name','object','latitude','longitude','!FROCODE', '!TOCODE'])
 				dssTree.append(new_ob)
 			elif ob.get('object') == 'regcontrol':
 				new_ob = {
@@ -853,48 +842,25 @@ def dssToOmd(dssFilePath, omdFilePath, RADIUS=0.0002, write_out=True):
 	#TODO: derive sensible RADIUS from lat/lon numbers.
 	tree = dssToTree(dssFilePath)
 	evil_glm = evilDssTreeToGldTree(tree)
-	name_map = _name_to_key(evil_glm)
-	# print(name_map)
+	# A bus, a line, and a meter may all have the same DSS name.
+	objects = {(row['object'], row['name']): row for row in evil_glm.values()}
 	for ob in evil_glm.values():
-		ob_name = ob.get('name','')
-		ob_type = ob.get('object','')
-		if 'parent' in ob:
-			parent_name = ob['parent']
-			if ob_type == 'capcontrol':
-				cap_name = ob['capacitor']
-				cap_id = name_map[cap_name]
-				if 'parent' in evil_glm[cap_id]:
-					parent_name = evil_glm[cap_id]['parent']
-				else:
-					parent_name = ob['parent']
-			if ob_type == 'energymeter':
-				short_parent_name = parent_name.split('.')[1]
-				parent_id = name_map[short_parent_name]
-				if 'parent' in evil_glm[parent_id]:
-					parent_name = evil_glm[parent_id]['parent']
-				elif evil_glm[parent_id].get('object','') == 'line':
-					from_name = evil_glm[parent_id].get('from', None)
-					to_name = evil_glm[parent_id].get('from', None)
-					if from_name is not None:
-						parent_name = from_name
-					elif to_name is not None:
-						parent_name = to_name
-					else:
-						parent_name = ob['parent']
-			# Only do child movement if RADIUS > 0.
-			if RADIUS > 0:
-				if name_map.get(parent_name): # Dss files without explicity set bus coords will break on this function without this line.
-					# get location of parent object.
-					parent_loc = name_map[parent_name]
-					parent_ob = evil_glm[parent_loc]
-					parent_lat = parent_ob.get('latitude', None)
-					parent_lon = parent_ob.get('longitude', None)
-					# place randomly on circle around parent.
-					angle = random.random()*3.14159265*2;
-					x = math.cos(angle)*RADIUS;
-					y = math.sin(angle)*RADIUS;
-					ob['latitude'] = str(float(parent_lat) + x)
-					ob['longitude'] = str(float(parent_lon) + y)
+		if RADIUS <= 0 or 'parent' not in ob:
+			continue
+		parent = ob['parent']
+		if ob['object'] == 'capcontrol':
+			capacitor = objects.get(('capacitor', ob['capacitor']), {})
+			parent = capacitor.get('parent', capacitor.get('from'))
+		elif ob['object'] in ('energymeter', 'monitor'):
+			target = objects.get(tuple(parent.split('.', 1)), {})
+			terminal = str(ob.get('terminal', '1'))
+			endpoint = {'1': 'from', '2': 'to', '3': 'to2'}.get(terminal)
+			parent = target.get(endpoint, target.get('parent'))
+		bus = objects.get(('bus', parent))
+		if bus is not None:
+			angle = random.random() * 2 * math.pi
+			ob['latitude'] = str(float(bus['latitude']) + math.cos(angle) * RADIUS)
+			ob['longitude'] = str(float(bus['longitude']) + math.sin(angle) * RADIUS)
 	if write_out:
 		evilToOmd(evil_glm, omdFilePath)
 	return evil_glm
