@@ -127,3 +127,18 @@ class VoltageMapTests(unittest.TestCase):
                 draw.assert_not_called()
             self.assertFalse((Path(tmp) / 'voltDump.csv').exists())
             self.assertFalse((Path(tmp) / 'currDump.csv').exists())
+
+    def test_offline_or_zero_output_inverter_cannot_offset_the_load(self):
+        self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        self.tree['3'].update(object='switch')
+        self.tree['4'].update(phases='AN', constant_power_A='14400')
+        self.tree['5'] = dict(object='meter', name='site', parent='b', phases='AN', nominal_voltage='7200')
+        self.tree['6'] = dict(object='inverter', name='pv', parent='site', phases='AN', P_Out='7200',
+                              generator_status='ONLINE')
+        with tempfile.TemporaryDirectory() as folder:
+            for snapshot, expected in [({}, 1), ({'pv.generator_status': 'OFFLINE'}, 2),
+                                       ({'pv.VA_Out': 0j}, 2), ({'pv.VA_Out': 3600}, 1.5)]:
+                with self.subTest(snapshot=snapshot):
+                    (_, _, currents, _, _), _ = model.solveOpenDss({'tree': self.tree}, folder, values=snapshot)
+                    self.assertAlmostEqual(currents['line'][0], expected, places=4)

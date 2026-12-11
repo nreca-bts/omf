@@ -151,13 +151,25 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None):
 	# GridLAB-D holds a delta secondary's zero-sequence voltage at zero; this reactor gives OpenDSS the same reference.
 	out += [f'new object=reactor.{_dssName(bus + "_ground", names)} phases=3 bus1={bus} z1=[1000000,0] z0=[0,0.001]'
 		for bus in sorted(deltaBuses)]
-	generators = {name: ob for name, ob in obs.items() if ob['object'] == 'inverter' and ob.get('parent') in nodes
-		and (_cplx(ob, 'VA_Out') or _num(ob, 'P_Out') or _num(ob, 'Q_Out'))}
-	for name, ob in generators.items():
-		# Inverter output (VA_Out, or P_Out and Q_Out) as a constant-power generator on the phases of its parent meter,
-		# which GridLAB-D's inverter adopts in place of its own.
+	generators = set()
+	for name, ob in obs.items():
+		if ob['object'] != 'inverter' or ob.get('parent') not in nodes:
+			continue
+		# Offline devices and explicit zero-output snapshots are known to contribute
+		# nothing. A stored P_Out setpoint must not turn either back on.
+		if ob.get('generator_status', '').upper() == 'OFFLINE':
+			generators.add(name)
+			continue
+		power = _cplx(ob, 'VA_Out')
+		if not power and name + '.VA_Out' not in values:
+			power = complex(_num(ob, 'P_Out'), _num(ob, 'Q_Out'))
+			if not power:
+				continue  # No output was specified. Include it in the warning below.
+		generators.add(name)
+		if not power:
+			continue
+		# GridLAB-D's inverter adopts the phases of the parent meter.
 		parent = nodes[ob['parent']]
-		power = _cplx(ob, 'VA_Out') or complex(_num(ob, 'P_Out'), _num(ob, 'Q_Out'))
 		wired = '12' if 'S' in parent.get('phases', '').upper() else _phases(parent)
 		kv = base[roots[ob['parent']]] * (2 if wired == '12' else 3 ** 0.5 if len(wired) > 1 else 1) / 1000
 		out.append(f"new object=generator.{_dssName(name, names)} phases={1 if wired == '12' else len(wired)} "
