@@ -183,7 +183,7 @@ The purchase is a cash outflow at year 0. At the end of each operating year, net
 
 - ROI divides total undiscounted net cash flow by installation plus lifetime O&M costs. Zero total cost gives **N/A**.
 - NPV discounts each operating year's net cash flow to year 0 and subtracts the purchase cost.
-- IRR is the discount rate that makes NPV zero. An undefined IRR displays as **N/A**.
+- IRR is the discount rate that makes NPV zero. An undefined IRR displays as **N/A**. If cash flow changes sign more than once, several rates may give zero NPV. The report shows all of them. Use NPV at your discount rate to evaluate such projects. The raw output lists the rates as fractions in `irrRates` and retains the one closest to zero in `IRR` for compatibility.
 
 The model uses unrounded cash flows for all three metrics.
 
@@ -226,7 +226,7 @@ The model uses unrounded cash flows for all three metrics.
 **4. Financing structures.** Each option adds the Distribution Adder times annual MWh to the co-op's costs.
 
 - Direct Loan: a 25-year level annual payment on the Installed System Cost at the Loan Interest Rate.
-- NCREBs Financing: semiannual level payments over 22 years (44 periods) at 1.1 x the NCREB rate. They are offset by a credit equal to 70% of the interest computed at the NCREB rate. No financing cost is charged in years 23 to 25.
+- NCREBs Financing: semiannual level payments over 22 years (44 periods) at 1.1 x the NCREB rate. Each half-year, the credit equals 70% of the opening principal times half the annual NCREB rate. The outstanding principal follows the actual borrowing rate and payments. No financing cost is charged in years 23 to 25.
 - Lease Buyback: 12 annual lease payments, each equal to the Installed System Cost divided by the 12-year annuity factor at the Lease Buyback Rate. The rate is reduced by 2.61 percentage points in years 10 to 12. A buyout of 20% of the Installed System Cost is paid in year 12. There are no lease payments in years 13 to 25.
 - Tax Equity Flip: a special-purpose entity owns the plant for six years.
   - The tax-equity investor contributes 53% of the Installed System Cost. The co-op contributes 47%, financed over 25 years at a fixed 2.7%.

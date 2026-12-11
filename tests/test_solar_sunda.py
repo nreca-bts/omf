@@ -87,3 +87,18 @@ class UtilityScaleSolarTests(unittest.TestCase):
                                   ('nonInverterEfficiency', '101', 'Non-Inverter Efficiency')]:
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, label):
                 self.run_plant(**{key: value})
+
+    def test_ncreb_reimbursement_follows_the_actual_bond_balance(self):
+        # Without discounting the lifetime credit is 70% of the loan's
+        # interest scaled from the borrowing rate to the Treasury rate.
+        inputs = dict(discRate='0', loanRate='0', degradation='0')
+        base = self.run_plant(NCREBRate='0', **inputs)
+        self.assertAlmostEqual(base['levelCostNCREB'], base['levelCostDirect'])
+        out = self.run_plant(NCREBRate='4.06', **inputs)
+        principal = out['totalCost']
+        r = 1.1 * .0406 / 2
+        payment = principal * r / (1 - (1 + r)**-44)
+        interest = 44 * payment - principal
+        net_interest = interest * (1 - .70 / 1.1)
+        self.assertAlmostEqual((out['levelCostNCREB'] - out['levelCostDirect']) * 25 * 1752,
+                               net_interest)

@@ -70,3 +70,18 @@ class SolarCashFlowTests(unittest.TestCase):
         self.assertEqual(dark['percentClipped'], 0)
         self.assertEqual(dark['ROI'], -1)
         self.assertIsNone(dark['IRR'])
+
+    def test_nonuniform_credits_can_produce_multiple_returns(self):
+        result = self.simulate(retailCost='0', installCost='100', omCost='132', srecCashFlow='362')
+        self.assertEqual(result['netCashFlow'], [-100, 230, -132])
+        self.assertAlmostEqual(result['IRR'], .1)  # legacy single-rate output
+        self.assertEqual(len(result['irrRates']), 2)
+        for actual, expected in zip(result['irrRates'], [.1, .2]):
+            self.assertAlmostEqual(actual, expected)
+            self.assertAlmostEqual(-100 + 230 / (1 + actual) - 132 / (1 + actual)**2, 0)
+
+    def test_repeated_irr_is_one_rate(self):
+        result = self.simulate(retailCost='0', installCost='100', omCost='121', srecCashFlow='341')
+        self.assertEqual(result['netCashFlow'], [-100, 220, -121])
+        self.assertEqual(len(result['irrRates']), 1)
+        self.assertAlmostEqual(result['IRR'], .1)
