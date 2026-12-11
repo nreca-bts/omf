@@ -5,7 +5,7 @@ computations, Short Circuit Analysis, and Effective Grounding Screenings. It sol
 a GridLAB-D feeder in OpenDSS as snapshots at peak and minimum load, with the DER on
 and off, and not as a time series analysis.
 """
-import json, os, shutil, math, random, copy, base64, warnings
+import csv, json, os, shutil, math, random, copy, base64, warnings
 from os.path import join as pJoin
 import networkx as nx
 from matplotlib import pyplot as plt
@@ -48,6 +48,24 @@ def _minimumLoadValues(tree):
 			# At fixed voltage, load varies inversely with series impedance and directly with admittance.
 			values[f'{name}.{prop}'] = value / factor if field in ('impedance', 'constant_impedance') else value * factor
 	return values
+
+
+def _applyLoadFile(tree, text):
+	"""Replace the specified line-to-line demand, leaving the two leg loads intact."""
+	for row in csv.reader(text.splitlines()):
+		if not row or (len(row) == 1 and not row[0].strip()):
+			continue
+		if len(row) != 2:
+			raise ValueError('Each load file row needs a triplex object key and a power value.')
+		key, value = (item.strip() for item in row)
+		ob = tree.get(key, {})
+		kind = ob.get('object', '').split(':')[0]
+		if kind not in ('triplex_node', 'triplex_meter', 'triplex_load') or not value:
+			raise ValueError(f'Load file row for {key} needs a triplex object key and a power value.')
+		# A nonzero ZIP base replaces constant power in the converter.
+		ob.pop('base_power_12', None)
+		prop = 'constant_power_12' if kind == 'triplex_load' else 'power_12'
+		ob[prop] = value
 
 
 def work(modelDir, inputDict):
@@ -135,25 +153,13 @@ def work(modelDir, inputDict):
 	for loadCondition in ['Peak', 'Min']:
 		loadValues = {}
 
-		# if a peak load file is provided, use it to set peak loads in the tree
-		if (loadCondition == 'Peak') and (peakLoadData != ''):
-			for data in peakLoadData.split('\n'):
-				if str(data) != '':
-					key = data.split(',')[0]
-					val = data.split(',')[1]
-					tree[key]['power_12'] = val
-		
-		elif (loadCondition == 'Min'):
-			# if a min load file is provided use is to set the min loads
-			if minLoadData != '':
-				for data in minLoadData.split('\n'):
-					if str(data) != '':
-						key = data.split(',')[0]
-						val = data.split(',')[1]
-						tree[key]['power_12'] = val
-		
-			else:
-				loadValues = _minimumLoadValues(tree)
+		# Minimum values override the peak snapshot only at the listed sites.
+		if loadCondition == 'Peak':
+			_applyLoadFile(tree, peakLoadData)
+		elif minLoadData.strip():
+			_applyLoadFile(tree, minLoadData)
+		else:
+			loadValues = _minimumLoadValues(tree)
 
 		flicker, derOnFaultCurrents = {}, {}
 		[maxFlickerLocation, maxFlickerVal] = ['',0]
@@ -196,7 +202,7 @@ def work(modelDir, inputDict):
 				outData[filename] = base64.standard_b64encode(inFile.read()).decode('ascii')
 
 
-			# calculate max and min voltage and track badwidth violations
+			# Retain the node averages for the overview, but screen each phase separately.
 			[maxVoltsLocation, maxVoltsVal] = ['',0]
 			[minVoltsLocation, minVoltsVal] = ['',float('inf')]
 			for key in data['nodeVolts'].keys():
@@ -211,16 +217,12 @@ def work(modelDir, inputDict):
 					minVoltsVal = voltVal
 					minVoltsLocation = key
 
-				change = 100*((voltVal-nominalVoltVal)/nominalVoltVal)
-				if nominalVoltVal > 600:
-					violation = (voltVal >= (upperVoltThresh*nominalVoltVal)) or \
-						(voltVal <= (lowerVoltThresh600*nominalVoltVal))
-				else:
-					violation = (voltVal >= (upperVoltThresh*nominalVoltVal)) or \
-						(voltVal <= (lowerVoltThresh*nominalVoltVal))
-				content = [key, nominalVoltVal, voltVal, change, \
-					loadCondition +' Load, DER ' + der,violation]
-				voltageViolations.append(content)
+				lower = lowerVoltThresh600 if nominalVoltVal > 600 else lowerVoltThresh
+				for phase, voltage in data['phaseVolts'][key].items():
+					location = f'{key} {phase}' if phase else key
+					pu = voltage / nominalVoltVal
+					voltageViolations.append([location, nominalVoltVal, voltage, 100 * (pu - 1),
+						loadCondition + ' Load, DER ' + der, pu >= upperVoltThresh or pu <= lower])
 
 			outData['maxVolts'+loadCondition+'Der'+der] = [maxVoltsLocation, maxVoltsVal]
 			outData['minVolts'+loadCondition+'Der'+der] = [minVoltsLocation, minVoltsVal]
@@ -288,23 +290,21 @@ def work(modelDir, inputDict):
 						postFaultVal, percentChange, \
 						(percentChange>=faultVoltsThreshold)])
 
-			# calculate flicker, keep track of max, and violations
+			# Compare the same conductor in the two solves. Opposite changes can cancel in an average.
 			if der == 'On':
-				flicker = copy.deepcopy(data['nodeVolts'])
-			else: # der off
-				for key in flicker.keys():
-					# calculate flicker, which is 0 at a node with no voltage
-					derOn = float(flicker[key])
-					derOff = float(data['nodeVolts'][key])
-					flickerVal = 100*(1-(derOff/derOn)) if derOn else 0
-					flicker[key] = flickerVal
-					# check for max and violations by size, as the voltage can rise or fall when the DER turns off
-					if abs(maxFlickerVal) <= abs(flickerVal):
-						maxFlickerVal = flickerVal
-						maxFlickerLocation = key
-					content = [key, flickerVal,loadCondition+' Load',\
-					(abs(flickerVal)>=flickerThreshold)]
-					flickerViolations.append(content)
+				onVolts = data['phaseVolts']
+			else:
+				for key, readings in onVolts.items():
+					flicker[key] = 0
+					for phase, derOn in readings.items():
+						derOff = data['phaseVolts'][key].get(phase, 0)
+						change = 100 * (1 - derOff / derOn) if derOn else 0
+						location = f'{key} {phase}' if phase else key
+						if abs(change) >= abs(flicker[key]):
+							flicker[key] = change
+						if abs(change) >= abs(maxFlickerVal):
+							maxFlickerLocation, maxFlickerVal = location, change
+						flickerViolations.append([location, change, loadCondition + ' Load', abs(change) >= flickerThreshold])
 
 		# plot flicker
 		filename = 'flicker' + loadCondition
@@ -379,11 +379,14 @@ def _powerFlow(circuit, values, modelDir):
 			config = obs.get(ob.get('configuration'), {}) # The ratings of its own phases, as a configuration can rate phases it lacks, else the total.
 			kva = sum(gldToDss._num(config, f'power{phase}_rating', 'kVA') for phase in phases) or ratings.get(name, 0)
 			ratings[name] = kva * 1000 / len(phases) / bases[ob['from']]
-	nodeVolts = {}
-	for name, phaseVolts in volts.items():
-		live = [volt for volt in phaseVolts if volt != 0.0]
-		nodeVolts[name] = float('{0:.2f}'.format(sum(live) / len(live) if live else 0))
-	return dict(read, values=values, notes=notes, nodeVolts=nodeVolts, nominalVolts=bases,
+	nodeVolts, phaseVolts = {}, {}
+	for name, readings in volts.items():
+		# OpenDSS uses nodes 1 and 2 for the two legs of a center-tapped secondary.
+		labels = ('L1', 'L2') if 'S' in obs[name].get('phases', '').upper() else 'ABC'
+		live = {phase: v for phase, v in zip(labels, readings) if v}
+		phaseVolts[name] = live or {'': 0.0}
+		nodeVolts[name] = round(sum(live.values()) / len(live), 2) if live else 0.0
+	return dict(read, values=values, notes=notes, nodeVolts=nodeVolts, phaseVolts=phaseVolts, nominalVolts=bases,
 		percentChangeVolts={name: volt / bases[name] * 120 for name, volt in nodeVolts.items()},
 		edgeCurrentSum={name: sum(amps) for name, amps in currents.items()},
 		edgeValsPU={name: max(amps) / (ratings.get(name) or 1e9) for name, amps in currents.items()},
