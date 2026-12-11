@@ -79,6 +79,8 @@ def _setPVLoads(tree, strategy, setting):
 	"""Apply the constant PF setpoint using the load or generator sign convention."""
 	for obj in tree.values():
 		if obj.get('object', '').partition(':')[0] == 'inverter' and strategy == 'constant':
+			if obj.get('generator_status', '').upper() == 'OFFLINE':
+				continue
 			target = -parse_complex(respect_pf(-float(obj['P_Out']), float(setting)))
 			obj.update(P_Out=str(target.real), Q_Out=str(target.imag))
 		if obj.get('object', '').partition(':')[0] != 'load' or 'PV' not in obj.get('groupid', ''):
@@ -207,6 +209,7 @@ def work(modelDir, ind):
 	cases = {base_suffix: tree_base, solar_suffix: tree_solar, controlled_suffix: tree_controlled}
 	df_invs = {}
 	snapshots = {}
+	power_factors = {}
 	for suffix, tree in cases.items():
 		# An absent device class contributes zero. A declared recorder must have produced data.
 		recorded = {ob.get('file') for ob in tree.values() if ob.get('object') in ('collector', 'group_recorder')}
@@ -224,10 +227,10 @@ def work(modelDir, ind):
 		df_invs[suffix] = {phase: pd.concat(frames) if frames else pd.DataFrame(columns=['real', 'imag'])
 			for phase, frames in byPhase.items()}
 		deltaLoads = ind['pvConnection'] == 'Delta' and suffix != base_suffix
-		if deltaLoads:
+		if deltaLoads and generation:
 			generation = -generation
 		load = loss = 0j
-		for prefix in ('load', 'load_node'):
+		for prefix in ('load', 'load_node', 'load_triplex'):
 			filename = prefix + suffix + '.csv'
 			if filename in recorded:
 				load += _collectorPower(pJoin(modelDir, filename))
@@ -235,16 +238,19 @@ def work(modelDir, ind):
 			load += generation  # The class=load collector includes the negative PV loads.
 		for kind in get_loss_items(tree):
 			loss += _collectorPower(pJoin(modelDir, 'Zlosses_' + kind + suffix + '.csv'))
+		# Measure net VARs and power factor together. Capacitor banks and other
+		# shunts are absent from the load and line-loss collectors.
+		sub = _readCSV(pJoin(modelDir, 'substation_power' + suffix + '.csv'))
+		watts, reactive = sub['real'].sum(), sub['imag'].sum()
+		power_factors[suffix[1:]] = pf(watts, reactive) if watts or reactive else None
 		snapshots[suffix[1:]] = dict(load=n(load.real), distributed_gen=n(generation.real),
-			losses=n(loss.real), VARs=n(load.imag + loss.imag - generation.imag))
+			losses=n(loss.real), substation_watts=n(watts), VARs=n(reactive))
 	o['service_cost'] = {key: {case: row[key] for case, row in snapshots.items()}
-		for key in ('load', 'distributed_gen', 'losses', 'VARs')}
+		for key in ('load', 'distributed_gen', 'losses', 'substation_watts', 'VARs')}
 	o['service_cost'].update(motor_derating={}, lifespan={})
 
-	# power factor
-	sub_df = {suffix[1:]: _readCSV(pJoin(modelDir, 'substation_power' + suffix + '.csv')) for suffix in cases}
-	power_factors = {case: pf(df['real'].sum(), df['imag'].sum()) for case, df in sub_df.items()}
-	o['service_cost']['power_factor'] = {case: f'{factor:.4f}' for case, factor in power_factors.items()}
+	o['service_cost']['power_factor'] = {
+		case: f'{factor:.4f}' if factor is not None else 'N/A' for case, factor in power_factors.items()}
 	# ----------------------------------------------------------------------- #
 	
 	# -------------------------- INVERTER TABLE ----------------------------- #
@@ -289,9 +295,11 @@ def work(modelDir, ind):
 		df_vs[suffix] = df_v
 
 
-	all_motor_unbalance = {}
+	deratedMW = {}
 	for suffix in [base_suffix, solar_suffix, controlled_suffix]:
+		# Use the same loaded three-phase devices for the table and the summary.
 		power = df_vs[suffix]
+		power = power[(power[['A_real', 'B_real', 'C_real']] > 0).all(axis=1)]
 		df_all_motors = _readVoltage(pJoin(modelDir, 'voltDump' + suffix + '.csv'), power.index, ind['objectiveFunction'])
 		df_all_motors = df_all_motors.join(power, on='node_name')
 		
@@ -308,12 +316,13 @@ def work(modelDir, ind):
 					n(r['A_imag'] + r['B_imag'] + r['C_imag']),
 					n(r['voltA']), n(r['voltB']), n(r['voltC']), 
 					n(r['unbalance']), n(motor_efficiency(r['unbalance'])), n(lifespan(r['unbalance'], ind)), "style='background:yellow'") 
-				for i, r in df_all_motors.iterrows() if r['A_real'] > 0.0])
-		#HACK: we only check for non-zero real power.
-		all_motor_unbalance[suffix] = [r['unbalance'] for i, r in df_all_motors.iterrows()]
-
-		o['service_cost']['motor_derating'][suffix[1:]] = n(df_all_motors['unbalance'].apply(motor_efficiency).max())
-		o['service_cost']['lifespan'][suffix[1:]] = n(df_all_motors['unbalance'].apply(lambda x: lifespan(x, ind)).mean())
+				for i, r in df_all_motors.iterrows()])
+		derating = df_all_motors['unbalance'].apply(motor_efficiency)
+		motorWatts = df_all_motors[['A_real', 'B_real', 'C_real']].sum(axis=1)
+		deratedMW[suffix[1:]] = (motorWatts * derating / 100).sum() / 1e6
+		o['service_cost']['motor_derating'][suffix[1:]] = n(derating.max()) if len(derating) else 'N/A'
+		life = df_all_motors['unbalance'].apply(lambda x: lifespan(x, ind))
+		o['service_cost']['lifespan'][suffix[1:]] = n(life.mean()) if len(life) else 'N/A'
 
 	# ----------------------------------------------------------------------- #
 
@@ -325,6 +334,7 @@ def work(modelDir, ind):
 	pf_t = float(ind['pf_threshold'])
 	motor_v = float(ind['motor_value'])
 
+	o['service_cost']['derated_mw'] = deratedMW
 	o['cost_table'] = {
 		'energy_cost': {
 			'base': '-$' + n(cost*floats(o['service_cost']['load']['base'])),
@@ -337,12 +347,10 @@ def work(modelDir, ind):
 			'controlled': '$' + n(revenue*floats(o['service_cost']['load']['controlled']) - cost*floats(o['service_cost']['distributed_gen']['controlled'])),
 		},
 		'pf_penalty': {
-			case: '-$' + n(pf_p if factor <= pf_t else 0) for case, factor in power_factors.items()
+			case: '-$' + n(pf_p if factor is not None and factor <= pf_t else 0) for case, factor in power_factors.items()
 		},
 		'motor_inefficiency': {
-			'base': '-$' + n(motor_v*len([m for m in all_motor_unbalance['_base']])),
-			'solar': '-$' + n(motor_v*len([m for m in all_motor_unbalance['_solar']])),
-			'controlled': '-$' + n(motor_v*len([m for m in all_motor_unbalance['_controlled']])),
+			case: '-$' + n(motor_v * mw) for case, mw in deratedMW.items()
 		},
 	}
 
@@ -368,8 +376,12 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 	all_power = 'sum(power_A.real),sum(power_A.imag),sum(power_B.real),sum(power_B.imag),sum(power_C.real),sum(power_C.imag)'
 	if 'load' in kinds:
 		feeder.insert(tree, {'property': all_power, 'object': 'collector', 'group': 'class=load', 'limit': '0', 'file': 'load' + suffix + '.csv'})
-	if 'triplex_node' in kinds:
-		feeder.insert(tree, {'property': 'sum(power_12.real),sum(power_12.imag)', 'object': 'collector', 'group': 'class=triplex_node', 'limit': '0', 'file': 'load_node' + suffix + '.csv'})
+	# Each leg can carry a 120 V load in addition to the 240 V load across both.
+	triplex = ','.join(f'sum(power_{leg}.{part})' for leg in ('1', '2', '12') for part in ('real', 'imag'))
+	for kind, prefix in (('triplex_node', 'load_node'), ('triplex_load', 'load_triplex')):
+		if kind in kinds:
+			feeder.insert(tree, {'property': triplex, 'object': 'collector', 'group': 'class=' + kind,
+				'limit': '0', 'file': prefix + suffix + '.csv'})
 
 	# GridLAB-D 4.0 stops on the next sync if a group recorder hits its limit.
 	for phase in 'ABC':
@@ -392,7 +404,7 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 			feeder.insert(tree, {'property': 'VA_Out', 'object': 'group_recorder',
 				'group': 'class=inverter AND groupid=PV' + phases, 'limit': '0',
 				'file': 'all_inverters_VA_Out_AC_' + phases + suffix + '.csv'})
-	else:
+	elif any(obj.get('groupid') == 'PV' for obj in tree.values()):
 		feeder.insert(tree, {'property':'constant_power_A', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_A' + suffix + '.csv'})
 		feeder.insert(tree, {'property':'constant_power_B', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_B' + suffix + '.csv'})
 		feeder.insert(tree, {'property':'constant_power_C', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_C' + suffix + '.csv'})
@@ -436,7 +448,9 @@ def _readVoltage(filename, motor_names, objectiveFunction):
 	for phase in ['voltA', 'voltB', 'voltC']:
 		return_df[phase] = np.sqrt(df_motors[phase + '_imag']**2 + df_motors[phase + '_real']**2)
 
-	if objectiveFunction == 'VUF':
+	if return_df.empty:
+		return_df['unbalance'] = pd.Series(dtype=float)
+	elif objectiveFunction == 'VUF':
 		return_df['unbalance'] = df_motors.apply(unbalanceVUF, axis=1)
 	else:
 		return_df['unbalance'] = return_df.apply(unbalanceI, axis=1)

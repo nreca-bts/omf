@@ -440,6 +440,9 @@ def GetWyePVdata(sourceFileName):
 	units = []
 	for obj in feeder.parse(sourceFileName).values():
 		if obj.get('object', '').partition(':')[0] == 'inverter':
+			# An offline inverter supplies neither Delta generation nor Wye reactive capacity.
+			if obj.get('generator_status', '').upper() == 'OFFLINE':
+				continue
 			power = float(obj['P_Out'])
 			rating = float(obj['rated_power'])
 			units.append(PV_information(obj['parent'], obj['phases'], rating, power,
@@ -449,7 +452,7 @@ def GetWyePVdata(sourceFileName):
 def ChangeGlmFileWye(inputFileName, outputFileName, PV, PV_index):
 	tree = feeder.parse(inputFileName)
 	for obj in tree.values():
-		if obj.get('object', '').partition(':')[0] == 'inverter':
+		if obj.get('object', '').partition(':')[0] == 'inverter' and obj.get('name') in PV_index:
 			obj['Q_Out'] = str(PV[PV_index[obj['name']]].Q_Out)
 	feeder.dump(tree, outputFileName)
 

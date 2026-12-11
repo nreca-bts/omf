@@ -115,7 +115,7 @@
 				<input type="text" id="pf_threshold" name="pf_threshold" value="{{allInputDataDict.pf_threshold}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Avg motor value ($/MW)<span class="classic">Average cost of motors on the system.</span></label>
+				<label class="tooltip">Avg motor value ($/MW)<span class="classic">Used to value the estimated MW lost to motor derating. Each loaded three-phase device stands in for a motor.</span></label>
 				<input type="text" id="motor_value" name="motor_value" value="{{allInputDataDict.motor_value}}" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -292,8 +292,16 @@
 					<td>{{allOutputDataDict['service_cost']['losses']['solar']}}</td>
 					<td>{{allOutputDataDict['service_cost']['losses']['controlled']}}</td>
 				</tr>
+				{% if 'substation_watts' in allOutputDataDict['service_cost'] %}
 				<tr>
-					<td>VARs</td>
+					<td>Substation Power (W)</td>
+					{% for case in ['base', 'solar', 'controlled'] %}
+					<td>{{allOutputDataDict['service_cost']['substation_watts'][case]}}</td>
+					{% endfor %}
+				</tr>
+				{% endif %}
+				<tr>
+					<td>{% if 'substation_watts' in allOutputDataDict['service_cost'] %}Substation {% endif %}VARs</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['base']}}</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['solar']}}</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['controlled']}}</td>
@@ -305,10 +313,10 @@
 					<td>{{allOutputDataDict['service_cost']['power_factor']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Max Derating</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['base']}}%</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['solar']}}%</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['controlled']}}%</td>
+					<td>Max Derating (%)</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['base']}}</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['solar']}}</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['controlled']}}</td>
 				</tr>
 				<tr>
 					<td>Average Motor Lifetime Reduction (Years)</td>
@@ -348,7 +356,7 @@
 					<td>{{allOutputDataDict['cost_table']['pf_penalty']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Motor Inefficiency</td>
+					<td>{% if 'derated_mw' in allOutputDataDict['service_cost'] %}Estimated Value of Derated Motor Capacity ($){% else %}Motor Inefficiency{% endif %}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['controlled']}}</td>
