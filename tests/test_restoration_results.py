@@ -24,6 +24,7 @@ class RestorationResultsTests(unittest.TestCase):
         self.dss.write_text('new object=loadshape.day npts=3 interval=1 mult=[0.5,0.75,1]\n'
                             'new object=load.house kw=10 daily=day\n')
         self.flow = [{} for _ in range(3)]
+        self.shed = [[], ['house'], []]
         self.features = [{'geometry': {'type': 'Point', 'coordinates': [-103.5, 35.5]},
                           'properties': {'name': 'house'}}]
 
@@ -34,7 +35,7 @@ class RestorationResultsTests(unittest.TestCase):
             'Voltages': {f'{name} voltage (p.u.)': [1, 1, 1] for name in ('Min', 'Mean', 'Max')},
             'Load served': {'Total load (%)': [100, 0, 100]}, 'Powerflow output': self.flow,
             'Device action timeline': [{'Switch configurations': {}, 'Shedded loads': shed}
-                                       for shed in ([], ['house'], [])],
+                                       for shed in self.shed],
         }
         (self.root / 'output.json').write_text(json.dumps(output))
         with patch.object(restoration.geo, 'omdGeoJson', return_value={'features': self.features}):
@@ -47,6 +48,20 @@ class RestorationResultsTests(unittest.TestCase):
         prices = dict(profit_on_energy_sales='0.20', restoration_cost='12.25', hardware_cost='0.50')
         table = restoration.utilityOutageTable(result['lostKWh'], result['simulationDuration'], prices)
         self.assertIn('<td>$1.50</td><td>$36.75</td><td>$0.50</td><td>$38.75</td>', table)
+
+    def test_shed_feeder_load_counts_without_a_customer_survey(self):
+        self.customers.write_text('Customer Name,Season,Business Type,Load Name\n')
+        self.dss.write_text('new object=load.house kw=10\n')
+        result = self.replay()
+        self.assertEqual(result['lostKWh'], [0, 10, 0])
+        self.assertEqual(result['customerOutageCost'], 0)
+
+    def test_repeated_interruptions_are_priced_separately(self):
+        self.shed = [['house'], [], ['house']]
+        report = self.replay()
+        one_hour = restoration.customerCost1(1, 'summer', 7.5, 'residential')[0]
+        self.assertAlmostEqual(report['customerOutageCost'], 2 * one_hour)
+        self.assertEqual(list(report['fig'].data[0].y), [0, one_hour, 2 * one_hour])
 
     def test_customer_kw_uses_the_simulated_profile_without_peak_normalization(self):
         for shape in ('mult=[0.1,0.2,0.3]', 'mult=[1,2,3] useactual=yes'):
