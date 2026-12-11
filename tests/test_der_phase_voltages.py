@@ -7,7 +7,7 @@ from unittest.mock import patch
 from omf.models import derInterconnection as der
 
 
-class InterconnectionTests(unittest.TestCase):
+class InterconnectionPhaseTests(unittest.TestCase):
     def test_line_to_line_override_replaces_zip_base_only_on_that_terminal(self):
         tree = {'1': dict(object='triplex_load', base_power_1='1000', base_power_12='5000',
                           constant_power_12='10')}
@@ -38,8 +38,8 @@ class InterconnectionTests(unittest.TestCase):
             loads = []
             solve = der._powerFlow
 
-            def measure(*args):
-                result = solve(*args)
+            def measure(*args, **kwargs):
+                result = solve(*args, **kwargs)
                 dss = der.opendss.dss
                 dss.Loads.Name(site['name'] + '_12')
                 loads.append(dss.Loads.kW())
