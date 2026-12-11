@@ -77,7 +77,14 @@ def _tariff_charges(tariff, minimums, usageCharges, monthHours):
 	return bill - usageCharges
 
 def _dispatch_tariff(tariff, minimums):
-	"""REopt accepts one minimum and applies its annual equivalent."""
+	"""Translate URDB defaults to REopt's mutually exclusive tariff settings."""
+	# Some rolling tariffs include a twelve-month array of zeros. REopt
+	# rejects a 12-element array alongside a range even when no month is set.
+	if tariff.get('lookbackrange') and tariff.get('lookbackmonths'):
+		if any(tariff['lookbackmonths']):
+			raise ValueError('Use either lookbackrange or lookbackmonths for demand charges.')
+		tariff = tariff.copy()
+		del tariff['lookbackmonths']
 	if not minimums:
 		return tariff
 	periodsPerYear = {'$/day': 365.25, '$/month': 12, '$/year': 1}
@@ -155,11 +162,37 @@ def _avoided_energy_rates(periods, baseline, adjusted, month_hours):
 	return rates
 
 
-def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours):
-	"""Return monthly charges, peak kW and [hour, charge, rate] for each billed demand period."""
+def _facility_peak(tariff, month, peak_hours, demand):
+	"""Return the hour setting the facility charge and its billed kW, including any ratchet."""
+	hour = peak_hours[month]
+	kw = max(0., demand[hour])
+	fraction = float(tariff.get('lookbackpercent', 0))
+	if not 0 <= fraction <= 1:
+		raise ValueError('Use a fraction between 0 and 1 for lookbackpercent.')
+	if not fraction:
+		return hour, kw
+
+	# REopt repeats the modeled year, so January looks back into December.
+	months = int(tariff.get('lookbackrange', 0))
+	if months:
+		prior = [peak_hours[month - offset] for offset in range(1, min(len(peak_hours), months) + 1)]
+	else:
+		prior = [h for h, selected in zip(peak_hours, tariff.get('lookbackmonths', [])) if selected]
+	if prior:
+		source = max(prior, key=lambda h: demand[h])
+		if fraction * demand[source] > kw:
+			return source, fraction * demand[source]
+	return hour, kw
+
+def construct_monthly_demand_charge_array(response_file, timestamps, demand, monthHours, *, details=False):
+	"""Return monthly charges, measured peaks and [source hour, charge, rate] for each period.
+	Include billing month and billed kW for allocating ratcheted charges to devices when requested.
+	"""
 	demand = np.asarray(demand)
 	costs = np.zeros(12)
+	peak_hours = [start + np.argmax(demand[start:stop]) for start, stop in monthHours]
 	peaks = np.zeros(12)
+	peaks[:len(peak_hours)] = demand[peak_hours]
 	billed = []
 	tou = response_file.get('demandratestructure')
 	flat = response_file.get('flatdemandstructure')
@@ -177,19 +210,16 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 			for period in np.unique(monthly_periods):
 				hours = start + np.flatnonzero(monthly_periods == period)
 				hour = hours[np.argmax(demand[hours])]
-				charges.append((hour, tou[period]))
+				charges.append((hour, max(0., demand[hour]), tou[period]))
 		if flat and response_file.get('flatdemandmonths'):
 			period = response_file['flatdemandmonths'][month]
-			hour = start + np.argmax(demand[start:stop])
-			charges.append((hour, flat[period]))
+			hour, kw = _facility_peak(response_file, month, peak_hours, demand)
+			charges.append((hour, kw, flat[period]))
 
-		# Report the physical monthly peak once, even when both types of demand charge apply.
-		peaks[month] = np.max(demand[start:stop])
-		for hour, tiers in charges:
-			kw = max(0.0, demand[hour])
+		for hour, kw, tiers in charges:
 			rate = _tier_rate(tiers, 0, kw)
 			cost = kw * rate
-			billed.append([hour, cost, rate])
+			billed.append([hour, cost, rate, month, kw] if details else [hour, cost, rate])
 			costs[month] += cost
 	return costs, peaks, billed
 
@@ -758,8 +788,8 @@ def work(modelDir, inputDict):
 		'flatdemandmonths': list(range(12)),
 		'flatdemandstructure': [[{'rate': rate}] for rate in peakDemandCharge]
 	}
-	base_cost, base_peak, base_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, demand, monthHours)
-	new_cost, new_peak, new_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, adjusted_demand, monthHours)
+	base_cost, base_peak, base_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, demand, monthHours, details=True)
+	new_cost, new_peak, new_periods = construct_monthly_demand_charge_array(demand_tariff, timestamps, adjusted_demand, monthHours, details=True)
 	outData['monthlyPeakDemand'] = base_peak.tolist()
 	outData['monthlyPeakDemandCost'] = base_cost.tolist()
 	outData['monthlyAdjustedPeakDemand'] = new_peak.tolist()
@@ -770,12 +800,12 @@ def work(modelDir, inputDict):
 	# peak. Devices may have been idle when the original peak occurred.
 	monthly_savings = np.zeros((3, 12))
 	if base_periods:
-		old_hours, old_costs, _ = map(np.asarray, zip(*base_periods))
-		new_hours, new_costs, _ = map(np.asarray, zip(*new_periods))
-		hours = np.where(adjusted_demand[new_hours] > demand[old_hours], new_hours, old_hours)
+		# A ratchet can make December's dispatch change January's bill.
+		old_hours, old_costs, _, months, old_kw = map(np.asarray, zip(*base_periods))
+		new_hours, new_costs, _, _, new_kw = map(np.asarray, zip(*new_periods))
+		hours = np.where(new_kw > old_kw, new_hours, old_hours)
 		contributions = np.stack([BESS_demand, TESS_demand, GEN_demand])[:, hours]
 		dollars_per_kw = calculate_fval(old_costs, new_costs, contributions.sum(axis=0))
-		months = timestamps[hours].month - 1
 		for m in range(12):
 			mask = months == m
 			monthly_savings[:, m] = contributions[:, mask] @ dollars_per_kw[mask]

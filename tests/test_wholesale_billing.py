@@ -27,3 +27,30 @@ class DemandTariffTests(unittest.TestCase):
         self.assertEqual(list(peaks[:2]), [15, 20])
         self.assertEqual(costs.sum(), 0)
         self.assertFalse(billed)
+
+    def test_rolling_lookback_does_not_send_reopt_a_second_selector(self):
+        tariff = dict(lookbackrange=6, lookbackpercent=.75, lookbackmonths=[0] * 12)
+        self.assertEqual(der._dispatch_tariff(tariff, {}), dict(lookbackrange=6, lookbackpercent=.75))
+        self.assertEqual(tariff['lookbackmonths'], [0] * 12)
+        with self.assertRaisesRegex(ValueError, 'lookbackrange'):
+            der._dispatch_tariff(dict(tariff, lookbackmonths=[1] * 12), {})
+
+    def test_facility_ratchets_match_reopt_lookback_cases(self):
+        # REopt 0.59.2 demand lookback cases with January, April, June and December peaks.
+        load = np.full(8760, 100.)
+        load[[21, 2402, 4087, 8332]] = [200, 400, 500, 300]
+        starts = [0, 744, 1416, 2160, 2880, 3624, 4344, 5088, 5832, 6552, 7296, 8016, 8760]
+        months = list(zip(starts, starts[1:]))
+        rates = [10, 10, 20, 50, 20, 10, 20, 20, 20, 20, 20, 5]
+        tariff = dict(flatdemandmonths=list(range(12)), lookbackpercent=.75,
+                      flatdemandstructure=[[{'rate': r}] for r in rates])
+        for settings, billed in [
+                (dict(lookbackmonths=[1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]),
+                 [300, 300, 300, 400, 300, 500, 300, 300, 300, 300, 300, 300]),
+                (dict(lookbackrange=6),
+                 [225, 225, 225, 400, 300, 500, 375, 375, 375, 375, 375, 375])]:
+            with self.subTest(settings=settings):
+                costs, peaks, _ = der.construct_monthly_demand_charge_array(
+                    dict(tariff, **settings), self.times, load, months)
+                np.testing.assert_equal(peaks, [200, 100, 100, 400, 100, 500, 100, 100, 100, 100, 100, 300])
+                np.testing.assert_equal(costs, np.multiply(billed, rates))

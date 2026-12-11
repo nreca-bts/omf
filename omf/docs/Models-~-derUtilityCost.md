@@ -801,7 +801,9 @@ This is the highest hourly demand in each month for both CSV and JSON demand tar
 This is similar to the [Total Peak Demand (kW)](#total-peak-demand-kw) but performed e for the demand curve that has been adjusted by the DERs discharging and charging.
 
 ### Demand Charge: 
-The JSON calculation finds the highest hourly kW in each distinct demand period across the month. For a tiered period, each block of peak kW is billed at its own rate. A tier’s `max` gives its width in kW. A $5/kW period covering weekday mornings and evenings with a 10 kW monthly peak costs $50 for that month. A facility demand rate applies separately to the highest kW across all hours in the month.
+The JSON calculation finds the highest hourly kW in each distinct demand period across the month. For a tiered period, each block of peak kW is billed at its own rate. A tier’s `max` gives its width in kW. A $5/kW period covering weekday mornings and evenings with a 10 kW monthly peak costs $50 for that month. A facility demand rate applies separately to the monthly peak across all hours.
+
+For a facility demand ratchet, `lookbackpercent` sets a billing floor as a fraction of the highest measured demand in the previous `lookbackrange` months or the months marked in `lookbackmonths`. A rolling lookback wraps January to December, as in REopt. For example, with a one-month lookback and a fraction of 0.8, a 50 kW December peak sets a 40 kW minimum for January. Reducing December's peak to 30 kW also reduces January's floor to 24 kW. The demand table still shows measured peaks, and time-of-use charges use the peak in each period.
 
 With CSV rates the monthly peak kW is multiplied by that month's demand rate.
 

@@ -101,6 +101,40 @@ class BillingTests(unittest.TestCase):
                 self.assertAlmostEqual(bill['monthlyAdjustedPeakDemandCost'][0], 8)
                 self.assertAlmostEqual(bill['savings_peakDemand_GEN_allyears'][0], 25)
 
+    def test_december_generation_reduces_january_ratchet_but_not_tou(self):
+        load, generation = np.full(8760, 10.), np.zeros(8760)
+        load[0], load[-1], generation[-1] = 20, 50, 20
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': 0}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 10}]], lookbackrange=1, lookbackpercent=.8,
+                      demandweekdayschedule=schedule, demandweekendschedule=schedule,
+                      demandratestructure=[[{'rate': 2}]])
+        for model in (der, wte):
+            with self.subTest(model=model.modelName):
+                bill = self.bill(model, load, generation, tariff)
+                # December sets January's facility minimum at 40 kW before, 24 kW after.
+                self.assertEqual(bill['monthlyPeakDemand'][0], 20)
+                self.assertEqual(bill['monthlyPeakDemandCost'][0], 40 * 10 + 20 * 2)
+                self.assertEqual(bill['monthlyAdjustedPeakDemandCost'][0], 24 * 10 + 20 * 2)
+                self.assertEqual(bill['monthlyPeakDemandSavings'], [160] + [0] * 10 + [240])
+                self.assertEqual(bill['savings_peakDemand_GEN_allyears'][0], 400)
+                self.assertEqual(bill['savingsAllYears'][0], 400)
+
+    def test_device_attribution_uses_ratcheted_kw_when_peak_source_changes(self):
+        load, generation, charge = np.zeros(8760), np.zeros(8760), np.zeros(8760)
+        load[0], generation[0], load[-1], charge[-1] = 90, 20, 100, 10
+        schedule = [[0] * 24] * 12
+        tariff = dict(energyweekdayschedule=schedule, energyweekendschedule=schedule,
+                      energyratestructure=[[{'rate': 0}]], flatdemandmonths=[0] * 12,
+                      flatdemandstructure=[[{'rate': 10}]], lookbackrange=1, lookbackpercent=.8)
+        bill = self.bill(der, load, generation, tariff, charge=charge)
+        # January drops from 90 kW to 88 kW (80% of 110). The generator
+        # also lowers February's ratchet from 72 to 56 kW.
+        self.assertEqual(bill['monthlyPeakDemandSavings'], [20, 160] + [0] * 9 + [-100])
+        self.assertEqual(bill['savings_peakDemand_GEN_allyears'][0], 180)
+        self.assertEqual(bill['savings_peakDemand_BESS_allyears'][0], -100)
+
     def test_tariff_adjustments_apply_to_all_billed_components(self):
         load, output = np.zeros(8760), np.zeros(8760)
         load[0], output[0] = 10, 2
