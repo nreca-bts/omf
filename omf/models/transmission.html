@@ -75,10 +75,13 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Model<span class="classic">The powerflow formulation, set to AC or DC.</span></label>
+				<label class="tooltip">Model<span class="classic">DC planning uses branch rateA ratings. Optimization requires a linear or convex quadratic gencost for each online generator. N−1 opens each in-service branch in turn.</span></label>
 				<select id="model" name="model" value="{{allInputDataDict.model}}">
 					<option value="AC" {% if allInputDataDict.model == 'AC' %}selected{% endif %}>AC</option>
 					<option value="DC" {% if allInputDataDict.model == 'DC' %}selected{% endif %}>DC</option>
+					<option value="DC-N1" {% if allInputDataDict.model == 'DC-N1' %}selected{% endif %}>DC N−1 screening</option>
+					<option value="DC-OPF" {% if allInputDataDict.model == 'DC-OPF' %}selected{% endif %}>DC optimal power flow</option>
+					<option value="DC-OPF-N1" {% if allInputDataDict.model == 'DC-OPF-N1' %}selected{% endif %}>DC optimal flow + N−1</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -97,6 +100,14 @@
 					<option value="2" {% if allInputDataDict.genLimits|string == '2' %}selected{% endif %}>Enforce with one-at-a-time bus type conversion</option>
 				</select>
 			</div>
+			<div class="shortInput">
+				<label for="projectBus" class="tooltip">New load bus (optional)<span class="classic">Enter the MATPOWER bus number to screen an interconnection using a DC planning option.</span></label>
+				<input type="number" min="0" step="1" id="projectBus" name="projectBus" value="{{ allInputDataDict.get('projectBus', '')|e }}">
+			</div>
+			<div class="shortInput">
+				<label for="projectMW" class="tooltip">Additional load (MW)<span class="classic">Leave blank or zero for the original case. A positive value compares branch margins before and after adding this demand.</span></label>
+				<input type="number" min="0" step="any" id="projectMW" name="projectMW" value="{{ allInputDataDict.get('projectMW', '')|e }}">
+			</div>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -104,6 +115,64 @@
 	{% if modelStatus == 'finished' %}
 	<!-- Output tables, graphs, etc. -->
 	<div id="output">
+		{% set project = allOutputDataDict.project %}
+		{% if project %}
+		<p class="reportTitle">Large Load Interconnection</p>
+		<div class="tightContent">
+			<p>Results below include <strong>{{ project.mw }} MW added at bus {{ project.bus }}</strong>. The original network is unchanged.</p>
+			{% if project.baseCost is defined %}
+			<p>Hourly generation cost changes from {{ '%.2f'|format(project.baseCost) }} to {{ '%.2f'|format(allOutputDataDict.opf.cost) }} ({{ '%+.2f'|format(project.costChange) }}).</p>
+			{% else %}
+			<p>The slack supplies the extra demand. Select optimal power flow to compare generation costs.</p>
+			{% endif %}
+			{% if project.overloaded %}<p><strong>Overloads on branches {{ project.overloaded|join(', ')|e }}.</strong></p>
+			{% else %}<p>No rated branch exceeds its limit with all circuits in service.</p>{% endif %}
+			{% if project.binding %}<p>Branches at their rating include {{ project.binding|join(', ')|e }}.</p>{% endif %}
+			{% if project.generationViolations %}<p><strong>Generation outside MW limits at units {{ project.generationViolations|join(', ')|e }}.</strong></p>{% endif %}
+			<p>Check unrated branches and outage results separately. This DC screen omits voltage and reactive power constraints.</p>
+		</div>
+		{% endif %}
+		{% if allOutputDataDict.opf %}
+		<p class="reportTitle">DC Optimal Power Flow</p>
+		<div class="tightContent" style="overflow: auto">
+			<p>The optimized dispatch costs <strong>{{ '%.2f'|format(allOutputDataDict.opf.cost) }} per hour</strong> in the units of the generator cost curves.</p>
+			<table>
+				<thead><tr><th>Generator</th><th>Bus</th><th>Minimum (MW)</th><th>Dispatch (MW)</th><th>Maximum (MW)</th></tr></thead>
+				<tbody>{% for unit in allOutputDataDict.opf.generators %}
+					<tr><td>{{ unit.id|e }}</td><td>{{ unit.bus }}</td><td>{{ unit.minimum }}</td><td>{{ '%.3f'|format(unit.mw) }}</td><td>{{ unit.maximum }}</td></tr>
+				{% endfor %}</tbody>
+			</table>
+		</div>
+		{% endif %}
+		{% if allOutputDataDict.branchFlows %}
+		<p class="reportTitle">DC Branch Flows{% if project %} With Additional Load{% endif %}</p>
+		<div class="tightContent" style="overflow: auto">
+			<p>Positive flow follows the listed direction. A zero rateA means no rating was specified.</p>
+			<table>
+				<thead><tr><th>Branch</th><th>From → to bus</th><th>Flow (MW)</th><th>rateA (MVA)</th><th>Loading (%)</th>
+					{% if project %}<th>Headroom before (MW)</th><th>Headroom after (MW)</th>{% endif %}</tr></thead>
+				<tbody>{% for row in allOutputDataDict.branchFlows %}
+					<tr><td>{{ row.id|e }}</td><td>{{ row.start }} → {{ row.end }}</td><td>{{ '%.3f'|format(row.mw) }}</td>
+					<td>{{ row.rating }}</td><td>{{ '%.2f'|format(row.loading) if row.loading is not none else '—' }}</td>
+					{% if project %}<td>{{ '%.2f'|format(row.beforeMW) if row.rating else '—' }}</td><td>{{ '%.2f'|format(row.afterMW) if row.rating else '—' }}</td>{% endif %}</tr>
+				{% endfor %}</tbody>
+			</table>
+		</div>
+		{% endif %}
+		{% if allOutputDataDict.contingencies %}
+		<p class="reportTitle">DC N−1 Branch Screening</p>
+		<div class="tightContent" style="overflow: auto">
+			<p>Each row opens one branch at the {{ 'optimized' if allOutputDataDict.opf else 'base' }} dispatch. The check compares absolute MW to rateA on the remaining rated branches. Islanded cases need separate analysis.</p>
+			<table style="width:100%">
+				<thead><tr><th>Open branch</th><th>From → to bus</th><th>Result</th><th>Most loaded branch</th><th>Loading (%)</th><th>Overloaded branches</th><th>Unrated count</th></tr></thead>
+				<tbody>{% for row in allOutputDataDict.contingencies %}
+					<tr><td>{{ row.id|e }}</td><td>{{ row.start }} → {{ row.end }}</td><td>{{ row.status|e }}</td>
+					<td>{{ row.worst|default('—')|e }}</td><td>{{ '%.2f'|format(row.loading) if row.loading is defined else '—' }}</td>
+					<td>{{ row.overloaded|join(', ')|e if row.overloaded else '—' }}</td><td>{{ row.unrated|default('—') }}</td></tr>
+				{% endfor %}</tbody>
+			</table>
+		</div>
+		{% endif %}
 		<p class="reportTitle">{% if allOutputDataDict.model == 'DC' %}DC Voltage Angle Map (degrees){% else %}AC Voltage Map (pu){% endif %}</p>
 		<div class="tightContent" style="overflow: auto">
 			<img id="transmissionChart" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; max-height: 100%;"/>
