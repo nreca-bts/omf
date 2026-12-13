@@ -30,7 +30,10 @@
 		#annualOutages summary { cursor: pointer; }
 		#annualOutages table { width: 100%; font-variant-numeric: tabular-nums; }
 		#annualOutages td, #annualOutages th { padding: 8px; text-align: right; }
-		#annualOutages th[rowspan] { text-align: left; }
+		#annualOutages th[rowspan], #annualOutages thead th:first-child { text-align: left; }
+		#annualOutages thead { background: #edf3f5; }
+		#annualOutages tbody tr:nth-child(2n+1) > * { border-top: 1px solid #d5dedd; }
+		#annualOutages th[rowspan] { vertical-align: middle; }
 	</style>
 </head>
 <body>
@@ -239,8 +242,8 @@
 			{% if annual.threshold is none %}
 			<p>Major-event days could not be classified. Supply a utility threshold or at least two days with positive SAIDI in the five preceding years.</p>
 			{% else %}
-			<p><strong>{{ annual.majorDays | length }} major-event days.</strong>
-				Daily SAIDI must exceed {{ '%.6g' | format(annual.threshold) }} minutes per customer.
+			<p><strong>{{ annual.majorDays | length }} major-event day{{ '' if annual.majorDays | length == 1 else 's' }}.</strong>
+				Recorded daily SAIDI must exceed {{ '%.6g' | format(annual.threshold) }} minutes per customer.
 				{% if annual.manual %}You supplied this threshold.
 				{% else %}The IEEE 1366 2.5 beta estimate uses {{ annual.positiveDays }} days with positive SAIDI in {{ annual.historyYears | join(', ') }}.
 				{% if annual.historyYears | length < 5 %}This estimate is provisional because fewer than five years are represented.{% endif %}

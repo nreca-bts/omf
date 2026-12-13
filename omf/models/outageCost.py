@@ -624,11 +624,15 @@ def _meters(value):
 	return [] if pd.isna(value) else str(value).split()
 
 
-def _dailyOutages(mc, sustainedOutageThresholdSeconds):
-	"""Assign each interruption and its entire duration to its start date."""
-	threshold = float(sustainedOutageThresholdSeconds)
+def _threshold(seconds):
+	threshold = float(seconds)
 	if not math.isfinite(threshold) or threshold < 0:
 		raise ValueError('The sustained outage threshold must be nonnegative and finite.')
+	return threshold
+
+
+def _dailyOutages(mc, threshold):
+	"""Assign each interruption and its entire duration to its start date."""
 	start = pd.to_datetime(mc['Start'])
 	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
 	if seconds.isna().any() or (seconds < 0).any():
@@ -662,9 +666,10 @@ def _indices(daily, customers, years):
 def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
 	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
 	customers = _customers(numberOfCustomers)
+	threshold = _threshold(sustainedOutageThresholdSeconds)
 	if mc.empty:
 		return 0, 0, 0, 0, 0
-	daily = _dailyOutages(mc, sustainedOutageThresholdSeconds)
+	daily = _dailyOutages(mc, threshold)
 	return _indices(daily, customers, set(daily.index.year))
 
 
@@ -792,11 +797,12 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	metrics = flisrMetrics = 'Reliability metrics require outage rows with Start, Finish and Meters Affected.'
 	if {'Start', 'Finish', 'Meters Affected'}.issubset(mc.columns) and not mc.empty:
 		customers = _customers(numberOfCustomers)
-		recorded = _dailyOutages(mc, sustainedOutageThreshold)
+		threshold = _threshold(sustainedOutageThreshold)
+		recorded = _dailyOutages(mc, threshold)
 		years = set(recorded.index.year)
 		before = _indices(recorded, customers, years)
 		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines)
-		switched = _dailyOutages(adjusted, sustainedOutageThreshold)
+		switched = _dailyOutages(adjusted, threshold)
 		after = _indices(switched, customers, years)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
 			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage,
