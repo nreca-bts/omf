@@ -62,24 +62,28 @@ class FeederEditorAssetTests(TestCase):
         vendor = '/static/vendor/jasmine/3.5.0/'
         assets = [vendor + filename for filename in ('jasmine_favicon.png', 'jasmine.css', 'jasmine.js',
                                                       'jasmine-html.js', 'boot.js')]
-        assets.append('/static/js/tests/feeder-editor.spec.js')
-        for asset in assets:
+        specs = {
+            '/feeder/owner/study/1': '/static/js/tests/feeder-editor.spec.js',
+            '/rawTextEdit/owner/study/sample.omd': '/static/js/tests/raw-text-editor.spec.js',
+        }
+        for asset in assets + list(specs.values()):
             with self.client.get(asset) as response:
                 self.assertEqual(response.status_code, 200, asset)
         for user in ('admin', 'owner'):
             with self.client.session_transaction() as session:
                 session['_user_id'] = user
-            for page in ('/feeder/owner/study/1', '/rawTextEdit/owner/study/sample.omd'):
+            for page, spec in specs.items():
                 for route in (page, page + '/test'):
                     with self.subTest(user=user, route=route):
                         response = self.client.get(route)
                         self.assertEqual(response.status_code, 200)
                         html = response.get_data(as_text=True)
                         if user == 'admin' and route.endswith('/test'):
-                            indices = [html.index(asset) for asset in assets]
+                            self.assertEqual(html.count('/static/js/tests/'), 1)
+                            indices = [html.index(asset) for asset in assets + [spec]]
                             self.assertEqual(indices, sorted(indices))
                             self.assertLess(indices[-2], html.index('</head>'))
                             self.assertGreater(indices[-1], html.index('</body>'))
                         else:
                             self.assertNotIn(vendor, html)
-                            self.assertNotIn(assets[-1], html)
+                            self.assertNotIn('/static/js/tests/', html)

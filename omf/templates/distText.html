@@ -319,10 +319,7 @@
         </script>
         <script type="text/javascript" src="/static/vendor/jquery-ui/1.12.1/jquery-ui.js"></script>
         <link rel="shortcut icon" href="/static/images/favicon.ico"/>
-		{% if runEditorTests %}{% include 'feederEditorTests.html' %}{% endif %}
-		<!-- <script id='fileLoadScript' type='text/javascript' src='./Data for Testing/testFeeder.js'></script> -->
-		<!-- <script id='fileLoadScript' type='text/javascript' src='./Data for Testing/testFeeder Largest.js'></script> -->
-		<!-- <script id='fileLoadScript' type='text/javascript' src='./Data for Testing/testFeeder Norfork.js'></script> -->
+		{% if runEditorTests %}{% include 'editorTestRunner.html' %}{% endif %}
 	</head>
     <body>
         <div id="interfaceContainer">
@@ -885,4 +882,4 @@ function checkServerConversion() {
     }
 {% endif %}
 </script>
-{% if runEditorTests %}<script src="/static/js/tests/feeder-editor.spec.js"></script>{% endif %}
+{% if runEditorTests %}<script src="/static/js/tests/raw-text-editor.spec.js"></script>{% endif %}
