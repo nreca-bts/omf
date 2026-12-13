@@ -1282,15 +1282,8 @@ def api_request( request, target ):
 	"""
 	import cdsapi # type: ignore
 	dataset = "reanalysis-era5-single-levels"
-	# Let cdsapi read user settings when available. Otherwise load OMF's
-	# existing fallback directly, without creating a file in the user's home.
-	config = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()
-	if os.environ.get("CDSAPI_KEY") or config.is_file():
-		client = cdsapi.Client()
-	else:
-		import yaml
-		settings = Path(omfDir, "static", "testFiles", "weatherPulling", ".cdsapirc")
-		client = cdsapi.Client(**yaml.safe_load(settings.read_text()))
+	# The CDS client reads the operator's environment or private configuration.
+	client = cdsapi.Client()
 	client.retrieve(dataset, request=request, target=target)
 
 async def async_api_request(request, target):
