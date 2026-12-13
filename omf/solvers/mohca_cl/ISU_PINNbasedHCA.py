@@ -7,14 +7,48 @@ import numpy as np
 import pandas as pd
 import os
 import random
+import warnings
 from numbers import Integral
 from pathlib import Path
 
-def _max_voltage_deviation(predicted_squared_voltages):
-    squared = np.asarray(predicted_squared_voltages)
-    if not np.isfinite(squared).all() or (squared < 0).any():
+# Cover the hosting study's default 50,000 kW trial span. This is a work
+# budget per location, independent of the OpenDSS form setting.
+_STEP_KW = 0.5
+_DEFAULT_MAX_STEPS = 100_000
+
+
+def _checked_squared_voltages(predicted_squared_voltages):
+    squared = np.asarray(predicted_squared_voltages).ravel()
+    if not squared.size or not np.isfinite(squared).all() or (squared < 0).any():
         raise ValueError("Iowa State PINN produced an invalid squared voltage; cannot determine hosting capacity.")
-    return (np.power(squared, 0.5) - 1).max()
+    return squared
+
+
+def _max_voltage_deviation(predicted_squared_voltages):
+    return np.sqrt(_checked_squared_voltages(predicted_squared_voltages).max()) - 1
+
+
+def _last_safe_kw(predict_squared_voltages, *, max_steps=_DEFAULT_MAX_STEPS):
+    """Scan 0.5 kW steps until any bus at any timestamp reaches 1.05 pu.
+
+    A violating baseline leaves no verified point. The iteration guard also
+    yields an unknown limit if the model never predicts a crossing.
+    """
+    last_safe = np.nan
+    for step in range(max_steps + 1):
+        kw = step * _STEP_KW
+        squared = _checked_squared_voltages(predict_squared_voltages(kw))
+        # Test in the prediction's units. Taking a root and subtracting 1
+        # can round an exact threshold down to a passing deviation.
+        if (squared >= 1.05 ** 2).any():
+            return last_safe
+        last_safe = kw
+    warnings.warn(
+        f"Iowa State found no voltage crossing through {last_safe:g} kW. "
+        "Capacity is unknown. Increase PINN_HC max_steps to search farther.",
+        RuntimeWarning, stacklevel=2,
+    )
+    return np.nan
 
 
 def _meter_panel(input_csv_path):
@@ -62,14 +96,20 @@ def _selected_columns(nodes_selected, input_buses, buses):
     return selected
 
 
-def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0):
+def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=_DEFAULT_MAX_STEPS):
     """Run Iowa State hosting capacity with string or Path input and output paths.
 
     The default 0 selects all buses. A list selects zero-based positions in
     first-appearance order in the input CSV, or exact bus names (including
     numeric-looking strings). Results follow the requested selection order.
+    max_steps is the number of positive 0.5 kW trials allowed per bus,
+    in addition to the baseline. kW_hostable is the last step below the
+    first crossing. A failing baseline or exhausted search yields NaN
+    in the dataframe and a blank cell in the CSV.
     Return the results dataframe and the return value of writing the CSV.
     """
+    if isinstance(max_steps, bool) or not isinstance(max_steps, Integral) or max_steps < 1:
+        raise ValueError("max_steps must be a positive integer count of 0.5 kW trials.")
     input_buses, buses, PQ_data, V = _meter_panel(input_csv_path)
     selectednodes = _selected_columns(nodes_selected, input_buses, buses)
     node_number = len(buses)
@@ -360,64 +400,25 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0):
     # ********************************************************************************
     #                     Locational Hosting Capacity Analysis
     # ********************************************************************************
-    # 1Day 1Node Hosting Capacity
-    PQ_extreme_all = PQ_data
-    V_extreme_all = V_data
-    PQ_extreme_record = PQ_extreme_all.copy()
-    
-    
-    PV_capacity_record_all_nodes = pd.DataFrame({'busname':[], 'kW_hostable': []})
-    for node in selectednodes:
-        
-        PV_capacity_record = []
-        select_node = node + 1
-        # print('/========= Calculating Node {0} Results =========/'.format(select_node))
-        for i in range(V_extreme_all.shape[0]):
-            PQ_extreme = PQ_extreme_all[i:i+1,:].copy()
-            V_extreme = V_extreme_all[i,:].copy()
-            # PQ_original = 
-            detlaP = 0.5
-            V_constrain = 0
-        
-            voltage_record = []
-            P_target = PQ_extreme[0,select_node-1]
-            V = 0
-            while V_constrain < 0.05:
-                P_target = P_target - detlaP
-                PQ_extreme[0,select_node-1] = P_target
-                x_data_test_extreme = torch.tensor(PQ_extreme, dtype=torch.float32).to(device)
-                x_data_test_xf_extreme = (x_data_test_extreme - x_reverse_xf_mean.to(device)) / x_reverse_xf_std.to(device)
-                
-                torch_extreme_dataset = Data.TensorDataset(x_data_test_xf_extreme)
-                extreme_dataloader = Data.DataLoader(
-                    dataset=torch_extreme_dataset,  # torch TensorDataset format
-                    batch_size=batch_size,  # mini batch size
-                    shuffle=False,  #
-                    )
-                actual_test_results = []
-                predict_test_results = []
-            
-                with torch.no_grad():
-                    for step, batch_x in enumerate(extreme_dataloader):
-                        batch_x_data = batch_x[0].to(device)
-                        predict,xpqv, total_pqv,v = model(batch_x_data)
-                        predict = predict*y_reverse_xf_std.to(device) + y_reverse_xf_mean.to(device)
-                        predict_test_results = predict_test_results + predict.reshape(-1).tolist()
-                        
-    
-                    V_constrain = _max_voltage_deviation(predict_test_results)
-                    V_location = np.where((np.power(np.array(predict_test_results),0.5)-1) == V_constrain)
-                    V = np.power(np.array(predict.cpu()),0.5)[0,select_node-1]
-            
-            PV_capacity = PQ_extreme_record[i, select_node-1] - P_target
-            PV_capacity_record.append(PV_capacity)            
-            # print('/========= Extreme Case {0} Results at time point {1}=========/'.format(select_node, i ))    
-            # print('|  V_location: {:3d}  | Max PV Capacity for {:3d} is {:5.4f}  |'.format(V_location[0][0]+1, select_node, PV_capacity))
-        node_temp = pd.DataFrame({'busname':[buses[node]], 'kW_hostable': min(PV_capacity_record)})
-        PV_capacity_record_all_nodes = pd.concat([PV_capacity_record_all_nodes, node_temp]).reset_index(drop=True)
+    def predict_squared_voltages(node, added_kw):
+        # Inject at one bus with kvar unchanged. Check the same kW at every
+        # timestamp so a step is accepted only if the whole panel passes.
+        trial = PQ_data.copy()
+        trial[:, node] -= added_kw
+        x = torch.tensor(trial, dtype=torch.float32, device=device)
+        x = (x - x_reverse_xf_mean) / x_reverse_xf_std
+        predictions = torch.cat([model(batch)[0] for batch in x.split(batch_size)])
+        squared = predictions * y_reverse_xf_std + y_reverse_xf_mean
+        return squared.cpu().numpy()
 
-    
-    return ( PV_capacity_record_all_nodes, PV_capacity_record_all_nodes.to_csv(output_csv_path, index=None) )
+    results = []
+    with torch.no_grad():
+        for node in selectednodes:
+            limit = _last_safe_kw(lambda kw: predict_squared_voltages(node, kw), max_steps=int(max_steps))
+            results.append((buses[node], limit))
+
+    frame = pd.DataFrame(results, columns=['busname', 'kW_hostable'])
+    return frame, frame.to_csv(output_csv_path, index=False)
 
 
 def sanity_check():
