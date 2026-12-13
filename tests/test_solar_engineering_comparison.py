@@ -34,6 +34,14 @@ class SolarComparisonTests(unittest.TestCase):
         return self.client.post('/copyBaselineFeeder/owner/designs',
                                 headers={'Origin': 'http://localhost:5001', 'X-CSRFToken': 'token'})
 
+    def test_legacy_creation_does_not_reinitialize_saved_comparison(self):
+        self.circuit.write_text('edited baseline')
+        before = self.inputs.read_bytes()
+        self.assertFalse(gridlabMulti.new(self.model))
+        self.assertFalse(gridlabMulti.preNew(self.model, {}))
+        self.assertEqual(self.inputs.read_bytes(), before)
+        self.assertEqual(self.circuit.read_text(), 'edited baseline')
+
     def test_copy_does_not_replace_existing_designs(self):
         before = self.circuit.read_bytes()
         (self.model / 'Design 3.omd').write_text('unrelated')

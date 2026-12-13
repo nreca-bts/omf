@@ -673,12 +673,17 @@ def stringToMag(s):
 	return abs(complex(value.replace('i', 'j')))
 
 
+def _newComparisonInputs(modelDir, inputs):
+	"""The legacy constructor refuses an existing folder before writing inputs."""
+	return not Path(modelDir).exists() and __neoMetaModel__.new(modelDir, inputs)
+
+
 def newComparison(modelDir):
 	"""Preserve the original gridlabMulti example for scripts and the legacy creation route."""
 	inputs = dict(simStartDate='2012-04-01', simLengthUnits='hours', zipCode='64735',
 		feederName1='Simple Market System', feederName2='Simple Market System Indy Solar',
 		modelType=modelName, mode='comparison', simLength='24', runTime='')
-	if not __neoMetaModel__.new(modelDir, inputs):
+	if not _newComparisonInputs(modelDir, inputs):
 		return False
 	for key in ('feederName1', 'feederName2'):
 		name = inputs[key] + '.omd'
