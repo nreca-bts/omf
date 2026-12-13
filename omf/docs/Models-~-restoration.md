@@ -12,7 +12,17 @@ The Restoration model seeks to answer the following questions:
 * For a given set of microgrid hardware and (optionally) specified load priorities, what is the optimal series of control actions to keep critical loads available?
 * How does the incorporation of outage impact potential affect the availability of loads, the costs to the utility and consumer-members, and the ability to recover in the case of outage?
 
-> Software requirements: the model runs PowerModelsONM in Julia. If ONM is not yet set up, the first run tries to install it automatically (Julia 1.7.0, PowerModelsDistribution 0.14.1 and PowerModelsONM 3.5.0; on Linux and macOS it also downloads Gurobi 9.1.2), which needs internet access and can take a long time. The installer is marked work-in-progress in the code; on Linux it unpacks Julia into `/usr/local`, so it needs write access there. ONM itself is run with its Gurobi option turned off. After ONM finishes, the model waits up to 15 minutes for its `output.json` result file before stopping with an error.
+### Live solver setup
+
+OMF uses PowerModelsONM 4.0, PowerModelsDistribution 0.16 and the open-source HiGHS solver for switching and dispatch. A study with both saved settings and cached output runs without Julia.
+
+1. Install Julia 1.9 or newer (1.10 recommended). Put `julia` on `PATH` or set `OMF_JULIA_BINDIR` to its binary directory.
+2. The first live run installs the Julia packages. To prepare the environment in advance, run `python -c "from omf.solvers import PowerModelsONM as onm; onm.install_onm()"` as the account running OMF. Allow time for package downloads and compilation.
+3. The solver project defaults to `~/.cache/omf/onm-4.0`. Set `OMF_ONM_PROJECT` to a dedicated writable directory to change it. The Julia package depot must also be writable during installation. OMF uses its own project and leaves the default Julia environment unchanged.
+
+After installation, run `python -m unittest discover -s tests -p live_onm.py` from the repository root for a live two-hour switching study. The check opens and then closes a breaker, confirming that the interrupted load returns to service.
+
+OMF passes Solution Fidelity to HiGHS as the relative MIP gap. It runs full-lookahead switching and linearized dispatch. The adapter reads existing settings through ONM's compatibility parser and applies run options in memory. It does not require a commercial solver license.
 
 > The feeder is converted to OpenDSS (`circuit.dss`) and simplified (`circuit_simplified.dss`) before it is sent to ONM. Simplification converts the file to lowercase, removes fuses and `show` commands, re-saves the circuit through OpenDSS to clean its format, and then removes TCC curves, spectra, growth shapes, the unused default loadshape, voltage base commands and power flow commands. Device names such as `showroom` and shape names such as `default.day` are preserved. With generated settings, ONM is run with at most 1 switch action per time step and voltage limits of 0.9 to 1.1 p.u. The MIP optimality gap is set by Solution Fidelity (5.). A settings file or a cached ONM output can be used instead (see PowerModelsONM Settings and Cached Output).
 
@@ -110,7 +120,7 @@ These inputs come from the retired microgridControl model. With the defaults, ON
 | Input | Default | Description |
 |---|---|---|
 | **Generate Default Settings?** (`genSettings`) | Yes | Yes generates the ONM settings (`settings.json`) from the simplified circuit, the merged priorities (6. and 10.) and the Microgrid Tagging file (7.). No uses the Settings file instead; if none is stored, the settings are generated anyway. |
-| **Settings (.json file)** (stored as `input_settings.json`, named in `settingsDataFileName`; name shown in `settingsFileName`) | none | A settings file in the PowerModelsONM [input-settings schema](https://github.com/lanl-ansi/PowerModelsONM.jl/blob/main/schemas/input-settings.schema.json), used as it is: the merged priorities and Microgrid Tagging file are not applied to it, though the priorities still weight the results (23. and 25.). The `microgrid_id` of each of its buses sets the microgrids in the results. Example: `iowa240_dwp_22.settings.json` in `omf/static/testFiles`. |
+| **Settings (.json file)** (stored as `input_settings.json`, named in `settingsDataFileName`; name shown in `settingsFileName`) | none | A settings file in the PowerModelsONM [input-settings schema](https://github.com/lanl-ansi/PowerModelsONM.jl/blob/main/schemas/input-settings.schema.json), with the solver options described above. The merged priorities and Microgrid Tagging file are not applied to it, though the priorities still weight the results (23. and 25.). The `microgrid_id` of each of its buses sets the microgrids in the results. Example: `iowa240_dwp_22.settings.json` in `omf/static/testFiles`. |
 | **Cached Output?** (`useCache`) | No | Yes uses the Cached Output file as ONM's result and does not run ONM, so the Event Information file (4.) and Solution Fidelity (5.) are not used and an Event Information file is not needed. If no Cached Output file is stored, ONM runs. |
 | **Cached Output (.json file)** (stored as `input_output.json`, named in `outputDataFileName`; name shown in `outputFileName`) | none | A PowerModelsONM output file for this feeder and settings, copied to `output.json`. The model reads its "Simulation time steps" (at least two consecutive hourly samples, with one device action record and one power flow record per sample), "Generator profiles", "Voltages", "Load served", "Storage SOC (%)", "Device action timeline" and "Powerflow output". Each displayed voltage or load-served series must have one reading per simulation hour. An output without "Total load (%)" in "Load served", such as the example, gives a Demand Served graph (14.) without the % Total Demand Served line. Example: `iowa240_dwp_22.output.json` in `omf/static/testFiles`, a 2021 ONM output for the feeder `iowa240_dwp_22.dss.omd` with the example settings. |
 
@@ -263,6 +273,7 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * Customer outage costs are capped at 25 hours per interruption. The Customer Outage Plots title flags longer interruptions.
 * Daily profiles must supply one point per hour. The report rejects other intervals.
 * Loads without a daily loadshape use their fixed kW.
+* ONM can only apply switch events to switches present in the feeder. The example event file also covers the older Iowa feeder. The Florida example omits three tie switches (`cb_102`, `cb_204` and `cb_303`), so ONM skips their six event records.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
 * LCI values are relative to the feeder analyzed in resilientCommunity.
