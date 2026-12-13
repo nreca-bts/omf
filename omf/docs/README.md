@@ -12,37 +12,56 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 
 ### Models available from New Model
 
-Choose a question on the home page to start a featured study. The **New Model** menu also offers the full list below.
+The six featured studies cover common co-op decisions. **Beta** studies offer additional analyses. Check their assumptions against local data before using the results.
 
-* [anomalyDetector](./Models-~-anomalyDetector.md)
-* [circuitRealTime](./Models-~-circuitRealTime.md)
-* [commsBandwidth](./Models-~-commsBandwidth.md)
-* [cvrDynamic](./Models-~-cvrDynamic.md)
+* [anomalyDetector](./Models-~-anomalyDetector.md) · Beta
+* [circuitRealTime](./Models-~-circuitRealTime.md) · Beta
+* [commsBandwidth](./Models-~-commsBandwidth.md) · Beta
+* [cvrDynamic](./Models-~-cvrDynamic.md) · Beta
 * [demandResponse](./Models-~-demandResponse.md)
-* [derInterconnection](./Models-~-derInterconnection.md)
-* [evInterconnection](./Models-~-evInterconnection.md)
-* [forecastLoad](./Models-~-forecastLoad.md)
-* [gridlabMulti](./Models-~-gridlabMulti.md)
+* [derInterconnection](./Models-~-derInterconnection.md) · Beta
+* [disaggregation](./Models-~-disaggregation.md) · Beta
+* [evInterconnection](./Models-~-evInterconnection.md) · Beta
+* [feederFlexibility](./Models-~-feederFlexibility.md) · Beta
+* [feederQuality](./Models-~-feederQuality.md) · Beta
+* [forecastLoad](./Models-~-forecastLoad.md) · Beta
 * [hostingCapacity](./Models-~-hostingCapacity.md)
-* [hostingExpansion](./Models-~-hostingExpansion.md)
-* [microgridDesign](./Models-~-microgridDesign.md)
+* [hostingExpansion](./Models-~-hostingExpansion.md) · Beta
+* [microgridDesign](./Models-~-microgridDesign.md) · Beta
+* [newResDist](./Models-~-newResDist.md) · Beta
 * [outageCost](./Models-~-outageCost.md)
-* [phaseBalance](./Models-~-phaseBalance.md)
-* [phaseId](./Models-~-phaseId.md)
-* [pvWatts](./Models-~-pvWatts.md)
-* [rfCoverage](./Models-~-rfCoverage.md)
-* [smartSwitching](./Models-~-smartSwitching.md)
-* [solarCashflow](./Models-~-solarCashflow.md)
-* [solarConsumer](./Models-~-solarConsumer.md)
-* [solarEngineering](./Models-~-solarEngineering.md)
-* [solarFinancial](./Models-~-solarFinancial.md)
+* [phaseBalance](./Models-~-phaseBalance.md) · Beta
+* [phaseId](./Models-~-phaseId.md) · Beta
+* [pvWatts](./Models-~-pvWatts.md) · Beta
+* [resourcePlanning](./Models-~-resourcePlanning.md) · Beta
+* [rfCoverage](./Models-~-rfCoverage.md) · Beta
+* [smartSwitching](./Models-~-smartSwitching.md) · Beta
+* [solarCashflow](./Models-~-solarCashflow.md) · Beta
+* [solarConsumer](./Models-~-solarConsumer.md) · Beta
+* [solarEngineering](./Models-~-solarEngineering.md) · Beta
+* [solarFinancial](./Models-~-solarFinancial.md) · Beta
 * [storagePeakShave](./Models-~-storagePeakShave.md)
-* [transformerPairing](./Models-~-transformerPairing.md)
-* [transmission](./Models-~-transmission.md)
-* [vbatDispatch](./Models-~-vbatDispatch.md)
+* [transformerPairing](./Models-~-transformerPairing.md) · Beta
+* [transmission](./Models-~-transmission.md) · Beta
+* [vbatDispatch](./Models-~-vbatDispatch.md) · Beta
 * [voltageDrop](./Models-~-voltageDrop.md)
-* [weatherPull](./Models-~-weatherPull.md)
+* [weatherPull](./Models-~-weatherPull.md) · Beta
 * [workPlan](./Models-~-workPlan.md)
+
+### Archived model names
+
+Saved studies retain their original names. Start new comparisons in **solarEngineering** using the [gridlabMulti guide](./Models-~-gridlabMulti.md). Existing studies also open the following tools automatically.
+
+| Saved name | Current model |
+| --- | --- |
+| cvrStatic | cvrDynamic |
+| derConsumer | derUtilityCost |
+| faultAnalysis | voltageDrop |
+| forecastTool | forecastLoad |
+| microgridControl | restoration |
+| solarSunda | solarFinancial |
+| storageArbitrage, storageDeferral | storagePeakShave |
+| vbatStacked | vbatDispatch |
 
 ### Models outside the New Model menu
 
@@ -50,10 +69,8 @@ These guides cover existing studies and development work. Some models require ad
 
 * [cyberInverters](./Models-~-cyberInverters.md)
 * [derUtilityCost](./Models-~-derUtilityCost.md)
-* [disaggregation](./Models-~-disaggregation.md)
 * [evRange](./Models-~-evRange.md)
 * [networkStructure](./Models-~-networkStructure.md)
-* [newResDist](./Models-~-newResDist.md)
 * [resilientCommunity](./Models-~-resilientCommunity.md)
 * [restoration](./Models-~-restoration.md)
 * [solarDisagg](./Models-~-solarDisagg.md)

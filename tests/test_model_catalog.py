@@ -26,7 +26,8 @@ class ModelCatalogTests(unittest.TestCase):
     def test_public_catalog_lists_every_available_model_and_its_guide(self):
         tables = re.findall(r'<tbody>(.*?)</tbody>', self.catalog, re.S)
         self.assertCountEqual(self.guides(''.join(tables)), self.available)
-        self.assertFalse({'disaggregation', 'newResDist'} & set(self.guides(self.login)))
+        self.assertTrue({'disaggregation', 'newResDist', 'feederFlexibility', 'feederQuality', 'resourcePlanning'} <= self.available)
+        self.assertNotIn('gridlabMulti', self.available)
         for url in set(re.findall(r'(?:href|src)="(/docs/[^"]+)"', self.login)):
             with self.subTest(url=url), self.client.get(url) as response:
                 self.assertEqual(response.status_code, 200)
@@ -43,5 +44,8 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertIn(len(set(featured)), range(6, 9))
         self.assertEqual(self.guides(home), featured)
         self.assertTrue(set(featured) <= self.available)
+        beta = self.available - set(featured)
+        self.assertCountEqual(re.findall(r'>(\w+)</a> · Beta', self.catalog), beta)
+        self.assertCountEqual(re.findall(r'>(\w+) <small>Beta</small>', home), beta)
         # Each featured model has two entry points. The rest must remain available in New Model.
         self.assertCountEqual(re.findall(r'createModelName\("(\w+)"\)', home), [*self.available, *featured])

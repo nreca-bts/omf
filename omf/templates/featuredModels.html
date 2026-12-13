@@ -1,12 +1,5 @@
 {# The public page opens guides. The dashboard offers the same studies through the usual creation flow. #}
-{% set studies = [
-	('workPlan', 'Which upgrades should we budget for first?'),
-	('voltageDrop', 'Where is feeder voltage too high or too low?'),
-	('hostingCapacity', 'How much more solar can our feeder host?'),
-	('outageCost', 'Could switching restore service to more members?'),
-	('storagePeakShave', 'Could a battery defer an equipment upgrade?'),
-	('demandResponse', 'How would time-of-use rates change our peak?')
-] %}
+{% from 'studyQuestions.html' import studies %}
 <section class="featuredStudies" aria-labelledby="studiesTitle">
 	{% if modelNames is defined %}
 		<div class="studyHeading">

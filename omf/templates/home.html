@@ -18,7 +18,8 @@
 		body, div#header, div.content {min-width:0}
 		div#headInnerBlock, div.content {box-sizing:border-box; width:calc(100% - 2rem); max-width:1040px}
 		div.content {padding:1.5rem}
-		#newModelDiv ul {width:13rem; max-height:75vh; overflow-y:auto}
+		#newModelDiv small {float:right; font-size:.72rem; margin-left:.6rem}
+		#newModelDiv ul {width:14rem; max-height:75vh; overflow-y:auto}
 		#newModelDiv li button {padding:.5rem .65rem; margin:0}
 		#savedTitle {font-size:1.5rem; color:#18362e; margin-bottom:1rem}
 		#savedModels {overflow-x:auto}
@@ -56,6 +57,7 @@
 	<script type='text/javascript' src='/static/jquery-1.9.1.js'></script>
 	<script src="/static/sorttable.js"></script>
 </head>
+{% from 'studyQuestions.html' import studies %}
 <body>
 	<div id="header">
 		<div id="headInnerBlock" style="margin-top:0px;">
@@ -81,7 +83,7 @@
 						<button name="newModelButton" id="newModelButton" class='pill' onclick='dropPill(this, "New Model")'>New Model ▾</button>
 						<ul class='menu right'>
 							{% for name in modelNames %}
-								<li><button type="button" title="{{ modelTips[name] }}" onclick='createModelName({{ name | tojson }})'>{{ name }}</button></li>
+								<li><button type="button" title="{{ modelTips[name] }}" onclick='createModelName({{ name | tojson }})'>{{ name }}{% if name not in dict(studies) %} <small>Beta</small>{% endif %}</button></li>
 							{% endfor %}
 						</ul>
 					</div>
