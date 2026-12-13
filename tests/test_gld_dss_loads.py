@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -49,6 +50,19 @@ class ConvertedDemandTests(unittest.TestCase):
                     constant_power_A='400+70j', constant_power_AB='900+30j',
                     constant_power_BC='700+15j')
         self.assertAlmostEqual(self.solve(site), 2000 + 115j, delta=.01)
+        # A constant-power solve can still agree when the exported kV is
+        # wrong. Check nominal magnitudes for both delta and wye terminals.
+        mixed = dict(site, phases='ABCN', constant_current_CA='1+0j', constant_impedance_BC='5184+0j')
+        for load in (site, mixed):
+            parts = gldToDss._loads(load, load, 7200, 0)
+            self.assertIn('AB', {part[1] for part in parts})
+            for _, terminal, model, power, kv in parts:
+                with self.subTest(terminal=terminal, model=model):
+                    self.assertAlmostEqual(kv, 7.2 if len(terminal) == 1 else 7.2 * math.sqrt(3))
+                    if model == 5:
+                        self.assertAlmostEqual(abs(power), 7200 * math.sqrt(3))
+                    elif model == 2:
+                        self.assertAlmostEqual(power, 30000)
 
     def test_minimum_load_scales_current_and_inverse_impedance_components(self):
         site = dict(object='load', name='site', phases='ABCN', parent='source',

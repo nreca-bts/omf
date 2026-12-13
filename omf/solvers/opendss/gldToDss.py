@@ -483,7 +483,7 @@ def _loads(ob, root, volts, swingAngle):
 			# loads, even when a ZIP base replaces the latter.
 			wiring.update({p + 'N': p for p in phases})
 			wiring.update({pair: pair for pair in delta.values() if all(p in phases for p in pair)})
-		terms = [(suffix, terminal, volts * math.sqrt(len(terminal)), nominal, _ANGLES[terminal])
+		terms = [(suffix, terminal, volts * (math.sqrt(3) if len(terminal) == 2 else 1), nominal, _ANGLES[terminal])
 			for suffix, terminal in wiring.items()]
 	out = []
 	for suffix, terminal, base, nominalVolts, angle in terms:
