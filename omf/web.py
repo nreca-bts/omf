@@ -2009,8 +2009,9 @@ def milsoftImport(owner):
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
 		return 'Name already exists', 409
 	std_filepath, seq_filepath = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in (feederName + '.std', feederName + '.seq')]
-	request.files.get('stdFile').save(std_filepath)
-	request.files.get('seqFile').save(seq_filepath)
+	standard, sequence = request.files['stdFile'], request.files['seqFile']
+	standard.save(std_filepath)
+	sequence.save(seq_filepath)
 	importProc = Process(target=_mil_import_background, args=[owner, modelName, feederName, feederNum])
 	importProc.start()
 	return 'Success'
@@ -2019,13 +2020,11 @@ def milsoftImport(owner):
 def _mil_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for Milsoft import. '''
 	try:
-		std_filepath, seq_filepath, pid_filepath, feeder_filepath, model_dir, error_filepath = [
+		std_filepath, seq_filepath, pid_filepath, error_filepath = [
 			path_manager.join('data', 'Model', owner, modelName, filename) for filename in
 				[feederName + '.std',
 				feederName + '.seq',
-				'ZPID.txt',
-				feederName + '.omd',
-				'', 'gridError.txt']
+				'ZPID.txt', 'gridError.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2039,10 +2038,7 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 			newFeeder['attachments'] = {'schedules.glm':schedFile.read()}
 		if len(newFeeder['tree']) < 12:
 			raise ValueError('Incomplete WindMil conversion')
-		with locked_open(feeder_filepath, 'w') as f:
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write("milError")
@@ -2071,32 +2067,44 @@ def matpowerImport(owner):
 	return 'Success'
 
 
-def _install_imported_network(owner, modelName, networkName, networkNum, network):
-	"""Install the converted network and select it before retiring the previous file."""
+def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None):
+	"""Publish a replacement, or clear the slot, before retiring any unreferenced file."""
 	import tempfile
+	extension = {'network': '.omt', 'feeder': '.omd'}[kind]
+	if name is not None:
+		# Both parsers can accept an empty file or one containing only commands.
+		if kind == 'feeder' and not any(obj.get('object') not in (None, '', '!CMD')
+				for obj in circuit['tree'].values()):
+			raise ValueError('No feeder objects were imported.')
+		if kind == 'network' and not circuit.get('bus'):
+			raise ValueError('No network buses were imported.')
 	model_dir = Path(path_manager.join('data', 'Model', owner, modelName))
-	destination = Path(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'))
 	input_path = model_dir / 'allInputData.json'
 	metadata = _get_model_metadata(owner, modelName)
-	key = 'networkName' + str(networkNum)
-	previous = metadata.get(key)
-	metadata[key] = networkName
+	prefix = kind + 'Name'
+	key = prefix + str(number)
+	previous = metadata.pop(key, None)
 	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
-		converted = Path(staging, 'network.omt')
-		with converted.open('w', encoding='utf-8') as output:
-			json.dump(network, output, indent=4)
+		if name is not None:
+			destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
+			converted = Path(staging, 'circuit' + extension)
+			with converted.open('w', encoding='utf-8') as output:
+				json.dump(circuit, output, indent=4)
+			metadata[key] = name
 		pending = Path(staging, 'allInputData.json')
 		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
 		shutil.copymode(input_path, pending)
-		# Publish the complete file without overwriting a network saved during the import.
-		os.link(converted, destination)
+		if name is not None:
+			# Don't overwrite a file saved in another tab while conversion was running.
+			os.link(converted, destination)
 		try:
 			os.replace(pending, input_path)
 		except OSError:
-			destination.unlink()
+			if name is not None:
+				destination.unlink()
 			raise
-	if previous and not any(value == previous for field, value in metadata.items() if field.startswith('networkName')):
-		Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+	if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
+		Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
@@ -2106,7 +2114,7 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 	try:
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
-		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
 		Path(network_filepath).unlink()
 	except Exception:
 		app.logger.exception('MATPOWER import failed')
@@ -2185,7 +2193,7 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 		newNet = transmission.parseCim(cim_filepaths, cgmes_version=cgmes_version)
 		if not any('latitude' in bus and 'longitude' in bus for bus in newNet.get('bus', {}).values()):
 			transmission.layout(newNet)
-		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
 	except ImportError:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('pandapowerCimError')
@@ -2222,8 +2230,8 @@ def gridlabdImport(owner):
 def _gridlab_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for Gridlabd import. '''
 	try:
-		feeder_path, glm_path, modelDir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.omd', feederName + '.glm', '', 'ZPID.txt']
+		glm_path, pid_filepath = [
+			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.glm', 'ZPID.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2236,10 +2244,7 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm":schedFile.read()}
-		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
@@ -2268,8 +2273,8 @@ def dssImport(owner):
 def _dss_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for OpenDSS import. '''
 	try:
-		feeder_path, dss_path, modelDir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.omd', feederName + '.dss', '', 'ZPID.txt']
+		dss_path, pid_filepath = [
+			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.dss', 'ZPID.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2280,10 +2285,7 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 		newFeeder["tree"] = glm_tree
 		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 			distNetViz.insert_coordinates(newFeeder["tree"])
-		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
@@ -2420,8 +2422,8 @@ def cymeImport(owner):
 def _cyme_import_background(owner, modelName, feederNum, feederName):
 	''' Function to run in the background for Milsoft import. '''
 	try:
-		pid_filepath, error_filepath, mdb_filepath, feeder_filepath, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in 
-			['ZPID.txt', 'gridError.txt', feederName + '.mdb', feederName + '.omd', '']
+		pid_filepath, error_filepath, mdb_filepath, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in
+			['ZPID.txt', 'gridError.txt', feederName + '.mdb', '']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2429,11 +2431,7 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 		newFeeder["tree"] = cymeToGridlab.convertCymeModel(mdb_filepath, modelDir)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm": schedFile.read()}
-		# Use 'w' mode becuase the feederName is the name of a completely NEW feeder file
-		with locked_open(feeder_filepath, 'w') as f: 
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum) # remove the old feeder file that had the same feeder number
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('cymeError')
@@ -2501,9 +2499,8 @@ def newBlankFeeder(owner):
 		return 'Name already exists', 409
 	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
 		return 'Another import into this model is still running', 423
-	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
-	_remove_feeder(owner, modelName, feederNum)
-	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
+	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, json.load(f))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
@@ -2520,9 +2517,8 @@ def newBlankNetwork(owner):
 		return 'Name already exists', 409
 	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
 		return 'Another import into this model is still running', 423
-	_new_simple_network(owner, modelName, networkNum, False, networkName)
-	_remove_network(owner, modelName, networkNum)
-	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
+	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, json.load(f))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
 
 
@@ -2714,31 +2710,13 @@ def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 	return 'Success'
 
 
-def _remove_feeder(owner, modelName, feederNum, feederName=None):
-	'''Remove a feeder .omd file and its key from allInputData.json.
-	Raises on unexpected errors (PathTraversalError, IOError, etc.).'''
-	allInput = _get_model_metadata(owner, modelName)
-	modelDir = path_manager.join('data', 'Model', owner, modelName)
-	feederName = allInput.get('feederName' + str(feederNum))
-	if feederName is not None:
-		omd_path = path_manager.join('data', 'Model', owner, modelName, str(feederName) + '.omd')
-		try:
-			os.remove(omd_path)
-		except FileNotFoundError:
-			pass
-	allInput.pop('feederName' + str(feederNum), None)
-	with locked_open(os.path.join(modelDir, 'allInputData.json'), 'r+') as f:
-		f.truncate(0)
-		json.dump(allInput, f, indent=4)
-
-
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>", methods=["POST"])
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
 def removeFeederRequest(owner, modelName, feederNum, feederName=None):
 	''' Remove feeder from web.'''
-	_remove_feeder(owner, modelName, feederNum)
+	_update_circuit_slot(owner, modelName, 'feeder', feederNum)
 	return 'Success', 200
 
 
@@ -2819,30 +2797,12 @@ def cleanUpFeeders(owner, modelName):
 	return redirect(url_for('showModel', owner=owner, modelName=modelName))
 
 
-def _remove_network(owner, modelName, networkNum):
-	'''Remove a network .omt file and its key from allInputData.json.
-	Raises on unexpected errors (PathTraversalError, IOError, etc.).'''
-	allInput = _get_model_metadata(owner, modelName)
-	modelDir = path_manager.join('data', 'Model', owner, modelName)
-	networkName = allInput.get('networkName' + str(networkNum))
-	if networkName is not None:
-		omt_path = path_manager.join('data', 'Model', owner, modelName, str(networkName) + '.omt')
-		try:
-			os.remove(omt_path)
-		except FileNotFoundError:
-			pass
-	allInput.pop('networkName' + str(networkNum), None)
-	with locked_open(os.path.join(modelDir, 'allInputData.json'), 'r+') as f:
-		f.truncate(0)
-		json.dump(allInput, f, indent=4)
-
-
 @app.route("/removeNetwork/<owner>/<modelName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
 def removeNetworkRequest(owner, modelName, networkNum):
 	'''Remove network from web.'''
-	_remove_network(owner, modelName, networkNum)
+	_update_circuit_slot(owner, modelName, 'network', networkNum)
 	return 'Success', 200
 
 

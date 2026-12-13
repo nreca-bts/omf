@@ -211,6 +211,98 @@ class BackgroundJobTests(unittest.TestCase):
             worker.return_value.start.assert_called_once()
         self.assertEqual((self.model / 'first.glm').read_bytes(), b'original')
 
+    def test_empty_or_command_only_imports_keep_the_original_feeder(self):
+        inputs = self.model / 'allInputData.json'
+        prior = '{"modelType":"voltageDrop","feederName1":"existing"}'
+        inputs.write_text(prior)
+        old = self.model / 'existing.omd'
+        old.write_text('original')
+        for route, field, name, content, error in [
+                ('gridlabdImport', 'glmFile', 'feederNameG', b'', 'glmError'),
+                ('gridlabdImport', 'glmFile', 'feederNameG', b'module powerflow;', 'glmError'),
+                ('opendssImport', 'dssFile', 'feederNameOpendss', b'', 'dssError'),
+                ('opendssImport', 'dssFile', 'feederNameOpendss', b'clear\nsolve\n', 'dssError')]:
+            with self.subTest(route=route, content=content):
+                result = self.post('/' + route + '/owner', {'modelName': 'tx', name: 'new',
+                    field: (io.BytesIO(content), 'export.txt')})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': error})
+                self.assertEqual(inputs.read_text(), prior)
+                self.assertEqual(old.read_text(), 'original')
+                self.assertFalse((self.model / 'new.omd').exists())
+                self.assertFalse((self.model / 'ZPID.txt').exists())
+
+    def test_import_replaces_one_slot_and_keeps_shared_feeders(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text('{"modelType":"gridlabMulti","feederName1":"same","feederName2":"same"}')
+        old = self.model / 'same.omd'
+        old.write_text('shared')
+        result = self.post('/gridlabdImport/owner', {'modelName': 'tx', 'feederNameG': 'west',
+            'feederNum': '2', 'glmFile': (io.BytesIO(b'object node {name a; phases ABC;}'), 'node.glm')})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(json.loads(inputs.read_text()), {
+            'modelType': 'gridlabMulti', 'feederName1': 'same', 'feederName2': 'west'})
+        self.assertEqual(old.read_text(), 'shared')
+        self.assertTrue(json.loads((self.model / 'west.omd').read_text())['tree'])
+
+    def test_incomplete_windmil_pair_preserves_previous_upload(self):
+        previous = self.model / 'test.std'
+        previous.write_text('earlier')
+        result = self.post('/milsoftImport/owner', {'modelName': 'tx', 'feederNameM': 'test',
+            'stdFile': (io.BytesIO(b'new'), 'test.std')})
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(previous.read_text(), 'earlier')
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+
+    def test_empty_network_conversion_does_not_replace_selected_buses(self):
+        prior = (self.model / 'allInputData.json').read_bytes()
+        with patch.object(web.transmission, 'parseCim', return_value={'bus': {}}), \
+                patch.object(web.transmission, 'layout'):
+            self.post('/cimImport/owner', {'modelName': 'tx', 'networkNameC': 'empty',
+                'cimFiles': (io.BytesIO(b'<a/>'), 'in.xml')})
+        self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': 'cimError'})
+        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+        self.assertEqual((self.model / 'allInputData.json').read_bytes(), prior)
+        self.assertFalse((self.model / 'empty.omt').exists())
+
+    def test_feeder_commit_failure_or_destination_conflict_preserves_both_edits(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text('{"modelType":"voltageDrop","feederName1":"east"}')
+        prior = inputs.read_bytes()
+        old, new = self.model / 'east.omd', self.model / 'west.omd'
+        old.write_text('original')
+        (self.model / 'west.glm').write_text('object node {name a; phases ABC;}')
+        def finish():
+            (self.model / 'ZPID.txt').touch()
+            web._gridlab_import_background('owner', 'tx', 'west', '1')
+            self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': 'glmError'})
+            self.assertEqual(inputs.read_bytes(), prior)
+            self.assertEqual(old.read_text(), 'original')
+            self.assertFalse((self.model / 'ZPID.txt').exists())
+        with patch.object(web.os, 'replace', side_effect=OSError('cannot commit metadata')):
+            finish()
+        self.assertFalse(new.exists())
+        new.write_text('created in another tab')
+        finish()
+        self.assertEqual(new.read_text(), 'created in another tab')
+
+    def test_blank_and_remove_respect_other_slots_using_the_same_circuit(self):
+        inputs = self.model / 'allInputData.json'
+        for kind, extension in [('Feeder', '.omd'), ('Network', '.omt')]:
+            with self.subTest(kind=kind):
+                key = kind.lower() + 'Name'
+                shared = self.model / ('shared' + extension)
+                shared.write_text('original')
+                inputs.write_text(json.dumps({key + str(i): 'shared' for i in range(1, 4)}))
+                self.assertEqual(self.post('/newBlank' + kind + '/owner',
+                    {'modelName': 'tx', key + 'New': 'new'}).status_code, 302)
+                self.assertEqual(shared.read_text(), 'original')
+                self.assertEqual(json.loads(inputs.read_text())[key + '1'], 'new')
+                for slot in (2, 3):
+                    self.assertEqual(self.post('/remove' + kind + '/owner/tx/' + str(slot), {}).status_code, 200)
+                    self.assertEqual(shared.exists(), slot == 2)
+                    self.assertNotIn(key + str(slot), json.loads(inputs.read_text()))
+
     def test_failed_conversion_start_releases_the_slot(self):
         self.assertEqual(self.post('/opendssImport/owner', {'modelName': 'tx'}).status_code, 400)
         self.assertFalse((self.model / 'ZPID.txt').exists())
