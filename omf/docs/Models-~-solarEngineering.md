@@ -38,7 +38,7 @@ The feeder must be a GridLAB-D feeder (`.omd`) that contains:
 - a `climate` object whose `tmyfile` is `climate.tmy2`;
 - for solar results, `solar` objects connected to `inverter` objects (wind turbines, `windturb_dg`, are also counted as DG).
 
-The model ignores the hidden feeder name field (`feederName1`) and uses the first `.omd` file it finds in the model's folder. Keep only one feeder in the model.
+The model uses the selected feeder (`feederName1`). If it cannot find the selected feeder, it can use the only `.omd` file in the folder.
 
 GridLAB-D `solar` objects are specified by area and efficiency, not kW. A rule of thumb for converting a kW-DC rating is:
 
@@ -126,18 +126,18 @@ The still below is from an earlier version without line coloring.
 
 1. **Weather.** The zip code is mapped to the nearest same-state city with a TMY2 file. That file is copied into the model folder as `climate.tmy2`, which the feeder's climate object reads.
 2. **Recorders.** The model adds the following to the feeder:
-   - recorders on every regulator (taps), capacitor (switch states), inverter (per-phase power), wind turbine (voltages and currents) and the climate object;
+   - recorders on every regulator (taps), capacitor (switch states), inverter (total and per-phase power), wind turbine (voltages and currents) and the climate object;
    - collectors summing line and transformer losses;
    - a collector of triplex meter voltage minimum, mean, maximum and standard deviation;
    - a collector of power flowing into the links attached to the swing bus;
    - a recorder at the swing bus (phase A voltage, real power and apparent power);
    - a recorder at the volt-var controller's measurement node, if the feeder has a controller;
-   - hourly group recorders of node, triplex node and triplex meter voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
+   - hourly group recorders of node, meter and load voltages (including triplex devices and the swing meter) and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
 3. **Clock.** The simulation runs from the start date for Simulation Length steps. All recorders and collectors use the step size (3,600 s for hours, 60 s for minutes). The map's group recorders always record hourly.
 4. **Power flow.** GridLAB-D runs the feeder with its attachments: the example feeder's three phase-voltage player files and `schedules.glm`. If GridLAB-D produces no voltage output, the run stops and shows GridLAB-D's error log.
-5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
+5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. For a link ending at the swing bus, the model subtracts its output power so that losses are included in imports. In this case the power factor also uses all signed swing-link terminal readings. Inverter generation uses the real part of total AC output, including split-phase equipment. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
 6. **Voltage normalization.** Each node's active phase magnitudes are averaged and scaled to a 120 V base using its nominal voltage. When the nominal voltage is missing, the model uses 120 V for triplex recordings and the swing bus nominal voltage for other nodes.
-7. **Line loading.** Each frame compares the largest phase current magnitude with the line’s continuous amp rating. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
+7. **Line loading.** Each frame compares the largest phase current magnitude at either end with the line’s continuous amp rating. Cable charging can cause an overload at one end even with no load at the other end. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
 
 ## Assumptions and Limitations
 

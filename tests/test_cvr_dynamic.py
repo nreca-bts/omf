@@ -58,3 +58,30 @@ class CvrFeederTests(unittest.TestCase):
             self.assertEqual(objects['3']['to'], 'bus')
             self.assertEqual({obj['group'] for obj in objects.values() if obj.get('file', '').startswith('Zlosses')},
                              {'class=transformer', 'class=overhead_line', 'class=triplex_line', 'class=underground_line'})
+
+
+class QuickEstimateTests(unittest.TestCase):
+    def setUp(self):
+        self.inputs = dict(p_percent=.3, i_percent=.2, z_percent=.5, power_factor=.8)
+
+    def test_nominal_watts_are_preserved_at_nonunity_pf(self):
+        tree = {
+            '1': dict(object='triplex_node', power_12='1000+30j', power_12_real='2 kW'),
+            '2': dict(object='triplex_node', power_12='2+60d kVA'),
+            '3': dict(object='triplex_load', base_power_12='2000', power_fraction_12='1', power_pf_12='.5'),
+        }
+        loads = cvrDynamic._quickLoads(tree, self.inputs)
+        # Weights of 2,000 W, 1,000 W and 1,000 W. The original triplex_load keeps its own PF.
+        watts = [4000 * va * abs(float(load['power_pf_12'])) for load, va in loads]
+        for value, expected in zip(watts, [2000, 1000, 1000]):
+            self.assertAlmostEqual(value, expected)
+        self.assertAlmostEqual(sum(watts), 4000)
+
+    def test_bad_load_mix_and_missing_demand_stop_before_solving(self):
+        for key, value in [('power_factor', '0'), ('power_factor', '1.01'), ('z_percent', '.8'),
+                           ('i_percent', '-.1'), ('p_percent', 'nan')]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                cvrDynamic._quickLoads({1: dict(object='triplex_node', power_12='500')},
+                                       dict(self.inputs, **{key: value}))
+        with self.assertRaisesRegex(ValueError, 'triplex'):
+            cvrDynamic._quickLoads({1: dict(object='node')}, self.inputs)

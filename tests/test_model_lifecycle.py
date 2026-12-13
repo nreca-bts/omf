@@ -4,10 +4,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from omf import web
-from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching, voltageDrop
+from omf.models import __neoMetaModel__ as lifecycle, gridlabMulti, modelSkeleton, smartSwitching, voltageDrop
 
 
 class ModelLifecycleTests(unittest.TestCase):
@@ -46,6 +46,72 @@ class ModelLifecycleTests(unittest.TestCase):
         worker = factory.return_value
         worker.terminate.assert_called_once()
         worker.join.assert_called_once()
+
+    def test_worker_start_failure_only_cleans_up_its_own_marker(self):
+        ctx = lifecycle._workerContext()
+        with patch.object(ctx, 'Pipe') as pipe, patch.object(ctx, 'Process') as factory:
+            ready, signal = MagicMock(), MagicMock()
+            signal.send_bytes.side_effect = BrokenPipeError
+            pipe.return_value = ready, signal
+            with self.assertRaises(BrokenPipeError):
+                lifecycle.run(self.model)
+            self.assertFalse(self.ppid.exists())
+            self.ppid.write_text('123')
+            with self.assertRaises(FileExistsError):
+                lifecycle.run(self.model)
+            self.assertEqual(self.ppid.read_text(), '123')
+            self.assertEqual(factory.return_value.terminate.call_count, 2)
+            self.assertEqual(factory.return_value.join.call_count, 2)
+
+    def test_fast_comparison_cannot_leave_a_running_marker_after_finishing(self):
+        # Simulate a worker that finishes at the earliest permitted moment,
+        # before the parent returns from start() or from the start signal.
+        ctx = lifecycle._workerContext()
+        def finish():
+            self.ppid.unlink(missing_ok=True)
+        with patch.object(ctx, 'Process') as process, patch.object(ctx, 'Pipe') as pipe, \
+                patch.object(multiprocessing, 'Process') as direct:
+            ready, signal = MagicMock(), MagicMock()
+            pipe.return_value = ready, signal
+            direct.return_value.start.side_effect = finish
+            signal.send_bytes.side_effect = lambda _: finish()
+            gridlabMulti.run(self.model)
+            self.assertFalse(self.ppid.exists())
+            process.return_value.start.assert_called_once()
+            signal.send_bytes.assert_called_once()
+
+    def test_output_list_contains_only_downloadable_results(self):
+        (self.model / 'study.csv').touch()
+        lifecycle.runForeground(self.model)
+        output = json.loads(self.outputs.read_text())
+        self.assertEqual(set(output['fileNames']), {path.name for path in self.model.iterdir()})
+        output['fileNames'].append('PPID.txt')  # Previously saved result
+        self.outputs.write_text(json.dumps(output))
+        html = lifecycle.renderTemplate(self.model)
+        self.assertNotIn('/PPID.txt"', html)
+        self.assertIn('/study.csv"', html)
+
+    def test_damaged_output_still_allows_rerunning_with_the_saved_inputs(self):
+        for data in ('{"partial":', 'null', '[]'):
+            with self.subTest(data=data):
+                self.outputs.write_text(data)
+                html = lifecycle.renderTemplate(self.model, datastoreNames={'currentUser': self.model.parent.name})
+                self.assertIn('id="runButton"', html)
+                self.assertIn('Saved results could not be read', html)
+                self.assertIn('name="input1" value="2"', html)
+                self.assertEqual(self.outputs.read_text(), data)
+                self.assertNotIn('stderr', json.loads(self.inputs.read_text()))
+
+    def test_pending_run_hides_prior_results_and_handles_old_runtime_metadata(self):
+        self.outputs.write_text('{"output":"previous calculation"}')
+        self.ppid.write_text('-999')
+        for extra in ({}, {'runStartTime': '2020-05-01T00:00:00+00:00', 'runtimeEst_min': None}):
+            with self.subTest(extra=extra):
+                self.inputs.write_text(json.dumps(dict(modelType='modelSkeleton', **extra)))
+                html = lifecycle.renderTemplate(self.model)
+                self.assertIn('id ="runIndicator"', html)
+                self.assertNotIn('previous calculation', html)
+                self.assertIn('allOutputData=null', html)
 
     def test_single_feeder_study_validates_the_selected_circuit(self):
         (self.model / 'retired.omd').write_text('{"syntax":"DSS","tree":{}}')

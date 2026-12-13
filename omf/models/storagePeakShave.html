@@ -219,10 +219,10 @@
 		<p class="reportTitle">Monthly Cost Comparison</p>
 		<div id="levelizedCostReport" class="tightContent">
 			<table id="monthlySummaryTable" style="margin:5px;width:990px">
-				<tr><th></th><th>Jan</th><th>Feb</th><th>Mar</th><th>Apr</th><th>May</th><th>Jun</th><th>Jul</th><th>Aug</th><th>Sep</th><th>Oct</th><th>Nov</th><th>Dec</th></tr>
+				<tr><th></th>{% for month in allOutputDataDict.billingMonths|default(['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']) %}<th>{{ month }}</th>{% endfor %}</tr>
 			</table>
 			<script>
-				// Each row is a label and 12 monthly values, rounded, with a $ where the label has one.
+				// Each row is a label and monthly values, rounded, with a $ where the label has one.
 				const whole = v => delimitNumbers(v.toFixed(0)), dollars = v => "$" + whole(v)
 				const data = {% if mode == 'arbitrage' %}[
 					["Energy Offset (kWh)", ...allOutputData.energyOffset.map(whole)],
@@ -246,6 +246,11 @@
 		<script type="text/javascript">
 			// Global Highcharts settings.
 			Highcharts.setOptions({global:{useUTC:true}})
+			// A 365-day history can skip a day in a leap year.
+			function storagePoints(values) {
+				const times = allOutputData.timestamps
+				return times ? values.map((value, i) => [times[i], value]) : values
+			}
 		</script>
 		<p class="reportTitle" style="page-break-before:always">Demand Before and After Storage</p>
 		<div id="irradianceReport" class="tightContent">
@@ -279,10 +284,10 @@
 						"value": allOutputData.batteryDischargekWMax,"zIndex": 10}]},
 					"title":{"text":null},
 					"series":[
-						{"name":"Historical","marker":{"enabled":false},"color":"red","data":allOutputData.demand,"enableMouseTracking":false},
-						{"name":"After Storage","marker":{"enabled":false},"color":"purple","data":allOutputData.demandAfterBattery,"enableMouseTracking":false},
-						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":allOutputData.batteryDischargekW}{% if allOutputDataDict.predictedLoad is defined %},
-						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":allOutputData.predictedLoad}{% endif %}],
+						{"name":"Historical","marker":{"enabled":false},"color":"red","data":storagePoints(allOutputData.demand),"enableMouseTracking":false},
+						{"name":"After Storage","marker":{"enabled":false},"color":"purple","data":storagePoints(allOutputData.demandAfterBattery),"enableMouseTracking":false},
+						{"name":"Storage Discharge","marker":{"enabled":false},"color":"lightgray","data":storagePoints(allOutputData.batteryDischargekW)}{% if allOutputDataDict.predictedLoad is defined %},
+						{"name":"Day-ahead Prediction","marker":{"enabled":false},"color":"orange","data":storagePoints(allOutputData.predictedLoad)}{% endif %}],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"demandBattChart","type":"line","marginRight":20, "height":750,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -319,7 +324,7 @@
 						"value": dodFactor,"zIndex": 10}],"min":0},
 					"title":{"text":"Cycle Equivalents: " + delimitNumbers(allOutputData.cycleEquivalents.toFixed(1)) + "  Battery Life: " + batteryLifeText, "verticalAlign":"bottom", "align":"right", "y":-28-dodFactor*2, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
-						{"name":"Battery SoC","marker":{"enabled":false},"color":"gray","data":allOutputData.batterySoc}
+						{"name":"Battery SoC","marker":{"enabled":false},"color":"gray","data":storagePoints(allOutputData.batterySoc)}
 						],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"batterySocChart","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},

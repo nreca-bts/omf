@@ -311,6 +311,26 @@ def runToCompletionForMacOS(feederTree, attachments=[], keepFiles=False, workDir
 			break
 	return gridlabOut
 
+def swingPower(data, part='real'):
+	"""Positive imports at the SWING end of a link, including its losses."""
+	if 'sum(power_out.real)' in data:
+		return [-value for value in data[f'sum(power_out.{part})']]
+	return data[f'sum(power_in.{part})']
+
+
+def inverterWatts(data):
+	"""Split-phase four-quadrant inverters can supply power with all three phase fields zero."""
+	if 'VA_Out.real' in data:
+		return data['VA_Out.real']
+	return list(map(sum, zip(*(data[f'power_{p}.real'] for p in 'ABC'))))
+
+
+def meterVoltageStdDev(data):
+	"""Return the spread on a 120 V base. GridLAB-D writes NaN for a single meter."""
+	return [0.0 if low == high and math.isnan(float(dev)) else dev / 2 for low, high, dev in zip(
+		data['min(voltage_12.mag)'], data['max(voltage_12.mag)'], data['std(voltage_12.mag)'])]
+
+
 def csvToArray(fileName):
 	''' Take a Gridlab-export csv filename, return a list of timeseries vectors.'''
 	with open(fileName, newline='') as openfile:

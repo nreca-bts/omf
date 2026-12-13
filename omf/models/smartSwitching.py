@@ -145,6 +145,17 @@ def setupSystemSmart(seed, pathToGlm, workDir):
 	
 	return tree, workDir, biggestKey
 
+def _studyClock(tree, start, stop):
+	"""Use the same uniform time scale as the offset-free CSV and reliability report."""
+	# DST transitions otherwise move manual faults by an hour, and a generated
+	# fault replayed at its reported time can have a different duration.
+	clock = next((obj for obj in tree.values() if 'clock' in obj), None)
+	if clock is None:
+		clock = {'clock': 'clock'}
+		tree[min(map(int, tree)) - 1] = clock
+	clock.update(timezone='UTC0', starttime=f"'{start}'", stoptime=f"'{stop}'")
+
+
 def protectionSmart(tree, index, biggestKey, CLOCK_START, CLOCK_END):
 	'create dictionary of protective devices'
 	
@@ -166,10 +177,7 @@ def protectionSmart(tree, index, biggestKey, CLOCK_START, CLOCK_END):
 			noMeters = False
 	if noMeters:
 		raise Exception('No meters detected on the circuit. Please add at least one meter to allow for collection of outage statistics.')
-	for key in tree:
-		if 'clock' in tree[key]:
-			tree[key]['starttime'] = "'" + CLOCK_START + "'"
-			tree[key]['stoptime'] = "'" + CLOCK_END + "'"
+	_studyClock(tree, CLOCK_START, CLOCK_END)
 	
 	# dictionary to hold info on lines present in glm
 	edge_bools = dict.fromkeys(['underground_line','overhead_line','triplex_line','transformer','regulator', 'fuse', 'switch'], False)
@@ -389,16 +397,20 @@ def setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTim
 	# Add Reliability module
 	tree[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
 	
+	# Only starts in this study year should create faults. GridLAB-D logs
+	# completed events, so run past the final restoration even after a long outage.
 	CLOCK_START = simTime
-	dt_start = parser.parse(CLOCK_START)
-	dt_end = dt_start + relativedelta(months=+12, weeks=+1, day=0, hour=0, minute=0, second=0)
-	CLOCK_END = str(dt_end)
-	CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
+	studyStart = pd.Timestamp(simTime)
+	anniversary = studyStart + pd.DateOffset(years=1)
+	starts = pd.to_datetime(mc['Start'])
+	mc = _events(mc.loc[(starts >= studyStart) & (starts < anniversary)], lineNameForRecloser)
+	if mc.empty:
+		raise ValueError('The outage file needs at least one event in the study year outside the replaced line.')
+	lastFinish = pd.to_datetime(mc['Finish']).max()
+	CLOCK_END = str(max(anniversary + pd.Timedelta(weeks=1), lastFinish + pd.Timedelta(seconds=1)))
 	index = 1
 	if faultType is not None:
 		index = _addManualEvents(tree, biggestKey, index, mc, lineNameForRecloser, faultType)
-		if index == 1:
-			raise ValueError('The outage file needs at least one event outside the replaced line.')
 
 		# Add fault_check object
 		tree[str(biggestKey*10 + index + 1)] = {'object':'fault_check','name':'test_fault','check_mode':'ONCHANGE', 'eventgen_object':'ManualEventGen_1', 'output_filename':'Fault_check_out.txt', 'strictly_radial': 'true'}
@@ -424,10 +436,7 @@ def setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTim
 				noMeters = False
 		if noMeters:
 			raise Exception('No meters detected on the circuit. Please add at least one meter to allow for collection of outage statistics.')
-	for key in tree:
-		if 'clock' in tree[key]:
-			tree[key]['starttime'] = "'" + CLOCK_START + "'"
-			tree[key]['stoptime'] = "'" + CLOCK_END + "'"
+	_studyClock(tree, CLOCK_START, CLOCK_END)
 	
 	# dictionary to hold info on lines present in glm
 	edge_bools = dict.fromkeys(['underground_line','overhead_line','triplex_line','transformer','regulator', 'fuse', 'switch'], False)
@@ -661,11 +670,10 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
 		checkRecloserLine(tree)
 
-		tree = protectionOutage(tree)
-
-		numberOfCustomers, noReclSAIFI, noReclSAIDI, noReclMAIFI, mc1 = pullOutValuesOutage(tree, workDir, sustainedOutageThreshold)
-	
-		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
+		# Reuse the same seed, event order and clock in both solves. A new
+		# seed would select different phases for random-phase faults like SLG-X.
+		baseline = protectionOutage(tree.copy())
+		numberOfCustomers, noReclSAIFI, noReclSAIDI, noReclMAIFI, mc1 = pullOutValuesOutage(baseline, workDir, sustainedOutageThreshold)
 
 		#add a recloser
 		for key in list(tree.keys()):
@@ -678,24 +686,9 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 	
 		numberOfCustomers, reclSAIFI, reclSAIDI, reclMAIFI, mc2 = pullOutValuesOutage(tree, workDir, sustainedOutageThreshold)
 
-		tree1, workDir, biggestKey = setupSystemSmart(seed, pathToGlm, workDir)
-
-		tree1[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
-		index = 1
-		CLOCK_START = simTime
-		dt_start = parser.parse(CLOCK_START)
-		dt_end = dt_start + relativedelta(months=+12, weeks=+1, day=0, hour=0, minute=0, second=0)
-		CLOCK_END = str(dt_end)
-		CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
-
-		tree1 = protectionSmart(tree1, index, biggestKey, CLOCK_START, CLOCK_END)
-		# HACK: add a recloser to the first tree and graph to avoid extra data from manual outages
-		tree2 = tree1.copy()
-		#add a recloser
-		for key in tree2:
-			if tree2[key].get('name', '') == lineNameForRecloser:
-				tree1[str(biggestKey*10 + 999)] = {'object':'recloser','phases':tree1[key]['phases'],'name':tree1[key]['name'] + '_addedRecloser' , 'from':tree1[key]['from'], 'to':tree1[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
-				del tree1[key]
+		# The map needs the actual recloser and meters, without a node for each event.
+		tree1 = {key: obj for key, obj in tree.items()
+			if obj.get('object') not in ('eventgen', 'fault_check', 'metrics', 'power_metrics')}
 
 	return numberOfCustomers, mc1, mc2, tree1, {
 		'noRecl-SAIDI':noReclSAIDI,

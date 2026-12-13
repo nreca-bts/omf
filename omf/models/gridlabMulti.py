@@ -5,7 +5,7 @@ installing a new technology) and then see how that change impacts feeder power f
 model also performs a simple cost/benefit analysis.
 """
 
-import json, os, shutil, datetime, math, multiprocessing, traceback
+import json, os, shutil, datetime, math, traceback
 from os.path import join as pJoin
 from pathlib import Path
 from functools import reduce
@@ -16,6 +16,7 @@ from omf import weather, web
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models.__neoMetaModel__ import *
+from omf.models.__neoMetaModel__ import _startBackground
 
 # Model metadata:
 modelName, template = metadata(__file__)
@@ -43,11 +44,7 @@ def run(modelDir):
 	recipient = None
 	if inputs.get('emailStatus') == 'on' and has_request_context():
 		recipient = session.get('_user_id')
-	Path(modelDir, 'allOutputData.json').unlink(missing_ok=True)
-	backProc = multiprocessing.Process(target=runForeground, args=(modelDir,), kwargs={'recipient': recipient})
-	backProc.start()
-	with web.locked_open(pJoin(modelDir, "PPID.txt"), "w+") as pPidFile:
-		pPidFile.write(str(backProc.pid))
+	return _startBackground(modelDir, runForeground, recipient=recipient)
 
 
 def runForeground(modelDir, test_mode=False, recipient=None):
@@ -103,6 +100,7 @@ def work(modelDir, inputDict):
 			if engine is not None and engine != feederEngine:
 				raise ValueError(f'This feeder uses {engine}. Import it in {feederEngine} format for this comparison.')
 			tree = feederJson["tree"]
+			feeder.removeNumberRefs({k: obj for k, obj in tree.items() if 'object' in obj})
 			meterCount = sum(obj.get('object') == 'triplex_meter' for obj in tree.values())
 			# Set up GLM with correct time and recorders:
 			feeder.attachRecorders(tree, "Regulator", "object", "regulator")
@@ -130,7 +128,7 @@ def work(modelDir, inputDict):
 			cleanOut['timeStamps'] = stamps
 			level = inputDict.get('simLengthUnits', 'hours')
 			# Tariffs use real watts at the recorder interval, including the hourly peaks of a Days run.
-			watts = vecSum(*(data['sum(power_in.real)'] for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
+			watts = vecSum(*(gridlabd.swingPower(data) for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
 			cleanOut['billing'] = {'watts': watts, 'stamps': stamps, 'hours': 1/60 if level == 'minutes' else 1}
 			# Climate
 			for key in rawOut:
@@ -146,7 +144,7 @@ def work(modelDir, inputDict):
 			if 'VoltageJiggle.csv' in rawOut:
 				voltage['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
 				voltage['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
-				voltage['StdDev'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level, stamps)
+				voltage['StdDev'] = hdmAgg(gridlabd.meterVoltageStdDev(rawOut['VoltageJiggle.csv']), avg, level, stamps)
 				voltage['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
 				# Both the mean and the standard deviation are already on the 120 V base.
 				voltage['stdDevPos'] = [x + y for x, y in zip(voltage['Mean'], voltage['StdDev'])]
@@ -164,7 +162,7 @@ def work(modelDir, inputDict):
 			for key, readings in rawOut.items():
 				if key.startswith('Inverter_') and key.endswith('.csv'):
 					component = 'DG'
-					realPower = vecSum(*(readings[f'power_{phase}.real'] for phase in 'ABC'))
+					realPower = gridlabd.inverterWatts(readings)
 				elif key.startswith('Windmill_') and key.endswith('.csv'):
 					component = 'DG'
 					# Current points into the turbine, so generation is -Re(V * conj(I)).
@@ -357,7 +355,7 @@ def _tests():
 		bill = out['feeder_' + name]['billing']
 		raw = gridlabd.anaDataTree(pJoin(modelLoc, name), lambda key: key.startswith('SwingKids_'))
 		assert bill['stamps'] == out['timeStamps'] == next(iter(raw.values()))['# property.. timestamp']
-		assert bill['watts'] == vecSum(*(series['sum(power_in.real)'] for series in raw.values()))
+		assert bill['watts'] == vecSum(*(gridlabd.swingPower(series) for series in raw.values()))
 	## Cancel the model.
 	# time.sleep(2)
 	# cancel(modelLoc)

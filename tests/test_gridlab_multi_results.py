@@ -1,5 +1,6 @@
 """Check comparison assembly with small, deterministic GridLAB-D recorder outputs."""
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -39,6 +40,45 @@ class GridlabMultiResultsTests(unittest.TestCase):
         self.assertEqual(v["stdDevPos"], [124])
         self.assertEqual(v["stdDevNeg"], [116])
         self.assertEqual(out["feeder_" + self.second]["billing"]["watts"], [1300])
+
+    def test_single_meter_has_zero_voltage_spread(self):
+        def one_meter(*args, **kwargs):
+            raw = self.recorders(*args, **kwargs)
+            raw['VoltageJiggle.csv'] = {'# timestamp': raw['SwingKids_1.csv']['# timestamp'],
+                'min(voltage_12.mag)': [241], 'mean(voltage_12.mag)': [241],
+                'max(voltage_12.mag)': [241], 'std(voltage_12.mag)': ['-nan']}
+            return raw
+
+        with patch.object(multi.gridlabd, 'runInFilesystem', side_effect=one_meter):
+            report = multi.work(self.model, json.loads(self.inputs.read_text()))
+        voltage = report['feeder_' + self.first]['allMeterVoltages']
+        self.assertEqual(voltage['StdDev'], [0])
+        self.assertEqual(voltage['stdDevNeg'], [120.5])
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_reversing_a_numbered_line_preserves_import_and_losses(self):
+        tree = {
+            1: dict(clock='clock', timezone='PST+8PDT'), 2: dict(module='tape'),
+            3: dict(module='powerflow', solver_method='NR'),
+            4: dict(object='node:4', name='source', bustype='SWING', phases='ABCN', nominal_voltage='7200'),
+            5: dict(object='node', name='site', phases='ABCN', nominal_voltage='7200'),
+            6: dict(object='overhead_line:6', name='supply', phases='ABC', length='5280', configuration='cfg'),
+            7: dict(object='line_configuration', name='cfg', z11='1+0j', z22='1+0j', z33='1+0j'),
+            8: dict(object='load', name='work', parent='site', phases='ABCN',
+                    nominal_voltage='7200', constant_power_A='100000+0j'),
+        }
+        for name, start, end in [(self.first, 'node:4', 'site'), (self.second, 'site', 'node:4')]:
+            tree[6].update({'from': start, 'to': end})
+            (self.model / (name + '.omd')).write_text(json.dumps({'tree': tree, 'attachments': {}}))
+        inputs = dict(json.loads(self.inputs.read_text()), simLength='3')
+        result = multi.work(self.model, inputs)
+        self.assertFalse(result['failures'])
+        for name in (self.first, self.second):
+            record = result['feeder_' + name]
+            self.assertTrue(record['billing']['watts'])
+            for power, loss in zip(record['billing']['watts'], record['Consumption']['Losses']):
+                self.assertGreater(loss, 190)
+                self.assertAlmostEqual(power - loss, 100000, delta=1)
 
     def test_only_current_results_survive_partial_failure_and_retry(self):
         archive = self.model / "archive"
