@@ -2621,7 +2621,7 @@ def _modelFileName(name):
 
 
 def _cancel_pid_processes(model_dir):
-	'''Kill background processes and remove their PID files.'''
+	"""Cancel known editor workers. Return False while an import still owns a reservation."""
 	for name in _CONVERSION_MARKERS:
 		pid_path = os.path.join(model_dir, name)
 		try:
@@ -2638,6 +2638,7 @@ def _cancel_pid_processes(model_dir):
 		except (ProcessLookupError, ValueError, OverflowError):
 			pass
 		Path(pid_path).unlink(missing_ok=True)
+	return not _conversion_pending(model_dir)
 
 
 def _editor_data(field):
@@ -2663,8 +2664,9 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 	if payload.get('type') == 'FeatureCollection':
 		payload = omf.geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
+	if not _cancel_pid_processes(model_dir):
+		return 'Wait for the input conversion to finish before saving changes.', 423
 	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
 		# The editor saves every time it opens; leave an unchanged feeder file alone.
@@ -2689,8 +2691,9 @@ def saveFile(owner, modelName, fileName):
 		return 'Reserved filename', 400
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
+	if not _cancel_pid_processes(model_dir):
+		return 'Wait for the input conversion to finish before saving changes.', 423
 	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode, newline='') as f:
 		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
@@ -3424,7 +3427,8 @@ def delete(objectType, objectName, owner):
 		if os.path.isfile(filepath):
 			if _model_inputs_in_use(model_dir):
 				return 'Cancel the run before deleting this model', 409
-			_cancel_pid_processes(model_dir)
+			if not _cancel_pid_processes(model_dir):
+				return 'Wait for the input conversion to finish before deleting this model.', 423
 			model_metadata = _get_model_metadata(owner, objectName)
 			old_viewers = model_metadata.get("viewers")
 			if old_viewers is not None:

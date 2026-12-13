@@ -429,6 +429,29 @@ class BackgroundJobTests(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             start.assert_called_once()
 
+    def test_editor_cannot_overwrite_or_delete_a_reserved_import_before_startup(self):
+        marker = self.model / 'ZPID.txt'
+        notes = self.model / 'case.dss'
+        notes.write_text('before')
+        with patch.object(web.os, 'kill') as kill:
+            for token in ('', 'WORKING'):
+                marker.write_text(token)
+                for route, form in [('saveFeeder/owner/tx/new/1', {'feederObjectJson': '{"tree":{}}'}),
+                                    ('saveFile/owner/tx/case.dss', {'fileContents': 'edit'}),
+                                    ('delete/Model/owner/tx', {})]:
+                    with self.subTest(route=route, token=token):
+                        self.assertEqual(self.post('/' + route, form).status_code, 423)
+                        self.assertEqual(marker.read_text(), token)
+                        self.assertEqual(notes.read_text(), 'before')
+                        self.assertFalse((self.model / 'new.omd').exists())
+            kill.assert_not_called()
+            # A worker that already recorded its PID can be cancelled normally.
+            marker.write_text('12345678')
+            self.assertEqual(self.post('/saveFile/owner/tx/case.dss', {'fileContents': 'edit'}).status_code, 200)
+            kill.assert_called_once_with(12345678, web.signal.SIGTERM)
+            self.assertFalse(marker.exists())
+            self.assertEqual(notes.read_text(), 'edit')
+
     def test_pending_conversion_keeps_editor_changes_out_of_the_target_slot(self):
         (self.model / 'ZPID.txt').write_text('WORKING')
         inputs = self.model / 'allInputData.json'
