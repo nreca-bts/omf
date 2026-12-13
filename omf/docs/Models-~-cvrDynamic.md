@@ -5,6 +5,8 @@ The cvrDynamic model estimates the costs and benefits of conservation voltage re
 - **Hourly Simulation** (the default) answers the question: if an integrated volt-VAR controller (IVVC) lowers voltage on this feeder, how much do peak demand, energy sales and line losses change over a period of time, and what is that worth to the utility? The model runs two hourly time-series power flows in GridLAB-D (forward-backward sweep solver): one with the feeder's existing controls ("No CVR") and one with a GridLAB-D `volt_var_control` object added ("With CVR"). It then compares the two runs and values the differences with the economic inputs.
 - **Quick Estimate** answers the question: given this feeder and its monthly average and peak demand, how much would lowering the substation regulator tap save each month, and how long would a CVR investment take to pay back? It is a first-pass estimate without hourly load data. The model converts the feeder's residential loads to ZIP loads, solves single-time-step power flows at ten load levels with a baseline regulator tap and with a lowered (CVR) tap (20 GridLAB-D runs), interpolates the results to each month's average and peak load, and values the reductions with the economic inputs.
 
+For an OpenDSS screen of voltage settings, load models, demand response, efficiency and DER dispatch, see [feederFlexibility](Models-~-feederFlexibility.md). Both cvrDynamic modes continue to use GridLAB-D.
+
 The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models open as cvrDynamic models in Quick Estimate mode, with their inputs and results. For background on how load composition affects CVR, see [Load Profile Effect on CVR](Other-~-Load-Profile-effect-on-CVR.md).
 
 ## Walkthrough

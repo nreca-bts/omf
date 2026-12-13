@@ -1,0 +1,189 @@
+{% set inputs = allInputDataDict %}
+{% macro number(key, label, minimum, maximum, step='any') %}
+	<div class="shortInput">
+		<label for="{{key}}">{{label}}</label>
+		<input type="number" id="{{key}}" name="{{key}}" value="{{inputs[key]}}" min="{{minimum}}" max="{{maximum}}" step="{{step}}" required>
+	</div>
+{% endmacro %}
+<head>
+	{{ omfHeaders }}
+	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<style>
+		.flexStudy table {font-variant-numeric:tabular-nums; width:100%; font-size:14px}
+		.flexStudy td, .flexStudy th {padding:9px 7px; text-align:right; border-bottom:1px solid #dae3df}
+		.flexStudy td:first-child, .flexStudy th:first-child {text-align:left}
+		.flexStudy th {color:#274337; background:#eef5f1}
+		.flexStudy .flag {color:#a14014; font-weight:bold}
+		.flexStudy .note {color:#455862; font-size:14px; line-height:1.45; margin:9px 0 15px}
+		.flexStudy .profile {display:block; width:100%; margin:5px 0; padding:8px; resize:vertical; box-sizing:border-box; border:1px solid #aab9b3; border-radius:6px}
+		.flexStudy .scenario {width:235px; margin:6px 0 10px 12px}
+	</style>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content flexStudy">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+			{% for key, label in [('modelType','Model Type'), ('modelName','Model Name'), ('user','User'), ('created','Created'), ('runTime','Run Time')] %}
+			<div class="shortInput">
+				<label for="{{key}}">{{label}} {% if key == 'modelType' %}<a href="/docs/Models-~-feederFlexibility" target="_blank">Help?</a>{% endif %}</label>
+				<input type="text" id="{{key}}" name="{{key}}" value="{{inputs[key]}}" readonly>
+			</div>
+			{% endfor %}
+			<div class="shortInput">
+				<label for="feederButton">Feeder</label>
+				<input type="hidden" id="feederName1" name="feederName1" value="{{inputs.feederName1}}">
+				<button id="feederButton" type="button" onclick="editFeeder(allInputData.modelName, 1)">Edit {{inputs.feederName1}}</button>
+			</div>
+			<p class="inputSectionHeader">Representative day</p>
+			<p class="note">OpenDSS solves each hour independently. The same load profile repeats throughout one billing period. Event days include demand response and DER dispatch.</p>
+			<label for="profile">Hourly load multipliers from midnight through 11 pm</label>
+			<textarea class="profile" name="profile" id="profile" required rows="2">{{inputs.profile}}</textarea>
+			{{ number('days', 'Days in billing period', 1, 31, 1) }}
+			{{ number('eventDays', 'Event days in period', 1, 31, 1) }}
+			<div class="shortInput">
+				<label for="loadModel">Load model</label>
+				<select name="loadModel" id="loadModel">
+					{% for key, name in [('native','As modeled'), ('power','Constant power'), ('current','Constant current'), ('impedance','Constant impedance'), ('exponential','CVR exponents')] %}
+					<option value="{{key}}" {% if inputs.loadModel == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<p class="inputSectionHeader">Voltage control and conservation voltage reduction</p>
+			<p class="note">Automatic control adjusts regulator targets when available and source voltage otherwise. CVR backs off the requested reduction to keep load voltages within the service band. Exponents apply to the CVR exponents load model and its sensitivity test.</p>
+			<div class="shortInput">
+				<label for="control">Voltage control method</label>
+				<select id="control" name="control">
+					{% for key,name in [('auto','Automatic'), ('regulator','Regulator targets'), ('source','Source voltage')] %}
+					<option value="{{key}}" {% if inputs.control == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			{{ number('voltagePct', 'Separate control test (%)', -10, 10) }}
+			{{ number('maxCvrPct', 'Maximum CVR reduction (%)', 0, 10) }}
+			{{ number('minPU', 'Minimum voltage (pu)', 0.5, 1) }}
+			{{ number('maxPU', 'Maximum voltage (pu)', 1, 1.5) }}
+			{{ number('pExponent', 'Real power exponent', 0, 5) }}
+			{{ number('qExponent', 'Reactive power exponent', 0, 5) }}
+			<p class="inputSectionHeader">Efficiency, demand response and distributed energy resources</p>
+			<p class="note">Efficiency applies all day. During the event, flexible customers reduce demand and a proposed generator supplies active and reactive power. Leave the load name blank to place it at the largest load.</p>
+			{{ number('efficiencyPct', 'Efficiency reduction (%)', 0, 100) }}
+			{{ number('eventStart', 'First event hour (0–23)', 0, 23, 1) }}
+			{{ number('eventEnd', 'End hour, exclusive (1–24)', 1, 24, 1) }}
+			{{ number('responsePct', 'Demand response reduction (%)', 0, 100) }}
+			{{ number('derKW', 'DER output (kW)', 0, 1000000) }}
+			{{ number('derKvar', 'DER reactive output (kvar)', -1000000, 1000000) }}
+			<div class="shortInput">
+				<label for="derSite">DER site (OpenDSS load name)</label>
+				<input type="text" name="derSite" id="derSite" value="{{inputs.derSite}}" placeholder="Largest enabled load">
+			</div>
+			<p class="inputSectionHeader">Operating costs</p>
+			{{ number('energyRate', 'Imported energy ($/kWh)', 0, 1000000) }}
+			{{ number('demandRate', 'Billing peak ($/kW)', 0, 1000000) }}
+			{{ number('derRate', 'DER operating cost ($/kWh)', 0, 1000000) }}
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% set result = allOutputDataDict %}
+	<div id="output" class="flexStudy">
+		<p class="reportTitle">Billing period comparison</p>
+		<div class="content">
+			<p class="note">{{inputs.days}} days including {{inputs.eventDays}} event days &middot; {{result.loadModel}} &middot;
+				{{'Regulator targets' if result.control == 'regulator' else 'Source voltage'}} &middot; DER at {{result.site}} on {{result.bus}}</p>
+			<table>
+				<thead><tr><th>Scenario</th><th>Imports<br>kWh</th><th>Peak<br>kW</th><th>Losses<br>kWh</th><th>Energy<br>saved, kWh</th><th>Peak cut<br>kW</th><th>Cost<br>$</th><th>Savings<br>$</th></tr></thead>
+				<tbody>
+				{% for row in result.summary %}
+					<tr>
+						<td>{{row.name}}{% if row.violationHours %}<span class="flag"> *</span>{% endif %}</td>
+						{% for key in ('importKWh','peakKW','lossKWh','savedKWh','savedKW','cost','savings') %}
+						<td>{{'{:,.2f}'.format(row[key])}}</td>
+						{% endfor %}
+					</tr>
+				{% endfor %}
+				</tbody>
+			</table>
+			<p class="note">Savings compare each case with the baseline, including DER operating costs. Exports earn no credit. Combined applies efficiency, demand response, DER dispatch and CVR together. Voltage control is a separate test. An asterisk marks service voltage violations.</p>
+			<table>
+				<thead><tr><th>Scenario</th><th>Minimum pu</th><th>Maximum pu</th><th>Hours outside band</th><th>DER kWh</th><th>Export kWh</th></tr></thead>
+				<tbody>
+				{% for row in result.summary %}
+					<tr>
+						<td>{{row.name}}</td><td>{{'%.4f'|format(row.minPU)}}</td><td>{{'%.4f'|format(row.maxPU)}}</td>
+						<td {% if row.violationHours %}class="flag"{% endif %}>{{row.violationHours}}</td>
+						<td>{{'{:,.2f}'.format(row.derKWh)}}</td><td>{{'{:,.2f}'.format(row.exportKWh)}}</td>
+					</tr>
+				{% endfor %}
+				</tbody>
+			</table>
+		</div>
+		<p class="reportTitle">Event day</p>
+		<div class="content">
+			<label for="traceCase">Compare with baseline</label>
+			<select id="traceCase" class="scenario">
+				{% for name in result.hourly if name != 'Baseline' %}
+				<option {% if name == 'Combined' %}selected{% endif %}>{{name}}</option>
+				{% endfor %}
+			</select>
+			<div id="powerChart"></div>
+			<div id="voltageChart"></div>
+			<div id="tapChart"></div>
+			<p class="note">The shaded hours show the scheduled event. The CSV files below include hourly generation, reactive power, control settings, taps and the cost breakdown.</p>
+			<script>
+				const selector = document.getElementById("traceCase")
+				const base = allOutputData.hourly.Baseline
+				const limits = [+allInputData.minPU, +allInputData.maxPU]
+				function graph(id, units, series, refs = []) {
+					new Highcharts.Chart({
+						chart: {renderTo:id, height:265, type:"line"}, credits:{enabled:false}, title:{text:null},
+						plotOptions:{series:{animation:false, marker:{enabled:false}}}, tooltip:{shared:true, valueDecimals:refs.length ? 4 : 2},
+						xAxis:{title:{text:"Hour"}, tickInterval:1, plotBands:[{from:+allInputData.eventStart - 0.5,
+							to:+allInputData.eventEnd - 0.5, color:"#eff6ee"}]},
+						yAxis:{title:{text:units}, plotLines:refs.map(value => ({value, color:"#aa4314", width:1, dashStyle:"Dash"}))},
+						series
+					})
+				}
+				function drawEvent() {
+					const rows = allOutputData.hourly[selector.value]
+					graph("powerChart", "Real power (kW)", [
+						{name:"Baseline grid", data:base.map(r => r.gridKW), color:"#737e8c"},
+						{name:"Scenario grid", data:rows.map(r => r.gridKW), color:"#216e46"},
+						{name:"DER output", data:rows.map(r => r.derKW), color:"#b06325"}
+					])
+					graph("voltageChart", "Service voltage (pu)", [
+						{name:"Baseline minimum", data:base.map(r => r.minPU), color:"#737e8c"},
+						{name:"Scenario minimum", data:rows.map(r => r.minPU), color:"#216e46"},
+						{name:"Scenario maximum", data:rows.map(r => r.maxPU), color:"#285d9a"}
+					], limits)
+					if (allOutputData.regulators.length) {
+						graph("tapChart", "Tap position", allOutputData.regulators.map(name => ({
+							name, step:"left", data:rows.map(r => r.taps[name])
+						})))
+					}
+				}
+				selector.addEventListener("change", drawEvent)
+				drawEvent()
+			</script>
+		</div>
+		<p class="reportTitle">Load response at the baseline peak</p>
+		<div class="content">
+			<p class="note">Each load model uses the same {{result.peakAdjustment}}% target change at hour {{result.peakHour}}. The CVR factor divides the fractional drop in delivered load by the fractional drop in mean terminal voltage. A dash means the voltage change or load was too small.</p>
+			<table>
+				<thead><tr><th>Load model</th><th>Before, kW</th><th>After, kW</th><th>Voltage drop, %</th><th>CVR factor</th><th>Min pu</th><th>In band</th></tr></thead>
+				<tbody>
+				{% for row in result.sensitivity %}
+					<tr>
+						<td>{{row.name}}</td><td>{{'%.2f'|format(row.baseKW)}}</td><td>{{'%.2f'|format(row.cvrKW)}}</td>
+						<td>{{'%.3f'|format(row.dropPct)}}</td><td>{{'%.3f'|format(row.factor) if row.factor is not none else '–'}}</td>
+						<td>{{'%.4f'|format(row.minPU)}}</td><td>{{'Yes' if row.inBand else 'No'}}</td>
+					</tr>
+				{% endfor %}
+				</tbody>
+			</table>
+		</div>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>
