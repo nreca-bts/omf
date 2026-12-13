@@ -14,6 +14,16 @@ The engine is GridLAB-D (`omf.solvers.gridlabd`). The model adds recorders and c
 
 ![solarEngineering power consumption chart](images/solarEngineering_PowerConsumption.png)
 
+## Comparing feeder designs
+
+**Detailed feeder** runs the first feeder and produces the full engineering report with an animated voltage map. **Compare feeders** runs each design separately and compares real power, energy, losses, generation, meter voltages, costs and payback. See the [comparison guide](Models-~-gridlabMulti.md) for the billing formulas and an example.
+
+1. Save the baseline in **Open Editor** and refresh the study.
+2. Select **Compare feeders** and click **Copy baseline**. Each copy starts from the first saved feeder. Open its editor and make the planned changes.
+3. Save the design and refresh the study. Choose **Compare feeders** again if needed, then run. You can choose a different baseline and recalculate costs on the results page.
+
+Switching to **Detailed feeder** leaves other designs in place. Saved `gridlabMulti` studies open in comparison mode with their original feeder order and calculator. Existing `solarEngineering` studies open in detailed mode.
+
 ## Walkthrough
 
 ### Running the example

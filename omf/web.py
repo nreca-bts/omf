@@ -2483,6 +2483,24 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 	return 'Success'
 
 
+@app.route("/copyBaselineFeeder/<owner>/<modelName>", methods=["POST"])
+@login_required
+@write_permission_function
+@_require_idle_inputs
+def copyBaselineFeeder(owner, modelName):
+	"""Copy a saved solar baseline to a new slot without exposing a blank design."""
+	directory = path_manager.join('data', 'Model', owner, modelName)
+	try:
+		metadata = _get_model_metadata(owner, modelName)
+		if metadata.get('modelType') not in ('solarEngineering', 'gridlabMulti'):
+			abort(400)
+		number, name, circuit = models.solarEngineering.baselineCopy(directory, metadata)
+		_update_circuit_slot(owner, modelName, 'feeder', number, name, circuit)
+	except (OSError, ValueError, TypeError, KeyError, AttributeError):
+		return 'Could not copy the baseline. Check the saved feeder and reload the study.', 400
+	return jsonify(number=number, name=name)
+
+
 @app.route("/newSimpleFeeder/<owner>/<modelName>/<int:feederNum>/<writeInput>", methods=["POST"])
 @login_required
 @write_permission_function
