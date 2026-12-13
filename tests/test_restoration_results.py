@@ -44,6 +44,26 @@ class RestorationResultsTests(unittest.TestCase):
             return restoration.graphMicrogrid(str(self.root), self.feeder, None, self.customers, self.priorities,
                                               **microgrids, loadLciDict={}, loadLcsDict={}, loadBcsDict={}, useLci='No')
 
+    def test_cost_curves_interpolate_kw_exactly_and_cap_long_interruptions(self):
+        # These residential templates cost 3 and 4 dollars at hour one
+        # before the seasonal adjustment and inflation.
+        seasonal = 2 * sum([4, 5, 7, 8, 10, 11, 12, 13, 14]) / (84 + 67)
+        for kw, price in [(0, 0), (.25, 3), (.625, 3.5), (1, 4)]:
+            with self.subTest(kw=kw):
+                cost, _ = restoration.customerCost1(1, 'summer', kw, 'residential')
+                self.assertAlmostEqual(cost, price * seasonal * 1.78)
+        for hours in (25, 25.5, 26, 48):
+            cost, curve = restoration.customerCost1(hours, 'winter', 500, 'manufacturing')
+            self.assertEqual(cost, curve[-1])
+
+    def test_longer_interruptions_do_not_cut_the_large_customer_cost(self):
+        for kw in (2500, 3000, 4900, 5000, 7500):
+            with self.subTest(kw=kw):
+                _, curve = restoration.customerCost1(0, 'winter', kw, 'manufacturing')
+                self.assertTrue(all(a <= b for a, b in zip(curve, curve[1:])))
+                if kw >= 5000:
+                    self.assertAlmostEqual(curve[3], (curve[2] + curve[4]) / 2)
+
     def test_utility_pricing_uses_hourly_unserved_energy_and_decimal_costs(self):
         result = self.replay()
         self.assertEqual(list(result['utilOutFig'].data[0].y), [0, 7.5, 0])

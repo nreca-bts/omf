@@ -149,6 +149,7 @@ _Utility Outage Cost_
 15. A graph of customer outage plots, illustrating estimated outage costs for each load with respect to total outage duration.
 
     * Outage cost curves for each load are estimated by interpolating data from [this analysis](https://eta-publications.lbl.gov/sites/default/files/lbnl-54365.pdf) by Lawton et al. to match the curve associated with the average kW of that load during the simulation. 
+    * Interpolation is linear between average kW levels. Above the highest available level the report uses the last curve (100 kW residential, 5,000 kW commercial). The 5,000 kW three-hour value is an estimate halfway between the two- and four-hour values, or $160,000 before adjustments.
     * That estimated outage cost curve is then scaled based on business type and season using data from that same analysis and subsequently adjusted for inflation from the time that data was collected (a fixed factor of 1.78).
     * Outage duration for a load is the number of hours it is shed during the simulation.
     * Each interruption is priced separately. Costs accumulate across restorations and subsequent interruptions, with each individual interruption capped at 25 hours of survey data.
