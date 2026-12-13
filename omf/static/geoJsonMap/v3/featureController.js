@@ -6,6 +6,7 @@ import { hideModalInsert } from './main.js';
 import { LoadingSpan } from '../v4/ui-components/loading-span/loading-span.js';
 
 class FeatureController { // implements ControllerInterface
+    selection; // Shared map selection for feature popups and search results.
     observableGraph; // - A FeatureGraph instance. It must be public so that views can query all of the data if they need to
 
     /**

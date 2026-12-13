@@ -685,6 +685,10 @@ class FeatureEditModal { // implements ObserverInterface, ModalInterface
         const div = document.createElement('div');
         // - Add buttons for regular nodes and lines
         if (!this.#observable.isComponentFeature() && !this.#observable.isConfigurationObject()) {
+            if (!this.#observable.isParentChildLine()) {
+                const actions = this.#controller.selection.actionsFor(this.#observable);
+                propTable.insertTBodyRow({elements: [actions], colspans: [3], position: 'prepend'});
+            }
             const zoomButton = this.#getZoomButton();
             const deleteButton = this.#getDeleteFeatureButton();
             div.append(zoomButton);
