@@ -90,6 +90,18 @@ def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=N
 		energy.append(stored)
 	return power, energy
 
+def _hourlyCurve(path, label):
+	"""Read aligned values without dropping an hour or coercing every command to text."""
+	message = f'{label} requires 8760 rows with one finite number per row.'
+	try:
+		data = pd.read_csv(path, header=None, skip_blank_lines=False, dtype=float).to_numpy()
+	except ValueError as exc:
+		raise ValueError(message) from exc
+	if data.shape != (8760, 1) or not np.isfinite(data).all():
+		raise ValueError(message)
+	return data[:, 0].tolist()
+
+
 def work(modelDir, inputDict):
 	''' Model processing done here. '''
 	# Saved storageArbitrage and storageDeferral models, aliases of this model, have no mode and ran their own analysis.
@@ -106,7 +118,10 @@ def work(modelDir, inputDict):
 	# Prediction applies AC round-trip losses on charge. Saved storageDeferral models that lack them used 92%.
 	inverterEfficiency = float(inputDict.get('inverterEfficiency', 92)) / 100.0
 	# Note: inverterEfficiency is squared to get round trip efficiency.
-	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
+	batteryEfficiency = float(inputDict.get('batteryEfficiency', 92)) / 100.0
+	if not (0 < batteryEfficiency <= 1 and 0 < inverterEfficiency <= 1):
+		raise ValueError('Both battery and inverter efficiencies must be above 0% and at most 100%.')
+	battEff = batteryEfficiency * (inverterEfficiency ** 2)
 	if batteryCycleLife <= 0 or not 0 < dodFactor <= 1 or not 0 < cellCapacity < inf:
 		raise ValueError('Use positive unit capacity and cycle life, and a depth of discharge above 0% and at most 100%.')
 	if not (0 <= chargeRate < inf and 0 <= dischargeRate < inf):
@@ -118,9 +133,9 @@ def work(modelDir, inputDict):
 		demand, predictions, dates = _prediction(modelDir, inputDict, out)
 	else:
 		dates = [dt(2011, 1, 1) + timedelta(hours=x) for x in range(8760)]
-		demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
+		demand = _hourlyCurve(pJoin(modelDir, inputDict['demandCurveDataFileName']), 'Demand Curve')
 	if mode == 'arbitrage':
-		prices = csvValidateAndLoad(pJoin(modelDir, inputDict['priceCurveDataFileName']), header=None, ignore_nans=False)[0]
+		prices = _hourlyCurve(pJoin(modelDir, inputDict['priceCurveDataFileName']), 'Price Curve')
 
 	# A rolling forecast can include parts of the same calendar month a year apart.
 	periods = list(dict.fromkeys((d.year, d.month) for d in dates))
@@ -183,7 +198,9 @@ def work(modelDir, inputDict):
 		window = (end - start) % 24
 		_dispatch(dc, [-inf if (r['hour'] - start) % 24 <= window else inf for r in dc], battCapacity, battCharge, battDischarge, battEff)
 	elif dispatch == 'customDispatch':
-		customDispatch = csvValidateAndLoad(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), header=None, ignore_nans=False)[0]
+		customDispatch = _hourlyCurve(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), 'Custom Dispatch')
+		if any(c not in (0, 1) for c in customDispatch):
+			raise ValueError('Custom Dispatch must have a 0 or 1 for each hour.')
 		# Discharge if there is a 1 in the dispatch strategy csv, otherwise charge the battery.
 		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge, battEff)
 

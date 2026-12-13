@@ -98,7 +98,7 @@ Models saved before the modes were merged have no inputs for the other modes. Wh
 
 ### Input file formats
 
-**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Every mode needs exactly one column and exactly 8760 numeric rows. A file with the wrong number of rows or columns stops the run with an "Incorrect CSV size" message; a header row counts as an extra row, and blank lines are skipped when the file is read, so they change the row count. A value read as missing (for example `NaN`) stops the run with a "NaNs detected" message, and any other non-numeric value also stops the run with an error. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
+**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Demand, price and custom dispatch files must have exactly 8760 rows with one finite number per row. A header, empty row or nonnumeric value stops the run so the remaining hours stay aligned. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
 
 First rows of `omf/static/testFiles/Texas_1yr_Load.csv`:
 
@@ -123,7 +123,7 @@ First rows of `omf/static/testFiles/negativeDemand.csv`, the former storageDefer
 
 Other valid demand files are `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` and [demandExampleWinterPeak.csv](./images/demandExampleWinterPeak.csv).
 
-**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 (or any value other than 1) means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/testFiles/dispatchStrategy.csv` (discharge from 18:00 through 22:00):
+**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/testFiles/dispatchStrategy.csv` (discharge from 18:00 through 22:00):
 
 ```csv
 0
@@ -181,9 +181,9 @@ The page shows these results, in this order; some appear in some modes only.
 In Arbitrage mode its rows are:
 
 - Energy Offset (kWh) shows the energy discharged by the battery in each month.
-- Energy to Recharge (kWh): energy charged in the month divided by the AC round-trip efficiency.
+- Energy to Recharge (kWh) measures the energy drawn from the grid to charge the battery, including losses.
 - Energy Offset Savings ($): value of the discharged energy, the sum of hourly discharged kWh x hourly price.
-- Cost to Recharge Battery ($): cost of the charging energy, the sum of hourly charged kWh x hourly price, divided by the AC round-trip efficiency.
+- Cost to Recharge Battery ($) sums each hour’s grid energy used for charging times its price. Each grid kWh already includes charging losses.
 - Net Benefit ($): Energy Offset Savings minus Cost to Recharge Battery.
 
 **Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). Prediction adds a "Day-ahead Prediction" series showing forecast load in watts. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
