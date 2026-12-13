@@ -3096,8 +3096,12 @@ def anonymizeTran(owner, networkName):
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
 	with locked_open(pid_path, 'w') as outFile:
 		outFile.write('WORKING')
-	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
-	importProc.start()
+	try:
+		importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
+		importProc.start()
+	except BaseException:
+		Path(pid_path).unlink(missing_ok=True)
+		raise
 	return 'Success'
 
 
@@ -3109,7 +3113,8 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 	try:
 		omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 		with locked_open(omtPath, 'r') as inFile:
-			inNetwork = json.load(inFile)
+			original = inFile.read()
+		inNetwork = json.loads(original)
 		# Name options
 		if options['nameOption'] == 'pseudonymize':
 			anonymization.tranPseudomizeNames(inNetwork)
@@ -3125,8 +3130,16 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 			anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
 		if options['addNoise']:
 			anonymization.tranAddNoise(inNetwork, options['noisePerc'])
-		with locked_open(omtPath, 'w') as outFile:
-			json.dump(inNetwork, outFile, indent=4)
+		# Anonymization runs in a separate process. A newer edit, rename or
+		# simulation may have started since the worker read its input.
+		serialized = json.dumps(inNetwork, indent=4, allow_nan=False)
+		model_dir = Path(omtPath).parent
+		with locked_open(omtPath, 'r+') as outFile:
+			if outFile.read() != original or _model_inputs_in_use(model_dir) or _conversion_pending(model_dir):
+				raise ValueError('Network changed or in use during anonymization.')
+			outFile.seek(0)
+			outFile.write(serialized)
+			outFile.truncate()
 	except Exception:
 		app.logger.exception('Could not anonymize network %r in model %r', networkName, modelName)
 		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
