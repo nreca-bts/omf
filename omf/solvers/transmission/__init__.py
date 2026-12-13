@@ -400,9 +400,9 @@ def get_file_contents(filepath):
 
 def get_abs_path(relative_path):
 	"""
-	Return the abs path needed by this workflow.
+	Resolve a resource relative to the OMF package root.
 	"""
-	return os.path.join(os.path.dirname(os.path.abspath(__file__)), relative_path)
+	return os.path.join(omf.omfDir, relative_path)
 
 def viz(omt_filepath, output_path=None, output_name="viewer.html", open_file=True):
 	"""
@@ -413,18 +413,18 @@ def viz(omt_filepath, output_path=None, output_name="viewer.html", open_file=Tru
 		viewer_path = os.path.join(tempfile.mkdtemp(), output_name)
 	else:
 		viewer_path = os.path.join(output_path, output_name)
-	shutil.copy(os.path.join(os.path.dirname(__file__), "templates/transEdit.html"), viewer_path)
+	shutil.copy(get_abs_path("templates/transEdit.html"), viewer_path)
 	for line in fileinput.input(viewer_path, inplace=1):
 		if line.lstrip().startswith("<script>networkData="):
 			print("<script>networkData={}</script>".format(get_file_contents(omt_filepath)))
 		elif line.lstrip().startswith('<script type="text/javascript" src="/static/svg-pan-zoom.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(os.path.join(os.path.dirname(__file__), "static/svg-pan-zoom.js"))))
+			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/svg-pan-zoom.js"))))
 		elif line.lstrip().startswith('<script type="text/javascript" src="/static/omf.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(os.path.join(os.path.dirname(__file__), "static/omf.js"))))
+			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/omf.js"))))
 		elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery-1.9.1.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(os.path.join(os.path.dirname(__file__), "static/jquery-1.9.1.js"))))
+			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/jquery-1.9.1.js"))))
 		elif line.lstrip().startswith('<link rel="stylesheet" href="/static/omf.css"/>'):
-			print('<style>{}</style>'.format(get_file_contents(os.path.join(os.path.dirname(__file__), "static/omf.css"))))
+			print('<style>{}</style>'.format(get_file_contents(get_abs_path("static/omf.css"))))
 		elif line.lstrip().startswith('<link rel="shortcut icon" href="/static/favicon.ico"/>'):
 			print('<link rel="shortcut icon" href="data:image/x-icon;base64,AAABAAEAEBAQAAAAAAAoAQAAFgAAACgAAAAQAAAAIAAAAAEABAAAAAAAgAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAioqKAGlpaQDU1NQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIiIiIiIiIAAgACAAIAAgACAzIzMjMyMwIDAgMCAwIDAiIiIiIiIgMCAwEDAgMCAwIDMTMyMzIzAgMBAwIDAgMCIiIiIiIiAwIDAQMCAwIDAgMxMzIzMjMCAwEDAgMCAwIiIiIiIiIDAAMAAwADAAMAAzMzMzMzMwAAAAAAAAAAAABwAAd3cAAEABAABVVQAAAAUAAFVVAABAAQAAVVUAAAAFAABVVQAAQAEAAFVVAAAABQAA3d0AAMABAAD//wAA"/>')
 		elif line.lstrip().startswith('{%'):
