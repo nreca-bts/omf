@@ -91,6 +91,28 @@ class ModelLifecycleTests(unittest.TestCase):
         self.assertNotIn('/PPID.txt"', html)
         self.assertIn('/study.csv"', html)
 
+    def test_damaged_output_still_allows_rerunning_with_the_saved_inputs(self):
+        for data in ('{"partial":', 'null', '[]'):
+            with self.subTest(data=data):
+                self.outputs.write_text(data)
+                html = lifecycle.renderTemplate(self.model, datastoreNames={'currentUser': self.model.parent.name})
+                self.assertIn('id="runButton"', html)
+                self.assertIn('Saved results could not be read', html)
+                self.assertIn('name="input1" value="2"', html)
+                self.assertEqual(self.outputs.read_text(), data)
+                self.assertNotIn('stderr', json.loads(self.inputs.read_text()))
+
+    def test_pending_run_hides_prior_results_and_handles_old_runtime_metadata(self):
+        self.outputs.write_text('{"output":"previous calculation"}')
+        self.ppid.write_text('-999')
+        for extra in ({}, {'runStartTime': '2020-05-01T00:00:00+00:00', 'runtimeEst_min': None}):
+            with self.subTest(extra=extra):
+                self.inputs.write_text(json.dumps(dict(modelType='modelSkeleton', **extra)))
+                html = lifecycle.renderTemplate(self.model)
+                self.assertIn('id ="runIndicator"', html)
+                self.assertNotIn('previous calculation', html)
+                self.assertIn('allOutputData=null', html)
+
     def test_single_feeder_study_validates_the_selected_circuit(self):
         (self.model / 'retired.omd').write_text('{"syntax":"DSS","tree":{}}')
         (self.model / 'active.omd').write_text('{"tree":{"1":{"object":"meter"}}}')
