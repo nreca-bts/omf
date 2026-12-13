@@ -18,6 +18,7 @@ import plotly.graph_objs as go
 import omf
 from omf import geo
 from omf import flisr
+from omf.solvers.opendss import reliability as dssReliability
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -757,13 +758,18 @@ def _annualReport(recorded, switched, customers, inputs):
 	return report
 
 
-def _afterFlisr(mc, pathToOmd, pathToTieLines):
+def _afterFlisr(mc, pathToOmd, pathToTieLines, checkVoltages=False):
 	"""Retain every event and remove only meters powered after a successful isolation."""
 	with open(pathToOmd) as feeder:
 		tree = json.load(feeder)['tree']
 	ties = flisr._readTies(pathToTieLines)
 	coverage = dict(isolated=0, unmatched=0, notIsolated=0, noMeters=0)
 	cache = {}
+	states = {}
+	if checkVoltages:
+		# The OMD is a GridLAB-D feeder. Only the optional post-switch check
+		# runs a power flow, using the same converter as voltageDrop.
+		normal = dssReliability.energized(tree)
 	remaining = []
 	# Only cache the subset of energized nodes mentioned in this outage file.
 	meterLists = mc['Meters Affected'].map(_meters)
@@ -781,12 +787,22 @@ def _afterFlisr(mc, pathToOmd, pathToTieLines):
 			elif not plan['isolated']:
 				cache[line] = ('notIsolated', set())
 			else:
-				powered = meterNames & plan['powered']
-				powered.update(alias for alias, name in plan['aliases'].items() if name in plan['powered'])
+				live = plan['powered']
+				if checkVoltages:
+					# Many faults leave exactly the same breakers and ties closed.
+					state = tuple(tuple(sorted(obj['name'] for obj in plan[key]))
+						for key in ('bestReclosers', 'bestTies'))
+					if state not in states:
+						states[state] = normal & dssReliability.energized(plan['tree'])
+					live = live & states[state]
+				powered = meterNames & live
+				powered.update(alias for alias, name in plan['aliases'].items() if name in live)
 				cache[line] = ('isolated', powered)
 		status, powered = cache[line]
 		coverage[status] += 1
 		remaining.append(' '.join(meter for meter in meters if meter not in powered))
+	if checkVoltages:
+		coverage['openDssStates'] = len(states)
 	adjusted = mc.copy()
 	adjusted['Meters Affected'] = remaining
 	return adjusted, coverage
@@ -819,7 +835,8 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		recorded = _dailyOutages(mc, threshold)
 		years = set(recorded.index.year)
 		before = _indices(recorded, customers, years)
-		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines)
+		checkVoltages = (reportInputs or {}).get('flisrEngine') == 'OpenDSS'
+		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines, checkVoltages)
 		switched = _dailyOutages(adjusted, threshold)
 		after = _indices(switched, customers, years)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
@@ -830,8 +847,12 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 			f"<p>FLISR isolated {coverage['isolated']} faults. "
 			f"No restoration credit for {coverage['unmatched']} unmatched lines or "
 			f"{coverage['notIsolated']} faults that could not be isolated. "
-			f"{coverage['noMeters']} events listed no meters.</p>"
-			"<p>This estimate assumes immediate switching and uses feeder connectivity only.</p>")
+			f"{coverage['noMeters']} events listed no meters.</p>")
+		if checkVoltages:
+			flisrMetrics += (f"<p>OpenDSS checked the original feeder and {coverage['openDssStates']} distinct switching states. "
+				"Restored meters must have voltage on all required phases. This assumes immediate switching and does not check thermal limits.</p>")
+		else:
+			flisrMetrics += "<p>This estimate assumes immediate switching and uses feeder connectivity only.</p>"
 	for filename, report in [('statsCalc.html', metrics), ('flisrStatsCalc.html', flisrMetrics)]:
 		with open(pJoin(workDir, filename), 'w') as statsFile:
 			statsFile.write(report)
@@ -1063,6 +1084,7 @@ def new(modelDir):
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'Olin Barre Fault Test 2',
+		'flisrEngine': 'Connectivity',
 		'generateRandom': '0',
 		'graphData': '1',
 		'numberOfCustomers': '192',

@@ -3,7 +3,7 @@ The smartSwitching model takes in a feeder system and the line location for a ne
 recloser to be added, then compares the expected outage costs and SAIDI/SAIFI/MAIFI
 metrics of the system without the recloser to the system with the recloser. It is
 possible to randomly generate fault data, or to use pre-existing fault data for the
-model. smartSwitching makes use of the reliability module in GridLAB-D and bases the
+model. smartSwitching uses GridLAB-D reliability or OpenDSS fault snapshots and bases the
 outage cost calculation on customer cost, restoration cost, and hardware cost.
 """
 import json, os, tempfile, shutil, csv, math, base64, re
@@ -26,6 +26,7 @@ from dateutil.relativedelta import *
 import omf
 from omf import geo
 from omf.solvers.gridlabd import feeder
+from omf.solvers.opendss import reliability as dssReliability
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -332,6 +333,16 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
+	outages = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
+	if not {'Start', 'Finish'} <= set(outages.columns):
+		raise ValueError('Supply Start and Finish for each outage.')
+	if 'Location' not in outages:
+		# Explicit names also work for feeders with no geographic coordinates.
+		names = {item['name'] for item in tree.values() if 'name' in item
+			and item.get('object') in ('underground_line', 'overhead_line', 'triplex_line')}
+		if 'Object Name' not in outages or not outages['Object Name'].isin(names).all():
+			raise ValueError('Supply Location coordinates or an exact feeder line in Object Name for each event.')
+		return outages[['Start', 'Finish', 'Object Name']].copy()
 	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
 	points = {feature['properties']['name']: tuple(feature['geometry']['coordinates'])
 		for feature in outageMap['features'] if feature['geometry']['type'] == 'Point'}
@@ -356,7 +367,6 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 				return name
 		raise ValueError(f'Outage location {location!r} does not match a feeder line.')
 
-	outages = pd.read_csv(pathToCsv)
 	events = outages[['Start', 'Finish']].copy()
 	events['Object Name'] = outages['Location'].map(lineAt)
 	events.to_csv(pJoin(workDir, 'gridlabd.csv'), index=False)
@@ -582,6 +592,78 @@ def protectionOutage(tree):
 								}
 	return tree
 
+def _randomEvents(lines, start, failure, restoration, maximum):
+	"""Draw a renewal sequence per line with the same laws as the input plots."""
+	limit = _nonnegative(maximum, 'Maximum fault length')
+	if limit < 1:
+		raise ValueError('Maximum fault length must be at least one second.')
+	if not lines:
+		raise ValueError('The feeder contains no lines of the selected class.')
+	rng = np.random.default_rng()
+	year = (start + pd.DateOffset(years=1) - start).total_seconds()
+	events = []
+	for line in lines:
+		seconds = 0
+		while seconds < year:
+			wait = failure.rvs(random_state=rng)
+			if not math.isfinite(wait):
+				raise ValueError('Check the failure distribution parameters.')
+			seconds += max(1, round(wait))
+			if seconds >= year:
+				break
+			when = start + pd.Timedelta(seconds=seconds)
+			seconds += min(limit, max(1, round(restoration.rvs(random_state=rng))))
+			events.append((line, when, start + pd.Timedelta(seconds=seconds)))
+			if len(events) > 100000:
+				raise ValueError('Over 100,000 events in one year. Increase the time between failures.')
+	return pd.DataFrame(events, columns=['Object Name', 'Start', 'Finish']).sort_values('Start')
+
+
+def _dssAnalysis(pathToOmd, pathToCsv, workDir, generateRandomFaults, lineFaultType, candidate,
+		failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2,
+		maxOutageLength, simTime, faultType, threshold):
+	"""Use identical independent events for the unmodified feeder and the candidate."""
+	from omf.models import voltageDrop
+
+	with open(pathToOmd) as source:
+		tree = voltageDrop._gridlabNames(json.load(source)['tree'])
+	if not re.fullmatch(r'TLG|OC3|(?:SLG|OC|OC1)-[ABCX]|(?:LL|DLG|OC2)-(?:AB|BC|AC|CA|X)', faultType or ''):
+		raise ValueError('Choose a supported OpenDSS reliability fault, e.g. TLG, SLG-A, DLG-AB, LL-BC or OC-A.')
+	location = next((key for key, obj in tree.items() if obj.get('name') == candidate
+		and obj.get('object') in ('overhead_line', 'underground_line', 'triplex_line')), None)
+	if location is None:
+		raise ValueError(f'Recloser Location must name a feeder line. No line named {candidate!r} was found.')
+	start = pd.Timestamp(simTime)
+	if generateRandomFaults == 'True':
+		lines = [obj['name'] for obj in tree.values() if obj.get('object') == lineFaultType]
+		if lineFaultType not in ('overhead_line', 'underground_line'):
+			raise ValueError('Use GridLAB-D for faults on triplex lines.')
+		events = _randomEvents(lines, start, _distribution(failureDistribution, failure_1, failure_2),
+			_distribution(restorationDistribution, rest_1, rest_2), maxOutageLength)
+	else:
+		events = manualOutageObject(pathToOmd, pathToCsv, workDir)
+	for field in ('Start', 'Finish'):
+		events[field] = pd.to_datetime(events[field], errors='raise')
+		if events[field].isna().any():
+			raise ValueError(f'Each outage needs a valid {field} time.')
+	events = events.loc[(events['Object Name'] != candidate) & (events.Start >= start)
+		& (events.Start < start + pd.DateOffset(years=1))]
+	if events.empty and generateRandomFaults != 'True':
+		raise ValueError('The outage file needs at least one event in the study year outside the replaced line.')
+	_events(events)  # Validate durations before applying any fuse replacement delays.
+	customers, before = dssReliability.replay(tree, events, faultType)
+	line = tree[location]
+	tree[location] = {'object': 'recloser', 'name': candidate + '_addedRecloser',
+		'from': line['from'], 'to': line['to'], 'phases': line['phases']}
+	_, after = dssReliability.replay(tree, events, faultType)
+	sustained, momentary = {}, {}
+	for label, history in (('noRecl', before), ('recl', after)):
+		history.to_csv(pJoin(workDir, f'{label}_events.csv'), index=False)
+		sustained[label+'-SAIDI'], sustained[label+'-SAIFI'], momentary[label+'-MAIFI'] = _outageStats(
+			customers, history, threshold)
+	return customers, before, after, tree, sustained, momentary
+
+
 def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold):
 	'function that returns a .csv of the random faults generated and the SAIDI/SAIFI values for a given glm, line for recloser, and distribution data'
 	
@@ -726,7 +808,7 @@ def _costTable(before, after):
 	return table
 
 
-def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, kwh_cost, restoration_cost, average_hardware_cost, simTime, faultType, sustainedOutageThreshold, average_load_kw=None):
+def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, kwh_cost, restoration_cost, average_hardware_cost, simTime, faultType, sustainedOutageThreshold, average_load_kw=None, engine='GridLAB-D'):
 	'analyzes the value of adding an additional recloser to a feeder system'
 	
 	from omf.models.outageCost import _timeline
@@ -737,8 +819,8 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	load_kw = None if average_load_kw in (None, '') else _nonnegative(average_load_kw, 'Average customer load')
 	sustainedOutageThreshold = _nonnegative(sustainedOutageThreshold, 'Sustained outage threshold')
 
-	# perform analyses on the glm
-	numberOfCustomers, mc1, mc2, tree1, test1, test2 = recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold)
+	analysis = _dssAnalysis if engine == 'OpenDSS' else recloserAnalysis
+	numberOfCustomers, mc1, mc2, tree1, test1, test2 = analysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold)
 
 	# check to see if work directory is specified
 	if not workDir:
@@ -817,16 +899,18 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 				try: outGraph.nodes.get(item['name'],{})['pos']=(float(item['latitude']),float(item['longitude']))
 				except: outGraph.nodes.get(item['name'],{})['pos']=(0.0,0.0)
 	feeder.latLonNxGraph(outGraph, labels=True, neatoLayout=True, showPlot=False)
-	plt.savefig(workDir + '/feeder_chart')
-	return {'costStatsHtml': costStatsHtml, 'fig1': fig1, 'fig2': fig2, 'fig3': fig3}
+	plt.savefig(pJoin(workDir, 'feeder_chart'))
+	plt.close()
+	return {'costStatsHtml': costStatsHtml, 'fig1': fig1, 'fig2': fig2, 'fig3': fig3,
+		'reliability': {'engine': engine, 'customers': numberOfCustomers, 'events': len(before), **test1, **test2}}
 
-def distributiongraph(dist, param_1, param_2, nameOfGraph):
-	"""Plot the input distribution using GridLAB-D eventgen parameter order."""
+def _distribution(dist, param_1, param_2):
+	"""Use GridLAB-D eventgen parameter order for generation and plotting."""
 	a = float(param_1)
 	if dist == 'BERNOULLI':
 		if not 0 <= a <= 1:
 			raise ValueError('Bernoulli probability must be between zero and one.')
-		return go.Bar(x=[0, 1], y=[1 - a, a], name=nameOfGraph)
+		return stats.bernoulli(a)
 	if dist == 'EXPONENTIAL':
 		if not a > 0:
 			raise ValueError('Exponential rate must be positive.')
@@ -854,6 +938,13 @@ def distributiongraph(dist, param_1, param_2, nameOfGraph):
 		else:
 			raise ValueError(f'Unknown event distribution {dist}.')
 
+	return rv
+
+
+def distributiongraph(dist, param_1, param_2, nameOfGraph):
+	rv = _distribution(dist, param_1, param_2)
+	if dist == 'BERNOULLI':
+		return go.Bar(x=[0, 1], y=rv.pmf([0, 1]), name=nameOfGraph)
 	# Quantile spacing resolves narrow peaks. Avoid singular endpoints and
 	# keep the default long Pareto tail from flattening the body of the curve.
 	upper = .95 if dist == 'PARETO' else .999
@@ -872,11 +963,17 @@ def work(modelDir, inputDict):
 	outData = {}
 	# Write the feeder
 	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
-	feeder.omdToGlm(modelDir + '/' + feederName + '.omd', modelDir)
+	engine = inputDict.get('reliabilityEngine', 'GridLAB-D')
+	path = pJoin(modelDir, feederName + '.omd')
+	if engine == 'GridLAB-D':
+		feeder.omdToGlm(path, modelDir)
+		path = pJoin(modelDir, feederName + '.glm')
+	elif engine != 'OpenDSS':
+		raise ValueError('Select GridLAB-D or OpenDSS for outage replay.')
 	#test the main functions of the program
 	pathToData = pJoin(modelDir, inputDict['outageDataFileName'])
 	plotOuts = valueOfAdditionalRecloser(
-		modelDir + '/' + feederName + '.glm', #GLM Path
+		path,
 		pathToData,
 		modelDir, #Work directory.
 		inputDict['generateRandomFaults'], #'True'
@@ -895,7 +992,8 @@ def work(modelDir, inputDict):
 		inputDict['simTime'], #'2000-01-01 0:00:00',
 		inputDict['faultType'], #'TLG',
 		inputDict['sustainedOutageThreshold'],
-		inputDict.get('average_load_kw'))
+		inputDict.get('average_load_kw'), engine)
+	outData['reliability'] = plotOuts['reliability']
 	#bestLocationForRecloser(omf.omfDir + '/scratch/CIGAR/test_ieee37nodeFaultTester.glm', None, 'underground_line', 'node709-708', 'EXPONENTIAL', '3.858e-7', '0.0', 'PARETO', '1.0', '1.0002778', '432000 s', '2000-01-01 0:00:00', 'TLG', '300')
 	
 	# Textual outputs of cost statistic
@@ -925,6 +1023,7 @@ def new(modelDir):
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'ieee37nodeFaultTester',
+		'reliabilityEngine': 'GridLAB-D',
 		'generateRandomFaults': 'True',
 		'lineTypeForFaults': 'underground_line',
 		'recloserLocation': 'node709-708',
