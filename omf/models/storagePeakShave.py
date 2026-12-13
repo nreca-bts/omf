@@ -409,6 +409,12 @@ def _prediction(modelDir, ind, out):
 		if not all(map(isfinite, df[key])):
 			raise ValueError('Use finite loads and temperatures for Prediction.')
 
+	def validate(predictions, error):
+		if len(predictions) != 8760 or not all(map(isfinite, predictions)):
+			raise ValueError('Prediction must produce 8,760 finite hourly loads.')
+		if not all(isfinite(error[part]) for part in ('train', 'test')):
+			raise ValueError('Prediction needs nonzero readings in both training and test data to measure accuracy.')
+
 	if ind['newModel'] == 'True':
 		epochs = int(str(ind['epochs']))
 		if epochs < 1:
@@ -417,6 +423,7 @@ def _prediction(modelDir, ind, out):
 		with tempfile.TemporaryDirectory(dir=modelDir) as folder:
 			path = pJoin(folder, 'neural_net_model.h5')
 			predictions, error = fc.neural_net_predictions(features, load, epochs=epochs, save_file=path)
+			validate(predictions, error)
 			_publishNetwork(path, pJoin(modelDir, 'neural_net_model.h5'))
 	else:
 		import h5py
@@ -438,8 +445,7 @@ def _prediction(modelDir, ind, out):
 		else:
 			model = keras.models.load_model(path, compile=False)
 		predictions, error = fc.neural_net_predictions(features, load, model=model)
-	if len(predictions) != 8760 or not all(map(isfinite, predictions)):
-		raise ValueError('Prediction must produce 8,760 finite hourly loads.')
+		validate(predictions, error)
 	out['predictedLoad'] = [p * 1000.0 for p in predictions]
 	out['trainAccuracy'] = round(100 - error['train'], 1)
 	out['testAccuracy'] = round(100 - error['test'], 1)

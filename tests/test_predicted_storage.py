@@ -88,3 +88,17 @@ class PredictionHistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'epoch'):
                 storage._prediction(self.folder, dict(self.inputs, epochs='0'), {})
             predict.assert_not_called()
+
+    def test_invalid_forecast_does_not_replace_an_existing_export(self):
+        self.history()
+        file = self.folder / 'neural_net_model.h5'
+        file.write_bytes(b'previous')
+        for bad, error in [([0.] * 8759, 0.), ([0.] * 8760, np.nan)]:
+            stub = (bad, {'test': error, 'train': 1.})
+            with self.subTest(hours=len(bad)), \
+                    patch.object(storage.fc, 'neural_net_predictions', return_value=stub), \
+                    patch.object(storage, '_publishNetwork', create=True) as publish:
+                with self.assertRaisesRegex(ValueError, 'Prediction'):
+                    storage._prediction(self.folder, self.inputs, {})
+                publish.assert_not_called()
+                self.assertEqual(file.read_bytes(), b'previous')
