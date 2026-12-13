@@ -106,7 +106,7 @@ The second chart shows generated faults when **Generate Faults?** is `1` or `2` 
 
 ### Reliability indices
 
-Each name in `Meters Affected` counts as one customer interruption. List each meter only once per row. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
+Each name in `Meters Affected` counts as one customer interruption. Repeated names count once within an event. The same customer can have an interruption in each of several events. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
 
 Let *N* be the customer count and *Y* the number of distinct calendar years in the `Start` column. Each represented year counts as a full year, even if the file covers only part of it. A year with no recorded starts contributes nothing to the denominator.
 
@@ -140,7 +140,7 @@ Durations are drawn in one of these ways, depending on Duration Distribution Gen
 
 - resampled from the input (Input Durations);
 - from one of ten SciPy distributions fitted to durations in seconds. The model selects the smallest chi-squared statistic across equal-probability bins or the smallest Kolmogorov-Smirnov distance. It samples the nonnegative portion of that fit. When all durations are equal, it uses the observed duration.
-- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). Equivalent numeric coordinates share their location history even when the CSV uses different decimal precision. For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
 
 The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 

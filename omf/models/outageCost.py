@@ -297,7 +297,7 @@ def heatMap(mc, test):
 			location[locationKey] = location.get(locationKey, 0) + 1
 			if 'Finish' in mc.columns and test == 'dependent':
 				# Location duration statistics span every meter group at this location.
-				key = str(mc.loc[row, 'Location'])
+				key = str(tuple(coordsFromString(mc.loc[row, 'Location'])[2]))
 				durLocation[key] = (durLocation[key] + ' ' if key in durLocation else '') + str(thisDuration)
 		row += 1
 	# create the heatmap
@@ -331,6 +331,7 @@ def _generationRows(pathToCsv):
 	mc = mc.loc[usable].reset_index(drop=True)
 	if mc.empty:
 		raise _NoMatchingOutages('Fault generation requires a row with a location, component type and fault type.')
+	_outageTimes(mc)
 	return mc
 
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
@@ -367,7 +368,8 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		causefault = random.choices(list(pairCounts), weights=list(pairCounts.values()))[0]
 		# If we want to generate durations assuming dependency of variables		
 		if test == 'dependent':
-			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, location)
+			site = tuple(coordsFromString(location)[2])
+			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, site)
 		
 		locations.append(location)
 		component_types.append(compType)
@@ -620,8 +622,18 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	return faults
 
 def _meters(value):
-	"""A blank meter list represents zero customer interruptions."""
-	return [] if pd.isna(value) else str(value).split()
+	"""Count each customer once per event and preserve the original order."""
+	return [] if pd.isna(value) else list(dict.fromkeys(str(value).split()))
+
+
+def _outageTimes(mc):
+	"""Validate event times even in files without meter data."""
+	start = pd.to_datetime(mc['Start'])
+	finish = pd.to_datetime(mc['Finish'])
+	seconds = (finish - start).dt.total_seconds()
+	if seconds.isna().any() or (seconds < 0).any():
+		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	return start, finish, seconds
 
 
 def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
@@ -635,10 +647,7 @@ def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
 	if mc.empty:
 		return 0, 0, 0, 0, 0
 
-	start = pd.to_datetime(mc['Start'])
-	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
-	if seconds.isna().any() or (seconds < 0).any():
-		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	start, _, seconds = _outageTimes(mc)
 	years = set(start.dt.year)
 	customerYears = customers * len(years)
 	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
@@ -880,8 +889,7 @@ def _timeline(outages):
 
 	if 'Start' not in outages or 'Finish' not in outages:
 		return None
-	finish = pd.to_datetime(outages['Finish'])
-	seconds = (finish - pd.to_datetime(outages['Start'])).dt.total_seconds()
+	_, finish, seconds = _outageTimes(outages)
 	days = range(1, 367 if finish.dt.is_leap_year.any() else 366)
 	durations = [[] for _ in days]
 	for day, duration in zip(finish.dt.dayofyear, seconds):

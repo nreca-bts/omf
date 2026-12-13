@@ -112,3 +112,22 @@ class OutageGenerationTests(unittest.TestCase):
         self.assertEqual((row['Location'], row['Cause']), ('-103.0 36.0', 'bird'))
         with self.assertRaisesRegex(ValueError, 'triplex_line'):
             sample('triplex_line')
+
+    def test_location_dependence_compares_coordinates_not_csv_formatting(self):
+        self.records((10, 'overhead_line,-103 35,bird,TLG,001'),
+                     (30, 'overhead_line,-103.0  35.0,bird,TLG,002'))
+        with patch.object(outageCost.np.random, 'normal', side_effect=lambda loc, scale: loc):
+            result = outageCost.randomFault(self.csv, 1, 'dependent', '6')
+        self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:20:00')
+
+    def test_resampled_durations_without_a_meter_column_cannot_be_negative(self):
+        self.csv.write_text('Start,Finish,Component Type,Location,Cause,Fault Type\n'
+                            '2024-01-01 00:01:00,2024-01-01 00:00:00,overhead_line,-103 35,bird,TLG\n')
+        with self.assertRaisesRegex(ValueError, 'finish at or after'):
+            outageCost.randomFault(self.csv, 1, '0', '0')
+
+    def test_repeated_meter_names_in_one_row_count_once(self):
+        self.records((30, 'overhead_line,-103 35,bird,TLG,001 002 001'),
+                     (10, 'overhead_line,-103 35,bird,TLG,001 001'))
+        sa, sf, ca, _, ma = outageCost.stats(pd.read_csv(self.csv), 600, 2)
+        self.assertEqual((sa, sf, ca, ma), (30, 1, 30, .5))
