@@ -1,0 +1,61 @@
+{% from 'fileChooser.html' import file_chooser with context %}
+{% from 'planningFields.html' import study_fields, number_fields with context %}
+<head>
+	{{ omfHeaders }}
+	<style>
+	.plan {overflow:auto}
+	.plan table {border-collapse:collapse; width:100%; font-size:.9em; font-variant-numeric:tabular-nums}
+	.plan td,.plan th {text-align:right; padding:.6em; border-bottom:1px solid #d9e5de}
+	.plan thead {background:#f0f6f3; color:#18362e}
+	.plan tr.shortfall {background:#fff1d9}
+	</style>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
+			{{ study_fields() }}
+			<div class="wideInput"><p class="inputSectionHeader">G&amp;T demand and renewable output</p></div><hr>
+			<div class="shortInput">
+				<label>Annual profile (.csv)</label>
+				{{ file_chooser('profileFile','profileUIDisplay',data_file_name_id='profileDataFileName',accept='.csv') }}
+			</div>
+			{{ number_fields(resourceFields, {'units':'Existing fleet','blockMW':'Candidate resources and annual ownership costs','target':'Reliability and cost of unmet demand'}) }}
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% set out = allOutputDataDict %}
+	<div id="output">
+		<p class="reportTitle">Resource adequacy and expansion costs</p>
+		<div class="content plan">
+			<p>Without additions, expected costs have a present value of <strong>${{ '{:,.0f}'.format(out.basePresent) }}</strong>.</p>
+			{% if out.failedYear %}
+			<p><strong>No feasible plan in year {{ out.failedYear }}.</strong> Even the available additions cannot satisfy the annual shortage limit. Check the block limits and profile.</p>
+			{% else %}
+			<p>The lowest-cost feasible plan has a present value of <strong>${{ '{:,.0f}'.format(out.planPresent) }}</strong>.
+				It costs ${{ '{:,.0f}'.format(out.savings|abs) }} {{ 'less' if out.savings >= 0 else 'more' }} than the existing fleet alone, including the cost of unserved energy.</p>
+			{% endif %}
+			<p>Shortage hours and unserved MWh are annual expectations over independent unit outages. Shaded rows exceed the {{ allInputDataDict.target }} h/year limit. New capacity is cumulative.</p>
+			{% for key,title in [('selected','Recommended expansion'),('baseline','No additions')] %}
+			{% if out[key] %}
+			<h3>{{ title }}</h3>
+			<table>
+				<thead><tr>{% for label in ['Year','Peak MW','Net peak MW','New firm MW','New renewable MW','Shortage h','Unserved MWh','Curtailed MWh','Annual cost ($)'] %}<th scope="col">{{label}}</th>{% endfor %}</tr></thead>
+				<tbody>{% for row in out[key] %}
+					<tr {% if row.lolh > allInputDataDict.target|float * (1 + 1e-12) %}class="shortfall"{% endif %}>
+					<th scope="row">{{ row.year }}</th>
+					{% for value in [row.peakMW,row.netPeakMW,row.firmMW,row.renewableMW,row.lolh,row.eue,row.curtailmentMWh,row.annual] %}
+					<td>{{ '{:,.3f}'.format(value) }}</td>{% endfor %}
+					</tr>
+				{% endfor %}</tbody>
+			</table>
+			{% endif %}{% endfor %}
+			<p>Download output_resourcePlan.csv below for annual fuel, ownership, shortage and discounted costs.</p>
+		</div>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>
