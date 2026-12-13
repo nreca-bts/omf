@@ -70,6 +70,35 @@ def _studyYear(events, studyStart):
 	return events.loc[(starts >= studyStart) & (starts < studyStart + pd.DateOffset(years=1))]
 
 
+def _meteringTree(tree):
+	"""Measure delta loads on their supply conductors without changing the load.
+
+	GridLAB-D 4.0 can leave a child meter's customer_interrupted flag set after
+	the voltages of a two-wire delta load have recovered. A child inherits
+	the parent's delta connection even if the meter lists only conductors.
+	Put synthetic delta meters on separate, unloaded sensing branches instead.
+	"""
+	simulation = tree.copy()
+	names = {obj.get('name') for obj in tree.values()}
+	loads = {obj.get('name') for obj in tree.values() if obj.get('object') == 'load' and 'parent' not in obj}
+	for key, meter in tree.items():
+		parent = meter.get('parent')
+		if (meter.get('object') != 'meter' or meter.get('groupid') != 'METERTEST' or parent not in loads
+				or meter.get('name') != f'{parent}_meter' or 'D' not in meter.get('phases', '')):
+			continue
+		phases = ''.join(p for p in 'ABC' if p in meter['phases'])
+		if len(phases) != 2:
+			continue
+		simulation[key] = dict(meter, phases=phases)
+		del simulation[key]['parent']
+		probe = f'omf_meter_probe_{key}'
+		while probe in names:
+			probe += '_'
+		feeder.insert(simulation, {'object': 'switch', 'phases': phases, 'operating_mode': 'INDIVIDUAL',
+			'name': probe, 'from': parent, 'to': meter['name']})
+	return simulation
+
+
 def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser):
 	'helper function which pulls out reliability metric data (SAIDI/SAIFI).'
 	attachments = []
@@ -81,7 +110,7 @@ def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForReclo
 	report = pJoin(workDir, 'Metrics_Output.csv')
 	if os.path.isfile(report):
 		os.remove(report)
-	gridlabOut = omf.solvers.gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
+	gridlabOut = omf.solvers.gridlabd.runInFilesystem(_meteringTree(tree), attachments=attachments, workDir=workDir)
 	errors = gridlabOut.get('stderr', '')
 	if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not os.path.isfile(report):
 		raise RuntimeError('GridLAB-D did not produce a valid reliability report. ' + errors)
@@ -649,12 +678,10 @@ def _dssAnalysis(pathToOmd, pathToCsv, workDir, generateRandomFaults, lineFaultT
 			_distribution(restorationDistribution, rest_1, rest_2), maxOutageLength)
 	else:
 		events = manualOutageObject(pathToOmd, pathToCsv, workDir)
+	events = _studyYear(events, start)
+	events = events.loc[events['Object Name'] != candidate].copy()
 	for field in ('Start', 'Finish'):
 		events[field] = pd.to_datetime(events[field], errors='raise')
-		if events[field].isna().any():
-			raise ValueError(f'Each outage needs a valid {field} time.')
-	events = events.loc[(events['Object Name'] != candidate) & (events.Start >= start)
-		& (events.Start < start + pd.DateOffset(years=1))]
 	if events.empty and generateRandomFaults != 'True':
 		raise ValueError('The outage file needs at least one event in the study year outside the replaced line.')
 	_events(events)  # Validate durations before applying any fuse replacement delays.

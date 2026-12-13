@@ -49,9 +49,7 @@ def with_recloser(omd, candidate):
 
 class SnapshotReplayTests(unittest.TestCase):
     def test_ieee13_independent_events_start_with_service_restored(self):
-        # In a continuous GridLAB-D 4.0 replay Load646_meter retains its
-        # interruption flag after the first event despite restored B/C voltage.
-        # An independent event must start with the original nine customers.
+        # Both events start with all nine customers in service.
         with TemporaryDirectory() as folder:
             path = Path(folder, 'ieee13.omd')
             path.write_text(json.dumps(setup_feeder('ieee13')))
@@ -61,7 +59,7 @@ class SnapshotReplayTests(unittest.TestCase):
                               'overhead_line11,2000-01-02 03:00:00,2000-01-02 03:01:00\n')
             cases = smartSwitching._dssAnalysis(
                 str(path), str(events), folder, 'False', 'overhead_line', 'overhead_line4',
-                'EXPONENTIAL', '8e-9', '0', 'UNIFORM', '60', '90', '90', '2000-01-01', 'TLG', 60)
+                'EXPONENTIAL', '8e-9', '0', 'UNIFORM', '60', '90', '90', '2000-01-01 00:00:00', 'TLG', 60)
             self.assertEqual(cases[1]['Number customers affected'].tolist(), [9, 9])
             self.assertEqual(cases[2]['Number customers affected'].tolist(), [6, 9])
             self.assertEqual(cases[5], {'noRecl-MAIFI': 1, 'recl-MAIFI': 1})
@@ -104,6 +102,39 @@ class SnapshotReplayTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('gridlabd'), 'Requires the local GridLAB-D executable')
 class ReliabilityEngineTests(unittest.TestCase):
+    def test_delta_meter_recovers_between_sequential_faults(self):
+        # A meter inheriting the B-C load's delta connection in GridLAB-D
+        # continued to report an outage after both conductor voltages recovered.
+        source = setup_feeder('ieee13')
+        original = gridlabd_snapshot(source)
+        metered = deepcopy(source)
+        feeder.insert(metered['tree'], dict(object='meter', groupid='METERTEST', phases='BCD',
+                      nominal_voltage='2401.7771', name='Load646_meter', parent='Load646'))
+        metered['tree'] = smartSwitching._meteringTree(metered['tree'])
+        measured = gridlabd_snapshot(metered)
+        self.assertAlmostEqual(original['kw'], measured['kw'], delta=0.001)
+        for point, volts in original['volts'].items():
+            self.assertAlmostEqual(measured['volts'][point], volts, delta=0.001)
+        for phase in (2, 3):
+            self.assertAlmostEqual(measured['volts']['Load646_meter', phase],
+                                   measured['volts']['Load646', phase], delta=0.001)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder, 'feeder.omd')
+            path.write_text(json.dumps(source))
+            feeder.omdToGlm(path, folder)
+            events = Path(folder, 'history.csv')
+            events.write_text('Object Name,Start,Finish\n'
+                              'overhead_line6,2000-01-01 03:00:00,2000-01-01 04:00:00\n'
+                              'overhead_line11,2000-01-02 03:00:00,2000-01-02 03:01:00\n')
+            args = (str(events), folder, 'False', 'overhead_line', 'overhead_line4',
+                    'EXPONENTIAL', '8e-9', '0', 'UNIFORM', '60', '90', '90', '2000-01-01 00:00:00', 'TLG', 60)
+            chronological = smartSwitching.recloserAnalysis(str(path.with_suffix('.glm')), *args)
+            snapshots = smartSwitching._dssAnalysis(str(path), *args)
+            self.assertEqual(chronological[1]['Number customers affected'].astype(int).tolist(), [9, 9])
+            self.assertEqual(chronological[2]['Number customers affected'].astype(int).tolist(), [6, 9])
+            self.assertEqual(chronological[4:], snapshots[4:])
+
     def test_independent_faults_and_candidate_voltages(self):
         for name, candidate, first, second in CASES:
             with self.subTest(feeder=name), TemporaryDirectory() as folder:
