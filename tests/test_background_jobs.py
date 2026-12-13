@@ -8,7 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import omfDir, weather, web
+from omf import omfDir, web
+from omf.solvers import weather
 from omf.solvers.gridlabd import loadModelingAmi
 
 

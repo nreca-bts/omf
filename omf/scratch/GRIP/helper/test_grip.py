@@ -7,7 +7,7 @@ import requests
 import pytest
 from flask import url_for, request
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.scratch.GRIP import grip
 

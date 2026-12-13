@@ -57,7 +57,7 @@ longDict = {
 
 **/omf/omf/solvers/** - Solver packages and the libraries that support them. Import `weather`, `forecast`, `comms` and `transmission` from `omf.solvers`. The transmission solver converts networks, while `omf.models.transmission` runs the study. Use `omf.omfDir` to locate shared templates, static files and reference data.
 
-The four former imports, including `from omf import weather` and `import omf.weather`, still point to the same modules. Test discovery runs each package once under its new name. For example, run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting. GridLAB-D's feeder, load modeling and Milsoft and CYME conversion code lives in `omf.solvers.gridlabd`. Its former imports such as `omf.feeder` remain deprecated aliases.
+Import GridLAB-D helpers with `from omf.solvers.gridlabd import feeder`. The same package contains `milToGridlab`, `cymeToGridlab`, `loadModeling`, `loadModelingAmi`, `loadModelingScada`, `cosim` and `cyberAttack`. For the other solver packages, use imports such as `from omf.solvers import weather`. Test discovery runs each package once. Run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting.
 
 **/omf/scratch/** - Prototypes and tests for future development.
 

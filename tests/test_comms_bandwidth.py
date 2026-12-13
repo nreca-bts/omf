@@ -5,7 +5,7 @@ from pathlib import Path
 
 import networkx as nx
 
-from omf import comms
+from omf.solvers import comms
 from omf.models import commsBandwidth
 
 

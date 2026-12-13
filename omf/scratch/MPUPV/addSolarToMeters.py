@@ -1,6 +1,6 @@
 import os
 import random
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 def addRandomSolar(feed, item, count):
 	'''Adds a solar inverter and panel set, assgined to A, B, or C phase randomly'''

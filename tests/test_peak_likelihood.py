@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from omf import forecast
+from omf.solvers import forecast
 from omf.models import forecastLoad
 
 

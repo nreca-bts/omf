@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from omf import transmission
+from omf.solvers import transmission
 
 
 CASE = """function mpc = sample

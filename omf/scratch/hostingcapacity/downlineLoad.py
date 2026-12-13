@@ -12,6 +12,7 @@ import os
 
 import omf
 from omf.solvers import opendss
+from omf.solvers.gridlabd import feeder
 from omf.models import hostingCapacity
 
 def myConvertOMD(pathToOmdFile):
@@ -347,16 +348,16 @@ if __name__ == '__main__':
 	####################################################
 	# Func 1: treeToNxGraph in Feeder.py
 	# Issue 1: Has nodes that shouldn't be there
-	# graph nodes from omf.feeder.treeToNxGraph function:  ['clear', '240_node_test_system', 'source', 'eq_source_bus', 'oh_3p_type1', 'oh_2p_type2', 'oh_1p_type2', 'oh_3p_type5', 'oh_1p_type5', 'ug_3p_type1', 'ug_3p_type2', 'ug_1p_type2' .. 'reg_contr_a', 'reg_contr_b', 'reg_contr_c', 'cap_201', 'cap_301', 'makebuslist', 'set']
+	# graph nodes from feeder.treeToNxGraph function:  ['clear', '240_node_test_system', 'source', 'eq_source_bus', 'oh_3p_type1', 'oh_2p_type2', 'oh_1p_type2', 'oh_3p_type5', 'oh_1p_type5', 'ug_3p_type1', 'ug_3p_type2', 'ug_1p_type2' .. 'reg_contr_a', 'reg_contr_b', 'reg_contr_c', 'cap_201', 'cap_301', 'makebuslist', 'set']
 	# Issue 2: no descendents, no edges? Even though I specified a directed graph?
 	#
-	tree = omf.feeder.parse(beginning_test_file.resolve())
+	tree = feeder.parse(beginning_test_file.resolve())
 	tree = opendss.dssConvert.omdToTree( beginning_test_file.resolve() )
 	with open(beginning_test_file) as f:
 		feederJson = json.load(f)
 	tree = feederJson.get("tree",{})
-	g2 = omf.feeder.treeToNxGraph( tree, digraph=True )
-	print( "graph nodes from omf.feeder.treeToNxGraph function: ", g2.nodes )
+	g2 = feeder.treeToNxGraph( tree, digraph=True )
+	print( "graph nodes from feeder.treeToNxGraph function: ", g2.nodes )
 	Has data that doesn't need to be in here but its ok. but idk what the edges are..
 	test_descendents_bus_list = sorted(nx.descendants(g2, 't_bus1004_l'))
 	Even though I specified a digraph - this bus has no descendants even though it should.
