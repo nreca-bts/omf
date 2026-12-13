@@ -60,6 +60,12 @@ These guides cover existing studies and development work. Some models require ad
 * [wildfireAnticipation](./Models-~-wildfireAnticipation.md)
 * [wteFeasibility](./Models-~-wteFeasibility.md)
 
+### Cooperative case studies
+
+* [MoHCA and hosting capacity](https://www.cooperative.com/topics/data-analytics/Pages/MOHCA-Hosting-Capacity-AMI.aspx) explains how co-ops can use smart meter readings to estimate hosting capacity. Try the AMI option in [hostingCapacity](./Models-~-hostingCapacity.md).
+* [CIDER field demonstration](https://www.cooperative.com/news/pages/nreca-picks-five-electric-co-ops-to-test-derms-grid-reliability-solution.aspx) describes how participating co-ops planned to coordinate distributed energy resources for grid reliability.
+* [MicrogridUP](https://www.cooperative.com/programs-services/bts/microgrid-up/Pages/default.aspx) covers microgrid planning for resilience. See [microgridDesign](./Models-~-microgridDesign.md) for equipment sizing and costs.
+
 ### Other Tools in the OMF
 
 * [Windmil Data Import](./Other-~-Windmil-Data-Import.md)
