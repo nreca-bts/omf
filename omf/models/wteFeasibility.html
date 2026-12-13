@@ -342,7 +342,7 @@
 						newRow.insertCell().innerHTML = "<div id=\"metric\">" + name + "</div>"
 						for (i=0; i<vector.length; i++) {
 							cell = newRow.insertCell()
-							cell.innerHTML = delimitNumbers(vector[i].toFixed(0))
+							cell.innerHTML = delimitNumbers(vector[i].toFixed(2))
 						}
 					}
 				</script>
@@ -398,7 +398,7 @@
 			<div id="cashFlowChartDiv2"></div>
 			{% if allOutputDataDict.techCheck == 0 %}
 			<script type="text/javascript">	
-				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;No DER technologies were specified or built by the model.</p>")
+				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;The generator supplied no energy to the load.</p>")
 			</script>
 			{% else %}
 			<script>
