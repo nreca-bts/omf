@@ -39,7 +39,7 @@ All inputs are under **Model Specifications**.
 | Energy Price (`kwh_cost`) | 1 | $/kWh | Revenue per kWh of interrupted sales. |
 | Restoration Cost (`restoration_cost`) | 1 | $ per second of outage | Multiplied by the total outage duration in seconds. |
 | Average Hardware Cost (`average_hardware_cost`) | 1 | $ per outage event | Multiplied by the number of outage events. |
-| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The study covers one year. The simulation continues for one extra week so late faults can finish. In random mode, a longer Maximum Fault Length extends this extra time to that limit. |
+| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The study covers one year. The simulation continues for one extra week so late faults can finish. A longer Maximum Fault Length in random mode or a later restoration in CSV mode extends the simulation to cover those events. |
 | Fault type (`faultType`) | `TLG` | - | GridLAB-D fault type applied to every event, for example `SLG-A`, `DLG-AB`, `LL-BC`, `TLG` or `OC-A`. This is a free-text field. The same codes are listed in the Fault Type Filter of the [outageCost](Models-~-outageCost.md) model. |
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 60 | seconds | Events longer than this count as sustained interruptions (SAIDI, SAIFI). Events at or below it count as momentary interruptions (MAIFI). |
 
@@ -53,7 +53,7 @@ Enter nonnegative values for the prices, customer load and sustained outage thre
 - `Finish`: outage end, `YYYY-MM-DD HH:MM:SS`.
 - `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
 
-Each row is matched to the line it lies on, then replayed as a manual GridLAB-D outage on that line. Events must fall inside the simulated period that starts at Simulation Start Time.
+Each row is matched to the line it lies on. Only outages starting at or after Simulation Start Time and before the first anniversary are replayed. Their full durations count, including time after the anniversary. Enter timestamps on a uniform clock without daylight saving changes. GridLAB-D uses UTC0 to preserve the supplied times and elapsed seconds in the reports.
 
 Example (first rows of `omf/static/testFiles/smartswitch_outagesNew5.csv`, which has 477 events in 2000; the long `Meters Affected` column is shortened here):
 
@@ -95,7 +95,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 1. **Feeder preparation.** The model converts the feeder `.omd` to a GridLAB-D `.glm`. It adds a meter (group `METERTEST`) to every load with no parent, and puts every meter and triplex meter in that group, which defines the customers. Weather and schedule objects are removed. It adds the GridLAB-D reliability module (`maximum_event_length` 18000 s or the selected maximum in random mode, whichever is longer), a `metrics` object (SAIFI, SAIDI, CAIDI, ASAI, MAIFI; `report_interval` 1 yr), a `power_metrics` object (1 h base) and a `fault_check` object (`strictly_radial` true). Only faults starting in the study year count toward the comparison.
 2. **Random-fault mode, Run A (no recloser).** An `eventgen` object targets every object of the chosen line class with the chosen fault type, distributions, parameters and Maximum Fault Length. A random seed between 1 and 999 is set for each model run.
 3. **Random-fault mode, Run B (with recloser).** The line named in Recloser Location is replaced by a `recloser` object with `retry_time` 1 s and `max_number_of_tries` 3. Every Run A event that was not on that line is replayed as a manual `eventgen` outage with the same line, start and finish. If there are no eligible faults, the model skips the replay and reports zero interruptions in both scenarios.
-4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row is required. Run A is simulated without the recloser and Run B with it.
+4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row in the study year is required. Run A is simulated without the recloser and Run B with it. Both runs use the same event order and random seed so faults such as SLG-X select the same phases.
 5. **Indices.** For each run, the model reads events starting in the study year across all report blocks of `Metrics_Output.csv`. N is the "Number of customers" reported by GridLAB-D. Events on the recloser line are excluded. Duration is finish minus start, in seconds.
    - SAIDI = sum over sustained events of (duration in hours x customers affected) / N
    - SAIFI = sum over sustained events of customers affected / N
