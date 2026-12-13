@@ -58,6 +58,61 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertFalse((self.model / 'TPPID.txt').exists())
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_feeder_anonymization_preserves_edits_and_rejects_nonfinite_results(self):
+        feeder = self.model / 'line.omd'
+        original = '{"tree":{}}'
+        edited = '{"tree":{"1":{"object":"meter"}}}'
+        for change, expected in [(lambda data: feeder.write_text(edited), edited),
+                                 (lambda data: data.update(value=float('nan')), original),
+                                 (lambda data: data.update(value=set()), original)]:
+            feeder.write_text(original)
+            with self.subTest(change=change), patch.object(web.anonymization, 'distPseudomizeNames', side_effect=change):
+                response = self.post('/anonymize/owner/line', {'modelName': 'tx', 'anonymizeNameOption': 'pseudonymize'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(feeder.read_text(), expected)
+                self.assertFalse((self.model / 'NPID.txt').exists())
+                self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': 'anonymizeError'})
+
+    def test_synthetic_houses_share_import_reservations_and_release_them_on_error(self):
+        form = {'user': 'owner', 'modelName': 'tx', 'triplexObjects': '[{"key":"1"}]'}
+        marker = self.model / 'ZPID.txt'
+        marker.write_text('1234')
+        with patch.object(web, 'Process') as process:
+            self.assertEqual(self.post('/zillowHouses', form).status_code, 423)
+            process.assert_not_called()
+            self.assertEqual(marker.read_text(), '1234')
+            marker.unlink()
+            with patch.dict(web.app.config, TESTING=True), self.assertRaisesRegex(OSError, 'cannot start'):
+                process.return_value.start.side_effect = OSError('cannot start')
+                self.post('/zillowHouses', form)
+            self.assertFalse(marker.exists())
+        with patch.object(web.loadModeling, 'get_random_new_house', side_effect=OSError(5, 'I/O error')):
+            self.assertEqual(self.post('/zillowHouses', form).status_code, 200)
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.post('/checkZillowHouses', form).status_code, 500)
+        with patch.object(web.loadModeling, 'get_random_new_house', return_value={'rooms': 4}):
+            self.assertEqual(self.post('/zillowHouses', form).status_code, 200)
+            self.assertEqual(self.post('/checkZillowHouses', form).get_json(), {'1': {'rooms': 4}})
+
+    def test_cancelled_feeder_anonymization_leaves_the_next_job_alone(self):
+        marker = self.model / 'NPID.txt'
+        feeder = self.model / 'line.omd'
+        feeder.write_text('{"tree":{}}')
+        with patch.object(web.anonymization, 'distPseudomizeNames', side_effect=lambda _: marker.write_text('1234567')):
+            response = self.post('/anonymize/owner/line', {'modelName': 'tx', 'anonymizeNameOption': 'pseudonymize'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(marker.read_text(), '1234567')
+        self.assertEqual(feeder.read_text(), '{"tree":{}}')
+        self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
+
+    def test_renamed_network_editor_and_saves_use_the_stored_name(self):
+        self.assertEqual(self.post('/renameNetwork/owner/tx/case9/new%20name/1', {}).data, b'Success')
+        page = self.client.get('/network/owner/tx/1')
+        self.assertIn(b'var lastNetworkName = "new_name"', page.data)
+        self.assertIn(b'/anonymizeTran/owner/new_name', page.data)
+        self.assertEqual(self.post('/saveNetwork/owner/tx/new_name/1', {'networkObjectJson': '{"bus":{}}'}).data, b'Success')
+        self.assertEqual(json.loads((self.model / 'new_name.omt').read_text()), {'bus': {}})
+
     def test_anonymization_cannot_overwrite_a_newer_network_edit(self):
         path = self.model / 'case9.omt'
         changed = json.loads(self.original)
@@ -136,6 +191,27 @@ class BackgroundJobTests(unittest.TestCase):
             self.assertEqual(render.call_args.kwargs['networkName'], 'west')
             self.assertEqual(render.call_args.kwargs['networkData'], {'bus': {}})
         self.assertEqual(self.client.get('/network/owner/tx/3').status_code, 404)
+
+    def test_old_editor_cannot_revert_a_replaced_or_renamed_circuit(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text('{"feederName1":"west","networkName1":"case9"}')
+        (self.model / 'west.omd').write_text('{"tree":{}}')
+        before = {path.name: path.read_bytes() for path in self.model.iterdir()}
+        for route, data in [('saveFeeder/owner/tx/old/1', {'feederObjectJson': '{"tree":{}}'}),
+                            ('saveNetwork/owner/tx/old/1', {'networkObjectJson': '{"bus":{}}'}),
+                            ('removeFeeder/owner/tx/1/old', {})]:
+            with self.subTest(route=route):
+                self.assertEqual(self.post('/' + route, data).status_code, 409)
+                self.assertEqual({path.name: path.read_bytes() for path in self.model.iterdir()}, before)
+
+    def test_missing_circuit_slots_or_files_return_not_found(self):
+        (self.model / 'allInputData.json').write_text('{"networkName1":"gone","feederName1":"gone"}')
+        for slot in (1, 2):
+            for editor in ('network', 'feeder', 'displayMap', 'commsMap'):
+                with self.subTest(editor=editor, slot=slot):
+                    self.assertEqual(self.client.get(f'/{editor}/owner/tx/{slot}').status_code, 404)
+        self.assertEqual(self.post('/loadFeeder/missing/tx/tx/1/owner/owner', {}).status_code, 404)
+        self.assertEqual(self.post('/loadFile/missing/tx/tx/1/owner/owner', {}).status_code, 404)
 
     def test_bad_editor_requests_leave_existing_files_and_slots_intact(self):
         inputs = self.model / 'allInputData.json'
@@ -442,6 +518,63 @@ class BackgroundJobTests(unittest.TestCase):
                     '_omfDeleteFile': 'c.txt'})
             start.assert_not_called()
         self.assertEqual({path.name: path.read_bytes() for path in self.model.iterdir()}, before)
+
+    def test_failed_start_restores_previous_run_including_cleared_and_replaced_inputs(self):
+        (self.model / 'allOutputData.json').write_text('{"result":"previous run"}')
+        (self.model / 'old.txt').write_text('old')
+        (self.model / 'input.csv').write_text('previous values')
+        before = {path.name: path.read_bytes() for path in self.model.iterdir()}
+        with patch.object(web.models.transmission, 'run', side_effect=OSError('cannot start worker')), \
+                patch.dict(web.app.config, TESTING=True):
+            with self.assertRaisesRegex(OSError, 'cannot start worker'):
+                self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission',
+                    'input.csv': (io.BytesIO(b'new'), 'new.csv'), 'extra.csv': (io.BytesIO(b'extra'), 'extra.csv'),
+                    '_omfDeleteFile': 'old.txt'})
+        self.assertEqual({path.name: path.read_bytes() for path in self.model.iterdir()}, before)
+        self.assertEqual(list(self.model.parent.iterdir()), [self.model])
+
+    def test_stale_run_form_retains_editor_selections_even_if_old_file_still_exists(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text('{"modelType":"transmission","networkName1":"west","networkName2":"case9"}')
+        (self.model / 'west.omt').write_bytes(self.original)
+        with patch.object(web.models.transmission, 'run'), patch.object(web.time, 'sleep'):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission',
+                                                'networkName1': 'case9', 'networkName3': 'removed', 'algorithm': 'NR'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(json.loads(inputs.read_text()), {'modelType': 'transmission', 'networkName1': 'west',
+                                                         'networkName2': 'case9', 'algorithm': 'NR'})
+
+    def test_submission_can_retry_without_hard_links_or_after_abandoned_staging(self):
+        abandoned = self.model.parent / '.run-tx'
+        abandoned.mkdir()
+        backup = abandoned / 'allInputData.json'
+        backup.write_text('old backup')
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'), \
+                patch.object(web.os, 'link', side_effect=PermissionError):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'})
+            self.assertEqual(response.status_code, 302)
+            start.assert_called_once()
+        self.assertEqual(backup.read_text(), 'old backup')
+
+    def test_second_submission_during_startup_cannot_change_the_first_run(self):
+        form = {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'}
+        (self.model / 'allOutputData.json').write_text('{"result":"previous run"}')
+        alias = self.model.parent / 'alias'
+        alias.symlink_to(self.model, target_is_directory=True)
+        def inspect(model):
+            if start.call_count == 1:
+                for name in ('tx', 'alias'):
+                    second = self.post('/runModel/', dict(form, modelName=name, config='second', _omfDeleteFile='input.csv'))
+                    self.assertEqual(second.status_code, 409)
+                self.assertFalse((self.model / 'allOutputData.json').exists())
+                self.assertEqual((self.model / 'input.csv').read_text(), 'first upload')
+                self.assertEqual(json.loads((self.model / 'allInputData.json').read_text())['config'], 'first')
+        with patch.object(web.models.transmission, 'run', side_effect=inspect) as start, \
+                patch.object(web.time, 'sleep'), patch.dict(web.app.config, TESTING=True):
+            response = self.post('/runModel/', {**form, 'config': 'first', 'input.csv': (io.BytesIO(b'first upload'), 'first.csv')})
+            self.assertEqual(response.status_code, 302)
+            start.assert_called_once()
+        self.assertEqual(set(self.model.parent.iterdir()), {self.model, alias})
 
     def test_model_upload_publishes_only_complete_files_before_starting(self):
         (self.model / 'old.txt').write_text('old')

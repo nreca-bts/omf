@@ -61,6 +61,29 @@ class EVInterconnectionTests(unittest.TestCase):
                 self.assertAlmostEqual(result['power.csv']['measured_real_power'][-1], 12000)
                 self.assertAlmostEqual(result['power.csv']['measured_reactive_power'][-1], var)
 
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_pqload_peak_only_draws_on_the_site_phases_of_a_three_phase_meter(self):
+        from omf.solvers import gridlabd
+
+        readings = [f'measured_power_{phase}.real' for phase in 'ABC']
+        for phases, expected in [('AN', [12000, 0, 0]), ('BCN', [0, 6000, 6000]),
+                                 ('ABCD', [4000, 4000, 4000])]:
+            with self.subTest(phases=phases), tempfile.TemporaryDirectory() as folder:
+                tree = {
+                    '0': dict(clock='clock', timezone='EST+5EDT', starttime="'2000-01-01 00:00:00'",
+                              stoptime="'2000-01-01 00:00:05'"),
+                    '1': dict(module='powerflow'), '2': dict(module='tape'),
+                    '3': dict(object='meter', name='source', bustype='SWING', phases='ABCN', nominal_voltage=7200),
+                    '4': dict(object='pqload', name='site', parent='source', phases=phases,
+                              nominal_voltage=7200, Pp=900, constant_power_AN='250+0j'),
+                    '5': dict(object='recorder', parent='source', interval=1, file='power.csv',
+                              property=','.join(readings)),
+                }
+                ev._applySitePeak(tree, 'site', 12000)
+                result = gridlabd.runInFilesystem(tree, workDir=folder)
+                self.assertIn('power.csv', result, result['stderr'])
+                np.testing.assert_allclose([result['power.csv'][key][-1] for key in readings], expected, atol=1e-6)
+
     def test_only_the_site_demand_player_is_replaced_in_the_ev_snapshot(self):
         tree = {
             '1': dict(object='load', phases='AN', name='"office"'),

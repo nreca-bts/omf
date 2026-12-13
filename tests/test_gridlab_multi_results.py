@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from omf.models import gridlabMulti as multi
+from omf.models import gridlabMulti as multi, solarEngineering
 
 
 class GridlabMultiResultsTests(unittest.TestCase):
@@ -41,6 +41,23 @@ class GridlabMultiResultsTests(unittest.TestCase):
         self.assertEqual(v["stdDevNeg"], [116])
         self.assertEqual(out["feeder_" + self.second]["billing"]["watts"], [1300])
 
+    def test_charts_keep_each_feeders_actual_first_sample(self):
+        def staggered(tree, attachments, keepFiles, workDir):
+            raw = self.recorders(tree, attachments, keepFiles, workDir)
+            stamp = raw['SwingKids_1.csv']['# timestamp']
+            if Path(workDir).name == self.first:
+                stamp[0] = '2012-04-01 00:00:00 PDT'
+                raw['Climate_station.csv'] = {'# timestamp': stamp, 'rainfall': [0], 'wind_speed': [1],
+                    'temperature': [40], 'snowdepth': [0], 'solar_direct': [0]}
+            return raw
+
+        # The old constructor opens the same comparison in the merged solar study.
+        with patch.object(solarEngineering.gridlabd, 'runInFilesystem', side_effect=staggered):
+            result = solarEngineering.work(self.model, json.loads(self.inputs.read_text()))
+        self.assertEqual(result['feeder_' + self.first]['chartStart'], '2012-04-01 00:00:00 PDT')
+        self.assertEqual(result['feeder_' + self.second]['chartStart'], '2012-04-01 01:00:00 PDT')
+        self.assertEqual(result['climateStart'], '2012-04-01 00:00:00 PDT')
+
     def test_single_meter_has_zero_voltage_spread(self):
         def one_meter(*args, **kwargs):
             raw = self.recorders(*args, **kwargs)
@@ -69,7 +86,7 @@ class GridlabMultiResultsTests(unittest.TestCase):
         }
         for name, start, end in [(self.first, 'node:4', 'site'), (self.second, 'site', 'node:4')]:
             tree[6].update({'from': start, 'to': end})
-            (self.model / (name + '.omd')).write_text(json.dumps({'tree': tree, 'attachments': {}}))
+            (self.model / (name + '.omd')).write_text(json.dumps({'tree': tree}))
         inputs = dict(json.loads(self.inputs.read_text()), simLength='3')
         result = multi.work(self.model, inputs)
         self.assertFalse(result['failures'])

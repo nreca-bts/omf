@@ -39,148 +39,65 @@ def convertTime(seconds: float) -> str:
 
 
 def _feederOmd(modelDir, inputDict):
-	''' The feeder .omd: the one feederName1 names, else the first other than the color.omd this model writes, else color.omd. '''
-	omds = sorted(x for x in os.listdir(modelDir) if x.endswith('.omd') and x != 'color.omd') or ['color.omd']
-	named = inputDict.get('feederName1', '') + '.omd'
-	return Path(modelDir, named if named in omds else omds[0])
+	"""Use the selected circuit, never an unrelated feeder or an old map."""
+	excluded = () if inputDict.get('feederName1') == 'color' else ('color.omd',)
+	name = __neoMetaModel__.selectedFeederName(modelDir, inputDict, excluded=excluded)
+	return Path(modelDir, name + '.omd')
+
+
+_MAP_REPORTS = {
+	'runAmiAlgorithm': 'output_modelFreeFull.csv',
+	'runModelBasedAlgorithm': 'colorByModelBased.csv',
+	'runDownlineAlgorithm': 'output_downlineLoad.csv',
+}
+
+
+def _generatedMap(path):
+	"""Recognize earlier result files without overwriting an unrelated circuit."""
+	try:
+		attachments = json.loads(path.read_text())['attachments']
+		files = attachments['coloringFiles']
+		return bool(files) and set(files).issubset(_MAP_REPORTS.values())
+	except (OSError, ValueError, TypeError, KeyError):
+		return False
 
 
 def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
-	"""
-	Perform hosting capacity map processing for the hosting capacity model.
-
-	Checks if model free has buses that are shared with OMD file. That way model-free coloring can be on the map.
-
-	"""
-	pathToOmd = _feederOmd(modelDir, inputDict)
-	starting_omd = json.load(open(pathToOmd))
-	# Build the map from the feeder, not from the color.omd an earlier run left.
-	if pathToOmd.name != 'color.omd':
-		Path(modelDir, 'color.omd').unlink(missing_ok=True)
-	# Starting there are no warnings
+	"""Build a single map from only the reports produced by this run."""
+	source = _feederOmd(modelDir, inputDict)
+	feeder = json.loads(source.read_text())
+	color = Path(modelDir, 'color.omd')
+	# A user may have imported a circuit named color.omd.
+	reserved = color == source or (color.exists() and not _generatedMap(color))
+	files = {}
 	outData['mapWarningFlag'] = False
-	outData['hideMap'] = False
-	if inputDict['runAmiAlgorithm'] == 'on':
-		modelFreeData = Path(modelDir, 'output_modelFreeFull.csv')
-		modelFreeData_df = pd.read_csv(modelFreeData, converters={'busname': str})
-		with open(pathToOmd) as f:
-			omd = json.load(f)
-		omdTreeBuses = []
-		for k, v in omd['tree'].items():
-			if v['object'] == 'bus':
-				omdTreeBuses.append(v['name'])
-		modelFreeBuses = modelFreeData_df['busname'].unique()
-		# Finding the buses from mohca data that overlaps in circuit to color
-		modelFreeBusesInOmdFile = list(set(modelFreeBuses).intersection(omdTreeBuses))
-		if len(modelFreeBusesInOmdFile) != 0:
-			# Great, there are some buses in the mohca file that are in the omd file.
-			# That means we can have some color!
-			# Note:
-			# 	If buses are in omd and not in the mohca data, nothing is done
-			# 	If buses are in the mohca data and not in the omd, nothing is done
-			# If this were to change:
-			# - These are the buses that are in the mohca data and not in the omd file
-			# 	they would have to get dropped because they don't exist on the map
-			# 	buses_in_mohca_not_in_omd = set(mohca_buses) - set(omdTreeBuses)
-			attachment_keys = {
-				"coloringFiles": {
-					"output_modelFreeFull.csv": {
-						"csv": "<content>",
-						"colorOnLoadColumnIndex": "1"
-					}
-				}
-			}
-			modelFreeColorData = Path(modelDir, 'output_modelFreeFull.csv').read_text()
-			# adding the mohca color output to the attachment
-			attachment_keys['coloringFiles']['output_modelFreeFull.csv']['csv'] = modelFreeColorData
-			new_omd_path = Path(modelDir, 'color.omd')
-			starting_omd['attachments'] = attachment_keys
-			with open(new_omd_path, 'w+') as out_file:
-				json.dump(starting_omd, out_file, indent=4)
-			omf.geo.map_omd(new_omd_path, modelDir, open_browser=False)
-			outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r').read()
-		else:
-			# Warning there are no buses 
-			outData['mapWarningFlag'] = True
-			outData['mapWarningInfo'] = f"There are no buses in the .csv file that was provided for the model-free algorithm that are present in the circuit file. Map display may be affected."
-	if inputDict['runModelBasedAlgorithm'] == 'on':
-		# This code is copied from what previously existed in run_modelBased_algorithm
-		# Except now, we are gonna check if color.omd is created.
-		# If it is, then we just need to add the results to the already existing stuff
-		# If its not, that means we need to create the map fresh.
-		colorPath = Path(modelDir, 'color.omd')
-		if colorPath.exists():
-			# Just add model-based coloring
-			modelBasedColor = {
-				"colorByModelBased.csv": {
-					"csv": "<content>",
-					"colorOnLoadColumnIndex": "0"
-				}
-			}
-			modelBasedColorData = Path(modelDir, 'colorByModelBased.csv').read_text()
-			originalFileData = json.load( open(colorPath) )
-			originalFileData['attachments']['coloringFiles'].update(modelBasedColor)
-			originalFileData['attachments']['coloringFiles']['colorByModelBased.csv']['csv'] = modelBasedColorData
-			with open(colorPath, 'w+') as out_file:
-				json.dump(originalFileData, out_file, indent=4)
-			omf.geo.map_omd(colorPath, modelDir, open_browser=False)
-			outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r' ).read()
-		else:
-			attachment_keys = {
-				"coloringFiles": {
-					"colorByModelBased.csv": {
-						"csv": "<content>",
-						"colorOnLoadColumnIndex": "1"
-					},
-				}
-			}
-			modelBasedColorData = Path(modelDir, 'colorByModelBased.csv').read_text()
-			attachment_keys['coloringFiles']['colorByModelBased.csv']['csv'] = modelBasedColorData
-			new_omd_path = Path(modelDir, 'color.omd')
-			starting_omd['attachments'] = attachment_keys
-			with open(new_omd_path, 'w+') as out_file:
-				json.dump(starting_omd, out_file, indent=4)
-			omf.geo.map_omd(new_omd_path, modelDir, open_browser=False)
-			outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r' ).read()
-	if inputDict['runDownlineAlgorithm'] == 'on':
-		# Same thing as the above if. We need to check if its created already. If it is, we just adding the color, if its not, we need to create the map setup as well
-		colorPath = Path(modelDir, 'color.omd')
-		if colorPath.exists():
-			downline_color_data = Path(modelDir, 'output_downlineLoad.csv').read_text()
-			downline_color = {
-				"output_downlineLoad.csv": {
-					"csv": "<content>",
-					"colorOnLoadColumnIndex": "0"
-				}
-			}
-			originalFileData = json.load( open(colorPath) )
-			originalFileData['attachments']['coloringFiles'].update(downline_color)
-			originalFileData['attachments']['coloringFiles']['output_downlineLoad.csv']['csv'] = downline_color_data
-			with open(colorPath, 'w+') as out_file:
-				json.dump(originalFileData, out_file, indent=4)
-			omf.geo.map_omd(colorPath, modelDir, open_browser=False )
-			outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r' ).read()
-		else:
-			attachment_keys = {
-				"coloringFiles": {
-					"output_downlineLoad.csv": {
-						"csv": "<content>",
-						"colorOnLoadColumnIndex": "1"
-					},
-				}
-			}
-			downlineColorData = Path(modelDir, 'output_downlineLoad.csv').read_text()
-			attachment_keys['coloringFiles']['output_downlineLoad.csv']['csv'] = downlineColorData
-			new_omd_path = Path(modelDir, 'color.omd')
-			starting_omd['attachments'] = attachment_keys
-			with open(new_omd_path, 'w+') as out_file:
-				json.dump(starting_omd, out_file, indent=4)
-			omf.geo.map_omd(new_omd_path, modelDir, open_browser=False)
-			outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r' ).read()
+	for option, filename in _MAP_REPORTS.items():
+		if inputDict.get(option) != 'on':
+			continue
+		report = Path(modelDir, filename)
+		if option == 'runAmiAlgorithm':
+			buses = {v['name'] for v in feeder['tree'].values() if v.get('object') == 'bus'}
+			meters = pd.read_csv(report, converters={'busname': str})['busname']
+			if buses.isdisjoint(meters):
+				outData['mapWarningFlag'] = True
+				outData['mapWarningInfo'] = 'No AMI bus names match the circuit. AMI results cannot color the map.'
+				continue
+		files[filename] = {'csv': report.read_text()}
+		# Column zero holds bus IDs. The first available result colors the map.
+		if len(files) == 1:
+			files[filename]['colorOnLoadColumnIndex'] = '1'
 
-	if outData["mapWarningFlag"] == True and inputDict['runModelBasedAlgorithm'] == 'off' and inputDict['runDownlineAlgorithm'] == 'off':
-		# If there are no buses in the .csv that match the circuit, and model based and downline load both are not running, we don't need the map
-		outData["hideMap"] = True
+	outData['hideMap'] = not files
+	if not files:
+		if not reserved:
+			color.unlink(missing_ok=True)
+		return
+	feeder['attachments'] = {'coloringFiles': files}
+	with TemporaryDirectory(dir=modelDir) as temp:
+		mapPath = Path(temp, 'color.omd') if reserved else color
+		mapPath.write_text(json.dumps(feeder, indent=4))
+		omf.geo.map_omd(mapPath, modelDir, open_browser=False)
+	outData['hostingCapacityMap'] = Path(modelDir, 'geoJson_offline.html').read_text()
 
 
 def _orientDownline(graph):
@@ -522,7 +439,7 @@ def work(modelDir, inputDict):
 	outData = {}
 	if inputDict['runAmiAlgorithm'] == 'on':
 		run_AMIAlgorithm(modelDir, inputDict, outData)
-	if inputDict.get('runModelBasedAlgorithm', outData) == 'on':
+	if inputDict.get('runModelBasedAlgorithm') == 'on':
 		run_modelBasedAlgorithm(modelDir, inputDict, outData)
 	if inputDict.get('runDownlineAlgorithm') == 'on':
 		run_downlineLoadAlgorithm( modelDir, inputDict, outData)

@@ -276,7 +276,7 @@ def _detail(modelDir, inputDict):
 	previous = {entry.name: entry.stat().st_mtime_ns for entry in os.scandir(modelDir)
 		if entry.name.endswith('.csv') and entry.is_file()}
 	# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
-	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"], 
+	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson.get("attachments", {}),
 		keepFiles=True, workDir=pJoin(modelDir))
 	for name, modified in previous.items():
 		if name in rawOut and os.stat(pJoin(modelDir, name)).st_mtime_ns == modified:
@@ -509,7 +509,7 @@ def _compareFeeders(modelDir, inputDict):
 			feeder.adjustTime(tree=tree, simLength=float(inputDict["simLength"]),
 				simLengthUnits=inputDict["simLengthUnits"], simStartDate=inputDict["simStartDate"])
 			# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
-			rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"],
+			rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson.get("attachments", {}),
 				keepFiles=True, workDir=pJoin(modelDir, feederName))
 			stderr = rawOut.get('stderr', '')
 			if any(marker in stderr for marker in ('ERROR', 'FATAL', 'Traceback')):
@@ -560,10 +560,13 @@ def _compareFeeders(modelDir, inputDict):
 				json.dump(inputDict, inFile, indent=4)
 			output['feeder_' + feederName] = {key: cleanOut[key] for key in
 				('Consumption', 'billing', 'allMeterVoltages', 'stderr', 'stdout')}
+			# FBS and Newton-Raphson collectors may start one interval apart.
+			output['feeder_' + feederName]['chartStart'] = cleanOut['timeStamps'][0]
 			output['numOfFeeders'] += 1
 			output['timeStamps'] = cleanOut['timeStamps']
 			if cleanOut.get('climate'):
 				output['climate'] = cleanOut['climate']
+				output['climateStart'] = cleanOut['timeStamps'][0]
 		except Exception:
 			error = traceback.format_exc()
 			output['failures']['feeder_' + feederName] = {'stderr': error}

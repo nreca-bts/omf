@@ -48,6 +48,15 @@ class OutageGenerationTests(unittest.TestCase):
             result = outageCost.randomFault(self.csv, 1, 'dependent', '6')
         self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:20:00')
 
+    def test_cause_conditioning_includes_different_fault_types(self):
+        self.records((10, 'overhead_line,-103 35,bird,TLG,001'),
+                     (30, 'overhead_line,-103 35,bird,SLG-A,002'))
+        # Sampling still chooses a specific fault type, but the Cause option
+        # should use the median of both bird outages whichever one was chosen.
+        with patch.object(outageCost.np.random, 'normal', side_effect=lambda loc, scale: loc):
+            result = outageCost.randomFault(self.csv, 1, 'dependent', '4')
+        self.assertEqual(result.loc[0, 'Finish'], '2024-01-01 00:20:00')
+
     def test_saved_duration_method_selects_exactly_one_option(self):
         for method in ('0', 'chi_square', 'p_value', 'dependent'):
             page = outageCost.template.render(allInputDataDict={'test': method})

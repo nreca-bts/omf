@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,6 +41,25 @@ class SmartSwitchingTests(unittest.TestCase):
         self.assertEqual(model._addManualEvents(tree, 10, 2, self.outages, '01', 'TLG'), 3)
         self.assertEqual(tree['102']['name'], 'ManualEventGen_1')
         self.assertTrue(tree['102']['manual_outages'].startswith('"02, '))
+
+    def test_manual_fault_uses_distance_to_the_nearest_segment(self):
+        # Two parallel lines are close enough that the detour via the other
+        # line's midpoint adds less than 1e-9 to either segment's length.
+        tree = {'1': {'object': 'overhead_line', 'from': 'a', 'to': 'b', 'name': '01'},
+                '2': {'object': 'overhead_line', 'from': 'c', 'to': 'd', 'name': '02'}}
+        features = [dict(properties=dict(name=name), geometry=dict(type='Point', coordinates=[x, y]))
+                    for name, x, y in [('a', 0, 0), ('b', .01, 0), ('c', 0, 1e-6), ('d', .01, 1e-6)]]
+        with TemporaryDirectory() as directory, \
+                patch.object(model.geo, 'omdGeoJson', return_value={'features': features}):
+            feeder = Path(directory, 'feeder.omd')
+            feeder.write_text(json.dumps({'tree': tree}))
+            csv = Path(directory, 'faults.csv')
+            self.outages.assign(Location=['.005 1e-6', '.01 5e-10']).to_csv(csv, index=False)
+            events = model.manualOutageObject(feeder, csv, directory)
+            self.assertEqual(events['Object Name'].tolist(), ['02', '01'])
+            self.outages.assign(Location='.005 5e-7').to_csv(csv, index=False)
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                model.manualOutageObject(feeder, csv, directory)
 
     def test_random_fault_limit_applies_to_both_solves_and_completion_window(self):
         # A fault at the end of the study year can run past the usual one-week grace period.
@@ -120,6 +140,10 @@ object meter { name house; phases ABCN; nominal_voltage 120; }
     def test_no_manual_outages_in_the_study_period_is_not_a_zero_cost_year(self):
         with self.assertRaisesRegex(ValueError, 'study year'):
             self.manualTrees(self.outages.assign(Start='2020-01-01', Finish='2020-01-02'))
+
+    def test_missing_start_is_not_silently_dropped_by_year_filter(self):
+        with self.assertRaisesRegex(ValueError, 'start'):
+            self.manualTrees(self.outages.assign(**{'Object Name': '02', 'Start': [None, '2024-12-31']}))
 
     def test_final_day_of_leap_year_counts_once_across_annual_report_blocks(self):
         with TemporaryDirectory() as directory:

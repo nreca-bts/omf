@@ -218,8 +218,11 @@ def adjustTime(tree, simLength, simLengthUnits, simStartDate):
 			# Also, set the file since we're already inside this data structure.
 			if leaf.get('file') == 'meterRecorder_XXX.csv':
 				leaf['file'] = 'meterRecorder_' + leaf['name'] + '.csv'
-		elif 'argument' in leaf and leaf['argument'].startswith('minimum_timestep'):
-			leaf['argument'] = 'minimum_timestep=' + str(interval)
+		else:
+			# GLM directives may use the parsed argument or the direct #set form.
+			for field in ('argument', '#set'):
+				if str(leaf.get(field, '')).partition('=')[0].strip() == 'minimum_timestep':
+					leaf[field] = 'minimum_timestep=' + str(interval)
 
 
 def fullyDeEmbed(glmTree):

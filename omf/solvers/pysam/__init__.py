@@ -203,12 +203,16 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			'minute': wind_data['Minute'],
 		}
 	if hourly_tmy:
-		# pandas normalizes 17:90 to 18:30, while the solver reads the original
-		# fields as integers. Validate the fields before any normalization.
-		for field, limit in [('Hour', 24), ('Minute', 60)]:
+		# PySAM silently substitutes sea level for a missing elevation.
+		if not np.isfinite(sys_design["Other"]["elev"]):
+			raise ValueError("Expected a finite Elevation for the weather site.")
+		# pandas can normalize invalid fields or replace the source year, while
+		# PVWatts receives the original date and time fields as integers.
+		for field, first, last in [('Year', 1, 9999), ('Month', 1, 12), ('Day', 1, 31),
+				('Hour', 0, 23), ('Minute', 0, 59)]:
 			values = wind_data[field].to_numpy(dtype=float)
-			if not ((values >= 0) & (values < limit) & (values == np.floor(values))).all():
-				raise ValueError(f"Expected whole {field.lower()} values from 0 through {limit - 1}.")
+			if not ((values >= first) & (values <= last) & (values == np.floor(values))).all():
+				raise ValueError(f"Expected whole {field.lower()} values from {first} through {last}.")
 	wind_data['datetime'] = pd.to_datetime(datetime_components_dict)
 	wind_data = wind_data.set_index(wind_data["datetime"])
 	if hourly_tmy:
@@ -268,9 +272,12 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 		available = np.array(pvwatts_model.Outputs.dc) * pvwatts_model.Outputs.inverter_efficiency / 100
 		results_df['ac_unclipped'] = np.where(np.isclose(ac, rating), np.maximum(ac, available), ac)
 	if hourly_tmy and len(results_df) > 8760:
-		# Integrate equal-duration samples after conversion and clipping. Each
-		# hourly mean in W then contributes the same number of Wh to the bill.
-		results_df = results_df.groupby(results_df.index.floor('h'), sort=False).mean()
+		# _check_tmy guarantees complete, ordered hours. Group by position so a
+		# change of source year within a UTC hour cannot bill that hour twice.
+		per_hour = len(results_df) // 8760
+		hours = results_df.index[::per_hour].floor('h')
+		results_df = results_df.groupby(np.arange(len(results_df)) // per_hour).mean()
+		results_df.index = hours
 	return pvwatts_model, results_df
 
 def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output_aggregated_clearsky_data.csv") -> tuple:

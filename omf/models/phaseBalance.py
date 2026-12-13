@@ -84,14 +84,15 @@ def _setPVLoads(tree, strategy, setting):
 				continue
 			target = -parse_complex(respect_pf(-float(obj['P_Out']), float(setting)))
 			obj.update(P_Out=str(target.real), Q_Out=str(target.imag))
-		if obj.get('object', '').partition(':')[0] != 'load' or 'PV' not in obj.get('groupid', ''):
+		# Only the Delta loads constructed by SteinmetzController replace PV units.
+		if obj.get('object', '').partition(':')[0] != 'load' or obj.get('groupid') not in ('deltaPVAB', 'deltaPVBC', 'deltaPVCA'):
 			continue
 		if strategy == 'constant':
 			for phase in 'ABC':
 				key = 'constant_power_' + phase
 				if obj.get(key, '') != '':
 					obj[key] = respect_pf(obj[key], float(setting))
-		obj['groupid'] = 'PV'
+		obj['groupid'] = 'phaseBalancePV'
 
 
 def _gridlabdMeasurements(modelDir, suffix, tree, deltaLoads):
@@ -114,13 +115,15 @@ def _gridlabdMeasurements(modelDir, suffix, tree, deltaLoads):
 	if deltaLoads and generation:
 		generation = -generation
 	load = loss = 0j
-	for prefix in ('load', 'load_node', 'load_triplex'):
-		filename = prefix + suffix + '.csv'
+	zipPower = {}
+	for kind, (filenameBase, _, _) in _LOAD_RECORDERS.items():
+		filename = filenameBase + suffix + '.csv'
 		if filename in recorded:
 			load += _collectorPower(pJoin(modelDir, filename))
-	zipPower = _voltageDependentPower(modelDir, suffix, tree)
-	for extra in zipPower.values():
-		load += extra.sum()
+			extra = _voltageDependentPower(modelDir, suffix, tree, kind)
+			load += sum(series.sum() for series in extra.values())
+			if kind == 'load':
+				zipPower = extra  # The motor table also needs the per-phase values.
 	if deltaLoads:
 		load += generation  # The class=load collector includes the negative PV loads.
 	for kind in get_loss_items(tree):
@@ -160,7 +163,7 @@ def _dssMeasurements(tree, result, deltaLoads):
 				phases = gldToDss._phases(obj)
 				for p in phases:
 					byPhase[p][name] = -power / len(phases)
-			elif deltaLoads and kind == 'load' and obj.get('groupid') == 'PV':
+			elif deltaLoads and kind == 'load' and obj.get('groupid') == 'phaseBalancePV':
 				generation -= power
 				# Delta PV uses a negative load on AB, BC or CA.
 				byPhase[terminal[0]][name] = power
@@ -295,9 +298,7 @@ def work(modelDir, ind):
 	with open(omdPath) as f:
 		tree_solar = json.load(f)['tree']
 
-	for k, v in tree_solar.items():
-		if ('PV' in v.get('groupid', '')) and v.get('object', '') == 'load':
-			v['groupid'] = 'PV'
+	_setPVLoads(tree_solar, 'uncontrolled', None)
 
 	solar_suffix = "_solar"
 	if not useDss:
@@ -444,22 +445,38 @@ def _substationPower(modelDir, suffix, tree):
 	return total
 
 
-def _voltageDependentPower(modelDir, suffix, tree):
-	"""GridLAB-D power_A/B/C include only constant power. Add V·conj(I + YV) per load."""
-	if not any(ob.get('file') == 'zip_voltage_A' + suffix + '.csv' for ob in tree.values()):
+_LOAD_RECORDERS = {
+	'load': ('load', 'zip_', 'ABC'),
+	'triplex_node': ('load_node', 'zip_triplex_node_', ('1', '2', '12')),
+	'triplex_load': ('load_triplex', 'zip_triplex_load_', ('1', '2', '12')),
+}
+
+
+def _voltageDependentPower(modelDir, suffix, tree, kind='load'):
+	"""GridLAB-D power_* includes only constant power. Add V·conj(I + YV) per load or split-phase leg."""
+	_, prefix, phases = _LOAD_RECORDERS[kind]
+	files = {ob.get('file') for ob in tree.values() if ob.get('object') == 'group_recorder'}
+	if prefix + 'voltage_' + phases[0] + suffix + '.csv' not in files:
 		return {}
 	def phasors(field, phase):
-		row = _readCSV(pJoin(modelDir, 'zip_' + field + '_' + phase + suffix + '.csv'))
+		row = _readCSV(pJoin(modelDir, prefix + field + '_' + phase + suffix + '.csv'))
 		return row['real'] + 1j * row['imag']
-	delta = {ob['name'].strip('"') for ob in tree.values() if ob.get('object') == 'load'
+	delta = {ob['name'].strip('"') for ob in tree.values() if kind == 'load' and ob.get('object') == 'load'
 		and 'name' in ob and 'D' in ob.get('phases', '')}
-	voltage = {p: phasors('voltage', p) for p in 'ABC'}
+	voltage = {p: phasors('voltage', p) for p in phases}
 	power = {}
-	for phase, other in zip('ABC', 'BCA'):
+	for phase in phases:
 		v = voltage[phase].copy()
-		mask = v.index.isin(delta)
-		v.loc[mask] -= voltage[other].loc[mask]
-		power[phase] = v * np.conj(phasors('current', phase) + phasors('shunt', phase) * v)
+		if delta:
+			mask = v.index.isin(delta)
+			v.loc[mask] -= voltage[{'A': 'B', 'B': 'C', 'C': 'A'}[phase]].loc[mask]
+		shunt = phasors('shunt', phase)
+		if kind == 'triplex_node':
+			# The node accepts impedance in ohms as an alternative to shunt admittance.
+			z = phasors('impedance', phase)
+			useZ = (shunt == 0) & (z != 0)
+			shunt.loc[useZ] = 1 / z.loc[useZ]
+		power[phase] = v * np.conj(phasors('current', phase) + shunt * v)
 	return power
 
 
@@ -473,22 +490,21 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 			obj['groupid'] = 'threePhase'
 
 	loss_items = get_loss_items(tree)
-	all_power = 'sum(power_A.real),sum(power_A.imag),sum(power_B.real),sum(power_B.imag),sum(power_C.real),sum(power_C.imag)'
-	if 'load' in kinds:
-		feeder.insert(tree, {'property': all_power, 'object': 'collector', 'group': 'class=load', 'limit': '0', 'file': 'load' + suffix + '.csv'})
-		if any(ob.get('object') == 'load' and any(key.startswith(('base_power_', 'constant_current_', 'constant_impedance_'))
-				for key in ob) for ob in tree.values()):
-			for field in ('voltage', 'current', 'shunt'):
-				for phase in 'ABC':
-					prop = field + '_' + phase
-					feeder.insert(tree, {'object': 'group_recorder', 'group': 'class=load',
-						'property': prop, 'limit': '0', 'file': 'zip_' + prop + suffix + '.csv'})
-	# Each leg can carry a 120 V load in addition to the 240 V load across both.
-	triplex = ','.join(f'sum(power_{leg}.{part})' for leg in ('1', '2', '12') for part in ('real', 'imag'))
-	for kind, prefix in (('triplex_node', 'load_node'), ('triplex_load', 'load_triplex')):
-		if kind in kinds:
-			feeder.insert(tree, {'property': triplex, 'object': 'collector', 'group': 'class=' + kind,
-				'limit': '0', 'file': prefix + suffix + '.csv'})
+	# Both 120 V legs and the 240 V connection can carry load on a split-phase service.
+	fields = ('base_power_', 'constant_current_', 'constant_impedance_', 'current_', 'shunt_', 'impedance_')
+	for kind, (filenameBase, prefix, phases) in _LOAD_RECORDERS.items():
+		if kind not in kinds:
+			continue
+		total = ','.join(f'sum(power_{phase}.{part})' for phase in phases for part in ('real', 'imag'))
+		feeder.insert(tree, {'property': total, 'object': 'collector', 'group': 'class=' + kind,
+			'limit': '0', 'file': filenameBase + suffix + '.csv'})
+		if not any(ob.get('object') == kind and any(key.startswith(fields) for key in ob) for ob in tree.values()):
+			continue
+		for field in ('voltage', 'current', 'shunt') + (('impedance',) if kind == 'triplex_node' else ()):
+			for phase in phases:
+				prop = field + '_' + phase
+				feeder.insert(tree, {'object': 'group_recorder', 'group': 'class=' + kind,
+					'property': prop, 'limit': '0', 'file': prefix + prop + suffix + '.csv'})
 
 	# GridLAB-D 4.0 stops on the next sync if a group recorder hits its limit.
 	for phase in 'ABC':
@@ -513,10 +529,11 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 			feeder.insert(tree, {'property': 'VA_Out', 'object': 'group_recorder',
 				'group': 'class=inverter AND groupid=PV' + phases, 'limit': '0',
 				'file': 'all_inverters_VA_Out_AC_' + phases + suffix + '.csv'})
-	elif any(obj.get('groupid') == 'PV' for obj in tree.values()):
-		feeder.insert(tree, {'property':'constant_power_A', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_A' + suffix + '.csv'})
-		feeder.insert(tree, {'property':'constant_power_B', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_B' + suffix + '.csv'})
-		feeder.insert(tree, {'property':'constant_power_C', 'object':'group_recorder', 'group':'class=load AND groupid=PV', 'limit':'0', 'file':'all_inverters_VA_Out_AC_C' + suffix + '.csv'})
+	elif any(obj.get('groupid') == 'phaseBalancePV' for obj in tree.values()):
+		for phase in 'ABC':
+			feeder.insert(tree, {'property': 'constant_power_' + phase, 'object': 'group_recorder',
+				'group': 'class=load AND groupid=phaseBalancePV', 'limit': '0',
+				'file': 'all_inverters_VA_Out_AC_' + phase + suffix + '.csv'})
 
 
 	substation = None
@@ -603,14 +620,12 @@ def _readCSV(filename, voltage=True):
 	"""
 	Internal helper for phase balance read csv processing.
 	"""
-	# Snapshot reports use the first reading even if the recorder writes only one row.
-	df = pd.read_csv(filename, skiprows=8, nrows=1).T
-	df = df[~df.index.str.startswith('#')]
-	df[0] = [parse_complex(i) for i in df[0]]
-	df['imag'] = df[0].to_numpy().imag
-	df['real'] = df[0].to_numpy().real
-	df = df.drop([0], axis=1)
-	return df
+	# A group recorder can write several power-flow iterations at one time.
+	# Use the final iteration at the first timestamp, before any later controls.
+	rows = pd.read_csv(filename, skiprows=8)
+	sample = rows.loc[rows.iloc[:, 0] == rows.iat[0, 0]].iloc[-1, 1:]
+	phasors = np.array([parse_complex(value) for value in sample], dtype=complex)
+	return pd.DataFrame({'imag': phasors.imag, 'real': phasors.real}, index=sample.index)
 
 def _collectorPower(filename):
 	"""Sum the real and reactive phase powers in the first recorded snapshot."""

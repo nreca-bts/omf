@@ -59,8 +59,15 @@ def _annualEvents(report):
 	frame = pd.DataFrame(events, columns=header).rename(columns={
 		'Metric Interval Event #': 'Task', 'Starting DateTime (YYYY-MM-DD hh:mm:ss)': 'Start',
 		'Ending DateTime (YYYY-MM-DD hh:mm:ss)': 'Finish'})
-	starts = pd.to_datetime(frame['Start'])
-	return customers, frame.loc[(starts >= studyStart) & (starts < studyStart + pd.DateOffset(years=1))]
+	return customers, _studyYear(frame, studyStart)
+
+
+def _studyYear(events, studyStart):
+	"""Select by start time without silently dropping outages with missing dates."""
+	starts = pd.to_datetime(events['Start'])
+	if starts.isna().any():
+		raise ValueError('Each outage needs a valid start time.')
+	return events.loc[(starts >= studyStart) & (starts < studyStart + pd.DateOffset(years=1))]
 
 
 def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser):
@@ -330,6 +337,7 @@ def manualOutageStatsOutage(numberOfCustomers, mc_orig, sustainedOutageThreshold
 
 def manualOutageObject(pathToOmd, pathToCsv, workDir):
 	'helper function which takes in a feeder system and set of manual outages, and returns a set of GridLab-D manual outage objects'
+	from omf.models.outageCost import _closestLine
 
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
@@ -354,7 +362,7 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 			if line.get('object') not in ('underground_line', 'overhead_line', 'triplex_line'):
 				continue
 			start, end = points[line['from']], points[line['to']]
-			segments.append((line['name'], start, end, math.dist(start, end)))
+			segments.append((line['name'], start, end))
 			writer.writerow([line['name'], ' '.join(map(str, start)), ' '.join(map(str, end))])
 
 	def lineAt(location):
@@ -362,9 +370,9 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 			lon, lat = map(float, re.split(r'[,\s]+', str(location).strip(' ()[]')))
 		except ValueError as exc:
 			raise ValueError(f'Expected longitude and latitude for outage location {location!r}.') from exc
-		for name, start, end, length in segments:
-			if math.dist(start, (lon, lat)) + math.dist((lon, lat), end) - length < 1e-9:
-				return name
+		best = _closestLine((lon, lat), segments)
+		if best is not None and best[2] <= 1e-9:
+			return best[0]
 		raise ValueError(f'Outage location {location!r} does not match a feeder line.')
 
 	events = outages[['Start', 'Finish']].copy()
@@ -412,8 +420,7 @@ def setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTim
 	CLOCK_START = simTime
 	studyStart = pd.Timestamp(simTime)
 	anniversary = studyStart + pd.DateOffset(years=1)
-	starts = pd.to_datetime(mc['Start'])
-	mc = _events(mc.loc[(starts >= studyStart) & (starts < anniversary)], lineNameForRecloser)
+	mc = _events(_studyYear(mc, studyStart), lineNameForRecloser)
 	if mc.empty:
 		raise ValueError('The outage file needs at least one event in the study year outside the replaced line.')
 	lastFinish = pd.to_datetime(mc['Finish']).max()
