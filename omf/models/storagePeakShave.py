@@ -64,16 +64,19 @@ def heat(l, alpha=.10):
 def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=None):
 	"""Limit forecast peaks using the energy carried in and actual grid recharge."""
 	initial = CAPACITY if initial is None else initial
-	model = pulp.LpProblem("Daily_peak", pulp.LpMinimize)
-	peak = pulp.LpVariable("Peak", lowBound=0)
-	model += peak
+	# CBC writes eight significant digits. Reporting an absolute peak can
+	# round away a small reduction or exhaust the battery before the last hour.
+	baseline = max(0, max(day_load))
+	model = pulp.LpProblem("Daily_peak", pulp.LpMaximize)
+	reduction = pulp.LpVariable("Reduction", lowBound=0, upBound=baseline)
+	model += reduction
 	stored = initial
 	for i, load in enumerate(day_load):
 		charge = pulp.LpVariable(f"Charge_{i}", 0, chargeRate)
 		discharge = pulp.LpVariable(f"Discharge_{i}", 0, RATING)
 		end = pulp.LpVariable(f"Energy_{i}", 0, CAPACITY)
 		model += end == stored + battEff * charge - discharge
-		model += peak >= load + charge - discharge
+		model += reduction <= (baseline - load) - charge + discharge
 		stored = end
 	if model.solve(pulp.PULP_CBC_CMD(msg=False)) != pulp.LpStatusOptimal:
 		raise ValueError('Could not solve the daily storage dispatch.')
@@ -83,7 +86,7 @@ def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=N
 	power, energy = [], []
 	stored = initial
 	for load in day_load:
-		headroom = peak.varValue - load
+		headroom = (baseline - load) - reduction.varValue
 		change = min(headroom, chargeRate, (CAPACITY - stored) / battEff) if headroom > 0 else max(headroom, -RATING, -stored)
 		stored += change * battEff if change > 0 else change
 		power.append(change)

@@ -3,7 +3,7 @@
 The cvrDynamic model estimates the costs and benefits of conservation voltage reduction (CVR) on a distribution feeder, including peak demand, energy and loss reductions. It is intended for utility planners and engineers evaluating a CVR or volt-VAR program. It has two modes:
 
 - **Hourly Simulation** (the default) answers the question: if an integrated volt-VAR controller (IVVC) lowers voltage on this feeder, how much do peak demand, energy sales and line losses change over a period of time, and what is that worth to the utility? The model runs two hourly time-series power flows in GridLAB-D (forward-backward sweep solver): one with the feeder's existing controls ("No CVR") and one with a GridLAB-D `volt_var_control` object added ("With CVR"). It then compares the two runs and values the differences with the economic inputs.
-- **Quick Estimate** answers the question: given this feeder and its monthly average and peak demand, how much would lowering the substation regulator tap save each month, and how long would a CVR investment take to pay back? It is a first-pass estimate without hourly load data. The model converts the feeder's residential loads to ZIP loads, solves single-time-step power flows at ten load levels with a baseline regulator tap and with a lowered (CVR) tap (20 GridLAB-D runs), interpolates the results to each month's average and peak load, and values the reductions with the economic inputs.
+- **Quick Estimate** answers the question: given this feeder and its monthly average and peak demand, how much would lowering the substation regulator tap save each month, and how long would a CVR investment take to pay back? It is a first-pass estimate without hourly load data. The model converts the feeder's residential loads to ZIP loads, solves static power flows at ten load levels with a baseline regulator tap and with a lowered (CVR) tap (20 GridLAB-D runs), interpolates the results to each month's average and peak load, and values the reductions with the economic inputs.
 
 The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models open as cvrDynamic models in Quick Estimate mode, with their inputs and results. For background on how load composition affects CVR, see [Load Profile Effect on CVR](Other-~-Load-Profile-effect-on-CVR.md).
 
@@ -21,7 +21,7 @@ The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models o
 
 1. Set **Mode** to Quick Estimate. The form then shows the quick estimate's inputs in place of the hourly ones.
 2. The former cvrStatic example used the public feeder `ABEC Columbia` (`omf/static/publicFeeders/ABEC Columbia.omd`); the default monthly loads in the Avg Load and Peak Load rows are those of the Coloma substation that feeds it. To reproduce it, click **Open Editor** and use "Load from model..." to load `ABEC Columbia`. The quick estimate also runs on the default `ABEC Frank pre calib` feeder, but the default monthly loads are not that feeder's.
-3. Click **Run Model**. The 20 GridLAB-D runs are single time steps, so the run takes from several seconds to about a minute.
+3. Click **Run Model**. The 20 GridLAB-D runs are short snapshots, so the run takes from several seconds to about a minute.
 
 ### Inputs
 
@@ -178,8 +178,8 @@ The per-load-level power flow results are not shown on the page. They are in the
 ### Quick Estimate
 
 1. **Feeder preparation.**
-    - The GridLAB-D clock is set to a single time step at 2013-01-01 00:00.
-    - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
+    - GridLAB-D runs for two seconds starting at 2013-01-01 00:00. The model uses the readings at 00:00:01 so the regulator and loss collectors have settled values for the same instant.
+    - The substation regulator is the regulator whose `from` end is the SWING bus. The model gives that regulator MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C. These settings override any explicit tap positions on that regulator. Other regulators keep their original settings even if they share a configuration.
     - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power in VA equal to its real watts divided by the magnitude of the power factor, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
     - Recorders capture: real and reactive losses summed over overhead, underground and triplex lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
 2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.

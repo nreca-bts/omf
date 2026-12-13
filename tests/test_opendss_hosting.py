@@ -151,3 +151,21 @@ set voltagebases=[12.47,4.8]
         dss.Circuit.SetActiveElement('generator.omf_hostcap')
         self.assertEqual(dss.CktElement.NumConductors(), 3)
         self.assertAlmostEqual(-sum(dss.CktElement.Powers()[::2]), 10, places=3)
+
+    def test_two_wire_delta_service_has_no_ground_return(self):
+        import opendssdirect as dss
+
+        # A single line-to-line service can export V_ll * I, plus local use.
+        self.path.write_text("""clear
+new circuit.test bus1=source basekv=12.47
+new line.pair bus1=source.1.3 bus2=site.1.3 phases=2 length=.001 units=km normamps=10
+new load.site bus1=site.1.3 phases=1 conn=delta kv=12.47 kw=5 pf=1
+new load.unused bus1=site.1 phases=1 conn=wye kv=7.2 kw=5 enabled=no
+set voltagebases=[12.47]
+""")
+        result = opendss.get_hosting_capacity_of_single_bus(self.path, 'site', 200)
+        self.assertTrue(result['thermally_limited'])
+        self.assertAlmostEqual(result['max_kw'], 12.47 * 10 + 5, delta=.2)
+        dss.Circuit.SetActiveElement('generator.omf_hostcap')
+        self.assertEqual(dss.CktElement.NumPhases(), 1)
+        self.assertEqual(set(dss.CktElement.NodeOrder()), {1, 3})

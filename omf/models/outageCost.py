@@ -45,10 +45,16 @@ def coordsFromString(entry):
 def _nearestSegment(location, lines):
 	"""Return the nearest line, projected point and distance in map coordinates."""
 	x, y, _ = coordsFromString(location)
+	segments = ((line.line_name, coordsFromString(line.coords1)[2], coordsFromString(line.coords2)[2])
+		for line in lines.itertuples(index=False))
+	return _closestLine((x, y), segments)
+
+
+def _closestLine(point, segments):
+	"""Find the nearest point on the named feeder segments, including endpoints."""
+	x, y = point
 	best = None
-	for line in lines.itertuples(index=False):
-		x1, y1, _ = coordsFromString(line.coords1)
-		x2, y2, _ = coordsFromString(line.coords2)
+	for name, (x1, y1), (x2, y2) in segments:
 		dx, dy = x2 - x1, y2 - y1
 		lengthSquared = dx * dx + dy * dy
 		# The projection fraction is bounded by the endpoints of the segment.
@@ -57,7 +63,7 @@ def _nearestSegment(location, lines):
 		px, py = x1 + t * dx, y1 + t * dy
 		distance = math.hypot(x - px, y - py)
 		if best is None or distance < best[2]:
-			best = line.line_name, (px, py), distance
+			best = name, (px, py), distance
 	return best
 
 def locationToName(location, lines):
@@ -148,15 +154,11 @@ def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause
 	pairCounts = compType.setdefault(mc.loc[row, 'Component Type'], {}).setdefault('causes', {})
 	pairCounts[causefault] = pairCounts.get(causefault, 0) + 1
 
-	# causes and fault types for the faults
-	if causefault in cause.keys():
-		cause[causefault] += 1
-		if ('Finish' in mc.columns and test == 'dependent'):
-			durCause[str(causefault)] += (' ' + str(thisDuration)) 
-	else:
-		cause[causefault] = 1
-		if ('Finish' in mc.columns and test == 'dependent'):
-			durCause[str(causefault)] = str(thisDuration)
+	# Sample cause and fault type together, but condition duration on cause alone.
+	cause[causefault] = cause.get(causefault, 0) + 1
+	if thisDuration is not None:
+		key = str(causefault[0])
+		durCause[key] = (durCause[key] + ' ' if key in durCause else '') + str(thisDuration)
 	
 	return duration, durTime, compType, durCause, thisDuration, causefault
 
@@ -242,7 +244,7 @@ def dependentDurationDistribution(depDist, durCause, causefault, durTime, start,
 
 	# duration dependence on cause
 	if (depDist == '0' or depDist == '1' or depDist == '2' or depDist == '4'):
-		avgDuration, med1, var1, stdDuration = depDistData(durCause, causefault, avgDuration, stdDuration)
+		avgDuration, med1, var1, stdDuration = depDistData(durCause, causefault[0], avgDuration, stdDuration)
 	else: med1, var1 = 0.0, 0.0
 	# duration dependence on time
 	if (depDist == '0' or depDist == '1' or depDist == '3' or depDist == '5'):

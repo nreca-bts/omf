@@ -202,24 +202,26 @@ def new(modelDir):
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	return creationCode
 
+@neoMetaModel_test_setup
 def _tests():
-    # Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
+	"""Exercise the default overlay-only model without contacting the live SPC service."""
+	from unittest.mock import patch
+	from zipfile import ZipFile, ZipInfo
+
 	modelLoc = Path(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
-	# Blow away old test results if necessary.
-	try:
+	if modelLoc.is_dir():
 		shutil.rmtree(modelLoc)
-	except:
-		pass # No previous test results.
-	# Create New.
 	new(modelLoc)
-	# Pre-run.
 	__neoMetaModel__.renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
+	sample = BytesIO()
+	with ZipFile(sample, 'w') as archive:
+		archive.writestr(ZipInfo('doc.kml'), '<kml xmlns="http://www.opengis.net/kml/2.2"><Document/></kml>')
+	with patch.object(requests, 'get') as download:
+		download.return_value.content = sample.getvalue()
+		__neoMetaModel__.runForeground(modelLoc)
+		download.return_value.raise_for_status.assert_called_once_with()
+	results = json.loads((modelLoc / 'allOutputData.json').read_text())
+	assert base64.b64decode(results['kmz_base64'], validate=True) == sample.getvalue()
 	__neoMetaModel__.renderAndShow(modelLoc)
 	
 if __name__ == '__main__':

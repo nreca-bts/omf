@@ -187,7 +187,7 @@
 			// Clean up the non-ISO date strings we get.
 			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
 			pointStart = dateOb(allOutputData.timeStamps[0])
-			pointInterval = dateOb(allOutputData.timeStamps[1]) - pointStart
+			pointInterval = 3600000  // One hour, even when there is only one sample.
 			highChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":30, "zoomType":"x"},
 				"title":{"text":null},
@@ -195,7 +195,7 @@
 				"credits":{"enabled":false},
 				"xAxis":{"type":"datetime","maxZoom":108000000, "tickColor":"gray","lineColor":"gray"},
 				"yAxis":{"title":{"text":null, "style":{"color":"gray"}}},
-				"plotOptions":{"line":{"marker":{"enabled":false}}, "series":{"shadow":false, "pointInterval":pointInterval, "pointStart":pointStart}},
+				"plotOptions":{"line":{"marker":{"enabled":allOutputData.timeStamps.length === 1}}, "series":{"shadow":false, "pointInterval":pointInterval, "pointStart":pointStart}},
 				"tooltip":{"valueDecimals":1},
 				"series":[]
 			}
@@ -221,16 +221,10 @@
 		<div id="realPowerflow" class="tightContent">
 			<script type="text/javascript">
 				powerData = [{
-					"marker":{
-						"enabled": false
-					},
 					"color":"Blue",
 					"data":allOutputData["withCVRPower"],
 					"name":"With CVR"
 				},{
-					"marker":{
-						"enabled": false
-					},
 					"color":"Green",
 					"data":allOutputData["noCVRPower"],
 					"name":"No CVR"
@@ -268,23 +262,14 @@
 						.attr("id", "withIVVCVoltagesOnTheFeeder")
 					// voltage series data
 					voltsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"color":"DarkBlue",
 						"data":allOutputData["withCVRHighVolt"],
 						"name":"Max",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"color":"Blue",
 						"data":allOutputData["withCVRMeanVolt"],
 						"name":"Mean"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"color":"LightBlue",
 						"data":allOutputData["withCVRLowVolt"],
 						"name":"Min",
@@ -318,23 +303,14 @@
 						.attr("id", "withoutIVVCVoltagesOnTheFeeder")
 					// voltage series data
 					voltsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"color":"DarkBlue",
 						"data":allOutputData["noCVRHighVolt"],
 						"name":"Max",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"color":"Blue",
 						"data":allOutputData["noCVRMeanVolt"],
 						"name":"Mean"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"color":"LightBlue",
 						"data":allOutputData["noCVRLowVolt"],
 						"name":"Min",
@@ -373,25 +349,16 @@
 						.attr("id", "regTapPositionsCVR")
 					// voltage series data
 					tapsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["withCVRTaps"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["withCVRTaps"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["withCVRTaps"]["C"],
@@ -426,25 +393,16 @@
 						.attr("id", "regTapPositionsNoCVR")
 					// voltage series data
 					tapsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["noCVRTaps"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["noCVRTaps"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["noCVRTaps"]["C"],
@@ -484,25 +442,16 @@
 						.attr("id", "capSwitchPositionsCVR")
 					// voltage series data
 					switchData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["withCVRCapSwitch"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["withCVRCapSwitch"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["withCVRCapSwitch"]["C"],
@@ -537,25 +486,16 @@
 						.attr("id", "capSwitchPositionsNoCVR")
 					// voltage series data
 					switchData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["noCVRCapSwitch"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["noCVRCapSwitch"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["noCVRCapSwitch"]["C"],
@@ -596,25 +536,16 @@
 						.attr("id", "substationVoltsCVR")
 					// voltage series data
 					voltsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["withCVRSubVolts"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["withCVRSubVolts"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["withCVRSubVolts"]["C"],
@@ -649,25 +580,16 @@
 						.attr("id", "substationVoltsNoCVR")
 					// voltage series data
 					voltsData = [{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Blue",
 						"data":allOutputData["noCVRSubVolts"]["A"],
 						"name":"A",
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"Green",
 						"data":allOutputData["noCVRSubVolts"]["B"],
 						"name":"B"
 					},{
-						"marker":{
-							"enabled": false
-						},
 						"dashStyle": "ShortDash",
 						"color":"LightGreen",
 						"data":allOutputData["noCVRSubVolts"]["C"],

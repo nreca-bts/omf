@@ -70,9 +70,9 @@ There are no file uploads.
 
 ![Base, Solar and Controlled feeder maps](images/phaseBalance_1.png)
 
-**Feeder Power Summary.** A table with columns Base Case, With Solar and Controlled Solar. All values come from the first recorded time step of a snapshot run.
+**Feeder Power Summary.** A table with columns Base Case, With Solar and Controlled Solar. All values come from the first recorded time step of a snapshot run. When GridLAB-D records several solver iterations for that instant, the report uses the final iteration.
 
-- Load (W): total real power drawn by load objects, triplex nodes and triplex loads. For standard three-phase ZIP loads the model adds the real power of the constant-current and impedance components at the simulated terminal voltage. This correction also applies to the motor and cost tables. The split-phase total includes both 120 V legs and the 240 V connection. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
+- Load (W): total real power drawn by load objects, triplex nodes and triplex loads. For three-phase and split-phase ZIP loads the model adds the real power of the constant-current and impedance components at the simulated terminal voltage. This correction also applies to the motor and cost tables. The split-phase total includes both 120 V legs and the 240 V connection. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
 - Distributed Generation (W): total real power from the PV.
 - Losses (W): total real-power losses in transformers and overhead, underground and triplex lines.
 - Substation Power (W): total real power measured at the SWING bus. Negative values indicate export.

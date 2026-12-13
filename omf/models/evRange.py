@@ -85,10 +85,16 @@ def get_cache_filepath():
     return app_root / 'static' / 'ev_fueling_stations.json'
 
 def _coordinates(station):
-	"""Return (longitude, latitude) for a station with usable coordinates."""
+	"""Accept only locations usable by both the map and the regional union."""
+	if not isinstance(station, dict) or not isinstance(station.get('state'), (str, type(None))):
+		return None
 	try:
-		lon, lat = float(station['longitude']), float(station['latitude'])
-	except (KeyError, TypeError, ValueError):
+		lon, lat = station['longitude'], station['latitude']
+		# JSON true/false are numbers to Python but invalid Leaflet coordinates.
+		if isinstance(lon, bool) or isinstance(lat, bool):
+			return None
+		lon, lat = float(lon), float(lat)
+	except (KeyError, TypeError, ValueError, OverflowError):
 		return None
 	if -180 <= lon <= 180 and -90 <= lat <= 90:
 		return lon, lat

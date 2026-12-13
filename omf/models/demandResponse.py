@@ -91,7 +91,11 @@ def work(modelDir, inputDict):
 	outData['BenefittoCostRatio'] = outData['TotalBenefit'] / totalCost if totalCost > 0 else None
 	outData['npv'] = npv(float(inputDict['DiscountRate']) / 100, net)
 	outData['cumulativeNetBenefit'] = list(accumulate(net))
-	outData['SimplePaybackPeriod'] = startup / net[1] if net[1] > 0 else None
+	# Annual sales, energy, demand and O&M can cancel to within a few units
+	# of floating-point precision. Such a residual is not a positive return.
+	bills = outData['BaseCase'][1:4] + outData['DRCase'][1:4]
+	roundoff = 4 * math.ulp(max(*bills, upkeep, rebates))
+	outData['SimplePaybackPeriod'] = startup / net[1] if net[1] > roundoff else None
 	outData['stdout'] = 'Success'
 	outData['stderr'] = ''
 	return outData

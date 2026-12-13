@@ -58,6 +58,21 @@ class DemandResponseTests(unittest.TestCase):
         self.assertAlmostEqual(out['DRCase'][1], 87600 + 50 * 0.15 * 120)
         self.assertEqual(out['eventHours'], [])
 
+    def test_break_even_program_has_no_simple_payback(self):
+        # 120 days at 50 kW managed times a $0.04/kWh increase covers exactly $5,760 of O&M.
+        out = self.simulate(rateStruct='24hourly', rate24hourly=','.join(['0.14'] * 24),
+                            AnnualDROperationCost='5760')
+        self.assertAlmostEqual(out['npv'], -500)
+        self.assertIsNone(out['SimplePaybackPeriod'])
+
+        # Doubling all prices with unit daily elasticity halves consumption.
+        # With no wholesale or demand costs the margin is again unchanged.
+        out = self.simulate(rateStruct='24hourly', rate24hourly=','.join(['0.2'] * 24),
+                            DailyPriceElasticity='-1', SubstitutionPriceElasticity='-0.09522',
+                            WholesaleEnergyCost='0', demandCharge='0', AnnualDROperationCost='0')
+        self.assertAlmostEqual(out['DRCase'][1], out['BaseCase'][1])
+        self.assertIsNone(out['SimplePaybackPeriod'])
+
     def test_rebate_applies_only_to_participating_load_reductions(self):
         out = self.simulate(rateStruct='PTR', PeakRate='0.1', ratePTR='0.10',
                             SubstitutionPriceElasticity='-1', numCPPDays='1', rateCPP='')
