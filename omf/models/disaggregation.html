@@ -25,7 +25,7 @@
 		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-disaggregation" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
@@ -50,22 +50,22 @@
 			<div class="shortInput">
 				<label class="tooltip">Training Dataset<span class="classic">Select the dataset that will be used to train the model.</span></label>
 				<select id="trainSet" name="trainSet" onchange="showHideUpload('train')">
-					<option value="REDD">REDD Low Freq</option>
+					<option value="REDD">REDD (requires NILMTK)</option>
 					<option value="CSV" {% if allInputDataDict.trainSet == 'CSV' %}selected{% endif %}>Upload CSV</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Testing Dataset<span class="classic">Select the dataset that will be used to test the model.</span></label>
 				<select id="testSet" name="testSet" onchange="showHideUpload('test')">
-					<option value="REDD">REDD Low Freq</option>
+					<option value="REDD">REDD (requires NILMTK)</option>
 					<option value="CSV" {% if allInputDataDict.testSet == 'CSV' %}selected{% endif %}>Upload CSV</option>
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Dissagregation Algorithm<span class="classic">Select the algorithm that will be used to perform the disaggregation. For more information on the algrothims click on the help link above to visit the wiki.</span></label>
+				<label class="tooltip">Disaggregation Algorithm<span class="classic">Match each reading independently or estimate a sequence using learned appliance transitions.</span></label>
 				<select id="disaggAlgo" name="disaggAlgo">
 					<option value="combOpt">Combinatorial Optimization</option>
-					<option value="fhmm" {% if allInputDataDict.disaggAlgo == 'fhmm' %}selected{% endif %}>Hidden Markov Model</option>
+					<option value="fhmm" {% if allInputDataDict.disaggAlgo == 'fhmm' %}selected{% endif %}>Factorial Hidden Markov Model</option>
 				</select>
 			</div>
 			<div class="shortInput" id="trainFile" style="display: none;">
@@ -104,7 +104,23 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
-		<p class="reportTitle" style="page-break-before:always">Dissaggregation Overview</p>
+		<p class="reportTitle" style="page-break-before:always">Disaggregation Overview</p>
+		{% if allOutputDataDict.applianceEnergy is defined %}
+		<div class="tightContent">
+			<p>Measured energy was {{ "%.3f"|format(allOutputDataDict.measuredKwh) }} kWh.
+			Estimated appliance energy was {{ "%.3f"|format(allOutputDataDict.estimatedKwh) }} kWh.
+			The mean absolute difference between measured and estimated total power was {{ "%.2f"|format(allOutputDataDict.meanAbsoluteErrorW) }} W.</p>
+			<table>
+				<thead><tr><th>Appliance</th><th>Estimated energy (kWh)</th><th>Share of estimate (%)</th></tr></thead>
+				<tbody>
+					{% for appliance in allOutputDataDict.applianceEnergy %}
+					<tr><td>{{ appliance.name }}</td><td>{{ "%.3f"|format(appliance.kwh) }}</td><td>{{ "%.2f"|format(appliance.percent) }}</td></tr>
+					{% endfor %}
+				</tbody>
+			</table>
+			<p>Download disaggregation.csv under Raw Output Files for the estimates and residual at each time step.</p>
+		</div>
+		{% endif %}
 		<div id="disaggPieDiagram" class="tightContent">
 			<img id="disaggPie" style="width:1000px;" />
 			<script type="text/javascript">gebi("disaggPie").src = "data:image/png;base64," + allOutputData.disaggPie</script>

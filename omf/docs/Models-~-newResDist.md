@@ -1,22 +1,24 @@
 ## Introduction
 
-`newResDist` is a hidden prototype for screening the first outage in a CSV. It lists candidate mitigations from the recorded component type and cause. When the outage matches a feeder line, OpenDSS solves the feeder with that line disabled. The report lists each alternative's cost separately.
+`newResDist` is a beta model for screening every outage in a CSV. It lists candidate mitigations from the recorded component type and cause. When the outage matches a feeder line, OpenDSS solves the feeder with that line disabled. The report lists each alternative's cost separately.
 
 ## Walkthrough
 
 ### Running the example
 
-1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/newResDist.py` with a new model folder.
-2. The new model is filled with:
-   - Feeder: the Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
-   - A synthetic tree contact on the Iowa feeder, copied from `omf/static/testFiles/newResDist/input_iowaOutage.csv`.
+1. Choose **newResDist** from the beta models and give the study a name.
+2. The example includes these inputs.
+   - The Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
+   - Three synthetic outages on two Iowa lines, copied from `omf/static/testFiles/newResDist/input_iowaOutage.csv`.
    - Critical Loads `load_1004,load_1005` and the cost defaults listed below.
-3. Click **Run Model**. OpenDSS disables the 638 ft overhead line `l_1002_1004` and exports the resulting bus voltages. The report estimates $9,570 for undergrounding, $3,190 for vegetation clearance and $10,000 for a recloser. These are separate options. The model does not simulate their benefits.
+3. Click **Run Model**. OpenDSS disables the 638 ft overhead line `l_1002_1004` and exports the resulting bus voltages. The report estimates $9,570 for undergrounding, $3,190 for vegetation clearance and $10,000 for a recloser. These are separate options. The model does not simulate their benefits. Next it disables the 394 ft line to bus 1005 independently. The final squirrel incident reuses the first line’s simulation with different mitigation rules. The two lines interrupt 14 and 13 loads respectively. The first interrupts both critical loads and the second interrupts only `load_1005`.
 4. To try a different outage, edit or replace the CSV. The example contains the three required columns.
 
 ```csv
-component_name,component_type,cause_of_outage
-l_1002_1004,overhead_line,tree
+outage_id,component_name,component_type,cause_of_outage
+1,l_1002_1004,overhead_line,tree
+2,l_1004_1005,overhead_line,wind
+3,l_1002_1004,overhead_line,squirrel
 ```
 
 ### Inputs
@@ -26,8 +28,8 @@ l_1002_1004,overhead_line,tree
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | iowa240.clean.dss | - | The feeder stored with the model. It is converted to an OpenDSS circuit (`circuit.dss`). |
-| Outage Data Input File (`outageDataFileName`, display name in `outageUIDisplay`) | input_iowaOutage.csv | - | CSV of past outages. Format below. Only the first row is used. |
-| Critical Loads (`criticalLoads`) | load_1004,load_1005 | comma-separated load names | Reserved for future critical load analysis. |
+| Outage history (`outageDataFileName`, display name in `outageUIDisplay`) | input_iowaOutage.csv | - | CSV of past outages. Format below. Supply one row per event. |
+| Critical Loads (`criticalLoads`) | load_1004,load_1005 | comma-separated load names | List load names to highlight when they lose power. |
 
 **Financial Specs**
 
@@ -36,14 +38,12 @@ l_1002_1004,overhead_line,tree
 | Undergrounding Line Unit Cost ($/ft) (`undergroundLineCost`) | 15 | $/ft | Price of moving a line underground. |
 | Recloser Cost ($) (`recloserCost`) | 10000.0 | $ per recloser | Price of adding a recloser. |
 | Vegetation Clearance Cost ($/ft) (`vegetationClearanceCost`) | 5 | $/ft | Price of clearing vegetation along a line. |
-| DG Unit Cost ($/MW) (`dgUnitCost`) | 1000000.0 | $/MW | Reserved for future backup generation analysis. |
-| Max DG Per Generator (MW) (`maxDGPerGenerator`) | 1.0 | MW | Not used by the code. |
 
 Undergrounding and vegetation clearance use the line length in feet times the respective price per foot. The model applies explicit length and unit changes from matching OpenDSS `edit` commands in feeder order. Supported length units are ft, kft, mi, in, m, km, cm and mm. With missing length or units, the per-foot estimates are unavailable. The recloser estimate uses the price of one unit.
 
 ### Input file formats
 
-**Outage Data Input File (.csv).** Use one row per outage. The model reads only `component_name`, `component_type` and `cause_of_outage`. Older studies can keep the extra columns shown below.
+**Outage history (.csv).** Use one row per outage. The required fields are `component_name`, `component_type` and `cause_of_outage`. An optional `outage_id` identifies each event in the report. Older studies can keep the other columns shown below.
 
 ```
 outage_id,component_name,component_type,component_location,component_age,last_vegetation_trim,meters_affected,time_of_outage_start,time_of_outage_end,cause_of_outage
@@ -68,14 +68,14 @@ To check the unmatched case, select the older example and run again. Its first r
 
 ### Outputs
 
-**First Outage** shows the component, power flow status and alternatives. The output JSON includes `component`, `outageSolved` and `mitigation_costs`. Costs are separate estimates for alternatives. An unavailable cost is null.
+**Outage screening** lists each event in file order with its component, cause, power flow case, interrupted loads and critical load names, line length and separate cost estimates. A load counts as interrupted if it was energized in the base case and none of its terminals remain above 1 volt. Unmatched events remain in the report without a power flow or price. The output JSON includes all rows in `outages`, plus `solvedEvents` and `solvedLines`. The top-level `component`, `outageSolved` and `mitigation_costs` still describe the first row for older clients.
 
-**Raw Input and Output Files** includes the converted feeder `circuit.dss`. A matched line also produces `outage_circuit.dss` and `voltages.csv`. An unmatched rerun removes the previous outage circuit and voltages.
+**Raw Input and Output Files** includes `circuit.dss` and, when any line matched, `outage_cases.zip`. Each case folder contains `outage_circuit.dss` and `voltages.csv`. The folder number is the first matching event's position in the CSV, starting at one. The first event also has standalone files if matched. Rerunning the model replaces these results.
 
 ## Methodology
 
-1. Read the first CSV row from the model folder and convert the selected OMD feeder to OpenDSS.
-2. For a matching line, apply the outage after feeder edits in a separate circuit. Solve with the feeder’s explicit bus voltage bases preserved, verify that OpenDSS disabled the line and export bus voltages.
+1. Validate all CSV rows and convert the selected OMD feeder to OpenDSS. Enter all three required fields on every row.
+2. Solve the original circuit, then start from that circuit for each distinct matched line. Apply the outage after feeder edits, preserve explicit voltage bases, verify that the line was disabled, compare energized loads and export voltages. Repeated faults on one line share the same power flow.
 3. Match the recorded component type and cause against the following rules. A matching exclusion removes that option.
 
    | Mitigation | Component | Causes it addresses | Excluded causes |
@@ -89,9 +89,9 @@ The rule lookup treats `squirrel` as wildlife and `tree` as vegetation contact. 
 
 ## Assumptions and Limitations
 
-- Only the first row is screened. Transformer and load outages can match rules but have no outage solve or cost estimates.
+- Events are independent snapshots. The model does not combine overlapping outages or weight by duration. Transformer and load outages can match rules but have no outage solve or cost estimates.
 - Candidate options depend on the recorded type and cause. The model does not check construction suitability, simulate mitigated circuits or predict avoided outages.
-- The model exports bus voltages without classifying unserved loads. Critical Loads, DG Unit Cost and Max DG Per Generator have no effect on the results.
+- The load count measures complete loss of voltage. A partial phase loss or low voltage can still disrupt service. DG Unit Cost and Max DG Per Generator have no effect on the results.
 - No internet connection is needed.
 
 ## Related Models
