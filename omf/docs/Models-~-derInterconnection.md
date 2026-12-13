@@ -47,6 +47,8 @@ The **Peak Load (.csv file)** (stored as `input_peakLoad.csv`) and **Min Load (.
 
 The model replaces the line-to-line power on a triplex node or meter (`power_12`) or triplex load (`constant_power_12`). The override takes precedence over `base_power_12` and leaves the separate leg loads intact. Windows and Unix line breaks both work. A key that is not in the tree stops the run with an error. Values from a Peak Load file stay in the feeder for the minimum load runs, so a generated minimum load is based on them. There is no example load file in the repository.
 
+OpenDSS snapshots honor GridLAB-D complex values and their separate `_real` and `_reac` assignments in file order. Explicit wye (AN, BN, CN) and delta (AB, BC, CA) demand adds to the regular phase loads, including ZIP loads. A triplex file override replaces both components on terminal 12.
+
 With no peak load file, the feeder supplies the peak loads. With no minimum load file, each load receives a factor of one third plus 0.1 times a triangular draw between −1 and 1, centered on zero. A single draw scales the load's real and reactive demand together across all connected phases or triplex legs. Constant-power, constant-current, impedance and ZIP loads retain their voltage dependence. Both minimum-load DER scenarios use the same draw. A new run samples the factors again.
 
 **Display Format** (`layoutAlgorithm`, default Force Directed) sets how the circuit maps are drawn. Geospatial uses the coordinates from the feeder editor. Force Directed spaces the circuit elements evenly using a layout algorithm, which is useful for circuits without location data.

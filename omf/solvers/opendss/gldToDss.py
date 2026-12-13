@@ -24,6 +24,7 @@ _UNITS = {'': 1, 'v': 1, 'kv': 1e3, 'va': 1, 'kva': 1e3, 'mva': 1e6, 'var': 1, '
 	'mw': 1e6, 'a': 1, 'ohm': 1, 'pu': 1, 'ft': 1, 'in': 1 / 12, 'm': 3.28084, 'km': 3280.84, 'mile': 5280, 'sf': 1, 's': 1, 'min': 60, 'h': 3600}
 _TRANSFORM = re.compile(r'(.+?)\*([-+]?[\d.]+(?:[eE][-+]?\d+)?)([-+][\d.]+(?:[eE][-+]?\d+)?)?$') # GridLAB-D's 'source*scale+bias'.
 _NUMBER = re.compile(r'([-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*(?:([-+])\s*([\d.]+(?:[eE][-+]?\d+)?)([ijd]))?\s*([A-Za-z]*)$')
+_LOAD_COMPONENT = re.compile(r'((?:constant_)?(?:power|current|impedance)_(?:[ABC]N?|AB|BC|CA|1|2|12))_(real|reac)')
 _NODES = {'node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load', 'capacitor', 'substation'}
 _LINES = {'overhead_line', 'underground_line', 'triplex_line'}
 _SWITCHES = {'switch', 'fuse', 'recloser', 'sectionalizer'}
@@ -239,15 +240,30 @@ def _prepare(tree, values):
 	for key, value in values.items():
 		name, _, prop = key.rpartition('.')
 		if name in obs:
+			# Snapshot overrides apply after the GLM properties, even if a
+			# later property in the file sets just one complex component.
+			obs[name].pop(prop, None)
 			obs[name][prop] = value
 	unresolved = set()
-	for ob in obs.values():
+	for name, ob in obs.items():
+		resolved = {}
 		for prop, text in ob.items():
 			match = _TRANSFORM.match(str(text)) if ob['object'] in _NODES else None
 			if match:
 				if match.group(1) not in values:
 					unresolved.add(match.group(1)) # Taken at 1.0, the scale alone, as a nominal value.
-				ob[prop] = values.get(match.group(1), 1.0) * float(match.group(2)) + float(match.group(3) or 0)
+				text = values.get(match.group(1), 1.0) * float(match.group(2)) + float(match.group(3) or 0)
+			# GridLAB-D exposes each complex load as a whole and as two
+			# scalar aliases. Apply writes in order, keeping the other part.
+			component = _LOAD_COMPONENT.fullmatch(prop)
+			if component and ob['object'] in _NODES:
+				base, part = component.groups()
+				existing = _cplx(resolved, base)
+				value = _num({prop: text, 'name': name}, prop)
+				resolved[base] = complex(value, existing.imag) if part == 'real' else complex(existing.real, value)
+			else:
+				resolved[prop] = text
+		obs[name] = resolved
 	if unresolved:
 		warnings.warn(f'Took these player and schedule values as 1.0: {sorted(unresolved)}')
 	return obs
@@ -459,8 +475,16 @@ def _loads(ob, root, volts, swingAngle):
 	if 'S' in upper:
 		terms = [(leg, leg, volts * len(leg), nominal * len(leg), _ANGLES[(_phases(ob) or 'A')[0]]) for leg in ('1', '2', '12')]
 	else:
-		wired = dict(zip('ABC', ('AB', 'BC', 'CA'))) if 'D' in upper else {p: p for p in 'ABC'}
-		terms = [(p, wired[p], volts * (3 ** 0.5 if 'D' in upper else 1), nominal, _ANGLES[wired[p]]) for p in _phases(ob)]
+		delta = dict(zip('ABC', ('AB', 'BC', 'CA')))
+		phases = _phases(ob)
+		wiring = {p: delta[p] if 'D' in upper else p for p in phases}
+		if ob['object'] == 'load':
+			# Explicit wye and delta loads are additional to the phase
+			# loads, even when a ZIP base replaces the latter.
+			wiring.update({p + 'N': p for p in phases})
+			wiring.update({pair: pair for pair in delta.values() if all(p in phases for p in pair)})
+		terms = [(suffix, terminal, volts * math.sqrt(len(terminal)), nominal, _ANGLES[terminal])
+			for suffix, terminal in wiring.items()]
 	out = []
 	for suffix, terminal, base, nominalVolts, angle in terms:
 		parts = defaultdict(complex)

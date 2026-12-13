@@ -62,7 +62,7 @@ def _minimumLoadValues(tree):
 		factor = None
 		for prop in ob:
 			field, _, phase = prop.rpartition('_')
-			if phase not in ('A', 'B', 'C', '1', '2', '12'):
+			if phase not in ('A', 'B', 'C', 'AN', 'BN', 'CN', 'AB', 'BC', 'CA', '1', '2', '12'):
 				continue
 			if field not in ('base_power', 'power', 'constant_power', 'current', 'constant_current',
 						'impedance', 'constant_impedance', 'shunt'):
@@ -90,6 +90,8 @@ def _applyLoadFile(tree, text):
 		# A nonzero ZIP base replaces constant power in the converter.
 		ob.pop('base_power_12', None)
 		prop = 'constant_power_12' if kind == 'triplex_load' else 'power_12'
+		ob.pop(prop + '_real', None)
+		ob.pop(prop + '_reac', None)
 		ob[prop] = value
 
 
