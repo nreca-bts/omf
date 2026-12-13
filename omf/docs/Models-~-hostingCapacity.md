@@ -39,8 +39,8 @@ Select On to run the AMI-based (model-free) hosting capacity.
 * There are two model-free algorithm options: <br />
   * Regression-Based - sandia1 <br />
   * PINN-Based - Iowa State (`iastate`) <br />
-    * Requires slight change in datetime: 2019-01-01 00:00:00+00:00 <br />
-    * This option currently fails with an error when run (see Limitations). Use sandia1.
+    * Iowa State uses the uploaded meter CSV to estimate voltage limits only. It requires PyTorch, installed separately.
+    * Use readings on a 120 V base and one row per bus at each timestamp. Use consistent timestamps such as `2019-01-01 00:00:00+00:00`. The solver aligns readings in UTC and preserves exact bus names, including leading zeros.
 
 **Input 3: Meter Data Input File** (`AmiDataFileName`, uploaded file name shown in `AmiUIDisplay`; default `input_mohcaData.csv`: 46 buses, hourly readings for 2014)
 
@@ -58,8 +58,9 @@ CSV file with 5 columns: <br />
 
 * Input titles must match those shown above for both model-free algorithms to run successfully.
 * kW and kVAR are positive for load (consumption).
-* The kvar_reading column may be left out. Without it, only voltage-constrained hosting capacity is calculated and a warning is shown on the results page.
-* A minimum of 1 year of readings at the hourly level are required to run the model (i.e. 8,760 time steps). Performance can be improved by using higher resolution data, for example 15-minute intervals (35,040 time steps).
+* Sandia can estimate voltage limits without `kvar_reading`. It then skips thermal limits and shows a warning.
+* Iowa State requires finite voltage, kW and kvar readings. Each quantity must vary across the dataset for normalization. A constant kvar column, including all zeros, cannot replace missing measurements.
+* Use at least one year of readings for a study, for example 8,760 hourly readings or 35,040 readings at 15-minute intervals. Iowa State accepts shorter windows for testing. Results cover only the supplied timestamps.
 
 #### Example of .csv input file (sandia1): <br />
 
@@ -170,7 +171,7 @@ bus2,2,0.33,0.44
 
 These appear at the top of the results page when they apply:
 
-* **Model-Free Hosting Capacity Analysis Warning**: the meter data has no reactive power. Only voltage-constrained AMI-based results are given.
+* **Model-Free Hosting Capacity Analysis Warning**: Sandia received no reactive power data and calculated voltage limits only. Iowa State requires reactive power data.
 * **Map Display Warning**: no `busname` in the meter data file matches a bus in the circuit, so the AMI-based results cannot color the map.
 * **Num of Transformers Note**: Num of Transformers in System was 0 (see Input 11).
 * **Customer to Transformer Pairing Note**: pairing was set to Not Available, so no thermal-constrained AMI-based results are given.
@@ -224,18 +225,21 @@ The page shows the runtime and a table with columns `bus` and `kw` (net downstre
 
 ### Output Files
 
-The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 voltage results), `outputMohcaThermalHC.csv` (thermal results), `output_IsuXfmrCustPairing.csv` (computed customer-transformer pairing), `output_modelFreeFull.csv` (AMI-based table), `circuit.dss` and `output_tradHC.csv` (model-based input and results), `colorByModelBased.csv`, `downlineLoad.dss` and `output_downlineLoad.csv` (downline input and results), and `color.omd` (the circuit with the coloring data attached, used to draw the map) and `geoJson_offline.html` (the map page).
+The model folder holds these result files: `outputMohcaVoltageHC.csv` (Sandia or Iowa State voltage results), `outputMohcaThermalHC.csv` (thermal results), `output_IsuXfmrCustPairing.csv` (computed customer-transformer pairing), `output_modelFreeFull.csv` (AMI-based table), `circuit.dss` and `output_tradHC.csv` (model-based input and results), `colorByModelBased.csv`, `downlineLoad.dss` and `output_downlineLoad.csv` (downline input and results), and `color.omd` (the circuit with the coloring data attached, used to draw the map) and `geoJson_offline.html` (the map page).
 
 ## Limitations
 
 * Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
 * Protection, fault current, substation and transmission impacts are not checked.
 * The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
-* The model-based test generator uses the energized phases at the selected bus and unity power factor. The DG Power Factor and volt-VAR inputs apply only to the AMI-based method.
+* The model-based test generator uses the energized phases at the selected bus and unity power factor. The DG Power Factor and volt-VAR inputs apply only to the Sandia AMI method.
 * The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
 * The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
-* The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
+* Iowa State tests 0 kW first, then adds generation at one bus in 0.5 kW steps with kvar unchanged. It reports the last step at which every predicted meter voltage at every timestamp was strictly below 1.05 pu. A prediction exactly at 1.05 pu stops the search.
+* A 0 kW Iowa State result means the baseline passed and the first 0.5 kW trial reached the limit. If the baseline already reaches the limit or the search ends without a crossing, the table shows **Unknown** and the CSV leaves the limit blank.
+* After the baseline check, Iowa State allows 100,000 neural network batches per bus by default. One positive trial checks all timestamps in batches of up to 200. A year of 8,760 hourly readings takes 44 batches per trial, allowing 2,272 trials through 1,136 kW. A first crossing there gives 1,135.5 kW. If all trials pass, the solver warns and leaves the result unknown. Long searches can take minutes even after training.
+* The **Maximum kW Tested** form field controls only the model-based method. Python callers can set a positive trial count with `PINN_HC(..., max_steps=...)`. To search farther, select fewer buses with `nodes_selected` and request extra trials. The total number of batches for positive trials across selected buses cannot exceed 100,000 times the number of input buses. Oversized requests fail before training. Counts above 16,777,216 are also rejected because consecutive 0.5 kW steps lose precision in the model's input format.
 * The downline estimate subtracts PV nameplate kW times irradiance, capped by inverter kVA times the absolute power factor when given. It ignores conversion losses and phase-specific switching.
 * The model writes `color.omd` into the model folder. Because the model uses the first `.omd` file it finds there as the circuit, a later run can pick up `color.omd` instead of the original circuit. `color.omd` is also kept between runs: when the AMI-based method is Off, the model-based and downline results are added to the existing `color.omd`, so the map can still list, and color on load by, AMI-based or other results from an earlier run, and a repeated model-based-only or downline-only run does not color the map on load.
 * If the meter data file has the wrong format, the error message links to an old wiki page; the format is described on this page under Input 3.
