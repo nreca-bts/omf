@@ -1,4 +1,5 @@
 """Check solver imports, discovery and installed package resources."""
+import ast
 import importlib
 import tempfile
 import unittest
@@ -17,6 +18,20 @@ class SolverPackageTests(unittest.TestCase):
                 self.assertIs(getattr(omf, name), solver)
                 self.assertIs(importlib.import_module(f'omf.{name}'), solver)
         self.assertIsNot(omf.models.transmission, transmission)
+
+    def test_active_callers_use_solver_packages(self):
+        root = Path(omf.__file__).parent
+        moved = {*omf._MOVED_TO_GRIDLABD, 'comms', 'forecast', 'transmission', 'weather'}
+        legacy = {'omf.' + name for name in moved}
+        sources = [*root.glob('*.py'), *(root / 'models').glob('*.py'), *(root / 'solvers').glob('*/*.py')]
+        for path in sources:
+            for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+                if isinstance(node, ast.ImportFrom):
+                    self.assertNotIn(node.module, legacy, path)
+                    if node.module == 'omf':
+                        self.assertFalse(moved.intersection(item.name for item in node.names), path)
+                elif isinstance(node, ast.Import):
+                    self.assertFalse(legacy.intersection(item.name for item in node.names), path)
 
     def test_discovery_lists_each_solver_once(self):
         modules, _, _ = omf.runAllTests.get_all_testable_modules()
