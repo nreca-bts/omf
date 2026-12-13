@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from omf import web
-from omf.models import gridlabMulti, solarEngineering
+from omf.models import solarEngineering
 
 
 class SolarComparisonTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class SolarComparisonTests(unittest.TestCase):
         users.mkdir(parents=True)
         (users / 'owner.json').write_text('{"username":"owner"}')
         self.model = root / 'data/Model/owner/designs'
-        self.assertTrue(gridlabMulti.new(self.model))
+        self.assertTrue(solarEngineering.newComparison(self.model))
         self.inputs = self.model / 'allInputData.json'
         self.saved = json.loads(self.inputs.read_text())
         self.circuit = self.model / (self.saved['feederName1'] + '.omd')
@@ -34,11 +34,10 @@ class SolarComparisonTests(unittest.TestCase):
         return self.client.post('/copyBaselineFeeder/owner/designs',
                                 headers={'Origin': 'http://localhost:5001', 'X-CSRFToken': 'token'})
 
-    def test_legacy_creation_does_not_reinitialize_saved_comparison(self):
+    def test_new_comparison_does_not_reinitialize_saved_designs(self):
         self.circuit.write_text('edited baseline')
         before = self.inputs.read_bytes()
-        self.assertFalse(gridlabMulti.new(self.model))
-        self.assertFalse(gridlabMulti.preNew(self.model, {}))
+        self.assertFalse(solarEngineering.newComparison(self.model))
         self.assertEqual(self.inputs.read_bytes(), before)
         self.assertEqual(self.circuit.read_text(), 'edited baseline')
 
@@ -73,14 +72,14 @@ class SolarComparisonTests(unittest.TestCase):
         self.assertFalse((self.model / 'Design 3.omd').exists())
 
     def test_legacy_comparison_and_detail_render_separately(self):
-        self.assertEqual(gridlabMulti.modelName, solarEngineering.modelName)
         legacy = dict(self.saved, modelType='gridlabMulti')
         del legacy['mode']
         self.inputs.write_text(json.dumps(legacy))
         page = solarEngineering.renderTemplate(str(self.model), datastoreNames={'currentUser': 'owner'})
         self.assertIn('value="comparison" selected', page)
+        self.assertIn('name="modelType" value="solarEngineering"', page)
         self.assertIn('id="copyBaseline"', page)
-        self.assertIn('gridlabMultiCosts.js', page)
+        self.assertIn('/static/js/gridlabMultiCosts.js', page)
         self.assertNotIn('id="copyBaseline"', solarEngineering.renderTemplate(str(self.model)))
         with patch.object(solarEngineering, '_compareFeeders', return_value='compared'):
             self.assertEqual(solarEngineering.work(self.model, legacy), 'compared')
@@ -90,7 +89,7 @@ class SolarComparisonTests(unittest.TestCase):
         self.inputs.write_text(json.dumps(legacy))
         page = solarEngineering.renderTemplate(str(self.model))
         self.assertIn('value="detail" selected', page)
-        self.assertNotIn('gridlabMultiCosts.js', page)
+        self.assertNotIn('/static/js/gridlabMultiCosts.js', page)
 
     @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
     def test_original_comparison_with_real_recorders(self):

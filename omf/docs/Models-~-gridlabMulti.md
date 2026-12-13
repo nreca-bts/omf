@@ -10,7 +10,7 @@ The model uses GridLAB-D, running one simulation per feeder, with typical-meteor
 
 Create a **solarEngineering** study, choose **Compare feeders**, then **Copy baseline**. Use the new design’s **Open Editor** button to change the copy. Each click makes a separate saved copy of the first feeder. Save map changes and refresh the study page before running.
 
-The original comparison example is available from Python using `solarEngineering.newComparison(modelDir)` or the compatible `gridlabMulti.new(modelDir)`. To reproduce it in the browser, open each design in the editor and load the following public feeders in order.
+To create the original two-feeder example in Python, use `from omf.models import solarEngineering` and call `solarEngineering.newComparison(modelDir)`. To reproduce it in the browser, open each design in the editor and load the following public feeders in order.
 
 - **Simple Market System** (`Simple Market System.omd`): a small residential feeder with a SWING node, a regulator, two transformers, three triplex meters, two houses with ZIP loads and water heaters, and a climate object.
 - **Simple Market System Indy Solar** (`Simple Market System Indy Solar.omd`): the same feeder with two solar panels and inverters added.

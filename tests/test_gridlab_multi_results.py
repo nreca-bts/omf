@@ -6,15 +6,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from omf.models import gridlabMulti as multi, solarEngineering
+from omf.models import solarEngineering
 
 
-class GridlabMultiResultsTests(unittest.TestCase):
+class SolarComparisonResultsTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.model = Path(tmp.name) / "comparison"
-        self.assertTrue(multi.new(str(self.model)))
+        self.assertTrue(solarEngineering.newComparison(str(self.model)))
         self.inputs = self.model / "allInputData.json"
         self.results = self.model / "allOutputData.json"
         self.first = "Simple Market System"
@@ -31,8 +31,8 @@ class GridlabMultiResultsTests(unittest.TestCase):
         return raw
 
     def test_voltage_statistics_and_optional_recorder(self):
-        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders):
-            multi.runForeground(self.model, test_mode=True)
+        with patch.object(solarEngineering.gridlabd, "runInFilesystem", side_effect=self.recorders):
+            solarEngineering.runForeground(self.model, test_mode=True)
         out = json.loads(self.results.read_text())
         self.assertEqual(out["numOfFeeders"], 2)
         v = out["feeder_" + self.first]["allMeterVoltages"]
@@ -51,7 +51,6 @@ class GridlabMultiResultsTests(unittest.TestCase):
                     'temperature': [40], 'snowdepth': [0], 'solar_direct': [0]}
             return raw
 
-        # The old constructor opens the same comparison in the merged solar study.
         with patch.object(solarEngineering.gridlabd, 'runInFilesystem', side_effect=staggered):
             result = solarEngineering.work(self.model, json.loads(self.inputs.read_text()))
         self.assertEqual(result['feeder_' + self.first]['chartStart'], '2012-04-01 00:00:00 PDT')
@@ -66,8 +65,8 @@ class GridlabMultiResultsTests(unittest.TestCase):
                 'max(voltage_12.mag)': [241], 'std(voltage_12.mag)': ['-nan']}
             return raw
 
-        with patch.object(multi.gridlabd, 'runInFilesystem', side_effect=one_meter):
-            report = multi.work(self.model, json.loads(self.inputs.read_text()))
+        with patch.object(solarEngineering.gridlabd, 'runInFilesystem', side_effect=one_meter):
+            report = solarEngineering.work(self.model, json.loads(self.inputs.read_text()))
         voltage = report['feeder_' + self.first]['allMeterVoltages']
         self.assertEqual(voltage['StdDev'], [0])
         self.assertEqual(voltage['stdDevNeg'], [120.5])
@@ -88,7 +87,7 @@ class GridlabMultiResultsTests(unittest.TestCase):
             tree[6].update({'from': start, 'to': end})
             (self.model / (name + '.omd')).write_text(json.dumps({'tree': tree}))
         inputs = dict(json.loads(self.inputs.read_text()), simLength='3')
-        result = multi.work(self.model, inputs)
+        result = solarEngineering.work(self.model, inputs)
         self.assertFalse(result['failures'])
         for name in (self.first, self.second):
             record = result['feeder_' + name]
@@ -103,26 +102,26 @@ class GridlabMultiResultsTests(unittest.TestCase):
         (archive / "allOutputData.json").write_text("{}")
         broken = self.model / "broken.omd"
         broken.write_text("invalid")
-        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders):
-            multi.runForeground(self.model)
+        with patch.object(solarEngineering.gridlabd, "runInFilesystem", side_effect=self.recorders):
+            solarEngineering.runForeground(self.model)
             out = json.loads(self.results.read_text())
             self.assertEqual(out["numOfFeeders"], 2)
             self.assertIn("feeder_broken", out["failures"])
             self.assertTrue((archive / "allOutputData.json").exists())
             broken.unlink()
-            with patch.object(multi.gridlabd, "runInFilesystem", return_value={"stderr": "FATAL failed solve"}):
-                multi.runForeground(self.model)
+            with patch.object(solarEngineering.gridlabd, "runInFilesystem", return_value={"stderr": "FATAL failed solve"}):
+                solarEngineering.runForeground(self.model)
             self.assertFalse(self.results.exists())
             self.assertIn("FATAL failed solve", json.loads(self.inputs.read_text())["stderr"])
-            multi.runForeground(self.model)
+            solarEngineering.runForeground(self.model)
             self.assertNotIn("stderr", json.loads(self.inputs.read_text()))
             self.assertEqual(json.loads(self.results.read_text())["failures"], {})
 
     def test_incompatible_and_malformed_feeders_do_not_stop_valid_studies(self):
         (self.model / "other.omd").write_text('{"syntax":"DSS","tree":{}}')
         (self.model / "invalid.omd").write_text('{"tree":null}')
-        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders) as solver:
-            multi.runForeground(self.model, test_mode=True)
+        with patch.object(solarEngineering.gridlabd, "runInFilesystem", side_effect=self.recorders) as solver:
+            solarEngineering.runForeground(self.model, test_mode=True)
         out = json.loads(self.results.read_text())
         self.assertEqual(solver.call_count, 2)
         self.assertEqual(out["numOfFeeders"], 2)
@@ -130,8 +129,8 @@ class GridlabMultiResultsTests(unittest.TestCase):
         self.assertIn("feeder tree", out["failures"]["feeder_invalid"]["stderr"])
 
     def test_notification_failure_preserves_results(self):
-        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders), \
-                patch.object(multi.web, "_send_email", side_effect=OSError("offline")) as notify:
-            multi.runForeground(self.model, recipient="owner@example.invalid")
+        with patch.object(solarEngineering.gridlabd, "runInFilesystem", side_effect=self.recorders), \
+                patch.object(solarEngineering.web, "_send_email", side_effect=OSError("offline")) as notify:
+            solarEngineering.runForeground(self.model, recipient="owner@example.invalid")
         notify.assert_called_once()
         self.assertEqual(json.loads(self.results.read_text())["numOfFeeders"], 2)

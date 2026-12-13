@@ -65,7 +65,7 @@ def checkFeederEngine(modelDir, modelType, selected=None):
 	''' Raise a clear error when a feeder in modelDir is in a format the model does not take.
 	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
 	it takes in feederFormats; feeders of unclear format are allowed. '''
-	model = getattr(omf.models, modelType, None)
+	model = omf.models.get_model(modelType)
 	engine = getattr(model, 'feederEngine', None)
 	# A comparison validates each feeder inside its own run so one failure leaves the others usable.
 	if engine is None or getattr(model, 'checksFeedersIndividually', False):
@@ -115,22 +115,23 @@ def heavyProcessing(modelDir, test_mode=False):
 		inputDict.pop('runTime', None)
 		# Place run start time.
 		inputDict['runStartTime'] = startTime.isoformat()
+		model = omf.models.get_model(inputDict.get('modelType'))
+		if model is None:
+			raise ValueError('Unknown model type.')
 		# Estimate runtime if possible.
 		try:
-			inputDict['runtimeEst_min'] = getattr(omf.models, inputDict['modelType']).runtimeEstimate(modelDir)
+			inputDict['runtimeEst_min'] = model.runtimeEstimate(modelDir)
 		except:
 			pass
 		_saveRunInputs(inputPath, inputDict)
 		# Stop early with a clear message if a feeder here was built for the other simulation engine.
 		checkFeederEngine(modelDir, inputDict['modelType'], inputDict.get('feederName1'))
-		# Get the function and run it.
-		work = getattr(omf.models, inputDict['modelType']).work
-		outData = work(modelDir, inputDict)
+		outData = model.work(modelDir, inputDict)
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
-		# Write output. A merged model type is an alias of its host, so use the host's file names.
-		modelType = getattr(omf.models, inputDict["modelType"]).modelName
+		# Always hash the module and template that produced the results.
+		modelType = model.modelName
 		# Record the model version with the results.
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
@@ -240,9 +241,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		deepPath, modelOwner = pSplit(modelPath)
 		inJson["modelName"] = modelName
 		inJson["user"] = modelOwner
-		# A merged model type is an alias of its host, so render with the host's template and files.
-		modelType = getattr(omf.models, inJson["modelType"]).modelName
-		template = getattr(omf.models, modelType).template
+		model = omf.models.get_model(inJson.get("modelType"))
+		if model is None:
+			raise ValueError('Unknown model type.')
+		modelType, template = model.modelName, model.template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
 		with open(pJoin(_myDir, modelType+".html")) as f:

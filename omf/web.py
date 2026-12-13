@@ -676,15 +676,6 @@ def _is_storable_username(name):
 DOC_PATH_ALIASES = {
 	"Other-~-Walkthrough-of-a-Solar-Analysis": "Models-~-solarEngineering",
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
-	"Models-~-faultAnalysis": "Models-~-voltageDrop",
-	"Models-~-cvrStatic": "Models-~-cvrDynamic",
-	"Models-~-solarSunda": "Models-~-solarFinancial",
-	"Models-~-storageArbitrage": "Models-~-storagePeakShave",
-	"Models-~-storageDeferral": "Models-~-storagePeakShave",
-	"Models-~-forecastTool": "Models-~-forecastLoad",
-	"Models-~-microgridControl": "Models-~-restoration",
-	"Models-~-derConsumer": "Models-~-derUtilityCost",
-	"Models-~-vbatStacked": "Models-~-vbatDispatch",
 }
 
 
@@ -702,6 +693,12 @@ def _normalize_doc_path(doc_path):
 	root, ext = os.path.splitext(doc_path)
 	if root in DOC_PATH_ALIASES:
 		return DOC_PATH_ALIASES[root] + ext
+	if root.startswith("Models-~-"):
+		name = root.removeprefix("Models-~-")
+		model = models.get_model(name)
+		# Keep a dedicated comparison guide when it exists.
+		if model and name != model.modelName and not Path(_omfDir, "docs", root + ".md").is_file():
+			return "Models-~-" + model.modelName + ext
 	return doc_path
 
 
@@ -812,19 +809,12 @@ def _render_login_catalog():
 	return html.replace('<img ', '<img loading="lazy" ')
 
 
-@lru_cache(maxsize=1)
-def _get_valid_model_types():
-	'''Return the set of valid model type names (computed once, cached).'''
-	return frozenset(
-		name for name in dir(models)
-		if not name.startswith('_') and hasattr(getattr(models, name), 'new'))
-
-
 def _get_model_module(model_type):
-	'''Safely resolve a model module name, preventing CWE-470 unsafe reflection.'''
-	if model_type not in _get_valid_model_types():
+	"""Only registered models can handle a request."""
+	model = models.get_model(model_type)
+	if model is None:
 		abort(400)
-	return getattr(models, model_type)
+	return model
 
 
 def _get_model_metadata(owner, model_name):
@@ -1557,7 +1547,7 @@ def showModel(owner, modelName):
 	try:
 		modelType = _get_model_metadata(owner, modelName).get('modelType', '')
 		try:
-			thisModel = _get_model_module(modelType if isinstance(modelType, str) else '')
+			thisModel = _get_model_module(modelType)
 		except BadRequest:
 			return render_template('modelLoadError.html', modelName=modelName, unavailable=True), 400
 		return thisModel.renderTemplate(
@@ -1577,7 +1567,9 @@ def showModel(owner, modelName):
 def newModel(modelType, modelName):
 	''' Create a new model with given name. '''
 	modelDir = path_manager.join("data", "Model", User.cu(), modelName)
-	thisModel = _get_model_module(modelType)
+	create = models.get_constructor(modelType)
+	if create is None:
+		abort(400)
 	# A second tab can submit the same name after the browser's availability check.
 	# Initialize out of sight so a failed setup cannot leave a partial model.
 	import tempfile
@@ -1587,7 +1579,7 @@ def newModel(modelType, modelName):
 	os.makedirs(parent, exist_ok=True)
 	with tempfile.TemporaryDirectory(prefix='.new-', dir=parent) as staging:
 		pending = os.path.join(staging, os.path.basename(modelDir))
-		if thisModel.new(pending) is False or not os.path.isfile(os.path.join(pending, 'allInputData.json')):
+		if create(pending) is False or not os.path.isfile(os.path.join(pending, 'allInputData.json')):
 			return 'Unable to initialize this model', 500
 		try:
 			os.rename(pending, modelDir)
@@ -3405,7 +3397,7 @@ def displayOmdMap(owner, modelName, feederNum):
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	omd = _read_editor_file(feeder_filepath)
 	# Show which simulation engine the model runs, the feeder formats it takes, and the engine this feeder was built for.
-	model = getattr(models, feeder_dict.get('modelType', ''), None)
+	model = models.get_model(feeder_dict.get('modelType'))
 	model_engine = getattr(model, 'feederEngine', None)
 	model_formats = getattr(model, 'feederFormats', None)
 	feeder_format = models.__neoMetaModel__.feederFormat(omd)
@@ -3625,34 +3617,18 @@ def root():
 			mod["modelType"] = key_vals.get("modelType","")
 			creation = key_vals.get("created","")
 			try:
-				mod["status"] = getattr(models, mod["modelType"]).getStatus(modPath)
+				mod["status"] = models.get_model(mod["modelType"]).getStatus(modPath)
 				mod["created"] = creation.split('.', 1)[0]
 				# mod["editDate"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(os.stat(modPath).st_ctime))
-			except: # the model type was deprecated, so the getattr will fail.
+			except (AttributeError, OSError, ValueError):  # Unknown or unreadable study.
 				mod["created"] = creation
 				mod["status"] = "stopped"
 				mod["editDate"] = "N/A"
 	safe_models.sort(key=lambda x:x.get('created',''), reverse=True)
 	allModels = safe_models
-	# Get tooltips for model types.
-	modelTips = {}
-	for name in [x for x in dir(models) if not x.startswith('_')]:
-		try:
-			modelTips[name] = getattr(models, name).tooltip
-		except:
-			pass
-	# Generate list of model types.
-	modelNames = []
-	for modelName in [x for x in dir(models) if not x.startswith('_')]:
-		thisModel = getattr(models, modelName)
-		hideFlag = thisModel.__dict__.get('hidden', False)
-		#HACK: support for old underscore hiding.
-		hideChar = modelName.startswith('_')
-		# A merged model type stays importable under its old name so saved models open; list only the host.
-		isAlias = getattr(thisModel, 'modelName', modelName) != modelName
-		if not(hideFlag or hideChar or isAlias):
-			modelNames.append(modelName)
-	modelNames.sort()
+	# Saved model types resolve to their hosts but do not add menu entries.
+	modelNames = sorted(name for name, model in models.MODELS.items() if not getattr(model, 'hidden', False))
+	modelTips = {name: getattr(models.MODELS[name], 'tooltip', '') for name in modelNames}
 	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips, releaseLabel=_release_label())
 
 
