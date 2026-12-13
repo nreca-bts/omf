@@ -161,6 +161,14 @@ bus2,2,0.33,0.44
 
 **Maximum kW Tested** (`modelBasedHCMaxTestKw`, default 50000 kW) := The largest generator size tried at each bus. Must be a whole number. If no violation occurs at this size, the bus is reported at this value even though its true hosting capacity may be higher.
 
+**Test Inverter Control** (`inverterControl`) applies only to the added OpenDSS trial generator. The default, `fixed`, preserves unity power factor for existing studies. **Inverter kVA / Available kW** (`inverterKvaRatio`, default 1.1, range 1–2) sizes the inverter for each trial with voltage controls enabled.
+
+- **Volt–VAR** (`voltVar`) uses the IEEE 1547-2018 Category B curve. It supplies 44% of rated kVA as kvar below 0.92 pu, decreases linearly to zero at 0.98 pu, remains zero through 1.02 pu and increases absorption linearly to 44% at 1.08 pu and above.
+- **Volt–watt** (`voltWatt`) reduces available active power linearly from 100% at 1.06 pu to an assumed 20% at 1.10 pu and above. This mode uses zero kvar. Its response begins above the 1.05 pu limit, so it alone cannot clear an overvoltage at a feasible operating point.
+- **Volt–VAR and volt–watt** (`voltVarWatt`) applies both curves. Reactive power has priority within the apparent power rating.
+
+Each trial iterates OpenDSS on mean local phase voltage until the requested change in complex power is within 0.001% of available kW. The voltage screen still checks individual phases throughout the circuit. A trial that fails to settle within 30 solves leaves the bus in the list of unsolved buses. To compare controls, run the same feeder and maximum kW first with unity power factor and then with volt–VAR. Compare both the voltage and thermal flags because reactive absorption can raise current.
+
 ### Downline Load Inputs <br />
 
 **Apply Downline Hosting Capacity Algorithm** (`runDownlineAlgorithm`, default On) := Select On to run the downline load estimate. The algorithm relies on the circuit; no other inputs are needed.
@@ -198,7 +206,7 @@ Data table of value outputs from the MoHCA algorithm based on AMI data. Columns:
 
 ### Model-Based Outputs
 
-The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a unity power factor generator on the energized phases at that bus. The trial uses a delta connection on three-phase buses where all loads use delta, and wye elsewhere. Its voltage base is set when OpenDSS creates the generator so the trial delivers the requested power on secondary networks as well as primary feeders. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is an unrounded voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. The trial preserves explicit bus voltage bases and checks both ends of each line against its normal ampacity. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation. OpenDSS resolves the load buses after redirects and edits. The trial generator injects the specified kW even when the circuit uses a generation multiplier (`GenMult`) to scale existing resources.
+The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a trial generator on the energized phases at that bus. The trial uses a delta connection on three-phase buses where all loads use delta, and wye elsewhere. Its voltage base is set when OpenDSS creates the generator so the trial delivers the requested power on secondary networks as well as primary feeders. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is an unrounded voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. The trial preserves explicit bus voltage bases and checks both ends of each line against its normal ampacity. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation. OpenDSS resolves the load buses after redirects and edits. The generation multiplier (`GenMult`) for existing resources leaves the trial generator's available kW unchanged.
 
 The runtime of the model-based calculation is shown first.
 
@@ -212,6 +220,7 @@ Data table of value outputs from the Model Based or Traditional Hosting Capacity
 * `reached_max`: True when a violation was found at or below Maximum kW Tested. False when no violation occurred up to Maximum kW Tested; `max_kw` then equals Maximum kW Tested and the true hosting capacity is at least that value.
 * `thermally_limited`: True when the limiting violation was an overload.
 * `voltage_limited`: True when the limiting violation was a voltage above 1.05 pu.
+* For voltage controls, `max_kw` is the available kW at the largest feasible trial. The report and CSV also give the settled injection (`kw`, `kvar`), mean terminal voltage (`pu`), `curtailed_kw` and solver `iterations` at that size. Negative kvar means absorption. When no positive trial is feasible, the voltage is blank and the iteration count is zero.
 
 ![ModelBasedDataTable](images/hostingCapacity_modelBasedDataTable.png) <br />
 
@@ -232,7 +241,7 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (Sandia or
 * Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
 * Protection, fault current, substation and transmission impacts are not checked.
 * The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
-* The model-based test generator uses the energized phases at the selected bus and unity power factor. The DG Power Factor and volt-VAR inputs apply only to the Sandia AMI method.
+* Model-based controls simulate steady-state inverter response. They omit dynamic response, ride-through and certification tests. The DG Power Factor and custom volt-VAR inputs under AMI apply only to the Sandia method. The search assumes a single transition from feasible to violating sizes. Discrete control changes may produce other feasible intervals.
 * The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
 * The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
