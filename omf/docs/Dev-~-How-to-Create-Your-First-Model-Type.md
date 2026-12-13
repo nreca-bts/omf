@@ -142,4 +142,4 @@ loadShape = [float(x) for x in inputText(modelDir, inputDict, "loadShapeDataFile
 path = inputPath(modelDir, inputDict, "loadShapeDataFileName")
 ```
 
-Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the chooser's View, Edit and Clear buttons.
+Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the **File** menu.

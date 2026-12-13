@@ -51,7 +51,7 @@ The three Attack Agent files have no default, because the OMF repository has no 
 | Train? | `trainAgent` | No | Whether to run PyCIGAR in training mode instead of a test run. |
 | Learning Algorithm | `learningAlgorithm` | None | Placeholder ("Algorithm 1", "Algorithm 2"). The code does not read this value. |
 
-Each file input has **Choose File**, **View**, **Edit** and **Clear** buttons (see [File Inputs](Other-~-File-Inputs.md)). A chosen file is stored in the model folder when you click **Run Model**, and the name box shows its original name. The attack files are optional: for each one that is not stored, the OMF passes `None` to PyCIGAR in place of its path. The defense agent list comes from the hidden field `defenseAgentNames`, and the circuit file name passed to PyCIGAR comes from the hidden field `circuitFilename` (default `ieee37_LBL.dss`).
+Each input’s **File** menu contains **Choose File**, **View**, **Edit** and **Clear** (see [File Inputs](Other-~-File-Inputs.md)). A chosen file is stored in the model folder when you click **Run Model**, and the name box shows its original name. The attack files are optional: for each one that is not stored, the OMF passes `None` to PyCIGAR in place of its path. The defense agent list comes from the hidden field `defenseAgentNames`, and the circuit file name passed to PyCIGAR comes from the hidden field `circuitFilename` (default `ieee37_LBL.dss`).
 
 The read-only fields Model Type, Created, User and (after a run) Run Time are filled in by the OMF. Model Name accepts only letters, digits, underscores and spaces.
 

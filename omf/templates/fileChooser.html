@@ -22,16 +22,15 @@ text there on the next Run. View, Edit and Clear let the user check, change or r
 {%- set name = allInputDataDict[name_id] or (not allInputDataDict[data_file_name_id] and legacy is not none and legacy != '' and stored) or '' -%}
 <div class="omfFileChooser" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
 	<input id="{{ file_input_id }}" name="{{ stored }}" type="file" accept="{{ accept }}" style="display:none" onchange="omfFileChooser.choose(this)">
-	<div class="omfFileChooserRow">
-		<label for="{{ file_input_id }}" class="fileButton">Choose File</label>
-		<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name }}" readonly class="uploadFileName">
-		<span class="omfFileChooserEdited" hidden>edited</span>
+	<button type="button" class="omfFileChooserToggle" popovertarget="{{ file_input_id }}-actions" aria-describedby="{{ name_id }}">File</button>
+	<div class="omfFileChooserActions" id="{{ file_input_id }}-actions" popover>
+		<button type="button" data-action="browse">Choose File…</button>
+		<button type="button" data-action="view">View</button>
+		<button type="button" data-action="edit">Edit</button>
+		<button type="button" data-action="clear">Clear</button>
 	</div>
+	<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name }}" readonly class="uploadFileName" placeholder="No file chosen" aria-label="File name">
+	<span class="omfFileChooserEdited" hidden>edited</span>
 	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ stored }}" type="hidden">
-	<div class="omfFileChooserActions">
-		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.view(this)">View</button>
-		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.edit(this)">Edit</button>
-		<button type="button" class="omfFileChooserButton" onclick="omfFileChooser.clear(this)">Clear</button>
-	</div>
 </div>
 {%- endmacro %}
