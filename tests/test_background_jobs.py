@@ -352,6 +352,46 @@ class BackgroundJobTests(unittest.TestCase):
             start.assert_not_called()
             kill.assert_not_called()
 
+    def test_active_simulations_keep_edits_and_conversions_from_replacing_inputs(self):
+        inputs = self.model / 'allInputData.json'
+        inputs.write_text('{"networkName1":"case9","feederName1":"a","fileName1":"case.dss"}')
+        (self.model / 'a.omd').write_text('{"tree":{}}')
+        (self.model / 'source.dss').write_text('new')
+        (self.model / 'case.dss').write_text('original')
+        for marker in ['PPID.txt', 'PID.txt']:
+            path = self.model / marker
+            path.write_text('123')
+            before = {p.name: p.read_bytes() for p in self.model.iterdir()}
+            for route, data in [
+                    ('saveFeeder/owner/tx/a/1', {'feederObjectJson': '{"tree":{"1":{}}}'}),
+                    ('saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'}),
+                    ('loadFile/source.dss/tx/tx/1/owner/owner', {}),
+                    ('renameNetwork/owner/tx/case9/west/1', {}),
+                    ('newBlankFeeder/owner', {'modelName': 'tx'}),
+                    ('removeFeeder/owner/tx/1', {}),
+                    ('gridlabdImport/owner', {'modelName': 'tx', 'glmFile': (io.BytesIO(b'new'), 'a.glm')}),
+                    ('delete/Model/owner/tx', {})]:
+                with self.subTest(marker=marker, route=route):
+                    self.assertEqual(self.post('/' + route, data).status_code, 409)
+                    self.assertEqual({p.name: p.read_bytes() for p in self.model.iterdir()}, before)
+            path.unlink()
+
+    def test_running_import_keeps_its_inputs_and_diagnostics_until_it_finishes(self):
+        (self.model / 'APID.txt').write_text('WORKING')
+        (self.model / 'error.txt').write_text('AMI conversion failure')
+        before = (self.model / 'allInputData.json').read_bytes()
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'), \
+                patch.object(web, 'Process') as convert:
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'})
+            self.assertEqual(response.status_code, 423)
+            result = self.post('/matpowerImport/owner',
+                               {'modelName': 'tx', 'matFile': (io.BytesIO(b'input'), 'network.m')})
+            self.assertEqual(result.status_code, 423)
+            start.assert_not_called()
+            convert.assert_not_called()
+        self.assertEqual((self.model / 'allInputData.json').read_bytes(), before)
+        self.assertEqual((self.model / 'error.txt').read_text(), 'AMI conversion failure')
+
     def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
         inputs = self.model / 'allInputData.json'
         (self.model / 'source.dss').write_text('new circuit')

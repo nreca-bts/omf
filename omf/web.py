@@ -1581,6 +1581,25 @@ def _model_inputs_in_use(model_dir):
 	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
 
 
+def _require_idle_inputs(func):
+	"""A save from another editor tab must not change a running simulation's files."""
+	@wraps(func)
+	def wrapper(owner, **kwargs):
+		model_name = kwargs.get('modelName') or request.form['modelName']
+		if _model_inputs_in_use(path_manager.join('data', 'Model', owner, model_name)):
+			return 'Wait for the model to finish before saving changes.', 409
+		return func(owner=owner, **kwargs)
+	return wrapper
+
+
+# Conversion workers write the same model inputs and share the editor's error files.
+_CONVERSION_MARKERS = ('ZPID.txt', 'APID.txt', 'WPID.txt', 'NPID.txt', 'CPID.txt')
+
+
+def _conversion_pending(model_dir):
+	return any(Path(model_dir, marker).exists() for marker in _CONVERSION_MARKERS)
+
+
 @app.route("/runModel/", methods=["POST"])
 @login_required
 @write_permission_function
@@ -1598,6 +1617,8 @@ def runModel():
 	modelDir = path_manager.join("data", "Model", user, modelName)
 	if _model_inputs_in_use(modelDir):
 		return 'The model is already running', 409
+	if _conversion_pending(modelDir):
+		return 'Wait for the input conversion to finish before running the model.', 423
 	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
 	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
 	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
@@ -1963,11 +1984,7 @@ def checkConversion(modelName, owner):
 				errorString = f.read()
 			return jsonify(error=errorString)
 	# Check for process ID files AFTER checking for error files
-	for filename in ["ZPID.txt", "APID.txt", "WPID.txt", "NPID.txt", "CPID.txt"]:
-		filepath = path_manager.join('data', 'Model', owner, modelName, filename)
-		if os.path.isfile(filepath):
-			return jsonify(exists=True)
-	return jsonify(exists=False)
+	return jsonify(exists=_conversion_pending(path_manager.join('data', 'Model', owner, modelName)))
 
 
 def _conversion_job(marker):
@@ -1978,6 +1995,10 @@ def _conversion_job(marker):
 			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
 			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
 				abort(404)
+			if _model_inputs_in_use(directory):
+				return 'Wait for the model to finish before importing changes.', 409
+			if _conversion_pending(directory):
+				return 'Another conversion is still running', 423
 			path = Path(directory, marker)
 			try:
 				path.touch(exist_ok=False)
@@ -2457,6 +2478,7 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 @app.route("/newSimpleFeeder/<owner>/<modelName>/<int:feederNum>/<writeInput>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newSimpleFeederRequest(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Route handler for creating a simple feeder.'''
 	return _new_simple_feeder(owner, modelName, feederNum, str(writeInput).lower() in ('true', '1'), feederName)
@@ -2481,6 +2503,7 @@ def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networ
 @app.route("/newSimpleNetwork/<owner>/<modelName>/<int:networkNum>/<writeInput>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Route handler for creating a simple network.'''
 	return _new_simple_network(owner, modelName, networkNum, str(writeInput).lower() in ('true', '1'), networkName)
@@ -2489,6 +2512,7 @@ def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, ne
 @app.route("/newBlankFeeder/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newBlankFeeder(owner):
 	'''This function is used for creating a new blank feeder.'''
 	modelName = request.form.get("modelName","")
@@ -2497,7 +2521,7 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+	if _conversion_pending(modelDir):
 		return 'Another import into this model is still running', 423
 	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, json.load(f))
@@ -2507,6 +2531,7 @@ def newBlankFeeder(owner):
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newBlankNetwork(owner):
 	'''This function is used for creating a new blank network.'''
 	modelName = request.form.get("modelName","")
@@ -2515,7 +2540,7 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
+	if _conversion_pending(modelDir):
 		return 'Another import into this model is still running', 423
 	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
 		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, json.load(f))
@@ -2578,7 +2603,7 @@ def _modelFileName(name):
 
 def _cancel_pid_processes(model_dir):
 	'''Kill background processes and remove their PID files.'''
-	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt']:
+	for name in _CONVERSION_MARKERS:
 		pid_path = os.path.join(model_dir, name)
 		try:
 			with locked_open(pid_path) as f:
@@ -2610,6 +2635,7 @@ def _editor_data(field):
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveFeeder(owner, modelName, feederName, feederNum):
 	"""Save feeder data. Also used for cancelling a file import, file conversion, or feeder-load overwrite."""
 	model_dir = path_manager.join("data", "Model", owner, modelName)
@@ -2634,6 +2660,7 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @app.route("/saveFile/<owner>/<modelName>/<fileName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
 	# Validate the file path before changing anything. Check the name PathManager
@@ -2643,8 +2670,6 @@ def saveFile(owner, modelName, fileName):
 		return 'Reserved filename', 400
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
-	if _model_inputs_in_use(model_dir):
-		return 'Wait for the model to finish before saving changes.', 409
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
@@ -2661,6 +2686,7 @@ def saveFile(owner, modelName, fileName):
 @app.route("/saveNetwork/<owner>/<modelName>/<networkName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveNetwork(owner, modelName, networkName, networkNum):
 	''' Save network data. '''
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
@@ -2679,6 +2705,7 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 @app.route("/renameFeeder/<owner>/<modelName>/<oldName>/<newName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def renameFeeder(owner, modelName, oldName, newName, feederNum):
 	''' rename a feeder. '''
 	newName = secure_filename(newName) or 'feeder'
@@ -2696,6 +2723,7 @@ def renameFeeder(owner, modelName, oldName, newName, feederNum):
 @app.route("/renameNetwork/<owner>/<modelName>/<oldName>/<networkName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 	''' rename a network. '''
 	networkName = secure_filename(networkName) or 'network'
@@ -2714,6 +2742,7 @@ def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def removeFeederRequest(owner, modelName, feederNum, feederName=None):
 	''' Remove feeder from web.'''
 	_update_circuit_slot(owner, modelName, 'feeder', feederNum)
@@ -2723,6 +2752,7 @@ def removeFeederRequest(owner, modelName, feederNum, feederName=None):
 @app.route("/loadFeeder/<frfeederName>/<frmodelName>/<modelName>/<int:feederNum>/<frUser>/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 	'''Load a feeder from one model to another.'''
 	if frUser != "public":
@@ -2747,6 +2777,7 @@ def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 @app.route("/loadFile/<frfileName>/<frmodelName>/<modelName>/<int:fileNum>/<frUser>/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 	'''Load a file from one model to another.'''
 	if frUser != "public":
@@ -2775,6 +2806,7 @@ def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 @app.route("/cleanUpFeeders/<owner>/<modelName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def cleanUpFeeders(owner, modelName):
 	'''Go through allInputData and fix feeder Name keys'''
 	allInput = _get_model_metadata(owner, modelName)
@@ -2800,6 +2832,7 @@ def cleanUpFeeders(owner, modelName):
 @app.route("/removeNetwork/<owner>/<modelName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def removeNetworkRequest(owner, modelName, networkNum):
 	'''Remove network from web.'''
 	_update_circuit_slot(owner, modelName, 'network', networkNum)
@@ -3030,6 +3063,7 @@ def check_zillow_houses():
 @app.route("/anonymizeTran/<owner>/<networkName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def anonymizeTran(owner, networkName):
 	"""
 	Perform anonymize tran processing for OMF helper-library workflows.
@@ -3201,6 +3235,7 @@ def redisplayGrid():
 @app.route('/saveCommsMap/<owner>/<modelName>/<feederName>/<int:feederNum>', methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveCommsMap(owner, modelName, feederName, feederNum):
 	# Validate feederName before passing to comms.saveOmc (which uses os.path.join)
 	"""
@@ -3384,7 +3419,7 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
-			if models.__neoMetaModel__.getStatus(model_dir) == 'running':
+			if _model_inputs_in_use(model_dir):
 				return 'Cancel the run before deleting this model', 409
 			_cancel_pid_processes(model_dir)
 			model_metadata = _get_model_metadata(owner, objectName)
