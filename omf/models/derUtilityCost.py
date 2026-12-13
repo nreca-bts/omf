@@ -562,6 +562,23 @@ def work(modelDir, inputDict):
 	else:
 		generator = np.zeros_like(demand)
 
+	# REopt rounds the two load-serving series independently to 3 decimals.
+	# Together they can exceed the unrounded site load by up to one watt.
+	# Neither delivery can sell energy to the grid in this scenario.
+	tolerance = .001 + 1e-8
+	if any(np.any(series < -tolerance) for series in (BESS, generator, grid_charging_BESS, grid_to_load)):
+		raise RuntimeError('REopt returned a negative power flow for a one-way delivery.')
+	BESS = np.maximum(0., BESS)
+	generator = np.maximum(0., generator)
+	grid_charging_BESS = np.maximum(0., grid_charging_BESS)
+	supplied = BESS + generator
+	if np.any(supplied > demand + tolerance):
+		raise RuntimeError('REopt supplied more energy to the load than the site consumed.')
+	# Allocate any rounding adjustment in proportion to reported deliveries.
+	over = supplied > demand
+	BESS[over] *= demand[over] / supplied[over]
+	generator[over] = demand[over] - BESS[over]
+
 	########################################################################################################################
 	## Run omf.models.vbatDispatch to model the thermal DERs (e.g. AC, HP, WH)
 	########################################################################################################################
@@ -1004,7 +1021,10 @@ def work(modelDir, inputDict):
 			# by total generator output, including energy sent to the battery or grid.
 			gen = reoptResults['Generator']
 			annualFuelCost = gen['year_one_fuel_cost_before_tax']
-			production = generator + gen.get('electric_to_storage_series_kw', 0) + gen.get('electric_to_grid_series_kw', 0)
+			production = generator.copy()
+			for key in ('electric_to_storage_series_kw', 'electric_to_grid_series_kw'):
+				if gen.get(key):
+					production += _dispatch_series(reoptResults, 'Generator', key)
 			monthlyProduction = np.array([production[start:stop].sum() for start, stop in monthHours])
 			if monthlyProduction.sum() > 0:
 				monthly_fuel_cost = annualFuelCost * monthlyProduction / monthlyProduction.sum()

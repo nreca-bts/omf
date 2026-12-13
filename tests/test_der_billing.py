@@ -34,6 +34,22 @@ class BillingTests(unittest.TestCase):
                     patch.object(model.go.Figure, 'write_html'):
                 return model.work(path, inputs)
 
+    def test_rounded_generator_output_cannot_create_a_bill_credit_for_export(self):
+        # REopt rounds series separately to 3 decimals. Covering a 1.0006 kW
+        # load with a generator can result in a reported 1.001 kW to load.
+        load = np.full(8760, 1.0006)
+        bill = self.bill(der, load, np.full(8760, 1.001), None)
+        self.assertEqual(bill['monthlyAdjustedPeakDemand'], [0] * 12)
+        self.assertEqual(bill['monthlyAdjustedEnergyConsumptionCost'], [0] * 12)
+        self.assertAlmostEqual(sum(bill['monthlyEnergyConsumptionCost']),
+                               bill['savings_consumption_GEN_allyears'][0])
+
+    def test_excess_discharge_and_negative_grid_charge_rejected(self):
+        load = np.full(8760, 1.)
+        for output, charge in [(2., 0.), (0., -1.)]:
+            with self.subTest(output=output), self.assertRaisesRegex(RuntimeError, 'REopt'):
+                self.bill(der, load, np.full(8760, output), None, charge=np.full(8760, charge))
+
     def test_hour_crossing_a_tier_boundary_is_split_and_february_resets(self):
         load = np.zeros(8760)
         load[[0, 1, 744]] = [9, 6, 9]
