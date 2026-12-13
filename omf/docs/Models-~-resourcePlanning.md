@@ -4,7 +4,7 @@ Use **resourcePlanning** to estimate the hours when a generation portfolio may f
 
 ### Run a study
 
-1. Start with the synthetic profile. The 12 existing units each supply 10 MW when available. The 10 MW of renewable capacity produces only 1.5 MW in the 110 MW peak period.
+1. Start with the synthetic profile in `omf/static/examples/resource-planning/annual-demand-renewable-profile.csv`. The 12 existing units each supply 10 MW when available. The 10 MW of renewable capacity produces only 1.5 MW in the 110 MW peak period.
 2. Replace the profile with a CSV headed `hours,demand_MW,renewable_pu`. Each row is an hour or group of hours with coincident demand and renewable output. Enter positive whole hours totaling 8,760. Renewable output per MW must be between 0 and 1. Use one common profile for existing and proposed renewables.
 3. Enter unit availability assumptions as **forced outage percentages**, variable generation costs and the annual cost of owning a kW of new capacity. Include financing and fixed operation costs in that annual price. Block limits apply to the entire horizon. Set either limit to zero to exclude that technology.
 4. Set the maximum expected shortage hours per year and the value of lost load. Run the study. The default adds 10 MW of firm capacity in year one. Experiment with the outage rates and growth, then compare the discounted cost and shortage hours in the two tables. If no portfolio meets the limit, the report identifies the first infeasible year and still shows the existing fleet.

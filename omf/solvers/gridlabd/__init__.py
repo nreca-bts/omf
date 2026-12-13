@@ -51,17 +51,17 @@ def _install_gridlabd_if_missing():
 		return
 	if _gridlabd_on_path():
 		return
-	source_dir = os.path.abspath(pJoin(os.path.dirname(__file__), "..", "..", ".."))
+	installers = pJoin(os.path.dirname(__file__), "..", "..", "deployment", "installers")
 	system = platform.system()
 	print("GridLAB-D was not found on PATH; attempting bundled GridLAB-D install.")
 	if system == "Windows":
-		installer = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.exe")
+		installer = pJoin(installers, "gridlabd-4.0_RC1.exe")
 		if not os.path.exists(installer):
 			print("Bundled GridLAB-D installer not found:", installer)
 			return
 		_run_gridlabd_installer([installer, "/silent"])
 	elif system == "Darwin":
-		dmg = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.dmg")
+		dmg = pJoin(installers, "gridlabd-4.0_RC1.dmg")
 		if not os.path.exists(dmg):
 			print("Bundled GridLAB-D installer not found:", dmg)
 			return
@@ -72,7 +72,7 @@ def _install_gridlabd_if_missing():
 			finally:
 				_run_gridlabd_installer(["sudo", "hdiutil", "detach", volume])
 	elif system == "Linux":
-		rpm = pJoin(source_dir, "omf", "static", "gridlabd-4.0.0-1.el6.x86_64.rpm")
+		rpm = pJoin(installers, "gridlabd-4.0.0-1.el6.x86_64.rpm")
 		if not os.path.exists(rpm):
 			print("Bundled GridLAB-D installer not found:", rpm)
 			return

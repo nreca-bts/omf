@@ -15,8 +15,8 @@
 			#bindingConstraintsTable {overflow-y:visible !important; max-height:none !important;}
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
 			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})

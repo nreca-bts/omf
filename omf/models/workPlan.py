@@ -390,7 +390,7 @@ def new(modelDir):
 		'created': str(datetime.datetime.now()),
 		'feederName1': 'iowa240.clean.dss',
 		'newLoadsDataFileName': 'input_newLoads.csv',
-		'newLoadsUIDisplay': 'input_newLoads.csv',
+		'newLoadsUIDisplay': 'planned-load-additions-2027-2034.csv',
 		'baseYear': '2026',
 		'loadGrowth': '2',
 		'longRangeGrowth': '',
@@ -409,7 +409,7 @@ def new(modelDir):
 		'transformerCost': '50',
 		'regulatorCost': '70000',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'newLoadsDataFileName': 'workPlan/input_newLoads.csv'})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'newLoadsDataFileName': 'work-plan/planned-load-additions-2027-2034.csv'})
 	try:
 		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240.clean.dss.omd'), Path(modelDir, 'iowa240.clean.dss.omd'))
 	except:

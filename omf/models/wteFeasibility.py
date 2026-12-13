@@ -643,16 +643,16 @@ def new(modelDir):
 		'latitude': '39.969753', ## Brighton, CO
 		'longitude': '-104.812599', ## Brighton, CO
 		'year': '2018',
-		'fileName': 'example_load_utility_kW_2018.csv',
+		'fileName': 'utility-hourly-load-2018-kw.csv',
 		'demandCurveDataFileName': 'input_demandCurve.csv',
 		'useWholesaleJSONBool': False,
-		'wholesaleRateCurveFileName': 'example_TODrate66a13566e90ecdb7d40581d2.csv',
+		'wholesaleRateCurveFileName': 'wholesale-time-of-day-prices.csv',
 		'wholesaleRateCurveDataFileName': 'input_wholesaleRateCurve.csv',
-		'wholesaleRateStructureFileName': 'example_TODrate66a13566e90ecdb7d40581d2.json',
+		'wholesaleRateStructureFileName': 'wholesale-time-of-day-tariff.json',
 		'wholesaleRateStructureDataFileName': 'input_wholesaleRateStructure.json',
-		'monthlyDemandChargesFileName': 'example_utility_monthly_demand_charges.csv',
+		'monthlyDemandChargesFileName': 'monthly-demand-charges-50-usd-per-kw.csv',
 		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
-		'gasProductionFileName': 'example_gas_production.csv',
+		'gasProductionFileName': 'hourly-gas-production-cubic-feet.csv',
 		'gasProductionCurveDataFileName': 'input_gasProductionCurve.csv',
 
 		'gasProductionCost': 0.50,
@@ -680,11 +680,11 @@ def new(modelDir):
 	}
 
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'demandCurveDataFileName': 'wteFeasibility/example_load_utility_kW_2018.csv',
-		'wholesaleRateCurveDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv',
-		'wholesaleRateStructureDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json',
-		'monthlyDemandChargesDataFileName': 'wteFeasibility/example_utility_monthly_demand_charges.csv',
-		'gasProductionCurveDataFileName': 'wteFeasibility/example_gas_production.csv'})
+		'demandCurveDataFileName': 'waste-to-energy/utility-hourly-load-2018-kw.csv',
+		'wholesaleRateCurveDataFileName': 'shared/wholesale-time-of-day-prices.csv',
+		'wholesaleRateStructureDataFileName': 'shared/wholesale-time-of-day-tariff.json',
+		'monthlyDemandChargesDataFileName': 'shared/monthly-demand-charges-50-usd-per-kw.csv',
+		'gasProductionCurveDataFileName': 'waste-to-energy/hourly-gas-production-cubic-feet.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

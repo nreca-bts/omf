@@ -4,8 +4,8 @@
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	{% if peak %}<script src="{{pathPrefix}}/static/highcharts-more.src.js"></script>{% endif %}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	{% if peak %}<script src="{{pathPrefix}}/static/vendor/highcharts/4.2.7/highcharts-more.src.js"></script>{% endif %}
 </head>
 <body>
 	{{ omfModelTitle }}

@@ -42,8 +42,8 @@ def new(modelDir):
 	"""Use synthetic coincident periods totaling a non-leap year."""
 	inputs = {key: str(field[1]) for key, field in FIELDS.items()}
 	inputs.update(modelType=modelName, profileDataFileName='input_resourceProfile.csv',
-		profileUIDisplay='input_resourceProfile.csv')
-	return meta.new(modelDir, inputs, files={'profileDataFileName': 'resourceProfile.csv'})
+		profileUIDisplay='annual-demand-renewable-profile.csv')
+	return meta.new(modelDir, inputs, files={'profileDataFileName': 'resource-planning/annual-demand-renewable-profile.csv'})
 
 
 def _inputs(modelDir, inputs):

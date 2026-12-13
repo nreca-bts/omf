@@ -315,11 +315,11 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	omfHeadersTemplate = '''
 		<title>Open Modeling Framework - {{allInputDataDict.modelType}} - {{allInputDataDict.modelName}}</title>
 		<meta charset="utf-8">
-		<link href="{{pathPrefix}}/static/omf.css" type="text/css" rel="stylesheet"/>
-		<link rel="shortcut icon" href="{{pathPrefix}}/static/favicon.ico">
+		<link href="{{pathPrefix}}/static/css/omf.css" type="text/css" rel="stylesheet"/>
+		<link rel="shortcut icon" href="{{pathPrefix}}/static/images/favicon.ico">
 		{% if modelStatus == "running" %}<meta http-equiv="refresh" content="5"/>{% endif %}
-		<script type="text/javascript" src="{{pathPrefix}}/static/omf.js"></script>
-		<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/js/omf.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/vendor/jquery/jquery-1.9.1.js"></script>
 		<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>currentUser={{loggedInUser | tojson}}</script>
@@ -423,7 +423,7 @@ def getStatus(modelDir):
 
 def new(modelDir, defaultInputs, files=None):
 	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
-	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
+	<x>DataFileName key to its default file under omf/static/examples, which is copied into modelDir under
 	the name defaultInputs gives that key; a missing file or key raises. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
@@ -435,7 +435,7 @@ def new(modelDir, defaultInputs, files=None):
 	except:
 		return False
 	for key, source in (files or {}).items():
-		shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+		shutil.copyfile(pJoin(_omfDir, 'static', 'examples', source), pJoin(modelDir, defaultInputs[key]))
 	return not alreadyThere
 
 def inputPath(modelDir, inputDict, key):

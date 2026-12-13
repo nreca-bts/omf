@@ -13,8 +13,8 @@ import omf
 def cleanList(inList):
 	goodSuffixes = ['py','js','htm','html']
 	prefix = pathlib.Path(omf.omfDir)
-	libraries = [prefix / 'static/d3.v3.js', prefix / 'static/highcharts.src.js', prefix / 'static/jquery-1.9.1.js']
-	return [x for x in inList if (x.split('.')[-1] in goodSuffixes and x not in libraries)]
+	vendor = prefix / 'static/vendor'
+	return [x for x in inList if x.split('.')[-1] in goodSuffixes and vendor not in pathlib.Path(x).parents]
 
 def lineCount(fileName):
 	lines = 0

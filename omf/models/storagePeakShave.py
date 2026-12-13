@@ -438,7 +438,7 @@ def _prediction(modelDir, ind, out):
 			training_only = archive.attrs.get('omf_training_only_scaling', False)
 		features, load = fc.backtest_features(df) if training_only else fc.makeUsefulDf(df)
 		# Modern Keras cannot deserialize the legacy initializers in the packaged network.
-		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'NCENT.h5'), shallow=False):
+		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'forecasting/north-central-load-model.h5'), shallow=False):
 			model = keras.Sequential([
 				keras.Input(shape=(77,)),
 				*[keras.layers.Dense(77, activation='relu') for _ in range(5)],
@@ -458,7 +458,7 @@ def _prediction(modelDir, ind, out):
 		out['timestamps'] = ((study - pd.Timestamp('1970-01-01', tz=study.dt.tz)) // pd.Timedelta(milliseconds=1)).tolist()
 	return load.iloc[-8760:].tolist(), predictions, study
 
-def new(modelDir, **inputs):
+def new(modelDir, demandExample='loads/texas-hourly-demand.csv', **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
 	defaultInputs = {
 		'mode': 'peakShave',
@@ -471,7 +471,7 @@ def new(modelDir, **inputs):
 		'modelType': modelName,
 		'chargeRate': '5',
 		'demandCurveDataFileName': 'input_demandCurve.csv',
-		'fileName': 'Texas_1yr_Load.csv',
+		'fileName': os.path.basename(demandExample),
 		# 'dispatchStrategy': 'prediction', 
 		'dispatchStrategy': 'optimal', 
 		'cellCost': '7140',
@@ -486,17 +486,17 @@ def new(modelDir, **inputs):
 		'batteryCycleLife': '5000',
 		# required if dispatch strategy is custom
 		'customDispatchStrategyDataFileName': 'input_customDispatchStrategy.csv',
-		'fileNameOther': 'dispatchStrategy.csv',
+		'fileNameOther': 'hourly-dispatch-schedule.csv',
 		# forecast
 		'epochs': '1',
 		'newModel': "False",
 		'modelDataFileName': 'input_model.h5',
-		'modelFileName': 'NCENT.h5',
-		'histFileName': 'Texas_17yr_TempAndLoad.csv',
+		'modelFileName': 'north-central-load-model.h5',
+		'histFileName': 'texas-hourly-load-temperature-2002-2018.csv',
 		'histCurveDataFileName': 'input_histCurve.csv',
 		# arbitrage
 		'priceCurveDataFileName': 'input_priceCurve.csv',
-		'priceFileName': 'priceCurve_Copy.csv',
+		'priceFileName': 'hourly-prices.csv',
 		'chargePriceThreshold': '0.07',
 		'dischargePriceThreshold': '0.15',
 		# deferral
@@ -506,20 +506,19 @@ def new(modelDir, **inputs):
 		'carryingCost': '7',
 		'yearsToReplace': '2',
 		**inputs}
-	# The demand curve is the test file that fileName names, so a test can choose another.
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'demandCurveDataFileName': defaultInputs['fileName'],
-		'customDispatchStrategyDataFileName': 'dispatchStrategy.csv',
-		'modelDataFileName': 'NCENT.h5',
-		'histCurveDataFileName': 'Texas_17yr_TempAndLoad.csv',
-		'priceCurveDataFileName': 'priceCurve_Copy.csv'})
+		'demandCurveDataFileName': demandExample,
+		'customDispatchStrategyDataFileName': 'storage/hourly-dispatch-schedule.csv',
+		'modelDataFileName': 'forecasting/north-central-load-model.h5',
+		'histCurveDataFileName': 'forecasting/texas-hourly-load-temperature-2002-2018.csv',
+		'priceCurveDataFileName': 'storage/hourly-prices.csv'})
 
 @neoMetaModel_test_setup
 def _tests():
 	''' Run the default peak shaving, then the examples that the retired storageArbitrage and storageDeferral models ran by default. '''
 	examples = [('', {}, 'benefitMonthly'),
-		(' Arbitrage', {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'FrankScadaValidCSV_Copy.csv'}, 'benefitNet'),
-		(' Deferral', {'mode': 'deferral', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'negativeDemand.csv', 'transformerThreshold': '6.3'}, 'numOfBatteries')]
+		(' Arbitrage', {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'demandExample': 'scada/frank-demand-2011-hourly.csv'}, 'benefitNet'),
+		(' Deferral', {'mode': 'deferral', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'demandExample': 'storage/negative-demand-deferral.csv', 'transformerThreshold': '6.3'}, 'numOfBatteries')]
 	for suffix, inputs, result in examples:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.

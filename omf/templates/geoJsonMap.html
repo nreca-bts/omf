@@ -10,10 +10,10 @@
 		<script src='https://unpkg.com/leaflet@1.0.3/dist/leaflet.js' integrity='sha512-A7vV8IFfih/D732iSSKi20u/ooOfj/AGehOKq0f4vLT1Zr2Y+RX7C+w8A1gaSasGtRUZpF/NZgzSAu4/Gc41Lg=='
 		 crossorigin=''></script>
 		<script src="https://unpkg.com/esri-leaflet@2.5.0/dist/esri-leaflet.js" integrity="sha512-ucw7Grpc+iEQZa711gcjgMBnmd9qju1CICsRaryvX7HJklK0pGl/prxKvtHwpgm5ZHdvAil7YPxI1oWPOWK3UQ==" crossorigin=""></script>
-		<script type="text/javascript" src="/static/omf.js"></script>
-		<link rel="stylesheet" href="/static/omf.css" />
-		<link rel="shortcut icon" href="/static/favicon.ico" />
-		<script type='text/javascript' src='/static/jquery-1.9.1.js'></script>
+		<script type="text/javascript" src="/static/js/omf.js"></script>
+		<link rel="stylesheet" href="/static/css/omf.css" />
+		<link rel="shortcut icon" href="/static/images/favicon.ico" />
+		<script type='text/javascript' src='/static/vendor/jquery/jquery-1.9.1.js'></script>
 		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.0.3/leaflet.css" />
 		<script src='https://unpkg.com/@turf/turf@6/turf.min.js'></script>
 	</head>
@@ -207,7 +207,7 @@
 			// If progressType type is spinner create and show the spinner.
 			if (progressType == 'spinner') {
 				spinner = document.createElement('img');
-				spinner.src = '/static/spinner.gif';
+				spinner.src = '/static/images/spinner.gif';
 				progContent.appendChild(spinner);
 				progContent.appendChild(progressText);
 				var cancelBtn = document.createElement('BUTTON');

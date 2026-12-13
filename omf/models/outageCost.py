@@ -1105,16 +1105,16 @@ def new(modelDir):
 		'meterMaxFilter': '100',
 		'durationMinFilter': '120',
 		'durationMaxFilter': '1000000',
-		'outageFileName': 'smartswitch_outagesNew3.csv',
+		'outageFileName': 'olin-barre-outages-named-meters.csv',
 		'gridLinesStr': '100',
 		'faultsGeneratedStr': '1000',
 		'test': 'dependent',
 		'depDist': '0',
 		'outageDataFileName': 'input_outage.csv',
-		'tieFileName': 'testOlinBarreFault.csv',
+		'tieFileName': 'olin-barre-tie-switches.csv',
 		'tieDataFileName': 'input_tie.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew3.csv', 'tieDataFileName': 'testOlinBarreFault.csv'})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'reliability/olin-barre-outages-named-meters.csv', 'tieDataFileName': 'reliability/olin-barre-tie-switches.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
@@ -1123,7 +1123,6 @@ def new(modelDir):
 
 @neoMetaModel_test_setup
 def _tests():
-	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/public/testFiles/smartswitch_Outages.csv', None, '60', '1')
 	# Location
 	"""
 	Run this module's local smoke tests or debugging workflow.

@@ -745,13 +745,14 @@ def _testingPlot():
 @neoMetaModel_test_setup
 def _tests():
 	''' Run the default model, then the fault the retired faultAnalysis model ran by default: phase A to ground on line 17720 of Olin Barre Fault.
-	Then run tax_a, a GridLAB-D feeder with an unnamed line, and the OpenDSS feeder ieee37.dss, and check that a feeder's line_capacitance
+	Then run a rooftop solar GridLAB-D feeder with an unnamed line and the OpenDSS feeder ieee37.dss, and check that a feeder's line_capacitance
 	setting reaches the circuit. '''
 	faultInputs = {"feederName1": "Olin Barre Fault", "nodeCol": "Voltage", "edgeCol": "Current", "rezSqIn": "400", "faultType": "SLG-A"}
 	# The phases GridLAB-D 4.0 blew or opened for that fault, by device, as its Protective Device Status table listed them.
 	gridlabdChanges = {"R1201": "A", "F6537": "A", "F7423": "A", "F5187": "ABC", "F6171": "ABC", "F7167": "ABC",
 		"SW1064-Ax1": "ABC", "SW1064-Bx1": "ABC", "SW1139-Ax1": "ABC", "SW1139-Bx1": "ABC", "SW1420-Ax1": "ABC", "SW1420-Bx1": "ABC"}
-	for suffix, inputs in [("", {}), (" Fault", faultInputs), (" tax_a", {"feederName1": "tax_a"}), (" OpenDSS", {"feederName1": "ieee37.dss"})]:
+	solarInputs = {"feederName1": "Taxonomic Feeder Rooftop Solar 212 Inverters Online"}
+	for suffix, inputs in [("", {}), (" Fault", faultInputs), (" Rooftop Solar", solarInputs), (" OpenDSS", {"feederName1": "ieee37.dss"})]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)

@@ -1910,6 +1910,11 @@ def networkGet(owner, modelName, networkNum):
 		currUser=User.cu(), owner=owner)
 
 
+def _run_editor_tests():
+	"""Serve Jasmine only on an administrator's explicit editor test route."""
+	return request.url_rule.rule.endswith('/test') and User.cu() == 'admin'
+
+
 @app.route('/feeder/<owner>/<modelName>/<feeder_num>/test')
 @app.route('/feeder/<owner>/<modelName>/<feeder_num>')
 @login_required
@@ -1922,12 +1927,6 @@ def distribution_get(owner, modelName, feeder_num):
 		abort(404)
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
 	data = _read_editor_file(feeder_filepath)
-	jasmine = spec = None
-	if request.path.endswith('/test') and User.cu() == 'admin':
-		from omf.static.testFiles.test_distNetVizInterface import helper
-		tests = helper.load_test_files(['spec_distNetVizInterface.js'])
-		jasmine = tests['jasmine']
-		spec = tests['spec']
 	all_data = _get_data_names()
 	user_feeders = all_data['feeders']
 	# Must get rid of the 'u' for unicode strings before passing the strings to JavaScript
@@ -1943,7 +1942,7 @@ def distribution_get(owner, modelName, feeder_num):
 		components = get_components()
 	return render_template(
 		'distNetViz.html', thisFeederData=data, thisFeederName=feeder_name, thisFeederNum=feeder_num,
-		thisModelName=modelName, thisOwner=owner, components=components, jasmine=jasmine, spec=spec,
+		thisModelName=modelName, thisOwner=owner, components=components, runEditorTests=_run_editor_tests(),
 		publicFeeders=public_feeders, userFeeders=user_feeders, showFileMenu=show_file_menu, currentUser=User.cu(), dssSchema=dssSchema)
 
 
@@ -1964,16 +1963,10 @@ def distribution_text_get(owner, modelName, fileName):
 	except UnicodeDecodeError:
 		return 'Not a UTF-8 text file', 400
 	file = data
-	jasmine = spec = None
-	if request.path.endswith('/test') and User.cu() == 'admin':
-		from omf.static.testFiles.test_distNetVizInterface import helper
-		tests = helper.load_test_files(['spec_distNetVizInterface.js'])
-		jasmine = tests['jasmine']
-		spec = tests['spec']
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
 	return render_template(
 		'distText.html', thisFileData=file, thisFileName=fileName,
-		thisModelName=modelName, thisOwner=owner, jasmine=jasmine, spec=spec, showFileMenu=show_file_menu)
+		thisModelName=modelName, thisOwner=owner, runEditorTests=_run_editor_tests(), showFileMenu=show_file_menu)
 
 
 def get_components(schema='gld'):
@@ -2085,7 +2078,7 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 			seqString = f.read()
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = milToGridlab.convert(stdString, seqString)
-		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
+		with locked_open(os.path.join(_omfDir, 'static', 'templates/schedules.glm')) as schedFile:
 			newFeeder['attachments'] = {'schedules.glm':schedFile.read()}
 		if len(newFeeder['tree']) < 12:
 			raise ValueError('Incomplete WindMil conversion')
@@ -2304,7 +2297,7 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 		newFeeder["tree"] = feeder.parse(glmString, False)
 		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 			distNetViz.insert_coordinates(newFeeder["tree"])
-		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
+		with locked_open(os.path.join(_omfDir, 'static', 'templates/schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm":schedFile.read()}
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
@@ -2507,7 +2500,7 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 			pid_file.write(str(os.getpid()))
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = cymeToGridlab.convertCymeModel(mdb_filepath, modelDir)
-		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
+		with locked_open(os.path.join(_omfDir, 'static', 'templates/schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm": schedFile.read()}
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception:
@@ -2523,7 +2516,7 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 	while os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		index += 1
 		feederName = 'feeder' + str(index)
-	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+	with open(os.path.join(_omfDir, 'static', 'templates/default-feeder.json')) as f:
 		contents = f.read()
 	with locked_open(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd'), 'x') as f:
 		f.write(contents)
@@ -2541,7 +2534,7 @@ def copyBaselineFeeder(owner, modelName):
 	directory = path_manager.join('data', 'Model', owner, modelName)
 	try:
 		metadata = _get_model_metadata(owner, modelName)
-		if metadata.get('modelType') not in ('solarEngineering', 'gridlabMulti'):
+		if models.get_model(metadata.get('modelType')) is not models.solarEngineering:
 			abort(400)
 		number, name, circuit = models.solarEngineering.baselineCopy(directory, metadata)
 		_update_circuit_slot(owner, modelName, 'feeder', number, name, circuit)
@@ -2566,7 +2559,7 @@ def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networ
 	while os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		index += 1
 		networkName = 'network' + str(index)
-	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+	with open(os.path.join(_omfDir, 'static', 'templates/default-network.json')) as f:
 		contents = f.read()
 	with locked_open(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'), 'x') as f:
 		f.write(contents)
@@ -2596,7 +2589,7 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+	with open(os.path.join(_omfDir, 'static', 'templates/default-feeder.json')) as f:
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, json.load(f))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
@@ -2613,7 +2606,7 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+	with open(os.path.join(_omfDir, 'static', 'templates/default-network.json')) as f:
 		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, json.load(f))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
 

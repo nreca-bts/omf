@@ -10,6 +10,14 @@ from omf.models import networkStructure as model
 
 
 class NetworkStructureTests(unittest.TestCase):
+    def test_saved_training_pair_points_to_current_voltage_example(self):
+        previous = model._trainingFile('/static/testFiles/smartswitch_volt1.csv', '.csv')
+        current = model._trainingFile('/static/examples/network-structure/ieee-37-node-voltages.csv', '.csv')
+        self.assertEqual(previous, current)
+        self.assertTrue(current.is_file())
+        with self.assertRaises(ValueError):
+            model._trainingFile('/../other.csv', '.csv')
+
     def test_shared_names_and_identical_readings(self):
         # m10 precedes m1 in the file. m1 and m2 have identical measurements.
         tree = {

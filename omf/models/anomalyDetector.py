@@ -249,7 +249,7 @@ def runtimeEstimate(modelDir):
 
 def new(modelDir, **inputs):
 	""" Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. """
-	fName = "ERCOT_south_shortened.csv"
+	fName = "ercot-south-load-temperature-three-years.csv"
 	defaultInputs = {
 		"created": "2015-06-12 17:20:39.308239",
 		"modelType": modelName,
@@ -268,7 +268,7 @@ def new(modelDir, **inputs):
 		"demandTempBool":"True",
 		**inputs
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={"fileDataFileName": fName})
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"fileDataFileName": 'forecasting/ercot-south-load-temperature-three-years.csv'})
 
 
 @neoMetaModel_test_setup

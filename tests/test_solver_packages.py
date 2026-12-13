@@ -57,5 +57,28 @@ class SolverPackageTests(unittest.TestCase):
             transmission.viz(str(network), output_path=folder, open_file=False)
             html = Path(folder, 'viewer.html').read_text()
         self.assertIn('<script>networkData={"baseMVA": 100}</script>', html)
-        self.assertNotIn('src="/static/omf.js"', html)
-        self.assertNotIn('href="/static/omf.css"', html)
+        self.assertIn('var lastNetworkName = "sample";', html)
+        self.assertIn('Download .omt File', html)
+        self.assertNotIn('javascript:saveNetwork()', html)
+        self.assert_inlined_assets(html, '1.9.1')
+
+    def test_distribution_viewer_embeds_scripts_before_using_jquery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = Path(folder, 'sample.omd')
+            feeder.write_text('{"tree":{"1":{"object":"node","name":"N","longitude":1,"latitude":2}}}')
+            omf.distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
+            html = Path(folder, 'viewer.html').read_text(encoding='utf-8')
+        self.assert_inlined_assets(html, '1.12.4')
+        self.assertLess(html.index('jQuery JavaScript Library'), html.index('$.ajaxSetup('))
+        self.assertIn('Papa Parse', html)
+        self.assertIn('chroma.js - JavaScript library', html)
+        self.assertNotIn('feeder-editor.spec.js', html)
+
+    def assert_inlined_assets(self, html, jquery_version):
+        self.assertIn('jQuery JavaScript Library v' + jquery_version, html)
+        self.assertIn('jQuery UI - v1.12.1', html)
+        self.assertIn('svg-pan-zoom v3.2.6', html)
+        self.assertIn('data:image/x-icon;base64,', html)
+        self.assertIn('data:image/gif;base64,', html)
+        self.assertNotIn('src="/static/', html)
+        self.assertNotIn('href="/static/', html)

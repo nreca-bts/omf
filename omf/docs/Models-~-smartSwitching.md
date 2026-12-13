@@ -13,7 +13,7 @@ Choose smartSwitching from the New Model menu and give the model a name. The def
 - **Feeder:** the IEEE 37-node fault test feeder, `omf/static/publicFeeders/ieee37nodeFaultTester.omd`. It has 35 underground lines, one transformer and 26 loads. It has no meters, so the model adds one meter to each of the 25 loads that have no parent, and GridLAB-D reports 25 customers.
 - **Candidate recloser:** the line `node709-708`.
 - **Faults:** random three-phase-to-ground (`TLG`) faults on the underground lines over one simulated year starting 2000-01-01.
-- **Outage file:** `omf/static/testFiles/smartswitch_outagesNew5.csv`, stored in the model as `input_outage.csv`. It is used only when Generate Random Faults? is set to No.
+- **Outage file:** `omf/static/examples/reliability/ieee-37-outages.csv`, stored in the model as `input_outage.csv`. It is used only when Generate Random Faults? is set to No.
 
 Click **Run Model**. On the default feeder the run takes a few seconds. Each run draws a new random seed, so results change from run to run.
 
@@ -25,7 +25,7 @@ All inputs are under **Model Specifications**.
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `ieee37nodeFaultTester` | - | The feeder, edited in the OMF feeder editor. The model converts it to GridLAB-D format. It must contain meters, triplex meters or parent-less loads, which become the customers. |
 | Outage simulation (`reliabilityEngine`) | GridLAB-D | - | Choose GridLAB-D for a chronological study or OpenDSS for independent power flows with the same reliability and cost formulas. |
-| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; name shown in `outageFileName`) | `smartswitch_outagesNew5.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; name shown in `outageFileName`) | `ieee-37-outages.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
 | Generate Random Faults? (`generateRandomFaults`) | Yes (`True`) | - | Yes: generate random faults from the distributions below. No: replay the outages in the CSV file. In that case the distribution inputs, Line for Faults and Maximum Fault Length are not used for the simulation. |
 | Line for Faults (`lineTypeForFaults`) | Underground Lines (`underground_line`) | - | The class of line that random faults can hit: Underground Lines, Overhead Lines or Triplex Lines. Random mode only. |
 | Recloser Location (`recloserLocation`) | `node709-708` | - | Exact name of an existing line in the feeder. In the with-recloser run, that line is removed and replaced by a recloser with the same from node, to node and phases. |
@@ -56,7 +56,7 @@ Enter nonnegative values for the prices, customer load and sustained outage thre
 
 If the feeder has no coordinates, omit the `Location` column and use `Object Name` with the exact line name, including any leading zeros. When `Location` is present, each row is matched to the line it lies on. Only outages starting at or after Simulation Start Time and before the first anniversary are replayed. Their full durations count, including time after the anniversary. Enter timestamps on a uniform clock without daylight saving changes. GridLAB-D uses UTC0 to preserve the supplied times and elapsed seconds in the reports.
 
-Example (first rows of `omf/static/testFiles/smartswitch_outagesNew5.csv`, which has 477 events in 2000; the long `Meters Affected` column is shortened here):
+Example (first rows of `omf/static/examples/reliability/ieee-37-outages.csv`, which has 477 events in 2000; the long `Meters Affected` column is shortened here):
 
 ```
 Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Name,Inducing Object,Protective Device,Desired Fault type,Implemented Fault Type,Number customers affected,Secondary number of customers affected,Location,Meters Affected,Cause

@@ -13,9 +13,9 @@ from omf import geo, omfDir, web
 from omf.solvers.opendss import dssConvert, feederImport
 
 
-EXAMPLES = Path(omfDir, 'static', 'testFiles', 'feederImport')
-CIM = (EXAMPLES / 'feeder.xml').read_bytes()
-GIS = (EXAMPLES / 'feeder.geojson').read_bytes()
+EXAMPLES = Path(omfDir, 'static', 'examples', 'feeder-import')
+CIM = (EXAMPLES / 'town-shops-feeder-cim.xml').read_bytes()
+GIS = (EXAMPLES / 'town-shops-feeder.geojson').read_bytes()
 MASTER = '''Clear
 New Circuit.network bus1=source basekv=12.47
 Redirect "equipment/Lines.dss"

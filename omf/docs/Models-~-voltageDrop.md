@@ -16,6 +16,8 @@ Click **Run Model**. A run normally takes from a few seconds to a few minutes, d
 
 To study a different circuit, click **Open Editor** next to Feeder. This opens the OMF feeder editor for this model's feeder, where the circuit can be edited or replaced with another feeder in GridLAB-D or OpenDSS format (for example one imported from GridLAB-D, OpenDSS, Milsoft or CYME files). Save the feeder in the editor and then run the model again.
 
+The public feeder **Taxonomic Feeder Rooftop Solar** has all 619 inverters online. **Taxonomic Feeder Rooftop Solar 212 Inverters Online** uses the same circuit with 407 inverters switched off. Neither file specifies inverter output, so voltageDrop omits solar generation from both power flows. Loading either example copies it into your study and keeps your study's feeder filename.
+
 ### Running a fault study
 
 Set Fault Type to a fault, set Fault Location to the name of the overhead line, underground line, fuse or switch to fault, and click **Run Model**. Faults need a GridLAB-D feeder; with an OpenDSS feeder the run stops with a message saying so. The editor is the place to look up the exact name. The default Fault Location, `17720`, is a three-phase overhead line on the example feeder; a Single-Line-Ground A fault there blows 6 fuses and opens 6 switches, which the Protective Device Status table below the map lists in red. The map shows the feeder after they operate: the nodes they cut off are at 0 V, and coloring lines by Current shows the load current that still flows.
@@ -28,7 +30,7 @@ The public feeder **Olin Barre Fault** (`omf/static/publicFeeders/Olin Barre Fau
 
 | Input | Default | Units / options | Description |
 |---|---|---|---|
-| Feeder (`feederName1`, Open Editor button) | Olin Barre Geo | OMF feeder (.omd) in GridLAB-D or OpenDSS format | The circuit to solve. The field itself is hidden; the button opens the feeder editor. At run time the model uses the first `.omd` file it finds in the model folder. |
+| Feeder (`feederName1`, Open Editor button) | Olin Barre Geo | OMF feeder (.omd) in GridLAB-D or OpenDSS format | The circuit selected in the feeder editor. An older study without a selected feeder uses the single `.omd` file in its folder. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | Geospatial, Force Directed | Geospatial places each node at the `latitude` and `longitude` values stored in the feeder. Force Directed computes an automatic layout (networkx Kamada-Kawai) for feeders without location data; it can be slow on very large feeders. |
 | Node Coloring By (`nodeCol`) | 120 V Scaled Per-Unit Voltage (V) | Voltage (V); Voltage Imbalance (%); Per-Unit Voltage (unitless); 120 V Scaled Per-Unit Voltage (V); No Node Coloring | The value used to color nodes. See Methodology for how each is calculated. |
 | Line Coloring By (`edgeCol`) | No Line Coloring | Current (A); Apparent Power (kVA); Line Rating (A); Current vs. Line Rating (%); No Line Coloring | The value used to color lines. See Methodology for the calculation. |

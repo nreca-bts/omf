@@ -13,8 +13,8 @@ The model reads the feeder file directly and does not run a power flow. It uses 
 1. Create the model. Because it is hidden, it is not offered in the New Model menu; a logged-in user can create it directly with a POST request to `/newModel/networkStructure/<name>`. The server rejects POST requests without the session's CSRF token; the simplest way to send one is to run `post_to_url('/newModel/networkStructure/<name>')` in the browser console on the OMF home page, which adds the token.
 2. The new model is filled with an example:
    - Feeder: the IEEE 37-node test feeder, copied from `omf/static/publicFeeders/ieee37nodeFaultTester.omd`.
-   - Voltage Data: `omf/static/testFiles/smartswitch_volt1.csv`, one voltage snapshot for the feeder's nodes, stored in the model as `input_voltage.csv`.
-   - Training Data: `omf/static/testFiles/smartswitch_training.csv`, stored as `input_training.csv`. Its single training case is the same feeder and voltage file.
+   - Voltage Data: `omf/static/examples/network-structure/ieee-37-node-voltages.csv`, one voltage snapshot for the feeder's nodes, stored in the model as `input_voltage.csv`.
+   - Training Data: `omf/static/examples/network-structure/ieee-37-training-pairs.csv`, stored as `input_training.csv`. Its single training case is the same feeder and voltage file.
    - Use Distance?, Use Voltage? and Use Support Vector Machine? all set to Yes.
 3. Click **Run Model**. The distance tree matches 30 of 36 connections (83.33%) and the voltage tree matches 23 (63.89%). Both pass the random tree test. The SVM scores 0.982 accuracy, 0.833 precision and 0.833 recall on 666 distinct pairs. This is an in-sample example because the training and test data are identical.
 
@@ -25,8 +25,8 @@ All inputs are under **Model Specifications**.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | Check the endpoints of underground, overhead and triplex lines, switches, reclosers, sectionalizers, transformers, series reactors, regulators and fuses. |
-| Voltage Data (.csv file) (stored as `input_voltage.csv`, named in `voltageDataFileName`; name shown in `voltageFileName`) | smartswitch_volt1.csv | volts | One complex voltage per phase for each node of the feeder. Format below. |
-| Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainingFileName`) | smartswitch_training.csv | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
+| Voltage Data (.csv file) (stored as `input_voltage.csv`, named in `voltageDataFileName`; name shown in `voltageFileName`) | ieee-37-node-voltages.csv | volts | One complex voltage per phase for each node of the feeder. Format below. |
+| Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainingFileName`) | ieee-37-training-pairs.csv | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
 | Use Distance? (`useDist`) | Yes (`True`) | - | Build a spanning tree from the longitude and latitude of each endpoint. |
 | Use Voltage? (`useVolt`) | Yes (`True`) | - | Build a spanning tree from a voltage snapshot. At least one of Use Distance? and Use Voltage? must be Yes. |
 | Use Support Vector Machine? (`useSVM`) | Yes (`True`) | - | Train an SVM on the training cases and test it on this feeder. |
@@ -47,11 +47,11 @@ The leading index column in the example is optional. Raw GridLAB-D `voltdump` fi
 12,load712,2441.1926359999998,-1419.616675,-2473.368726,-1409.830228,-11.592338999999999,2751.5078120000003
 ```
 
-**Training Data (.csv).** Columns `omd_path` and `csv_path`, one row per training case. Each value is a path that starts with `/` and is relative to the OMF package folder (`omf/`) on the server. The files must already be on the server; they cannot be uploaded through this form. The voltage file must use the Voltage Data format above. The example file `omf/static/testFiles/smartswitch_training.csv`:
+**Training Data (.csv).** Columns `omd_path` and `csv_path`, one row per training case. Each value is a path that starts with `/` and is relative to the OMF package folder (`omf/`) on the server. The files must already be on the server; they cannot be uploaded through this form. The voltage file must use the Voltage Data format above. The example file `omf/static/examples/network-structure/ieee-37-training-pairs.csv`:
 
 ```
 omd_path,csv_path
-/static/publicFeeders/ieee37nodeFaultTester.omd,/static/testFiles/smartswitch_volt1.csv
+/static/publicFeeders/ieee37nodeFaultTester.omd,/static/examples/network-structure/ieee-37-node-voltages.csv
 ```
 
 ### Outputs

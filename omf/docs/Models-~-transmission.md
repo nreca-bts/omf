@@ -9,7 +9,7 @@ The power flow is solved with [PYPOWER](https://github.com/rwl/PYPOWER), a Pytho
 ### Running the example
 
 1. On the OMF home page, choose **New Model** and then **transmission**, and give the model a name.
-2. The new model contains a 9-bus example network named `case9`. OMF builds `case9.omt` from `omf/static/SimpleNetwork.json` with the generator costs from PYPOWER’s case9, matched by bus number. It is the MATPOWER `case9` test system: 9 buses (345 kV base), 3 generators and 9 branches, on a 100 MVA system base. Bus 1 is the slack (reference) bus.
+2. The new model contains a 9-bus example network named `case9`. OMF builds `case9.omt` from `omf/static/templates/default-network.json` with the generator costs from PYPOWER’s case9, matched by bus number. It is the MATPOWER `case9` test system: 9 buses (345 kV base), 3 generators and 9 branches, on a 100 MVA system base. Bus 1 is the slack (reference) bus.
 3. Optionally click **Open Editor** to view or change the network (see below).
 4. Click **Run Model**.
 

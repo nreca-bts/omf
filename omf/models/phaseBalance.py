@@ -636,13 +636,13 @@ def _collectorPower(filename):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultInputs = {
-		"feederName1": "phase_balance_test",
+		"feederName1": "r1-12-47-1-delta",
 		"powerFlowEngine": "GridLAB-D",
 		"criticalNode": "R1-12-47-1_node_17",
 		"pvConnection": "Delta",
 		"layoutAlgorithm": "geospatial",
 		# ---------------------------------------- #
-		# "feederName1": "phase_balance_test_2",
+		# "feederName1": "r1-12-47-2-wye",
 		# "criticalNode": 'R1-12-47-2_node_28',
 		# "pvConnection": 'Wye',
 		# "layoutAlgorithm": "forceDirected",
@@ -687,7 +687,7 @@ def new(modelDir):
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "examples", "phase-balance", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
 		return False
 	return creationCode

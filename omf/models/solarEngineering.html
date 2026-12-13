@@ -1,9 +1,9 @@
 {% set comparing = allInputDataDict.get('mode', 'comparison' if allInputDataDict.modelType == 'gridlabMulti' else 'detail') == 'comparison' %}
 <head>
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
-		{% if comparing %}<script src="{{pathPrefix}}/static/gridlabMultiCosts.js"></script>{% endif %}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
+		{% if comparing %}<script src="{{pathPrefix}}/static/js/gridlabMultiCosts.js"></script>{% endif %}
 	<script type="text/javascript">
 		// Global setting of Highcharts
 		Highcharts.setOptions({global: {useUTC: true}})
@@ -581,7 +581,7 @@
 		<p class="reportTitle">Study Details <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="studyDetails" class="tightContent detailsContainer" style="position: relative">
 
-			<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+			<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 			<table id="detailsTable">
 				<tr>
 					<th id="SL">Simulation Location</th>
@@ -601,7 +601,7 @@
 									.attr("height", height);
 								var group = svg.append("g");
 								group.attr("transorm", "scale(.2, .2)");
-								d3.json('{{pathPrefix}}/static/state_boundaries.json', function(collection) {
+								d3.json('{{pathPrefix}}/static/data/geography/us-state-boundaries.json', function(collection) {
 									group.selectAll('path')
 										.data(collection.features)
 										.enter().append('path')
@@ -611,7 +611,7 @@
 										.style('stroke', 'white')
 										.style('stroke-width', 1);
 								});
-								d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+								d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 									climate = allInputData.climateName
 									var ST_NAME = climate.split("-");
 									ST = ST_NAME[0]
@@ -1147,7 +1147,7 @@
 					.attr("height", height)
 				group = svg.append("g")
 				group.attr("transorm", "scale(.2, .2)")
-				d3.json("{{pathPrefix}}/static/state_boundaries.json", function(collection) {
+				d3.json("{{pathPrefix}}/static/data/geography/us-state-boundaries.json", function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
 						.enter().append('path')
@@ -1156,7 +1156,7 @@
 						.style('fill', 'gray')
 						.style('stroke', 'white')
 						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+				d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 					climate = allInputData.climateName
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]

@@ -25,17 +25,17 @@ The methods and engines are:
 
 Create a new forecastLoad model from the New Model menu. The model opens in Backtest mode, and the defaults load two example files:
 
-- Demand and Temp Curve: `omf/static/testFiles/ERCOT_south_shortened.csv`. It has 26,280 hourly rows (three years) of load and temperature. The rows are dated from the Simulation Start Date, 2002-01-01.
-- Neural Net Long-Term Curve: `omf/static/testFiles/d_Texas_17yr_TempAndLoad.csv`. It has 148,920 hourly rows of Texas load and temperature for 2002 to 2018.
+- Demand and Temp Curve: `omf/static/examples/forecasting/ercot-south-load-temperature-three-years.csv`. It has 26,280 hourly rows (three years) of load and temperature. The rows are dated from the Simulation Start Date, 2002-01-01.
+- Neural Net Long-Term Curve: `omf/static/examples/forecasting/texas-hourly-load-temperature-calendar-2002-2018.csv`. It has 148,920 hourly rows of Texas load and temperature for 2002 to 2018.
 
 Prophet is turned off by default (partitions = 0). Click Run Model. The page shows no runtime estimate. Training the neural network on the 17-year file is the slowest step.
 
 ### Running a peak likelihood forecast
 
 1. Set **Mode** to Peak Likelihood. The form then shows the Peak Likelihood inputs in place of the backtest ones. Their defaults are the former forecastTool example:
-   - **Historical Curve:** `omf/static/testFiles/Texas_1pm.csv`, hourly Texas load and temperature from 26 June 2010 to 13:00 on 19 December 2018.
-   - **Weather Forecast:** `omf/static/testFiles/72hr_TexasTemp.csv`, which holds 72 hourly temperatures.
-   - **New Model?:** False, so the three pretrained networks are used. They are `omf/static/testFiles/one_day_model.h5`, `two_day_model.h5` and `three_day_model.h5`.
+   - **Historical Curve:** `omf/static/examples/forecasting/texas-hourly-history-1-pm-cutoff.csv`, hourly Texas load and temperature from 26 June 2010 to 13:00 on 19 December 2018.
+   - **Weather Forecast:** `omf/static/examples/weather/texas-temperature-72-hour.csv`, which holds 72 hourly temperatures.
+   - **New Model?:** False, so the three pretrained networks are used. They are `omf/static/examples/forecasting/load-forecast-one-day.h5`, `load-forecast-two-days.h5` and `load-forecast-three-days.h5`.
 2. Click Run Model. The incomplete last day (19 December) is dropped, so the example forecasts 19, 20 and 21 December 2018. A run with the stored networks takes about a minute. Training new networks (New Model? = True) takes longer.
 
 ### Planning for long-term net load
@@ -56,8 +56,8 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Demand and Temp Curve (.csv file) (stored as `input_demandTemp.csv`, named in `demandTempDataFileName`; name shown in `fileName`) | `ERCOT_south_shortened.csv` | kW, °C | Hourly load and temperature history for the Holt, rolling regression, daily peak and Prophet methods. See [Input file formats](#input-file-formats). |
-| Neural Net Long-Term Curve (.csv file) (stored as `input_nn.csv`, named in `nnDataFileName`; name shown in `nnFileName`) | `d_Texas_17yr_TempAndLoad.csv` | kW, temperature | Separate multi-year history used only by the neural network. It needs at least 26,280 rows. |
+| Demand and Temp Curve (.csv file) (stored as `input_demandTemp.csv`, named in `demandTempDataFileName`; name shown in `fileName`) | `ercot-south-load-temperature-three-years.csv` | kW, °C | Hourly load and temperature history for the Holt, rolling regression, daily peak and Prophet methods. See [Input file formats](#input-file-formats). |
+| Neural Net Long-Term Curve (.csv file) (stored as `input_nn.csv`, named in `nnDataFileName`; name shown in `nnFileName`) | `texas-hourly-load-temperature-calendar-2002-2018.csv` | kW, temperature | Separate multi-year history used only by the neural network. It needs at least 26,280 rows. |
 | Number of partitions for Prophet training (`prophet`) | 0 | integer, 0 to 24 | A value of 0 or 1 skips Prophet. A value N greater than 1 splits the demand file into N equal blocks and forecasts blocks 2 through N with Prophet cross-validation. The help text on the page says this is "the number of hours ahead". That text does not match what the code does. |
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2002-01-01 | date | The date and time of the first row of the Demand and Temp Curve, starting at midnight. Each later row is one hour later. The Neural Network chart uses the dates in its own file. |
 | ML Specifications (.json file, optional) (stored as `input_katSpec.json`, named in `katSpecDataFileName`; name shown in `katSpecFileName`) | none | JSON | Optional hyper-parameters for the daily peak SVM models. See [Input file formats](#input-file-formats). |
@@ -81,13 +81,13 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Historical Curve (.csv file) (stored as `input_histCurve.csv`, named in `histCurveDataFileName`; name shown in `histFileName`) | `Texas_1pm.csv` | kW, temperature | Hourly load and temperature history, at least 26,280 rows (three years). The forecast starts on the day after its last complete day. |
-| Weather Forecast (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempFileName`) | `72hr_TexasTemp.csv` | same unit as `tempc` | Hourly temperature forecast for the 72 hours after the last complete day of history. |
+| Historical Curve (.csv file) (stored as `input_histCurve.csv`, named in `histCurveDataFileName`; name shown in `histFileName`) | `texas-hourly-history-1-pm-cutoff.csv` | kW, temperature | Hourly load and temperature history, at least 26,280 rows (three years). The forecast starts on the day after its last complete day. |
+| Weather Forecast (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempFileName`) | `texas-temperature-72-hour.csv` | same unit as `tempc` | Hourly temperature forecast for the 72 hours after the last complete day of history. |
 | Epochs (`epochs`) | 20 | training passes | Positive whole number of training epochs for each network. Used only when New Model? is True. |
 | New Model? (`newModel`) | False | True / False | True trains three new networks on the Historical Curve and saves them over the stored networks. False uses the stored networks. |
-| One-day model upload (stored as `input_one_day_model.h5`, named in `one_day_modelDataFileName`; name shown in `one_day_model_filename`) | `one_day_model.h5` | Keras .h5 | Network for tomorrow. |
-| Two-day model upload (stored as `input_two_day_model.h5`, named in `two_day_modelDataFileName`; name shown in `two_day_model_filename`) | `two_day_model.h5` | Keras .h5 | Network for day 2. |
-| Three-day model upload (stored as `input_three_day_model.h5`, named in `three_day_modelDataFileName`; name shown in `three_day_model_filename`) | `three_day_model.h5` | Keras .h5 | Network for day 3. |
+| One-day model upload (stored as `input_one_day_model.h5`, named in `one_day_modelDataFileName`; name shown in `one_day_model_filename`) | `load-forecast-one-day.h5` | Keras .h5 | Network for tomorrow. |
+| Two-day model upload (stored as `input_two_day_model.h5`, named in `two_day_modelDataFileName`; name shown in `two_day_model_filename`) | `load-forecast-two-days.h5` | Keras .h5 | Network for day 2. |
+| Three-day model upload (stored as `input_three_day_model.h5`, named in `three_day_modelDataFileName`; name shown in `three_day_model_filename`) | `load-forecast-three-days.h5` | Keras .h5 | Network for day 3. |
 
 Models saved before the two modes were merged have no inputs for the other mode. When such a model opens, the other mode's settings show the defaults above, but its file inputs are empty, because the default files are not in the model. Choose those files before you run it in the other mode, or the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood). With New Model? = True, Peak Likelihood needs no network files.
 
@@ -107,7 +107,7 @@ hour,load_kW,pv_pu,change_pu
 - `pv_pu` is PV output per installed kW, from 0 to 1. A value of 0.8 produces 400 kW from 500 kW of capacity.
 - `change_pu` is the fraction of the other load change active that hour, from 0 to 1. For an annual change of −100 kW, a fraction of 0.4 saves 40 kW in year 1 and 80 kW in year 2.
 
-The example uses `Texas_1yr_Load.csv` and averages each group of four quarter-hour values of `solar_proxy_year.csv` before dividing by its 25 kW maximum. Replace these illustrative shapes with local profiles for planning.
+The example uses `texas-hourly-demand.csv` and averages each group of four quarter-hour values of `solar-proxy-year.csv` before dividing by its 25 kW maximum. Replace these illustrative shapes with local profiles for planning.
 
 #### Demand and Temp Curve
 
@@ -116,7 +116,7 @@ The example uses `Texas_1yr_Load.csv` and averages each group of four quarter-ho
   - temperature in °C
 - One row per hour, with no gaps and no timestamps. The first row is midnight on the Simulation Start Date.
 - Include more than 168 × Rolling Window hourly rows. The default four-week window needs at least 673 rows. The default file has 26,280 rows.
-- Example from `omf/static/testFiles/ERCOT_south_shortened.csv`:
+- Example from `omf/static/examples/forecasting/ercot-south-load-temperature-three-years.csv`:
 
 ```csv
 1933.9735107776723,7.8
@@ -139,7 +139,7 @@ The backtest's Neural Net Long-Term Curve and the Peak Likelihood mode's Histori
 - Column order does not matter.
 - At least 26,280 rows (three years) of consecutive hours. The rows should start at hour 0 of a day.
 - In the Historical Curve, days without exactly one row per hour are dropped. The forecast starts on the day after the last complete day, so end the file at 23:00 of the day before the day you want to forecast.
-- Example from `omf/static/testFiles/d_Texas_17yr_TempAndLoad.csv`:
+- Example from `omf/static/examples/forecasting/texas-hourly-load-temperature-calendar-2002-2018.csv`:
 
 ```csv
 load,tempc,year,day,hour,month
@@ -156,7 +156,7 @@ The model checks that load and temperature are finite and each calendar field is
 - A file with no header or blank rows and one temperature per line, exactly 72 finite numeric values.
 - Lines 1 to 24 are hours 0 to 23 of tomorrow, lines 25 to 48 are day 2, and lines 49 to 72 are day 3.
 - If the file does not have exactly 72 numbers, the run stops with "The Weather Forecast file needs 72 hourly temperatures, one number per line."
-- Example from `omf/static/testFiles/72hr_TexasTemp.csv`:
+- Example from `omf/static/examples/weather/texas-temperature-72-hour.csv`:
 
 ```csv
 5
@@ -345,7 +345,7 @@ Peak reduction is the gross maximum minus the net maximum. The two peaks can occ
 - **Holiday dates.** The networks flag Memorial Day, Labor Day and Thanksgiving in each year of the data. For New Year's Day, Independence Day and Christmas they flag the actual dates and the nearest weekdays when the holidays fall on weekends.
 - **Random variation.** Results change from run to run, even with stored networks, because random noise is added to temperature. Backtest neural-net and cross-validated SVM results also change because training is random.
 - **Model size.** A new model holds the default files of all three modes, about 39 MB, most of it the three default networks.
-- **Saved forecastTool models.** A saved forecastTool model keeps its inputs and results. Running it again from its page saves it as a forecastLoad model in Peak Likelihood mode; its saved history, weather forecast and networks become the stored files above, and the run gives the results forecastTool gave. Its Historical Curve name shows `Texas_tiny.csv` when it was made from the defaults, but its data are from `Texas_1pm.csv`.
+- **Saved forecastTool models.** A saved forecastTool model keeps its inputs and results. Running it again from its page saves it as a forecastLoad model in Peak Likelihood mode; its saved history, weather forecast and networks become the stored files above, and the run gives the results forecastTool gave. Its Historical Curve name shows `texas-hourly-load-temperature-from-2015.csv` when it was made from the defaults, but its data are from `texas-hourly-history-1-pm-cutoff.csv`.
 - **Automated test.** The model's test runs both modes, but OMF's automated test run skips it because the test machines do not install TensorFlow.
 
 ### Backtest

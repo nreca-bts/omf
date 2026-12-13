@@ -1433,7 +1433,7 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	with open(pJoin(modelDir,'output.json')) as inFile:
 		data = json.load(inFile)
 		genProfiles = data['Generator profiles']
-		# Some ONM outputs, such as output.json in omf/static/testFiles, store the time steps as text.
+		# Some older ONM outputs store the time steps as text.
 		try:
 			simTimeStepsRaw = [float(t) for t in data['Simulation time steps']]
 		except ValueError:
@@ -2246,21 +2246,21 @@ def work(modelDir, inputDict):
 def new(modelDir, files=None, **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default
 	inputs, and files replaces default input files: it maps an input's <x>DataFileName key to a file under
-	omf/static/testFiles, or to '' for none. '''
+	omf/static/examples, or to '' for none. '''
 	defaultInputs = {
 		'modelType': modelName,
-		'feederName1': 'iowa240_in_Florida_copy2_no_show_voltage.dss',
+		'feederName1': 'iowa-240-florida-six-switches.dss',
 		'outageDuration': '5',
-		'customerFileName': 'customerInfoExample.csv',
+		'customerFileName': 'iowa-240-customer-classes.csv',
 		'customerDataFileName': 'input_customer.csv',
-		'eventFileName': 'iowa240_dwp_22.events.json',
+		'eventFileName': 'iowa-240-repeated-outages.json',
 		'eventDataFileName': 'input_event.json',
 		'solFidelity': '0.05',
-		'loadPriorityFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'loadPriorityFileName': 'iowa-240-three-priority-loads.json',
 		'loadPriorityDataFileName': 'input_loadPriority.json',
-		'microgridTaggingFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'microgridTaggingFileName': 'iowa-240-three-microgrid-tags.json',
 		'microgridTaggingDataFileName': 'input_microgridTagging.json',
-		'rescomOutputFileName': 'rescomOutputForIowa240.json',
+		'rescomOutputFileName': 'iowa-240-load-criticality.json',
 		'rescomOutputDataFileName': 'input_rescomOutput.json',
 		'useLci': 'Yes',
 		'lciImpact': '1.0',
@@ -2277,15 +2277,15 @@ def new(modelDir, files=None, **inputs):
 		'profit_on_energy_sales': '0.03',
 		**inputs}
 	files = {
-		'customerDataFileName': 'restoration/customerInfoExample.csv',
-		'eventDataFileName': 'iowa240_dwp_22.events.json',
-		'loadPriorityDataFileName': 'iowa240_dwp_22.loadPriority.basic.json',
-		'microgridTaggingDataFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
-		'rescomOutputDataFileName': 'restoration/rescomOutputForIowa240.json',
+		'customerDataFileName': 'restoration/iowa-240/iowa-240-customer-classes.csv',
+		'eventDataFileName': 'restoration/iowa-240/events/iowa-240-repeated-outages.json',
+		'loadPriorityDataFileName': 'restoration/iowa-240/priorities/iowa-240-three-priority-loads.json',
+		'microgridTaggingDataFileName': 'restoration/iowa-240/microgrids/iowa-240-three-microgrid-tags.json',
+		'rescomOutputDataFileName': 'restoration/iowa-240/iowa-240-load-criticality.json',
 		**(files or {})}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={key: source for key, source in files.items() if source})
 	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', defaultInputs['feederName1'] + '.omd'), pJoin(modelDir, defaultInputs['feederName1'] + '.omd'))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'restoration', 'iowa-240', defaultInputs['feederName1'] + '.omd'), pJoin(modelDir, defaultInputs['feederName1'] + '.omd'))
 	except Exception as e:
 		print(e)
 		return False
@@ -2293,9 +2293,9 @@ def new(modelDir, files=None, **inputs):
 
 def _replayInputs():
 	"""Example from the retired microgridControl model, with saved ONM settings and results."""
-	return {'feederName1': 'iowa240_dwp_22.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
-		'genSettings': 'False', 'settingsFileName': 'iowa240_dwp_22.settings.json', 'useCache': 'True', 'outputFileName': 'iowa240_dwp_22.output.json',
-		'files': {'customerDataFileName': '', 'settingsDataFileName': 'iowa240_dwp_22.settings.json', 'outputDataFileName': 'iowa240_dwp_22.output.json'}}
+	return {'feederName1': 'iowa-240-nine-switches.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
+		'genSettings': 'False', 'settingsFileName': 'iowa-240-restoration-settings.json', 'useCache': 'True', 'outputFileName': 'iowa-240-restoration-2021-09-17.json',
+		'files': {'customerDataFileName': '', 'settingsDataFileName': 'restoration/iowa-240/iowa-240-restoration-settings.json', 'outputDataFileName': 'restoration/iowa-240/results/iowa-240-restoration-2021-09-17.json'}}
 
 def _tests():
 	"""Simplify the Iowa feeder and replay a day of results without installing Julia or ONM."""

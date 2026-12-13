@@ -65,7 +65,7 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             self.assertTrue(model.new(str(path)))
             inputs = json.loads((path / 'allInputData.json').read_text())
             inputs.update(rezSqIn='12', pvConnection='Wye', criticalNode='site', layoutAlgorithm='forceDirected')
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             report = out['service_cost']
             for case in ('base', 'solar', 'controlled'):
@@ -118,7 +118,7 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             self.assertTrue(model.new(str(path)))
             inputs = json.loads((path / 'allInputData.json').read_text())
             inputs.update(rezSqIn='12', pvConnection='Delta', criticalNode='junction', layoutAlgorithm='forceDirected')
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             for case, generation in [('base', 0), ('solar', 5000), ('controlled', 4500)]:
                 with self.subTest(case=case):
@@ -139,7 +139,7 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             tree[15] = dict(object='triplex_load', name='tl', parent='tn', phases='AS', nominal_voltage='120',
                             base_power_12='10000', power_pf_12='1', current_pf_12='1', impedance_pf_12='1',
                             power_fraction_12='.2', current_fraction_12='.4', impedance_fraction_12='.4')
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             for case in ('base', 'solar', 'controlled'):
                 with self.subTest(case=case):
@@ -153,7 +153,7 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             for key in (8, 12, 13, 14, 15, 16):
                 del tree[key]
             tree[10]['generator_status'] = 'OFFLINE'
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             self.assertEqual(out['service_cost']['distributed_gen']['controlled'], '0.00')
             self.assertEqual(out['service_cost']['motor_derating']['solar'], 'N/A')

@@ -12,8 +12,8 @@ The chosen file is posted with the form and saved in the model folder under the 
 copying the default file there if there is one; work() opens it. name_id shows the name of the user's own file.
 A model saved before x became an upload has no such key, so the page uses input_<x> plus the accept extension,
 shows it in name_id when the model kept the file's text (under x or xData) but no name, and runModel writes that
-text there on the next Run. View, Edit and Clear let the user check, change or remove the file before Run
-(omfFileChooser in omf.js; styles in omf.css).
+text there on the next Run. View, Edit and Clear let the user check, change or remove the file before Run.
+Find omfFileChooser in static/js/omf.js and its styles in static/css/omf.css.
 #}
 {% macro file_chooser(file_input_id, name_id, data_file_name_id, accept='.csv') -%}
 {%- set stored = allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept) -%}

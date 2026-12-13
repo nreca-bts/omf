@@ -1,7 +1,7 @@
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/sorttable.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/sorttable/2/sorttable.js"></script>
 	<style>
 	<!-- /*Styles here*/ -->
 		table {
@@ -25,8 +25,8 @@
 			background-color: #e6e6e6;
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData , graphLayout) {
 			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {}, JSON.parse(graphLayout) || {})

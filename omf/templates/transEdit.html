@@ -1,14 +1,15 @@
 <!DOCTYPE html>
 <html>
 <head>
+	{% import 'viewerAssets.html' as assets with context %}
 	<meta charset="UTF-8">
 	<title>Network #{{ networkNum }} from {{ modelName }}</title>
-	<script type="text/javascript" src="/static/svg-pan-zoom.js"></script>
-	<script type="text/javascript" src="/static/omf.js"></script>
-	<script type="text/javascript" src="/static/jquery-1.9.1.js"></script>
-	<script type="text/javascript" src="/static/jquery-ui.js"></script>
-	<link rel="stylesheet" href="/static/omf.css"/>
-	<link rel="shortcut icon" href="/static/favicon.ico"/>
+	{{ assets.script('vendor/svg-pan-zoom/3.2.6/svg-pan-zoom.js') }}
+	{{ assets.script('js/omf.js') }}
+	{{ assets.script('vendor/jquery/jquery-1.9.1.js') }}
+	{{ assets.script('vendor/jquery-ui/1.12.1/jquery-ui.js') }}
+	{{ assets.stylesheet('css/omf.css') }}
+	<link rel="shortcut icon" href="{{ assets.image('images/favicon.ico') }}"/>
 	<style>
 		* { font-family: Helvetica, Arial, Sans-Serif;}
 		div.divButton {
@@ -146,7 +147,9 @@
 				<div class="buttonGroup">
 					<button id="editOps" class='pill' onclick='dropPill(this, "Edit");'>Edit ▾</button>
 					<ul class='menu right' style="display:none">
+						{% if inline_asset is not defined %}
 						<li><a href='javascript:showModal("anonymizeModal");'>Anonymization...</a></li>
+						{% endif %}
 						<li><a href='javascript:showModal("findModal");'>Find...</a></li>
 
 					</ul>
@@ -167,11 +170,13 @@
 					{% if is_admin or not public %}
 					<button id="fileOps" class='pill' onclick='dropPill(this, "File")'>File ▾</button>
 					<ul class='menu right' style="display:none">
+						{% if inline_asset is not defined %}
 						<li><a href='javascript:saveNetwork();'>Save</a></li>
 						<li><a href='javascript:renameNetwork();'>Rename</a></li>
 						<li><a href='javascript:showModal("blankNetworkModal");'>New Blank Network...</a></li>
 						<li><a href='javascript:showModal("matpowerModal");'>MATPOWER Import...</a></li>
 						<li><a href='javascript:showModal("cimModal");'>CGMES/CIM Import...</a></li>
+						{% endif %}
 						<li><a href='javascript:downloadTextFile("networkData.omt", JSON.stringify(networkData, null, 2));'>Download .omt File</a></li>
 					</ul>
 					{% endif %}
@@ -179,6 +184,7 @@
 			</div>
 		</div>
 	</div>
+	{% if inline_asset is not defined %}
 	<div id='blankNetworkModal' class= 'modal'>
 		<div class="modalContent" id='blankModal'>
 			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew", "newnetwork", 1);' action='/newBlankNetwork/{{ owner | urlencode }}' id='newnetwork' enctype='multipart/form-data' method='post'>
@@ -301,6 +307,7 @@
 			</form>
 		</div>
 	</div>
+	{% endif %}
 	<div id='findModal' class='modal' style="display: none">
 		<div class='modalContent' id='findModalContent' style='width:200px'>
 			<table class='importOptions' style='padding:4px; word-wrap:break-word'>
@@ -1149,7 +1156,7 @@ function showProgressDialog(progressType, dialogMessage, cancelType) {
 	// If progressType type is spinner create and show the spinner
 	if (progressType == 'spinner'){
 		spinner = document.createElement('img')
-		spinner.src = '/static/spinner.gif'
+		spinner.src = "{{ assets.image('images/spinner.gif') }}"
 		progContent.appendChild(spinner)
 		progContent.appendChild(progressText)
 		var cancelBtn = document.createElement("BUTTON");
@@ -1193,6 +1200,7 @@ function loading() {
 	showProgressDialog('spinner','Loading Network', 'loading');
 	// Helper function to do the stuff that takes a long time:
 	function longLoadingProcess() {
+		{% if inline_asset is not defined %}
 		// Check conversion.
 		$.ajax({
 			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
@@ -1206,6 +1214,7 @@ function loading() {
 		try {
 			window.opener.$(window.opener.document).trigger('mainWindow', [modelName, "networkName{{ networkNum }}", lastNetworkName]);
 		} catch (err) {} // Opened directly with no previous window.
+		{% endif %}
 		// Finally, draw the network:
 		buildNetwork();
 		removeProgressDialog();

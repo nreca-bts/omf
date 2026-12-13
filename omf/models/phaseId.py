@@ -92,8 +92,8 @@ def _phaseReport(df):
 def work(modelDir, inputDict):
 	""" Run the model in its directory."""
 	# Run the Sandia clustering algorithm.
-	phaseLabelsTrueFile = Path(omf.omfDir, 'static', 'testFiles', 'phaseID', 'PhaseLabelsTrue_AMI.csv')
-	numPhasesFile = Path(omf.omfDir, 'static', 'testFiles', 'phaseID', 'NumPhases.csv')
+	phaseLabelsTrueFile = Path(omf.omfDir, 'static', 'examples', 'phase-identification', 'verified-meter-phases.csv')
+	numPhasesFile = Path(omf.omfDir, 'static', 'examples', 'phase-identification', 'meter-phase-counts.csv')
 	outputPath = Path( modelDir, 'outputs_PI_CAEns.csv')
 	sdsmc.PhaseIdentification.PhaseIdentification_CAEnsemble.run(
 		pJoin(modelDir, inputDict["amiMeterDataFileName"]),
@@ -130,12 +130,12 @@ def new(modelDir):
 	defaultInputs = {
 		"user": "admin",
 		"amiMeterDataFileName": "input_amiMeter.csv",
-		"amiMeterDataName": "sandia_test_data_2k_readings.csv",
+		"amiMeterDataName": "sandia-ami-voltages-and-recorded-phases.csv",
 		"kFinal": "7",
 		"windowSize": "default",
 		"modelType": modelName
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"amiMeterDataFileName": "phaseID/sandia_test_data_2k_readings.csv"})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"amiMeterDataFileName": "phase-identification/sandia-ami-voltages-and-recorded-phases.csv"})
 	return creationCode
 
 @neoMetaModel_test_setup

@@ -36,7 +36,7 @@ def new(modelDir):
 	inputs = {k: str(v[1]) for k, v in FIELDS.items()}
 	inputs.update(modelType=modelName, feederName1='ieee37.dss', bus='735',
 		curveDataFileName='input_curves.csv', curveUIDisplay='input_curves.csv')
-	if not meta.new(modelDir, inputs, files={'curveDataFileName': 'coordinationExample.csv'}):
+	if not meta.new(modelDir, inputs, files={'curveDataFileName': 'protection/fuse-recloser-time-current-curves.csv'}):
 		return False
 	feeder = 'ieee37.dss.omd'
 	shutil.copyfile(Path(meta._omfDir, 'static', 'publicFeeders', feeder), Path(modelDir, feeder))

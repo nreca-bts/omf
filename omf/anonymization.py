@@ -552,12 +552,12 @@ def _tests():
 		('Simple Market System AnonTest.omd', 'simpleMarket_distModifyTriplexLengths.omd', distModifyTriplexLengths), # Changes lengths of triplex_lines
 		('Olin Barre GH.omd', 'olinBarreGH_distModifyConductorLengths.omd', distModifyConductorLengths), # Changes resistance and geometric_mean_radius of line_conductor objects
 		#('Simple Market System AnonTest.omd', 'simpleMarket_distSmoothLoads.omd', distSmoothLoads), # Not working. Requires a calibrated feeder (see omf.calibrate)
-		('SimpleNetwork.json', '118_tranPseudomizeNames.omt', tranPseudomizeNames), # Works
-		('case9.omt', '118_tranRandomizeNames.omt', tranRandomizeNames), # Works
-		('SimpleNetwork.json', '118_tranRandomizeLocations.omt', tranRandomizeLocations), # Works
-		('case9.omt', 'case9_transTranslate.omt', lambda inNetwork: tranTranslateLocations(inNetwork, translationRight=100, translationUp=100, rotation=45)), # Works
-		('SimpleNetwork.json', 'case9_transAddNoise.omt', lambda inNetwork: tranAddNoise(inNetwork, noisePerc=100)), # Works. Changes almost every property
-		('SimpleNetwork.json', '118_tranShuffleLoadsAndGens.omt', lambda inNetwork: tranShuffleLoadsAndGens(inNetwork, shufPerc=100)) # Only changes the 'Pd' property of some objects
+		('templates/default-network.json', '118_tranPseudomizeNames.omt', tranPseudomizeNames), # Works
+		('examples/transmission/case9-anonymization.omt', '118_tranRandomizeNames.omt', tranRandomizeNames), # Works
+		('templates/default-network.json', '118_tranRandomizeLocations.omt', tranRandomizeLocations), # Works
+		('examples/transmission/case9-anonymization.omt', 'case9_transTranslate.omt', lambda inNetwork: tranTranslateLocations(inNetwork, translationRight=100, translationUp=100, rotation=45)), # Works
+		('templates/default-network.json', 'case9_transAddNoise.omt', lambda inNetwork: tranAddNoise(inNetwork, noisePerc=100)), # Works. Changes almost every property
+		('templates/default-network.json', '118_tranShuffleLoadsAndGens.omt', lambda inNetwork: tranShuffleLoadsAndGens(inNetwork, shufPerc=100)) # Only changes the 'Pd' property of some objects
 	]
 	omfDir = os.path.abspath(os.path.dirname(__file__))
 	for o in operations:

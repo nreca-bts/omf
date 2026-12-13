@@ -76,7 +76,7 @@ def prod_install():
 	subprocess.run(['python3', '-m', 'pip', 'install', '/omf/'])
 	subprocess.run(['chown', '-R', 'omf:omf', '/omf'])
 	print('** Setting up the systemd service.')
-	service_content = pathlib.Path(f'{THIS_FILES_PATH}/static/omf.service').read_text()
+	service_content = pathlib.Path(f'{THIS_FILES_PATH}/deployment/omf.service').read_text()
 	pathlib.Path('/etc/systemd/system/omf.service').write_text(service_content)
 	subprocess.run(['systemctl', 'daemon-reload'])
 	subprocess.run(['systemctl', 'enable', 'omf.service'])

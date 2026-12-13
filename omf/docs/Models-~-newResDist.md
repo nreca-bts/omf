@@ -9,7 +9,7 @@
 1. Choose **newResDist** from the beta models and give the study a name.
 2. The example includes these inputs.
    - The Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
-   - Three synthetic outages on two Iowa lines, copied from `omf/static/testFiles/newResDist/input_iowaOutage.csv`.
+   - Three synthetic outages on two Iowa lines, copied from `omf/static/examples/distribution-resilience/iowa-240-line-outages.csv`.
    - Critical Loads `load_1004,load_1005` and the cost defaults listed below.
 3. Click **Run Model**. OpenDSS disables the 638 ft overhead line `l_1002_1004` and exports the resulting bus voltages. The report estimates $9,570 for undergrounding, $3,190 for vegetation clearance and $10,000 for a recloser. These are separate options. The model does not simulate their benefits. Next it disables the 394 ft line to bus 1005 independently. The final squirrel incident reuses the first line’s simulation with different mitigation rules. The two lines interrupt 14 and 13 loads respectively. The first interrupts both critical loads and the second interrupts only `load_1005`.
 4. To try a different outage, edit or replace the CSV. The example contains the three required columns.
@@ -28,7 +28,7 @@ outage_id,component_name,component_type,cause_of_outage
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | iowa240.clean.dss | - | The feeder stored with the model. It is converted to an OpenDSS circuit (`circuit.dss`). |
-| Outage history (`outageDataFileName`, display name in `outageUIDisplay`) | input_iowaOutage.csv | - | CSV of past outages. Format below. Supply one row per event. |
+| Outage history (`outageDataFileName`, display name in `outageUIDisplay`) | iowa-240-line-outages.csv | - | CSV of past outages. Format below. Supply one row per event. |
 | Critical Loads (`criticalLoads`) | load_1004,load_1005 | comma-separated load names | List load names to highlight when they lose power. |
 
 **Financial Specs**
@@ -58,7 +58,7 @@ outage_id,component_name,component_type,component_location,component_age,last_ve
 - `time_of_outage_start`, `time_of_outage_end`: date and time (YYYY-MM-DD HH:MM:SS).
 - `cause_of_outage`: the outage cause. The mitigation rules recognize `vegetation_contact`, `wildlife`, `equipment_failure`, `above-ground weather`, `underground weather` and `scheduled_maintenance`.
 
-The older example in `omf/static/testFiles/newResDist/input_previousOutageData.csv` includes this second row.
+The older example in `omf/static/examples/distribution-resilience/outage-history-unmatched-lines.csv` includes this second row.
 
 ```
 2,line_72108,underground_line,-102.763832596 32.990052702,16,2020-10-04,1 2 3 4 5 6 7,2000-12-03 14:13:00,2000-12-03 14:15:00,earthquake

@@ -2,7 +2,7 @@
 
 The circuitRealTime model is an interactive circuit simulator inside an OMF model page. It lets you build small electrical and electronic circuits (resistors, capacitors, inductors, sources, switches, transformers, diodes, transistors, logic gates and more) and watch voltages and currents change in real time. It is an educational tool for explaining basic circuit behavior; it does not use OMF feeders and does not perform utility-scale analysis.
 
-The simulator is the [JavaScript version](https://github.com/pfalstad/circuitjs1) of Paul Falstad's [Circuit Simulator](http://www.falstad.com/circuit/) (CircuitJS1). It runs entirely in your web browser. The OMF bundles a 2016 build of it in `omf/static/circuitjs1/`. The OMF's role is to store the circuit with the model so that you can save, reopen, duplicate and share it.
+The simulator is the [JavaScript version](https://github.com/pfalstad/circuitjs1) of Paul Falstad's [Circuit Simulator](http://www.falstad.com/circuit/) (CircuitJS1). It runs entirely in your web browser. The OMF bundles a 2016 build of it in `omf/static/vendor/circuitjs1/`. The OMF's role is to store the circuit with the model so that you can save, reopen, duplicate and share it.
 
 ## Walkthrough
 

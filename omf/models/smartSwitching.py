@@ -1075,10 +1075,10 @@ def new(modelDir):
 		'simTime': '2000-01-01 0:00:00',
 		'faultType': 'TLG',
 		'sustainedOutageThreshold': '60',
-		'outageFileName': 'smartswitch_outagesNew5.csv',
+		'outageFileName': 'ieee-37-outages.csv',
 		'outageDataFileName': 'input_outage.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew5.csv'})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'reliability/ieee-37-outages.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:

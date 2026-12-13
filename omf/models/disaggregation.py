@@ -560,8 +560,8 @@ def new(modelDir):
 		'created': '', 
 		'runTime': '', 
 		'disaggAlgo': 'combOpt', 
-		'testFileName': 'disaggregation_testing.csv',
-		'trainFileName': 'disaggregation_training.csv',
+		'testFileName': 'hourly-aggregate-demand.csv',
+		'trainFileName': 'hourly-appliance-training.csv',
 		'trainingDataFileName': 'input_training.csv',
 		'testingDataFileName': 'input_testing.csv',
 		'testSet': 'CSV',
@@ -571,8 +571,8 @@ def new(modelDir):
 	}
 	
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'trainingDataFileName': defaultInputs['trainFileName'],
-		'testingDataFileName': defaultInputs['testFileName'],
+		'trainingDataFileName': 'disaggregation/hourly-appliance-training.csv',
+		'testingDataFileName': 'disaggregation/hourly-aggregate-demand.csv',
 	})
 
 def _tests():

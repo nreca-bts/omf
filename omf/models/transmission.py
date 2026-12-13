@@ -516,7 +516,7 @@ def new(modelDir):
 		"modelType":modelName}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:
-		with open(pJoin(__neoMetaModel__._omfDir, "static", "SimpleNetwork.json")) as source:
+		with open(pJoin(__neoMetaModel__._omfDir, "static", "templates/default-network.json")) as source:
 			example = json.load(source)
 		# The bundled network and PYPOWER's case9 list generators in different orders.
 		reference = case9()

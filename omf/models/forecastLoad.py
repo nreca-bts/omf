@@ -338,9 +338,9 @@ def new(modelDir, **inputs):
 		"user": "admin",
 		"mode": "backtest",
 		"demandTempDataFileName": "input_demandTemp.csv",
-		"fileName": "ERCOT_south_shortened.csv",
+		"fileName": "ercot-south-load-temperature-three-years.csv",
 		"nnDataFileName": "input_nn.csv",
-		"nnFileName": "d_Texas_17yr_TempAndLoad.csv",
+		"nnFileName": "texas-hourly-load-temperature-calendar-2002-2018.csv",
 		"katSpecDataFileName": "input_katSpec.json",
 		"lowBound": 0.95,
 		"upBound": 1.05,
@@ -358,31 +358,31 @@ def new(modelDir, **inputs):
 		"scenarioProfilesFileName": "scenarioProfiles.csv",
 		# Peak likelihood inputs.
 		"histCurveDataFileName": "input_histCurve.csv",
-		"histFileName": "Texas_1pm.csv",
+		"histFileName": "texas-hourly-history-1-pm-cutoff.csv",
 		"tempCurveDataFileName": "input_tempCurve.csv",
-		"tempFileName": "72hr_TexasTemp.csv",
+		"tempFileName": "texas-temperature-72-hour.csv",
 		"epochs": "20",
 		"newModel": "False",
 		"one_day_modelDataFileName": "input_one_day_model.h5",
-		"one_day_model_filename": "one_day_model.h5",
+		"one_day_model_filename": "load-forecast-one-day.h5",
 		"two_day_modelDataFileName": "input_two_day_model.h5",
-		"two_day_model_filename": "two_day_model.h5",
+		"two_day_model_filename": "load-forecast-two-days.h5",
 		"three_day_modelDataFileName": "input_three_day_model.h5",
-		"three_day_model_filename": "three_day_model.h5",
+		"three_day_model_filename": "load-forecast-three-days.h5",
 		**inputs}
 	created = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		"demandTempDataFileName": "ERCOT_south_shortened.csv",
-		"nnDataFileName": "d_Texas_17yr_TempAndLoad.csv",
-		"histCurveDataFileName": "Texas_1pm.csv",
-		"tempCurveDataFileName": "72hr_TexasTemp.csv",
-		"one_day_modelDataFileName": "one_day_model.h5",
-		"two_day_modelDataFileName": "two_day_model.h5",
-		"three_day_modelDataFileName": "three_day_model.h5"})
+		"demandTempDataFileName": "forecasting/ercot-south-load-temperature-three-years.csv",
+		"nnDataFileName": "forecasting/texas-hourly-load-temperature-calendar-2002-2018.csv",
+		"histCurveDataFileName": "forecasting/texas-hourly-history-1-pm-cutoff.csv",
+		"tempCurveDataFileName": "weather/texas-temperature-72-hour.csv",
+		"one_day_modelDataFileName": "forecasting/load-forecast-one-day.h5",
+		"two_day_modelDataFileName": "forecasting/load-forecast-two-days.h5",
+		"three_day_modelDataFileName": "forecasting/load-forecast-three-days.h5"})
 	if created:
 		# A single editable example keeps all three profiles on the same hourly clock.
-		samples = Path(__neoMetaModel__._omfDir, 'static', 'testFiles')
-		load = np.loadtxt(samples / 'Texas_1yr_Load.csv')
-		solar = np.loadtxt(samples / 'solar_proxy_year.csv').reshape(8760, 4).mean(axis=1) / 25
+		samples = Path(__neoMetaModel__._omfDir, 'static', 'examples')
+		load = np.loadtxt(samples / 'loads/texas-hourly-demand.csv')
+		solar = np.loadtxt(samples / 'solar-disaggregation/solar-proxy-year.csv').reshape(8760, 4).mean(axis=1) / 25
 		hour = np.arange(8760)
 		evening = (hour % 24 >= 17) & (hour % 24 < 22)
 		np.savetxt(Path(modelDir, 'input_scenarioProfiles.csv'), np.column_stack((hour + 1, load, solar, evening)),

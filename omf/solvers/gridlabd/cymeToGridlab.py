@@ -1986,7 +1986,9 @@ def convertCymeModel(network_db, modelDir, test=False, _type=1, feeder_id=None):
 	"""
 	Convert cyme model data between solver or OMF representations.
 	"""
-	dbflag = 1 if "OakPass" in str(network_db) else 0
+	# Oak Pass uses average conductor spacing and treats device 48 as a
+	# three-winding transformer. Recognize both the original and packaged names.
+	dbflag = "oakpass" in os.path.basename(str(network_db)).lower().replace("-", "")
 
 	# Dictionary that will hold the feeder model for conversion to .glm format
 	glmTree = {}
@@ -3457,15 +3459,15 @@ def _tests(keepFiles=True):
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	testFile = ["IEEE13.mdb"]
-	inputDir = os.path.join(omf.omfDir, 'static/testFiles/')
+	testFile = ["ieee-13.mdb"]
+	inputDir = pJoin(omf.omfDir, 'static', 'examples', 'feeders', 'cyme')
 	outputDir = tempfile.mkdtemp() + '/'
 	exceptionCount = 0
 	locale.setlocale(locale.LC_ALL, "")
 	for db_network in testFile:
 		try:
 			# Main conversion of CYME model.
-			cyme_base = convertCymeModel(inputDir + db_network, outputDir)
+			cyme_base = convertCymeModel(pJoin(inputDir, db_network), outputDir)
 			glmString = feeder.sortedWrite(cyme_base)
 			testFilename = db_network[:-4]
 			with open(outputDir + testFilename + ".glm", 'w') as f:

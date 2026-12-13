@@ -511,7 +511,7 @@ def _tests():
 	with tempfile.TemporaryDirectory(prefix='omf-flisr-') as workDir:
 		result = flisr(
 			pJoin(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault Test 2.omd'),
-			pJoin(omf.omfDir, 'static', 'testFiles', 'testOlinBarreFault.csv'),
+			pJoin(omf.omfDir, 'static', 'examples', 'reliability', 'olin-barre-tie-switches.csv'),
 			'19186', workDir, 'True', 'True')
 		assert result['bestReclosers'], 'FLISR opened no switching device to isolate the fault.'
 		assert result['bestTies'], 'FLISR closed no tie switch.'

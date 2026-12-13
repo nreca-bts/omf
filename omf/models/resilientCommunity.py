@@ -62,7 +62,7 @@ def retrieveCensusNRI():
 		# create geojson from datafiles
 		with shapefile.Reader(shp=BytesIO(z.read(shpPath)), dbf=BytesIO(z.read(dbfPath)), prj=BytesIO(z.read(prjPath))) as shp:
 			geojson_data = shp.__geo_interface__
-			outfile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
+			outfile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
 			with open(outfile, 'w') as f:
 				json.dump(geojson_data, f,indent=4)
 				return outfile
@@ -74,8 +74,8 @@ def stripDownCensusNRI(properties2Keep):
 	''' Strips down census NRI data from 8.6 GB file, creating a json file with tractFIPS as keys and only the properties for each tract in properties2Keep
 		Data Dictionary for choosing properties: https://hazards.fema.gov/nri/Content/StaticDocuments/DataDownload/NRIDataDictionary.csv
 	'''
-	infile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
-	outfile = infile.replace('2023','2023_properties_by_tractFIPS')
+	infile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
+	outfile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-by-census-tract.json')
 	with open(infile) as f:
 		geoJsonData = json.load(f)
 	propsByTractFIPS = {}
@@ -206,7 +206,7 @@ def cacheZillowData(pathToOmd, pathToLoad):
 				time.sleep(30)
 				zillowJson = get_zillowListings(lat, long)
 				zillowDict[blockgroup] = zillowJson
-	with open('/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/zillowOutput.json', 'w') as f:
+	with open(pJoin(os.path.dirname(pathToLoad), 'zillow-output.json'), 'w') as f:
 		json.dump(zillowDict, f)
 ############################## End Zillow Code ##############################
 
@@ -298,10 +298,10 @@ def testRunCalculations():
 	"""
 	Perform test run calculations processing for the resilient community model.
 	"""
-	pathToOmd = "C:/Users/louis/NRECA/omf/omf/static/testFiles/resilientCommunity/ieee37_LBL_simplified.omd"
-	modelDir = "C:/Users/louis/NRECA/omf/omf/static/testFiles/resilientCommunity"
-	feederName = "ieee37_LBL_simplified"
-	custInfoPath = pJoin(omf.omfDir,'static','testFiles','resilientCommunity','restorationLoads.csv')
+	modelDir = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community')
+	feederName = 'ieee-37-pv-storage'
+	pathToOmd = pJoin(modelDir, feederName + '.omd')
+	custInfoPath = pJoin(modelDir, 'ieee-37-residential-customers.csv')
 	avgPeakDemand = 1
 	equipmentList = ['lines', 'transformers', 'fuses']
 	oipInputDict = {'oip_poverty':1, 'oip_employed':1, 'oip_income':1}
@@ -785,7 +785,7 @@ def addWeatherToBlockgroups(blockgroupDict):
 	# weatherfile is a stripped down version of a file that was originally 8.6GB taken from the census website. 
 	# There does not seem to be a more granular way to download the desired data, hence using a stored stripped down version instead of redownloading an 8.6GB file ever run.
 	# The retrieval and stripping were done with retrieveCensusNRI() and stripDownCensusNRI() at the top of this file
-	weatherFile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database_properties_by_tractFIPS.json')
+	weatherFile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-by-census-tract.json')
 	with open(weatherFile) as f:
 		weatherDict = json.load(f)
 	for bg in blockgroupDict.keys():
@@ -1314,12 +1314,12 @@ def work(modelDir, inputDict):
 	# files
 	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict, excluded=('color_test.omd',))
 	pathToOmd = pJoin(modelDir, feederName+'.omd')
-	census_nri_path = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
+	census_nri_path = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
 	geoJson_shapes_file = pJoin(modelDir, 'geoshapes.geojson')
 	oipDF_file = pJoin(modelDir, 'oipDF.csv')
 	custInfoPath = pJoin(modelDir, inputDict['customerDataFileName'])
 	equipLifePath = pJoin(modelDir, inputDict['equipLifeDataFileName'])
-	zillowPricesPath = pJoin(omf.omfDir,'static','testFiles','resilientCommunity','zillowPrices.json')
+	zillowPricesPath = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'zillow-home-prices-by-block-group.json')
 	# check if census data json is downloaded
 	# if not download
 	# make sure computer has 8.59 GB Space for download
@@ -1456,21 +1456,18 @@ def work(modelDir, inputDict):
 	return outData
 
 def new(modelDir):
-	#omdfileName = 'iowa240_in_Florida_copy2'
-	#omdfileName = 'iowa240_dwp_22_no_show_voltage.dss'
-	#omdfileName = 'ieee37_LBL_simplified'
 	"""
 	Create a new resilient community model instance with default inputs for the OMF
 	interface.
 	"""
-	omdfileName = 'iowa240_in_Florida_copy2_no_show_voltage.dss'
+	omdfileName = 'iowa-240-florida-six-switches.dss'
 
 	defaultInputs = {
 		"modelType": modelName,
 		"feederName1": omdfileName,
-		"customerFileName": "restorationLoads.csv",
+		"customerFileName": "iowa-240-residential-customers.csv",
 		"customerDataFileName": "input_customer.csv",
-		"equipLifeFileName": "equipLifeExample.csv",
+		"equipLifeFileName": "equipment-lifetime-and-repair-hours.csv",
 		"equipLifeDataFileName": "input_equipLife.csv",
 		"averageDemand": 2.0,
 		"lines":'Yes',
@@ -1511,12 +1508,10 @@ def new(modelDir):
 		"oip_af_wntw":1
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		"customerDataFileName": "resilientCommunity/restorationLoads.csv",
-		"equipLifeDataFileName": "resilientCommunity/equipLifeExample.csv"})
+		"customerDataFileName": "resilient-community/iowa-240-residential-customers.csv",
+		"equipLifeDataFileName": "resilient-community/equipment-lifetime-and-repair-hours.csv"})
 	try:
-		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles","resilientCommunity", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "examples", "restoration", "iowa-240", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
 		return False
 	return creationCode
@@ -1560,7 +1555,5 @@ if __name__ == '__main__':
 	#print("done")
 	# tests()
 	#getDistributionSection(
-	#sectionExample("/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/iowa240_in_Florida_copy2.omd")
-	#newSection("/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/iowa240_in_Florida_copy2.omd")
 	#getDistribution()
 	#testRunCalculations()

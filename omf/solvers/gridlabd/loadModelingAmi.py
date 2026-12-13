@@ -129,8 +129,9 @@ def _tests():
 	"""
 	outFolder = os.path.join(tempfile.mkdtemp(), 'amiOutput')
 	# Generate new output:
-	omdPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - IEEE 13 Node.omd')
-	amiPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - AMI measurements 13 node.csv')
+	examples = pJoin(omf.omfDir, 'static', 'examples')
+	omdPath = pJoin(examples, 'feeders', 'ieee-13-ami-secondary.omd')
+	amiPath = pJoin(examples, 'ami', 'ieee-13-meter-readings-2001.csv')
 	writeNewGlmAndPlayers(omdPath, amiPath, outFolder)
 
 if __name__ == '__main__':

@@ -1122,9 +1122,8 @@ def runtimeEstimate(modelDir):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	# fName = "input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv"
-	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	cfName = "critical_load_test.csv"
+	fName = "springfield-il-200-employee-office-2001.csv"
+	cfName = "critical-hourly-kw.csv"
 	defaultInputs = {
 		"modelType": modelName,
 		"runTime": "",
@@ -1199,7 +1198,7 @@ def new(modelDir):
 		"userCriticalLoadShape": True,
 		"criticalLoadFactor": "0.5"
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName, "criticalLoadShapeDataFileName": cfName})
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": 'loads/springfield-il-200-employee-office-2001.csv', "criticalLoadShapeDataFileName": 'loads/critical-hourly-kw.csv'})
 
 @neoMetaModel_test_setup
 def _tests():
@@ -1211,9 +1210,9 @@ def _tests():
 	# Blow away old test results if necessary.
 	try:
 		shutil.rmtree(modelLoc)
-	except: 
+	except:
 		# No previous test results.
-		pass 
+		pass
 	# Create New.
 	new(modelLoc)
 	# Pre-run.

@@ -11,8 +11,8 @@ The model uses the feeder and normally open ties to estimate which affected mete
 Choose **outageCost** from the New Model menu and give the model a name. The example uses these files.
 
 - **Feeder:** `omf/static/publicFeeders/Olin Barre Fault Test 2.omd`. It has 192 triplex meters, 330 overhead lines, 93 underground lines, 16 reclosers and one swing bus.
-- **Outage data:** `omf/static/testFiles/smartswitch_outagesNew3.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
-- **Tie lines:** `omf/static/testFiles/testOlinBarreFault.csv`, with 16 normally-open ties.
+- **Outage data:** `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
+- **Tie lines:** `omf/static/examples/reliability/olin-barre-tie-switches.csv`, with 16 normally-open ties.
 
 Click **Run Model**. With the default 200-second threshold, the example has 363 sustained customer interruptions totaling 24,175 customer-minutes and 20,440 momentary customer interruptions.
 
@@ -34,8 +34,8 @@ The **Annual reliability and interruption costs** fields are optional. Leaving t
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `Olin Barre Fault Test 2` | - | The feeder. It is used for the map background and for the FLISR switching topology. |
 | FLISR service check (`flisrEngine`) | Connectivity | - | Choose **OpenDSS power flow** to require voltage on each restored meter’s supply phases. |
-| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `smartswitch_outagesNew3.csv` | - | One row per outage. See Input file formats. |
-| Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `olin-barre-outages-named-meters.csv` | - | One row per outage. See Input file formats. |
+| Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `olin-barre-tie-switches.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
 | Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. See Methodology. |
 | Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). Generated faults get their timeline only with `0` or `2`. |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Enter the feeder customer count as a positive integer. The model uses this count for SAIDI, SAIFI, MAIFI and ASAI. |
@@ -76,14 +76,14 @@ Apart from the Lattice Method's use of the Component Type Filter, the filters af
 | `Component Type` | no | `overhead_line`, `underground_line` or `triplex_line` | Map popup and Component Type Filter. |
 | `Fault Type` | no | GridLAB-D fault code | Map popup and Fault Type Filter. |
 
-Other columns are ignored. Example (first row of `omf/static/testFiles/smartswitch_outagesNew3.csv`; the `Meters Affected` list of 16 meter names is shortened here):
+Other columns are ignored. Example (first row of `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`; the `Meters Affected` list of 16 meter names is shortened here):
 
 ```
 Index,Annual Event #,Metric Interval Event #,Start,Finish,Component Type,Object Name,Inducing Object,Protective Device,Desired Fault type,Fault Type,Number customers affected,Secondary number of customers affected,Location,Meters Affected,Cause
 0,1,1,2000-01-01 02:00:00,2000-01-01 02:02:00,overhead_line,20549,RandEvent,F7508,TLG,SLG-A,16,0,-102.763875791 32.9940978669,node62473239131T62473239069 node62462231529T62462231545 ...,squirrel
 ```
 
-**Tie Line Data (.csv file).** Use the header `name,phases,from,to,object`, then one row per normally open tie. The model reads `name`, `from` and `to` as text. Both endpoints must match feeder node names. The `object` column gives the GridLAB-D link type. Example from `omf/static/testFiles/testOlinBarreFault.csv`:
+**Tie Line Data (.csv file).** Use the header `name,phases,from,to,object`, then one row per normally open tie. The model reads `name`, `from` and `to` as text. Both endpoints must match feeder node names. The `object` column gives the GridLAB-D link type. Example from `omf/static/examples/reliability/olin-barre-tie-switches.csv`:
 
 ```
 name,phases,from,to,object

@@ -127,14 +127,14 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
   2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, using the same UTC year. If cloud cover or pressure is missing or invalid during daylight with positive GHI, the DHI and DNI estimates are missing (`-9999`). Zero cloud cover is valid.
   3. The model matches cloud cover and pressure by UTC hour. It converts that instant to station time for the hour, minute and solar zenith calculation, including daylight saving changes.
-  4. A neural network stored at `omf/static/Neural_Net_National` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
+  4. A neural network stored at `omf/static/data/weather/national-solar-model` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).
   6. The model returns the requested DHI or DNI series.
 - **NDFD:**
   - Each run requests the selected element from the NWS XML service over HTTPS. The request starts at run time and covers ten weeks. The service typically returns a shorter forecast.
   - The first hour starts at the first forecast time in UTC. A forecast can cross December 31. Each value applies until its specified end time, or until the next forecast starts if no end time is supplied. A final value without an end time occupies one hour.
   - A gap between periods or an explicit missing value in the forecast produces `-9999`. Zero and decimal values are valid. For example, forecasts of 2.5, 0 and 3 at three-hour intervals with no end times produce `2.5, 2.5, 2.5, 0, 0, 0, 3` across seven hourly rows.
-- **Copernicus:** the model downloads ERA5 single-level reanalysis data with `cdsapi`. It uses the configured client credentials when available and OMF’s bundled settings otherwise.
+- **Copernicus:** the model downloads ERA5 single-level reanalysis data with `cdsapi`. Configure the [CDS client](https://cds.climate.copernicus.eu/how-to-api) for the account running OMF. Use its private configuration file or the CDSAPI_URL and CDSAPI_KEY environment variables.
 
 ## Assumptions and Limitations
 

@@ -1821,9 +1821,9 @@ def split(fileToSplit, pathToDir=None):
 def _tests(
 	keepFiles=True,
 	wipeBefore=False,
-	openPrefix=omf.omfDir + '/static/testFiles/',
+	openPrefix=pJoin(omf.omfDir, 'static', 'examples', 'feeders', 'windmil'),
 	outPrefix=None,
-	testFiles=[('Olin-Barre.std', 'Olin.seq'), ('Olin-Brown.std', 'Olin.seq')],
+	testFiles=[('olin-barre.std', 'olin-equipment.seq'), ('olin-brown.std', 'olin-equipment.seq')],
 	testAttachments={'schedules.glm': '','climate.tmy2': None},
 	voltdumpCsvName='{}_VD.csv',
 	logAllWarnings=False
@@ -1837,10 +1837,6 @@ def _tests(
 
 	from tempfile import mkdtemp
 	outPrefix = outPrefix or mkdtemp()
-	''' Test convert every windmil feeder we have (in static/testFiles). '''
-	# testFiles = [('INEC-RENOIR.std','INEC.seq'), ('INEC-GRAHAM.std','INEC.seq'),
-	#   ('Olin-Barre.std','Olin.seq'), ('Olin-Brown.std','Olin.seq'),
-	#   ('ABEC-FRANK.std','ABEC.seq'), ('ABEC-COLUMBIA.std','ABEC.seq'),('OMF_Norfork1.std', 'OMF_Norfork1.seq'),('UE yadkin tabernacle.std','UE yadkin tabernacle.seq')]
 	# setlocale lives here to avoid changing it globally
 	# locale.setlocale(locale.LC_ALL, 'en_US')
 
@@ -1863,10 +1859,12 @@ def _tests(
 			# Couldn't create.
 			pass
 
-	gridlab_workDir = mkdtemp() if voltdumpCsvName else None
 	# Run all the tests.
 	for stdString, seqString in testFiles:
 		outFilePrefix = pJoin(outPrefix, stdString)[:-4]
+		# Each solve reads every CSV in its working directory.
+		gridlab_workDir = mkdtemp(dir=outPrefix) if voltdumpCsvName else None
+		voltageFile = voltdumpCsvName.format(stdString.removesuffix('.std')) if voltdumpCsvName else None
 		# Output data structure.
 		currentResults = {}
 		currentResults['circuit_name'] = stdString
@@ -1882,14 +1880,11 @@ def _tests(
 					currentResults['all_warnings'] = ';'.join(
 						[str(x.message) for x in caught_warnings]
 					)
-				if voltdumpCsvName:
-					voltdumpCsvName = voltdumpCsvName.format(
-						stdString.replace('.std', '')
-					)
+				if voltageFile:
 					next_key = max(outGlm.keys()) + 1
 					outGlm[next_key] = {
 						'object': 'voltdump',
-						'filename': voltdumpCsvName,
+						'filename': voltageFile,
 					}
 			with open(outFilePrefix + ".glm", 'w') as outFile:
 				outFile.seek(0)
@@ -1927,8 +1922,8 @@ def _tests(
 			# Run powerflow on the GLM.
 			currentResults['gridlabd_error_code'] = 'Processing'
 			output = gridlabd.runInFilesystem(outGlm, attachments=testAttachments, keepFiles=False, workDir = gridlab_workDir)
-			if voltdumpCsvName in output:
-				del output[voltdumpCsvName]
+			if voltageFile in output:
+				del output[voltageFile]
 			print(output)
 			if output['stderr'].startswith('ERROR'):
 				# Catch GridLAB-D's errors:
@@ -1941,6 +1936,7 @@ def _tests(
 				outFile.truncate()
 			print('RAN GRIDLAB ON', stdString)
 			currentResults['powerflow_success'] = True
+			currentResults['gridlabd_error_code'] = ''
 		except Exception as e:
 			print('POWERFLOW FAILED', stdString)
 			currentResults['powerflow_success'] = False
@@ -1949,7 +1945,7 @@ def _tests(
 				# Analyze volt dump
 				vpu, na_count = voltDistribution(
 						outFilePrefix + ".glm",
-						pJoin(gridlab_workDir, voltdumpCsvName)
+						pJoin(gridlab_workDir, voltageFile)
 				)
 				currentResults['perc_voltage_in_range'] = "%0.3f" % (sum(1.0 for v in vpu if 0.8<=v<=1.2)/len(vpu))
 				currentResults['missing_nominal_voltage_cnt'] = na_count

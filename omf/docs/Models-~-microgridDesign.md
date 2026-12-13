@@ -10,14 +10,14 @@ The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.
 
 Choose **microgridDesign** from the New Model menu and give the model a name. The default inputs describe a single site:
 
-- Hourly load: `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`, one column of 8760 hourly values for a 200-employee office (mean about 97 kW, peak about 197 kW).
-- Critical load: `omf/static/testFiles/critical_load_test.csv`, one column of 8760 hourly values (mean about 45 kW, peak about 76 kW).
+- Hourly load: `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv`, one column of 8760 hourly values for a 200-employee office (mean about 97 kW, peak about 197 kW).
+- Critical load: `omf/static/examples/loads/critical-hourly-kw.csv`, one column of 8760 hourly values (mean about 45 kW, peak about 76 kW).
 - Location: latitude 39.7817, longitude -89.6501 (Springfield, Illinois), load year 2017.
 - Blended rates of $0.10/kWh and $20/kW, a 25-year analysis period, and a 24-hour outage starting at hour 500.
 
 Click **Run Model**. A run takes at least several minutes. The first REopt run on a server also installs Julia and builds the REopt system image, which can take much longer.
 
-To study several sites at once, upload a load file with one column per site (for example `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`, which has two columns) and either supply a matching critical load file or choose No for User-supplied Critical Load Shape and enter a Critical Load Factor.
+To study several sites at once, upload a load file with one column per site (for example `omf/static/examples/loads/commercial-residential-hourly.csv`, which has two columns) and either supply a matching critical load file or choose No for User-supplied Critical Load Shape and enter a Critical Load Factor.
 
 ### Inputs
 
@@ -27,7 +27,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Hourly Load Shape (.csv file) (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | `input - 200 Employee Office, Springfield Illinois, 2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
+| Hourly Load Shape (.csv file) (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | `springfield-il-200-employee-office-2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
 | Latitude (`latitude`) | 39.7817 | decimal degrees | Site latitude, used to fetch solar and wind resource data. |
 | Longitude (`longitude`) | -89.6501 | decimal degrees | Site longitude. |
 | Year (`year`) | 2017 | year | Calendar year of the load data. Sets the dates on the hourly charts. |
@@ -86,7 +86,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 | Outage Start Hour (`outage_start_hour`) | 500 | hour of year (0-8760) | A value above 0 adds one grid outage starting at this hour to the optimization and turns on the outage simulation and resilience outputs. 0 means no outage. |
 | Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8760. |
 | User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | Yes | Yes/No | Choose Yes to use the critical load file. Choose No to scale hourly site loads by the Critical Load Factor. |
-| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
+| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical-hourly-kw.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
 | Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Fraction of each site's hourly load to serve during outages when User-supplied Critical Load Shape is No. Enter 0 to 1. |
 | Pre-existing Fossil Generator Size (kW) (`genExisting`) | 0 | kW | Existing generator capacity, included in the business-as-usual case. |
 | Available Generator Fuel (gallons) (`fuelAvailable`) | 20000 | gallons | Fuel available to all new and existing generators. |
@@ -105,7 +105,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 
 The load file and optional critical load file are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are gross site demand in kW for each hour, before onsite generation. Use the same load series when comparing scenarios with and without new PV. Each column is one site. The model stops with an error if a selected file does not have 8760 rows.
 
-Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`:
+Hourly Load Shape, first rows of `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv`:
 
 ```
 76.6992804
@@ -113,7 +113,7 @@ Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Offi
 81.65211788
 ```
 
-Two-site example, first rows of `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`:
+Two-site example, first rows of `omf/static/examples/loads/commercial-residential-hourly.csv`:
 
 ```
 3.065168954,0.851511454
@@ -121,7 +121,7 @@ Two-site example, first rows of `omf/static/testFiles/input - col 1 commercial 1
 3.028126538,0.823626712
 ```
 
-Critical Load Shape, first rows of `omf/static/testFiles/critical_load_test.csv`:
+Critical Load Shape, first rows of `omf/static/examples/loads/critical-hourly-kw.csv`:
 
 ```
 20.70056064

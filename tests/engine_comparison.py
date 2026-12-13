@@ -15,7 +15,7 @@ FEEDERS = ('ieee13', 'ieee37fixed', 'Olin Barre LatLon')
 def load_feeder(name):
     """Use the loaded IEEE 13 test case (the public ieee13.omd has no demand)."""
     if name == 'ieee13':
-        tree = feeder.parse(str(STATIC / 'testFiles' / 'IEEE-13.glm'))
+        tree = feeder.parse(str(STATIC / 'examples/feeders/ieee-13-loaded.glm'))
         omd = {'tree': {str(k): v for k, v in tree.items()}, 'attachments': {}}
     else:
         omd = json.loads((STATIC / 'publicFeeders' / (name + '.omd')).read_text())
