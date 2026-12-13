@@ -112,9 +112,38 @@ Color files and GeoJSON layers are stored with the feeder when you save it. Anon
 - **Rename...** saves your edits and gives the feeder a new name.
 - **Load from model...** replaces the feeder's contents with a copy of a public feeder or of a feeder from one of your models. The feeder keeps its name.
 - **New blank feeder...** replaces the feeder with a small GridLAB-D starter circuit, with a regulator, two transformers and one house, under a new name.
+- **SMART-DS, GeoJSON or CIM...** imports [an OpenDSS snapshot](#importing-distribution-feeders) from a ZIP, GeoJSON or RDF/XML file. The dialog includes example files for GeoJSON and CIM.
 - **Windmil conversion...**, **GridLAB-D conversion...**, **CYMDIST conversion...** and **OpenDSS conversion...** convert a Milsoft WindMil export (a `.std` data file and a `.seq` equipment file), a GridLAB-D `.glm` file, a CYME `.mdb` database or an OpenDSS `.dss` file into a feeder with the name you give, which replaces the model's feeder. A circuit without coordinates is laid out automatically. See [WindMil data import](Other-~-Windmil-Data-Import.md) and [OpenDSS syntax requirements](Other-~-OpenDSS-Syntax-Requirements.md).
 
 Load from model, New blank feeder and the conversions delete or overwrite the current feeder, and unsaved edits are lost. They run on the server and reload the page with the new feeder when they finish. A new feeder name may hold letters, digits, underscores and single hyphens and spaces; spaces become underscores. Rename and the conversions refuse a name the model already uses.
+
+## Importing distribution feeders
+
+Try a public feeder in **voltageDrop** with **Open Editor > File > Load from model...**. Choose **SMART-DS P5R 10 Bus** for a small rural network or **SMART-DS P1U 84 Bus** for an urban feeder. The examples include transformers, customer loads and solar generation. Both are static snapshots. Each feeder's `SMART-DS.txt` attachment includes the original data source, changes and license.
+
+To use your own file, open **File > SMART-DS, GeoJSON or CIM...**, give the feeder a new name beginning with a letter or digit and choose **Import**. **A successful import replaces the current feeder.** Duplicate the model first if you need both versions. The map reloads after conversion. Run the model to calculate results. The importer reads UTF-8 data up to 16 MiB and never runs uploaded commands.
+
+### SMART-DS ZIP
+
+Download one feeder from the [OEDI SMART-DS dataset](https://data.openei.org/submissions/2981). Prefer a peak planning scenario. In the [OpenDSS directory](https://github.com/openEDI/documentation/blob/891a5081942955e5426d0548ef2e87acf7072ace/SMART-DS/Readme.md#opendss), find the individual feeder under its substation. Zip that feeder directory with its one `Master.dss`, all redirected equipment files and the `Buscoords` file. Preserve the relative paths. Omit separate annual profile CSVs. The ZIP must contain at most 1,024 entries and 64 MiB of uncompressed data.
+
+The importer reads equipment declarations, winding settings, switch operations, voltage bases and bus coordinates. It uses the declared kW or kVA ratings and drops time profiles, monitors, energy meters, solve settings and reports. In a time-series scenario, individual load maxima can overstate simultaneous demand. Use static equipment with named properties and inline values. External files referenced by an equipment property, custom libraries, scripts and unsupported commands are rejected. Lines and transformer windings need explicit terminal buses.
+
+### GeoJSON and distribution CIM
+
+These formats describe a balanced, single-voltage, three-phase feeder. Use one source, distinct bus names, and equipment names made of letters, digits, underscores and hyphens. Names are case-insensitive. Coordinates are WGS84 longitude and latitude in decimal degrees. The map draws straight links between terminal buses.
+
+For a GeoJSON `.geojson` FeatureCollection, give each feature a `name` and `object` in its properties. The dialog's GeoJSON example supplies 150 kW and 30 kvar through one line.
+
+| Object | Geometry | Other properties |
+| --- | --- | --- |
+| `source` | Point | `kv` is the line-to-line source voltage in kV. The point also defines the supply bus. |
+| `bus` | Point | The name identifies the bus. |
+| `line` | LineString | `r_ohm` and `x_ohm` are total positive-sequence ohms. Supply `from` and `to` bus names or match the endpoints to unique bus points. |
+| `switch` | LineString | Use the same terminal rules as a line and a boolean `open`. |
+| `load` | Point | `bus`, `kw` and `kvar` specify the connection and total demand. |
+
+For CIM, supply a single RDF/XML document (`.xml` or `.rdf`) with the equipment and its terminals. Each `Terminal` links a conducting equipment ID to a `ConnectivityNode` or `TopologicalNode`. Use terminal sequence numbers to specify line direction. Optional `Location` and `PositionPoint` records place the endpoints on the map. Use `EnergySource` or `ExternalNetworkInjection` with a nominal voltage or `BaseVoltage` in kV, `ACLineSegment` with total `r` and `x` in ohms, and `EnergyConsumer` with `p` and `q` in MW and MVAr. A switch, breaker, load-break switch or disconnector needs `open` or `normalOpen`. For multi-profile CGMES transmission networks, use the [transmission model](Models-~-transmission.md).
 
 ## AMI load modeling
 

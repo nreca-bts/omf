@@ -993,9 +993,12 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	:type force_layout: bool
 	:rtype: None
 	'''
+	# Explicitly georeferenced imports may be outside the legacy US bounding box.
+	wgs84 = omd.get('coordinateSystem') == 'EPSG:4326' and spcs_epsg is None
+	south, north, west, east = (-90, 90, -180, 180) if wgs84 else (18, 72, -172, -66)
 	# - Iterate the first time to find the min/max latitude/longitude to detect state plane coordinates
 	min_lat, max_lat, min_lon, max_lon = _get_min_max_lat_lon(omd)
-	if max_lat is not None and max_lon is not None:
+	if not wgs84 and max_lat is not None and max_lon is not None:
 		# - If we have huge coordinate values, or the user says we have state plane coordinates, convert existing state plane coordinates into WGS 84
 		#   coordinates
 		if spcs_epsg is not None or max_lat > 72 or max_lon > -66:
@@ -1062,7 +1065,7 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	#pos = nx.planar_layout(graph, scale=0.1)
 
 	# - Iterate a third time to find the valid min/max lat/lon to determine if we need to use the "center" parameter or not
-	min_lat, max_lat, min_lon, max_lon = _get_min_max_lat_lon(omd, min_lat=18, max_lat=72, min_lon=-172, max_lon=-66)
+	min_lat, max_lat, min_lon, max_lon = _get_min_max_lat_lon(omd, min_lat=south, max_lat=north, min_lon=west, max_lon=east)
 	avg_lat = center[0]
 	if min_lat is not None and max_lat is not None:
 		avg_lat = (max_lat + min_lat) / 2
@@ -1089,13 +1092,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 					parent = omd['tree'][parent_key]
 				try:
 					lat = float(obj['latitude'])
-					if not (18 <= lat <= 72):
+					if not (south <= lat <= north):
 						raise ValueError
 				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lat = float(parent['latitude'])
-							if not (18 <= parent_lat <= 72):
+							if not (south <= parent_lat <= north):
 								raise ValueError
 						except (KeyError, TypeError, ValueError) as e:
 							parent_lat = float(pos[parent_key][0]) + avg_lat
@@ -1107,13 +1110,13 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 						obj['latitude'] = float(pos[k][0]) + avg_lat
 				try:
 					lon = float(obj['longitude'])
-					if not (-172 <= lon <= -66):
+					if not (west <= lon <= east):
 						raise ValueError
 				except (KeyError, TypeError, ValueError) as e:
 					if graph.nodes[k].get('coordinate_source') == 'parent':
 						try:
 							parent_lon = float(parent['longitude'])
-							if not (-172 <= parent_lon <= -66):
+							if not (west <= parent_lon <= east):
 								raise ValueError
 						except (KeyError, TypeError, ValueError) as e:
 							parent_lon = float(pos[parent_key][1]) + avg_lon

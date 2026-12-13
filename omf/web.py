@@ -2292,34 +2292,50 @@ def dssImport(owner):
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
 		return 'Name already exists', 409
-	dss_path = path_manager.join('data', 'Model', owner, modelName, feederName + '.dss')
-	request.files['dssFile'].save(dss_path)
-	importProc = Process(target=_dss_import_background, args=[owner, modelName, feederName, feederNum])
+	from omf.solvers.opendss import feederImport
+	upload = request.files['dssFile']
+	suffix = Path(upload.filename or '').suffix.lower()
+	snapshot = None
+	if suffix in feederImport.FORMATS:
+		if not re.fullmatch(r'[1-9][0-9]{0,2}', request.form.get('feederNum', '1')) or not re.fullmatch(
+				r'[a-zA-Z0-9][a-zA-Z0-9_ -]{0,119}', request.form.get('feederNameOpendss', '')):
+			return 'Invalid feeder name or slot.', 400
+		if 'feederName' + feederNum not in _get_model_metadata(owner, modelName):
+			abort(404)
+		payload = upload.stream.read(feederImport.MAX_UPLOAD + 1)
+		if len(payload) > feederImport.MAX_UPLOAD:
+			return 'Feeder upload exceeds 16 MiB.', 413
+		snapshot = suffix, payload
+	else:
+		upload.save(path_manager.join('data', 'Model', owner, modelName, feederName + '.dss'))
+	importProc = Process(target=_dss_import_background, args=[owner, modelName, feederName, feederNum, snapshot])
 	importProc.start()
 	return 'Success'
 
 
-def _dss_import_background(owner, modelName, feederName, feederNum):
-	''' Function to run in the background for OpenDSS import. '''
+def _dss_import_background(owner, modelName, feederName, feederNum, snapshot=None):
+	"""Parse an uploaded feeder and replace the chosen slot only after conversion succeeds."""
+	from omf.solvers.opendss import feederImport
+	directory = Path(path_manager.join('data', 'Model', owner, modelName))
+	marker = directory / 'ZPID.txt'
 	try:
-		dss_path, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.dss', 'ZPID.txt']
-		]
-		with locked_open(pid_filepath, 'w') as pid_file:
+		with locked_open(marker, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		newFeeder = dict(**feeder.newFeederWireframe)
-		newFeeder['syntax'] = 'DSS'
-		dss_tree = dssConvert.dssToTree(dss_path)
-		glm_tree = dssConvert.evilDssTreeToGldTree(dss_tree)
-		newFeeder["tree"] = glm_tree
-		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
-			distNetViz.insert_coordinates(newFeeder["tree"])
+		if snapshot is not None:
+			newFeeder = feederImport.convert(*snapshot)
+		else:
+			newFeeder = dict(**feeder.newFeederWireframe)
+			newFeeder['syntax'] = 'DSS'
+			dss_tree = dssConvert.dssToTree(directory / (feederName + '.dss'))
+			newFeeder["tree"] = dssConvert.evilDssTreeToGldTree(dss_tree)
+			if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
+				distNetViz.insert_coordinates(newFeeder["tree"])
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
-	except Exception: 
-		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-		with locked_open(filepath, 'w') as errorFile:
-			errorFile.write('dssError')
-	os.remove(pid_filepath)
+	except Exception as exc:
+		with locked_open(directory / 'gridError.txt', 'w') as errorFile:
+			errorFile.write(str(exc) if isinstance(exc, feederImport.ImportProblem) else 'dssError')
+	finally:
+		marker.unlink(missing_ok=True)
 
 
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
