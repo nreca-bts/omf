@@ -1,5 +1,6 @@
 {# Saved forecastTool models, an alias of this model, have no mode and ran the peak likelihood forecast. #}
 {% set peak = allInputDataDict.get('mode', 'peakLikelihood' if allInputDataDict.modelType == 'forecastTool' else 'backtest') == 'peakLikelihood' %}
+{% set scenario = allInputDataDict.get('mode') == 'netLoad' %}
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
@@ -33,9 +34,10 @@
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Mode<span class="classic">Backtest compares several day-ahead forecasting methods with the actual load over your history. Peak Likelihood forecasts the three days after your history with neural networks and compares tomorrow’s peak with the month so far and any later forecast days in the same month.</span></label>
+				<label class="tooltip">Mode<span class="classic">Backtest compares several day-ahead forecasting methods with the actual load over your history. Peak Likelihood forecasts the three days after your history with neural networks and compares tomorrow’s peak with the month so far and any later forecast days in the same month. Net Load Scenarios compares annual growth, other load changes and solar generation hour by hour.</span></label>
 				<select id="mode" name="mode" onchange="showMode()">
 					<option value="backtest">Backtest</option>
+					<option value="netLoad" {% if scenario %}selected{% endif %}>Net Load Scenarios</option>
 					<option value="peakLikelihood" {% if peak %}selected{% endif %}>Peak Likelihood</option>
 				</select>
 			</div>
@@ -126,12 +128,35 @@
 				</div>
 				{% endfor %}
 			</div>
+			<div class="netLoad">
+				<div class="wideInput">
+					<p class="inputSectionHeader">Long-term net load</p>
+					<p style="margin-top:10px; line-height:1.4">Start with one year of hourly demand, PV and load change profiles. Each year after year 0 adds the same PV and load increments. Enter a negative load change for efficiency savings.</p>
+				</div>
+				<hr>
+				<div class="shortInput">
+					<label class="tooltip">Hourly profiles (.csv)<span class="classic">Use hour,load_kW,pv_pu,change_pu as the header. Supply hours 1–8760, demand in kW and both fractions from 0 to 1. The example uses illustrative solar and evening loads.</span></label>
+					{{ file_chooser('scenarioProfilesFile', 'scenarioProfilesFileName', data_file_name_id='scenarioProfilesDataFileName', accept='.csv') }}
+				</div>
+				{% for key, label, example in [('scenarioYears', 'Planning years (1–50)', 10), ('annualGrowthPct', 'Annual demand growth (%)', 1.5), ('annualPvKW', 'PV added each year (kW)', 500), ('annualChangeKW', 'Other load change per year (kW)', 200)] %}
+				<div class="shortInput">
+					<label for="{{key}}">{{label}}</label>
+					<input type="number" id="{{key}}" name="{{key}}" value="{{allInputDataDict.get(key, example)}}" required
+						{% if key == 'scenarioYears' %}min="1" max="50" step="1"{% else %}step="any"{% endif %}
+						{% if key == 'annualGrowthPct' %}min="-100"{% elif key == 'annualPvKW' %}min="0"{% endif %}>
+				</div>
+				{% endfor %}
+			</div>
 			<script type="text/javascript">
-				// Show the chosen mode's inputs. The other mode's inputs keep their values.
 				function showMode() {
-					var peak = gebi('mode').value == 'peakLikelihood'
-					showInputs('.backtest', !peak)
-					showInputs('.peakLikelihood', peak)
+					const mode = gebi('mode').value
+					for (const section of ['backtest', 'peakLikelihood', 'netLoad']) {
+						showInputs('.' + section, mode === section)
+						// A hidden numeric input can also fail min, max or step validation.
+						document.querySelectorAll('.' + section + ' input[type=number]').forEach(input => {
+							input.readOnly = mode !== section
+						})
+					}
 				}
 				showMode()
 			</script>
@@ -139,7 +164,60 @@
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
-	{% if modelStatus == 'finished' and peak %}
+	{% if modelStatus == 'finished' and scenario %}
+	{% set years = allOutputDataDict.netLoadScenarios %}
+	<p class="reportTitle">Annual peak demand</p>
+	<div class="tightContent">
+		<div id="scenarioPeaks"></div>
+		<a id="netLoadDownload" style="display:inline-block; margin:8px 14px 14px" download="netLoadYear{{years[-1].year}}.csv">Download hourly net load for year {{years[-1].year}} (kW, CSV)</a>
+		<script>
+			const years = allOutputData.netLoadScenarios
+			const netCSV = new Blob([allOutputData.finalYearNetKW.join('\n') + '\n'], {type: 'text/csv'})
+			gebi('netLoadDownload').href = URL.createObjectURL(netCSV)
+			new Highcharts.Chart({
+				chart: {renderTo: 'scenarioPeaks', height: 330},
+				plotOptions: {series: {animation: false}},
+				title: {text: null}, credits: {enabled: false},
+				xAxis: {title: {text: 'Planning year'}, allowDecimals: false},
+				yAxis: {title: {text: 'Peak demand (kW)'}},
+				tooltip: {shared: true, valueDecimals: 1, valueSuffix: ' kW'},
+				series: [
+					{name: 'Growth alone', data: years.map(y => y.referencePeakKW), color: '#555555', dashStyle: 'Dash'},
+					{name: 'With other load changes', data: years.map(y => y.grossPeakKW), color: '#195a91'},
+					{name: 'Net of PV', data: years.map(y => y.netPeakKW), color: '#24804b'}
+				]
+			})
+		</script>
+	</div>
+	<style>
+		.scenarioTable {width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums}
+		.scenarioTable th, .scenarioTable td {padding: 7px; text-align: right; border-bottom: 1px solid #ddd}
+		.scenarioTable thead {background: #eef4f2}
+		.scenarioTable tr {break-inside: avoid}
+	</style>
+	<p class="reportTitle">Peak timing and coincident power (kW)</p>
+	<div class="content detailsContainer">
+		<p>Gross demand includes growth and other load changes. PV can move the net peak to another hour, so the peak reduction can differ from PV output at the net peak.</p>
+		<table class="scenarioTable">
+			<thead><tr><th>Year</th><th>Gross peak</th><th>Net peak</th><th>Net peak time</th><th>Other change<br>at net peak</th><th>PV at<br>net peak</th><th>Peak reduction</th></tr></thead>
+			<tbody>{% for row in years %}
+				<tr><th scope="row">{{row.year}}</th><td>{{"{:,.2f}".format(row.grossPeakKW)}}</td><td>{{"{:,.2f}".format(row.netPeakKW)}}</td><td>{{row.netPeakTime}}</td>
+				{% for key in ['changeAtPeakKW', 'pvAtPeakKW', 'peakReductionKW'] %}<td>{{"{:,.2f}".format(row[key])}}</td>{% endfor %}</tr>
+			{% endfor %}</tbody>
+		</table>
+	</div>
+	<p class="reportTitle">Annual energy (MWh)</p>
+	<div class="content detailsContainer">
+		<table class="scenarioTable">
+			<thead><tr><th>Year</th><th>Growth alone</th><th>Other change</th><th>Gross load</th><th>PV output</th><th>Net load</th><th>Exports</th></tr></thead>
+			<tbody>{% for row in years %}
+				<tr><th scope="row">{{row.year}}</th>
+				{% for key in ['referenceMWh', 'changeMWh', 'grossMWh', 'pvMWh', 'netMWh', 'exportMWh'] %}<td>{{"{:,.2f}".format(row[key])}}</td>{% endfor %}</tr>
+			{% endfor %}</tbody>
+		</table>
+	</div>
+	{{ rawOutputFiles }}
+	{% elif modelStatus == 'finished' and peak %}
 	<p class="reportTitle" style="page-break-before:always; font-weight: bold; text-align: center;">Showing predictions starting {{allOutputDataDict.forecast_start}}</p>
 	<p class="reportTitle" style="page-break-before:always;">Load forecast</p>
 	<div class="tightContent">

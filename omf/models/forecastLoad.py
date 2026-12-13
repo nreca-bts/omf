@@ -3,21 +3,25 @@ The various load forecasters in forecastLoad take in some combination of forecas
 temperature, date, and historical demand data to predict future demand data. Its Peak
 Likelihood mode, which replaces the forecastTool model, forecasts the next three days'
 hourly load with neural networks and gives the likelihood that tomorrow beats the month's
-recorded peak and the other forecast days in that month.
+recorded peak and the other forecast days in that month. Net Load Scenarios projects
+hourly demand, load changes and solar generation across a planning horizon.
 """
+import csv
 import json
+from itertools import islice
+from pathlib import Path
 from os.path import join as pJoin
 import numpy as np
 import pandas as pd
 from scipy.integrate import quad
 from scipy.stats import norm
-from omf import forecast as loadForecast
+from omf.solvers import forecast as loadForecast
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Forecasts hourly load day-ahead using multiple methods, or the next three days' load and the likelihood that tomorrow sets a new peak within that month's forecast window"
+tooltip = "Compare day-ahead load forecasts, estimate tomorrow’s peak likelihood or project long-term net load with demand growth and solar."
 hidden = False
 
 # The Peak Likelihood load chart's band around the 72 forecast hours, in percent of the forecast. It is fixed, not estimated.
@@ -25,7 +29,9 @@ _UNCERTAINTY = [2.02, 2.41, 2.78, 2.91, 3.48, 4.02, 4.2, 3.96, 3.63, 3.68, 4.19,
 
 
 def work(modelDir, inputDict):
-	""" Run the model in its directory. The peakLikelihood mode runs _peakLikelihood instead."""
+	"""Run the selected forecasting method in the model directory."""
+	if inputDict.get('mode') == 'netLoad':
+		return _netLoadScenarios(modelDir, inputDict)
 	# Saved forecastTool models, an alias of this model, have no mode and run the peak likelihood forecast.
 	if inputDict.get('mode', 'peakLikelihood' if inputDict.get('modelType') == 'forecastTool' else 'backtest') == 'peakLikelihood':
 		return _peakLikelihood(modelDir, inputDict)
@@ -100,6 +106,79 @@ def work(modelDir, inputDict):
 		outData["prophetLow"] = prophet_low
 		outData["prophetHigh"] = prophet_high
 	return outData
+
+
+_PROFILE_COLUMNS = ['hour', 'load_kW', 'pv_pu', 'change_pu']
+
+
+def _scenarioProfiles(modelDir, inputDict):
+	"""Read one aligned, non-leap year, retaining each hour's coincidence."""
+	name = inputDict.get('scenarioProfilesDataFileName')
+	if not isinstance(name, str) or Path(name).name != name or '\\' in name or not name.lower().endswith('.csv'):
+		raise ValueError('Choose a scenario profiles CSV in the model folder.')
+	path = Path(modelDir, name)
+	if path.is_symlink() or not path.is_file():
+		raise ValueError('Choose a scenario profiles CSV in the model folder.')
+	try:
+		with path.open(encoding='utf-8-sig', newline='') as stream:
+			rows = csv.reader(stream, strict=True)
+			header = next(rows, None)
+			profiles = np.asarray(list(islice(rows, 8761)), dtype=float)
+	except (ValueError, csv.Error) as exc:
+		raise ValueError('Each scenario profile row needs four numeric values.') from exc
+	if header != _PROFILE_COLUMNS or profiles.shape != (8760, 4):
+		raise ValueError('Use the header hour,load_kW,pv_pu,change_pu and exactly 8,760 hourly rows.')
+	hours, load, solar, change = profiles.T
+	if not np.array_equal(hours, np.arange(1, 8761)):
+		raise ValueError('Number the profile hours 1 through 8760 in order, without gaps or duplicates.')
+	if not np.isfinite(profiles).all() or (load < 0).any():
+		raise ValueError('Profile values must be finite and the base load must be nonnegative.')
+	if ((profiles[:, 2:] < 0) | (profiles[:, 2:] > 1)).any():
+		raise ValueError('PV and load change fractions must be between 0 and 1.')
+	return load, solar, change
+
+
+def _netLoadScenarios(modelDir, inputs):
+	"""Compare growth alone, growth with other load changes and net load after PV."""
+	try:
+		years = int(str(inputs['scenarioYears']))
+		growth = float(inputs['annualGrowthPct'])
+		pvStep = float(inputs['annualPvKW'])
+		loadStep = float(inputs['annualChangeKW'])
+	except (KeyError, TypeError, ValueError, OverflowError) as exc:
+		raise ValueError('Enter whole planning years and numeric growth, PV and load changes.') from exc
+	if not 1 <= years <= 50:
+		raise ValueError('Use a planning horizon of 1 to 50 years.')
+	if not np.isfinite([growth, pvStep, loadStep]).all() or growth < -100 or pvStep < 0:
+		raise ValueError('Use finite values, annual growth of at least -100% and nonnegative PV additions.')
+
+	base, solar, change = _scenarioProfiles(modelDir, inputs)
+	rows = []
+	for year in range(years + 1):
+		try:
+			with np.errstate(over='raise', invalid='raise'):
+				reference = base * (1 + growth / 100) ** year
+				added = change * loadStep * year
+				gross = reference + added
+				pv = solar * pvStep * year
+				net = gross - pv
+				energy = {name: float(curve.sum() / 1000) for name, curve in (
+					('referenceMWh', reference), ('changeMWh', added), ('grossMWh', gross),
+					('pvMWh', pv), ('netMWh', net), ('exportMWh', np.maximum(-net, 0)))}
+		except (FloatingPointError, OverflowError) as exc:
+			raise ValueError(f'Scenario values are too large in year {year}.') from exc
+		if (gross < 0).any():
+			raise ValueError(f'The load reduction exceeds demand in year {year}, hour {gross.argmin() + 1}.')
+		# Find the peak after applying both hourly profiles. Solar can shift it to the evening.
+		peak = int(net.argmax())
+		time = pd.Timestamp('2001-01-01') + pd.Timedelta(hours=peak)
+		rows.append({
+			'year': year, 'netPeakTime': time.strftime('%b %d %H:%M'), 'netPeakHour': peak + 1,
+			'referencePeakKW': float(reference.max()), 'grossPeakKW': float(gross.max()), 'netPeakKW': float(net[peak]),
+			'changeAtPeakKW': float(added[peak]), 'pvAtPeakKW': float(pv[peak]),
+			'peakReductionKW': float(gross.max() - net[peak]),
+			**energy})
+	return {'netLoadScenarios': rows, 'finalYearNetKW': net.tolist()}
 
 
 def _history(modelDir, inputDict, key, error):
@@ -271,6 +350,12 @@ def new(modelDir, **inputs):
 		"simStartDate": "2002-01-01",
 		"modelType": modelName,
 		"prophet": 0,
+		"scenarioYears": 10,
+		"annualGrowthPct": 1.5,
+		"annualPvKW": 500,
+		"annualChangeKW": 200,
+		"scenarioProfilesDataFileName": "input_scenarioProfiles.csv",
+		"scenarioProfilesFileName": "scenarioProfiles.csv",
 		# Peak likelihood inputs.
 		"histCurveDataFileName": "input_histCurve.csv",
 		"histFileName": "Texas_1pm.csv",
@@ -285,7 +370,7 @@ def new(modelDir, **inputs):
 		"three_day_modelDataFileName": "input_three_day_model.h5",
 		"three_day_model_filename": "three_day_model.h5",
 		**inputs}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={
+	created = __neoMetaModel__.new(modelDir, defaultInputs, files={
 		"demandTempDataFileName": "ERCOT_south_shortened.csv",
 		"nnDataFileName": "d_Texas_17yr_TempAndLoad.csv",
 		"histCurveDataFileName": "Texas_1pm.csv",
@@ -293,6 +378,16 @@ def new(modelDir, **inputs):
 		"one_day_modelDataFileName": "one_day_model.h5",
 		"two_day_modelDataFileName": "two_day_model.h5",
 		"three_day_modelDataFileName": "three_day_model.h5"})
+	if created:
+		# A single editable example keeps all three profiles on the same hourly clock.
+		samples = Path(__neoMetaModel__._omfDir, 'static', 'testFiles')
+		load = np.loadtxt(samples / 'Texas_1yr_Load.csv')
+		solar = np.loadtxt(samples / 'solar_proxy_year.csv').reshape(8760, 4).mean(axis=1) / 25
+		hour = np.arange(8760)
+		evening = (hour % 24 >= 17) & (hour % 24 < 22)
+		np.savetxt(Path(modelDir, 'input_scenarioProfiles.csv'), np.column_stack((hour + 1, load, solar, evening)),
+			delimiter=',', fmt=['%d', '%.6f', '%.8f', '%d'], header=','.join(_PROFILE_COLUMNS), comments='')
+	return created
 
 
 @neoMetaModel_test_setup

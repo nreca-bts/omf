@@ -1,9 +1,10 @@
 ## Introduction
 
-The forecastLoad model forecasts hourly electric load from a utility's own load and temperature history. It has two modes:
+Choose one of three modes to compare historical forecasts, estimate near-term peaks or plan for long-term changes in electricity use.
 
 - **Backtest** (the default) compares several hourly load-forecasting methods. For each method it plots the forecast against the actual load. For the neural network, Holt and rolling regression methods it also reports the mean absolute percentage error (MAPE). It is meant for utility planners and analysts who want to see how well simple statistical methods, a support-vector-machine (SVM) peak model, a neural network and Prophet would have predicted their load. Every result is a backtest over the uploaded history: this mode does not produce a forecast for any hour after the last row of your data.
 - **Peak Likelihood** forecasts the next 72 hourly loads. It estimates the chance that tomorrow beats the recorded peak for that month and the other forecast days in the same month. It is meant for utility operators deciding whether to run peak-shaving or demand-response resources tomorrow to reduce a monthly demand charge.
+- **Net Load Scenarios** compares annual demand growth, other load changes and solar generation over 1 to 50 years. It estimates how much power the utility needs at its busiest hour and how much energy flows back to the grid.
 
 Peak Likelihood replaces the former forecastTool model: saved forecastTool models open as forecastLoad models in Peak Likelihood mode, with their inputs and results.
 
@@ -16,6 +17,7 @@ The methods and engines are:
   - A dense neural network built with TensorFlow/Keras. This always runs.
   - Prophet, which runs only when you ask for it.
 - Peak Likelihood: three dense neural networks built with TensorFlow/Keras, one each for 1, 2 and 3 days ahead, with the same feature code as the backtest's network. You can retrain the networks on your own history, or use the three pretrained networks stored with the model. The peak likelihood uses normal distributions from scipy. Background on the approach: <https://towardsdatascience.com/an-electric-utilitys-3-part-guide-to-peak-shaving-with-neural-networks-de5c7752d946>
+- Net Load Scenarios uses hourly arithmetic in NumPy and requires no neural network training.
 
 ## Walkthrough
 
@@ -36,13 +38,19 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
    - **New Model?:** False, so the three pretrained networks are used. They are `omf/static/testFiles/one_day_model.h5`, `two_day_model.h5` and `three_day_model.h5`.
 2. Click Run Model. The incomplete last day (19 December) is dropped, so the example forecasts 19, 20 and 21 December 2018. A run with the stored networks takes about a minute. Training new networks (New Model? = True) takes longer.
 
+### Planning for long-term net load
+
+1. Choose **Net Load Scenarios**. A new model includes an editable example with Texas demand, an illustrative solar profile and evening loads from 17:00 through 21:59. Older models need a profile upload.
+2. Set the planning horizon and annual changes. The example projects 10 years with 1.5% annual demand growth, 500 kW of new PV and 200 kW of new evening demand each year. Use a negative annual load change to model efficiency savings instead.
+3. Click **Run Model**. Compare growth alone with gross and net peaks. The example's year 10 gross peak is 32,310.72 kW and its net peak is 31,984.63 kW. The download below the chart gives the final year's 8,760 hourly net kW values in a single CSV column without a header.
+
 ### Inputs
 
 **Mode**
 
 | Input | Default | Options | Description |
 |---|---|---|---|
-| Mode (`mode`) | Backtest (`backtest`) | Backtest (`backtest`), Peak Likelihood (`peakLikelihood`) | The forecast to run. The form shows only the chosen mode's inputs; the other mode's inputs keep their values. |
+| Mode (`mode`) | Backtest (`backtest`) | Backtest (`backtest`), Peak Likelihood (`peakLikelihood`), Net Load Scenarios (`netLoad`) | Choose a forecast. Other modes retain their inputs. |
 
 **Simulation Specs** (Backtest)
 
@@ -84,6 +92,22 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 Models saved before the two modes were merged have no inputs for the other mode. When such a model opens, the other mode's settings show the defaults above, but its file inputs are empty, because the default files are not in the model. Choose those files before you run it in the other mode, or the run stops with "Neural Net CSV file is incorrect format." (Backtest) or "Load CSV file is incorrect format." (Peak Likelihood). With New Model? = True, Peak Likelihood needs no network files.
 
 ### Input file formats
+
+#### Net Load Scenarios
+
+Choose **Hourly profiles** to supply one non-leap year on a fixed local clock. Use the exact header shown and 8,760 data rows. Hour 1 starts at midnight on January 1. Enter each hour once in ascending order. Use finite values and fill gaps before uploading.
+
+```csv
+hour,load_kW,pv_pu,change_pu
+1,18584.343617,0,0
+2,18524.141392,0,0
+```
+
+- `load_kW` is nonnegative base demand before the changes being studied.
+- `pv_pu` is PV output per installed kW, from 0 to 1. A value of 0.8 produces 400 kW from 500 kW of capacity.
+- `change_pu` is the fraction of the other load change active that hour, from 0 to 1. For an annual change of −100 kW, a fraction of 0.4 saves 40 kW in year 1 and 80 kW in year 2.
+
+The example uses `Texas_1yr_Load.csv` and averages each group of four quarter-hour values of `solar_proxy_year.csv` before dividing by its 25 kW maximum. Replace these illustrative shapes with local profiles for planning.
 
 #### Demand and Temp Curve
 
@@ -176,7 +200,11 @@ If the file is missing or is not valid JSON, the defaults are used. A top-level 
 
 ### Outputs
 
-Each mode shows its own results. Both end with **Raw input and output files**, links to the files in the model folder. A new model's folder holds the default input files of both modes, so that either mode runs without uploads.
+Each mode ends with **Raw input and output files**, including the saved assumptions and full-precision results. New models include sample files for all three modes.
+
+#### Net Load Scenarios
+
+The peak chart compares each year's growth alone, gross demand including the other load changes, and net demand after PV. The first table reports the net peak time and the load change and solar output at that same hour. The second table shows annual energy in MWh. Net energy includes exports as negative quantities. The exports column shows the amount exported as a positive number.
 
 #### Backtest
 
@@ -228,7 +256,7 @@ The page first shows the banner "Showing predictions starting <weekday, month da
 
 ## Methodology
 
-Code is in `omf/models/forecastLoad.py` and `omf/forecast.py`.
+Code is in `omf/models/forecastLoad.py` and `omf/solvers/forecast/__init__.py`.
 
 ### Backtest
 
@@ -283,7 +311,7 @@ The method uses the actual temperature for hour *w*, not a forecast.
 
 ### Peak Likelihood
 
-The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neural_net` and `neural_net_next_day` from `omf/forecast.py`.
+The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neural_net` and `neural_net_next_day` from `omf/solvers/forecast/__init__.py`.
 
 1. **Prepare history.** Each row's timestamp is built from `year`, `month`, `day` and `hour`. The networks and historical daily peak distribution use complete days with one reading per hour. Every available measurement before the forecast starts counts toward the month-to-date record, including readings on incomplete days.
 2. **Append forecast days.** The next day's 24 forecast temperatures are added as new rows. Their load is set to a placeholder value of −999999. Day 2 and day 3 are appended the same way, in turn.
@@ -304,13 +332,19 @@ After each run, **New Model?** returns to False. Select True again to retrain.
 
 ## Assumptions and Limitations
 
-### Both modes
+### Net Load Scenarios
 
-- **Required packages.** TensorFlow is required on every run, because both modes run neural networks. Prophet is required when the backtest's partitions is greater than 1. Both are in OMF's optional `ml` dependencies.
+For each year *y*, multiply every base hourly load by (1 + annual growth / 100) raised to *y*. Add *y* times the signed annual load change times its hourly fraction to get gross demand. Subtract *y* times the annual PV addition times the hourly PV fraction to get net load. Year 0 is the unmodified base. Growth must be at least −100%, PV additions must be nonnegative, and load reductions cannot exceed demand in any hour.
+
+Peak reduction is the gross maximum minus the net maximum. The two peaks can occur at different times. For example, if gross demand is 100 kW at noon and 90 kW at dusk, and PV produces 30 kW at noon and zero at dusk, the peak falls by 10 kW and moves to dusk. Ties use the first hour. Each year repeats the same hourly shapes with no weather changes, calendar shifts, PV degradation or curtailment. The calculation runs with the standard OMF installation.
+
+### Backtest and Peak Likelihood
+
+- **Required packages.** Backtest and Peak Likelihood require TensorFlow. Prophet is required when the backtest's partitions is greater than 1. Both are in OMF's optional `ml` dependencies.
 - **Timestamps.** Both history files use the year, month, day and hour columns. An extra `dates` column is ignored.
 - **Holiday dates.** The networks flag Memorial Day, Labor Day and Thanksgiving in each year of the data. For New Year's Day, Independence Day and Christmas they flag the actual dates and the nearest weekdays when the holidays fall on weekends.
 - **Random variation.** Results change from run to run, even with stored networks, because random noise is added to temperature. Backtest neural-net and cross-validated SVM results also change because training is random.
-- **Model size.** A new model holds the default files of both modes, about 39 MB, most of it the three default networks.
+- **Model size.** A new model holds the default files of all three modes, about 39 MB, most of it the three default networks.
 - **Saved forecastTool models.** A saved forecastTool model keeps its inputs and results. Running it again from its page saves it as a forecastLoad model in Peak Likelihood mode; its saved history, weather forecast and networks become the stored files above, and the run gives the results forecastTool gave. Its Historical Curve name shows `Texas_tiny.csv` when it was made from the defaults, but its data are from `Texas_1pm.csv`.
 - **Automated test.** The model's test runs both modes, but OMF's automated test run skips it because the test machines do not install TensorFlow.
 
