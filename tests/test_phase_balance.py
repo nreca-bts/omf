@@ -10,6 +10,24 @@ from omf.solvers import SteinmetzController as controller
 
 
 class PhaseBalanceTests(unittest.TestCase):
+    def test_first_snapshot_uses_last_solver_iteration_at_that_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'phasors.csv')
+            path.write_text('# metadata\n' * 8 + '# timestamp,meter\n'
+                            '2000-01-01 00:00:00 EST,240+0j\n'
+                            '2000-01-01 00:00:00 EST,235-9j\n'
+                            '2000-01-01 00:00:10 EST,232-8j\n')
+            volts = model._readCSV(path)
+            self.assertEqual(complex(volts.loc['meter', 'real'], volts.loc['meter', 'imag']), 235-9j)
+
+    def test_customer_group_name_containing_pv_is_not_an_inverter(self):
+        customer = dict(object='load', groupid='PVCustomers', constant_power_A='4000+200j')
+        solar = dict(object='load', groupid='deltaPVAB', constant_power_A='-5000+0j')
+        tree = {1: customer.copy(), 2: solar}
+        model._setPVLoads(tree, 'constant', '.8')
+        self.assertEqual(tree[1], customer)
+        self.assertAlmostEqual(complex(solar['constant_power_A']), -4000+3000j)
+
     def test_offline_inverter_cannot_accept_reactive_power(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'fleet.glm')
@@ -114,6 +132,22 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
                     self.assertAlmostEqual(sub.imag.sum(), model.floats(report['VARs'][case]), places=2)
                     # At zero unbalance, the fitted derating is 0.0179% of 0.036 MW.
                     self.assertEqual(out['cost_table']['motor_inefficiency'][case], '-$0.43')
+
+            # A constant-current leg, a resistive leg, and a 240 V ZIP load.
+            # The upstream meter also sees the voltage-dependent components.
+            tree[14].update(current_1='4+0j', impedance_2='12+0j')
+            tree[15] = dict(object='triplex_load', name='tl', parent='tn', phases='AS', nominal_voltage='120',
+                            base_power_12='10000', power_pf_12='1', current_pf_12='1', impedance_pf_12='1',
+                            power_fraction_12='.2', current_fraction_12='.4', impedance_fraction_12='.4')
+            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            out = model.work(str(path), inputs)
+            for case in ('base', 'solar', 'controlled'):
+                with self.subTest(case=case):
+                    report = out['service_cost']
+                    load = model.floats(report['load'][case])
+                    net = model.floats(report['substation_watts'][case]) - model.floats(report['losses'][case])
+                    self.assertAlmostEqual(load, net + model.floats(report['distributed_gen'][case]), delta=1)
+                    self.assertEqual(out['cost_table']['energy_cost'][case], '-$1.60')
 
             # No active PV or motor. A rerun must ignore earlier Delta CSVs.
             for key in (8, 12, 13, 14, 15, 16):

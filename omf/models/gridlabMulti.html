@@ -59,6 +59,13 @@
 			.map(key => "feeder_" + allOutputData[key])
 			.filter(study => allOutputData[study])
 
+		function studyChart(study) {
+			const chart = JSON.parse(JSON.stringify(highChartsTemplate))
+			const start = allOutputData[study].chartStart
+			if (start) chart.plotOptions.series.pointStart = dateOb(start)
+			return chart
+		}
+
 		function init() {
 			// If we have input, put it back.
 			if (allInputData != null) {
@@ -304,7 +311,7 @@
 						"name":"DG Power",
 						"visible": false
 					}
-					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+					var localHighChart = studyChart(study)
 					localHighChart["chart"]["renderTo"] = "powerTimeSeries_" + study
 					localHighChart["chart"]["type"] = "line"
 					localHighChart["chart"]["width"] = 1000
@@ -439,7 +446,7 @@
 						"data":allOutputData[study].allMeterVoltages.Max,
 						"name":"Max"
 					}]
-					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+					var localHighChart = studyChart(study)
 					localHighChart["chart"]["renderTo"] = "triplexMeterVoltageChart_" + study
 					localHighChart["chart"]["width"] = 1000
 					localHighChart["chart"]["height"] = 200
@@ -753,6 +760,7 @@
 				 * HighChart for climate data.
 				 */
 				if (Object.keys(allOutputData.climate).length) {
+					const climateStart = allOutputData.climateStart ? dateOb(allOutputData.climateStart) : pointStart
 					$("<div/>").appendTo("#climateReport")
 						.attr("id", "climateChartDiv")
 					climateSeriesData = [
@@ -760,7 +768,7 @@
 						{"name":"Direct Insolation (W/ft^2)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Direct Insolation (W/ft^2)"] || allOutputData.climate["Direct Insolation (W/m^2)"]},
 						{"name":"Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Temperature (F)"]},
 						{"name":"Snow Depth (in)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Snow Depth (in)"]}]
-					new Highcharts.Chart({"credits":{"enabled":false},"plotOptions":{"series":{"pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},"title":{"text":null},"series":climateSeriesData,"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},"tooltip":{"valueDecimals":1},"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+					new Highcharts.Chart({"credits":{"enabled":false},"plotOptions":{"series":{"pointStart":climateStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},"title":{"text":null},"series":climateSeriesData,"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},"tooltip":{"valueDecimals":1},"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 				}
 			</script>
 		</div>
