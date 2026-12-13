@@ -481,15 +481,23 @@ def useOipCustVars(oipInputDict):
 	return any(float(oipInputDict.get(key, 0)) != 0 for key in custVarList)
 
 
-def loadIsResidential(custInfoDF,loadName):
-	''' Checks if there's a single entry for a load in custInfoDF and if so, returns whether it's residential or not.'''
-	loadRowsDf = custInfoDF[custInfoDF["Load Name"] == loadName]
-	if len(loadRowsDf) > 1:
-		raise Exception(f"ERROR: Your Customer Information (.csv file) contains more than 1 entry for the load {loadName}")
-	elif len(loadRowsDf) == 0:
-		raise Exception(f"ERROR: Your Customer Information (.csv file) contains no entry for the load {loadName}")
-	else:
-		return loadRowsDf["Business Type"].iloc[0].lower() == 'residential'
+def _customerTypes(custInfoDF):
+	"""Index customer rows once, preserving duplicates for enabled-load validation."""
+	customers = {}
+	for name, business in zip(custInfoDF["Load Name"], custInfoDF["Business Type"]):
+		customers.setdefault(str(name).strip().lower(), []).append(str(business).strip().lower())
+	return customers
+
+
+def loadIsResidential(custInfoDF, loadName):
+	"""Require exactly one customer record per enabled OpenDSS load."""
+	customers = _customerTypes(custInfoDF) if isinstance(custInfoDF, pd.DataFrame) else custInfoDF
+	matches = customers.get(str(loadName).strip().lower(), [])
+	if len(matches) > 1:
+		raise ValueError(f"ERROR: Your Customer Information (.csv file) contains more than 1 entry for the load {loadName}")
+	if not matches:
+		raise ValueError(f"ERROR: Your Customer Information (.csv file) contains no entry for the load {loadName}")
+	return matches[0] == 'residential'
 
 def getPowerMeasures(ob):
 	''' Retrieves kw, kvar, and kva from a load object
@@ -519,6 +527,8 @@ def getPowerMeasures(ob):
 		kvar = math.copysign(math.sqrt(kva**2 - kw**2), kw * pf)
 	else:
 		raise Exception(f'Load {ob["name"]} does not have necessary information to calculate kw, kva, and kvar')
+	if kva < 0 or not all(math.isfinite(value) for value in (kw, kvar, kva)):
+		raise ValueError(f'Invalid power for load {ob.get("name", "")}.')
 	return kw, kvar, kva
 
 def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential):
@@ -533,11 +543,12 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 	'''
 	loadDict = {}
 	loadCoordsDict = {}
+	customers = _customerTypes(custInfoDF)
 	for ob in omd.get('tree', {}).values():
 		obType = ob['object']
 		obName = ob['name']
 		obKey = f'{obType}.{obName}'
-		if obType == 'load' and _enabled(ob) and (loadIsResidential(custInfoDF, obName) or not restrictToResidential):
+		if obType == 'load' and _enabled(ob) and (loadIsResidential(customers, obName) or not restrictToResidential):
 			loadDict[obKey] = {}
 			kw, kvar, kva = getPowerMeasures(ob)
 			loadDict[obKey]['kva'] = kva
@@ -622,6 +633,25 @@ def repeatFindCensusBlockgroup(lat, long, lim=10, wait=3):
 			time.sleep(wait)
 	return censusBlockGroup
 
+def _nonnegative(value):
+	"""Return None for missing data, including negative Census and FEMA sentinel codes."""
+	try:
+		value = float(value)
+	except (ValueError, TypeError):
+		return None
+	return value if math.isfinite(value) and value >= 0 else None
+
+
+def _censusValue(value, denominator=1):
+	if isinstance(value, str):
+		value = value.replace('$', '').replace(',', '')
+	numerator = _nonnegative(value)
+	denominator = _nonnegative(denominator)
+	if numerator is None or not denominator:
+		return 'Not Applicable'
+	return numerator / denominator
+
+
 def buildBlockgroup(blockgroupFIPS):
 	'''
 	Build a blockgroup with the OIP cust var data pulled from the web.
@@ -703,38 +733,28 @@ def buildBlockgroup(blockgroupFIPS):
 	tractpdbJson = json.loads(resp.read())
 	tractpdbDict = dict(zip(*tractpdbJson))
 
-	def accountForNa(func, *args):
-		''' Helper function to just return 'Not Applicable' if any args are None, otherwise execute the given function '''
-		if None in args:
-			return 'Not Applicable'
-		try:
-			return func(*args)
-		except ZeroDivisionError:
-			# Empty census populations have no defined proportion.
-			return 'Not Applicable'
-		
 	bgVarsDict = {
 		# socioeconomic vars
-		'oip_poverty': 	accountForNa(float, pdbDict['pct_Prs_Blw_Pov_Lev_ACS_16_20']),
-		'oip_employed': accountForNa(float, tractpdbDict['pct_Civ_emp_16p_ACS_16_20']),
-		'oip_income': 	accountForNa(lambda x: float(str(x).replace('$','').replace(',','')), pdbDict['avg_Agg_HH_INC_ACS_16_20']),
-		'oip_nongrad': 	accountForNa(float, pdbDict['pct_Not_HS_Grad_ACS_16_20']),
+		'oip_poverty': 	_censusValue(pdbDict['pct_Prs_Blw_Pov_Lev_ACS_16_20']),
+		'oip_employed': _censusValue(tractpdbDict['pct_Civ_emp_16p_ACS_16_20']),
+		'oip_income': 	_censusValue(pdbDict['avg_Agg_HH_INC_ACS_16_20']),
+		'oip_nongrad': 	_censusValue(pdbDict['pct_Not_HS_Grad_ACS_16_20']),
 		# household compisiton/ disability vars
-		'oip_age65': 	accountForNa(lambda x,y: float(x)/float(y), pdbDict['Pop_65plus_ACS_16_20'], pdbDict['Tot_Population_ACS_16_20']),
-		'oip_below19': 	accountForNa(lambda x,y: float(x)/float(y), tractpdbDict['Civ_noninst_pop_U19_ACS_16_20'], tractpdbDict['Civ_Noninst_Pop_ACS_16_20']),
-		'oip_disabled': accountForNa(float, tractpdbDict['pct_Pop_Disabled_ACS_16_20']),
-		'oip_lim_eng': 	accountForNa(lambda x,y: float(x)/float(y), pdbDict['ENG_VW_ACS_16_20'], pdbDict['Tot_Occp_Units_ACS_16_20']),
+		'oip_age65': 	_censusValue(pdbDict['Pop_65plus_ACS_16_20'], pdbDict['Tot_Population_ACS_16_20']),
+		'oip_below19': 	_censusValue(tractpdbDict['Civ_noninst_pop_U19_ACS_16_20'], tractpdbDict['Civ_Noninst_Pop_ACS_16_20']),
+		'oip_disabled': _censusValue(tractpdbDict['pct_Pop_Disabled_ACS_16_20']),
+		'oip_lim_eng': 	_censusValue(pdbDict['ENG_VW_ACS_16_20'], pdbDict['Tot_Occp_Units_ACS_16_20']),
 		# The following is commented out because the calc is wrong as detailed in the earlier TODO
 		#'oip_single_par': accountForNa(lambda x,y,z: (float(x)+float(y))/max(0.0000000000001,float(z)), acsDict['B23008_021E'], acsDict['B23008_008E'], acsDict['B23008_001E']),
 		#housing/transportation
-		'oip_multi': 	accountForNa(float, pdbDict['pct_MLT_U10p_ACS_16_20']),
-		'oip_mobile': 	accountForNa(float, pdbDict['pct_Mobile_Homes_ACS_16_20']),
-		'oip_crowding': accountForNa(float, pdbDict['pct_Crowd_Occp_U_ACS_16_20']),
-		'oip_no_vehicle': accountForNa(lambda x,y: float(x)/float(y), acsDict['B08014_002E'], acsDict['B01001_001E']),
+		'oip_multi': 	_censusValue(pdbDict['pct_MLT_U10p_ACS_16_20']),
+		'oip_mobile': 	_censusValue(pdbDict['pct_Mobile_Homes_ACS_16_20']),
+		'oip_crowding': _censusValue(pdbDict['pct_Crowd_Occp_U_ACS_16_20']),
+		'oip_no_vehicle': _censusValue(acsDict['B08014_002E'], acsDict['B01001_001E']),
 		# Land Area in sq.mi. Not used for OIP but needed later for weather data calculations. Deleted after use before OIP calculation. 
-		'LAND_AREA': 	accountForNa(float, pdbDict['LAND_AREA']),
+		'LAND_AREA': 	_censusValue(pdbDict['LAND_AREA']),
 		# Average numer of occupants per household. Not used for OIP but needed later for calculating BCS
-		'avg_hh_occupants': accountForNa(float, pdbDict['avg_Tot_Prns_in_HHD_ACS_16_20'])
+		'avg_hh_occupants': _censusValue(pdbDict['avg_Tot_Prns_in_HHD_ACS_16_20'])
 	}
 	
 	# Define the base URL for the TIGERweb REST Services
@@ -770,15 +790,19 @@ def addWeatherToBlockgroups(blockgroupDict):
 		weatherDict = json.load(f)
 	for bg in blockgroupDict.keys():
 		tractFIPS = bg[:11]
-		tractArea = weatherDict[tractFIPS]['AREA']
-		blockgroupArea = blockgroupDict[bg].pop('LAND_AREA')
+		tract = weatherDict.get(tractFIPS, {})
+		tractArea = _nonnegative(tract.get('AREA'))
+		blockgroupArea = _nonnegative(blockgroupDict[bg].pop('LAND_AREA', None))
 		for wt in weatherTypes:
-			weatherData = weatherDict[tractFIPS].get(wt,'Not Applicable')
-			if weatherData == -9999.0:
+			weatherData = _nonnegative(tract.get(wt))
+			if weatherData is not None and wt in ('AVLN_AFREQ', 'LNDS_AFREQ', 'LTNG_AFREQ'):
+				# Only localized hazards require both land areas.
+				if tractArea and blockgroupArea is not None:
+					weatherData *= blockgroupArea / tractArea
+				else:
+					weatherData = None
+			if weatherData is None:
 				weatherData = 'Not Applicable'
-			elif wt in ['AVLN_AFREQ', 'LNDS_AFREQ', 'LTNG_AFREQ']:
-				# Avalanche, Landslide, and Lightning are localized enough hazards that we scale the tract-wide value by the proportion of the tract made up by the blockgroup to estimate blockgroup resolution
-				weatherData *= blockgroupArea/tractArea
 			weatherCode = wt.replace('_AFREQ','').lower()
 			blockgroupDict[bg][f'oip_af_{weatherCode}'] = weatherData
 
@@ -902,8 +926,11 @@ def addOipToBlockgroups(blockgroupDict, oipInputDict, oipAggMethod):
 		# Compare every blockgroup on the same set of indicators. Missing
 		# keys and non-finite numbers have the same meaning as Not Applicable.
 		values = pd.to_numeric(bgDF.get(name, pd.Series(index=bgDF.index, dtype=float)), errors='coerce')
-		missing = ~np.isfinite(values)
+		missing = ~np.isfinite(values) | (values < 0)
 		if missing.any():
+			# Cached responses can predate the Census sentinel checks.
+			for bg in bgDF.index[missing]:
+				blockgroupDict[bg][name] = 'Not Applicable'
 			rmVarsToNaBgs[name] = 'all' if missing.all() else bgDF.loc[missing, 'blockgroupFIPS'].tolist()
 		elif weight > 0:
 			normalized[name] = minmaxNorm(values.tolist(), name in ('oip_employed', 'oip_income'))
@@ -1011,13 +1038,19 @@ def addBgInfoToLoads(loadDict, blockgroupDict, loads2BgDict, avgPeakDemand):
 		Then calculate base crit index (bci) and locational crit index (lci)  and add them to loadDict. 
 	'''
 	# Add blockgroup values to loads and calculate base and locational crit scores based on blockgroup values
+	avgPeakDemand = _nonnegative(avgPeakDemand)
+	if not avgPeakDemand:
+		raise ValueError('Average peak demand must be finite and positive.')
 	for loadKey, loadData in loadDict.items():
 		blockgroup = loads2BgDict[loadKey]
 		loadData['blockgroup'] = blockgroup
 		
-		avgNumOccupants = blockgroupDict[blockgroup]['avg_hh_occupants']
-		avgPeakDemand	= float(avgPeakDemand)
-		kva 			= loadData['kva']
+		avgNumOccupants = _nonnegative(blockgroupDict[blockgroup].get('avg_hh_occupants'))
+		kva = _nonnegative(loadData['kva'])
+		if avgNumOccupants is None:
+			raise ValueError(f'Missing or invalid average household occupancy for blockgroup {blockgroup}.')
+		if kva is None:
+			raise ValueError(f'Invalid kVA for {loadKey}.')
 		BCS				= (kva / avgPeakDemand) * avgNumOccupants
 		loadData['base crit score'] = BCS
 		
@@ -1121,6 +1154,10 @@ def organizeInfoIntoDFs (loadDict, blockgroupDict, totalSections):
 		('geometry','geometry')
 	])
 	bgDF = bgDF[list(orderedVar2DisplayName.keys())]
+	# Census supplies the other percentages directly. Convert the four computed
+	# fractions only for the CSV and map, keeping cache and ranking units stable.
+	for key in ('oip_age65', 'oip_below19', 'oip_lim_eng', 'oip_no_vehicle'):
+		bgDF[key] = bgDF[key].map(lambda x: 100 * x if isinstance(x, (int, float)) else x)
 	bgDF['geometry'] = bgDF['geometry'].apply(_blockgroupShape)
 	bgGeoDF = bgDF.rename(columns=orderedVar2DisplayName)
 	bgDF = bgDF.drop(columns=['geometry'])
@@ -1242,19 +1279,20 @@ def addEquipLifeData(omdTree, equipLifePath):
 			Input: equipLifePath -> Path to equipment lifetime csv
 	'''
 	equipLifeDF = pd.read_csv(equipLifePath, dtype={'equipment name': str}, keep_default_na=False)
-	equipNames2Consider = equipLifeDF['equipment name']
-	if not equipNames2Consider.is_unique:
-		raise Exception('ERROR: All entries in the \'equipment name\' column of Equipment Lifetime (.csv file) must be unique')
-	
+	equipLifeDF['equipment name'] = equipLifeDF['equipment name'].str.strip().str.lower()
+	if not equipLifeDF['equipment name'].is_unique:
+		raise ValueError("All entries in the 'equipment name' column of Equipment Lifetime (.csv file) must be unique")
 	equipLifeDF = equipLifeDF.set_index('equipment name')
 	for ob in omdTree.get('tree', {}).values():
-		obName = ob['name']
-		if (obName == equipNames2Consider).any():
-			# cols explicitly chosen rather than just looping through existing col names from the file for the sake of controlling what information we display if extraneous cols are included
-			ob['% through planned usable lifetime'] = equipLifeDF.loc[obName,'% through planned usable lifetime'].item()
-			ob['avg hrs to restore'] 				= equipLifeDF.loc[obName,'avg hrs to restore'].item()
-		else:
+		name = str(ob['name']).strip().lower()
+		if name not in equipLifeDF.index:
 			continue
+		for field in ('% through planned usable lifetime', 'avg hrs to restore'):
+			value = equipLifeDF.at[name, field]
+			if str(value).strip():
+				ob[field] = float(value)
+				if not math.isfinite(ob[field]):
+					raise ValueError(f'Invalid {field} for {name}.')
 ############################## End Add Info to Omd Tree Code ##################################
 
 def createColorCSVBlockGroup(modelDir, loadsDict, objectsDict):

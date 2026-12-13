@@ -39,12 +39,12 @@ _System Parameters_
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * The primary use of this file in Resilient Community is to determine which loads are labeled `residential` (not case-sensitive) under the `Business Type` column. The format was chosen to match the format of the same input in the [Restoration model.](Models-~-restoration.md)
-    * This file is required and must contain exactly one entry for every enabled load on the feeder (matched on `Load Name`). A load with no entry or with more than one entry stops the run with an error.
+    * This file is required and must contain exactly one entry for every enabled load on the feeder (matched on `Load Name`). Matching ignores capitalization and surrounding spaces while preserving leading zeros. A load with no entry or with more than one entry stops the run with an error.
 4. An **Equipment Lifetime (.csv file)** (stored as `input_equipLife.csv`, named in `equipLifeDataFileName`; name shown in `equipLifeFileName`), specifying the percentage of the way through the planned usable lifetime and the average restoration time for each piece of equipment listed. 
     * This is a CSV with the header: \
     `equipment name,% through planned usable lifetime,avg hrs to restore`
     * This file is required but does not need to contain entries for every piece of equipment on the feeder. Values in `equipment name` must be unique. To exclude equipment lifetime data, a CSV containing just a header and no values can be uploaded. Default: `equipLifeExample.csv`.
-    * Equipment lifetime values are only added to the map tooltips of matching elements. They do not change any score or index.
+    * Equipment lifetime values are only added to the map tooltips of matching elements. Blank lifetime or restoration time cells are omitted from the tooltip. These fields do not change any score or index.
 5. A **Feeder Map Coloring By** dropdown (`loadCol`, default "Base Criticality Index"), specifying how loads should be colored in the Resilient Community Map output when the model is run.
    * "No Node Coloring" can be selected to use the default feeder map editor coloring.
    * "Feeder Sections" displays connected groups of buses and loads separated by enabled switches. Section 1 contains the source. The other section numbers follow their lowest circuit object names.
@@ -83,6 +83,8 @@ _Outage Impact Potential - Customer Variables_
     * These variables only apply to residential loads. If any of these variables are given a non-zero weight, the analysis will be restricted to loads labeled residential in the Customer Information (.csv file) upload.
     * Each weight is represented by w(v) in the equations in 8.
     * Values for most listed variables are retrieved per-blockgroup from the web and normalized as described and represented by n(v,b) in 8. 
+    * Percentages on the map and in `oipDF.csv` use a 0–100 scale, including the four ratios computed from Census counts (age 65+, below age 19, limited English and no vehicle). Cached fractions and the normalized scores keep their original units.
+    * Negative Census missing-data codes are treated as unavailable. A missing FEMA tract leaves its hazard frequencies unavailable. Missing land area affects only the localized avalanche, landslide and lightning estimates.
     * For variables "% Age 16+ Employed", "% Individuals Disabled", and "% Non-Institutionalized Below Age 19", values are retrieved per-tract and are used as estimates for their blockgroup-resolution values.
     * For "% Age 16+ Employed" and "Avg Aggregate Household Income (USD)", their normalized values are inverted so that higher values before normalization become lower values after normalization. This is done so that they can be combined meaningfully with the other variables that imply a greater difficulty recovering from outages when values are higher. 
 
