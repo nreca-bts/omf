@@ -1,5 +1,6 @@
 """Numerical DC planning checks against case9 and a pair of parallel circuits."""
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -41,6 +42,20 @@ class TransmissionPlanningTests(unittest.TestCase):
                                      allOutputDataDict=result)
         self.assertIn('5216.03', page)
         self.assertIn('Islanded', page)
+        self.assertIn('<td>bus4</td><td>5</td>', page)
+
+    def test_opf_preserves_a_single_zero_angle_limit(self):
+        # Generator 1 needs to export real power through its only connection.
+        line = self.case['branch']['1']
+        line.update(angmin='-30', angmax='0')
+        with self.assertRaisesRegex(ValueError, 'feasible|angle limits'):
+            self.solve('DC-OPF')
+        line.update(angmin='0', angmax='0')
+        self.assertAlmostEqual(self.solve('DC-OPF')['opf']['cost'], 5216.026608, places=4)
+        line.update(angmin='0', angmax='2')
+        solution = self.solve('DC-OPF')
+        self.assertAlmostEqual(solution['branchFlows'][0]['mw'], 100 * math.radians(2) / .0576, places=3)
+
 
     def test_opf_honors_branch_limit_and_linear_costs(self):
         for gen in self.case['gen'].values():

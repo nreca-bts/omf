@@ -187,14 +187,14 @@
 				<p>Reactive limits reached at MATPOWER buses {{ allOutputDataDict.limitedBuses|join(', ') }}.</p>
 				{% endif %}
 				<table id="resultsTable" style="width:100%">
-					<thead><tr><th>Component Name</th><th>Voltage (pu)</th>
+					<thead><tr><th>Component Name</th>{% if allOutputDataDict.busNumbers %}<th>MATPOWER bus</th>{% endif %}<th>Voltage (pu)</th>
 					{% if allOutputDataDict.tableData.angles %}<th>Angle (degrees)</th>{% endif %}
 					<th>Real Power (MW)</th><th>Reactive Power (MVAr)</th></tr></thead>
 					<tbody>
 					{% set data = allOutputDataDict.tableData %}
 					{% for label in data.volts[0] %}
 						{% set i = loop.index0 %}
-						<tr><td>{{ label|e }}</td><td>{{ data.volts[1][i] if data.volts[1][i] is not none else '—' }}</td>
+						<tr><td>{{ label|e }}</td>{% if allOutputDataDict.busNumbers %}<td>{{ allOutputDataDict.busNumbers[i] }}</td>{% endif %}<td>{{ data.volts[1][i] if data.volts[1][i] is not none else '—' }}</td>
 						{% if data.angles %}<td>{{ data.angles[1][i] if data.angles[1][i] is not none else '—' }}</td>{% endif %}
 						<td>{{ data.powerReal[1][i] }}</td><td>{{ data.powerReact[1][i] if data.powerReact[1][i] is not none else '—' }}</td></tr>
 					{% endfor %}

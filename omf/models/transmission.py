@@ -226,8 +226,15 @@ def _optimalFlow(case, generators, units, options):
 			raise ValueError(f'Generator {key} needs a finite linear or convex quadratic MATPOWER gencost row.') from None
 		n = int(row[3])
 		costs[i, -n:] = row[4:4+n]
+	# MATPOWER uses (0, 0) for an unconstrained branch. PYPOWER drops either
+	# endpoint independently if zero. Keep a single zero within machine epsilon
+	# in the solver copy, then check the actual limits against the solved angles.
+	branches = case['branch'].copy()
+	for bound, other in ((ANGMIN, ANGMAX), (ANGMAX, ANGMIN)):
+		singleZero = (branches[:, bound] == 0) & (branches[:, other] != 0)
+		branches[singleZero, bound] = np.finfo(float).eps
 	# Use PYPOWER's built-in interior point solver even when commercial solvers are present.
-	result = rundcopf(dict(case, gencost=costs), ppoption(options, OPF_ALG_DC=200))
+	result = rundcopf(dict(case, branch=branches, gencost=costs), ppoption(options, OPF_ALG_DC=200))
 	dispatch = result['gen'][units, PG]
 	branch = result['branch']
 	rated = branch[:, RATE_A] > 0
@@ -237,6 +244,14 @@ def _optimalFlow(case, generators, units, options):
 			or (dispatch > online[:, PMAX] + 1e-4).any() or
 			(np.abs(branch[rated, PF]) > branch[rated, RATE_A] + 1e-4).any()):
 		raise ValueError('DC OPF found no feasible solution or did not converge. Check generation, branch and angle limits.')
+	angles = {row[BUS_I]: row[VA] for row in result['bus'] if row[BUS_TYPE] != NONE}
+	for row in case['branch']:
+		start, end, lower, upper = row[[F_BUS, T_BUS, ANGMIN, ANGMAX]]
+		if not row[BR_STATUS] or start not in angles or end not in angles or lower == upper == 0:
+			continue
+		delta = angles[start] - angles[end]
+		if (lower > -360 and delta < lower - 1e-5) or (upper < 360 and delta > upper + 1e-5):
+			raise ValueError('DC OPF did not satisfy the branch angle limits.')
 	result['bus'][:, VM] = 1
 	return result, dict(cost=float(result['f']), generators=[
 		dict(id=keys[i], bus=int(gen[i, GEN_BUS]), mw=float(result['gen'][i, PG]),
@@ -399,6 +414,7 @@ def work(modelDir, inputDict):
 	react_amounts = np.where(off, 0, bus[:, QD] - bs * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
 	if options['PF_DC']:
 		react_amounts = [None] * len(bus)
+	outData['busNumbers'] = [int(b) for b in bus[:, BUS_I]]
 	outData['tableData'] = {
 		'angles': [bus_labels, [None if offline else float(a) for offline, a in zip(off, bus[:, VA])]],
 		"volts":[
