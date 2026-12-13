@@ -25,6 +25,47 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             controller.ChangeGlmFileWye(path, Path(folder, 'result.glm'), units, indexes)
 
     @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_reversed_supply_with_voltage_dependent_motor(self):
+        motor = dict(object='load', name='motor', parent='site', phases='ABCN', nominal_voltage='7200')
+        for phase in 'ABC':
+            for name, value in [('base_power', 100000), ('power_pf', 1), ('impedance_pf', 1),
+                                ('current_pf', 1), ('power_fraction', .3), ('current_fraction', .2),
+                                ('impedance_fraction', .5)]:
+                motor[name + '_' + phase] = str(value)
+        tree = {
+            1: dict(clock='clock', timezone='PST+8PDT'), 2: dict(module='tape'),
+            3: dict(module='powerflow', solver_method='NR'),
+            4: dict(object='node:4', name='source', phases='ABCN', nominal_voltage='7200', bustype='SWING'),
+            5: dict(object='node', name='site', phases='ABCN', nominal_voltage='7200'),
+            6: dict(object='overhead_line:6', name='supply', phases='ABC', length='5280',
+                    configuration='cfg', **{'from': 'site', 'to': 'node:4'}),
+            7: dict(object='line_configuration', name='cfg', z11='1+0j', z22='1+0j', z33='1+0j'),
+            8: motor,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            self.assertTrue(model.new(str(path)))
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            inputs.update(rezSqIn='12', pvConnection='Wye', criticalNode='site', layoutAlgorithm='forceDirected')
+            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            out = model.work(str(path), inputs)
+            report = out['service_cost']
+            for case in ('base', 'solar', 'controlled'):
+                with self.subTest(case=case):
+                    # Three equal ZIP loads. The drop over each one-ohm line is I volts.
+                    voltage = 7200.
+                    for _ in range(10):
+                        ratio = voltage / 7200
+                        watts = 100000 * (.3 + .2 * ratio + .5 * ratio**2)
+                        voltage = 7200 - watts / voltage
+                    self.assertAlmostEqual(model.floats(report['load'][case]), 3 * watts, delta=1)
+                    self.assertAlmostEqual(model.floats(report['substation_watts'][case]),
+                                           3 * 7200 * (7200 - voltage), delta=1)
+                    self.assertEqual(report['power_factor'][case], '1.0000')
+                    self.assertIn(report['load'][case], out['motor_table_' + case])
+                    self.assertEqual(out['cost_table']['energy_cost'][case], '-$8.98')
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
     def test_delta_snapshot_with_split_phase_service(self):
         inverter = dict(object='inverter', phases='AN', parent='house', generator_mode='SUPPLY_DRIVEN',
                         four_quadrant_control_mode='CONSTANT_PQ', inverter_type='FOUR_QUADRANT',

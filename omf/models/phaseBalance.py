@@ -121,6 +121,7 @@ def work(modelDir, ind):
 	with open(pJoin(modelDir, selected)) as f:
 		inputFeeder = json.load(f)
 	tree_base = inputFeeder['tree']
+	feeder.removeNumberRefs({k: obj for k, obj in tree_base.items() if 'object' in obj})
 	feeder.writeAttachments(modelDir, inputFeeder.get('attachments'), tree_base)
 
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
@@ -208,6 +209,7 @@ def work(modelDir, ind):
 	
 	cases = {base_suffix: tree_base, solar_suffix: tree_solar, controlled_suffix: tree_controlled}
 	df_invs = {}
+	zipPower = {}
 	snapshots = {}
 	power_factors = {}
 	for suffix, tree in cases.items():
@@ -234,14 +236,17 @@ def work(modelDir, ind):
 			filename = prefix + suffix + '.csv'
 			if filename in recorded:
 				load += _collectorPower(pJoin(modelDir, filename))
+		zipPower[suffix] = _voltageDependentPower(modelDir, suffix, tree)
+		for extra in zipPower[suffix].values():
+			load += extra.sum()
 		if deltaLoads:
 			load += generation  # The class=load collector includes the negative PV loads.
 		for kind in get_loss_items(tree):
 			loss += _collectorPower(pJoin(modelDir, 'Zlosses_' + kind + suffix + '.csv'))
 		# Measure net VARs and power factor together. Capacitor banks and other
 		# shunts are absent from the load and line-loss collectors.
-		sub = _readCSV(pJoin(modelDir, 'substation_power' + suffix + '.csv'))
-		watts, reactive = sub['real'].sum(), sub['imag'].sum()
+		sub = _substationPower(modelDir, suffix, tree)
+		watts, reactive = sub.real, sub.imag
 		power_factors[suffix[1:]] = pf(watts, reactive) if watts or reactive else None
 		snapshots[suffix[1:]] = dict(load=n(load.real), distributed_gen=n(generation.real),
 			losses=n(loss.real), substation_watts=n(watts), VARs=n(reactive))
@@ -287,6 +292,10 @@ def work(modelDir, ind):
 		df_v = pd.DataFrame()
 		for phase in ['A', 'B', 'C']:
 			df_phase = _readCSV(pJoin(modelDir, 'threephase_VA_'+ phase + suffix + '.csv'))
+			if phase in zipPower[suffix]:
+				extra = zipPower[suffix][phase].reindex(df_phase.index, fill_value=0).to_numpy()
+				df_phase['real'] += extra.real
+				df_phase['imag'] += extra.imag
 			df_phase.columns = [phase + '_' + str(c) for c in df_phase.columns]
 			if df_v.shape[0] == 0:
 				df_v = df_phase
@@ -363,6 +372,41 @@ def work(modelDir, ind):
 		
 	return o
 
+def _substationPower(modelDir, suffix, tree):
+	"""A swing meter can omit links that terminate at the source in GridLAB-D."""
+	links = [ob['file'] for ob in tree.values() if ob.get('file', '').startswith('substation_link' + suffix + '_')]
+	if not links:
+		measurement = _readCSV(pJoin(modelDir, 'substation_power' + suffix + '.csv'))
+		return complex(measurement['real'].sum(), measurement['imag'].sum())
+	total = 0j
+	for link in links:
+		row = pd.read_csv(pJoin(modelDir, link), skiprows=8, nrows=1).iloc[0]
+		if 'power_out.real' in row:
+			total -= complex(row['power_out.real'], row['power_out.imag'])
+		else:
+			total += complex(row['power_in.real'], row['power_in.imag'])
+	return total
+
+
+def _voltageDependentPower(modelDir, suffix, tree):
+	"""GridLAB-D power_A/B/C include only constant power. Add V·conj(I + YV) per load."""
+	if not any(ob.get('file') == 'zip_voltage_A' + suffix + '.csv' for ob in tree.values()):
+		return {}
+	def phasors(field, phase):
+		row = _readCSV(pJoin(modelDir, 'zip_' + field + '_' + phase + suffix + '.csv'))
+		return row['real'] + 1j * row['imag']
+	delta = {ob['name'].strip('"') for ob in tree.values() if ob.get('object') == 'load'
+		and 'name' in ob and 'D' in ob.get('phases', '')}
+	voltage = {p: phasors('voltage', p) for p in 'ABC'}
+	power = {}
+	for phase, other in zip('ABC', 'BCA'):
+		v = voltage[phase].copy()
+		mask = v.index.isin(delta)
+		v.loc[mask] -= voltage[other].loc[mask]
+		power[phase] = v * np.conj(phasors('current', phase) + phasors('shunt', phase) * v)
+	return power
+
+
 def _addCollectors(tree, suffix=None, pvConnection=None):
 	"""
 	Internal helper for phase balance add collectors processing.
@@ -376,6 +420,13 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 	all_power = 'sum(power_A.real),sum(power_A.imag),sum(power_B.real),sum(power_B.imag),sum(power_C.real),sum(power_C.imag)'
 	if 'load' in kinds:
 		feeder.insert(tree, {'property': all_power, 'object': 'collector', 'group': 'class=load', 'limit': '0', 'file': 'load' + suffix + '.csv'})
+		if any(ob.get('object') == 'load' and any(key.startswith(('base_power_', 'constant_current_', 'constant_impedance_'))
+				for key in ob) for ob in tree.values()):
+			for field in ('voltage', 'current', 'shunt'):
+				for phase in 'ABC':
+					prop = field + '_' + phase
+					feeder.insert(tree, {'object': 'group_recorder', 'group': 'class=load',
+						'property': prop, 'limit': '0', 'file': 'zip_' + prop + suffix + '.csv'})
 	# Each leg can carry a 120 V load in addition to the 240 V load across both.
 	triplex = ','.join(f'sum(power_{leg}.{part})' for leg in ('1', '2', '12') for part in ('real', 'imag'))
 	for kind, prefix in (('triplex_node', 'load_node'), ('triplex_load', 'load_triplex')):
@@ -425,6 +476,17 @@ def _addCollectors(tree, suffix=None, pvConnection=None):
 		'file': 'substation_power' + suffix + '.csv',
 		'property': 'measured_power_A,measured_power_B,measured_power_C'
 	})
+
+	if any(ob.get('to') == substation for ob in tree.values()):
+		# Use each link's SWING terminal to include losses and preserve the sign of exports.
+		for key, ob in list(tree.items()):
+			if 'from' not in ob or 'to' not in ob or substation not in (ob['from'], ob['to']):
+				continue
+			parent = ob.setdefault('name', 'substation_link_' + str(key))
+			prop = 'power_in' if ob['from'] == substation else 'power_out'
+			feeder.insert(tree, {'object': 'recorder', 'parent': parent, 'interval': '10',
+				'property': prop + '.real,' + prop + '.imag',
+				'file': 'substation_link' + suffix + '_' + str(key) + '.csv'})
 
 	return tree
 
