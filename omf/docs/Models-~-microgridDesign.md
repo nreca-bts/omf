@@ -69,7 +69,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Battery Capacity Cost ($/kWh) (`batteryCapacityCost`) | 420 | $/kWh | Installed cost of battery energy capacity. |
 | Battery Minimum Capacity (kWh) (`batteryCapacityMin`) | 0 | kWh | Smallest battery energy capacity. |
 | Battery Maximum Capacity (kWh) (`batteryCapacityMax`) | 1000000 | kWh | Largest battery energy capacity. |
-| Battery Min State of Charge (0–1) (`batterySocMinFraction`) | 0.2 | fraction | Minimum state of charge REopt keeps in the battery. |
+| Battery Min State of Charge (0–1) (`batterySocMinFraction`) | 0.2 | fraction | Minimum charge the annual optimization maintains, including during the specified outage. The separate resilience simulation can use this reserve. |
 | Battery MACRS Years (`batteryMacrsOptionYears`) | 7 | 0, 5 or 7 years | Depreciation schedule for storage. |
 | Battery ITC (%) (`batteryItcPercent`) | 0 | fraction (0-1) | Investment tax credit for storage. |
 | Battery Replacement Power Cost ($/kW) (`batteryPowerCostReplace`) | 410 | $/kW | Cost to replace the inverter in the replacement year. |
@@ -159,11 +159,13 @@ The rest of the page is repeated in each tab.
 
 **Battery Charge Source.** Stacked hourly battery charging power (kW) from Grid, Solar, Wind and Fossil Gen.
 
-**Battery Charge Percentage.** Hourly battery state of charge on a 0–100% scale.
+**Battery Charge Percentage.** Battery state of charge at the end of each hour of the annual schedule, on a 0–100% scale.
 
 ![battery](images/multiSiteMicrogridDesign_battery.png)
 
 **Resilience Overview.** For each start hour from 1 through 8760, matching Outage Start Hour (x axis), the longest outage in hours that the designed system can carry the critical load (y axis).
+
+Each simulation starts with the charge available at the beginning of that hour, before any scheduled grid charging or discharge. Hour 1 uses the initial charge. Later hours use the previous hour's ending charge. The simulation can draw on the operating reserve and accounts for inverter power limits and energy losses. For example, a battery holding 50 kWh at 95% discharge efficiency can supply 47.5 kWh to the load. With a constant 1 kW load, sufficient inverter power and no other generation, it covers 47 complete hours.
 
 **Outage Survival Probability.** For each outage length in hours (x axis), the fraction of start hours from which the system serves the critical load for at least that long (y axis).
 

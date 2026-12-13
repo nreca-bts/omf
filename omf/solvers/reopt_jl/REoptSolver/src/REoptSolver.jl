@@ -7,6 +7,8 @@ using Base.Filesystem
 using REopt, JuMP, JSON, HiGHS #SCIP #, Cbc
 #Ipopt, ECOS, Clp, GLPK
 
+include("outage_inputs.jl")
+
 function get_model(path::String, max_runtime_s::Union{Nothing,Int}, tolerance::Float64, random_seed::Union{Nothing,Int}) 
 	m = Model(HiGHS.Optimizer)
 	set_attribute(m,"threads",20)
@@ -49,7 +51,10 @@ function run(path::String, outages::Bool=false, microgrid_only::Bool=false, max_
 
 	if outages != false
 		outage_path = normpath(joinpath(path,"resultsResilience.json"))
-		outage_results = simulate_outages(results, reopt_inputs; microgrid_only=microgrid_only)
+		# REopt 0.59.2 uses the first model for BAU, except off grid where it
+		# skips BAU and solves the optimal dispatch in the first model.
+		dispatch = reopt_inputs.s.settings.off_grid_flag ? m : m2
+		outage_results = simulate_outages(outage_inputs(results, reopt_inputs, dispatch), reopt_inputs; microgrid_only=microgrid_only)
 
 		results_to_json(outage_results,outage_path)
 	end
