@@ -16,6 +16,15 @@ def parse(data):
 
 
 class WildfireForecastTests(unittest.TestCase):
+    def test_overlay_only_run_requires_a_successful_archive_response(self):
+        for error in (model.requests.HTTPError('403 Forbidden'), None):
+            with self.subTest(error=error), patch.object(model.requests, 'get') as download:
+                download.return_value.raise_for_status.side_effect = error
+                download.return_value.content = b'<html>Unavailable</html>'
+                with self.assertRaisesRegex(RuntimeError, 'SPC fire outlook'):
+                    model.work('.', {})
+                download.return_value.raise_for_status.assert_called_once_with()
+
     def test_single_grid_point_and_incomplete_series(self):
         data = parse("""
             <parameters><fire-weather type="dry thunderstorms">
