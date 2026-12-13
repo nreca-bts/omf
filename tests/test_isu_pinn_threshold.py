@@ -1,9 +1,11 @@
 import math
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
 
-from omf.solvers.mohca_cl.ISU_PINNbasedHCA import PINN_HC, _last_safe_kw, _max_voltage_deviation
+from omf.solvers.mohca_cl.ISU_PINNbasedHCA import PINN_HC, _last_safe_kw, _max_voltage_deviation, _trial_budget
 
 
 class VoltageThresholdTests(unittest.TestCase):
@@ -91,9 +93,44 @@ class IowaCapacitySearchTests(unittest.TestCase):
         self.assertEqual(_last_safe_kw(predict, max_steps=5), 2.0)
 
     def test_bad_trial_count_rejected_before_loading_or_training(self):
-        for value in (True, 0, -1, 1.5, '100', None):
+        for value in (True, 0, -1, 1.5, '100', float('inf'), float('nan'), 2**24 + 1, 10**100):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'max_steps'):
                 PINN_HC('unused.csv', 'unused-output.csv', max_steps=value)
+
+    def test_budget_accounts_for_each_partial_batch(self):
+        for hours, expected in [(200, 100_000), (201, 50_000), (8760, 2272), (35_040, 568)]:
+            with self.subTest(hours=hours):
+                self.assertEqual(_trial_budget(hours, 46, 46), expected)
+                self.assertEqual(_trial_budget(hours, 46, 1), expected)
+                self.assertEqual(_trial_budget(hours, 46, 46, expected), expected)
+                with self.assertRaisesRegex(ValueError, 'max_steps'):
+                    _trial_budget(hours, 46, 46, expected + 1)
+
+    def test_subset_can_spend_unused_work_but_not_exceed_the_panel_budget(self):
+        self.assertEqual(_trial_budget(200, 3, 1, 100_001), 100_001)
+        self.assertEqual(_trial_budget(8760, 46, 1, 104_545), 104_545)
+        with self.assertRaisesRegex(ValueError, '104545'):
+            _trial_budget(8760, 46, 1, 104_546)
+
+    def test_oversized_count_rejected_before_training_or_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder, 'meter.csv')
+            source.write_text(
+                'busname,datetime,v_reading,kw_reading,kvar_reading\n'
+                '001,2019-01-01T00:00Z,120,3,0.2\n'
+                '001,2019-01-01T01:00Z,121,2,0.1\n'
+            )
+            out = Path(folder, 'capacity.csv')
+            with self.assertRaisesRegex(ValueError, 'max_steps exceeds'):
+                PINN_HC(source, out, max_steps=100_001)
+            self.assertEqual(list(Path(folder).iterdir()), [source])
+
+    def test_last_hourly_trial_must_cross_to_return_a_limit(self):
+        steps = _trial_budget(8760, 46, 46)
+        self.assertEqual(_last_safe_kw(lambda kw: [1.05**2 if kw == 1136 else 1.0],
+                                       max_steps=steps), 1135.5)
+        with self.assertWarnsRegex(RuntimeWarning, 'unknown'):
+            self.assertTrue(math.isnan(_last_safe_kw(lambda kw: [1.0], max_steps=steps)))
 
     def test_invalid_prediction_cannot_become_a_limit(self):
         with self.assertRaisesRegex(ValueError, 'invalid squared voltage'):

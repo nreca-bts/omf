@@ -11,10 +11,27 @@ import warnings
 from numbers import Integral
 from pathlib import Path
 
-# Cover the hosting study's default 50,000 kW trial span. This is a work
-# budget per location, independent of the OpenDSS form setting.
 _STEP_KW = 0.5
-_DEFAULT_MAX_STEPS = 100_000
+_BATCH_SIZE = 200
+# Count model calls. A year of hourly data costs
+# 44 forward batches per trial, even for a single injection location.
+_BATCHES_PER_BUS = 100_000
+
+
+def _trial_budget(timestamps, buses, selected, max_steps=None):
+    """Reserve equal search work per bus. A subset can request unused shares."""
+    batches = (timestamps + _BATCH_SIZE - 1) // _BATCH_SIZE
+    if max_steps is None:
+        steps = _BATCHES_PER_BUS // batches
+        if not steps:
+            raise ValueError("Iowa State meter panel exceeds the search budget for one trial.")
+        return steps
+
+    # An explicit count must fit the same total work as an all-bus run.
+    limit = _BATCHES_PER_BUS * buses // (batches * selected)
+    if max_steps > limit:
+        raise ValueError(f"max_steps exceeds the search budget of {limit} trials per selected bus.")
+    return int(max_steps)
 
 
 def _checked_squared_voltages(predicted_squared_voltages):
@@ -28,7 +45,7 @@ def _max_voltage_deviation(predicted_squared_voltages):
     return np.sqrt(_checked_squared_voltages(predicted_squared_voltages).max()) - 1
 
 
-def _last_safe_kw(predict_squared_voltages, *, max_steps=_DEFAULT_MAX_STEPS):
+def _last_safe_kw(predict_squared_voltages, *, max_steps=_BATCHES_PER_BUS):
     """Scan 0.5 kW steps until any bus at any timestamp reaches 1.05 pu.
 
     A violating baseline leaves no verified point. The iteration guard also
@@ -44,8 +61,8 @@ def _last_safe_kw(predict_squared_voltages, *, max_steps=_DEFAULT_MAX_STEPS):
             return last_safe
         last_safe = kw
     warnings.warn(
-        f"Iowa State found no voltage crossing through {last_safe:g} kW. "
-        "Capacity is unknown. Increase PINN_HC max_steps to search farther.",
+        f"Iowa State found no voltage crossing through {last_safe:.10g} kW. "
+        "Capacity is unknown. The search budget was exhausted.",
         RuntimeWarning, stacklevel=2,
     )
     return np.nan
@@ -96,23 +113,30 @@ def _selected_columns(nodes_selected, input_buses, buses):
     return selected
 
 
-def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=_DEFAULT_MAX_STEPS):
+def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=None):
     """Run Iowa State hosting capacity with string or Path input and output paths.
 
     The default 0 selects all buses. A list selects zero-based positions in
     first-appearance order in the input CSV, or exact bus names (including
     numeric-looking strings). Results follow the requested selection order.
-    max_steps is the number of positive 0.5 kW trials allowed per bus,
-    in addition to the baseline. kW_hostable is the last step below the
+    max_steps counts positive 0.5 kW trials per selected bus, excluding
+    baseline. By default each bus gets 100,000 batches of 200 timestamps.
+    Explicit counts must fit the entire panel's batch budget, even when
+    requesting a subset. kW_hostable is the last step below the
     first crossing. A failing baseline or exhausted search yields NaN
     in the dataframe and a blank cell in the CSV.
     Return the results dataframe and the return value of writing the CSV.
     """
-    if isinstance(max_steps, bool) or not isinstance(max_steps, Integral) or max_steps < 1:
-        raise ValueError("max_steps must be a positive integer count of 0.5 kW trials.")
+    # Beyond 2**24 steps the float32 input cannot distinguish consecutive
+    # 0.5 kW injections even at zero load.
+    if max_steps is not None and (
+        isinstance(max_steps, bool) or not isinstance(max_steps, Integral) or not 1 <= max_steps <= 2**24
+    ):
+        raise ValueError("max_steps must be an integer from 1 to 16777216, or None for automatic.")
     input_buses, buses, PQ_data, V = _meter_panel(input_csv_path)
     selectednodes = _selected_columns(nodes_selected, input_buses, buses)
     node_number = len(buses)
+    max_steps = _trial_budget(len(PQ_data), node_number, len(selectednodes), max_steps)
     output_csv_path = Path(output_csv_path)
 
     import torch
@@ -289,7 +313,7 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=_DEF
     # ********************************************************************************
     #                     Data loading and formating
     # ********************************************************************************
-    batch_size = 200 # batch size for model training
+    batch_size = _BATCH_SIZE
     v_base = 120
     V = V / v_base # convert to Per Unit Value
     V = np.power(V, 2)
@@ -414,7 +438,7 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=_DEF
     results = []
     with torch.no_grad():
         for node in selectednodes:
-            limit = _last_safe_kw(lambda kw: predict_squared_voltages(node, kw), max_steps=int(max_steps))
+            limit = _last_safe_kw(lambda kw: predict_squared_voltages(node, kw), max_steps=max_steps)
             results.append((buses[node], limit))
 
     frame = pd.DataFrame(results, columns=['busname', 'kW_hostable'])
