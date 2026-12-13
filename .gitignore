@@ -38,8 +38,8 @@ gridlabd.dmg
 omf/omf.error.log
 omf/omf.access.log
 *.pem
-omf/static/testFiles/bavarian_solar.omd
-omf/static/testFiles/turkey_solar.omd
+omf/static/examples/phase-balance/bavarian_solar.omd
+omf/static/examples/phase-balance/turkey_solar.omd
 .idea/
 omf/scratch/modelDatabase.tsv
 omf/ipLoc.html

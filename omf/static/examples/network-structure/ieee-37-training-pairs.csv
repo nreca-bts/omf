@@ -1,0 +1,2 @@
+omd_path,csv_path
+/static/publicFeeders/ieee37nodeFaultTester.omd,/static/examples/network-structure/ieee-37-node-voltages.csv

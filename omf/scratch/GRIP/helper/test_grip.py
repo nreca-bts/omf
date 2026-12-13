@@ -7,7 +7,7 @@ import requests
 import pytest
 from flask import url_for, request
 import omf
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.scratch.GRIP import grip
 
@@ -546,15 +546,15 @@ class TestMilsoftToGridlab(object):
 
 	# Should return a 202
 	def test_postRequest_returnsGlm(self, client):
-		std_path = os.path.join(omf.omfDir, "static/testFiles/IEEE13.std")
-		seq_path = os.path.join(omf.omfDir, "static/testFiles/IEEE13.seq") 
-		with open(std_path) as f:
+		std_path = os.path.join(omf.omfDir, "static/examples/feeders/windmil/ieee-13.std")
+		seq_path = os.path.join(omf.omfDir, "static/examples/feeders/windmil/ieee-13.seq")
+		with open(std_path, "rb") as f:
 			b_io_std = io.BytesIO(f.read())
-		with open(seq_path) as f:
+		with open(seq_path, "rb") as f:
 			b_io_seq = io.BytesIO(f.read())
 		data = {
-			"std": (b_io_std, "IEEE13.std"),
-			"seq": (b_io_seq, "IEEE13.seq"),
+			"std": (b_io_std, "ieee-13.std"),
+			"seq": (b_io_seq, "ieee-13.seq"),
 		}
 		response = client.post("/milsoftToGridlab", data=data)
 		assert response.status_code == 200
@@ -564,9 +564,9 @@ class TestMilsoftToGridlab(object):
 	def test_postWrongFileType_returns415(self, client):
 		std_path = __file__
 		seq_path = __file__
-		with open(std_path) as f:
+		with open(std_path, "rb") as f:
 			b_io_std = io.BytesIO(f.read())
-		with open(seq_path) as f:
+		with open(seq_path, "rb") as f:
 			b_io_seq = io.BytesIO(f.read())
 		data = {
 			"std": (b_io_std, "test_grip.py"),
@@ -578,11 +578,11 @@ class TestMilsoftToGridlab(object):
 class TestCymeToGridlab(object):
 
 	def test_postRequest_returnsGlm(self, client):
-		mdb_path = os.path.join(omf.omfDir, "static/testFiles/IEEE13.mdb")
-		with open(mdb_path) as f:
+		mdb_path = os.path.join(omf.omfDir, "static/examples/feeders/cyme/ieee-13.mdb")
+		with open(mdb_path, "rb") as f:
 			b_io = io.BytesIO(f.read())
 		data = {
-			"mdb": (b_io, "IEEE13.mdb"),
+			"mdb": (b_io, "ieee-13.mdb"),
 		}
 		response = client.post("/cymeToGridlab", data=data)
 		assert response.status_code == 200
@@ -591,7 +591,7 @@ class TestCymeToGridlab(object):
 
 	def test_postWrongFileType_returns415(self, client):
 		mdb_path = __file__
-		with open(mdb_path) as f:
+		with open(mdb_path, "rb") as f:
 			b_io = io.BytesIO(f.read())
 		data = {
 			"mdb": (b_io, "test_grip.py")
@@ -673,8 +673,8 @@ class xTestSamRun(object):
 class TestTransmissionMatToOmt(object):
 
 	def test_postRequest_returnsJSON(self, client):
-		mat_path = os.path.join(omf.omfDir, "solvers/matpower7.0", "data, "case9.m")
-		with open(mat_path) as f:
+		mat_path = os.path.join(omf.omfDir, "static/examples/transmission/case9.m")
+		with open(mat_path, "rb") as f:
 			b_io = io.BytesIO(f.read())
 		data = {
 			"matpower": (b_io, "case9.m")
@@ -701,7 +701,7 @@ class TestTransmissionPowerflow(object):
 class TestTransmissionViz(object):
 	
 	def test_postRequest_returnsHTML(self, client):
-		with open(os.path.join(omf.omfDir, "static/testFiles/case9.omt")) as f:
+		with open(os.path.join(omf.omfDir, "static/examples/transmission/case9.omt"), "rb") as f:
 			b_io = io.BytesIO(f.read())
 		data = {
 			"omt": (b_io, "case9.omt")
@@ -737,13 +737,13 @@ class TestTransmissionViz(object):
 #response2 = requests.post('http://localhost:5100/oneLineGridlab', files={'glm':open(testGlmPath).read()}, data={'useLatLons':False})
 # print response2.content # it's a png yo. don't actually print it. duh.
 # Test the file conversion code.
-#testStdPath = omf.omfDir + '/static/testFiles/IEEE13.std'
-#testSeqPath = omf.omfDir + '/static/testFiles/IEEE13.seq'
+#testStdPath = omf.omfDir + '/static/examples/feeders/windmil/ieee-13.std'
+#testSeqPath = omf.omfDir + '/static/examples/feeders/windmil/ieee-13.seq'
 #response3 = requests.post('http://localhost:5100/milsoftToGridlab', files={'std':open(testStdPath).read(),'seq':open(testSeqPath).read()})
 # print response3.content # it's a glm.
 # Block until the process terminates.
-#mdbTestPath = omf.omfDir + '/static/testFiles/IEEE13.mdb'
-#response4 = requests.post('http://localhost:5100/cymeToGridlab', files={'mdb':open(mdbTestPath).read()})
+#mdbTestPath = omf.omfDir + '/static/examples/feeders/cyme/ieee-13.mdb'
+#response4 = requests.post('http://localhost:5100/cymeToGridlab', files={'mdb':open(mdbTestPath, 'rb').read()})
 # print response4.content # it's a glm.
 #response6 = requests.post('http://localhost:5100/gridlabRun', files={'glm':open(testGlmPath).read()})
 # print response6.content # it's a big json.

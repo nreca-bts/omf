@@ -118,7 +118,7 @@ class TransmissionSettingsTests(unittest.TestCase):
 
     def test_large_transformer_shift_rotates_voltage_without_changing_power(self):
         import pandapower as pp
-        from omf import transmission as network
+        from omf.solvers import transmission as network
 
         grid = pp.create_empty_network(sn_mva=100)
         high = pp.create_bus(grid, 110, geodata=(1, 1))

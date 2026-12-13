@@ -1,4 +1,5 @@
-"""Keep the public catalog and featured studies in sync with the New Model menu."""
+"""Check registered studies and keep the public catalog in sync with the New Model menu."""
+import json
 import re
 import tempfile
 import unittest
@@ -13,11 +14,7 @@ class ModelCatalogTests(unittest.TestCase):
         self.client = web.app.test_client()
         self.login = self.client.get('/login_page').get_data(as_text=True)
         self.featured, self.catalog = self.login.split('</main>')
-        self.available = set()
-        for name in web._get_valid_model_types():
-            module = getattr(models, name)
-            if module.modelName == name and not getattr(module, 'hidden', False):
-                self.available.add(name)
+        self.available = {name for name, module in models.MODELS.items() if not getattr(module, 'hidden', False)}
 
     @staticmethod
     def guides(html):
@@ -44,28 +41,39 @@ class ModelCatalogTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session['_user_id'] = 'member'
             session['_csrf_token'] = 'catalog-test'
+        return Path(folder.name, 'data/Model/member')
 
-    def test_menu_models_expose_web_actions(self):
-        for name in self.available:
-            model = getattr(models, name)
+    def test_registered_models_expose_web_actions(self):
+        for name, model in models.MODELS.items():
             for action in ('renderTemplate', 'run', 'cancel'):
                 with self.subTest(model=name, action=action):
                     self.assertTrue(callable(getattr(model, action, None)))
 
-    def test_create_and_open_new_studies_from_the_menu(self):
-        self.member()
-        for name in ('resourcePlanning', 'feederQuality', 'feederFlexibility', 'disaggregation', 'newResDist'):
+    def test_create_and_open_every_registered_study(self):
+        studies = self.member()
+        readonly_names = {'resourcePlanning', 'feederQuality', 'feederFlexibility', 'disaggregation', 'newResDist'}
+        # Hidden studies are omitted from the menu but still have working routes.
+        for name in sorted(models.MODELS):
             with self.subTest(model=name):
                 created = self.client.post(f'/newModel/{name}/{name}Example',
                     headers={'Origin': 'http://localhost:5001', 'X-CSRFToken': 'catalog-test'})
                 self.assertEqual(created.status_code, 302)
+                self.assertEqual(created.location, f'/model/member/{name}Example')
+                folder = studies / f'{name}Example'
+                inputs = json.loads((folder / 'allInputData.json').read_text())
+                self.assertEqual(inputs['modelType'], name)
+                for key, value in inputs.items():
+                    if value and re.fullmatch(r'(feeder|network)Name[0-9]+', key):
+                        suffix = '.omd' if key.startswith('feeder') else '.omt'
+                        self.assertTrue((folder / (value + suffix)).is_file(), key)
                 response = self.client.get(created.location)
                 self.assertEqual(response.status_code, 200)
                 html = response.get_data(as_text=True)
                 field = re.search(r'<input[^>]*name="modelName"[^>]*>', html)
                 self.assertIsNotNone(field)
                 self.assertIn(f'value="{name}Example"', field.group())
-                self.assertIn('readonly', field.group())
+                if name in readonly_names:
+                    self.assertIn('readonly', field.group())
                 self.assertNotIn('disabled', field.group())
                 self.assertIn('id="runButton"', html)
 

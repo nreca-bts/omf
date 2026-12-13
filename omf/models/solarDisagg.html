@@ -1,9 +1,9 @@
 <head>
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<!-- Plotly  Import -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(container, graphData, graphLayout) {
 			Plotly.newPlot(container, JSON.parse(graphData), JSON.parse(graphLayout))
@@ -81,7 +81,7 @@
 				<select id="asosStation" name="asosStation" value="{{allInputDataDict.asosStation}}">
 					<script type="text/javascript">
 						//Load asos station and populate the dropdown list
-						d3.csv("{{pathPrefix}}/static/asosStationTable.csv", function(data) {
+						d3.csv("{{pathPrefix}}/static/data/weather/asos-stations.csv", function(data) {
 							$.each(data, function(index, value) {
 								let newEntry = value['State'] + '-' + value['County'] + '-' + value['Station Name'] + '-' + value['Station Id'];
 								$("#asosStation").append(

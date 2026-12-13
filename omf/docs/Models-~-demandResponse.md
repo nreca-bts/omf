@@ -8,7 +8,7 @@ Three program types are available: Critical Peak Pricing (CPP), Peak Time Rebate
 
 ### Running the example
 
-Create a new demandResponse model from the New Model menu on the OMF home page. The defaults model a Critical Peak Pricing program that runs from February through April, with a peak period from hour 6 through hour 9 and 10 critical peak days, applied to the example demand file `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` (one year of hourly demand, about 800 to 6,750 kW). A copy of this file is placed in the model's folder when the model is created. Click Run Model.
+Create a new demandResponse model from the New Model menu on the OMF home page. The defaults model a Critical Peak Pricing program that runs from February through April, with a peak period from hour 6 through hour 9 and 10 critical peak days, applied to the example demand file `omf/static/examples/scada/frank-demand-2011-hourly.csv` (one year of hourly demand, about 800 to 6,750 kW). OMF saves a copy as `input_demandCurve.csv` in the model folder. Click Run Model.
 
 A second example demand file is available at [demandExampleWinterPeak.csv](images/demandExampleWinterPeak.csv).
 
@@ -23,7 +23,7 @@ A second example demand file is available at [demandExampleWinterPeak.csv](image
 | Wholesale Energy Cost($/kWh) (`WholesaleEnergyCost`) | 0.07 | $/kWh | Cost of energy bought by the utility. |
 | Annual Load Multiplier (% of prior year) (`ScalingAnnual`) | 102 | % of previous year | Enter 102 for 2% annual benefit growth or 100 for no growth. |
 | Discount Rate (%) (`DiscountRate`) | 3 | % | Discount rate for the NPV. |
-| Demand Curve (.csv file) (`demandCurveDataFile`; name shown in `demandCurveUserDisplayName`, stored file name in `demandCurveDataFileName`) | `FrankScadaValidCSV_Copy.csv` | kW | One year of hourly demand. See the file format below and the upload note under Limitations. |
+| Demand Curve (.csv file) (`demandCurveDataFile`; name shown in `demandCurveUserDisplayName`, stored file name in `demandCurveDataFileName`) | `frank-demand-2011-hourly.csv` | kW | One year of hourly demand. See the file format below and the upload note under Limitations. |
 
 **Demand Response Program Variables**
 
@@ -62,7 +62,7 @@ For PTR, PRISM uses the flat retail rate plus the rebate as the value of reducin
 
 ### Input file formats
 
-**Demand Curve.** Supply a headerless CSV with exactly 8,760 rows starting at midnight on January 1 of a 365-day year. The first column must contain finite, nonnegative hourly kW values. Decimals are allowed. The example file `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` begins with these readings.
+**Demand Curve.** Supply a headerless CSV with exactly 8,760 rows starting at midnight on January 1 of a 365-day year. The first column must contain finite, nonnegative hourly kW values. Decimals are allowed. The example file `omf/static/examples/scada/frank-demand-2011-hourly.csv` begins with these readings.
 
 ```csv
 2409.12

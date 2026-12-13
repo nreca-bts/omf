@@ -229,7 +229,7 @@ The per-load-level power flow results are not shown on the page. They are in the
 
 ## Related Models
 
-- [gridlabMulti](Models-~-gridlabMulti.md): general side-by-side comparison of GridLAB-D runs.
+- Use [solarEngineering comparison mode](Models-~-gridlabMulti.md) to compare GridLAB-D results across designs, such as a feeder with and without solar.
 - [solarEngineering](Models-~-solarEngineering.md): GridLAB-D time series with regulator tap, capacitor switching and meter voltage outputs.
 - [voltageDrop](Models-~-voltageDrop.md): snapshot view of voltage along the feeder, useful for choosing an end-of-line node or checking end-of-line voltage before choosing a baseline tap.
 - Background reading: [Load Profile Effect on CVR](Other-~-Load-Profile-effect-on-CVR.md).

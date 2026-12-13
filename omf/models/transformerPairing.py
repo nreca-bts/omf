@@ -29,7 +29,7 @@ hidden = False
 
 def _labelFiles(modelDir, inputDict, measurements):
 	"""The bundled labels are valid only for the original example, in its original order."""
-	demo = Path(omf.omfDir, 'static', 'testFiles', 'transformerPairing')
+	demo = Path(omf.omfDir, 'static', 'examples', 'transformer-pairing')
 	labels = inputPath(modelDir, inputDict, 'transformerLabelsDataFileName')
 	verified = inputPath(modelDir, inputDict, 'verifiedLabelsDataFileName')
 	if labels:
@@ -37,7 +37,7 @@ def _labelFiles(modelDir, inputDict, measurements):
 	if not all((demo / name).is_file() and filecmp.cmp(path, demo / name, shallow=False)
 			for path, name in measurements):
 		raise ValueError('Upload the current transformer labels for these customers in AMI column order.')
-	return demo / 'TransformerLabelsErrors_AMI.csv', Path(verified) if verified else demo / 'TransformerLabelsTrue_AMI.csv', True
+	return demo / 'transformer-assignments-with-errors.csv', Path(verified) if verified else demo / 'verified-transformer-assignments.csv', True
 
 
 def work(modelDir, inputDict):
@@ -56,13 +56,13 @@ def work(modelDir, inputDict):
 	ids = required('customerIDDataFileName')
 	voltage = required('voltageDataFileName')
 	power = required('realPowerDataFileName')
-	measurements = [(ids, 'CustomerIDs_AMI.csv'), (voltage, 'voltageData_AMI.csv'), (power, 'realPowerData_AMI.csv')]
+	measurements = [(ids, 'ami-customer-ids.csv'), (voltage, 'ami-voltage-volts.csv'), (power, 'ami-real-power-watts.csv')]
 	if algorithm == 'reactivePower':
 		extra = required('reactivePowerDataFileName')
-		measurements.append((extra, 'reactivePowerData_AMI.csv'))
+		measurements.append((extra, 'ami-reactive-power-var.csv'))
 	else:
 		extra = required('customerLatLongDataFileName')
-		measurements.append((extra, 'CustomerLatLon.csv'))
+		measurements.append((extra, 'customer-projected-coordinates.csv'))
 	labels, verified, demo = _labelFiles(folder, inputDict, measurements)
 	outData = {'useTrueLabels': verified is not None, 'demoLabels': demo}
 	stats = folder / 'outputs_ImprovementStats.csv'
@@ -100,12 +100,12 @@ def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 
 
-	# Default file names from static/testFiles/
-	voltage_file_name = 'voltageData_AMI.csv'
-	real_power_file_name = 'realPowerData_AMI.csv'
-	customer_ids_file_name = 'CustomerIDs_AMI.csv'
-	customer_latlong_file_name = 'CustomerLatLon.csv'
-	reactive_power_file_name = 'reactivePowerData_AMI.csv'
+	# Use the bundled names for display and retain the original filenames in saved studies.
+	voltage_file_name = 'ami-voltage-volts.csv'
+	real_power_file_name = 'ami-real-power-watts.csv'
+	customer_ids_file_name = 'ami-customer-ids.csv'
+	customer_latlong_file_name = 'customer-projected-coordinates.csv'
+	reactive_power_file_name = 'ami-reactive-power-var.csv'
 
 
 	# Default options: reactivePower, customerLatLong
@@ -115,25 +115,25 @@ def new(modelDir):
 		"modelType": modelName,
 		"algorithm": defaultAlgorithm,
 		"userInputVoltageDisplayName": voltage_file_name,
-		"voltageDataFileName": voltage_file_name,
+		"voltageDataFileName": "voltageData_AMI.csv",
 		"userInputRealDisplayName": real_power_file_name,
-		"realPowerDataFileName": real_power_file_name,
+		"realPowerDataFileName": "realPowerData_AMI.csv",
 		"userInputCustIDDisplayName": customer_ids_file_name,
-		"customerIDDataFileName": customer_ids_file_name,
+		"customerIDDataFileName": "CustomerIDs_AMI.csv",
 		"userInputCustLatLongDisplayName": customer_latlong_file_name,
-		"customerLatLongDataFileName": customer_latlong_file_name,
+		"customerLatLongDataFileName": "CustomerLatLon.csv",
 		"userInputReactiveDisplayName": reactive_power_file_name,
-		"reactivePowerDataFileName": reactive_power_file_name,
+		"reactivePowerDataFileName": "reactivePowerData_AMI.csv",
 		"transformerLabelsDataFileName": "input_transformerLabels.csv",
 		"verifiedLabelsDataFileName": "input_verifiedLabels.csv"
 	}
 
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'voltageDataFileName': 'transformerPairing/' + voltage_file_name,
-		'realPowerDataFileName': 'transformerPairing/' + real_power_file_name,
-		'customerIDDataFileName': 'transformerPairing/' + customer_ids_file_name,
-		'customerLatLongDataFileName': 'transformerPairing/' + customer_latlong_file_name,
-		'reactivePowerDataFileName': 'transformerPairing/' + reactive_power_file_name})
+		'voltageDataFileName': 'transformer-pairing/' + voltage_file_name,
+		'realPowerDataFileName': 'transformer-pairing/' + real_power_file_name,
+		'customerIDDataFileName': 'transformer-pairing/' + customer_ids_file_name,
+		'customerLatLongDataFileName': 'transformer-pairing/' + customer_latlong_file_name,
+		'reactivePowerDataFileName': 'transformer-pairing/' + reactive_power_file_name})
 	return creationCode
 
 @neoMetaModel_test_setup

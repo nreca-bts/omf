@@ -13,7 +13,7 @@ The model assists the engineer; it does not replace the study. As the bulletin s
 1. On the OMF home page, choose `workPlan` from the New Model menu and give the model a name.
 2. The new model holds:
    - Circuit: the Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`. It has three 13.8 kV circuits behind a 10,000 kVA substation transformer and three 3,500 kVA substation regulators, and its loads total 1,186 kW.
-   - New Loads File: `omf/static/testFiles/workPlan/input_newLoads.csv`, an illustrative 250 kW single-phase irrigation load in 2027, a 6 MW data center in 2028 and a 3 MW grain plant in 2034.
+   - New Loads File: `omf/static/examples/work-plan/planned-load-additions-2027-2034.csv`, an illustrative 250 kW single-phase irrigation load in 2027, a 6 MW data center in 2028 and a 3 MW grain plant in 2034.
 3. Click Run Model. A run takes a few seconds.
 
 With the defaults the model lists three CWP projects for 2028 costing $521,098: two reconductoring runs totaling 2.26 miles and one voltage project. It lists four long-range projects for 2034 costing $835,150, because by 2046 the substation transformer reaches 131% of nameplate and the three substation regulators reach 116% to 122%. The 6 MW data center on bus3118 enters service at 113.8 V in 2028 and reaches 112.8 V by 2046. The example is illustrative: its new loads are far larger than the feeder's base load, and the unit costs are placeholders.
@@ -34,7 +34,7 @@ To check funding, enter **2** for Years per Project and **250000** for Annual Bu
 | Long-Range Growth (`longRangeGrowth`) | blank | %/year | Growth of existing loads after the CWP, starting from the last CWP peak. Leave blank to continue the original rate. The minimum is -100%. |
 | CWP Years (`cwpYears`) | 4 | years | Projects needed in the years after the base year up to this many are labeled CWP; later ones are labeled Long-range. |
 | Long-Range Years (`projectionLength`) | 20 | years | The last study year, counted from the base year. |
-| New Loads File (`newLoadsDataFileName`; name shown in `newLoadsUIDisplay`) | `input_newLoads.csv` | - | Optional known new loads. See Input file formats. Clear it to study load growth alone. |
+| New Loads File (`newLoadsDataFileName`; name shown in `newLoadsUIDisplay`) | `planned-load-additions-2027-2034.csv` | - | Optional known new loads. See Input file formats. Clear it to study load growth alone. |
 | Min Primary Voltage (V) (`lowVoltsThreshold`) | 118 | V on a 120 V base | Lowest allowed voltage at distribution-transformer primaries and primary-served loads. 118 V is the bulletin's 8 V maximum primary drop below a 126 V regulated source. |
 | Max Primary Voltage (V) (`highVoltsThreshold`) | 126 | V on a 120 V base | Highest allowed primary voltage, the upper limit of ANSI C84.1 Range A. |
 | Line Limit (%) (`lineThreshold`) | 80 | % of ampacity | Highest primary conductor loading at peak. |

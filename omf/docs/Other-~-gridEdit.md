@@ -164,7 +164,7 @@ The file has a header row and these columns, separated by commas:
 | `wh` | Real energy in the interval, in watt-hours |
 | `var` | Reactive energy in the interval, in var-hours |
 
-Each timestamp marks the start of an interval. The importer divides watt-hours and var-hours by the hours until the next reading for the same meter and phase. For example, 250 Wh and 75 varh over 15 minutes give 1,000 W and 300 var. The final reading uses the preceding interval length. A meter phase with a single reading uses one hour. If two rows have the same meter, phase and instant, the last entry supplies that interval. An example, with rows from the test file `Input - AMI measurements 13 node.csv` in `omf/static/testFiles`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
+Each timestamp marks the start of an interval. The importer divides watt-hours and var-hours by the hours until the next reading for the same meter and phase. For example, 250 Wh and 75 varh over 15 minutes give 1,000 W and 300 var. The final reading uses the preceding interval length. A meter phase with a single reading uses one hour. If two rows have the same meter, phase and instant, the last entry supplies that interval. An example, with rows from the test file `omf/static/examples/ami/ieee-13-meter-readings-2001.csv`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
 
 ```
 meterName,phase,readDateTime,wh,var
@@ -182,7 +182,7 @@ trip,S,2001-01-01 01:00:00 EST,1169,83
 2. runs GridLAB-D over the period of the file and compares the substation power with the readings, then scales the loads and runs again, up to five runs in all, until the total energy is within 5%;
 3. on convergence, replaces the feeder with the calibrated one and keeps a copy in the model's folder as `<feeder name>.omd.backup`. If the energy error remains above 5%, the editor reports it and retains the original feeder.
 
-Supply a comma- or tab-separated file with a header row, one `timestamp` in `MM/DD/YYYY HH:MM:SS` format per minute or per hour, and a `power` column with substation real power in kW. Use the local time of the feeder clock. The first five readings allow the simulation to settle. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `FrankScadaValidCSV.csv` in `omf/static/testFiles`, a year of hourly readings:
+Supply a comma- or tab-separated file with a header row, one `timestamp` in `MM/DD/YYYY HH:MM:SS` format per minute or per hour, and a `power` column with substation real power in kW. Use the local time of the feeder clock. The first five readings allow the simulation to settle. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `omf/static/examples/scada/frank-power-2011.csv`, a year of hourly readings:
 
 ```
 timestamp,power

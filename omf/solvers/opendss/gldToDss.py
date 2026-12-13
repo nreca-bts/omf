@@ -605,7 +605,7 @@ def _tests():
 	# GridLAB-D as a fixed phasor, so its phase C is 0.29% under GridLAB-D's 2166.943 V.
 	with tempfile.TemporaryDirectory() as tempDir, warnings.catch_warnings():
 		warnings.simplefilter('ignore')
-		busMap = dssConvert.gld_to_dss(os.path.join(omf.omfDir, 'static', 'testFiles', 'IEEE-13.glm'), os.path.join(tempDir, 'c.dss'))
+		busMap = dssConvert.gld_to_dss(os.path.join(omf.omfDir, 'static', 'examples', 'feeders', 'ieee-13-loaded.glm'), os.path.join(tempDir, 'c.dss'))
 		opendss.runDSS(os.path.join(tempDir, 'c.dss'))
 		os.chdir(here)
 		assert dss.Solution.Converged()

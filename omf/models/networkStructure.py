@@ -212,6 +212,9 @@ def testingSimple(testPath, pathToCsv, workDir, useDist, useVolt, useSVM=True):
 def _trainingFile(value, suffix):
 	"""Training CSV paths are relative to the OMF package directory."""
 	root = Path(omf.omfDir).resolve()
+	# Older studies copied the bundled training CSV with this literal voltage path.
+	if value == '/static/testFiles/smartswitch_volt1.csv':
+		value = '/static/examples/network-structure/ieee-37-node-voltages.csv'
 	path = (root / value.lstrip('/')).resolve()
 	if not path.is_relative_to(root) or path.suffix.lower() != suffix:
 		raise ValueError(f'Expected a {suffix} training file inside the OMF directory.')
@@ -282,14 +285,14 @@ def new(modelDir):
 		'useDist': 'True',
 		'useVolt': 'True',
 		'useSVM': 'True',
-		'voltageFileName': 'smartswitch_volt1.csv',
+		'voltageFileName': 'ieee-37-node-voltages.csv',
 		'voltageDataFileName': 'input_voltage.csv',
-		'trainingFileName': 'smartswitch_training.csv',
+		'trainingFileName': 'ieee-37-training-pairs.csv',
 		'trainingDataFileName': 'input_training.csv',
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'voltageDataFileName': 'smartswitch_volt1.csv',
-		'trainingDataFileName': 'smartswitch_training.csv'})
+		'voltageDataFileName': 'network-structure/ieee-37-node-voltages.csv',
+		'trainingDataFileName': 'network-structure/ieee-37-training-pairs.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:

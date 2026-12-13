@@ -1,4 +1,4 @@
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 import omf.solvers.gridlabd
 
 feed = feeder.parse('GC-12.47-1.glm')

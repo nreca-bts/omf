@@ -414,7 +414,7 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
+	fName = "springfield-il-200-employee-office-2001.csv"
 	defaultInputs = {
 		"feederName1": "Olin Barre Fault",
 		"powerFlowEngine": "GridLAB-D",
@@ -444,7 +444,7 @@ def new(modelDir):
 		"year": '2001',
 		"demandCost": '0.1'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": fName})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": 'loads/springfield-il-200-employee-office-2001.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:

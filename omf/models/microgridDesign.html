@@ -5,7 +5,7 @@
 		<option value="false" {{ 'selected' if value|string|lower == 'false' }}>No</option>
 	{%- endmacro %}
 	{{ omfHeaders }}
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script type="text/javascript">
 
 		function populateTables() {

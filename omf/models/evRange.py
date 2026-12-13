@@ -82,7 +82,7 @@ def get_cache_filepath():
     Return the cache filepath needed by this workflow.
     """
     app_root = Path(__neoMetaModel__._omfDir).resolve()
-    return app_root / 'static' / 'ev_fueling_stations.json'
+    return app_root / 'static' / 'data/transportation/ev-charging-stations.json'
 
 def _coordinates(station):
 	"""Accept only locations usable by both the map and the regional union."""

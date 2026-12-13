@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from omf import web
-from omf.models import __neoMetaModel__ as lifecycle, gridlabMulti, modelSkeleton, smartSwitching, voltageDrop
+from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching, solarEngineering, voltageDrop
 
 
 class ModelLifecycleTests(unittest.TestCase):
@@ -75,7 +75,7 @@ class ModelLifecycleTests(unittest.TestCase):
             pipe.return_value = ready, signal
             direct.return_value.start.side_effect = finish
             signal.send_bytes.side_effect = lambda _: finish()
-            gridlabMulti.run(self.model)
+            solarEngineering.run(self.model)
             self.assertFalse(self.ppid.exists())
             process.return_value.start.assert_called_once()
             signal.send_bytes.assert_called_once()

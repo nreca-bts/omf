@@ -228,7 +228,7 @@ def work(modelDir, inputDict):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultCircuit = "iowa240.clean.dss"
-	previousOutageData = "input_iowaOutage.csv"
+	outageExample = "iowa-240-line-outages.csv"
 	
 	defaultInputs = {
 		"modelType": modelName,
@@ -236,8 +236,8 @@ def new(modelDir):
 		"user": "admin",
 		"created": str(datetime.datetime.now()),
 		"feederName1": defaultCircuit,
-		"outageDataFileName": previousOutageData,
-		"outageUIDisplay": previousOutageData,
+		"outageDataFileName": "input_iowaOutage.csv",
+		"outageUIDisplay": outageExample,
 		"undergroundLineCost": "15",
 		"recloserCost": "10000.0",
 		"vegetationClearanceCost": "5",
@@ -246,7 +246,7 @@ def new(modelDir):
 		"criticalLoads": "load_1004,load_1005",
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'newResDist/' + previousOutageData})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'distribution-resilience/' + outageExample})
 	try:
 		# Copy the feeder from one place to another
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
@@ -266,7 +266,7 @@ def _tests():
 		costs = {row['mitigation_id']: row['cost'] for row in result['mitigation_costs']['items']}
 		assert costs == {'undergrounding': 638 * 15, 'vegetation_clearance': 638 * 5, 'recloser': 10000}
 		legacy = 'input_previousOutageData.csv'
-		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'testFiles', modelName, legacy), folder / legacy)
+		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'examples', 'distribution-resilience', 'outage-history-unmatched-lines.csv'), folder / legacy)
 		result = work(folder, dict(inputs, outageDataFileName=legacy))
 		assert not result['outageSolved'] and all(row['cost'] is None for row in result['mitigation_costs']['items'])
 		assert not (folder / 'voltages.csv').exists() and not (folder / 'outage_circuit.dss').exists()

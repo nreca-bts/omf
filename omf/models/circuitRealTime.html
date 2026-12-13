@@ -5,7 +5,7 @@
 		.circModelButtons {display:block; margin:5px;}
 		.circModelBox {margin-top:10px;}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -66,7 +66,7 @@
 		}
 		const frame = document.getElementById('circFrame')
 		// Start empty so CircuitJS won't fetch its demo over the saved circuit.
-		frame.src = '{{pathPrefix}}/static/circuitjs1/circuitjs.html?cct=%20'
+		frame.src = '{{pathPrefix}}/static/vendor/circuitjs1/circuitjs.html?cct=%20'
 		let attempts = 0
 		const timer = setInterval(() => {
 			const simulator = frame.contentWindow

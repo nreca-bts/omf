@@ -364,9 +364,9 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 	import PySAM.Windpower as wp
 
 	wind_turbine_model = wp.new()
-	testFileDir = Path(omfDir, "static", "testFiles", "weatherPulling", "nrel_windTurbineDefaults")
+	testFileDir = Path(omfDir, "static", "examples", "weather-pulling", "nrel-wind")
 	# Add try here
-	with open( Path(testFileDir, 'input_windpower.json'), 'r') as json_file:
+	with open( Path(testFileDir, 'pysam-wind-farm-defaults.json'), 'r') as json_file:
 		windpower_data = json.load(json_file)
 		
 		for k, v in windpower_data.items():
@@ -383,7 +383,7 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 		raise Exception(f"nlr_pysam_getWind: API Request Failed")
 	wind_turbine_model.value('wind_resource_shear', 0.14)
 	# load wind turbine parameters from JSON
-	with open( Path(testFileDir, 'input_windTurbines.json'), 'r') as file:
+	with open( Path(testFileDir, 'nordex-s77-turbine-power-curve.json'), 'r') as file:
 		turbine_data = json.load(file)
 	# set up wind farm for one turbine
 	wind_turbine_model.value('wind_farm_xCoordinates', [ -71.25 ])

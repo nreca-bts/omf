@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from shapely.geometry import Polygon
 
-from omf import weather
+from omf.solvers import weather
 from omf.models import wildfireAnticipation as model
 
 

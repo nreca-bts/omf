@@ -10,7 +10,7 @@ Three methods are available which can be used: <br />
   * Voltage-constrained and thermal-constrained
 * A "Downline Load" option which provides a rough estimate of hosting capacity
 
-Each method has its own On/Off selector, and all three are On in a new model. Methods that are On run one after another, and the results page shows a section for each. A new model uses the `nreca_secondaryTestSet` example circuit and the matching example AMI file `input_mohcaData.csv`, so it can be run without uploading anything.
+Each method has its own On/Off selector, and all three are On in a new model. Methods that are On run one after another, and the results page shows a section for each. A new model uses the `nreca_secondaryTestSet` example circuit and the matching example AMI file `mohca-ami-46-meters-hourly-2014.csv`, so it can be run without uploading anything.
 
 ## Walkthrough <br />
 
@@ -42,7 +42,7 @@ Select On to run the AMI-based (model-free) hosting capacity.
     * Iowa State uses the uploaded meter CSV to estimate voltage limits only. It requires PyTorch, installed separately.
     * Use readings on a 120 V base and one row per bus at each timestamp. Use consistent timestamps such as `2019-01-01 00:00:00+00:00`. The solver aligns readings in UTC and preserves exact bus names, including leading zeros.
 
-**Input 3: Meter Data Input File** (`AmiDataFileName`, uploaded file name shown in `AmiUIDisplay`; default `input_mohcaData.csv`: 46 buses, hourly readings for 2014)
+**Input 3: Meter Data Input File** (`AmiDataFileName`, uploaded file name shown in `AmiUIDisplay`; default `mohca-ami-46-meters-hourly-2014.csv`: 46 buses, hourly readings for 2014)
 
 CSV file with 5 columns: <br />
 
@@ -94,7 +94,7 @@ It is estimated that the percentage of error from lack of reactive power and ass
 **Input 7 - volt-VAR Setting** (`vvPoints`, default `0.8,0.44,0.92,0.44,0.98,0,1.02,0,1.08,-0.44,1.2,-0.44`) := Points on the volt-VAR response curve, as voltage (pu) and reactive power (pu) pairs. Only needed when DG Inverter Setting is set to volt-VAR. Default provided. (x1,y1,x2,y2,x3,y3,...) Note: commas in between values, no spaces in between commas. If volt-VAR is selected, the curve replaces the DG Power Factor input.<br />
 **Input 8 - Overload Constraint** (`overloadConstraint`, default 1.2) := Multiple of the transformer kVA rating allowed for reverse power flow (1.2 = 120%). Required for thermal-constrained hosting capacity.
 
-**Input 9 - XF Lookup Table** (optional; `xfLookupDataFileName`, uploaded file name shown in `xfLookupUIDisplay`; default `input_xfLookup.csv`) := table of known service transformer kVA ratings and impedances, used for thermal-constrained hosting capacity. The default file contains only the header row; a file with no data rows is treated as not given, and the algorithm then uses its own generic table. Formatting:
+**Input 9 - XF Lookup Table** (optional; `xfLookupDataFileName`, uploaded file name shown in `xfLookupUIDisplay`; default `transformer-impedance-lookup-template.csv`) := table of known service transformer kVA ratings and impedances, used for thermal-constrained hosting capacity. The default file contains only the header row; a file with no data rows is treated as not given, and the algorithm then uses its own generic table. Formatting:
 
 | Input Title      | Input Datatype                               |
 | -------------    | -------------                                |
@@ -122,7 +122,7 @@ Customer to Transformer Pairing information is required for thermal-constrained 
 
 **Input 11 - Num of Transformers in System** (`numOfXfmrs`, default 12) := Must be a whole number. Entering 0 means the count is unknown: the pairing is then computed without a transformer count and without bus coordinates (Input 12 is treated as False and Input 13 is not used), and a "Num of Transformers Note" is shown. <br />
 **Input 12 - Exact Num of Transformers** (`exactXfmrs`, default False) := Choose True to require the supplied count or False to use it as an inclusive minimum. Computed groups are estimates and can vary across runs. The model reports an error if no candidate grouping meets the count. Choose Completed if the actual customer assignments are known.<br />
-**Input 13 - Bus Coords** (`busCoordsDataFileName`, uploaded file name shown in `busCoordsUIDisplay`; default `input_busCoords.csv`, 46 rows) := Customer bus coordinates used to calculate the transformer-customer pairing. In Compute mode this file is always used unless Input 11 is 0. Supply one coordinate pair for each exact meter ID, preserving any leading zeros. The pairing algorithm matches coordinates by ID and aligns readings by timestamp before comparing voltage changes. Each meter must have one reading at every timestamp used for pairing.
+**Input 13 - Bus Coords** (`busCoordsDataFileName`, uploaded file name shown in `busCoordsUIDisplay`; default `secondary-feeder-bus-coordinates.csv`, 46 rows) := Customer bus coordinates used to calculate the transformer-customer pairing. In Compute mode this file is always used unless Input 11 is 0. Supply one coordinate pair for each exact meter ID, preserving any leading zeros. The pairing algorithm matches coordinates by ID and aligns readings by timestamp before comparing voltage changes. Each meter must have one reading at every timestamp used for pairing.
 
 | Input Title      | Input Datatype                               |
 | -------------    | -------------                                |
@@ -138,7 +138,7 @@ bus1,0.15,0.435
 bus2,0.33,0.44
 ```
 
-**Input 14 - Completed Transformer Labeling Info** (`completed_xfmrCustDataFileName`, uploaded file name shown in `completed_xfmrCustUIDisplay`; default `input_completed_xfmrCust.csv`) := If transformer-customer pairing has already been completed, you can input the completed results here and Inputs 11-13 won't be used. The default file contains only the header row. If the file has no data rows, only voltage-constrained hosting capacity is calculated and a warning is shown. The [TransformerPairing](Models-~-transformerPairing.md) model in the OMF provides a way to get pairing results, but its output files use a different layout and must be converted to the columns below before upload.
+**Input 14 - Completed Transformer Labeling Info** (`completed_xfmrCustDataFileName`, uploaded file name shown in `completed_xfmrCustUIDisplay`; default `transformer-customer-pairing-template.csv`) := If transformer-customer pairing has already been completed, you can input the completed results here and Inputs 11-13 won't be used. The default file contains only the header row. If the file has no data rows, only voltage-constrained hosting capacity is calculated and a warning is shown. The [TransformerPairing](Models-~-transformerPairing.md) model in the OMF provides a way to get pairing results, but its output files use a different layout and must be converted to the columns below before upload.
 
 | Input Title               | Input Datatype                               |
 | -------------             | -------------                                |

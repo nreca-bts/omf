@@ -676,17 +676,12 @@ def stringToMag(s):
 	return abs(complex(value.replace('i', 'j')))
 
 
-def _newComparisonInputs(modelDir, inputs):
-	"""The legacy constructor refuses an existing folder before writing inputs."""
-	return not Path(modelDir).exists() and __neoMetaModel__.new(modelDir, inputs)
-
-
 def newComparison(modelDir):
 	"""Preserve the original gridlabMulti example for scripts and the legacy creation route."""
 	inputs = dict(simStartDate='2012-04-01', simLengthUnits='hours', zipCode='64735',
 		feederName1='Simple Market System', feederName2='Simple Market System Indy Solar',
 		modelType=modelName, mode='comparison', simLength='24', runTime='')
-	if not _newComparisonInputs(modelDir, inputs):
+	if Path(modelDir).exists() or not __neoMetaModel__.new(modelDir, inputs):
 		return False
 	for key in ('feederName1', 'feederName2'):
 		name = inputs[key] + '.omd'
@@ -712,12 +707,31 @@ def new(modelDir):
 		return False
 	return creationCode
 
+def _testComparison():
+	"""Check the original comparison example against each feeder's raw GridLAB-D collector."""
+	from tempfile import TemporaryDirectory
+	with TemporaryDirectory() as tmp:
+		study = Path(tmp, 'comparison')
+		assert newComparison(study)
+		runForeground(study, test_mode=True)
+		out = json.loads((study / 'allOutputData.json').read_text())
+		assert not out['failures'], out['failures']
+		assert out['numOfFeeders'] == 2
+		for i in (1, 2):
+			name = out['feederName' + str(i)]
+			case = out['feeder_' + name]
+			raw = gridlabd.anaDataTree(str(study / name), lambda key: key.startswith('SwingKids_'))
+			stamps = next(iter(raw.values()))['# property.. timestamp']
+			assert case['billing']['stamps'] == stamps
+			assert case['chartStart'] == stamps[0]
+			assert case['billing']['watts'] == vecSum(*(gridlabd.swingPower(series) for series in raw.values()))
+		assert 'Cost Benefit Analysis' in renderTemplate(str(study))
+
+
 @neoMetaModel_test_setup
 def _tests():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
+	"""Check both the two-feeder comparison and the detailed engineering report."""
+	_testComparison()
 	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
 	# Blow away old test results if necessary.
 	try:

@@ -224,7 +224,7 @@ def simplifiedOmdShape(pathToOmdFile, conversion=False):
 	'''
 	if not os.path.exists(outputPath):
 		os.makedirs(outputPath)
-	shutil.copy('static/geoPolyLeaflet.html', outputPath)
+	shutil.copy('static/examples/maps/leaflet-polygons.html', outputPath)
 	with open(pJoin(outputPath,'geoJsonFeatures.json'),"w") as outFile:
 		json.dump(simplifiedGeoDict, outFile, indent=4)
 	'''
@@ -1331,17 +1331,15 @@ def get_component_featurecollection():
 	return feature_collection
 
 
-def _testFixedLatLonOmd():
+def _testFixedLatLonOmd(coordFilePath, outFilePath):
 	"""
 	Internal helper for geo test fixed lat lon omd processing.
 	"""
 	import csv
-	omdFilePath = pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'iowa240_dwp_22.dss.omd')
-	coordFilePath = pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'BuscoordsLatLon.csv') #coordinate file is csv with each row containing busName, yValue(longitude), xValue(latitude)
+	omdFilePath = pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'restoration/iowa-240/iowa-240-nine-switches.dss.omd')
 	with open(coordFilePath, 'r') as coordFile:
 		coordReader = csv.reader(coordFile)
 		coordDict = {row[0]:(row[2],row[1]) for row in coordReader}
-	outFilePath = pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'iowa240_dwp_22.goodCoords.dss.omd')
 	createFixedLatLonOmd(omdFilePath, coordDict, outFilePath, True)
 
 
@@ -1398,4 +1396,3 @@ def _tests():
 if __name__ == '__main__':
 	_tests()
 	# _testLatLonfix()
-	# _testFixedLatLonOmd()

@@ -82,11 +82,15 @@ rm "$omf_update_script"
 
 Subsequent updates can use `sudo python3 -m omf prod_update` normally. The updater preserves the current password; it cannot recover a password an earlier update already overwrote.
 
+### Update solver imports
+
+Scripts that used top-level solver imports need to switch to the solver packages. Use `from omf.solvers import comms, forecast, transmission, weather` and `from omf.solvers.gridlabd import feeder`. The [architecture notes](Dev-~-Architecture-Notes.md#system-architecture) list the other GridLAB-D helpers.
+
 ### Release or deploy from GitHub
 
 Choose **Actions → Release or deploy OMF → Run workflow** on `master`. To create a release tag, enter a new version such as `v1.2.3`. To update omf.coop, check **Deploy**. You can do either or both. Both operations require a successful **OMF Tests** run on the selected master commit. The action rejects other branches and existing tags. If deployment fails after tagging, retry with the tag field empty.
 
-Both home pages show the highest matching release tag on the running commit. Untagged checkouts show “Development build” and wheel installs show the package version. After tagging without deploying, fetch the tags in the running checkout with `git -C /omf fetch --tags origin` and restart the service to refresh the displayed version. Keep the legacy GridLAB-D imports through the first tagged release after their migration so downstream scripts can switch to `omf.solvers.gridlabd`.
+Both home pages show the highest matching release tag on the running commit. Untagged checkouts show “Development build” and wheel installs show the package version. After tagging without deploying, fetch the tags in the running checkout with `git -C /omf fetch --tags origin` and restart the service to refresh the displayed version.
 
 Before the first deployment, the operator should complete these steps.
 

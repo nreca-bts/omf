@@ -19,7 +19,7 @@ omf.models.resilientCommunity can be used to:
 
 > After running an instance of resilientCommunity for the first time, subsequent runs of the same instance will be much faster, allowing for quick analysis with different input values. This is because data is cached for future use once retrieved from the web. 
 
-> The first run for a feeder needs internet access. For each blockgroup containing an analyzed load, the model calls the FCC Census Block API (with the Census Geocoder as a fallback, up to 10 attempts 3 seconds apart) to find the blockgroup, the Census Data API (2022 ACS 5-year and 2022 Planning Database tables) for customer statistics, and the Census TIGERweb service for the blockgroup outline. The results are cached in `blockgroupDictData.json` in the model folder and reused while the feeder name stays the same. Only blockgroups containing an eligible load in the current run enter the OIP scores, percentiles and map. New queries preserve islands and interior holes in TIGERweb outlines. Older single-ring caches retain their saved outlines. Only locations in the United States can be analyzed. Weather hazard values are not downloaded; they come from a FEMA National Risk Index file bundled with OMF (`omf/static/testFiles/resilientCommunity/census_and_NRI_database_properties_by_tractFIPS.json`).
+> The first run for a feeder needs internet access. For each blockgroup containing an analyzed load, the model calls the FCC Census Block API (with the Census Geocoder as a fallback, up to 10 attempts 3 seconds apart) to find the blockgroup, the Census Data API (2022 ACS 5-year and 2022 Planning Database tables) for customer statistics, and the Census TIGERweb service for the blockgroup outline. The results are cached in `blockgroupDictData.json` in the model folder and reused while the feeder name stays the same. Only blockgroups containing an eligible load in the current run enter the OIP scores, percentiles and map. New queries preserve islands and interior holes in TIGERweb outlines. Older single-ring caches retain their saved outlines. Only locations in the United States can be analyzed. Weather hazard values are not downloaded; they come from a FEMA National Risk Index file bundled with OMF (`omf/static/examples/resilient-community/national-risk-index-by-census-tract.json`).
 
 ***
 
@@ -32,10 +32,10 @@ The Resilient Community model requires the following user inputs:
 _System Parameters_
 
 2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`).
-    * Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a copy of the IEEE/Iowa 240-bus feeder with coordinates moved to Florida.
+    * Default: `iowa-240-florida-six-switches.dss`, a copy of the IEEE/Iowa 240-bus feeder with coordinates moved to Florida.
     * A feeder can be converted from DSS format in the feeder editor by clicking File &rarr; OpenDSS conversion 
     * Feeder requirements: every enabled load needs `latitude` and `longitude` (used to find its census blockgroup) and enough power data to compute kVA (`kw` and `kvar`, `kw` and `pf`, or `kva` and `pf`). The feeder must contain a bus or voltage source named `source`, which is used to compute each element's distance from the source. The default feeder is an OpenDSS feeder converted to OMD.
-3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `restorationLoads.csv`.
+3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `iowa-240-residential-customers.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * The primary use of this file in Resilient Community is to determine which loads are labeled `residential` (not case-sensitive) under the `Business Type` column. The format was chosen to match the format of the same input in the [Restoration model.](Models-~-restoration.md)
@@ -43,7 +43,7 @@ _System Parameters_
 4. An **Equipment Lifetime (.csv file)** (stored as `input_equipLife.csv`, named in `equipLifeDataFileName`; name shown in `equipLifeFileName`), specifying the percentage of the way through the planned usable lifetime and the average restoration time for each piece of equipment listed. 
     * This is a CSV with the header: \
     `equipment name,% through planned usable lifetime,avg hrs to restore`
-    * This file is required but does not need to contain entries for every piece of equipment on the feeder. Values in `equipment name` must be unique. To exclude equipment lifetime data, a CSV containing just a header and no values can be uploaded. Default: `equipLifeExample.csv`.
+    * This file is required but does not need to contain entries for every piece of equipment on the feeder. Values in `equipment name` must be unique. To exclude equipment lifetime data, a CSV containing just a header and no values can be uploaded. Default: `equipment-lifetime-and-repair-hours.csv`.
     * Equipment lifetime values are only added to the map tooltips of matching elements. Blank lifetime or restoration time cells are omitted from the tooltip. These fields do not change any score or index.
 5. A **Feeder Map Coloring By** dropdown (`loadCol`, default "Base Criticality Index"), specifying how loads should be colored in the Resilient Community Map output when the model is run.
    * "No Node Coloring" can be selected to use the default feeder map editor coloring.
@@ -185,7 +185,7 @@ Datasets Used:
 
 1. US Census Planning Database (PDB), 2022 release (block group and tract tables, which carry 2016-2020 ACS estimates), retrieved from the Census Data API.
 2. US Census ACS Data (ACS), 2022 5-year estimates, retrieved from the Census Data API.
-3. US FEMA National Risk Index Dataset (NRI), tract level, read from a stripped-down copy bundled with OMF (`census_and_NRI_database_properties_by_tractFIPS.json`).
+3. US FEMA National Risk Index Dataset (NRI), tract level, read from a stripped-down copy bundled with OMF (`national-risk-index-by-census-tract.json`).
 
 Blockgroup outlines come from the Census TIGERweb service (`tigerWMS_ACS2021`). Variables marked "tract" below are taken from the tract table and applied to every blockgroup in that tract.
 

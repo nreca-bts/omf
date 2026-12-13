@@ -65,7 +65,7 @@ def checkFeederEngine(modelDir, modelType, selected=None):
 	''' Raise a clear error when a feeder in modelDir is in a format the model does not take.
 	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
 	it takes in feederFormats; feeders of unclear format are allowed. '''
-	model = getattr(omf.models, modelType, None)
+	model = omf.models.get_model(modelType)
 	engine = getattr(model, 'feederEngine', None)
 	# A comparison validates each feeder inside its own run so one failure leaves the others usable.
 	if engine is None or getattr(model, 'checksFeedersIndividually', False):
@@ -115,22 +115,23 @@ def heavyProcessing(modelDir, test_mode=False):
 		inputDict.pop('runTime', None)
 		# Place run start time.
 		inputDict['runStartTime'] = startTime.isoformat()
+		model = omf.models.get_model(inputDict.get('modelType'))
+		if model is None:
+			raise ValueError('Unknown model type.')
 		# Estimate runtime if possible.
 		try:
-			inputDict['runtimeEst_min'] = getattr(omf.models, inputDict['modelType']).runtimeEstimate(modelDir)
+			inputDict['runtimeEst_min'] = model.runtimeEstimate(modelDir)
 		except:
 			pass
 		_saveRunInputs(inputPath, inputDict)
 		# Stop early with a clear message if a feeder here was built for the other simulation engine.
 		checkFeederEngine(modelDir, inputDict['modelType'], inputDict.get('feederName1'))
-		# Get the function and run it.
-		work = getattr(omf.models, inputDict['modelType']).work
-		outData = work(modelDir, inputDict)
+		outData = model.work(modelDir, inputDict)
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
-		# Write output. A merged model type is an alias of its host, so use the host's file names.
-		modelType = getattr(omf.models, inputDict["modelType"]).modelName
+		# Always hash the module and template that produced the results.
+		modelType = model.modelName
 		# Record the model version with the results.
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
@@ -240,9 +241,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		deepPath, modelOwner = pSplit(modelPath)
 		inJson["modelName"] = modelName
 		inJson["user"] = modelOwner
-		# A merged model type is an alias of its host, so render with the host's template and files.
-		modelType = getattr(omf.models, inJson["modelType"]).modelName
-		template = getattr(omf.models, modelType).template
+		model = omf.models.get_model(inJson.get("modelType"))
+		if model is None:
+			raise ValueError('Unknown model type.')
+		modelType, template = model.modelName, model.template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
 		with open(pJoin(_myDir, modelType+".html")) as f:
@@ -313,11 +315,11 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	omfHeadersTemplate = '''
 		<title>Open Modeling Framework - {{allInputDataDict.modelType}} - {{allInputDataDict.modelName}}</title>
 		<meta charset="utf-8">
-		<link href="{{pathPrefix}}/static/omf.css" type="text/css" rel="stylesheet"/>
-		<link rel="shortcut icon" href="{{pathPrefix}}/static/favicon.ico">
+		<link href="{{pathPrefix}}/static/css/omf.css" type="text/css" rel="stylesheet"/>
+		<link rel="shortcut icon" href="{{pathPrefix}}/static/images/favicon.ico">
 		{% if modelStatus == "running" %}<meta http-equiv="refresh" content="5"/>{% endif %}
-		<script type="text/javascript" src="{{pathPrefix}}/static/omf.js"></script>
-		<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/js/omf.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/vendor/jquery/jquery-1.9.1.js"></script>
 		<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>currentUser={{loggedInUser | tojson}}</script>
@@ -421,7 +423,7 @@ def getStatus(modelDir):
 
 def new(modelDir, defaultInputs, files=None):
 	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
-	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
+	<x>DataFileName key to its default file under omf/static/examples, which is copied into modelDir under
 	the name defaultInputs gives that key; a missing file or key raises. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
@@ -433,7 +435,7 @@ def new(modelDir, defaultInputs, files=None):
 	except:
 		return False
 	for key, source in (files or {}).items():
-		shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+		shutil.copyfile(pJoin(_omfDir, 'static', 'examples', source), pJoin(modelDir, defaultInputs[key]))
 	return not alreadyThere
 
 def inputPath(modelDir, inputDict, key):

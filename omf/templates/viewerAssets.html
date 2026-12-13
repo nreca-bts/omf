@@ -1,0 +1,20 @@
+{# Only the standalone renderer supplies inline_asset. Paths are literals in the viewer templates. #}
+{% macro script(path) -%}
+	{% if inline_asset is defined -%}
+		<script>{{ inline_asset(path) | safe }}</script>
+	{%- else -%}
+		<script type="text/javascript" src="/static/{{ path }}"></script>
+	{%- endif %}
+{%- endmacro %}
+
+{% macro stylesheet(path) -%}
+	{% if inline_asset is defined -%}
+		<style>{{ inline_asset(path) | safe }}</style>
+	{%- else -%}
+		<link rel="stylesheet" href="/static/{{ path }}"/>
+	{%- endif %}
+{%- endmacro %}
+
+{% macro image(path) -%}
+	{{ inline_asset(path) if inline_asset is defined else '/static/' ~ path }}
+{%- endmacro %}

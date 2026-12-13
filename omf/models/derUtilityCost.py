@@ -1531,7 +1531,7 @@ def new(modelDir, **inputs):
 		## General Model Inputs:
 		'perspective': 'utility',
 		'set_random_numbers': 'No',
-		'randomNumbersFileName': 'example_water_heater_random_numbers.csv',
+		'randomNumbersFileName': 'water-heater-random-samples.csv',
 		'randomNumbersDataFileName': 'input_randomNumbers.csv',
 		'random_seed_PuLP_ac': '2147483647', #max=2147483647
 		'random_seed_PuLP_hp': '2147483647', #max=2147483647
@@ -1542,21 +1542,21 @@ def new(modelDir, **inputs):
 		'latitude': '39.969753', ## Brighton, CO
 		'longitude': '-104.812599', ## Brighton, CO
 		'year': '2018',
-		'fileName': 'example_load_utility_kW_2018.csv',
+		'fileName': 'utility-hourly-load-2018-kw.csv',
 		'demandCurveDataFileName': 'input_demandCurve.csv',
-		'temperatureFileName': 'example_temperatures_open-meteo-denverCO-noheaders.csv',
+		'temperatureFileName': 'denver-open-meteo-hourly-temperature-fahrenheit.csv',
 		'temperatureCurveDataFileName': 'input_temperatureCurve.csv',
 		'useWholesaleJSONBool': False,
-		'wholesaleRateCurveFileName': 'example_TODrate66a13566e90ecdb7d40581d2.csv',
+		'wholesaleRateCurveFileName': 'wholesale-time-of-day-prices.csv',
 		'wholesaleRateCurveDataFileName': 'input_wholesaleRateCurve.csv',
-		'wholesaleRateStructureFileName': 'example_TODrate66a13566e90ecdb7d40581d2.json',
+		'wholesaleRateStructureFileName': 'wholesale-time-of-day-tariff.json',
 		'wholesaleRateStructureDataFileName': 'input_wholesaleRateStructure.json',
-		'monthlyDemandChargesFileName': 'example_utility_monthly_demand_charges.csv',
+		'monthlyDemandChargesFileName': 'monthly-demand-charges-50-usd-per-kw.csv',
 		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 		## The member's residential rate: a URDB label or a rate structure (.json) file
 		'urdbLabelBool': False,
 		'urdbLabel': '66a13566e90ecdb7d40581d2',
-		'residentialRateStructureFileName': 'example_residential_tariff.json',
+		'residentialRateStructureFileName': 'residential-tiered-tariff.json',
 		'residentialRateStructureDataFileName': 'input_residentialRateStructure.json',
 
 		## Fossil Fuel Generator Inputs (for REopt)
@@ -1642,15 +1642,15 @@ def new(modelDir, **inputs):
 		'setpoint_wh': '125.0', 
 		'deadband_wh': '5.4',
 		**inputs}
-	## The demand curve is the test file that fileName names, so the member example can choose a home's.
+	# The member example selects a household load curve using fileName.
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'randomNumbersDataFileName': 'derUtilityCost/example_water_heater_random_numbers.csv',
-		'demandCurveDataFileName': 'derUtilityCost/' + defaultInputs['fileName'],
-		'temperatureCurveDataFileName': 'derUtilityCost/example_temperatures_open-meteo-denverCO-noheaders.csv',
-		'wholesaleRateCurveDataFileName': 'derUtilityCost/example_TODrate66a13566e90ecdb7d40581d2.csv',
-		'wholesaleRateStructureDataFileName': 'derUtilityCost/example_TODrate66a13566e90ecdb7d40581d2.json',
-		'monthlyDemandChargesDataFileName': 'derUtilityCost/example_utility_monthly_demand_charges.csv',
-		'residentialRateStructureDataFileName': 'derUtilityCost/example_residential_tariff.json'})
+		'randomNumbersDataFileName': 'shared/water-heater-random-samples.csv',
+		'demandCurveDataFileName': 'der-utility-cost/' + defaultInputs['fileName'],
+		'temperatureCurveDataFileName': 'der-utility-cost/denver-open-meteo-hourly-temperature-fahrenheit.csv',
+		'wholesaleRateCurveDataFileName': 'shared/wholesale-time-of-day-prices.csv',
+		'wholesaleRateStructureDataFileName': 'shared/wholesale-time-of-day-tariff.json',
+		'monthlyDemandChargesDataFileName': 'shared/monthly-demand-charges-50-usd-per-kw.csv',
+		'residentialRateStructureDataFileName': 'der-utility-cost/residential-tiered-tariff.json'})
 
 def _tests():
 	"""Check the value of a discharge that shifts later usage below a tier boundary."""
@@ -1669,7 +1669,7 @@ def _tests():
 def _debugging():
 	''' Run the default utility perspective, then the member example that the retired derConsumer model ran by default.
 	Keep the live REopt simulations separate from the offline billing test. '''
-	member = {'perspective': 'member', 'fileName': 'example_load_consumer_10kW.csv', 'existing_gen_kw': '5', 'fuel_avail': '1000', 'fuel_cost': '3.80'}
+	member = {'perspective': 'member', 'fileName': 'consumer-hourly-load-10-kw.csv', 'existing_gen_kw': '5', 'fuel_avail': '1000', 'fuel_cost': '3.80'}
 	for suffix, inputs in [('', {}), (' Member', member)]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.

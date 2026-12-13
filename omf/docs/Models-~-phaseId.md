@@ -9,7 +9,7 @@ The model groups meters whose voltage moves together over time. Meters on the sa
 ### Running the example
 
 1. On the OMF home page, choose `phaseId` from the New Model menu and give the model a name.
-2. The default input file is `omf/static/testFiles/phaseID/sandia_test_data_2k_readings.csv`, Sandia's sample dataset. It holds voltage data for 200 meters (named `customer_0` to `customer_199`), with 2,880 readings per meter. Some of the meters in this file have deliberately wrong phase labels.
+2. The default input file is `omf/static/examples/phase-identification/sandia-ami-voltages-and-recorded-phases.csv`, Sandia's sample dataset. It holds voltage data for 200 meters (named `customer_0` to `customer_199`), with 2,880 readings per meter. Some of the meters in this file have deliberately wrong phase labels.
 3. Click Run Model.
 
 ### Inputs
@@ -18,7 +18,7 @@ The inputs are under "Simulation Specs".
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| AMI Meter Data (.csv file) (stored as `input_amiMeter.csv`, named in `amiMeterDataFileName`; name shown in `amiMeterDataName`) | `sandia_test_data_2k_readings.csv` | volts | Meter IDs, recorded phases and voltage time series. See [Input file formats](#input-file-formats). |
+| AMI Meter Data (.csv file) (stored as `input_amiMeter.csv`, named in `amiMeterDataFileName`; name shown in `amiMeterDataName`) | `sandia-ami-voltages-and-recorded-phases.csv` | volts | Meter IDs, recorded phases and voltage time series. See [Input file formats](#input-file-formats). |
 | Clusters (`kFinal`) | `7` | count | The number of final groups the meters are sorted into. Each group is assigned one phase. Seven is a good starting point. On feeders with voltage regulators, try 3 × (number of regulators) + 2. Values from 3 to 25 are recommended. Enter a whole number. |
 | Window Size (`windowSize`) | `default` | consecutive voltage differences | Enter a positive whole number or `default` for 384 differences (four days at 15-minute intervals). |
 

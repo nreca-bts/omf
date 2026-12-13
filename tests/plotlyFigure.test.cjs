@@ -5,7 +5,7 @@ const path = require('node:path')
 const vm = require('node:vm')
 
 const page = vm.createContext({atob, document: {readyState: 'loading', addEventListener() {}}})
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../omf/static/omf.js'), 'utf8'), page)
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../omf/static/js/omf.js'), 'utf8'), page)
 
 test('saved Plotly.py vectors recover negative values and leave gaps for NaN', () => {
 	const trace = {type: 'scatter', x: {dtype: 'i2', bdata: '9v8AAH8A'},

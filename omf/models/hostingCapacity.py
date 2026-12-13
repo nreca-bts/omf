@@ -448,25 +448,18 @@ def work(modelDir, inputDict):
 	outData['stderr'] = ""
 	return outData
 
-'''
-meterFileName = input_mohca.csv
-The name choice is a standard name. Every file that gets inputted will be changed into that name.
-Reference : /omf/static/testfiles/hostingCapacity for all the testFiles and their standard names.
-This file comes from a sample input from Sandia to match the secondaryTestCircuit
-'''
-
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	meterFileName = 'input_mohcaData.csv'
-	xfLookupFileName = "input_xfLookup.csv"
-	completed_xfmrCustFileName = 'input_completed_xfmrCust.csv'
-	busCoordsFileName = "input_busCoords.csv"
+	meterFileName = 'mohca-ami-46-meters-hourly-2014.csv'
+	xfLookupFileName = "transformer-impedance-lookup-template.csv"
+	completed_xfmrCustFileName = 'transformer-customer-pairing-template.csv'
+	busCoordsFileName = "secondary-feeder-bus-coordinates.csv"
 
 	defaultInputs = {
 		"modelType": modelName,
 		"feederName1": 'nreca_secondaryTestSet',
 		"runAmiAlgorithm": 'on',
-		"AmiDataFileName": meterFileName,
+		"AmiDataFileName": "input_mohcaData.csv",
 		"AmiUIDisplay": meterFileName,
 		"algorithm": 'sandia1',
 		"load_pf_est": 1.0,
@@ -474,13 +467,13 @@ def new(modelDir):
 		"derPF": 1.00,
 		"vvPoints": "0.8,0.44,0.92,0.44,0.98,0,1.02,0,1.08,-0.44,1.2,-0.44",
 		"overloadConstraint": 1.2,
-		"xfLookupDataFileName": xfLookupFileName,
+		"xfLookupDataFileName": "input_xfLookup.csv",
 		"xfLookupUIDisplay": xfLookupFileName,
 		"numOfXfmrs": 12,
 		"exactXfmrs": "False",
-		"busCoordsDataFileName": busCoordsFileName,
+		"busCoordsDataFileName": "input_busCoords.csv",
 		"busCoordsUIDisplay": busCoordsFileName,
-		"completed_xfmrCustDataFileName": completed_xfmrCustFileName,
+		"completed_xfmrCustDataFileName": "input_completed_xfmrCust.csv",
 		"completed_xfmrCustUIDisplay": completed_xfmrCustFileName,
 		"runModelBasedAlgorithm": 'on',
 		"modelBasedHCMaxTestKw": 50000,
@@ -490,13 +483,13 @@ def new(modelDir):
 		'custTransPairingPresent': 'compute'
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'AmiDataFileName': 'hostingCapacity/' + meterFileName,
-		'xfLookupDataFileName': 'hostingCapacity/' + xfLookupFileName,
-		'busCoordsDataFileName': 'hostingCapacity/' + busCoordsFileName,
-		'completed_xfmrCustDataFileName': 'hostingCapacity/' + completed_xfmrCustFileName})
+		'AmiDataFileName': 'hosting-capacity/' + meterFileName,
+		'xfLookupDataFileName': 'hosting-capacity/' + xfLookupFileName,
+		'busCoordsDataFileName': 'hosting-capacity/' + busCoordsFileName,
+		'completed_xfmrCustDataFileName': 'hosting-capacity/' + completed_xfmrCustFileName})
 	try:
 		shutil.copyfile(
-			Path(__neoMetaModel__._omfDir, "static", "testFiles", 'hostingCapacity', defaultInputs["feederName1"]+'.omd'),
+			Path(__neoMetaModel__._omfDir, "static", "examples", "hosting-capacity", "nreca-secondary-feeder.omd"),
 			Path(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
 		return False

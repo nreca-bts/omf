@@ -64,7 +64,7 @@ For example, a 1.4 MW array is about 105,000 sq ft at efficiency 0.155.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder ("Open Editor" button) | Olin Barre GH EOL Solar AVolts CapReg | - | Opens the feeder editor (see above). |
-| Zip Code (`zipCode`) | 59001 | 5-digit zip | Location for weather. The model finds the nearest city in the same state that has a TMY2 file in `omf/data/Climate`. Zip codes not in `omf/static/zip_codes_altered.csv` cause an error. |
+| Zip Code (`zipCode`) | 59001 | 5-digit zip | Location for weather. The model finds the nearest city in the same state that has a TMY2 file in `omf/data/Climate`. Zip codes not in `omf/static/data/geography/climate-zip-codes.csv` cause an error. |
 | Simulation Length (`simLength`) | 24 | time steps | Number of steps to simulate, 3 to 9999. |
 | Length Units (`simLengthUnits`) | Hours | Hours or Minutes | Size of each time step and the recording interval of the charts. |
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2012-04-02 | date | Start of the simulation, at midnight in the feeder's time zone. TMY2 weather is a typical year, so the year mainly affects the calendar. |
@@ -160,7 +160,7 @@ The still below is from an earlier version without line coloring.
 
 ## Related Models
 
-- [gridlabMulti](Models-~-gridlabMulti.md): the same GridLAB-D charts for several feeders side by side, for comparing scenarios such as with and without solar.
+- Use [solarEngineering comparison mode](Models-~-gridlabMulti.md) to compare GridLAB-D results across designs, such as a feeder with and without solar.
 - [derInterconnection](Models-~-derInterconnection.md): a steady-state OpenDSS study of a single DER interconnection on a GridLAB-D feeder, including fault currents.
 - [hostingCapacity](Models-~-hostingCapacity.md): how much DER a feeder can host, using OpenDSS.
 - [hostingExpansion](Models-~-hostingExpansion.md): OpenDSS and PySAM PV time series for hosting capacity and upgrade scenarios.

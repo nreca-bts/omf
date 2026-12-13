@@ -8,11 +8,11 @@ GridLAB-D is the default power flow engine. Select **OpenDSS (snapshot)** to con
 
 ### Running the example
 
-Choose **phaseBalance** from the New Model menu on the OMF home page, give the model a name, and create it. The new model is loaded with the test feeder `omf/static/testFiles/phase_balance_test.omd`. This feeder has a SWING bus named `R1-12-47-1_node_617`, 20 load objects, 598 triplex meters, and 598 solar panels with GridLAB-D inverters on split phases AS, BS and CS. Every inverter has `rated_power` 10000 VA; the 415 on phases AS and BS have `P_Out` 5000 W and the 183 on phase CS have `P_Out` 10000 W. The default critical node is `R1-12-47-1_node_17`, a three-phase (ABCN) node.
+Choose **phaseBalance** from the New Model menu on the OMF home page, give the model a name, and create it. The new model is loaded with the test feeder `omf/static/examples/phase-balance/r1-12-47-1-delta.omd`. This feeder has a SWING bus named `R1-12-47-1_node_617`, 20 load objects, 598 triplex meters, and 598 solar panels with GridLAB-D inverters on split phases AS, BS and CS. Every inverter has `rated_power` 10000 VA; the 415 on phases AS and BS have `P_Out` 5000 W and the 183 on phase CS have `P_Out` 10000 W. The default critical node is `R1-12-47-1_node_17`, a three-phase (ABCN) node.
 
 The defaults run with PV Connection = Delta, Objective Function = Phase to Ground (VUF), Strategy = constant and Constant Power Factor = 1.10.
 
-The feeder can be viewed or edited with the **Open Editor** button next to **Feeder**. A second test feeder, `omf/static/testFiles/phase_balance_test_2.omd`, is in the repository. It was used with critical node `R1-12-47-2_node_28`, Wye connection and Force Directed layout, but it is not loaded by default.
+The feeder can be viewed or edited with the **Open Editor** button next to **Feeder**. A second test feeder, `omf/static/examples/phase-balance/r1-12-47-2-wye.omd`, is in the repository. It was used with critical node `R1-12-47-2_node_28`, Wye connection and Force Directed layout, but it is not loaded by default.
 
 The selected engine solves the Base, Solar and Controlled cases. Decentralized control also solves the controller’s starting point and each iteration.
 
@@ -22,7 +22,7 @@ The selected engine solves the Base, Solar and Controlled cases. Decentralized c
 
 | Input | Default | Description |
 |---|---|---|
-| Feeder (`feederName1`, Open Editor button) | phase_balance_test | The feeder to study. It must have a SWING bus, PV modeled as GridLAB-D `inverter` objects with numeric `P_Out` (W) and `rated_power` (VA), and a three-phase critical node with an upstream measurement link. |
+| Feeder (`feederName1`, Open Editor button) | r1-12-47-1-delta | The feeder to study. It must have a SWING bus, PV modeled as GridLAB-D `inverter` objects with numeric `P_Out` (W) and `rated_power` (VA), and a three-phase critical node with an upstream measurement link. |
 | Power Flow Engine (`powerFlowEngine`) | GridLAB-D | GridLAB-D or OpenDSS for both the controller and the case reports. Saved studies without this setting retain GridLAB-D. |
 
 **Financial Variables**

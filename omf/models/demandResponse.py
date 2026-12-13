@@ -290,13 +290,13 @@ def _prismTests():
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	demandCurveFileName = "FrankScadaValidCSV_Copy.csv"
+	demandCurveFileName = "frank-demand-2011-hourly.csv"
 	defaultInputs = {
 		"modelType": modelName,
 		"retailCost": "0.1",
 		"WholesaleEnergyCost": "0.07",
 		"demandCurveUserDisplayName": demandCurveFileName,
-		"demandCurveDataFileName": demandCurveFileName,
+		"demandCurveDataFileName": "input_demandCurve.csv",
 		"DrPurchInstallCost": "100000",
 		"runTime": "0:00:03",
 		"SubstitutionPriceElasticity": "-0.09522",
@@ -318,7 +318,7 @@ def new(modelDir):
 		"ratePTR":"2.65",
 		"rate24hourly": "0.074, 0.041, 0.020, 0.035, 0.100, 0.230, 0.391, 0.550, 0.688, 0.788, 0.859, 0.904, 0.941, 0.962, 0.980, 1.000, 0.999, 0.948, 0.904, 0.880, 0.772, 0.552, 0.341, 0.169"
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={"demandCurveDataFileName": demandCurveFileName})
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"demandCurveDataFileName": 'scada/frank-demand-2011-hourly.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

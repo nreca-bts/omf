@@ -9,11 +9,11 @@ signal.signal(signal.SIGINT, signalHandler)
 # imports ---------------------------------------------------------------------
 
 from glob import glob
-from omf import feeder
+from omf.solvers.gridlabd import feeder, loadModeling
 from scipy.stats import norm
 from shutil import copy2, rmtree
 from omf.solvers import gridlabd
-from omf import omfDir, loadModeling
+from omf import omfDir
 
 import time, pathlib, random, csv
 

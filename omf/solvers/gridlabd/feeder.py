@@ -612,7 +612,7 @@ def _tokenizeGlm(inputStr, filePath=True):
 	# A delimiter or comment marker inside a quoted GLM value is literal.
 	# Keep quoted values intact, including whitespace and escaped quotes.
 	pattern = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/(?!/)|[^\s;{}"'/])+|//[^\r\n]*|[;{}]'''
-	# Directives can end at a newline without a semicolon, as in IEEE-13.glm.
+	# Directives can end at a newline without a semicolon, as in ieee-13-loaded.glm.
 	tokens = []
 	for line in data.splitlines():
 		parts = [t for t in re.findall(pattern, line) if not t.startswith('//')]
@@ -826,7 +826,7 @@ def _tests():
 	print('Parsed tokens into object of type:', obType)
 	assert obType is dict
 	# GLM parsing test.
-	smsTree = parse(os.path.join(omf.omfDir, 'static/testFiles/sms.glm'), filePath=True)
+	smsTree = parse(os.path.join(omf.omfDir, 'static/examples/feeders/simple-market-system.glm'), filePath=True)
 	keyLen = len(smsTree.keys())
 	print('Parsed a test glm file with', keyLen, 'keys.')
 	assert keyLen == 41
@@ -837,7 +837,7 @@ def _tests():
 	attachRecorders(tree, 'Voltage', 'object', 'node')
 	print('All the objects after recorder attach: ', set([ob.get('object','') for ob in tree.values()]))
 	# Testing The De-Embedding
-	with open(os.path.join(omf.omfDir, 'static/publicFeeders/13 Node Embedded DO NOT SAVE.omd')) as inFile:
+	with open(os.path.join(omf.omfDir, 'static/examples/feeders/ieee-13-embedded-residential-loads.omd')) as inFile:
 		tree = json.load(inFile)['tree']
 	fullyDeEmbed(tree)
 	embeddedDicts = 0

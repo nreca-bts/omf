@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from omf import weather
+from omf.solvers import weather
 from omf.models import weatherPull
 
 

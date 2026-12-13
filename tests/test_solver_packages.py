@@ -6,22 +6,30 @@ import unittest
 from pathlib import Path
 
 import omf
-from omf.solvers import comms, forecast, transmission, weather
+from omf.solvers import transmission, weather
+
+
+GRIDLABD = ('feeder', 'milToGridlab', 'cymeToGridlab', 'loadModeling',
+            'loadModelingAmi', 'loadModelingScada', 'cosim', 'cyberAttack')
+SOLVERS = ('comms', 'forecast', 'transmission', 'weather')
 
 
 class SolverPackageTests(unittest.TestCase):
-    def test_legacy_imports_share_the_solver_module(self):
-        for solver in (comms, forecast, transmission, weather):
-            name = solver.__name__.split('.')[-1]
+    def test_solvers_have_only_canonical_imports(self):
+        for name in GRIDLABD + SOLVERS:
             with self.subTest(name=name):
-                self.assertEqual(solver.__name__, f'omf.solvers.{name}')
-                self.assertIs(getattr(omf, name), solver)
-                self.assertIs(importlib.import_module(f'omf.{name}'), solver)
+                package = 'omf.solvers.gridlabd' if name in GRIDLABD else 'omf.solvers'
+                canonical = f'{package}.{name}'
+                self.assertEqual(importlib.import_module(canonical).__name__, canonical)
+                self.assertFalse(hasattr(omf, name))
+                with self.assertRaises(ModuleNotFoundError) as exc:
+                    importlib.import_module(f'omf.{name}')
+                self.assertEqual(exc.exception.name, f'omf.{name}')
         self.assertIsNot(omf.models.transmission, transmission)
 
     def test_active_callers_use_solver_packages(self):
         root = Path(omf.__file__).parent
-        moved = {*omf._MOVED_TO_GRIDLABD, 'comms', 'forecast', 'transmission', 'weather'}
+        moved = set(GRIDLABD + SOLVERS)
         legacy = {'omf.' + name for name in moved}
         sources = [*root.glob('*.py'), *(root / 'models').glob('*.py'), *(root / 'solvers').glob('*/*.py')]
         for path in sources:
@@ -35,7 +43,7 @@ class SolverPackageTests(unittest.TestCase):
 
     def test_discovery_lists_each_solver_once(self):
         modules, _, _ = omf.runAllTests.get_all_testable_modules()
-        for name in ('comms', 'forecast', 'transmission', 'weather'):
+        for name in SOLVERS:
             self.assertEqual(modules.count(f'omf.solvers.{name}'), 1)
             self.assertNotIn(f'omf.{name}', modules)
 
@@ -49,5 +57,28 @@ class SolverPackageTests(unittest.TestCase):
             transmission.viz(str(network), output_path=folder, open_file=False)
             html = Path(folder, 'viewer.html').read_text()
         self.assertIn('<script>networkData={"baseMVA": 100}</script>', html)
-        self.assertNotIn('src="/static/omf.js"', html)
-        self.assertNotIn('href="/static/omf.css"', html)
+        self.assertIn('var lastNetworkName = "sample";', html)
+        self.assertIn('Download .omt File', html)
+        self.assertNotIn('javascript:saveNetwork()', html)
+        self.assert_inlined_assets(html, '1.9.1')
+
+    def test_distribution_viewer_embeds_scripts_before_using_jquery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = Path(folder, 'sample.omd')
+            feeder.write_text('{"tree":{"1":{"object":"node","name":"N","longitude":1,"latitude":2}}}')
+            omf.distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
+            html = Path(folder, 'viewer.html').read_text(encoding='utf-8')
+        self.assert_inlined_assets(html, '1.12.4')
+        self.assertLess(html.index('jQuery JavaScript Library'), html.index('$.ajaxSetup('))
+        self.assertIn('Papa Parse', html)
+        self.assertIn('chroma.js - JavaScript library', html)
+        self.assertNotIn('feeder-editor.spec.js', html)
+
+    def assert_inlined_assets(self, html, jquery_version):
+        self.assertIn('jQuery JavaScript Library v' + jquery_version, html)
+        self.assertIn('jQuery UI - v1.12.1', html)
+        self.assertIn('svg-pan-zoom v3.2.6', html)
+        self.assertIn('data:image/x-icon;base64,', html)
+        self.assertIn('data:image/gif;base64,', html)
+        self.assertNotIn('src="/static/', html)
+        self.assertNotIn('href="/static/', html)

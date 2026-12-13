@@ -8,7 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import omfDir, weather, web
+from omf import omfDir, web
+from omf.solvers import weather
 from omf.solvers.gridlabd import loadModelingAmi
 
 
@@ -31,7 +32,7 @@ class BackgroundJobTests(unittest.TestCase):
         self.model = self.root / 'data/Model/owner/tx'
         self.model.mkdir(parents=True)
         (self.model / 'allInputData.json').write_text('{"modelType":"transmission","networkName1":"case9"}')
-        shutil.copy(Path(omfDir) / 'static/testFiles/case9.omt', self.model / 'case9.omt')
+        shutil.copy(Path(omfDir) / 'static/examples/transmission/case9.omt', self.model / 'case9.omt')
         self.original = (self.model / 'case9.omt').read_bytes()
         for patcher in (patch.object(web, 'path_manager', web.PathManager(temporary.name)),
                 patch.object(web, '_send_email'), patch.object(web, 'Process', InlineProcess)):
@@ -769,11 +770,12 @@ class FeederImportTests(unittest.TestCase):
         self.assertEqual(rows[1:], [['1:1:0:0:0', 1, 5, 2], ['1:1:1:0:0', 3, 6, 4]])
 
     def test_ami_players_read_attachments_that_exist(self):
-        testFiles = Path(omfDir) / 'static/testFiles'
+        examples = Path(omfDir) / 'static/examples'
         with tempfile.TemporaryDirectory() as folder:
             omd = Path(folder) / 'feeder.omd'
-            shutil.copy(testFiles / 'Input - IEEE 13 Node.omd', omd)
-            loadModelingAmi.writeNewGlmAndPlayers(str(omd), str(testFiles / 'Input - AMI measurements 13 node.csv'), str(Path(folder) / 'amiOutput'))
+            shutil.copy(examples / 'feeders/ieee-13-ami-secondary.omd', omd)
+            readings = examples / 'ami/ieee-13-meter-readings-2001.csv'
+            loadModelingAmi.writeNewGlmAndPlayers(str(omd), str(readings), str(Path(folder) / 'amiOutput'))
             feeder = json.loads(omd.read_text())
         players = [o['file'] for o in feeder['tree'].values() if o.get('object') == 'player']
         self.assertTrue(players)

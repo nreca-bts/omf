@@ -15,22 +15,22 @@ The thermal-device parts of the [derUtilityCost](Models-~-derUtilityCost.md) mod
 
 ### Running the example
 
-Create a new vbatDispatch model from the New Model menu on the OMF home page. The model opens in Monthly Peak Shaving mode. The default inputs describe a fleet of 1,000 electric water heaters serving one year of hourly system load. The example files are in `omf/static/testFiles/vbatDispatch/`:
+Create a new vbatDispatch model from the New Model menu on the OMF home page. The model opens in Monthly Peak Shaving mode. The default inputs describe a fleet of 1,000 electric water heaters serving one year of hourly system load. The example files are in `omf/static/examples/`:
 
-- `Texas_1yr_Load.csv`: 8760 hourly demand values, about 7,850 to 26,500 kW.
-- `Texas_1yr_Temp.csv`: 8760 hourly outdoor temperatures, -10.6 to 42.2 °C.
-- `TOU_rate_schedule.csv`: 8760 hourly wholesale energy prices with two levels, $0.02369/kWh and $0.13758/kWh.
-- `utility_monthly_demand_charges.csv`: 12 monthly demand charges, all $25/kW.
-- `water_heater_random_numbers.csv`: 50 rows of random numbers for the water-heater simulation (used only when "Use the user-provided random numbers?" is Yes).
+- `loads/texas-hourly-demand.csv`: 8760 hourly demand values, about 7,850 to 26,500 kW.
+- `weather/texas-hourly-temperature.csv`: 8760 hourly outdoor temperatures, -10.6 to 42.2 °C.
+- `virtual-battery-dispatch/hourly-time-of-use-prices.csv`: 8760 hourly wholesale energy prices with two levels, $0.02369/kWh and $0.13758/kWh.
+- `virtual-battery-dispatch/monthly-demand-charges-25-usd-per-kw.csv`: 12 monthly demand charges, all $25/kW.
+- `shared/water-heater-random-samples.csv`: 50 rows of random numbers for the water-heater simulation (used only when "Use the user-provided random numbers?" is Yes).
 
 Click Run Model. With the default Water Heater load type, a run can take several minutes, because the water heaters are simulated at 1-minute resolution for a full year. The other load types run much faster.
 
 ### Running a stacked services analysis
 
-1. Set **Mode** to Stacked Services. The form then shows the stacked services inputs in place of the peak-shaving files. A new model has all three services on and the Peak Percentile Multiplier power cost. Its example files are in `omf/static/testFiles/`:
-   - Input CSV: `fhec_knievel_demand_reduction_input.csv`, one year of hourly load (about 1,480 to 3,560 kW) with hourly regulation-up and regulation-down prices.
-   - Temperature Curve: `Texas_1yr_Temp.csv`, the same 8760 hourly temperatures as the peak-shaving example.
-   - G&T Curve: `fhec_2017_gt.csv`, 8760 hourly G&T system loads in kW (about 4,390 to 10,890 kW). Used only with the "G&T Peak Charge" power cost.
+1. Set **Mode** to Stacked Services. The form then shows the stacked services inputs in place of the peak-shaving files. A new model has all three services on and the Peak Percentile Multiplier power cost. Its example files are in `omf/static/examples/`:
+   - Input CSV: `storage/fhec-knievel-load-regulation-prices-2017.csv`, one year of hourly load (about 1,480 to 3,560 kW) with hourly regulation-up and regulation-down prices.
+   - Temperature Curve: `weather/texas-hourly-temperature.csv`, the same 8760 hourly temperatures as the peak-shaving example.
+   - G&T Curve: `loads/fhec-gt-load-2017.csv`, 8760 hourly G&T system loads in kW (about 4,390 to 10,890 kW). Used only with the "G&T Peak Charge" power cost.
 2. The device and cost inputs that both modes share keep their values when you switch. The former vbatStacked example used 2,000 air conditioners. To reproduce it, set Load Type to Air Conditioner (which fills in the air-conditioner presets), Number of Devices to 2000, Unit Cost to 20 and Upkeep Cost to 2. With the water-heater defaults left in place, the run takes several minutes.
 3. Click Run Model.
 
@@ -61,7 +61,7 @@ The form shows the inputs that both modes share and the chosen mode's inputs; th
 | Financial Projection Length (years) (`projectionLength`) | 15 | years | Number of operating years in the projection. Enter a positive whole number. |
 | Discount Rate (%) (`discountRate`) | 2 | % | Annual rate for NPV. Zero and positive fractional rates are allowed. |
 | Use the user-provided random numbers? (`set_random_numbers`) | No | Yes / No | Yes: for water heaters, use the uploaded random-numbers file and, in Monthly Peak Shaving, the PuLP Random Seed, so a run can be repeated exactly. No: the model draws new water-heater random numbers and a new solver seed on each run. |
-| Random Numbers for Water Heater (.csv file) (stored as `input_randomNumbers.csv`, named in `randomNumbersDataFileName`; name shown in `randomNumbersFileName`) | `water_heater_random_numbers.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
+| Random Numbers for Water Heater (.csv file) (stored as `input_randomNumbers.csv`, named in `randomNumbersDataFileName`; name shown in `randomNumbersFileName`) | `water-heater-random-samples.csv` | - | Random numbers for the 50 simulated water heaters. Used only when Load Type is Water Heater and the previous input is Yes. |
 
 Device presets filled in when Load Type changes:
 
@@ -78,10 +78,10 @@ Note that the Water Heater preset sets the resistance to 120 °C/kW, while a new
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `utility_monthly_demand_charges.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
-| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `Texas_1yr_Load.csv` | kW | Hourly load to be reduced. |
-| Temperature Curve in °C (.csv file) (stored as `input_temperatureCurve.csv`, named in `temperatureCurveDataFileName`; name shown in `temperatureFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
-| Energy Rate Curve (.csv file) (stored as `input_energyRateCurve.csv`, named in `energyRateCurveDataFileName`; name shown in `energyRateFileName`) | `TOU_rate_schedule.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
+| Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `monthly-demand-charges-25-usd-per-kw.csv` | $/kW | Demand charge the utility pays for each month's peak. See the file format below. |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `texas-hourly-demand.csv` | kW | Hourly load to be reduced. |
+| Temperature Curve in °C (.csv file) (stored as `input_temperatureCurve.csv`, named in `temperatureCurveDataFileName`; name shown in `temperatureFileName`) | `texas-hourly-temperature.csv` | °C | Hourly outdoor temperature. |
+| Energy Rate Curve (.csv file) (stored as `input_energyRateCurve.csv`, named in `energyRateCurveDataFileName`; name shown in `energyRateFileName`) | `hourly-time-of-use-prices.csv` | $/kWh | Hourly wholesale price of energy bought by the utility. |
 | PuLP Random Seed (`random_seed_PuLP`) | 2147483647 | integer, 0 to 2147483647 | Random seed passed to the CBC solver. Used only when "Use the user-provided random numbers?" is Yes. |
 
 **Stacked Services inputs**
@@ -92,15 +92,15 @@ Note that the Water Heater preset sets the resistance to 120 °C/kW, while a new
 | Arbitrage (`use_arbitrage`) | On | On / Off | Include power-cost reduction. |
 | Regulation (`use_regulation`) | On | On / Off | Include frequency regulation. |
 | Dispatch Limit (`userHourLimit`) | 2400 | hours per year | Maximum number of hours with dispatch or regulation. Enter an integer from 0 through 8,760. |
-| Input CSV (.csv file) (stored as `input_inputCsv.csv`, named in `inputCsvDataFileName`; name shown in `inputCsvFileName`) | `fhec_knievel_demand_reduction_input.csv` | - | Hourly load and regulation prices. See the file format below. |
-| Temperature Curve in °C (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempCurveFileName`) | `Texas_1yr_Temp.csv` | °C | Hourly outdoor temperature. |
+| Input CSV (.csv file) (stored as `input_inputCsv.csv`, named in `inputCsvDataFileName`; name shown in `inputCsvFileName`) | `fhec-knievel-load-regulation-prices-2017.csv` | - | Hourly load and regulation prices. See the file format below. |
+| Temperature Curve in °C (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempCurveFileName`) | `texas-hourly-temperature.csv` | °C | Hourly outdoor temperature. |
 | Power Cost (`payment_structure`) | Peak Percentile Multiplier (`ppm`) | - | Wholesale cost structure used for Arbitrage: G&T Peak Charge (`gt`) or Peak Percentile Multiplier (`ppm`). See the note after the next two tables. |
 
 *G&T Peak Charge* (used only when Power Cost is G&T Peak Charge)
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| G&T Curve (.csv file) (G&T Peak Charge) (stored as `input_gt_demandCurve.csv`, named in `gt_demandCurveDataFileName`; name shown in `gt_demandCurveFileName`) | `fhec_2017_gt.csv` | kW | Hourly load of the G&T (wholesale supplier) system, used to decide which hours are peak hours. |
+| G&T Curve (.csv file) (G&T Peak Charge) (stored as `input_gt_demandCurve.csv`, named in `gt_demandCurveDataFileName`; name shown in `gt_demandCurveFileName`) | `fhec-gt-load-2017.csv` | kW | Hourly load of the G&T (wholesale supplier) system, used to decide which hours are peak hours. |
 | Peak Multiplier (`peakMultiplier`) | 5 | multiplier | The energy price is multiplied by this factor in peak hours. |
 | Peak Percentile (`peakPercentile`) | 0.99 | fraction from 0 to 1 | Peak hours include all G&T loads at or above this percentile. Enter 1 for hours tied at the annual maximum or 0 for every hour. |
 | Energy Cost ($/kWh) (`electricityCost`) | 0.041 | $/kWh | Wholesale energy price outside peak hours. |
@@ -130,7 +130,7 @@ Models saved before the two modes were merged have no inputs for the other mode.
 
 All files are plain text. The one-column files have one value per line and no header row.
 
-**Demand Curve** (Monthly Peak Shaving). 8760 hourly values in kW, one per line, in the first column. The run stops with an error if there are not exactly 8760 rows. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Load.csv`:
+**Demand Curve** (Monthly Peak Shaving). 8760 hourly values in kW, one per line, in the first column. The run stops with an error if there are not exactly 8760 rows. Example from `omf/static/examples/loads/texas-hourly-demand.csv`:
 
 ```csv
 18584.343617
@@ -139,7 +139,7 @@ All files are plain text. The one-column files have one value per line and no he
 ...
 ```
 
-**Temperature Curve** (both modes). 8760 hourly outdoor temperatures in °C, one per line. Blank lines are skipped, and the run stops with an error if there are not exactly 8760 values. A line containing exactly `999.0` is treated as missing and replaced by the Temperature Setpoint. Example from `omf/static/testFiles/vbatDispatch/Texas_1yr_Temp.csv` (the stacked services example, `omf/static/testFiles/Texas_1yr_Temp.csv`, is the same file):
+**Temperature Curve** (both modes). 8760 hourly outdoor temperatures in °C, one per line. Blank lines are skipped, and the run stops with an error if there are not exactly 8760 values. A line containing exactly `999.0` is treated as missing and replaced by the Temperature Setpoint. Example from `omf/static/examples/weather/texas-hourly-temperature.csv` (the stacked services example, `omf/static/examples/weather/texas-hourly-temperature.csv`, is the same file):
 
 ```csv
 -3.28
@@ -148,7 +148,7 @@ All files are plain text. The one-column files have one value per line and no he
 ...
 ```
 
-**Energy Rate Curve** (Monthly Peak Shaving). 8760 hourly prices in $/kWh, one per line. Example from `omf/static/testFiles/vbatDispatch/TOU_rate_schedule.csv` (the first day is $0.02369 from midnight to 6 am, $0.13758 from 6 am to 7 pm, then $0.02369 again):
+**Energy Rate Curve** (Monthly Peak Shaving). 8760 hourly prices in $/kWh, one per line. Example from `omf/static/examples/virtual-battery-dispatch/hourly-time-of-use-prices.csv` (the first day is $0.02369 from midnight to 6 am, $0.13758 from 6 am to 7 pm, then $0.02369 again):
 
 ```csv
 0.02369
@@ -157,7 +157,7 @@ All files are plain text. The one-column files have one value per line and no he
 ...
 ```
 
-**Monthly Demand Charges** (Monthly Peak Shaving). 12 values in $/kW, one per line, January first. Example from `omf/static/testFiles/vbatDispatch/utility_monthly_demand_charges.csv`:
+**Monthly Demand Charges** (Monthly Peak Shaving). 12 values in $/kW, one per line, January first. Example from `omf/static/examples/virtual-battery-dispatch/monthly-demand-charges-25-usd-per-kw.csv`:
 
 ```csv
 25
@@ -166,7 +166,7 @@ All files are plain text. The one-column files have one value per line and no he
 ...
 ```
 
-**Random Numbers for Water Heater** (both modes). 50 rows (one per simulated water heater) of three comma-separated numbers: the column of the hot-water draw profile file to use (an integer from 0 to 18), a time-shift value (an integer from -14 to 0; the profile is shifted by this value plus 1 minute), and a noise factor (0 to 1) that adds up to plus or minus 5% of the profile. When "Use the user-provided random numbers?" is No and Load Type is Water Heater, the model writes the numbers it drew to `water_heater_random_numbers.csv` in the model's output files; you can download that file and upload it here to repeat the run. Example from `omf/static/testFiles/vbatDispatch/water_heater_random_numbers.csv`:
+**Random Numbers for Water Heater** (both modes). 50 rows (one per simulated water heater) of three comma-separated numbers: the column of the hot-water draw profile file to use (an integer from 0 to 18), a time-shift value (an integer from -14 to 0; the profile is shifted by this value plus 1 minute), and a noise factor (0 to 1) that adds up to plus or minus 5% of the profile. When "Use the user-provided random numbers?" is No and Load Type is Water Heater, the model writes the numbers it drew to `water-heater-random-samples.csv` in the model's output files; you can download that file and upload it here to repeat the run. Example from `omf/static/examples/shared/water-heater-random-samples.csv`:
 
 ```csv
 16.0,-5.0,0.2092334309280378
@@ -182,7 +182,7 @@ All files are plain text. The one-column files have one value per line and no he
 - `Reg-dn Price ($/MW)`: hourly regulation-down price, $/MW.
 - `Reg-up Price ($/MW)`: hourly regulation-up price, $/MW.
 
-Other columns are ignored; the example file also has `Date/Time` and four virtual-battery limit columns, which the model overwrites with its own calculation. Example from `omf/static/testFiles/fhec_knievel_demand_reduction_input.csv`:
+Other columns are ignored; the example file also has `Date/Time` and four virtual-battery limit columns, which the model overwrites with its own calculation. Example from `omf/static/examples/storage/fhec-knievel-load-regulation-prices-2017.csv`:
 
 ```csv
 Date/Time,Hour,Load (kW),Reg-dn Price ($/MW),Reg-up Price ($/MW),VB Power upper (kW),VB Power lower (kW),VB Energy upper (kWh),VB Energy lower (kWh)
@@ -191,7 +191,7 @@ Date/Time,Hour,Load (kW),Reg-dn Price ($/MW),Reg-up Price ($/MW),VB Power upper 
 ...
 ```
 
-**G&T Curve** (Stacked Services). Enter 8,760 hourly G&T loads in kW, one per line. Blank lines are ignored. The example file `omf/static/testFiles/fhec_2017_gt.csv` begins with these values.
+**G&T Curve** (Stacked Services). Enter 8,760 hourly G&T loads in kW, one per line. Blank lines are ignored. The example file `omf/static/examples/loads/fhec-gt-load-2017.csv` begins with these values.
 ```csv
 7009.0
 6916.0
@@ -268,7 +268,7 @@ Below the table, a line reports the number of days with any dispatch or regulati
 
 **Cash Flow Projection** shows equipment cost as a negative amount in year 0. Subsequent bars show annual savings less upkeep. Monthly Peak Shaving repeats the sum of the 12 monthly savings each year. Stacked Services limits the avoided carrying cost to the years of deferral. The Cumulative Return line tracks the running total. The caption reports NPV and simple payback in years. N/A indicates no payback.
 
-Below the charts, the raw output files can be downloaded, including `allOutputData.json` (which holds the fleet's hourly power and energy limits and, in Monthly Peak Shaving, the solver seed used, as `random_seed_PuLP`) and, for water heaters, `water_heater_random_numbers.csv`.
+Below the charts, the raw output files can be downloaded, including `allOutputData.json` (which holds the fleet's hourly power and energy limits and, in Monthly Peak Shaving, the solver seed used, as `random_seed_PuLP`) and, for water heaters, `water-heater-random-samples.csv`.
 
 ## Methodology
 
@@ -280,7 +280,7 @@ For each hour, the PNNL virtual-battery model gives a lower power limit (how muc
 - Heat pumps: participation falls with outdoor temperature along an arctangent curve centered at 10 °C (1 at or below 0 °C, 0 at or above 25 °C). Baseline power per device is (setpoint - outdoor temperature) / (R × COP), limited to the range from 0 to rated power.
 - Refrigerators: participation is always 1. Baseline power per device is (outdoor temperature - setpoint) / (R × COP), limited to the range from 0 to rated power.
 - For these three types, fleet limits are: shed = N × participation × baseline; add = N × participation × (rated power - baseline), floored at 0; energy = N × participation × C × deadband / (2 × COP).
-- Water heaters: the model simulates 50 representative tanks at 1-minute steps for a full year. Hot-water use comes from measured 1-minute draw profiles in `omf/static/testFiles/Flow_raw_1minute_BPA.csv` (19 profiles), with each tank assigned a profile, time shift and noise factor from the random numbers. The outdoor temperature is used as the tank's surroundings and to estimate the inlet water temperature. The simulated on/off states and tank temperatures give the fleet's baseline power and energy limits, which are scaled from 50 tanks to Number of Devices. Power limits are hourly averages of the 1-minute values; the energy limit is the value at the last minute of each hour.
+- Water heaters: the model simulates 50 representative tanks at 1-minute steps for a full year. Hot-water use comes from measured 1-minute draw profiles in `omf/static/examples/loads/bpa-water-heater-draw-one-minute.csv` (19 profiles), with each tank assigned a profile, time shift and noise factor from the random numbers. The outdoor temperature is used as the tank's surroundings and to estimate the inlet water temperature. The simulated on/off states and tank temperatures give the fleet's baseline power and energy limits, which are scaled from 50 tanks to Number of Devices. Power limits are hourly averages of the 1-minute values; the energy limit is the value at the last minute of each hour.
 
 ### Monthly Peak Shaving
 

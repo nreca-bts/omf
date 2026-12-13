@@ -610,7 +610,7 @@ def testing():
 	"""
 	Perform testing processing for the wrapped solver workflow.
 	"""
-	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/testFiles/R1-12.47-1-AddSolar-Wye.glm'))
+	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/examples/feeders/r1-12-47-1-wye-solar.glm'))
 	criticalNode = 'R1-12-47-1_node_17'
 
 	#example 2

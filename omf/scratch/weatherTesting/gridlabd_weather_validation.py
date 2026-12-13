@@ -1,7 +1,7 @@
 import re, pytest
-#TODO: rewire this to pull in functions that are now in omf.weather
-import omf.weather as aGosedWeather
-from omf.weather import USCRNDataType
+#TODO: rewire this to pull in functions that are now in omf.solvers.weather
+import omf.solvers.weather as aGosedWeather
+from omf.solvers.weather import USCRNDataType
 
 
 class Test_GetPrecision(object):

@@ -10,7 +10,7 @@ The calculation is plain Python geometry: pyproj computes a geodesic range ring 
 
 ### Running the example
 
-Because the model is hidden, it is not offered in the New Model menu. A logged-in user can create it directly with a POST request to `/newModel/evRange/<name>`. The server rejects POST requests without the session's CSRF token; the simplest way to send one is to run `post_to_url('/newModel/evRange/<name>')` in the browser console on the OMF home page, which adds the token. The new model has a radius of 100 miles and uses the station list stored with the OMF in `omf/static/ev_fueling_stations.json` (78,399 public electric stations, last updated in the repository on 2025-04-14). Click **Run Model** to build the map. No internet connection is needed for the calculation unless a refresh is requested, but the map page itself needs one (see Limitations).
+Because the model is hidden, it is not offered in the New Model menu. A logged-in user can create it directly with a POST request to `/newModel/evRange/<name>`. The server rejects POST requests without the session's CSRF token; the simplest way to send one is to run `post_to_url('/newModel/evRange/<name>')` in the browser console on the OMF home page, which adds the token. The new model has a radius of 100 miles and uses the station list stored with the OMF in `omf/static/data/transportation/ev-charging-stations.json` (78,399 public electric stations, last updated in the repository on 2025-04-14). Click **Run Model** to build the map. No internet connection is needed for the calculation unless a refresh is requested, but the map page itself needs one (see Limitations).
 
 ### Inputs
 
@@ -33,7 +33,7 @@ The raw output files hold the same data: the station list (`fuel_stations`), the
 
 ## Methodology
 
-1. **Station data.** Without a refresh, the model reads `omf/static/ev_fueling_stations.json`. With a refresh, it calls `https://developer.nlr.gov/api/alt-fuel-stations/v1.json` with `access=public`, `fuel_type=ELEC` and all networks, charging levels and connector types, keeps only the station name, latitude, longitude, street address, city and state, and saves the result over the stored file.
+1. **Station data.** Without a refresh, the model reads `omf/static/data/transportation/ev-charging-stations.json`. With a refresh, it calls `https://developer.nlr.gov/api/alt-fuel-stations/v1.json` with `access=public`, `fuel_type=ELEC` and all networks, charging levels and connector types, keeps only the station name, latitude, longitude, street address, city and state, and saves the result over the stored file.
 2. **Regions.** Stations are split by state into the contiguous US (all states other than AK, HI and PR), Alaska, Hawaii and Puerto Rico.
 3. **Range rings.** Convert the radius to metres by multiplying by 1,609.344. Compute 64 points at equally spaced bearings on the WGS84 ellipsoid around each distinct location. Split any ring that crosses the antimeridian at 180° longitude.
 4. **Union.** Merge the rings in each region and return the resulting shapes as a GeoJSON FeatureCollection. Stations with invalid or missing coordinates are excluded from both the markers and the polygons. Co-located stations share one scrollable popup. The station count above the map includes every station.

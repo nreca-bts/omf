@@ -1,25 +1,23 @@
-import pandas as pd
+"""Run a single-bus hosting capacity check on the bundled secondary feeder."""
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import omf
+from omf.solvers import opendss
+from omf.solvers.opendss import dssConvert
 
-modelDir = Path(omf.omfDir, 'scratch', 'hostingcapacity', )
 
-bridgewater = Path(modelDir, 'bridgewater_latestandgreatest.dss' )
-green = Path(modelDir, 'green_latestandgreatest.dss')
-fairgrounds = Path(modelDir, 'fairgrounds_latestandgreatest.dss')
+def secondary_capacity():
+    feeder = Path(omf.omfDir, 'static', 'examples', 'hosting-capacity', 'nreca-secondary-feeder.omd')
+    with TemporaryDirectory() as directory:
+        circuit = Path(directory) / 'secondary.dss'
+        dssConvert.treeToDss(dssConvert.omdToTree(feeder), circuit)
+        return opendss.hosting_capacity_all(FNAME=circuit, BUS_LIST=['bussec7_01'])
 
-secondary = Path(omf.omfDir, 'solvers', 'opendss', 'epriSecondaryTestCircuit.clean.dss')
 
-default = Path(omf.omfDir,'static', 'publicFeeders', 'iowa240.clean.dss.omd')
-# tree = omf.solvers.opendss.dssConvert.omdToTree(default)
-# omf.solvers.opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
-# omf.solvers.opendss.hosting_capacity_all( 'circuit.dss', 5000, BUS_LIST=[], multiprocess=False)
-
-joes = Path(omf.omfDir, 'static', 'testFiles', 'hostingCapacity', 'input_secondaryTestCircuit.latestNgreatest.clean.dss')
-# omf.solvers.opendss.hosting_capacity_all(FNAME=joes, BUS_LIST=['bussec7_01'])
-
-#This half works.
-#omf.solvers.opendss.hosting_capacity_all(FNAME=secondary, BUS_LIST=['bussec7_01'])
-
-omf.solvers.opendss.hosting_capacity_all(FNAME=bridgewater, BUS_LIST=['20001525'])
-
+if __name__ == '__main__':
+    bridgewater = Path(__file__).with_name('bridgewater_latestandgreatest.dss')
+    if bridgewater.exists():
+        print(opendss.hosting_capacity_all(FNAME=bridgewater, BUS_LIST=['20001525']))
+    else:
+        print(secondary_capacity())

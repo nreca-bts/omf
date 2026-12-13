@@ -50,7 +50,7 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 
 ### Archived model names
 
-Saved studies retain their original names. Start new comparisons in **solarEngineering** using the [gridlabMulti guide](./Models-~-gridlabMulti.md). Existing studies also open the following tools automatically.
+OMF opens saved studies with the current model listed below. In Python, import the current model from `omf.models`. To look up a saved study, use `from omf import models`. Then `models.get_model(inputs["modelType"])` returns its current module or `None` for an unknown type. Pass the original inputs to that module so it can select the saved analysis mode.
 
 | Saved name | Current model |
 | --- | --- |
@@ -58,6 +58,7 @@ Saved studies retain their original names. Start new comparisons in **solarEngin
 | derConsumer | derUtilityCost |
 | faultAnalysis | voltageDrop |
 | forecastTool | forecastLoad |
+| gridlabMulti | [solarEngineering, Compare feeders](./Models-~-gridlabMulti.md) |
 | microgridControl | restoration |
 | solarSunda | solarFinancial |
 | storageArbitrage, storageDeferral | storagePeakShave |

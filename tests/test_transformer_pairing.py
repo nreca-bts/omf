@@ -22,7 +22,7 @@ class TransformerPairingTests(unittest.TestCase):
 
     def test_custom_data_never_inherits_demo_scores(self):
         inputs = dict(transformerLabelsDataFileName=self.labels.name)
-        files = [(self.ids, 'CustomerIDs_AMI.csv')]
+        files = [(self.ids, 'ami-customer-ids.csv')]
         with self.assertRaisesRegex(ValueError, 'current transformer labels'):
             transformerPairing._labelFiles(self.path, inputs, files)
         self.labels.write_text('8,8\n')

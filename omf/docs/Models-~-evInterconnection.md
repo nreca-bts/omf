@@ -11,7 +11,7 @@ The model combines four pieces: a Python random (Monte Carlo) simulation of vehi
 Choose **evInterconnection** from the New Model menu and give the model a name. The new model is set up with:
 
 - Feeder: `Olin Barre Fault`, copied from `omf/static/publicFeeders/Olin Barre Fault.omd` into the model folder.
-- Load shape: `input - 200 Employee Office, Springfield Illinois, 2001.csv` from `omf/static/testFiles/`, an hourly load for one year for a 200-employee office building.
+- Load shape: `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv`, an hourly load for one year for a 200-employee office building.
 - Site location: Springfield, Illinois (latitude 39.7817, longitude -89.6501), year 2001.
 - Fleet: 50 vehicles with 50 kWh batteries charging at 40 kW, arriving between 08:00 and 10:00, with the site's EV charging capped at 150 kW.
 - Load Name: `62474211556`, a 120 V `triplex_node` in the Olin Barre Fault feeder. The combined building and EV peak is placed on this object for the "With Load" power flows.
@@ -39,7 +39,7 @@ Site and tariff (used by REopt and the cost tables):
 | Longitude (`longitude`) | -89.6501 | degrees | Site longitude passed to REopt. |
 | Cost of Energy (`energyCost`) | 0.12 | $/kWh | Flat energy rate. Used for the EV fuel cost, the business-as-usual bill and the REopt blended energy rate. |
 | Demand (`demandCost`) | 0.1 | $/kW-month | Flat rate applied to the peak of each month in all three bills. |
-| Hourly Load Shape (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | input - 200 Employee Office, Springfield Illinois, 2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
+| Hourly Load Shape (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | springfield-il-200-employee-office-2001.csv | kW | The site's hourly load without EVs, 8760 values. See Input file formats. |
 | Year (`year`) | 2001 | - | Calendar year of the load shape, passed to REopt. Four digits. |
 
 Fleet and charging:
@@ -61,7 +61,7 @@ Fleet and charging:
 
 ### Input file formats
 
-**Hourly Load Shape (.csv file).** A CSV file with no header and exactly 8760 rows, one per hour of the year starting January 1 at 00:00. For a leap year include February 29 and omit December 31 to match REopt. The first column must contain finite, nonnegative site consumption in kW. The model ignores other columns and rejects negative readings because this scenario has no generation or export tariff. A file with a different number of rows stops the run with an error. The first rows of the example file `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv` are:
+**Hourly Load Shape (.csv file).** A CSV file with no header and exactly 8760 rows, one per hour of the year starting January 1 at 00:00. For a leap year include February 29 and omit December 31 to match REopt. The first column must contain finite, nonnegative site consumption in kW. The model ignores other columns and rejects negative readings because this scenario has no generation or export tariff. A file with a different number of rows stops the run with an error. The first rows of the example file `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv` are:
 
 ```
 76.6992804

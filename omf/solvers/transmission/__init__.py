@@ -3,10 +3,11 @@ Read, write, lay out, and convert OMF transmission-network models, including CIM
 pandapower representations.
 """
 
-import os, json, re, tempfile, shutil, fileinput, webbrowser
+import os, json, re, tempfile, webbrowser
 import networkx as nx
 import numpy as np
 import omf
+from omf._viewer import render_viewer
 
 # The bus, gen and branch tables of a network, with each table's keys in MATPOWER column order.
 _MATPOWER_COLUMNS = {
@@ -426,24 +427,11 @@ def viz(omt_filepath, output_path=None, output_name="viewer.html", open_file=Tru
 		viewer_path = os.path.join(tempfile.mkdtemp(), output_name)
 	else:
 		viewer_path = os.path.join(output_path, output_name)
-	shutil.copy(get_abs_path("templates/transEdit.html"), viewer_path)
-	for line in fileinput.input(viewer_path, inplace=1):
-		if line.lstrip().startswith("<script>networkData="):
-			print("<script>networkData={}</script>".format(get_file_contents(omt_filepath)))
-		elif line.lstrip().startswith('<script type="text/javascript" src="/static/svg-pan-zoom.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/svg-pan-zoom.js"))))
-		elif line.lstrip().startswith('<script type="text/javascript" src="/static/omf.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/omf.js"))))
-		elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery-1.9.1.js">'):
-			print('<script type="text/javascript">{}</script>'.format(get_file_contents(get_abs_path("static/jquery-1.9.1.js"))))
-		elif line.lstrip().startswith('<link rel="stylesheet" href="/static/omf.css"/>'):
-			print('<style>{}</style>'.format(get_file_contents(get_abs_path("static/omf.css"))))
-		elif line.lstrip().startswith('<link rel="shortcut icon" href="/static/favicon.ico"/>'):
-			print('<link rel="shortcut icon" href="data:image/x-icon;base64,AAABAAEAEBAQAAAAAAAoAQAAFgAAACgAAAAQAAAAIAAAAAEABAAAAAAAgAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAioqKAGlpaQDU1NQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIiIiIiIiIAAgACAAIAAgACAzIzMjMyMwIDAgMCAwIDAiIiIiIiIgMCAwEDAgMCAwIDMTMyMzIzAgMBAwIDAgMCIiIiIiIiAwIDAQMCAwIDAgMxMzIzMjMCAwEDAgMCAwIiIiIiIiIDAAMAAwADAAMAAzMzMzMzMwAAAAAAAAAAAABwAAd3cAAEABAABVVQAAAAUAAFVVAABAAQAAVVUAAAAFAABVVQAAQAEAAFVVAAAABQAA3d0AAMABAAD//wAA"/>')
-		elif line.lstrip().startswith('{%'):
-			print("")
-		else:
-			print(line.rstrip())
+	html = render_viewer('transEdit.html', networkData=json.loads(get_file_contents(omt_filepath)),
+		networkName=os.path.splitext(os.path.basename(omt_filepath))[0], networkNum=1,
+		modelName='Local Filesystem', owner='NONE', public=False, is_admin=False)
+	with open(viewer_path, 'w', encoding='utf-8') as viewer:
+		viewer.write(html)
 	if open_file is True:
 		webbrowser.open_new("file://" + viewer_path)
 
@@ -454,7 +442,7 @@ def _tests():
 	Run this module's local smoke tests or debugging workflow.
 	"""
 	networkName = 'case9'
-	netPath = os.path.join(omf.omfDir, 'static', 'testFiles', networkName + '.m')
+	netPath = os.path.join(omf.omfDir, 'static', 'examples', 'transmission', networkName + '.m')
 	print('NETPATH', netPath)
 	os.system(f'ls {os.path.dirname(netPath)}')
 	networkJson = parse(netPath, filePath=True)

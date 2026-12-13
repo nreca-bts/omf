@@ -1,5 +1,5 @@
 import os, glob, json
-from omf import feeder
+from omf.solvers.gridlabd import feeder
 
 output_dir = "/Users/austinchang/pycharm/omf/omf/data/Component"
 created = []

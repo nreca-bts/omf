@@ -123,7 +123,7 @@ object switch { name link; phases ABCN; from %s; to %s; }
                     inputs.update(powerFlowEngine=engine, rezSqIn='12', criticalNode=site, pvConnection=connection,
                                   strategy='decentralized', iterations='2',
                                   layoutAlgorithm='forceDirected' if name == 'ieee13' else 'geospatial')
-                    (path / 'phase_balance_test.omd').write_text(json.dumps(omd))
+                    (path / 'r1-12-47-1-delta.omd').write_text(json.dumps(omd))
                     out = phaseBalance.work(str(path), inputs)
                     self.assertIn('pvA', out['inverter_table'])
                     reports[engine] = report = out['service_cost']

@@ -18,8 +18,8 @@ The example uses two synthetic days of hourly readings for a water heater, refri
 | Training Dataset | Upload CSV | Labeled whole-building and individual appliance readings |
 | Testing Dataset | Upload CSV | Whole-building meter readings to split among the appliances |
 | Disaggregation Algorithm | Combinatorial Optimization | Match each interval independently or infer a sequence with a factorial hidden Markov model |
-| Training Data | disaggregation_training.csv | Copied to input_training.csv in the study |
-| Testing Data | disaggregation_testing.csv | Copied to input_testing.csv in the study |
+| Training Data | hourly-appliance-training.csv | Copied to input_training.csv in the study |
+| Testing Data | hourly-aggregate-demand.csv | Copied to input_testing.csv in the study |
 | Training Building and Testing Building | 1 | Select a building from 1 to 6 when using the optional REDD dataset |
 
 ### Input file formats

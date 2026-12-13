@@ -38,7 +38,7 @@
 			margin-top: 0px;
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<!-- DataTables -->
 	<link rel="stylesheet" href="https://cdn.datatables.net/1.10.19/css/jquery.dataTables.min.css">
 	<script src="https://cdn.datatables.net/1.10.19/js/jquery.dataTables.min.js"></script>
@@ -466,7 +466,7 @@
 					.attr("height", height)
 				group = svg.append("g")
 				group.attr("transorm", "scale(.2, .2)")
-				d3.json('{{pathPrefix}}/static/state_boundaries.json', function(collection) {
+				d3.json('{{pathPrefix}}/static/data/geography/us-state-boundaries.json', function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
 						.enter().append('path')
@@ -475,7 +475,7 @@
 						.style('fill', 'gray')
 						.style('stroke', 'white')
 						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+				d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 					climate = allInputData.climateName
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import weather
+from omf.solvers import weather
 from omf.models import pvWatts, solarFinancial
 
 

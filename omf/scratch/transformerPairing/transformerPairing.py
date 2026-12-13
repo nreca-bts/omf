@@ -13,7 +13,7 @@ from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Import custom libraries
-from omf.solvers import transformerPairing
+from omf.solvers.sdsmc import MeterTransformerPairing as transformerPairing
 
 # Model metadata:
 tooltip = "Transformer Pairing"
@@ -99,16 +99,16 @@ def work(modelDir, inputDict):
 	with open(custIDInputPath, 'r') as file:
 		custIDInput = [x.rstrip() for x in file]
 
-	test_data_file_path = Path(omf.omfDir,'static','testFiles', 'transformerPairing')
+	examples = Path(omf.omfDir, 'static', 'examples', 'transformer-pairing')
 
-	transformer_labels_errors_file_name = 'TransformerLabelsErrors_AMI.csv'
-	transformer_labels_errors_file_path = Path( test_data_file_path, transformer_labels_errors_file_name )
+	transformer_labels_errors_file_name = 'transformer-assignments-with-errors.csv'
+	transformer_labels_errors_file_path = examples / transformer_labels_errors_file_name
 	transLabelsErrorsDataSet = pd.read_csv(transformer_labels_errors_file_path, header=None)
 	transLabelsErrors = np.array( (pd.DataFrame(transLabelsErrorsDataSet) ).values)
 
 	if useTrueLabels:
-		transformer_labels_true_file_name = 'TransformerLabelsTrue_AMI.csv'
-		transformer_labels_true_file_path = Path( test_data_file_path, transformer_labels_true_file_name )
+		transformer_labels_true_file_name = 'verified-transformer-assignments.csv'
+		transformer_labels_true_file_path = examples / transformer_labels_true_file_name
 		transLabelsTrueDataSet = pd.read_csv(transformer_labels_true_file_path, header=None)
 		transLabelsTrue = np.array( (pd.DataFrame(transLabelsTrueDataSet) ).values)
 
@@ -241,23 +241,19 @@ def runtimeEstimate(modelDir):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	test_data_file_path = Path(omf.omfDir,'static','testFiles', 'transformerPairing')
+	examples = Path(omf.omfDir, 'static', 'examples', 'transformer-pairing')
 
-	voltage_file_name = 'voltageData_AMI.csv'
-	voltage_file_path = Path( test_data_file_path, voltage_file_name )
-	voltage_file_contents = open( voltage_file_path).read()
+	voltage_file_name = 'ami-voltage-volts.csv'
+	voltage_file_contents = (examples / voltage_file_name).read_text()
 
-	reactive_power_file_name = 'reactivePowerData_AMI.csv'
-	reactive_power_file_path = Path( test_data_file_path, reactive_power_file_name )
-	reactive_power_file_contents = open(reactive_power_file_path).read()
+	reactive_power_file_name = 'ami-reactive-power-var.csv'
+	reactive_power_file_contents = (examples / reactive_power_file_name).read_text()
 
-	real_power_file_name = 'realPowerData_AMI.csv'
-	real_power_file_path = Path( test_data_file_path, real_power_file_name )
-	real_power_file_contents = open(real_power_file_path).read()
+	real_power_file_name = 'ami-real-power-watts.csv'
+	real_power_file_contents = (examples / real_power_file_name).read_text()
 
-	customer_ids_file_name = 'CustomerIDs_AMI.csv'
-	customer_ids_file_path = Path( test_data_file_path, customer_ids_file_name )
-	customer_ids_file_contents = open(customer_ids_file_path).read()
+	customer_ids_file_name = 'ami-customer-ids.csv'
+	customer_ids_file_contents = (examples / customer_ids_file_name).read_text()
 
 	defaultInputs = {
 		"modelType": modelName,

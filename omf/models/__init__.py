@@ -3,18 +3,11 @@ Register OMF grid-technology analysis models for the web application and command
 tooling.
 """
 
-import os as _os
-import sys as _sys
-
-# Make sure this module is on the path regardless of where its imported from.
-_myDir = _os.path.dirname(_os.path.abspath(__file__))
-
 from omf.models import rfCoverage
 from omf.models import phaseBalance
 from omf.models import networkStructure
 from omf.models import weatherPull
 from omf.models import phaseId
-from omf.models import gridlabMulti
 from omf.models import vbatDispatch
 from omf.models import cvrDynamic
 from omf.models import solarDisagg
@@ -54,17 +47,33 @@ from omf.models import resourcePlanning
 from omf.models import feederFlexibility
 from omf.models import feederQuality
 
-# Model types merged into a host keep their old names as aliases, so saved models of those types still open and run and old imports still work.
-# Add one line per merge, for example: oldType = hostType
-faultAnalysis = voltageDrop
-cvrStatic = cvrDynamic
-solarSunda = solarFinancial
-storageArbitrage = storagePeakShave
-storageDeferral = storagePeakShave
-forecastTool = forecastLoad
-microgridControl = restoration
-derConsumer = derUtilityCost
-vbatStacked = vbatDispatch
-for _name, _module in list(globals().items()):
-	if getattr(_module, 'modelName', _name) != _name:
-		_sys.modules[f'omf.models.{_name}'] = _module
+# Only the models registered above have Python modules and New Model entries.
+# Resolve old names at the data boundary. Keep modelType in the saved inputs
+# so each host can select its historical mode when an explicit mode is absent.
+MODELS = {name: module for name, module in globals().items()
+	if not name.startswith('_') and getattr(module, 'modelName', None) == name}
+_SAVED_TYPES = {
+	'faultAnalysis': voltageDrop,
+	'cvrStatic': cvrDynamic,
+	'solarSunda': solarFinancial,
+	'storageArbitrage': storagePeakShave,
+	'storageDeferral': storagePeakShave,
+	'forecastTool': forecastLoad,
+	'microgridControl': restoration,
+	'derConsumer': derUtilityCost,
+	'vbatStacked': vbatDispatch,
+	'gridlabMulti': solarEngineering,
+}
+
+
+def get_model(model_type):
+	"""Return the registered module for a current or saved model type, or None."""
+	if isinstance(model_type, str):
+		return MODELS.get(model_type) or _SAVED_TYPES.get(model_type)
+
+
+def get_constructor(model_type):
+	"""Older creation forms for feeder comparisons use the original two-feeder example."""
+	model = get_model(model_type)
+	if model is not None:
+		return model.newComparison if model_type == 'gridlabMulti' else model.new

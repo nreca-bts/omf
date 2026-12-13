@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const costs = vm.createContext({})
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../omf/static/gridlabMultiCosts.js'), 'utf8'), costs)
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../omf/static/js/gridlabMultiCosts.js'), 'utf8'), costs)
 
 test('constant 1 kW load costs the same per year for minute, hour and day samples', () => {
 	for (const hours of [1/60, 1, 24]) {

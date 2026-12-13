@@ -289,7 +289,7 @@ def airportCodeToLatLon(airport):
 	''' Airport three letter code -> lat/lon of that location. 
 		Dataset: https://opendata.socrata.com/dataset/Airport-Codes-mapped-
 			to-Latitude-Longitude-in-the-/rxrh-4cxm '''
-	with open(pJoin(omfDir, 'static/Airports.csv'), newline='') as f:
+	with open(pJoin(omfDir, 'static/data/weather/airport-coordinates.csv'), newline='') as f:
 		for m in list(csv.reader(f))[1:]:
 			if m[0] == airport:
 				return (m[1], m[2])
@@ -305,7 +305,7 @@ def zipCodeToClimateName(zipCode):
 		raise ValueError(f'Invalid ZIP code: {zipCode}')
 	# Some rows in the bundled CSV omit the leading zeros.
 	target = zipCode.zfill(5)
-	with open(pJoin(omfDir, 'static', 'zip_codes_altered.csv'), newline='') as f:
+	with open(pJoin(omfDir, 'static', 'data/geography/climate-zip-codes.csv'), newline='') as f:
 		row = next((r for r in csv.DictReader(f) if r['zip_code'].zfill(5) == target), None)
 	if row is None:
 		raise ValueError(f'Data not available: {target}')
@@ -1082,7 +1082,7 @@ def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     predictions = np.full(len(inputs), np.nan)
     if usable:
         estimates = np.asarray(predictNeuralNet([inputs[i] for i in usable],
-            f'{omfDir}/static/Neural_Net_National')).reshape(-1)
+            f'{omfDir}/static/data/weather/national-solar-model')).reshape(-1)
         if len(estimates) != len(usable):
             raise ValueError("Expected one diffuse irradiance estimate per observation.")
         predictions[usable] = estimates
@@ -1282,15 +1282,8 @@ def api_request( request, target ):
 	"""
 	import cdsapi # type: ignore
 	dataset = "reanalysis-era5-single-levels"
-	# Let cdsapi read user settings when available. Otherwise load OMF's
-	# existing fallback directly, without creating a file in the user's home.
-	config = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()
-	if os.environ.get("CDSAPI_KEY") or config.is_file():
-		client = cdsapi.Client()
-	else:
-		import yaml
-		settings = Path(omfDir, "static", "testFiles", "weatherPulling", ".cdsapirc")
-		client = cdsapi.Client(**yaml.safe_load(settings.read_text()))
+	# The CDS client reads the operator's environment or private configuration.
+	client = cdsapi.Client()
 	client.retrieve(dataset, request=request, target=target)
 
 async def async_api_request(request, target):

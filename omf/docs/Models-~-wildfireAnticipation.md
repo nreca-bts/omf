@@ -4,7 +4,7 @@ This model is experimental and is hidden from the OMF's New Model menu.
 
 The wildfireAnticipation model answers the question: for a chosen forecast day, what fire-weather risk does the National Weather Service forecast for each of my areas of interest? You mark areas on a map of the United States (by drawing, typing coordinates or uploading GeoJSON). For each area the model reports two forecast risk categories from NOAA's National Digital Forecast Database (NDFD): fire weather from temperature, wind and relative humidity, and fire weather from dry thunderstorms. It also overlays the NOAA Storm Prediction Center (SPC) Fire Weather Outlook for the chosen day on the map. It is meant for utilities watching short-term wildfire weather over a service territory, for example ahead of public-safety power shutoff decisions.
 
-The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.weather.getSubGridData`, downloads the SPC outlook as a KMZ file, and uses shapely in Python and Leaflet in the browser.
+The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.solvers.weather.getSubGridData`, downloads the SPC outlook as a KMZ file, and uses shapely in Python and Leaflet in the browser.
 
 ## Walkthrough
 
