@@ -34,8 +34,6 @@ def get_all_testable_modules():
 	for mod_name in good_mod_names:
 		try:
 			this_mod = importlib.import_module(mod_name)
-			if this_mod.__name__ != mod_name:
-				continue # An alias for a module that moved; it is tested under its new name.
 			if '_tests' in dir(this_mod):
 				test_funcs.append(mod_name)
 			elif mod_name.startswith('omf.models.') and hasattr(this_mod, 'work'):
