@@ -55,6 +55,19 @@ class AnnualOutageTests(unittest.TestCase):
         self.assertEqual(normal['recorded']['SAIFI'], 1)
         self.assertEqual(normal['flisr']['SAIDI'], 5)
 
+    def test_split_interruptions_exactly_at_fractional_threshold(self):
+        # 201 + 207 seconds is exactly 6.8 minutes, as on each historical day.
+        days = model._dailyOutages(pd.DataFrame({
+            'Start': ['2023-01-01 00:00:00', '2023-01-02 00:00:00',
+                      '2024-01-01 00:00:00', '2024-01-01 01:00:00'],
+            'Finish': ['2023-01-01 00:06:48', '2023-01-02 00:06:48',
+                       '2024-01-01 00:03:21', '2024-01-01 01:03:27'],
+            'Meters Affected': ['a'] * 4}), 200)
+        for cutoff in ('6.8', ''):
+            report = model._annualReport(days, days, 1, dict(majorDayThreshold=cutoff, sustainedCost=10))
+            self.assertEqual(report['majorDays'], {})
+            self.assertEqual(report['excludingMajorDays']['recorded']['cost'], 20)
+
     def test_threshold_override_and_missing_history(self):
         d = daily([('2024-02-29', 30, 'a')])
         noHistory = model._annualReport(d, d, 1, {})
@@ -88,4 +101,6 @@ class AnnualOutageTests(unittest.TestCase):
         self.assertIn('2024-04-01', page)
         self.assertIn('Without major events', page)
         del result['reliability']['annual']
+        self.assertNotIn('id="annualOutages"', render())
+        result['reliability'] = None
         self.assertNotIn('id="annualOutages"', render())

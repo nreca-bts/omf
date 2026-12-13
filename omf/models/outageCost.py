@@ -639,8 +639,11 @@ def _dailyOutages(mc, threshold):
 		raise ValueError('Each outage needs a start and a finish at or after the start.')
 	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
 	sustained = counts.where(seconds > threshold, 0)
-	return pd.DataFrame({'interruptions': sustained, 'momentary': counts - sustained,
-		'minutes': seconds * sustained / 60}).groupby(start.dt.normalize()).sum()
+	# Sum customer-seconds first so equivalent days do not depend on the number of rows.
+	daily = pd.DataFrame({'interruptions': sustained, 'momentary': counts - sustained,
+		'seconds': seconds * sustained}).groupby(start.dt.normalize()).sum()
+	daily['minutes'] = daily.pop('seconds') / 60
+	return daily
 
 
 def _customers(numberOfCustomers):
@@ -707,7 +710,11 @@ def _annualReport(recorded, switched, customers, inputs):
 		threshold = float(positive.iloc[0]) if positive.nunique() == 1 else math.exp(logs.mean() + 2.5 * logs.std(ddof=1))
 	current = recorded[recorded.index.year == year]
 	dailySaidi = current.minutes / customers
-	major = dailySaidi[dailySaidi > threshold] if threshold is not None else None
+	# A tie after converting seconds to minutes or exponentiating logs is not a major event.
+	major = None
+	if threshold is not None:
+		tied = np.isclose(dailySaidi, threshold, rtol=1e-14, atol=0)
+		major = dailySaidi[(dailySaidi > threshold) & ~tied]
 	rates = [_rate(inputs, key, label) for key, label in (
 		('sustainedCost', 'Sustained interruption cost'), ('hourlyCost', 'Customer-hour cost'),
 		('momentaryCost', 'Momentary interruption cost'))]

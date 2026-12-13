@@ -235,7 +235,7 @@
 		<div id="flisrStatsCalc" class="tightContent">
 			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
-		{% set annual = allOutputDataDict.get('reliability', {}).get('annual') %}
+		{% set annual = (allOutputDataDict.get('reliability') or {}).get('annual') %}
 		{% if annual %}
 		<p class="reportTitle">Annual reliability and interruption costs for {{ annual.year }}</p>
 		<div id="annualOutages" class="tightContent">
