@@ -141,7 +141,7 @@ select {
   background-position: calc(100% - 10px) 75%;
   background-repeat: no-repeat;
   background-color: gainsboro;}
-button, input[type='submit'], label.fileButton {
+button, input[type='submit'] {
 	width:auto;
 	padding: 4px;
 	margin-right:3px;
@@ -182,14 +182,6 @@ p.inputSectionHeader {
 	font-style: italic;
 	margin-bottom: -3px;}
 .add-feeder, .edit-feeder {display: inline;}
-input.uploadFileName {
-	display: inline !important;
-	font-size: 12pt !important;
-	overflow-x: auto !important;
-	border-bottom: none !important;
-	text-align: left !important;
-	width: 238px;
-}
 
 /**********************************************
 MODEL OUTPUT
@@ -526,20 +518,81 @@ span.classic-triangle {
 	padding: 5px 5px;
 }
 /* Shared file chooser for model input pages (omf/templates/fileChooser.html). */
-div.omfFileChooserActions {
-	margin-top: 3px;
+div.omfFileChooser {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 }
 
-button.omfFileChooserButton {
-	font-size: x-small;
-	padding: 2px 6px;
+input.uploadFileName {
+	flex: 1;
+	min-width: 0;
+	font-size: 12pt;
+	border: none;
+	text-align: left;
+	text-overflow: ellipsis;
+}
+
+button.omfFileChooserToggle {
+	padding: 6px 10px;
+	margin: 0;
+	white-space: nowrap;
+}
+
+button.omfFileChooserToggle::after {
+	content: "";
+	display: inline-block;
+	margin-left: 8px;
+	vertical-align: middle;
+	border: 5px solid transparent;
+	border-bottom: 0;
+	border-top-color: currentColor;
+}
+
+div.omfFileChooserActions {
+	margin: auto;
+	padding: 4px;
+	min-width: 140px;
+	border: 1px solid lightgray;
+	border-radius: 6px;
+	background: white;
+	box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+}
+
+@supports (position-area: bottom) {
+	div.omfFileChooserActions {
+		position-area: bottom span-right;
+		justify-self: start;
+		position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+		margin: 3px 0;
+	}
+}
+
+div.omfFileChooserActions button {
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: 9px 12px;
+	background: white;
+	color: black;
+	font-size: 11pt;
+	text-align: left;
+}
+
+div.omfFileChooserActions button:enabled:is(:hover, :focus-visible) {
+	background: #216e46;
+	color: white;
+}
+
+div.omfFileChooserActions button:disabled {
+	color: gray;
+	cursor: default;
 }
 
 span.omfFileChooserEdited {
 	font-size: small;
 	font-style: italic;
 	color: #216e46;
-	margin-left: 4px;
 }
 
 span.omfFileChooserEdited[hidden] {

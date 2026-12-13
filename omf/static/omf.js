@@ -534,6 +534,7 @@ var omfFileChooser = (function() {
 		if (modal) {
 			modal.style.display = 'none'
 			modal.querySelector('.omfFileChooserText').value = ''
+			modal.returnFocus.focus()
 		}
 	}
 
@@ -546,7 +547,7 @@ var omfFileChooser = (function() {
 		closeModal()
 	}
 
-	function openModal(title, info, text, onSave) {
+	function openModal(p, title, info, text, onSave) {
 		if (!modal) {
 			modal = document.createElement('div')
 			modal.className = 'omfFileChooserModal'
@@ -576,6 +577,7 @@ var omfFileChooser = (function() {
 				}
 			})
 		}
+		modal.returnFocus = p.root.querySelector('.omfFileChooserToggle')
 		var textArea = modal.querySelector('.omfFileChooserText')
 		var saveButton = modal.querySelector('.omfFileChooserSave')
 		modal.querySelector('.omfFileChooserTitle').textContent = title
@@ -617,7 +619,7 @@ var omfFileChooser = (function() {
 				info += ' Showing the first ' + MAX_VIEW_CHARS.toLocaleString() + ' characters.'
 				text = text.slice(0, MAX_VIEW_CHARS)
 			}
-			openModal(displayName(p), info, text, null)
+			openModal(p, displayName(p), info, text, null)
 		})
 	}
 
@@ -646,7 +648,7 @@ var omfFileChooser = (function() {
 			if (text.length > MAX_EDIT_CHARS) {
 				return alert('This file is too large to edit in the browser. Edit it on your computer and choose it again.')
 			}
-			openModal('Editing ' + displayName(p), describe(text) + ' Save keeps your changes for the next Run.', text, function(newText) {
+			openModal(p, 'Editing ' + displayName(p), describe(text) + ' Save keeps your changes for the next Run.', text, function(newText) {
 				save(p, newText)
 			})
 		})
@@ -679,10 +681,38 @@ var omfFileChooser = (function() {
 		p.root.appendChild(marker)
 	}
 
+	function prepareActions(root) {
+		var p = parts(root)
+		var toggle = root.querySelector('.omfFileChooserToggle')
+		var menu = root.querySelector('.omfFileChooserActions')
+		var actions = {browse: function() { p.fileInput.click() }, view: view, edit: edit, clear: clear}
+		// Model settings can disable uploads after page load. Stored files stay viewable.
+		menu.addEventListener('beforetoggle', function(event) {
+			if (event.newState !== 'open') return
+			menu.querySelectorAll('button').forEach(function(button) {
+				button.disabled = p.fileInput.disabled && button.dataset.action !== 'view'
+			})
+		})
+		menu.addEventListener('click', function(event) {
+			var button = event.target.closest('button')
+			if (!button) return
+			menu.hidePopover()
+			actions[button.dataset.action](button)
+		})
+		// The browser handles outside clicks and Escape. Also close when tabbing away.
+		root.addEventListener('focusout', function(event) {
+			var next = event.relatedTarget
+			if (next && next !== toggle && !menu.contains(next) && menu.matches(':popover-open')) {
+				menu.hidePopover()
+			}
+		})
+	}
+
 	function prepareForms() {
 		// Choosers post files, which only multipart forms can carry.
 		var choosers = document.querySelectorAll('.omfFileChooser')
 		for (var i = 0; i < choosers.length; i++) {
+			prepareActions(choosers[i])
 			var form = choosers[i].closest('form')
 			if (form) {
 				form.enctype = 'multipart/form-data'
