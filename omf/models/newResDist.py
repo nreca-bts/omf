@@ -80,16 +80,19 @@ def identifyMitigationOptions(outage):
 def _solveOutage(modelDir, tree, line):
 	"""Disable the matched line and export the resulting bus voltages."""
 	circuit = modelDir / 'outage_circuit.dss'
-	line['enabled'] = 'false'
-	opendss.dssConvert.treeToDss(tree, circuit)
+	# A feeder can re-enable the line after its definition. Apply the outage
+	# after all edits, but before a trailing solve in the downloadable circuit.
+	outage = list(tree)
+	index = len(outage)
+	while index and outage[index - 1].get('!CMD', '').lower() == 'solve':
+		index -= 1
+	outage.insert(index, {'!CMD': 'edit', 'object': line['object'], 'enabled': 'no'})
+	opendss.dssConvert.treeToDss(outage, circuit)
 	cwd = os.getcwd()
 	dataPath = opendss.dss.Basic.DataPath()
 	try:
-		for command in ('clear', f'set datapath="{modelDir}"', f'redirect "{circuit}"', 'calcvoltagebases', 'solve'):
-			opendss.runDssCommand(command, strict=True)
+		opendss.runDSS(str(circuit), strict=True)
 		dss = opendss.dss
-		if not dss.Solution.Converged():
-			raise ValueError('OpenDSS did not converge with the selected line out of service.')
 		if dss.Circuit.SetActiveElement(line['object']) < 0 or dss.CktElement.Enabled():
 			raise ValueError('OpenDSS did not disable the selected line.')
 		opendss.runDssCommand(f'export voltages "{modelDir / "voltages.csv"}"', strict=True)
@@ -155,8 +158,15 @@ def work(modelDir, inputDict):
 	line = None
 	if _componentType(outage) == 'line':
 		target = 'line.' + component.lower().removeprefix('line.')
-		line = next((x for x in tree if x.get('!CMD', '').lower() == 'new' and
-			x.get('object', '').lower() == target), None)
+		# Preserve missing length or units instead of pricing DSS defaults.
+		for row in tree:
+			if row.get('object', '').lower() != target:
+				continue
+			command = row.get('!CMD', '').lower()
+			if command == 'new':
+				line = row.copy()
+			elif command == 'edit' and line is not None:
+				line.update(row)
 	if line is not None:
 		_solveOutage(modelDir, tree, line)
 	return {'component': component, 'outageSolved': line is not None,

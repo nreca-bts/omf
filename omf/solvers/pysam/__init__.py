@@ -202,13 +202,26 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			'hour': wind_data['Hour'],
 			'minute': wind_data['Minute'],
 		}
+	if hourly_tmy:
+		# pandas normalizes 17:90 to 18:30, while the solver reads the original
+		# fields as integers. Validate the fields before any normalization.
+		for field, limit in [('Hour', 24), ('Minute', 60)]:
+			values = wind_data[field].to_numpy(dtype=float)
+			if not ((values >= 0) & (values < limit) & (values == np.floor(values))).all():
+				raise ValueError(f"Expected whole {field.lower()} values from 0 through {limit - 1}.")
 	wind_data['datetime'] = pd.to_datetime(datetime_components_dict)
 	wind_data = wind_data.set_index(wind_data["datetime"])
 	if hourly_tmy:
 		_check_tmy(wind_data.index)
 		for column in required_columns:
-			if not np.isfinite(wind_data[column].to_numpy(dtype=float)).all():
+			values = wind_data[column].to_numpy(dtype=float)
+			if not np.isfinite(values).all():
 				raise ValueError(f"Expected finite {column} values throughout the typical year.")
+			# Negative missing-data codes are finite. PVWatts can accept them
+			# as irradiance or wind speed and silently change the output.
+			minimum = -273.15 if column == 'Temperature' else 0
+			if (values < minimum).any():
+				raise ValueError(f"Invalid {column} in the typical year. Check for missing weather data.")
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),

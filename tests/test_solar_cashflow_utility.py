@@ -34,6 +34,31 @@ class UtilitySolarTests(unittest.TestCase):
         self.assertEqual(out["climate"]["Cell Temperature (F)"][0], 68)
         self.assertEqual(out["climate"]["Global Horizontal Radiation (W/m^2)"][0], 102)
 
+    def test_zero_annual_net_sales_have_no_per_kwh_cost(self):
+        # 20 systems averaging 1.2345 kW offset exactly 216,284.4 kWh.
+        for month in "jan feb mar apr may jun jul aug sep oct nov dec".split():
+            self.inputs[month + 'Sale'] = '40'
+            self.inputs[month + 'KWh'] = self.inputs[month + 'KWhT'] = '18023.7'
+        self.inputs['totalKWhPurchased'] = '220000'
+        result = self.simulate(50)['Solar']
+        self.assertIsNone(result['costofService'])
+        self.assertEqual(result['totalKWhSales'], 0)
+        # Do not round away an actual small residual.
+        self.inputs['janKWhT'] = '18023.71'
+        result = self.simulate(50)['Solar']
+        self.assertAlmostEqual(result['totalKWhSales'], .01)
+        self.assertGreater(result['costofService'], 0)
+
+    def test_a_month_cannot_have_more_residential_than_total_energy_sales(self):
+        self.inputs['janKWhT'] = str(int(self.inputs['janKWh']) - 1)
+        with self.assertRaisesRegex(ValueError, 'Jan.*residential'):
+            self.simulate(5)
+
+    def test_negative_month_cannot_offset_customers_or_generation(self):
+        self.inputs['febSale'] = '-1'
+        with self.assertRaisesRegex(ValueError, 'Feb.*customer'):
+            self.simulate(5)
+
     def test_empty_customer_classes(self):
         out = self.simulate(0)
         self.assertEqual(out["Solar"]["avgMonthlyBillNonSolarCus"], out["BAU"]["avgMonthlyBillNonSolarCus"])

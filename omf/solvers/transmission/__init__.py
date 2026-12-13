@@ -111,13 +111,24 @@ def _dictConversion(inputStr, filePath=True):
 					row[key] = str(int(bus))
 			rows[str(len(rows) + 1)] = row
 
-	buses = {bus['bus_i'] for bus in network['bus'].values()}
-	if not buses or len(buses) != len(network['bus']):
-		raise ValueError('MATPOWER needs a nonempty bus table with unique bus numbers.')
-	for field, refs in [('gen', ('bus',)), ('branch', ('fbus', 'tbus'))]:
-		if any(row[key] not in buses for row in network[field].values() for key in refs):
-			raise ValueError(f'Unknown bus number in mpc.{field}.')
+	_validate_topology(network)
 	return network
+
+
+def _validate_topology(network):
+	"""Check imported and edited network identities before PYPOWER renumbers buses."""
+	buses = {float(bus['bus_i']) for bus in network['bus'].values()}
+	if not buses or len(buses) != len(network['bus']) or any(not b.is_integer() or b < 0 for b in buses):
+		raise ValueError('MATPOWER needs a nonempty bus table with unique nonnegative integer bus numbers.')
+	for field, refs in [('gen', ('bus',)), ('branch', ('fbus', 'tbus'))]:
+		if any(float(row[key]) not in buses for row in network[field].values() for key in refs):
+			raise ValueError(f'Unknown bus number in mpc.{field}.')
+	if any(float(row['type']) not in (1, 2, 3, 4) for row in network['bus'].values()):
+		raise ValueError('MATPOWER bus type must be 1 (PQ), 2 (PV), 3 (slack) or 4 (isolated).')
+	# PYPOWER multiplies the line admittance by status, so values other
+	# than 0 and 1 silently change the physical power flow.
+	if any(float(row['status']) not in (0, 1) for row in network['branch'].values()):
+		raise ValueError('MATPOWER branch status must be 0 (offline) or 1 (online).')
 
 
 def _attach_generator_costs(network, rows):
@@ -341,6 +352,7 @@ def _with_branch_shunts(network):
 
 def netToMat(inNet, networkName):
 	'''Convert a network dict to .m string. '''
+	_validate_topology(inNet)
 	inNet = _with_branch_shunts(inNet)
 	# Write header.
 	matStr = []
@@ -385,6 +397,7 @@ def netToMat(inNet, networkName):
 
 def netToPpc(inNet):
 	''' Convert a network dict to a PYPOWER case: baseMVA and the bus, gen and branch tables as arrays in MATPOWER column order. '''
+	_validate_topology(inNet)
 	inNet = _with_branch_shunts(inNet)
 	ppc = {'baseMVA': float(inNet.get('baseMVA', '100'))}
 	for table, keys in _MATPOWER_COLUMNS.items():

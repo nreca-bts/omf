@@ -98,7 +98,7 @@ Models saved before the modes were merged have no inputs for the other modes. Wh
 
 ### Input file formats
 
-**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Every mode needs exactly one column and exactly 8760 numeric rows. A file with the wrong number of rows or columns stops the run with an "Incorrect CSV size" message; a header row counts as an extra row, and blank lines are skipped when the file is read, so they change the row count. A value read as missing (for example `NaN`) stops the run with a "NaNs detected" message, and any other non-numeric value also stops the run with an error. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
+**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Demand, price and custom dispatch files must have exactly 8760 rows with one finite number per row. A header, empty row or nonnumeric value stops the run so the remaining hours stay aligned. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
 
 First rows of `omf/static/testFiles/Texas_1yr_Load.csv`:
 
@@ -123,7 +123,7 @@ First rows of `omf/static/testFiles/negativeDemand.csv`, the former storageDefer
 
 Other valid demand files are `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` and [demandExampleWinterPeak.csv](./images/demandExampleWinterPeak.csv).
 
-**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 (or any value other than 1) means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/testFiles/dispatchStrategy.csv` (discharge from 18:00 through 22:00):
+**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/testFiles/dispatchStrategy.csv` (discharge from 18:00 through 22:00):
 
 ```csv
 0
@@ -181,9 +181,9 @@ The page shows these results, in this order; some appear in some modes only.
 In Arbitrage mode its rows are:
 
 - Energy Offset (kWh) shows the energy discharged by the battery in each month.
-- Energy to Recharge (kWh): energy charged in the month divided by the AC round-trip efficiency.
+- Energy to Recharge (kWh) measures the energy drawn from the grid to charge the battery, including losses.
 - Energy Offset Savings ($): value of the discharged energy, the sum of hourly discharged kWh x hourly price.
-- Cost to Recharge Battery ($): cost of the charging energy, the sum of hourly charged kWh x hourly price, divided by the AC round-trip efficiency.
+- Cost to Recharge Battery ($) sums each hour’s grid energy used for charging times its price. Each grid kWh already includes charging losses.
 - Net Benefit ($): Energy Offset Savings minus Cost to Recharge Battery.
 
 **Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). Prediction adds a "Day-ahead Prediction" series showing forecast load in watts. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
@@ -223,7 +223,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 **Prediction**
 
-1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). It predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
+1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). New networks use only training rows for feature scaling. The exported `neural_net_model.h5` records this setting for reuse. Older networks, including the bundled example, use their original full-history scaling. The network predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
 2. Each day, PuLP uses CBC to minimize the peak of the forecast net load subject to hourly power and energy limits. The fleet starts the study year full and carries stored energy across midnight. When forecast demand is below the target, the battery recharges within the remaining headroom. Grid energy for charging counts toward demand and only the AC round-trip efficiency fraction enters storage.
 3. The daily schedules are applied to the actual load of the study year to compute the monthly peaks.
 
@@ -264,7 +264,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - Peak Shaving starts with a full battery at no initial cost. Arbitrage uses a repeating annual state of charge. Upgrade Deferral reserves room for backfeed when necessary.
 - If the battery never discharges, the charts show N/A for battery life and LCOE. Zero or negative annual benefits give no payback period.
 - Battery Cycles in Lifetime must be a whole number. The form accepts decimals, but a decimal value stops the run with an error.
-- Prediction groups actual loads by month using the history timestamps. Its chart starts at the first study date and assumes consecutive hours, so omitted dates can shift chart labels. Other runs use a 2011 calendar.
+- Prediction bills each calendar month represented in the last 365 days separately. A study starting in the middle of a month can include 13 billing periods, including two partial months. Charts retain actual timestamps across omitted leap days. Other runs use a 2011 calendar.
 - Every new model stores the 7.2 MB historical curve and the network file in its folder, whatever the mode and strategy.
 - Saved storageArbitrage and storageDeferral runs keep their original results until rerun. A rerun uses the current storagePeakShave calculations in the corresponding mode.
 

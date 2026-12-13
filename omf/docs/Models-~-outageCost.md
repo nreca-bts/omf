@@ -18,11 +18,11 @@ Click **Run Model**. With the default 200-second threshold, the example has 363 
 
 | Index | Units | Recorded | Estimated with FLISR |
 |---|---|---:|---:|
-| SAIDI | Minutes of sustained interruption per customer per year | 125.91146 | 103.20833 |
-| SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.21875 |
-| CAIDI | Minutes per sustained customer interruption | 66.59780 | 84.68376 |
-| ASAI | Fraction of customer service time available | 0.99976 | 0.99980 |
-| MAIFI | Momentary interruptions per customer per year | 106.45833 | 38.64583 |
+| SAIDI | Minutes of sustained interruption per customer per year | 125.91146 | 109.36458 |
+| SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.32292 |
+| CAIDI | Minutes per sustained customer interruption | 66.59780 | 82.66929 |
+| ASAI | Fraction of customer service time available | 0.99976 | 0.99979 |
+| MAIFI | Momentary interruptions per customer per year | 106.45833 | 51.18229 |
 
 FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
@@ -111,7 +111,7 @@ The second chart shows generated faults when **Generate Faults?** is `1` or `2` 
 
 ### Reliability indices
 
-Each name in `Meters Affected` counts as one customer interruption. List each meter only once per row. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
+Each name in `Meters Affected` counts as one customer interruption. Repeated names count once within an event. The same customer can have an interruption in each of several events. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
 
 Let *N* be the customer count and *Y* the number of distinct calendar years in the `Start` column. Each represented year counts as a full year, even if the file covers only part of it. A year with no recorded starts contributes nothing to the denominator.
 
@@ -141,9 +141,9 @@ For example, at $5 per sustained interruption and $8 per customer-hour, an hour-
 
 The model estimates restoration independently for each fault. It reuses the result for repeated faults on the same line within a run.
 
-1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Exclude links marked open or with all modeled phases open.
+1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Resolve numbered GridLAB-D objects and their references. Include closed sectionalizers. Exclude links marked open and devices with no conducting phases. For banked switches, reclosers and sectionalizers, a majority of open phases opens the entire bank. Fuses and individually operated devices retain per-phase states.
 2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
-3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. Keep any meter the model cannot match to a powered node.
+3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. A meter needs a conducting path on every phase specified for it. A split-phase meter needs the primary phase of its service transformer. If a link omits its phases, assume it carries all three. Keep any meter the model cannot match to a powered node.
 4. Recalculate all five indices using the remaining interruptions and the original reporting years.
 
 ### Synthetic fault generation
@@ -157,7 +157,7 @@ Durations are drawn in one of these ways, depending on Duration Distribution Gen
 
 - resampled from the input (Input Durations);
 - from one of ten SciPy distributions fitted to durations in seconds. The model selects the smallest chi-squared statistic across equal-probability bins or the smallest Kolmogorov-Smirnov distance. It samples the nonnegative portion of that fit. When all durations are equal, it uses the observed duration.
-- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). Equivalent numeric coordinates share their location history even when the CSV uses different decimal precision. For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
 
 The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 

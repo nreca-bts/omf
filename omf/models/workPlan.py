@@ -445,7 +445,7 @@ def _tests():
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
 	assert sum(row[6] for row in out['constructionValues'] if row[1] == 'CWP') == 521098
-	assert set(out['fileNames']) == {'PPID.txt', 'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv'}, out['fileNames']
+	assert set(out['fileNames']) == {'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv'}, out['fileNames']
 	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
 	inputsFile = Path(modelLoc, 'allInputData.json')
 	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': ''}, indent=4))

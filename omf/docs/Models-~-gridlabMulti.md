@@ -98,13 +98,13 @@ For each `.omd` file in the model folder, the model:
    - the climate object
    - triplex-meter voltage statistics (min, mean, max and standard deviation of `voltage_12` magnitude)
    - total `power_losses` on overhead, underground and triplex lines and on transformers
-3. Tags every link connected to the SWING bus and adds a collector that sums their `power_in`.
+3. Groups links by which end connects to the SWING bus. Imports sum `power_in` at the starting ends and subtract `power_out` at the receiving ends.
 4. Sets the clock to the start date and length and sets every recorder interval to the step (60 s for minutes, 3600 s for hours).
 5. Runs GridLAB-D.
 
 Post-processing for each time step:
 
-- **Substation Powerflow** sums real power measured on the links connected to the SWING bus. Imports are positive and exports negative.
+- **Substation Powerflow** sums real power measured on the links connected to the SWING bus. Imports are positive and exports negative. Inverter generation uses total real AC output so split-phase inverters are included.
 - **Technical Losses** sums real power losses across all phases, line types and transformers.
 - **DG Power** sums real inverter generation and the real power injected by wind turbines. For each turbine phase this equals −Re(V × conj(I)) because the current points into the turbine.
 - **Meter voltages** = the `voltage_12` statistics divided by 2, giving a 120 V base.

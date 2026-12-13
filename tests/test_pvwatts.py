@@ -93,6 +93,35 @@ class PVWattsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         pvWatts.work(self.model, self.settings)
 
+    def test_missing_value_codes_cannot_drive_solar_generation(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        for column, field, value in [(7, 'GHI', '-999'), (8, 'Wind Speed', '-99'),
+                                     (9, 'Temperature', '-9999')]:
+            with self.subTest(field=field):
+                fields = rows[21].strip().split(',')
+                fields[column] = value
+                data.write_text(''.join(rows[:21] + [','.join(fields) + '\n'] + rows[22:]))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, field):
+                        pvWatts.work(self.model, self.settings)
+
+    def test_solver_and_tmy_validation_must_see_the_same_sample_times(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        # pandas normalizes these to 18:30 or 18:30:30. The solver receives
+        # the original fields after integer conversion.
+        for hour, minute in [(17, 90), (18, 30.5)]:
+            with self.subTest(hour=hour, minute=minute):
+                fields = rows[21].strip().split(',')
+                fields[3:5] = str(hour), str(minute)
+                data.write_text(''.join(rows[:21] + [','.join(fields) + '\n'] + rows[22:]))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, 'hour|minute'):
+                        pvWatts.work(self.model, self.settings)
+
     def test_half_hour_output_matches_solver_energy_and_hourly_receipts(self):
         self.simulate()
         data = self.model / 'output_tmy_data.csv'

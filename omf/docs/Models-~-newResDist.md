@@ -39,7 +39,7 @@ l_1002_1004,overhead_line,tree
 | DG Unit Cost ($/MW) (`dgUnitCost`) | 1000000.0 | $/MW | Reserved for future backup generation analysis. |
 | Max DG Per Generator (MW) (`maxDGPerGenerator`) | 1.0 | MW | Not used by the code. |
 
-Undergrounding and vegetation clearance use the line length in feet times the respective price per foot. Supported length units are ft, kft, mi, in, m, km, cm and mm. With missing length or units, the per-foot estimates are unavailable. The recloser estimate uses the price of one unit.
+Undergrounding and vegetation clearance use the line length in feet times the respective price per foot. The model applies explicit length and unit changes from matching OpenDSS `edit` commands in feeder order. Supported length units are ft, kft, mi, in, m, km, cm and mm. With missing length or units, the per-foot estimates are unavailable. The recloser estimate uses the price of one unit.
 
 ### Input file formats
 
@@ -75,7 +75,7 @@ To check the unmatched case, select the older example and run again. Its first r
 ## Methodology
 
 1. Read the first CSV row from the model folder and convert the selected OMD feeder to OpenDSS.
-2. If the row names a matching line, disable it, solve the circuit, verify that OpenDSS disabled the line and export bus voltages.
+2. For a matching line, apply the outage after feeder edits in a separate circuit. Solve with the feeder’s explicit bus voltage bases preserved, verify that OpenDSS disabled the line and export bus voltages.
 3. Match the recorded component type and cause against the following rules. A matching exclusion removes that option.
 
    | Mitigation | Component | Causes it addresses | Excluded causes |

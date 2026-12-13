@@ -77,7 +77,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 ### Input file formats
 
-All CSV inputs are a single column of numbers, one value per line, with no header row and no timestamps. The model reads every non-blank line as a number.
+All CSV inputs are a single column of numbers, one value per line, with no header row and no timestamps. Each row needs one finite number. A blank row interrupts the timeline and stops the run. The demand and gas curves must be nonnegative.
 
 **Demand Curve** (`input_demandCurve.csv`): 8760 hourly values in kW, starting at 00:00 on January 1 of the Year input. For a leap year, remove December 31 so that there are 8760 values (the model keeps February 29 and drops December 31). Example file `omf/static/testFiles/wteFeasibility/example_load_utility_kW_2018.csv`:
 
@@ -142,7 +142,7 @@ The output sections appear in this order.
 
 **Impact to Demand.** An hourly area chart of the year. *Original Demand* is the input demand curve; *New Demand* is the demand minus the generator's output. The y-axis is in watts (the model multiplies kW by 1000 for plotting).
 
-**DER Serving Load Overview.** A stacked hourly area chart, in watts, of *Grid Serving Load* (REopt's grid-to-load series) and *Generator Serving Load* (REopt's generator-to-load series). Together they make up the demand.
+**DER Serving Load Overview.** A stacked hourly area chart, in watts, of *Grid Serving Load* and *Generator Serving Load*. Together they make up the demand.
 
 **Monthly Cost Comparison.** A table with one column per month (Jan to Dec) of year 1 and these rows:
 
@@ -169,7 +169,7 @@ The output sections appear in this order.
 
 **Cash Flow Projection.** A column chart by year after installation: *Utility Savings* (positive), *Utility Costs* (negative) and a *Cumulative Return* line (running sum of net savings). The chart title shows the NPV in dollars and the SPP in years. It shows “No payback” if annual savings do not exceed recurring costs.
 
-**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). A separate series shows the change in minimum bill charges when the minimum limits savings. If the generator never runs, the chart is replaced by the message "No DER technologies were specified or built by the model."
+**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). A separate series shows the change in minimum bill charges when the minimum limits savings. If the generator never runs, the chart is replaced by the message "The generator supplied no energy to the load."
 
 The raw output files include the REopt input scenario (`reopt_input_scenario.json`), REopt's results (`results.json`), the saved input files, `random_seeds.csv`, and standalone Plotly copies of the two demand charts (`Plot_NewDemand.html`, `Plot_DerServingLoadOverview.html`).
 
@@ -187,7 +187,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
    For example, 1,000 ft³ at 600 Btu/ft³ supplies about 175.85 kWh of heat, or 56.62 kWh of electricity at REopt’s default 32.2% efficiency. At $0.02/ft³, burning all of it costs $20. The price affects dispatch. The utility pays the participant according to the compensation inputs.
 
-   REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`.
+   REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`. The model rejects solver errors, explicit nonoptimal results, and incomplete or nonfinite series. Grid and generator output must balance each hour of load. The model allows 1 W of rounding error in the hourly kW outputs. For billing and charts, the generator can supply at most its rating or the load, whichever is smaller. The grid serves the remainder.
 4. **Adjusted demand.** Adjusted demand = demand - generator output, hour by hour.
 5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Tiered tariffs use each curve’s own cumulative monthly kWh. Energy savings are the difference.
 6. **Demand cost.**

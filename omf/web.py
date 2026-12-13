@@ -1581,6 +1581,30 @@ def _model_inputs_in_use(model_dir):
 	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
 
 
+def _require_idle_inputs(func=None, *, cancels_conversion=False):
+	"""A save from another editor tab must not change a running simulation's files."""
+	if func is None:
+		return lambda route: _require_idle_inputs(route, cancels_conversion=cancels_conversion)
+	@wraps(func)
+	def wrapper(owner, **kwargs):
+		model_name = kwargs.get('modelName') or request.form['modelName']
+		directory = path_manager.join('data', 'Model', owner, model_name)
+		if _model_inputs_in_use(directory):
+			return 'Wait for the model to finish before saving changes.', 409
+		if not cancels_conversion and _conversion_pending(directory):
+			return 'Wait for the input conversion to finish before saving changes.', 423
+		return func(owner=owner, **kwargs)
+	return wrapper
+
+
+# Conversion workers write the same model inputs and share the editor's error files.
+_CONVERSION_MARKERS = ('ZPID.txt', 'APID.txt', 'WPID.txt', 'NPID.txt', 'CPID.txt')
+
+
+def _conversion_pending(model_dir):
+	return any(Path(model_dir, marker).exists() for marker in _CONVERSION_MARKERS)
+
+
 @app.route("/runModel/", methods=["POST"])
 @login_required
 @write_permission_function
@@ -1598,39 +1622,11 @@ def runModel():
 	modelDir = path_manager.join("data", "Model", user, modelName)
 	if _model_inputs_in_use(modelDir):
 		return 'The model is already running', 409
-	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
-	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
-	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
+	if _conversion_pending(modelDir):
+		return 'Wait for the input conversion to finish before running the model.', 423
 	with locked_open(os.path.join(modelDir, 'allInputData.json')) as f:
 		savedInputs = json.load(f)
-	for key in [k for k in pData if k.endswith('DataFileName')]:
-		pData[key] = name = _modelFileName(pData[key])
-		legacy = savedInputs.get(key[:-12], savedInputs.get(key[:-8]))
-		if legacy is not None and legacy != '' and name and not os.path.exists(os.path.join(modelDir, name)):
-			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
-			try:
-				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
-			except ValueError:
-				continue  # A binary file that the browser read as text cannot be recovered.
-			with open(os.path.join(modelDir, name), 'wb') as f:
-				f.write(data)
-	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
-	for clearedFile in request.form.getlist("_omfDeleteFile"):
-		safeFileName = _modelFileName(clearedFile)
-		if not safeFileName:
-			continue
-		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
-		if os.path.isfile(clearedPath):
-			os.remove(clearedPath)
-	# File upload handling. The field's name, not the user's file name, says where the file goes.
-	for file_field, file in request.files.items():
-		safeFileField = _modelFileName(file_field)
-		if file.filename and safeFileField:
-			path = path_manager.join('data', 'Model', user, modelName, safeFileField)
-			if safeFileField.lower().endswith(('.csv', '.json', '.txt')):
-				_saveTextUpload(file, path)
-			else:
-				file.save(path)
+	_save_model_files(modelDir, pData, savedInputs)
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
 	filepath = os.path.join(modelDir, "allInputData.json")
 	with locked_open(filepath, 'r+') as f:
@@ -1963,11 +1959,7 @@ def checkConversion(modelName, owner):
 				errorString = f.read()
 			return jsonify(error=errorString)
 	# Check for process ID files AFTER checking for error files
-	for filename in ["ZPID.txt", "APID.txt", "WPID.txt", "NPID.txt", "CPID.txt"]:
-		filepath = path_manager.join('data', 'Model', owner, modelName, filename)
-		if os.path.isfile(filepath):
-			return jsonify(exists=True)
-	return jsonify(exists=False)
+	return jsonify(exists=_conversion_pending(path_manager.join('data', 'Model', owner, modelName)))
 
 
 def _conversion_job(marker):
@@ -1978,6 +1970,10 @@ def _conversion_job(marker):
 			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
 			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
 				abort(404)
+			if _model_inputs_in_use(directory):
+				return 'Wait for the model to finish before importing changes.', 409
+			if _conversion_pending(directory):
+				return 'Another conversion is still running', 423
 			path = Path(directory, marker)
 			try:
 				path.touch(exist_ok=False)
@@ -2009,8 +2005,9 @@ def milsoftImport(owner):
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
 		return 'Name already exists', 409
 	std_filepath, seq_filepath = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in (feederName + '.std', feederName + '.seq')]
-	request.files.get('stdFile').save(std_filepath)
-	request.files.get('seqFile').save(seq_filepath)
+	standard, sequence = request.files['stdFile'], request.files['seqFile']
+	standard.save(std_filepath)
+	sequence.save(seq_filepath)
 	importProc = Process(target=_mil_import_background, args=[owner, modelName, feederName, feederNum])
 	importProc.start()
 	return 'Success'
@@ -2019,13 +2016,11 @@ def milsoftImport(owner):
 def _mil_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for Milsoft import. '''
 	try:
-		std_filepath, seq_filepath, pid_filepath, feeder_filepath, model_dir, error_filepath = [
+		std_filepath, seq_filepath, pid_filepath, error_filepath = [
 			path_manager.join('data', 'Model', owner, modelName, filename) for filename in
 				[feederName + '.std',
 				feederName + '.seq',
-				'ZPID.txt',
-				feederName + '.omd',
-				'', 'gridError.txt']
+				'ZPID.txt', 'gridError.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2039,10 +2034,7 @@ def _mil_import_background(owner, modelName, feederName, feederNum):
 			newFeeder['attachments'] = {'schedules.glm':schedFile.read()}
 		if len(newFeeder['tree']) < 12:
 			raise ValueError('Incomplete WindMil conversion')
-		with locked_open(feeder_filepath, 'w') as f:
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(model_dir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write("milError")
@@ -2071,32 +2063,55 @@ def matpowerImport(owner):
 	return 'Success'
 
 
-def _install_imported_network(owner, modelName, networkName, networkNum, network):
-	"""Install the converted network and select it before retiring the previous file."""
+def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None, *, rename_from=None):
+	"""Publish a replacement, or clear the slot, before retiring any unreferenced file."""
 	import tempfile
+	extension = {'network': '.omt', 'feeder': '.omd'}[kind]
+	if name is not None and rename_from is None:
+		# Both parsers can accept an empty file or one containing only commands.
+		if kind == 'feeder' and not any(obj.get('object') not in (None, '', '!CMD')
+				for obj in circuit['tree'].values()):
+			raise ValueError('No feeder objects were imported.')
+		if kind == 'network' and not circuit.get('bus'):
+			raise ValueError('No network buses were imported.')
 	model_dir = Path(path_manager.join('data', 'Model', owner, modelName))
-	destination = Path(path_manager.join('data', 'Model', owner, modelName, networkName + '.omt'))
 	input_path = model_dir / 'allInputData.json'
 	metadata = _get_model_metadata(owner, modelName)
-	key = 'networkName' + str(networkNum)
-	previous = metadata.get(key)
-	metadata[key] = networkName
+	prefix = kind + 'Name'
+	key = prefix + str(number)
+	previous = metadata.pop(key, None)
 	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
-		converted = Path(staging, 'network.omt')
-		with converted.open('w', encoding='utf-8') as output:
-			json.dump(network, output, indent=4)
+		if name is not None:
+			destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
+			if rename_from is None:
+				converted = Path(staging, 'circuit' + extension)
+				with converted.open('w', encoding='utf-8') as output:
+					json.dump(circuit, output, indent=4)
+			else:
+				# The editor may refer to an old selection in a different tab.
+				converted = Path(path_manager.join('data', 'Model', owner, modelName, rename_from + extension))
+				if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
+					return 'Failure'
+				previous = rename_from
+				for field, value in metadata.items():
+					if field.startswith(prefix) and value == previous:
+						metadata[field] = name
+			metadata[key] = name
 		pending = Path(staging, 'allInputData.json')
 		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
 		shutil.copymode(input_path, pending)
-		# Publish the complete file without overwriting a network saved during the import.
-		os.link(converted, destination)
+		if name is not None:
+			# Don't overwrite a file saved in another tab while conversion was running.
+			os.link(converted, destination)
 		try:
 			os.replace(pending, input_path)
 		except OSError:
-			destination.unlink()
+			if name is not None:
+				destination.unlink()
 			raise
-	if previous and not any(value == previous for field, value in metadata.items() if field.startswith('networkName')):
-		Path(path_manager.join('data', 'Model', owner, modelName, previous + '.omt')).unlink(missing_ok=True)
+	if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
+		Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
+	return 'Success'
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
@@ -2106,7 +2121,7 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 	try:
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
-		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
 		Path(network_filepath).unlink()
 	except Exception:
 		app.logger.exception('MATPOWER import failed')
@@ -2185,7 +2200,7 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 		newNet = transmission.parseCim(cim_filepaths, cgmes_version=cgmes_version)
 		if not any('latitude' in bus and 'longitude' in bus for bus in newNet.get('bus', {}).values()):
 			transmission.layout(newNet)
-		_install_imported_network(owner, modelName, networkName, networkNum, newNet)
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
 	except ImportError:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('pandapowerCimError')
@@ -2222,8 +2237,8 @@ def gridlabdImport(owner):
 def _gridlab_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for Gridlabd import. '''
 	try:
-		feeder_path, glm_path, modelDir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.omd', feederName + '.glm', '', 'ZPID.txt']
+		glm_path, pid_filepath = [
+			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.glm', 'ZPID.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2236,10 +2251,7 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm":schedFile.read()}
-		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
@@ -2268,8 +2280,8 @@ def dssImport(owner):
 def _dss_import_background(owner, modelName, feederName, feederNum):
 	''' Function to run in the background for OpenDSS import. '''
 	try:
-		feeder_path, dss_path, modelDir, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.omd', feederName + '.dss', '', 'ZPID.txt']
+		dss_path, pid_filepath = [
+			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.dss', 'ZPID.txt']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2280,10 +2292,7 @@ def _dss_import_background(owner, modelName, feederName, feederNum):
 		newFeeder["tree"] = glm_tree
 		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 			distNetViz.insert_coordinates(newFeeder["tree"])
-		with locked_open(feeder_path, 'w') as f: # Use 'w' mode because we're creating a new .omd file according to feederName
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum)
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception: 
 		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
 		with locked_open(filepath, 'w') as errorFile:
@@ -2420,8 +2429,8 @@ def cymeImport(owner):
 def _cyme_import_background(owner, modelName, feederNum, feederName):
 	''' Function to run in the background for Milsoft import. '''
 	try:
-		pid_filepath, error_filepath, mdb_filepath, feeder_filepath, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in 
-			['ZPID.txt', 'gridError.txt', feederName + '.mdb', feederName + '.omd', '']
+		pid_filepath, error_filepath, mdb_filepath, modelDir = [path_manager.join('data', 'Model', owner, modelName, filename) for filename in
+			['ZPID.txt', 'gridError.txt', feederName + '.mdb', '']
 		]
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
@@ -2429,11 +2438,7 @@ def _cyme_import_background(owner, modelName, feederNum, feederName):
 		newFeeder["tree"] = cymeToGridlab.convertCymeModel(mdb_filepath, modelDir)
 		with locked_open(os.path.join(_omfDir, 'static', 'schedules.glm')) as schedFile:
 			newFeeder["attachments"] = {"schedules.glm": schedFile.read()}
-		# Use 'w' mode becuase the feederName is the name of a completely NEW feeder file
-		with locked_open(feeder_filepath, 'w') as f: 
-			json.dump(newFeeder, f, indent=4)
-		_remove_feeder(owner, modelName, feederNum) # remove the old feeder file that had the same feeder number
-		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception:
 		with locked_open(error_filepath, 'w') as errorFile:
 			errorFile.write('cymeError')
@@ -2459,6 +2464,7 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 @app.route("/newSimpleFeeder/<owner>/<modelName>/<int:feederNum>/<writeInput>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newSimpleFeederRequest(owner, modelName, feederNum=1, writeInput=False, feederName='feeder1'):
 	'''Route handler for creating a simple feeder.'''
 	return _new_simple_feeder(owner, modelName, feederNum, str(writeInput).lower() in ('true', '1'), feederName)
@@ -2483,6 +2489,7 @@ def _new_simple_network(owner, modelName, networkNum=1, writeInput=False, networ
 @app.route("/newSimpleNetwork/<owner>/<modelName>/<int:networkNum>/<writeInput>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, networkName='network1'):
 	'''Route handler for creating a simple network.'''
 	return _new_simple_network(owner, modelName, networkNum, str(writeInput).lower() in ('true', '1'), networkName)
@@ -2491,6 +2498,7 @@ def newSimpleNetworkRequest(owner, modelName, networkNum=1, writeInput=False, ne
 @app.route("/newBlankFeeder/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newBlankFeeder(owner):
 	'''This function is used for creating a new blank feeder.'''
 	modelName = request.form.get("modelName","")
@@ -2499,17 +2507,15 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
-		return 'Another import into this model is still running', 423
-	_new_simple_feeder(owner, modelName, feederNum, False, feederName)
-	_remove_feeder(owner, modelName, feederNum)
-	_write_to_input(modelDir, feederName, 'feederName'+str(feederNum))
+	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
+		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, json.load(f))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
 
 
 @app.route("/newBlankNetwork/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def newBlankNetwork(owner):
 	'''This function is used for creating a new blank network.'''
 	modelName = request.form.get("modelName","")
@@ -2518,11 +2524,8 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	if os.path.exists(os.path.join(modelDir, 'ZPID.txt')):
-		return 'Another import into this model is still running', 423
-	_new_simple_network(owner, modelName, networkNum, False, networkName)
-	_remove_network(owner, modelName, networkNum)
-	_write_to_input(modelDir, networkName, 'networkName'+str(networkNum))
+	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
+		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, json.load(f))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
 
 
@@ -2557,19 +2560,56 @@ _RESERVED_FILENAMES = frozenset([
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
 
 
+def _save_model_files(model_dir, inputs, saved):
+	"""Finish reading and decoding every upload before changing the saved model."""
+	import tempfile
+	cleared = {_modelFileName(name) for name in request.form.getlist('_omfDeleteFile')} - {''}
+	with tempfile.TemporaryDirectory(dir=model_dir) as folder:
+		# A model from before the file chooser stored the text in x or xData.
+		# Keep it on the first run unless the user explicitly cleared it.
+		for key in [k for k in inputs if k.endswith('DataFileName')]:
+			inputs[key] = name = _modelFileName(inputs[key])
+			if not name or name in cleared or Path(model_dir, name).exists():
+				continue
+			legacy = saved.get(key[:-12], saved.get(key[:-8]))
+			if legacy is None or legacy == '':
+				continue
+			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
+			try:
+				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
+			except ValueError:
+				continue  # A binary file read by the browser as text cannot be recovered.
+			Path(folder, name).write_bytes(data)
+		# A new upload supersedes both a legacy value and a pending Clear.
+		for field, upload in request.files.items():
+			name = _modelFileName(field)
+			if not upload.filename or not name:
+				continue
+			cleared.discard(name)
+			path = Path(folder, name)
+			if name.lower().endswith(('.csv', '.json', '.txt')):
+				_saveTextUpload(upload, path)
+			else:
+				upload.save(path)
+		for pending in Path(folder).iterdir():
+			os.replace(pending, Path(model_dir, pending.name))
+		for name in cleared:
+			path = Path(model_dir, name)
+			if path.is_file():
+				path.unlink()
+
+
 def _saveTextUpload(file, path):
 	''' Store an uploaded .csv, .json or .txt file as UTF-8 without a byte order mark (a UTF-16 file, known by its byte
-	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. Stream it, and replace the
-	old file only once the new one is complete. '''
+	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. '''
 	head = file.read(3)
 	utf16 = head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 	decoder = codecs.getincrementaldecoder('utf-16' if utf16 else 'utf-8')('replace')
-	with open(path + '.uploading', 'w', encoding='utf-8', newline='') as f:
+	with open(path, 'w', encoding='utf-8', newline='') as f:
 		f.write(decoder.decode(b'' if head == codecs.BOM_UTF8 else head))
 		for chunk in iter(lambda: file.read(1 << 20), b''):
 			f.write(decoder.decode(chunk))
 		f.write(decoder.decode(b'', final=True))
-	os.replace(path + '.uploading', path)
 
 
 def _modelFileName(name):
@@ -2581,8 +2621,8 @@ def _modelFileName(name):
 
 
 def _cancel_pid_processes(model_dir):
-	'''Kill background processes and remove their PID files.'''
-	for name in ['ZPID.txt', 'APID.txt', 'NPID.txt', 'CPID.txt', 'WPID.txt']:
+	"""Cancel known editor workers. Return False while an import still owns a reservation."""
+	for name in _CONVERSION_MARKERS:
 		pid_path = os.path.join(model_dir, name)
 		try:
 			with locked_open(pid_path) as f:
@@ -2598,6 +2638,7 @@ def _cancel_pid_processes(model_dir):
 		except (ProcessLookupError, ValueError, OverflowError):
 			pass
 		Path(pid_path).unlink(missing_ok=True)
+	return not _conversion_pending(model_dir)
 
 
 def _editor_data(field):
@@ -2714,6 +2755,7 @@ def exportFeeder(owner, modelName, feederName):
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs(cancels_conversion=True)
 def saveFeeder(owner, modelName, feederName, feederNum):
 	"""Save feeder data. Also used for cancelling a file import, file conversion, or feeder-load overwrite."""
 	model_dir = path_manager.join("data", "Model", owner, modelName)
@@ -2722,8 +2764,9 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 	if payload.get('type') == 'FeatureCollection':
 		payload = omf.geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
+	if not _cancel_pid_processes(model_dir):
+		return 'Wait for the input conversion to finish before saving changes.', 423
 	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
 		# The editor saves every time it opens; leave an unchanged feeder file alone.
@@ -2738,6 +2781,7 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @app.route("/saveFile/<owner>/<modelName>/<fileName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs(cancels_conversion=True)
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
 	# Validate the file path before changing anything. Check the name PathManager
@@ -2747,10 +2791,9 @@ def saveFile(owner, modelName, fileName):
 		return 'Reserved filename', 400
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
-	if _model_inputs_in_use(model_dir):
-		return 'Wait for the model to finish before saving changes.', 409
+	if not _cancel_pid_processes(model_dir):
+		return 'Wait for the input conversion to finish before saving changes.', 423
 	_cleanup_error_files(model_dir)
-	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode, newline='') as f:
 		# The editor's form posts CRLF line breaks; a file that had none keeps LF ones.
@@ -2765,6 +2808,7 @@ def saveFile(owner, modelName, fileName):
 @app.route("/saveNetwork/<owner>/<modelName>/<networkName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveNetwork(owner, modelName, networkName, networkNum):
 	''' Save network data. '''
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
@@ -2783,68 +2827,38 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 @app.route("/renameFeeder/<owner>/<modelName>/<oldName>/<newName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def renameFeeder(owner, modelName, oldName, newName, feederNum):
 	''' rename a feeder. '''
 	newName = secure_filename(newName) or 'feeder'
-	model_dir_path = path_manager.join("data", "Model", owner, modelName)
-	new_feeder_filepath = path_manager.join("data", "Model", owner, modelName, newName + ".omd")
-	old_feeder_filepath = path_manager.join("data", "Model", owner, modelName, oldName + ".omd")
-	if os.path.isfile(new_feeder_filepath) or not os.path.isfile(old_feeder_filepath):
-		return "Failure"
-	with locked_open(old_feeder_filepath, 'r+'):
-		os.rename(old_feeder_filepath, new_feeder_filepath)
-	_write_to_input(model_dir_path, newName, 'feederName' + str(feederNum))
-	return 'Success'
+	return _update_circuit_slot(owner, modelName, 'feeder', feederNum, newName, rename_from=oldName)
 
 
 @app.route("/renameNetwork/<owner>/<modelName>/<oldName>/<networkName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 	''' rename a network. '''
 	networkName = secure_filename(networkName) or 'network'
-	model_dir, new_network_filepath, old_network_filepath = [
-		path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', networkName + '.omt', oldName + '.omt')
-	]
-	if os.path.isfile(new_network_filepath) or not os.path.isfile(old_network_filepath):
-		return "Failure"
-	with locked_open(old_network_filepath, 'r+'):
-		os.rename(old_network_filepath, new_network_filepath)
-	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	return 'Success'
-
-
-def _remove_feeder(owner, modelName, feederNum, feederName=None):
-	'''Remove a feeder .omd file and its key from allInputData.json.
-	Raises on unexpected errors (PathTraversalError, IOError, etc.).'''
-	allInput = _get_model_metadata(owner, modelName)
-	modelDir = path_manager.join('data', 'Model', owner, modelName)
-	feederName = allInput.get('feederName' + str(feederNum))
-	if feederName is not None:
-		omd_path = path_manager.join('data', 'Model', owner, modelName, str(feederName) + '.omd')
-		try:
-			os.remove(omd_path)
-		except FileNotFoundError:
-			pass
-	allInput.pop('feederName' + str(feederNum), None)
-	with locked_open(os.path.join(modelDir, 'allInputData.json'), 'r+') as f:
-		f.truncate(0)
-		json.dump(allInput, f, indent=4)
+	return _update_circuit_slot(owner, modelName, 'network', networkNum, networkName, rename_from=oldName)
 
 
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>", methods=["POST"])
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>/<feederName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def removeFeederRequest(owner, modelName, feederNum, feederName=None):
 	''' Remove feeder from web.'''
-	_remove_feeder(owner, modelName, feederNum)
+	_update_circuit_slot(owner, modelName, 'feeder', feederNum)
 	return 'Success', 200
 
 
 @app.route("/loadFeeder/<frfeederName>/<frmodelName>/<modelName>/<int:feederNum>/<frUser>/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 	'''Load a feeder from one model to another.'''
 	if frUser != "public":
@@ -2869,6 +2883,7 @@ def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 @app.route("/loadFile/<frfileName>/<frmodelName>/<modelName>/<int:fileNum>/<frUser>/<owner>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 	'''Load a file from one model to another.'''
 	if frUser != "public":
@@ -2897,6 +2912,7 @@ def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 @app.route("/cleanUpFeeders/<owner>/<modelName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def cleanUpFeeders(owner, modelName):
 	'''Go through allInputData and fix feeder Name keys'''
 	allInput = _get_model_metadata(owner, modelName)
@@ -2919,30 +2935,13 @@ def cleanUpFeeders(owner, modelName):
 	return redirect(url_for('showModel', owner=owner, modelName=modelName))
 
 
-def _remove_network(owner, modelName, networkNum):
-	'''Remove a network .omt file and its key from allInputData.json.
-	Raises on unexpected errors (PathTraversalError, IOError, etc.).'''
-	allInput = _get_model_metadata(owner, modelName)
-	modelDir = path_manager.join('data', 'Model', owner, modelName)
-	networkName = allInput.get('networkName' + str(networkNum))
-	if networkName is not None:
-		omt_path = path_manager.join('data', 'Model', owner, modelName, str(networkName) + '.omt')
-		try:
-			os.remove(omt_path)
-		except FileNotFoundError:
-			pass
-	allInput.pop('networkName' + str(networkNum), None)
-	with locked_open(os.path.join(modelDir, 'allInputData.json'), 'r+') as f:
-		f.truncate(0)
-		json.dump(allInput, f, indent=4)
-
-
 @app.route("/removeNetwork/<owner>/<modelName>/<int:networkNum>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def removeNetworkRequest(owner, modelName, networkNum):
 	'''Remove network from web.'''
-	_remove_network(owner, modelName, networkNum)
+	_update_circuit_slot(owner, modelName, 'network', networkNum)
 	return 'Success', 200
 
 
@@ -3170,6 +3169,7 @@ def check_zillow_houses():
 @app.route("/anonymizeTran/<owner>/<networkName>", methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def anonymizeTran(owner, networkName):
 	"""
 	Perform anonymize tran processing for OMF helper-library workflows.
@@ -3196,8 +3196,12 @@ def anonymizeTran(owner, networkName):
 	pid_path = path_manager.join('data', 'Model', owner, modelName, 'TPPID.txt')
 	with locked_open(pid_path, 'w') as outFile:
 		outFile.write('WORKING')
-	importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
-	importProc.start()
+	try:
+		importProc = Process(target=_background_anonymizeTran, args=[owner, modelName, networkName, options])
+		importProc.start()
+	except BaseException:
+		Path(pid_path).unlink(missing_ok=True)
+		raise
 	return 'Success'
 
 
@@ -3209,7 +3213,8 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 	try:
 		omtPath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 		with locked_open(omtPath, 'r') as inFile:
-			inNetwork = json.load(inFile)
+			original = inFile.read()
+		inNetwork = json.loads(original)
 		# Name options
 		if options['nameOption'] == 'pseudonymize':
 			anonymization.tranPseudomizeNames(inNetwork)
@@ -3225,8 +3230,16 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 			anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
 		if options['addNoise']:
 			anonymization.tranAddNoise(inNetwork, options['noisePerc'])
-		with locked_open(omtPath, 'w') as outFile:
-			json.dump(inNetwork, outFile, indent=4)
+		# Anonymization runs in a separate process. A newer edit, rename or
+		# simulation may have started since the worker read its input.
+		serialized = json.dumps(inNetwork, indent=4, allow_nan=False)
+		model_dir = Path(omtPath).parent
+		with locked_open(omtPath, 'r+') as outFile:
+			if outFile.read() != original or _model_inputs_in_use(model_dir) or _conversion_pending(model_dir):
+				raise ValueError('Network changed or in use during anonymization.')
+			outFile.seek(0)
+			outFile.write(serialized)
+			outFile.truncate()
 	except Exception:
 		app.logger.exception('Could not anonymize network %r in model %r', networkName, modelName)
 		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
@@ -3341,6 +3354,7 @@ def redisplayGrid():
 @app.route('/saveCommsMap/<owner>/<modelName>/<feederName>/<int:feederNum>', methods=["POST"])
 @login_required
 @write_permission_function
+@_require_idle_inputs
 def saveCommsMap(owner, modelName, feederName, feederNum):
 	# Validate feederName before passing to comms.saveOmc (which uses os.path.join)
 	"""
@@ -3524,9 +3538,10 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
-			if models.__neoMetaModel__.getStatus(model_dir) == 'running':
+			if _model_inputs_in_use(model_dir):
 				return 'Cancel the run before deleting this model', 409
-			_cancel_pid_processes(model_dir)
+			if not _cancel_pid_processes(model_dir):
+				return 'Wait for the input conversion to finish before deleting this model.', 423
 			model_metadata = _get_model_metadata(owner, objectName)
 			old_viewers = model_metadata.get("viewers")
 			if old_viewers is not None:

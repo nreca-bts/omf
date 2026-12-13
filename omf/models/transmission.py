@@ -19,8 +19,8 @@ from pypower.makeB import makeB
 from pypower.makeSbus import makeSbus
 from pypower.makeYbus import makeYbus
 from pypower.pfsoln import pfsoln
-from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, SHIFT, QT, BR_X, TAP, PF, RATE_A, ANGMIN, ANGMAX
-from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, VM, VA, GS
+from pypower.idx_brch import F_BUS, T_BUS, BR_R, BR_X, BR_B, BR_STATUS, SHIFT, QT, TAP, PF, RATE_A, ANGMIN, ANGMAX
+from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
 from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG, PMIN, PMAX
 from omf import transmission as network
 from omf.models import __neoMetaModel__
@@ -84,10 +84,10 @@ def _fixedVoltageSolution(case, options):
 	return results, True
 
 
-def _startAngles(case):
-	"""Initialize AC angles across transformer phase shifts and nonzero slack angles."""
+def _startVoltages(case):
+	"""Use the no-load solution for stale starts and transformer shifts."""
 	bus, branch = case['bus'], case['branch']
-	if not (branch[branch[:, BR_STATUS] > 0, SHIFT].any() or bus[bus[:, BUS_TYPE] == REF, VA].any()):
+	if not (branch[branch[:, BR_STATUS] > 0, SHIFT].any() or bus[:, VA].any() or (bus[:, VM] != 1).any()):
 		return
 	internal = ext2int(case)
 	buses, gen = internal['bus'], internal['gen']
@@ -96,17 +96,27 @@ def _startAngles(case):
 	if not len(unknown):
 		return
 	# With just the slack sources connected, Y_uu V_u = -Y_ur V_ref.
-	# A flat start can converge to the low-voltage root. Keep stored
-	# nonzero angles already within 90 degrees of the no-load voltage.
+	# For a two-bus PQ load, the two roots normalized by the no-load
+	# voltage have real parts summing to 1. A stale low magnitude or a
+	# large angle can converge to the low root even at a very light load.
+	# Apply the same half-plane check as an initialization heuristic here.
+	# With no load or PV control, charging and fixed shunts can drive
+	# this estimate far from nominal (over 3 pu on case118). Omit them
+	# from the initial guess only. The solver still uses every shunt.
+	buses[:, [GS, BS]] = 0
+	internal['branch'][:, BR_B] = 0
 	y, _, _ = makeYbus(case['baseMVA'], buses, internal['branch'])
 	buses[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
 	source = buses[ref, VM] * np.exp(1j * np.deg2rad(buses[ref, VA]))
 	v = spsolve(y[unknown][:, unknown], -y[unknown][:, ref] @ source)
 	angles = buses[unknown, VA]
-	alignment = np.cos(np.angle(v) - np.deg2rad(angles))
-	update = np.isfinite(v) & ((angles == 0) | (alignment < 0))
+	start = buses[unknown, VM] * np.exp(1j * np.deg2rad(angles))
+	usable = np.isfinite(v) & (abs(v) > 0)
+	reset = usable & ((start * v.conj()).real <= .5 * abs(v)**2)
 	rows = internal['order']['bus']['status']['on'][unknown]
+	update = reset | (usable & (angles == 0))
 	bus[rows[update], VA] = np.angle(v[update], deg=True)
+	bus[rows[reset], VM] = abs(v[reset])
 
 
 def _solve(case, graph, options, limits):
@@ -125,8 +135,15 @@ def _solve(case, graph, options, limits):
 	limited = []
 	controlled = [REF, PV] if options['PF_ALG'] in (2, 3) else [REF]
 	online = gen[gen[:, GEN_STATUS] > 0, GEN_BUS]
-	if not options['PF_DC']:
-		_startAngles(case)
+	branch = case['branch']
+	live = (branch[:, BR_STATUS] > 0) & np.isin(branch[:, F_BUS], list(graph)) & np.isin(branch[:, T_BUS], list(graph))
+	if options['PF_DC']:
+		if (branch[live, BR_X] == 0).any():
+			raise ValueError('Each energized branch needs nonzero reactance for DC power flow.')
+	else:
+		if ((branch[live, BR_X] == 0) & (branch[live, BR_R] == 0)).any():
+			raise ValueError('Each energized branch needs nonzero impedance for AC power flow.')
+		_startVoltages(case)
 	while True:
 		active = bus[bus[:, BUS_TYPE] != NONE]
 		solver = runpf
@@ -137,10 +154,15 @@ def _solve(case, graph, options, limits):
 		if not success and not options['PF_DC']:
 			bus[:, VM] = 1
 			bus[bus[:, BUS_TYPE] != REF, VA] = 0
-			_startAngles(case)
+			_startVoltages(case)
 			results, success = solver(case, options)
 		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
 			raise ValueError('Power flow did not converge. Check the network and solver settings.')
+		# Fixed-voltage islands can have no mismatch equations. Check
+		# injections too, even when every voltage is finite.
+		power_columns = [PG] if options['PF_DC'] else [PG, QG]
+		if not np.isfinite(results['gen'][:, power_columns]).all():
+			raise ValueError('Power flow returned nonfinite generation. Check the network parameters.')
 		if not limits:
 			return results, limited
 

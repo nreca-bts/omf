@@ -23,6 +23,22 @@ class SolarRecorderTests(unittest.TestCase):
         self.assertEqual(model._consumption(records, 2), {
             'Power': [-3000, 3000], 'DG': [210, 104], 'Losses': [30, 60], 'timeStamps': ['t1', 't2']})
 
+    def test_reversed_links_use_signed_terminal_power_and_split_phase_pv(self):
+        raw = {
+            'SwingKids_line.csv': {'sum(power_in.real)': [100, 0], 'sum(power_in.imag)': [50, 0]},
+            'SwingKids_reverse_line.csv': {'sum(power_out.real)': [-200, 300], 'sum(power_out.imag)': [-350, 0]},
+            'Inverter_site.csv': {'VA_Out.real': [5000, 0], 'power_A.real': [0, 0],
+                                  'power_B.real': [0, 0], 'power_C.real': [0, 0]},
+        }
+        for data in raw.values():
+            data['# timestamp'] = ['t1', 't2']
+        result = model._consumption(raw, 2)
+        self.assertEqual(result['Power'], [300, -300])
+        self.assertEqual(result['DG'], [5000, 0])
+        # The swing voltage recorder starts one step before the collectors.
+        rows = [[t, 7200, 0, 0] for t in ('t0', 't1', 't2')]
+        self.assertEqual(model._swingPowerFactors(rows, raw), [None, .6, 1.])
+
     def test_delayed_substation_collector(self):
         records = {
             'SwingKids_line.csv': {'# property.. timestamp': ['t1', 't2'], 'sum(power_in.real)': [600, 700]},
@@ -43,6 +59,16 @@ class SolarRecorderTests(unittest.TestCase):
                    'UG_line_cont_rating.csv': {'cable_A': [10, 10, 10, 0]}}
         self.assertEqual([model._lineColors(graph, records, i)[0] for i in range(4)],
                          ['green', 'red', 'red', 'lightgray'])
+
+    def test_charging_current_overload_at_sending_end(self):
+        graph = nx.Graph()
+        graph.add_edge('x', 'y', object='underground_line', name='cable')
+        graph.add_edge('y', 'z', object='underground_line')
+        # GridLAB-D with line capacitance enabled, 5 miles of unloaded cable.
+        records = {'UG_line_current_phaseA.csv': {'cable': ['+0+0j']},
+                   'UG_line_current_in_phaseA.csv': {'cable': ['+0.000287879+4.07179j']},
+                   'UG_line_cont_rating.csv': {'cable': [4]}}
+        self.assertEqual(model._lineColors(graph, records, 0), ['red', 'lightgray'])
 
     def test_numeric_line_headers_and_missing_data(self):
         graph = nx.Graph()
@@ -107,6 +133,28 @@ class SolarReportTests(unittest.TestCase):
         report = self.report(**records)
         self.assertEqual([report[f'Regulator_VR.{n}']['RegTapA'] for n in (1, 2)], [[1], [2]])
         self.assertEqual([report[f'Capacitor_C.{n}']['Cap1A'] for n in (1, 2)], [[1], [0]])
+
+    def test_swing_meter_and_load_map_without_plain_nodes(self):
+        tree = {'1': dict(name='source', object='meter', bustype='SWING', nominal_voltage=7200),
+                '2': dict(name='site', object='load', nominal_voltage=7200),
+                '3': dict(name='home', object='triplex_load'),
+                '4': dict(name='cable', object='underground_line')}
+        model._attachMapRecorders(tree)
+        props = {r['file']: (r['group'], r['property']) for r in tree.values() if 'file' in r}
+        self.assertEqual(props['amVoltDump.csv'], ('"class=meter"', 'voltage_A'))
+        self.assertEqual(props['alVoltDump.csv'], ('"class=load"', 'voltage_A'))
+        self.assertEqual(props['1lVoltDump.csv'], ('"class=triplex_load"', 'voltage_1'))
+        self.assertEqual(props['UG_line_current_in_phaseC.csv'], ('"class=underground_line"', 'current_in_C'))
+        self.assertNotIn('aVoltDump.csv', props)
+        records = {'amVoltDump.csv': {'# timestamp': ['t0', 't1', 'stop'], 'source': [7200]*3},
+                   'alVoltDump.csv': {'site': [7080, 7020, 6960]},
+                   '1lVoltDump.csv': {'home': [115, 116, 117]}}
+        self.report(**{'aVoltDump.csv': {}, **records})
+        records['subVoltsA.csv'] = {'# timestamp': ['t0', 't1']}
+        self.assertEqual(model._mapTimestamps(records), ['t0', 't1'])
+        self.assertEqual(model._mapVoltages(tree, records),
+                         [{'source': 120, 'site': 118, 'home': 115},
+                          {'source': 120, 'site': 117, 'home': 116}])
 
     def test_map_uses_each_voltage_level_as_its_own_base(self):
         tree = {'1': dict(name='grid', bustype='SWING', nominal_voltage='7.2 kV'),
