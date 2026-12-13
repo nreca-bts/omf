@@ -54,3 +54,16 @@ class DemandTariffTests(unittest.TestCase):
                     dict(tariff, **settings), self.times, load, months)
                 np.testing.assert_equal(peaks, [200, 100, 100, 400, 100, 500, 100, 100, 100, 100, 100, 300])
                 np.testing.assert_equal(costs, np.multiply(billed, rates))
+
+    def test_negative_demand_period_never_selects_last_rate(self):
+        schedule = [[-1] * 24] * 12
+        for rates in [dict(flatdemandstructure=[[{'rate': 2}], [{'rate': 50}]], flatdemandmonths=[-1] * 12),
+                      dict(demandratestructure=[[{'rate': 2}], [{'rate': 50}]],
+                           demandweekdayschedule=schedule, demandweekendschedule=schedule)]:
+            with self.subTest(rates=list(rates)), self.assertRaisesRegex(ValueError, 'period'):
+                der.construct_monthly_demand_charge_array(rates, self.times, self.load, self.months)
+
+    def test_incomplete_tariff_cannot_silently_waive_facility_charges(self):
+        rates = dict(flatdemandstructure=[[{'rate': 10}]])
+        with self.assertRaisesRegex(ValueError, 'flatdemandmonths'):
+            der.construct_monthly_demand_charge_array(rates, self.times, self.load, self.months)

@@ -115,8 +115,32 @@ def _tariff_charges(tariff, minimums, usageCharges, monthHours):
 		bill[-1] += max(0, minimums['$/year'] - bill.sum())
 	return bill - usageCharges
 
+def _check_demand_periods(tariff):
+	"""Keep a missing or negative period from dropping a charge or indexing from the end."""
+	def validate(key, rates, hours=False):
+		schedule = tariff.get(key)
+		if not isinstance(schedule, list) or len(schedule) != 12:
+			raise ValueError(f'{key} requires 12 monthly entries.')
+		for row in schedule:
+			periods = row if hours else [row]
+			if hours and (not isinstance(periods, list) or len(periods) != 24):
+				raise ValueError(f'{key} requires 24 periods per day.')
+			for period in periods:
+				if type(period) is not int or not 0 <= period < len(rates) or not rates[period]:
+					raise ValueError(f'Invalid demand period {period} in {key}.')
+
+	flat = tariff.get('flatdemandstructure')
+	if flat:
+		validate('flatdemandmonths', flat)
+	tou = tariff.get('demandratestructure')
+	if tou:
+		validate('demandweekdayschedule', tou, hours=True)
+		validate('demandweekendschedule', tou, hours=True)
+
+
 def _dispatch_tariff(tariff, minimums):
 	"""Translate URDB defaults to REopt's mutually exclusive tariff settings."""
+	_check_demand_periods(tariff)
 	# Some rolling tariffs include a twelve-month array of zeros. REopt
 	# rejects a 12-element array alongside a range even when no month is set.
 	if tariff.get('lookbackrange') and tariff.get('lookbackmonths'):
@@ -227,6 +251,7 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 	"""Return monthly charges, measured peaks and [source hour, charge, rate] for each period.
 	Include billing month and billed kW for allocating ratcheted charges to devices when requested.
 	"""
+	_check_demand_periods(response_file)
 	demand = np.asarray(demand)
 	costs = np.zeros(12)
 	peak_hours = [start + np.argmax(demand[start:stop]) for start, stop in monthHours]
@@ -250,7 +275,7 @@ def construct_monthly_demand_charge_array(response_file, timestamps, demand, mon
 				hours = start + np.flatnonzero(monthly_periods == period)
 				hour = hours[np.argmax(demand[hours])]
 				charges.append((hour, max(0., demand[hour]), tou[period]))
-		if flat and response_file.get('flatdemandmonths'):
+		if flat:
 			period = response_file['flatdemandmonths'][month]
 			hour, kw = _facility_peak(response_file, month, peak_hours, demand)
 			charges.append((hour, kw, flat[period]))

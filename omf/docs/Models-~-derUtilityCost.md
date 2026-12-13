@@ -270,7 +270,7 @@ An example of a valid .json file (this is the default file):
 ```
 The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
 
-For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
+For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. Time-of-use demand schedules require twelve rows of 24 zero-based period indices. Incomplete schedules and negative or out-of-range indices stop the run. The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
 
 ### (Optional) Wholesale Energy Rate Curve
 Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
