@@ -145,3 +145,46 @@ class HostingCapacityReportTests(unittest.TestCase):
             with self.subTest(opts=opts):
                 self.check_case(VOLTAGE,THERMAL,[['A',70,70],['B',35,35]],
                                 combined=False,stale=True,**opts)
+
+
+class HostingCapacityMapTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.inputs = dict(runAmiAlgorithm='off', runModelBasedAlgorithm='off', runDownlineAlgorithm='on')
+        self.feeder = json.dumps({'tree': {'1': {'object': 'bus', 'name': '001'}}, 'attachments': {}})
+        (self.folder / 'output_downlineLoad.csv').write_text('bus,kw\n001,25\n')
+
+    def test_ambiguous_selection_and_stale_map_are_not_input_circuits(self):
+        (self.folder / 'color.omd').write_text(self.feeder)
+        with self.assertRaisesRegex(ValueError, 'feeder'):
+            hostingCapacity._feederOmd(self.folder, {'feederName1': 'missing'})
+        for name in ('a', 'b'):
+            (self.folder / f'{name}.omd').write_text(self.feeder)
+        with self.assertRaisesRegex(ValueError, 'feeder'):
+            hostingCapacity._feederOmd(self.folder, {})
+        self.assertEqual(hostingCapacity._feederOmd(self.folder, {'feederName1': 'b'}).name, 'b.omd')
+
+    def test_input_named_color_survives_map_generation(self):
+        path = self.folder / 'color.omd'
+        path.write_text(self.feeder)
+        (self.folder / 'other.omd').write_text(self.feeder.replace('001', 'other'))
+        output = {}
+        hostingCapacity.hostingCapacityMap(self.folder, dict(self.inputs, feederName1='color'), output)
+        self.assertEqual(path.read_text(), self.feeder)
+        self.assertIn('001,25', output['hostingCapacityMap'])
+
+    def test_only_first_active_report_has_a_default_coloring(self):
+        (self.folder / 'circuit.omd').write_text(self.feeder)
+        (self.folder / 'colorByModelBased.csv').write_text('bus,max_kw\n001,10\n')
+        inputs = dict(self.inputs, runModelBasedAlgorithm='on')
+        hostingCapacity.hostingCapacityMap(self.folder, inputs, {})
+        color = self.folder / 'color.omd'
+        files = json.loads(color.read_text())['attachments']['coloringFiles']
+        self.assertEqual(files['colorByModelBased.csv']['colorOnLoadColumnIndex'], '1')
+        self.assertNotIn('colorOnLoadColumnIndex', files['output_downlineLoad.csv'])
+        hostingCapacity.hostingCapacityMap(self.folder, self.inputs, {})
+        files = json.loads(color.read_text())['attachments']['coloringFiles']
+        self.assertEqual(list(files), ['output_downlineLoad.csv'])
+        self.assertEqual(files['output_downlineLoad.csv']['colorOnLoadColumnIndex'], '1')

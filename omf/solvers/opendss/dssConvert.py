@@ -424,6 +424,11 @@ def _extend_with_exc(from_d, to_d, exclude_list):
 	good_items = {k: from_d[k] for k in from_d if k not in exclude_list}
 	to_d.update(good_items)
 
+def _busConnections(value):
+	"""Read a DSS bus array without splitting quoted bus names at spaces or commas."""
+	return re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", value.strip('[]() '))
+
+
 def _splitBus(connection):
 	"""Keep the optional node suffix intact, including an explicit grounded neutral."""
 	bus, dot, nodes = connection.strip('"\'').partition('.')
@@ -468,8 +473,7 @@ def evilDssTreeToGldTree(dssTree):
 					_extend_with_exc(ob, stuff, ['object','bus1','bus2','!CMD'])
 				elif 'buses' in ob:
 					#transformer-like object.
-					bb = ob['buses']
-					bb = re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", bb.strip('[]() '))
+					bb = _busConnections(ob['buses'])
 					b1 = bb[0]
 					fro, froCode = _splitBus(b1)
 					b2 = bb[1]

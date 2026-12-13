@@ -73,7 +73,7 @@ __Notes:__
 #### _rollUpLoadTransformer_
 Multiple loads connect to a transformer. The transformer is removed and its losses captured in the load’s demand through an approximate method.  
 __Process:__
-* Load kw increased by 2.5%
+* Load kW increased by 2.5%, with total kvar preserved
 * kv is set to transformer primary winding voltage
 * Connections are adjusted
 * Phases are corrected
@@ -81,7 +81,8 @@ __Process:__
 * Ensures no other elements being disconnected from bus
 
 __Notes:__
-* This method does not check for regulators or other devices associated with the transformer being removed. This is reasonable because load-serving transformers are rarely voltage controlled by regulators.
+* The method keeps transformers referenced by regulators, monitors or later edits. It also keeps transformers with a separate tertiary bus or loads that would lose their phase imbalance.
+* Loads with different time profiles or load models stay separate. Set `combine_loads=False` to keep all loads separate.
 
 
 
