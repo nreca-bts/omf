@@ -124,7 +124,7 @@ Below the grid:
    - BAU operating revenue (7.A.1.b) = sum of monthly Total Revenue + Other Electric Revenue.
    - Solar-case operating revenue = BAU revenue - retail rate x S + residential member-months x penetration x solar service charge.
    - Residential revenue used for the diagram and bills is calculated from the rate, not taken from the Residential Revenue row: retail rate x residential kWh + member-months x customer service charge. In the solar case non-solar members get (1 - penetration) of this. Solar members pay retail rate x net purchases + member-months x penetration x (customer service charge + solar service charge).
-   - C&I revenue = sum of Total Revenue - sum of Residential Revenue + Other Electric Revenue.
+   - C&I revenue = sum of Total Revenue - sum of Residential Revenue. Other Electric Revenue has its own line in the diagram.
 6. **Average monthly bills.** Non-solar members: non-solar residential revenue / (member-months x (1 - penetration)). Solar members: retail rate x net purchases / (member-months x penetration) + customer service charge + solar service charge + solar LCOE x S / (member-months x penetration). A class with no members displays N/A. At 0% adoption, the non-solar bill equals the BAU bill.
 7. **Form 7 Part A.** 7.A.11 = sum of lines 2 to 10; 7.A.19 = line 11 + lines 12 to 18; 7.A.20 = line 1 - line 19; 7.A.28 = line 20 + lines 21 to 27.
 8. **Cost of service.** Total cost of electric service (7.A.19) / total kWh sold, for each case. The solar case displays N/A when net sales are zero or negative.
@@ -137,7 +137,7 @@ Below the grid:
 - **Power cost at average energy cost.** Avoided purchases are valued at A.3.b / L.5.c. Demand, capacity and transmission charges, and the time of day of solar output, are not modeled.
 - **Non-power costs fixed.** Distribution, administrative, depreciation, interest and tax lines do not change with solar.
 - **PV design.** The form models a fixed roof-mounted array with one representative tilt, azimuth and loss factor for all participating members.
-- Annual purchased energy, annual energy sales and total residential customer-months must each be positive.
+- Annual purchased energy, annual energy sales and total residential customer-months must each be positive. Each month needs a nonnegative customer count and residential kWh between zero and total kWh sold.
 - **Residential Revenue row.** The monthly Residential Revenue inputs affect only the C&I revenue (total minus residential) and the Monthly Data Table. Residential revenue in the diagram and the bills is recalculated from the retail rate and customer service charge. The report flags any difference of at least one cent between modeled and entered residential revenue. The raw `dollarAllBal` is positive when modeled receipts exceed the sum of power costs, non-power costs and margins from Form 7.
 - **Weather.** Results use a single typical meteorological year. Each run downloads weather from the NLR developer API, so an internet connection is required; if the request fails the run stops with an error that begins "nlr_get_nsrdb_data() :: API Request Failed" and gives the HTTP status code.
 
