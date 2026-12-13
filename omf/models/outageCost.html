@@ -26,6 +26,11 @@
 		left: 0.0%;
 		top: 0.0%;
 		}
+		#annualOutages p, #annualOutages details { margin: 12px 16px; line-height: 1.5; }
+		#annualOutages summary { cursor: pointer; }
+		#annualOutages table { width: 100%; font-variant-numeric: tabular-nums; }
+		#annualOutages td, #annualOutages th { padding: 8px; text-align: right; }
+		#annualOutages th[rowspan] { text-align: left; }
 	</style>
 </head>
 <body>
@@ -193,6 +198,26 @@
 					<option value="6" {{ 'selected' if allInputDataDict.depDist == '6' }}>Location</option>
 				</select>
 			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Annual reliability and interruption costs</p>
+			</div>
+			<hr>
+			<div class="shortInput">
+				<label for="reportYear">Report year</label>
+				<input type="text" id="reportYear" name="reportYear" pattern="[0-9]{4}" placeholder="Latest year in outage data" value="{{ allInputDataDict.reportYear }}">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="majorDayThreshold">Major-event threshold (min/customer)
+					<span class="classic">Leave blank to estimate from daily SAIDI in the five preceding years. Enter a positive utility threshold to override.</span></label>
+				<input type="number" id="majorDayThreshold" name="majorDayThreshold" min="0" step="any" placeholder="IEEE 1366, 2.5 beta" value="{{ allInputDataDict.majorDayThreshold }}">
+			</div>
+			<p>Enter the rates you use to value customer interruptions. Leave all three blank to omit costs.</p>
+			{% for key, label in [('sustainedCost', 'Sustained ($/customer interruption)'), ('hourlyCost', 'Sustained ($/customer-hour)'), ('momentaryCost', 'Momentary ($/customer interruption)')] %}
+			<div class="shortInput">
+				<label for="{{ key }}">{{ label }}</label>
+				<input type="number" id="{{ key }}" name="{{ key }}" min="0" step="any" placeholder="Optional" value="{{ allInputDataDict[key] }}">
+			</div>
+			{% endfor %}
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -207,6 +232,52 @@
 		<div id="flisrStatsCalc" class="tightContent">
 			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
+		{% set annual = allOutputDataDict.get('reliability', {}).get('annual') %}
+		{% if annual %}
+		<p class="reportTitle">Annual reliability and interruption costs for {{ annual.year }}</p>
+		<div id="annualOutages" class="tightContent">
+			{% if annual.threshold is none %}
+			<p>Major-event days could not be classified. Supply a utility threshold or at least two days with positive SAIDI in the five preceding years.</p>
+			{% else %}
+			<p><strong>{{ annual.majorDays | length }} major-event days.</strong>
+				Daily SAIDI must exceed {{ '%.6g' | format(annual.threshold) }} minutes per customer.
+				{% if annual.manual %}You supplied this threshold.
+				{% else %}The IEEE 1366 2.5 beta estimate uses {{ annual.positiveDays }} days with positive SAIDI in {{ annual.historyYears | join(', ') }}.
+				{% if annual.historyYears | length < 5 %}This estimate is provisional because fewer than five years are represented.{% endif %}
+				{% endif %}
+				Both cases use the dates identified from recorded outages.</p>
+			{% if annual.majorDays %}
+			<details><summary>Show dates and recorded daily SAIDI</summary>
+				<table><thead><tr><th>Outage start date</th><th>Minutes per customer</th></tr></thead><tbody>
+				{% for date, value in annual.majorDays.items() %}
+				<tr><td>{{ date }}</td><td>{{ '%.6g' | format(value) }}</td></tr>
+				{% endfor %}
+				</tbody></table>
+			</details>
+			{% endif %}
+			{% endif %}
+			<table>
+				<thead><tr><th>Days</th><th>Case</th><th>SAIDI<br>min/customer</th><th>SAIFI<br>per customer</th><th>Sustained<br>customer-hours</th>
+					{% if annual.priced %}<th>Cost</th><th>Avoided cost</th>{% endif %}</tr></thead>
+				<tbody>
+				{% for scope, name in [('allDays', 'All days'), ('excludingMajorDays', 'Without major events')] if scope in annual %}
+				{% for key, label in [('recorded', 'Recorded'), ('flisr', 'FLISR')] %}
+				{% set row = annual[scope][key] %}
+				<tr>
+					{% if loop.first %}<th rowspan="2">{{ name }}</th>{% endif %}
+					<td>{{ label }}</td><td>{{ row.SAIDI }}</td><td>{{ row.SAIFI }}</td><td>{{ '%.2f' | format(row.customerHours) }}</td>
+					{% if annual.priced %}
+					<td>${{ '{:,.2f}'.format(row.cost) }}</td>
+					<td>{% if key == 'flisr' %}${{ '{:,.2f}'.format(annual[scope].avoidedCost) }}{% else %}—{% endif %}</td>
+					{% endif %}
+				</tr>
+				{% endfor %}
+				{% endfor %}
+				</tbody>
+			</table>
+			{% if annual.priced %}<p>Estimated costs use your rates. Blank rates count as zero. Avoided costs exclude switching and equipment expenses.</p>{% endif %}
+		</div>
+		{% endif %}
 		<p class="reportTitle">Outage Timeline for Input Data</p>
 		<div id="timeline" class="tightContent">
 			<div id="timelineChart" style="width:1000px"></div>

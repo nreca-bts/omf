@@ -2,7 +2,7 @@
 
 The outageCost model compares recorded feeder reliability with a switching estimate for fault location, isolation and service restoration (FLISR). It reports interruption indices, a timeline and a filterable outage map. It can also generate synthetic faults from the historical records.
 
-The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. It calculates no dollar costs.
+The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. The annual report uses your interruption rates to estimate costs before and after switching. It also compares reliability with and without major-event days.
 
 ## Walkthrough
 
@@ -28,7 +28,7 @@ FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. Th
 
 ### Inputs
 
-All inputs are under **Model Specifications**.
+The **Annual reliability and interruption costs** fields are optional. Leaving them blank preserves the all-years reliability tables and adds a screen for the latest year.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
@@ -39,6 +39,11 @@ All inputs are under **Model Specifications**.
 | Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). Generated faults get their timeline only with `0` or `2`. |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Enter the feeder customer count as a positive integer. The model uses this count for SAIDI, SAIFI, MAIFI and ASAI. |
 | Sustained Threshold (s) (`sustainedOutageThreshold`) | 200 | seconds | Enter a nonnegative value. Decimals are allowed. Longer outages count as sustained. Outages at or below the threshold count as momentary. |
+| Report year (`reportYear`) | Latest start year | year | A year with recorded outage starts. The annual comparison uses only that year. |
+| Major-event threshold (`majorDayThreshold`) | Estimate from prior years | min/customer | Supply a positive utility threshold or leave blank for the IEEE 1366 2.5 beta method. |
+| Sustained interruption (`sustainedCost`) | Blank | $/customer interruption | One fixed charge for each affected customer in a sustained outage. |
+| Sustained time (`hourlyCost`) | Blank | $/customer-hour | Additional cost for the full duration of sustained interruptions. |
+| Momentary interruption (`momentaryCost`) | Blank | $/customer interruption | One charge for each affected customer in a momentary outage. |
 | Cause Filter (`causeFilter`) | 0 | - | Map only. `0` shows all causes. Any other value shows only outages whose Cause matches it exactly, for example `bird`. |
 | Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also limits fault placement to feeder lines of the selected types with outage history. |
 | Fault Type Filter (`faultTypeFilter`) | All Faults (`All`) | - | Map only. Shows only outages with this GridLAB-D fault code, for example `SLG-A`, `DLG-BC`, `LL-AB`, `TLG`, `OC-A`, `OC2-AB` or `OC3`. |
@@ -120,6 +125,18 @@ Let *N* be the customer count and *Y* the number of distinct calendar years in t
 
 A 10-minute sustained outage affecting 20 meters contributes 200 customer-minutes and 20 sustained customer interruptions. ASAI counts 525,600 minutes for each ordinary year and 527,040 for each leap year. The model rounds each final index to five decimal places.
 
+### Annual cost and major-event comparison
+
+The report year is the year an interruption **starts**. Assign all of its minutes to that date, even if service returns after midnight. The daily SAIDI is the sustained customer-minutes for that day divided by the number of customers.
+
+For an automatic threshold, take the natural logarithms of the **positive** daily SAIDI values in the five calendar years immediately before the report year. The IEEE 1366 2.5 beta threshold is exp(mean + 2.5 × sample standard deviation) of those logs. The report shows which years contributed data. An estimate with fewer than five years represented is provisional. With fewer than two positive days the report omits the adjusted comparison. Enter a utility threshold to analyze a single year such as the example.
+
+A major-event day has a recorded daily SAIDI **strictly above** the threshold. Expand the list to see the dates and values. The adjusted rows remove the same dates from both cases and keep the full customer count. The timeline still groups outages by finish date. The all-years tables keep every day.
+
+The annual cost is the sum of the three rates multiplied by sustained customer interruptions, sustained customer-hours and momentary customer interruptions, respectively. All rates must be nonnegative. Unspecified rates count as zero once a rate is entered. With all rates blank, dollar amounts are hidden. Avoided cost is the recorded estimate minus the FLISR estimate.
+
+For example, at $5 per sustained interruption and $8 per customer-hour, an hour-long outage affecting two customers costs $26. Restoring one of the two immediately avoids $13. These are estimated customer costs. They exclude switching expenses and capital costs.
+
 ### FLISR comparison
 
 The model estimates restoration independently for each fault. It reuses the result for repeated faults on the same line within a run.
@@ -146,9 +163,9 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 
 ## Assumptions and Limitations
 
-- No cost is calculated, despite the model name.
+- The dollar comparison depends on the supplied rates. It excludes synthetic faults.
 - Number of Customers is entered by hand. It is not counted from the feeder.
-- No major-event-day exclusion or other IEEE 1366 adjustments are applied.
+- The major-event screen assumes complete reporting and one constant customer count. Check for missing years or partial history before using it for regulatory reporting.
 - The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.
 - FLISR estimates connectivity only. It assumes immediate switching, with no power flow, voltage checks or thermal limits. Interpret the comparison as a screening estimate.
 - The example includes numeric meter lists that do not match feeder meter names and two rows listing `earthquake` in the meter column. The model retains those entries as interruptions in both tables. Check meter identifiers before interpreting the results.

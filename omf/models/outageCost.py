@@ -22,7 +22,7 @@ from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-tooltip = 'outageCost calculates reliability metrics and creates a leaflet graph based on data from an input csv file.'
+tooltip = 'Compare recorded reliability and customer interruption costs with a switching estimate, screen for major-event days and map outages.'
 modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
@@ -624,33 +624,116 @@ def _meters(value):
 	return [] if pd.isna(value) else str(value).split()
 
 
-def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
-	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
-	customers = float(numberOfCustomers)
+def _dailyOutages(mc, sustainedOutageThresholdSeconds):
+	"""Assign each interruption and its entire duration to its start date."""
 	threshold = float(sustainedOutageThresholdSeconds)
-	if not customers.is_integer() or customers <= 0:
-		raise ValueError('Number of customers must be a positive integer.')
 	if not math.isfinite(threshold) or threshold < 0:
 		raise ValueError('The sustained outage threshold must be nonnegative and finite.')
-	if mc.empty:
-		return 0, 0, 0, 0, 0
-
 	start = pd.to_datetime(mc['Start'])
 	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
 	if seconds.isna().any() or (seconds < 0).any():
 		raise ValueError('Each outage needs a start and a finish at or after the start.')
-	years = set(start.dt.year)
+	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
+	sustained = counts.where(seconds > threshold, 0)
+	return pd.DataFrame({'interruptions': sustained, 'momentary': counts - sustained,
+		'minutes': seconds * sustained / 60}).groupby(start.dt.normalize()).sum()
+
+
+def _customers(numberOfCustomers):
+	customers = float(numberOfCustomers)
+	if not customers.is_integer() or customers <= 0:
+		raise ValueError('Number of customers must be a positive integer.')
+	return customers
+
+
+def _indices(daily, customers, years):
+	"""Keep the original customer-years even when every interruption is excluded."""
 	customerYears = customers * len(years)
 	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
-	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
-	sustained = seconds > threshold
-	interruptions = counts[sustained].sum()
-	minutes = (seconds[sustained] * counts[sustained]).sum() / 60
+	interruptions = daily.interruptions.sum()
+	minutes = daily.minutes.sum()
 	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
 	metrics = (minutes / customerYears, interruptions / customerYears,
 		minutes / interruptions if interruptions else 0, 1 - minutes / customerMinutes,
-		counts[~sustained].sum() / customerYears)
+		daily.momentary.sum() / customerYears)
 	return tuple(round(float(value), 5) for value in metrics)
+
+
+def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
+	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
+	customers = _customers(numberOfCustomers)
+	if mc.empty:
+		return 0, 0, 0, 0, 0
+	daily = _dailyOutages(mc, sustainedOutageThresholdSeconds)
+	return _indices(daily, customers, set(daily.index.year))
+
+
+def _rate(inputs, key, label):
+	raw = str(inputs.get(key, '')).strip()
+	if not raw:
+		return None
+	try:
+		value = float(raw)
+	except ValueError:
+		value = math.nan
+	if not math.isfinite(value) or value < 0:
+		raise ValueError(f'{label} must be a finite, nonnegative number.')
+	return value
+
+
+def _annualReport(recorded, switched, customers, inputs):
+	"""Screen one year against prior years, using the same dates in both cases."""
+	yearText = str(inputs.get('reportYear', '')).strip()
+	if not yearText:
+		year = int(recorded.index.year.max())
+	elif len(yearText) == 4 and yearText.isdecimal() and int(yearText) in recorded.index.year:
+		year = int(yearText)
+	else:
+		raise ValueError('Report year must be a year with outage starts in the file.')
+	threshold = _rate(inputs, 'majorDayThreshold', 'Major-event threshold')
+	if threshold == 0:
+		raise ValueError('Major-event threshold must be positive or blank.')
+	manual = threshold is not None
+	history = recorded[(recorded.index.year >= year - 5) & (recorded.index.year < year)]
+	positive = history.minutes[history.minutes > 0] / customers
+	if not manual and len(positive) >= 2:
+		# IEEE 1366 2.5 beta method. A constant history needs no log/exp round trip.
+		logs = np.log(positive)
+		threshold = float(positive.iloc[0]) if positive.nunique() == 1 else math.exp(logs.mean() + 2.5 * logs.std(ddof=1))
+	current = recorded[recorded.index.year == year]
+	dailySaidi = current.minutes / customers
+	major = dailySaidi[dailySaidi > threshold] if threshold is not None else None
+	rates = [_rate(inputs, key, label) for key, label in (
+		('sustainedCost', 'Sustained interruption cost'), ('hourlyCost', 'Customer-hour cost'),
+		('momentaryCost', 'Momentary interruption cost'))]
+	priced = any(rate is not None for rate in rates)
+	fixed, hourly, momentary = (rate or 0 for rate in rates)
+
+	def case(days):
+		out = dict(zip(_METRIC_UNITS, _indices(days, customers, [year])))
+		out.update(sustained=int(days.interruptions.sum()), customerHours=float(days.minutes.sum() / 60),
+			momentary=int(days.momentary.sum()))
+		if priced:
+			cost = out['sustained'] * fixed + out['customerHours'] * hourly + out['momentary'] * momentary
+			if not math.isfinite(cost):
+				raise ValueError('Reduce the interruption rates. The total cost is too large.')
+			out['cost'] = cost
+		return out
+
+	def compare(days):
+		base, flisr = case(days), case(switched.loc[days.index])
+		result = {'recorded': base, 'flisr': flisr}
+		if priced:
+			result['avoidedCost'] = base['cost'] - flisr['cost']
+		return result
+
+	report = dict(year=year, threshold=threshold, manual=manual, priced=priced,
+		historyYears=sorted(map(int, history.index.year.unique())), positiveDays=len(positive),
+		allDays=compare(current))
+	if major is not None:
+		report['majorDays'] = {date.date().isoformat(): float(value) for date, value in major.items()}
+		report['excludingMajorDays'] = compare(current.drop(major.index))
+	return report
 
 
 def _afterFlisr(mc, pathToOmd, pathToTieLines):
@@ -698,7 +781,7 @@ def _metricsHtml(metrics):
 	return f'<table><thead><tr>{headings}</tr></thead><tbody><tr>{values}</tr></tbody></table>'
 
 
-def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData, numberOfCustomers, sustainedOutageThreshold, causeFilter, componentTypeFilter, faultTypeFilter, timeMinFilter, timeMaxFilter, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter, gridLinesStr, faultsGeneratedStr, test, depDist, pathToTieLines):
+def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData, numberOfCustomers, sustainedOutageThreshold, causeFilter, componentTypeFilter, faultTypeFilter, timeMinFilter, timeMaxFilter, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter, gridLinesStr, faultsGeneratedStr, test, depDist, pathToTieLines, reportInputs=None):
 	"""Calculate reliability metrics and plot the faults and timeline."""
 	if not workDir:
 		workDir = tempfile.mkdtemp()
@@ -708,11 +791,16 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	reliability = {}
 	metrics = flisrMetrics = 'Reliability metrics require outage rows with Start, Finish and Meters Affected.'
 	if {'Start', 'Finish', 'Meters Affected'}.issubset(mc.columns) and not mc.empty:
-		before = stats(mc, sustainedOutageThreshold, numberOfCustomers)
+		customers = _customers(numberOfCustomers)
+		recorded = _dailyOutages(mc, sustainedOutageThreshold)
+		years = set(recorded.index.year)
+		before = _indices(recorded, customers, years)
 		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines)
-		after = stats(adjusted, sustainedOutageThreshold, numberOfCustomers)
+		switched = _dailyOutages(adjusted, sustainedOutageThreshold)
+		after = _indices(switched, customers, years)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
-			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage}
+			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage,
+			'annual': _annualReport(recorded, switched, customers, reportInputs or {})}
 		metrics = _metricsHtml(reliability['baseline'])
 		flisrMetrics = _metricsHtml(reliability['flisr']) + (
 			f"<p>FLISR isolated {coverage['isolated']} faults. "
@@ -922,7 +1010,7 @@ def work(modelDir, inputDict):
 		inputDict['faultsGeneratedStr'],
 		inputDict['test'],
 		inputDict['depDist'],
-		pathToData1)
+		pathToData1, reportInputs=inputDict)
 	
 	outData['reliability'] = plotOuts['reliability']
 	outData['generationNote'] = plotOuts['generationNote']
@@ -956,6 +1044,11 @@ def new(modelDir):
 		'graphData': '1',
 		'numberOfCustomers': '192',
 		'sustainedOutageThreshold': '200',
+		'reportYear': '',
+		'majorDayThreshold': '',
+		'sustainedCost': '',
+		'hourlyCost': '',
+		'momentaryCost': '',
 		'causeFilter': '0',
 		'componentTypeFilter': 'overhead_line',
 		'faultTypeFilter': 'All',
