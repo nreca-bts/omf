@@ -2,3 +2,50 @@
     height: 35px;
     width: 35px;
 }
+.circuitActions {
+    display: flex;
+    gap: .25rem;
+    width: 100%;
+}
+
+.circuitActions button,
+#multiselectInsert button {
+    background: #216e46;
+    color: white;
+    border: none;
+    border-radius: var(--regularBorderRadius);
+    padding: .35rem .45rem;
+    font-size: 12px;
+    cursor: pointer;
+    flex: 1;
+}
+
+.circuitActions button:hover,
+#multiselectInsert button:hover {
+    background: #164b30;
+}
+
+#multiselectInsert:empty {
+    display: none;
+}
+
+#multiselectInsert {
+    background: white;
+    padding: .75rem;
+    width: min(220px, 48vw);
+    max-height: 60vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    display: grid;
+    gap: .4rem;
+    font-size: var(--regularFontSize);
+    border-radius: var(--regularBorderRadius);
+    box-shadow: 0 1px 5px #0006;
+    border-top: 4px solid #00baff;
+}
+
+#multiselectInsert select,
+#multiselectInsert input {
+    min-width: 0;
+    padding: .3rem;
+}

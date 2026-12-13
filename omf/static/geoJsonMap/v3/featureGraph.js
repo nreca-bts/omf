@@ -99,6 +99,33 @@ class FeatureGraph {
         return Object.values(this.#keyToFeature);
     }
 
+    /**
+     * Follow the recorded line orientation, including parent-to-child links.
+     * Lines are vertices too, so a trace can start on a line or reach its children.
+     * This is a structural trace, independent of switching states and power flow.
+     */
+    trace(start, direction) {
+        if (!['upstream', 'downstream'].includes(direction)) {
+            throw Error('Choose upstream or downstream.');
+        }
+        const [entry, exit] = direction === 'downstream' ? ['from', 'to'] : ['to', 'from'];
+        const reached = new Set([start]);
+        // Set iteration also visits newly added features. Loops and parallel lines need no recursion.
+        for (const feature of reached) {
+            const key = feature.getProperty('treeKey', 'meta');
+            if (feature.isLine()) {
+                reached.add(this.getObservable(this.getKey(feature.getProperty(exit), key)));
+            }
+            for (const neighbor of this.#graph.neighbors(key)) {
+                const line = this.getObservable(neighbor);
+                if (line.isLine() && this.getKey(line.getProperty(entry), neighbor) === key) {
+                    reached.add(line);
+                }
+            }
+        }
+        return reached;
+    }
+
     getObservers() {
         throw new UnsupportedOperationError();
     }

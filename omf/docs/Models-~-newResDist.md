@@ -9,14 +9,14 @@
 1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/newResDist.py` with a new model folder.
 2. The new model is filled with:
    - Feeder: the Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
-   - Outage data: `omf/static/testFiles/newResDist/input_previousOutageData.csv`, copied into the model folder.
-   - Critical Loads `load_001,load_004` and the cost defaults listed below.
-3. Click **Run Model**. The example's first outage names `line_20549`, which is absent from the Iowa feeder. The report explains why there are no outage voltages or cost estimates.
-4. To exercise the outage solve, use a CSV with the following illustrative first row. The 2,967 ft line gives estimates of $44,505 for undergrounding, $14,835 for vegetation clearance and $10,000 for a recloser. The example demonstrates the arithmetic. Check the actual line construction before using a rule match.
+   - A synthetic tree contact on the Iowa feeder, copied from `omf/static/testFiles/newResDist/input_iowaOutage.csv`.
+   - Critical Loads `load_1004,load_1005` and the cost defaults listed below.
+3. Click **Run Model**. OpenDSS disables the 638 ft overhead line `l_1002_1004` and exports the resulting bus voltages. The report estimates $9,570 for undergrounding, $3,190 for vegetation clearance and $10,000 for a recloser. These are separate options. The model does not simulate their benefits.
+4. To try a different outage, edit or replace the CSV. The example contains the three required columns.
 
 ```csv
 component_name,component_type,cause_of_outage
-l_1001_1002,line,tree
+l_1002_1004,overhead_line,tree
 ```
 
 ### Inputs
@@ -26,8 +26,8 @@ l_1001_1002,line,tree
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | iowa240.clean.dss | - | The feeder stored with the model. It is converted to an OpenDSS circuit (`circuit.dss`). |
-| Outage Data Input File (`outageDataFileName`, display name in `outageUIDisplay`) | input_previousOutageData.csv | - | CSV of past outages. Format below. Only the first row is used. |
-| Critical Loads (`criticalLoads`) | load_001,load_004 | comma-separated load names | Reserved for future critical load analysis. |
+| Outage Data Input File (`outageDataFileName`, display name in `outageUIDisplay`) | input_iowaOutage.csv | - | CSV of past outages. Format below. Only the first row is used. |
+| Critical Loads (`criticalLoads`) | load_1004,load_1005 | comma-separated load names | Reserved for future critical load analysis. |
 
 **Financial Specs**
 
@@ -43,7 +43,7 @@ Undergrounding and vegetation clearance use the line length in feet times the re
 
 ### Input file formats
 
-**Outage Data Input File (.csv).** One row per outage, with this header (taken from the example file; the code reads only `component_name`, `component_type` and `cause_of_outage`):
+**Outage Data Input File (.csv).** Use one row per outage. The model reads only `component_name`, `component_type` and `cause_of_outage`. Older studies can keep the extra columns shown below.
 
 ```
 outage_id,component_name,component_type,component_location,component_age,last_vegetation_trim,meters_affected,time_of_outage_start,time_of_outage_end,cause_of_outage
@@ -58,13 +58,13 @@ outage_id,component_name,component_type,component_location,component_age,last_ve
 - `time_of_outage_start`, `time_of_outage_end`: date and time (YYYY-MM-DD HH:MM:SS).
 - `cause_of_outage`: the outage cause. The mitigation rules recognize `vegetation_contact`, `wildlife`, `equipment_failure`, `above-ground weather`, `underground weather` and `scheduled_maintenance`.
 
-The second row of the example file `omf/static/testFiles/newResDist/input_previousOutageData.csv`:
+The older example in `omf/static/testFiles/newResDist/input_previousOutageData.csv` includes this second row.
 
 ```
 2,line_72108,underground_line,-102.763832596 32.990052702,16,2020-10-04,1 2 3 4 5 6 7,2000-12-03 14:13:00,2000-12-03 14:15:00,earthquake
 ```
 
-The example lines `line_20549` and `line_72108` are absent from Iowa 240. The example critical loads `load_001` and `load_004` also differ from Iowa load names such as `load_1003`.
+To check the unmatched case, select the older example and run again. Its first row names `line_20549`, which is absent from Iowa 240. The report identifies the mismatch and leaves costs unavailable. A saved study keeps its own CSV until you replace it.
 
 ### Outputs
 

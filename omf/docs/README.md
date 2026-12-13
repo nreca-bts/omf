@@ -10,37 +10,30 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [**Using model file inputs**](./Other-~-File-Inputs.md): choose, view, edit and clear the data files a model reads.
 * A [**video overview**](https://drive.google.com/file/d/1vBv2nmYjUtIiBgowrpg0An68QHd0p3GL/view) of the OMF.
 
-### Details on the Decision Models in the OMF
+### Models available from New Model
+
+Choose a question on the home page to start a featured study. The **New Model** menu also offers the full list below.
 
 * [anomalyDetector](./Models-~-anomalyDetector.md)
 * [circuitRealTime](./Models-~-circuitRealTime.md)
 * [commsBandwidth](./Models-~-commsBandwidth.md)
 * [cvrDynamic](./Models-~-cvrDynamic.md)
-* [cyberInverters](./Models-~-cyberInverters.md)
 * [demandResponse](./Models-~-demandResponse.md)
 * [derInterconnection](./Models-~-derInterconnection.md)
-* [derUtilityCost](./Models-~-derUtilityCost.md)
-* [disaggregation](./Models-~-disaggregation.md)
 * [evInterconnection](./Models-~-evInterconnection.md)
-* [evRange](./Models-~-evRange.md)
 * [forecastLoad](./Models-~-forecastLoad.md)
 * [gridlabMulti](./Models-~-gridlabMulti.md)
 * [hostingCapacity](./Models-~-hostingCapacity.md)
 * [hostingExpansion](./Models-~-hostingExpansion.md)
 * [microgridDesign](./Models-~-microgridDesign.md)
-* [networkStructure](./Models-~-networkStructure.md)
-* [newResDist](./Models-~-newResDist.md)
 * [outageCost](./Models-~-outageCost.md)
 * [phaseBalance](./Models-~-phaseBalance.md)
 * [phaseId](./Models-~-phaseId.md)
 * [pvWatts](./Models-~-pvWatts.md)
-* [resilientCommunity](./Models-~-resilientCommunity.md)
-* [restoration](./Models-~-restoration.md)
 * [rfCoverage](./Models-~-rfCoverage.md)
 * [smartSwitching](./Models-~-smartSwitching.md)
 * [solarCashflow](./Models-~-solarCashflow.md)
 * [solarConsumer](./Models-~-solarConsumer.md)
-* [solarDisagg](./Models-~-solarDisagg.md)
 * [solarEngineering](./Models-~-solarEngineering.md)
 * [solarFinancial](./Models-~-solarFinancial.md)
 * [storagePeakShave](./Models-~-storagePeakShave.md)
@@ -49,8 +42,22 @@ The OMF has an easy-to-use web frontend. You can run it yourself or use the free
 * [vbatDispatch](./Models-~-vbatDispatch.md)
 * [voltageDrop](./Models-~-voltageDrop.md)
 * [weatherPull](./Models-~-weatherPull.md)
-* [wildfireAnticipation](./Models-~-wildfireAnticipation.md)
 * [workPlan](./Models-~-workPlan.md)
+
+### Models outside the New Model menu
+
+These guides cover existing studies and development work. Some models require additional software or have limited functionality. Check the guide before using their results.
+
+* [cyberInverters](./Models-~-cyberInverters.md)
+* [derUtilityCost](./Models-~-derUtilityCost.md)
+* [disaggregation](./Models-~-disaggregation.md)
+* [evRange](./Models-~-evRange.md)
+* [networkStructure](./Models-~-networkStructure.md)
+* [newResDist](./Models-~-newResDist.md)
+* [resilientCommunity](./Models-~-resilientCommunity.md)
+* [restoration](./Models-~-restoration.md)
+* [solarDisagg](./Models-~-solarDisagg.md)
+* [wildfireAnticipation](./Models-~-wildfireAnticipation.md)
 * [wteFeasibility](./Models-~-wteFeasibility.md)
 
 ### Other Tools in the OMF

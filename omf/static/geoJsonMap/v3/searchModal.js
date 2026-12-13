@@ -18,6 +18,7 @@ class SearchModal {
     #nodeDropdownDiv;   // - A DropdownDiv instance
     #observables;       // - An array of ObservableInterface instances (i.e. components) or an array containing a FeatureGraph
     #removed;           // - Whether this SearchModal instance has already been deleted
+    #refreshPending = false;
     #searchResults;     // - An array of all of the ObservableInterface instances that matched the search. This is necessary to build additional functionality (e.g. coloring, etc.)
     static searchModal = null;
     static componentModal = null;
@@ -133,7 +134,14 @@ class SearchModal {
         if (typeof namespace !== 'string') {
             throw TypeError('The "namespace" argument must be a string.');
         }
-        this.refreshContent();
+        // A bulk edit can update thousands of features. Rebuild the list of keys only once.
+        if (!this.#refreshPending) {
+            this.#refreshPending = true;
+            queueMicrotask(() => {
+                this.#refreshPending = false;
+                if (!this.#removed) this.refreshContent();
+            });
+        }
     }
 
     // ****************************
@@ -206,6 +214,16 @@ class SearchModal {
         const div = document.createElement('div');
         div.append(searchButton);
         div.append(resetButton);
+        if (this.#observables[0] instanceof FeatureGraph) {
+            const select = new IconLabelButton({text: 'Select results', tooltip: 'Select matching nodes and lines on the map'});
+            select.button.classList.add('-green');
+            select.button.querySelector('.label').classList.add('-white');
+            select.button.addEventListener('click', () => {
+                this.#search();
+                this.#controller.selection.select(this.#searchResults);
+            });
+            div.append(select.button);
+        }
         propTable.insertTBodyRow({elements: [div], colspans: [5]});
         if (this.#propTable === null) {
             this.#propTable = propTable;

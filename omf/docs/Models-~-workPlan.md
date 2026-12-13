@@ -18,6 +18,12 @@ The model assists the engineer; it does not replace the study. As the bulletin s
 
 With the defaults the model lists three CWP projects for 2028 costing $521,098: two reconductoring runs totaling 2.26 miles and one voltage project. It lists four long-range projects for 2034 costing $835,150, because by 2046 the substation transformer reaches 131% of nameplate and the three substation regulators reach 116% to 122%. The 6 MW data center on bus3118 enters service at 113.8 V in 2028 and reaches 112.8 V by 2046. The example is illustrative: its new loads are far larger than the feeder's base load, and the unit costs are placeholders.
 
+### Comparing construction and long-range plans
+
+Use **Long-Range Growth** to change the growth rate after the CWP. With the example's 2% growth through 2030, entering 0 holds the existing load at its 2030 level. The grain plant still adds its full 3 MW in 2034. Compare the results with the original forecast to see whether the timing or size of the substation upgrade changes.
+
+To check funding, enter **2** for Years per Project and **250000** for Annual Budget. Leave both financial rates at zero. The three projects due in 2028 now draw on both the 2027 and 2028 budgets. The annual shortfalls together total $21,098 in the CWP. The engineering need dates stay the same. A long-range project can also require CWP funds if work must begin before the CWP ends.
+
 ### Inputs
 
 | Input | Default | Units | Description |
@@ -25,6 +31,7 @@ With the defaults the model lists three CWP projects for 2028 costing $521,098: 
 | Circuit (Open Editor button; `feederName1`) | `iowa240.clean.dss` | - | The OpenDSS circuit. Its loads must equal the base-year peak. The model runs only on OpenDSS feeders. If OpenDSS reports a circuit compilation error, the study stops to avoid projecting loads on a partially loaded circuit. |
 | Base Year (`baseYear`) | 2026 | year | The year whose peak the circuit's loads represent. |
 | Load Growth (%/yr) (`loadGrowth`) | 2 | %/year | Compound yearly growth of every existing load, from the RUS-approved power requirements study (load forecast). Growth may be as low as -100%. |
+| Long-Range Growth (`longRangeGrowth`) | blank | %/year | Growth of existing loads after the CWP, starting from the last CWP peak. Leave blank to continue the original rate. The minimum is -100%. |
 | CWP Years (`cwpYears`) | 4 | years | Projects needed in the years after the base year up to this many are labeled CWP; later ones are labeled Long-range. |
 | Long-Range Years (`projectionLength`) | 20 | years | The last study year, counted from the base year. |
 | New Loads File (`newLoadsDataFileName`; name shown in `newLoadsUIDisplay`) | `input_newLoads.csv` | - | Optional known new loads. See Input file formats. Clear it to study load growth alone. |
@@ -36,6 +43,10 @@ With the defaults the model lists three CWP projects for 2028 costing $521,098: 
 | Reconductor ($/mile) (`reconductorCost`) | 200000 | $/mile | Installed cost of reconductoring. A placeholder: use your historical average, net of contributions. |
 | Transformer ($/kVA) (`transformerCost`) | 50 | $/kVA | Installed cost of a replacement substation transformer. A placeholder. |
 | Regulator ($ each) (`regulatorCost`) | 70000 | $ | Installed cost of a regulator bank. A placeholder. |
+| Years per Project (`constructionYears`) | 1 | years | Positive whole number of annual payments ending in the year the project is needed. |
+| Cost Escalation (`costEscalation`) | 0 | %/year | Annual change in construction prices relative to the base year. Must exceed -100%. |
+| Discount Rate (`discountRate`) | 0 | %/year | Nominal annual rate used to compute the present worth of year-end payments. Must exceed -100%. |
+| Annual Budget (`annualBudget`) | blank | $/year | Available funds in whole dollars per year. Enter 0 to model no funding. Leave blank to omit the comparison. |
 
 The loading limits are the values Bulletin 1724D-101B recommends. Its 2012 revision ties the voltage-drop criterion to ANSI C84.1 instead of a fixed 8 V, so confirm all criteria with your GFR.
 
@@ -55,8 +66,10 @@ The load connects to every phase present at the bus, at the bus's voltage. If an
 ### Outputs
 
 - **Notes.** The study basis (growth, CWP years and the long-range end), a reminder that costs are placeholders and that a licensed PE must review the study, and any of these when they apply: nothing fails; primary lines without a stated ampacity were skipped; distribution transformers and secondaries were not checked; some lines have no length units, so their cost is blank; high voltage is listed but not priced; primary voltages fell below 114 V; the circuit exports power at the base-year peak; the power flow stopped converging.
-- **Summary.** Feeder, base year, circuit kW at the base-year peak, growth, and the number and cost of CWP and long-range projects.
-- **First-Pass Projects.** Year needed, plan (CWP or Long-range), suggested RUS code, element, action with its minimum rating, quantity, unit, cost and the justification (worst value against the limit). Also saved as `output_projects.csv`.
+- **Summary.** Feeder, base year, circuit kW at the base-year peak, both growth rates, project counts and costs in base-year dollars. The year each project is needed determines its plan.
+- **First-Pass Projects.** Year needed, plan, suggested RUS code, element, action, quantity, unit, base cost, justification, construction start year, total spending and present worth. Also saved as `output_projects.csv`.
+- **Funding by Payment Period.** When projects span several years, financial rates are nonzero or a budget is supplied, this table totals payments in each planning period. The shortfalls add up year by year. Unused funds in one year do not cover an earlier or later gap.
+- **Annual Construction Spending.** Projects starting, active and due in each year, including those spanning the CWP boundary. Each row shows costs in base-year dollars, payment-year estimates, present worth, budget, shortfall and the count of projects with no price. A missing price leaves the affected year and period costs and shortfalls blank. Also saved as `output_construction.csv`.
 - **Cost by RUS Construction Code.** CWP and long-range cost for each code used. If a project lacks line length units, the affected code and plan totals stay blank. The notes give the subtotal for priced work.
 - **Map.** The feeder, colored by the year each bus, line or transformer first fails. Elements that never fail are gray. Shown only when something fails.
 - **Substation Transformer and Regulator Loading.** Percent of nameplate in the base year, each CWP year and the last year, as in the bulletin's loading tables.
@@ -79,17 +92,19 @@ The load connects to every phase present at the bus, at the bus's voltage. If an
    - Low voltage gets one placeholder project (code 604) at the lowest bus in the first failing year; the engineer chooses the remedy.
    - High voltage is listed in Failed Checks but not priced.
 6. Codes 300 and 500 are the RUS construction code ranges for conversions and line changes and for substation changes. Code 604 for voltage regulators follows how cooperatives' filed CWPs number them.
+7. Each project starts as many years before its due year as needed for the requested number of annual payments. The earliest payment is the year after the base year. When fewer years are available, the model spreads the full base cost over those years and flags the shorter schedule. Payments split evenly in whole dollars, with leftover dollars assigned to the last payments.
+8. For a payment `t` years after the base year, spending equals the base payment times `(1 + escalation)^t`. Present worth equals spending divided by `(1 + discount rate)^t`. Both rates are fractions in these formulas. The model rounds each payment and its present worth to whole dollars before summing. The annual shortfall is the amount by which spending exceeds that year's budget.
 
 ## Assumptions and Limitations
 
-- One growth rate applies to every existing load. There is no forecast file, diversity factor or calibration to a measured peak, so the circuit's loads must already equal the base-year peak.
+- Each period's growth rate applies to every existing load. There is no forecast file, diversity factor or calibration to a measured peak, so the circuit's loads must already equal the base-year peak.
 - Only the peak is studied. There is no light-load case for high voltage or reverse flow, and load growth does not scale PV, storage or generators.
 - Service voltage (114 V), voltage unbalance and flicker are not checked. Below 0.95 pu OpenDSS loads switch to constant impedance, so very low voltages understate the drop.
 - Lines rated only through wire data, line geometry or seasonal ratings are skipped and counted in a note.
 - Distribution transformers and secondaries are not checked. The bulletin treats that work as non-site-specific and estimated from historical averages.
 - Not checked: the 50% limit on major tie lines, the 70% recloser limit, regulator stages in series, circuit power factor and phase balance.
 - Projects are not simulated after they are applied, so overlaps are left to the engineer: for example, reconductoring that also fixes low voltage.
-- Sizes are minimum ratings, not standard sizes. Costs are quantity times unit cost in today's dollars, with no present worth or loss costs.
+- Sizes are minimum ratings. Base costs are quantity times unit cost. The budget check assumes the same nominal budget each year, with no carryover, project deferrals, financing charges or loss costs. The schedule uses one construction duration for all projects. Verify lead times and funding before committing to dates.
 - RUS codes are suggestions. Non-site-specific items such as services, meters, poles and lights are not produced.
 - An OpenDSS crash on a malformed circuit stops the run without a Python error message.
 

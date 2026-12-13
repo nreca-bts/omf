@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ class SolarWeatherTests(unittest.TestCase):
                 pirate.append({'time': timestamp, 'cloudCover': pair[0], 'pressure': pair[1]})
         response = SimpleNamespace(status_code=200, text='\n'.join(rows))
         with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(os.environ, PIRATE_WEATHER_API_KEY='test'), \
                 patch.object(weather.requests, 'get', return_value=response), \
                 patch.object(weather, '_pirateHours', return_value=pirate) as fetch, \
                 patch.object(weather, 'predictNeuralNet', side_effect=lambda samples, _: [100] * len(samples)):

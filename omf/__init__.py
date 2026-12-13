@@ -7,6 +7,7 @@ __version__ = 0.2
 
 # Helper Imports
 import os as _os
+import sys as _sys
 import warnings as _warnings
 
 # Our OMF location
@@ -35,16 +36,20 @@ def __getattr__(name):
 		return _moved(name)
 	raise AttributeError(f"module 'omf' has no attribute '{name}'")
 
+# Keep both import styles bound to the same objects, including for callers that
+# import from omf.forecast while the rest of OMF is still loading.
+from omf.solvers import comms, forecast, transmission, weather
+_sys.modules['omf.comms'] = comms
+_sys.modules['omf.forecast'] = forecast
+_sys.modules['omf.transmission'] = transmission
+_sys.modules['omf.weather'] = weather
+
 # OMF module imports
 from omf import anomalyDetection
 from omf import distNetViz
 from omf import runAllTests
-from omf import weather
-from omf import comms
 from omf import omfStats
 from omf import geo
-from omf import transmission
-from omf import forecast
 from omf import anonymization
 
 # OMF package imports

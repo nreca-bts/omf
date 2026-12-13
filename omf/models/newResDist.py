@@ -176,7 +176,7 @@ def work(modelDir, inputDict):
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultCircuit = "iowa240.clean.dss"
-	previousOutageData = "input_previousOutageData.csv"
+	previousOutageData = "input_iowaOutage.csv"
 	
 	defaultInputs = {
 		"modelType": modelName,
@@ -191,7 +191,7 @@ def new(modelDir):
 		"vegetationClearanceCost": "5",
 		"dgUnitCost": "1000000.0",
 		"maxDGPerGenerator": "1.0",
-		"criticalLoads": "load_001,load_004",
+		"criticalLoads": "load_1004,load_1005",
 	}
 
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'newResDist/' + previousOutageData})
@@ -203,18 +203,19 @@ def new(modelDir):
 	return creationCode
 
 def _tests():
-	"""Exercise a matched outage and then the unmatched example in the same folder."""
+	"""Run the Iowa example, then replay the older unmatched sample in the same folder."""
 	with tempfile.TemporaryDirectory() as tmp:
 		folder = Path(tmp) / modelName
 		new(folder)
 		inputs = json.loads((folder / 'allInputData.json').read_text())
-		(folder / 'matched.csv').write_text('component_name,component_type,cause_of_outage\nl_1001_1002,line,tree\n')
-		result = work(folder, dict(inputs, outageDataFileName='matched.csv'))
+		result = work(folder, inputs)
 		assert Path(opendss.dss.Basic.DataPath()).resolve() != folder.resolve()
 		assert result['outageSolved'] and (folder / 'voltages.csv').stat().st_size
 		costs = {row['mitigation_id']: row['cost'] for row in result['mitigation_costs']['items']}
-		assert costs == {'undergrounding': 2967 * 15, 'vegetation_clearance': 2967 * 5, 'recloser': 10000}
-		result = work(folder, inputs)
+		assert costs == {'undergrounding': 638 * 15, 'vegetation_clearance': 638 * 5, 'recloser': 10000}
+		legacy = 'input_previousOutageData.csv'
+		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'testFiles', modelName, legacy), folder / legacy)
+		result = work(folder, dict(inputs, outageDataFileName=legacy))
 		assert not result['outageSolved'] and all(row['cost'] is None for row in result['mitigation_costs']['items'])
 		assert not (folder / 'voltages.csv').exists() and not (folder / 'outage_circuit.dss').exists()
 

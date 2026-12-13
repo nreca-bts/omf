@@ -1,4 +1,4 @@
-Some models offer a "prediction" feature, which implements the capabilities of `forecast.py`.
+Models that offer prediction use `omf.solvers.forecast` to forecast demand.
 
 # User Inputs
 In order to use the prediction feature, the user is required to provide a CSV of historical data, going back at least 3 years. The model is tested on the latest year given, and trained on all prior years. The CSV should contain the following columns: `load`, `tempc`, `year`, `month`, `day`, `hour`. Temperature must be in Celsius if using Virtual Battery dispatches, otherwise either Celsius and Fahrenheit are acceptable assuming the data is consistent. OMF offers the `WeatherPull` model to aid in curating temperature data if needed.

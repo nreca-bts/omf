@@ -47,7 +47,7 @@ longDict = {
 
 **/omf/** - Packaging and installation files.
 
-**/omf/omf/** - Libraries used across multiple modules. Weather, geospatial, forecasting, transmission network conversion, etc. GridLAB-D's feeder, load modeling, and Milsoft and CYME conversion code is in /omf/omf/solvers/gridlabd/; the old omf.feeder-style imports are deprecated aliases.
+**/omf/omf/** - Shared libraries for geospatial analysis, anonymization and other tasks used by multiple models.
 
 **/omf/web.py** - The web server code. Each function maps a url (e.g. omf.coop/listAnalayses) to python code that generates the result.
 
@@ -55,7 +55,9 @@ longDict = {
 
 **/omf/omf/static** - Static files served by the web server, test files, CSS, and javascript libraries.
 
-**/omf/solvers/** - Python libraries to execute different models. As on 7 Mar 2019 includes NREL's SAM, PNNL's Gridlab-D, Cornell's MATPOWER, and 6 other lesser-known solvers. We also keep binaries for the models in here so we know exactly what code we executed to get what results.
+**/omf/omf/solvers/** - Solver packages and the libraries that support them. Import `weather`, `forecast`, `comms` and `transmission` from `omf.solvers`. The transmission solver converts networks, while `omf.models.transmission` runs the study. Use `omf.omfDir` to locate shared templates, static files and reference data.
+
+The four former imports, including `from omf import weather` and `import omf.weather`, still point to the same modules. Test discovery runs each package once under its new name. For example, run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting. GridLAB-D's feeder, load modeling and Milsoft and CYME conversion code lives in `omf.solvers.gridlabd`. Its former imports such as `omf.feeder` remain deprecated aliases.
 
 **/omf/scratch/** - Prototypes and tests for future development.
 

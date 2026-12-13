@@ -439,6 +439,35 @@ function _getSaveFeature() {
     });
 }
 
+function _downloadMapFile(blob, filename) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+}
+
+async function _fetchFeederArchive(controller) {
+    // Use the same live snapshot as Save, without modifying the stored feeder.
+    const body = new FormData();
+    body.set('feederObjectJson', JSON.stringify(controller.observableGraph.getObservableExportData()));
+    const path = [gThisOwner, gThisModelName, gThisFeederName].map(encodeURIComponent).join('/');
+    const response = await fetch('/exportFeeder/' + path, {
+        method: 'POST',
+        headers: {'X-CSRFToken': document.cookie.match(/(?:^|;\s*)_csrf_token=([^;]+)/)?.[1] || ''},
+        body
+    });
+    const type = response.headers.get('Content-Type')?.split(';')[0];
+    if (response.redirected || response.status === 403) {
+        throw new Error('Check that you are signed in and have permission to edit this feeder.');
+    }
+    if (!response.ok || type !== 'application/zip') {
+        const reason = type === 'text/plain' ? await response.text() : '';
+        throw new Error(reason || 'The server could not export the feeder. Please try again.');
+    }
+    return response.blob();
+}
+
 /**
  * @param {FeatureController} controller - a ControllerInterface instance
  * @param {ColorModal} colorModal - a ColorModal instance
@@ -452,19 +481,20 @@ function _getRawDataTable(controller, colorModal) {
         throw TypeError('The "colorModal" argument must be instanceof ColorModal.');
     }
     const propTable = new PropTable();
+    propTable.div.id = 'downloadDataTable';
     // - Don't close the modal when it is clicked on
     propTable.div.addEventListener('click', function(e) {
         e.stopPropagation();
     });
-    propTable.insertTHeadRow({elements: ['Download GeoJSON file'], colspans: [2]});
+    propTable.insertTHeadRow({elements: ['Download data'], colspans: [2]});
     const label = document.createElement('label');
     label.htmlFor = 'addColoringProperties';
-    label.innerText = 'Add coloring CSVs properties to GeoJSON file';
+    label.innerText = 'Include color CSV values in GeoJSON';
     const colorCheckbox = document.createElement('input');
     colorCheckbox.type = 'checkbox';
     colorCheckbox.id = 'addColoringProperties'
     propTable.insertTBodyRow({elements: [label, colorCheckbox]});
-    const button = new IconLabelButton({text: 'Download'});
+    const button = new IconLabelButton({text: 'Download GeoJSON'});
     button.button.classList.add('-blue');
     button.button.getElementsByClassName('label')[0].classList.add('-white');
     button.button.addEventListener('click', function() {
@@ -492,15 +522,34 @@ function _getRawDataTable(controller, colorModal) {
                 }
             }
         }
-        const a = document.createElement('a');
-        const blob = new Blob([JSON.stringify(exportData)], {type: 'application/json'});
-        const url = URL.createObjectURL(blob);
-        a.setAttribute('href', url);
-        a.setAttribute('download', 'geojson.json');
-        a.click();
-        URL.revokeObjectURL(url);
+        _downloadMapFile(new Blob([JSON.stringify(exportData)], {type: 'application/json'}), 'geojson.json');
     });
     propTable.insertTBodyRow({elements: [button.button], colspans: [2]});
+    if (gIsOnline && gShowFileMenu && gThisOwner && gThisModelName && gThisFeederName) {
+        const format = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
+        const fileType = format === 'OpenDSS' ? 'DSS' : format === 'GridLAB-D' ? 'GLM' : 'feeder';
+        const archive = new IconLabelButton({text: `Download ${fileType} ZIP`});
+        archive.button.classList.add('-blue');
+        archive.button.querySelector('.label').classList.add('-white');
+        const status = new LoadingSpan();
+        status.span.setAttribute('role', 'status');
+        status.update({show: false});
+        archive.button.addEventListener('click', async () => {
+            archive.button.disabled = true;
+            status.update({text: 'Preparing feeder and attachments...'});
+            try {
+                _downloadMapFile(await _fetchFeederArchive(controller), 'feeder.zip');
+                status.update({show: false});
+            } catch (error) {
+                const text = error instanceof TypeError ? 'Could not download the feeder. Check your connection and try again.' : error.message;
+                status.update({text, showGif: false});
+            } finally {
+                archive.button.disabled = false;
+            }
+        });
+        propTable.insertTBodyRow({elements: [archive.button], colspans: [2]});
+        propTable.insertTHeadRow({elements: [status.span], colspans: [2]});
+    }
     return propTable;
 }
 

@@ -2,7 +2,7 @@
 
 The weatherPull model downloads one weather variable for one location from a public data source. It shows the values on a chart and saves them as a one-column CSV file that you can use as input to other OMF models. For most sources it returns hourly values for one calendar year. The NDFD source instead returns the current National Weather Service forecast.
 
-The model is for analysts who need an hourly weather series, such as temperature or solar irradiance, for load forecasting, solar or battery studies. There is no solver. The model calls each source's web service through the helper functions in `omf/weather.py`. The GHI/DHI/DNI Estimation sources also use a small TensorFlow neural network.
+The model is for analysts who need an hourly weather series, such as temperature or solar irradiance, for load forecasting, solar or battery studies. The model calls each source's web service through `omf.solvers.weather`. The GHI/DHI/DNI Estimation sources also use a small TensorFlow neural network.
 
 The available sources are:
 
@@ -25,6 +25,8 @@ The available sources are:
 3. Click Run Model. The model needs internet access. ASOS, USCRN and GHI pulls make a single request. Pirate Weather and the DHI/DNI estimators make 366 or 367 requests to cover the UTC year, so they take much longer.
 
 ### Inputs
+
+**Pirate Weather access.** PirateWeather, DHI Estimation and DNI Estimation require a [Pirate Weather API key](https://pirateweather.net/). Ask the server administrator to set `PIRATE_WEATHER_API_KEY` in the OMF service environment. GHI Measurement uses NOAA data directly and needs no Pirate Weather key.
 
 Under **Simulation Specs**, select a source to enable its inputs. Turning on Copernicus also enables Year, Latitude and Longitude, even when the primary source uses a station code or a live forecast.
 
@@ -116,7 +118,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 - **PirateWeather:**
   - The model requests the local dates covering the UTC year, with latitude and longitude rounded to 0.01°.
   - It uses the Unix timestamps to place observations in UTC hours. Missing hours appear as `-9999`.
-  - The service uses a built-in API key. See the [Pirate Weather API documentation](https://docs.pirateweather.net/en/latest/API/) for variable definitions.
+  - Python callers can pass `api_key` to `pullPirateWeather` or `pirateWeatherForecast` to override the environment setting. A matching `pullPirateWeather` cache file can be read without a key. See the [Pirate Weather API documentation](https://docs.pirateweather.net/en/latest/API/) for variable definitions.
 - **NSRDB:**
   - The model requests GOES aggregated v4 data at 60-minute intervals in UTC, including February 29 in leap years.
   - It extracts the selected numeric column. Saved requests for `Surface Albedo Pressure` use the corrected `Surface Albedo` column.
@@ -138,10 +140,10 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 
 - **Network access.** The model needs internet access, and each run depends on the outside service being available. NOAA, the Iowa Environmental Mesonet, Pirate Weather, NLR and Copernicus can change or retire their services. Not every station, year or variable has data. If a pull fails or returns mostly missing values, try another parameter, a nearby station, another year or another source.
 - **Shared API keys.**
-  - The Pirate Weather, NSRDB and Copernicus API keys are built into the code and shared by every user of the OMF instance.
+  - Users of the same OMF instance share its configured Pirate Weather, NSRDB and Copernicus credentials.
   - Heavy use can hit the providers' rate limits. Pirate Weather and the DHI/DNI estimators make 365 or more requests per run.
 - **One variable per run.** Each run pulls one variable for one location.
-- **tmy3 does not work.** Selecting it raises an error, because the helper functions it calls are missing from `omf/weather.py`.
+- **tmy3 does not work.** Selecting it raises an error, because the helper functions it calls are missing from `omf.solvers.weather`.
 - **GHI/DHI/DNI Estimation:**
   - Only DHI and DNI need the optional TensorFlow dependency (the `ml` extra), which a standard install does not include.
   - Missing GHI gives `-9999` for both estimates. At night the estimates are zero. During daylight DHI stays between zero and GHI. DNI remains sensitive to measurement error near sunrise and sunset.
@@ -155,5 +157,5 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
 
 - [forecastLoad](Models-~-forecastLoad.md): forecasts load from a CSV of hourly demand and temperature. weatherPull can supply the temperature column.
 - [vbatDispatch](Models-~-vbatDispatch.md): takes an hourly temperature curve in °C as a CSV upload. A weatherPull temperature series such as ASOS `tmpc` or USCRN `T_HR_AVG` is a possible source.
-- [pvWatts](Models-~-pvWatts.md): fetches NSRDB weather data internally through the same `omf/weather.py` NSRDB helper.
+- [pvWatts](Models-~-pvWatts.md): fetches NSRDB weather data internally through the same `omf.solvers.weather` NSRDB helper.
 - [wildfireAnticipation](Models-~-wildfireAnticipation.md): pulls NDFD fire-weather forecasts through the same NDFD client. It is a hidden model.

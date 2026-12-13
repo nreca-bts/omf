@@ -9,6 +9,7 @@ import { LoadingSpan } from '../v4/ui-components/loading-span/loading-span.js';
 // - Use voltDumpOlinBarre.csv, currDumpOlinBarre.csv and Olin Barre Fault.omd as examples
 
 class ColorModal { // implements ModalInterface, ObserverInterface
+    #overlaySelect;
     #colorFiles;            // - Object of ColorFiles
     #selectedColorFilename; // - The name of the file that contains the information for the currently applied coloring
     #selectedColorMapIndex; // - The 0-based index of the column in the color file for the currently applied coloring
@@ -37,6 +38,18 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#observables = observables;
         this.#observables.forEach(ob => ob.registerObserver(this));
         this.#removed = false;
+        // Let study maps switch between attached CSV results without changing the saved default.
+        const label = document.createElement('label');
+        label.className = 'resultOverlay';
+        this.#overlaySelect = document.createElement('select');
+        label.append('Result overlay', this.#overlaySelect);
+        document.querySelector('section.leaflet-control-layers-list').append(label);
+        this.#overlaySelect.addEventListener('change', () => {
+            if (!this.#overlaySelect.value) return this.#resetColors();
+            const [filename, index] = JSON.parse(this.#overlaySelect.value);
+            const file = this.#colorFiles[filename];
+            this.#applyColorMap(file, file.getColorMaps()[index]);
+        });
         this.renderContent();
         this.refreshContent();
     }
@@ -140,6 +153,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
      * @returns {undefined}
      */
     refreshContent() {
+        this.#overlaySelect.replaceChildren(new Option('Off', ''));
         const fileListTable = new PropTable();
         fileListTable.div.classList.add('fileListTable');
         if (Object.values(this.#colorFiles).length > 0) {
@@ -153,6 +167,8 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                 option.text = `${cm.getColumnName()} (column ${idx})`;
                 option.value = idx;
                 select.add(option);
+                const id = JSON.stringify([colorFile.getFilename(), cm.getColumnIndex()]);
+                this.#overlaySelect.add(new Option(cm.getColumnName() + ' — ' + colorFile.getFilename(), id));
             }
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
@@ -200,8 +216,6 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             colorButton.button.addEventListener('click', () => {
                 const colorMap = colorFile.getColorMaps()[select.value];
                 this.#applyColorMap(colorFile, colorMap);
-                this.#selectedColorFilename = colorFile.getFilename();
-                this.#selectedColorMapIndex = colorMap.getColumnIndex();
             });
             const removeButton = new IconLabelButton({text: 'Remove'});
             removeButton.button.classList.add('-red');
@@ -209,17 +223,20 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             removeButton.button.addEventListener('click', () => {
                 if (attachments.hasOwnProperty('coloringFiles')) {
                     const filename = colorFile.getFilename();
+                    if (this.#selectedColorFilename === filename) this.#resetColors();
                     delete attachments.coloringFiles[filename];
                     delete this.#colorFiles[filename];
                     this.refreshContent();
                     if (Object.keys(attachments.coloringFiles).length === 0) {
                         delete attachments.coloringFiles;
                     }
-                    this.#selectedColorFilename = null;
-                    this.#selectedColorMapIndex = null;
                 }
             });
             fileListTable.insertTBodyRow({elements: [colorFile.getFilename(), select, checkbox, colorButton.button, removeButton.button]});
+        }
+        this.#overlaySelect.parentElement.style.display = this.#overlaySelect.length > 1 ? 'block' : 'none';
+        if (this.#selectedColorFilename !== null) {
+            this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         }
         const existingRow = this.#propTable.div.getElementsByClassName('proptablediv');
         // - There was NOT already a fileListTable in place, so insert this fileListTable
@@ -238,6 +255,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         if (!this.#removed) {
             this.#observables.forEach(ob => ob.removeObserver(this));
             this.#observables = null;
+            this.#overlaySelect.parentElement.remove();
             this.#propTable.div.remove();
             this.#removed = true;
         }
@@ -277,6 +295,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             if (!attachments.hasOwnProperty('coloringFiles')) {
                 attachments.coloringFiles = {};
             }
+            if (that.#selectedColorFilename === file.name) that.#resetColors();
             attachments.coloringFiles[file.name] = {
                 csv: Papa.unparse(results.data)
                 // - colorOnLoadColumnIndex should specify a column index if the interface should color on load by a column, otherwise it shouldn't
@@ -315,8 +334,6 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                     // - This if-statement is just in case the colorOnLoadColumnIndex value is invalid for some reason
                     if (colorMap instanceof ColorMap) {
                         this.#applyColorMap(colorFile, colorMap);
-                        this.#selectedColorFilename = colorFile.getFilename();
-                        this.#selectedColorMapIndex = colorMap.getColumnIndex();
                     }
                 }
             }
@@ -360,6 +377,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         for (const observable of this.#controller.observableGraph.getObservables()) {
             observable.getObservers().filter(observer => observer instanceof LeafletLayer).forEach(ll => {
                 const path = Object.values(ll.getLayer()._layers)[0];
+                if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
                 if (observable.isNode()) {
                     if (!path.options.hasOwnProperty('originalFillColor')) {
                         path.options.originalFillColor = path.options.fillColor;
@@ -392,6 +410,9 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                 const observable = this.#controller.observableGraph.getObservable(key);
                 observable.getObservers().filter(ob => ob instanceof LeafletLayer).forEach(ll => {
                     const path = Object.values(ll.getLayer()._layers)[0];
+                    const reading = document.createElement('span');
+                    reading.textContent = name + ' · ' + colorMap.getColumnName() + ' = ' + obj.value;
+                    path.bindTooltip(reading, {className: 'resultReading', sticky: true});
                     const hex = ColorModal.rgbToHex(obj.color._rgb[0], obj.color._rgb[1], obj.color._rgb[2]);
                     if (observable.isNode()) {
                         path.setStyle({
@@ -417,6 +438,9 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         if (notFound.length > 0) {
             console.log(`The following names in the CSV did not match any visible object in the circuit: ${notFound}.`);
         }
+        this.#selectedColorFilename = colorFile.getFilename();
+        this.#selectedColorMapIndex = colorMap.getColumnIndex();
+        this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         // - Display legend
         colorMap.displayLegend(colorFile.getFilename());
     }
@@ -473,6 +497,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#controller.observableGraph.getObservables().forEach(observable => {
             observable.getObservers().filter(observer => observer instanceof LeafletLayer).forEach(ll => {
                 const path = Object.values(ll.getLayer()._layers)[0];
+                if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
                 if (observable.isNode() && path.options.hasOwnProperty('originalFillColor')) {
                     path.setStyle({
                         fillColor: path.options.originalFillColor
@@ -494,6 +519,8 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         });
         this.#selectedColorFilename = null;
         this.#selectedColorMapIndex = null;
+        this.#overlaySelect.value = '';
+        document.getElementById('legendInsert').replaceChildren();
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
     }

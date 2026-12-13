@@ -381,19 +381,24 @@ def dssToTree(pathToDssOrString, is_path=True):
 	return tree
 
 
+def dssLines(treeObject):
+	"""Yield circuit commands in execution order, quoting object names that contain spaces."""
+	for ob in treeObject:
+		fields = [ob['!CMD']]
+		for key, value in ob.items():
+			if key == '!TEST':
+				fields.append(value)
+			elif not key.startswith('!'):
+				if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+					value = _dss_name(value)
+				fields.append(f'{key}={value}')
+		yield ' '.join(fields) + '\n'
+
+
 def treeToDss(treeObject, outputPath):
-	"""Write circuit commands in execution order, quoting object names that contain spaces."""
+	"""Write a circuit to a native OpenDSS file."""
 	with open(outputPath, 'w') as outFile:
-		for ob in treeObject:
-			fields = [ob['!CMD']]
-			for key, value in ob.items():
-				if key == '!TEST':
-					fields.append(value)
-				elif not key.startswith('!'):
-					if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
-						value = _dss_name(value)
-					fields.append(f'{key}={value}')
-			outFile.write(' '.join(fields) + '\n')
+		outFile.writelines(dssLines(treeObject))
 
 
 def _treeToDss_toBeTested(treeObject, outputPath):

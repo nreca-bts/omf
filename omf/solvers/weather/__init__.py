@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode, quote
 import requests
 from dateutil.parser import parse as parse_dt
+from omf import omfDir
 from omf.solvers.gridlabd import feeder
 import platform
 import pandas as pd
@@ -20,11 +21,6 @@ import tempfile
 import pytz
 import xml.etree.ElementTree as ET
 from pathlib import Path
-
-omfDir = os.path.dirname(os.path.abspath(__file__))
-
-#pirateweather key
-_key_pirateweather = "xclxUibBDfg2pVwjHkfDBVVyMrFTTfc0"
 
 def hourlyWeatherYear(year, observations):
 	"""Place (UTC timestamp, value) observations on the requested calendar, retaining the latest valid reading per hour."""
@@ -97,7 +93,29 @@ def pullAsosStations(filePath):
 				currentSite['Time Zone'] = site['properties']['tzname']
 				csvwriter.writerow(currentSite)
 
-def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_pirateweather) -> list:
+def _pirateWeatherKey(api_key=None):
+	"""Look up credentials at call time so cached series need no key."""
+	key = (api_key or os.environ.get('PIRATE_WEATHER_API_KEY', '')).strip()
+	if not key:
+		raise RuntimeError('Set PIRATE_WEATHER_API_KEY or pass api_key to request Pirate Weather data.')
+	return key
+
+
+def _pirateWeatherRequest(url):
+	"""Keep the API key in the request URL out of saved model errors."""
+	try:
+		response = requests.get(url)
+	except requests.RequestException:
+		raise RuntimeError('Unable to connect to Pirate Weather.') from None
+	if response.status_code != 200:
+		raise RuntimeError(f'Pirate Weather request failed with status {response.status_code}.')
+	try:
+		return response.json()
+	except ValueError:
+		raise RuntimeError('Pirate Weather returned invalid JSON.') from None
+
+
+def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=None) -> list:
 	'''
 	days: how many days ahead/behind current date will be looked. Artificially locked @ 10
 	'''
@@ -107,7 +125,6 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	# Want to check this better
 	lat, lon = float(lat), float(lon)
 
-	base_url = "https://api.pirateweather.net/forecast/"
 	todays_date = datetime.now().date()
 	if days < 0 or days > 10:
 		raise Exception("pirateWeatherForecast(): days variable must be within range of 0 and 10")
@@ -115,20 +132,15 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	days_ahead = todays_date + timedelta(days=days)
 	coords = '%0.2f,%0.2f' % (lat, lon)
 	times = list(date_range(days_past, days_ahead))
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
-	data = [requests.get(url) for url in urls]
-	for i in enumerate(data):
-		if i[1].status_code != 200:
-			raise Exception(f" pirateWeatherForecast(): Pirate Weather Request Failed :: Request Code: {i[1].status_code} :: Reason: {i[1].reason}\n Response Body: {i[1].text}")
-	try:
-		data = [i.json() for i in data]
-	except:
-		raise Exception("pirateWeatherForecast(): The response was not parsed as JSON successfully.")
-	return data
+	api_key = _pirateWeatherKey(api_key)
+	return [_pirateWeatherRequest(
+		f'https://timemachine.pirateweather.net/forecast/{api_key}/{coords},{time.isoformat()}?exclude=daily&units={units}')
+		for time in times]
 
 
 def _pirateHours(year, coords, units, api_key):
 	"""Request each local date spanned by the UTC year, including both year edges."""
+	api_key = _pirateWeatherKey(api_key)
 	# Time Machine returns the local day containing the request instant.
 	# Midnight UTC can fall on the previous date. Include the final UTC
 	# hour to cover the remaining local date on either side of Greenwich.
@@ -137,10 +149,7 @@ def _pirateHours(year, coords, units, api_key):
 	for stamp in [*pd.date_range(start, end, freq='D'), end]:
 		url = (f'https://timemachine.pirateweather.net/forecast/{api_key}/{coords},{stamp.isoformat()}Z'
 			f'?exclude=daily,alerts,minutely,currently&units={units}')
-		response = requests.get(url)
-		if response.status_code != 200:
-			raise RuntimeError(f"Pirate Weather request failed with status {response.status_code}.")
-		yield from response.json()['hourly']['data']
+		yield from _pirateWeatherRequest(url)['hourly']['data']
 
 
 def _pirateSeries(year, hours, datatype):
@@ -150,14 +159,14 @@ def _pirateSeries(year, hours, datatype):
 		for hour in hours))
 
 
-def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=_key_pirateweather, path = None):
+def pullPirateWeather(year, lat, lon, datatype, units='si', api_key=None, path = None):
 	'''Returns hourly weather data from the PirateWeather API as array.
 
 	* For more on the Pirate Weather API: https://docs.pirateweather.net/en/latest/API/
 	
 	* year, lat, lon: may be numerical or string
 	* datatype: string, must be one of the available datatypes (case-sensitive)
-	* api_key: string
+	* api_key: optional key overriding PIRATE_WEATHER_API_KEY on cache misses
 	* units: string, either 'us' or 'si'
 	* path: string, must be a path to a folder if provided.
 		* if a path is provided, the data for all datatypes for the given year and location will be cached there as a csv.'''
@@ -956,7 +965,7 @@ Station_Dict = {
 
 
 #Standard positional arguments are for TX_Austin
-def _getPWCloudCoverForYear(year='2018', lat=30.581736, lon=-98.024098, key=_key_pirateweather, units='si'):
+def _getPWCloudCoverForYear(year='2018', lat=30.581736, lon=-98.024098, key=None, units='si'):
 	"""
 	Internal helper for weather get pwcloud cover for year processing.
 	"""
@@ -1016,13 +1025,15 @@ def getSolarZenith(lat, lon, datetime, timezone):
 
 def preparePredictionVectors(year='2018', lat=None, lon=None, station='TX_Austin_33_NW', timezone=None):
     """Pair measured GHI with hourly weather at the reporting station."""
+    # Check the required key before downloading station readings from NOAA.
+    key = _pirateWeatherKey()
     ghiData, (station_lat, station_lon) = _hourlyUscrn(year, station, "SOLARAD")
     lat = float(station_lat if lat is None else lat)
     lon = float(station_lon if lon is None else lon)
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError(f"Invalid solar station coordinates for {station}.")
     timezone = timezone or Station_Dict[station][2]
-    cloudCoverData, pressureData = _getPWCloudCoverForYear(year, lat, lon)
+    cloudCoverData, pressureData = _getPWCloudCoverForYear(year, lat, lon, key=key)
     # Weather Pull's hourly timeline starts at midnight UTC. Cloud cover uses
     # Unix timestamps and the solar model uses the station's local clock.
     start_time = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)

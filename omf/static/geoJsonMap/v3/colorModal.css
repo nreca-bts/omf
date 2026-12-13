@@ -121,3 +121,14 @@
     display: flex;
     justify-content: center;
 }
+
+.resultOverlay select {
+    display: block;
+    margin-top: .25rem;
+    max-width: min(230px, 48vw);
+}
+
+/* Both the selection panel and the result legend use the right edge of the map. */
+main:has(#multiselectInsert:not(:empty)) #legendInsert > .proptablediv {
+    max-height: 32vh;
+}
