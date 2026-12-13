@@ -3,8 +3,7 @@
 	<div class="shortInput">
 		<label for="{{key}}">{{label}}</label>
 		{% if key == 'modelType' %}<a href="/docs/Models-~-{{ modelName }}" target="_blank">Help</a>{% endif %}
-		<input id="{{key}}" name="{{key}}" value="{{allInputDataDict.get(key,'')}}" type="text"
-			{% if key=='modelName' %}pattern="^[\w\s.\-]+$" required{% else %}readonly{% endif %}>
+		<input id="{{key}}" name="{{key}}" value="{{allInputDataDict.get(key,'')}}" type="text" readonly>
 	</div>
 	{% endfor %}
 {% endmacro %}

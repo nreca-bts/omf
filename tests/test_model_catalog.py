@@ -32,6 +32,18 @@ class ModelCatalogTests(unittest.TestCase):
             with self.subTest(url=url), self.client.get(url) as response:
                 self.assertEqual(response.status_code, 200)
 
+    def test_new_and_restored_studies_keep_their_saved_name_on_rerun(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ('resourcePlanning', 'feederQuality', 'feederFlexibility', 'disaggregation', 'newResDist'):
+                with self.subTest(model=name):
+                    study = str(Path(folder, name))
+                    self.assertTrue(getattr(models, name).new(study))
+                    html = models.__neoMetaModel__.renderTemplate(study)
+                    field = re.search(r'<input[^>]*name="modelName"[^>]*>', html)
+                    self.assertIsNotNone(field)
+                    self.assertIn('readonly', field.group())
+                    self.assertNotIn('disabled', field.group())
+
     def test_featured_guides_match_the_studies_members_can_start(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(web, 'path_manager', web.PathManager(folder)):
             account = Path(folder, 'data/User/member.json')
