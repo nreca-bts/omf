@@ -766,6 +766,27 @@ def _render_markdown_doc(source_path):
 	return render_template("docs.html", title=_doc_title(markdown_text, source_path), content=content)
 
 
+@lru_cache(maxsize=1)
+def _release_label():
+	"""Report only a tag on this checkout's exact revision, including lightweight releases."""
+	import subprocess
+	root = Path(_omfDir).parent
+	if (root / '.git').exists():
+		try:
+			tags = subprocess.check_output(['git', '-C', str(root), 'tag', '--points-at', 'HEAD',
+				'--sort=-version:refname'], stderr=subprocess.DEVNULL, text=True, timeout=3)
+			for name in tags.splitlines():
+				if re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', name):
+					return 'Release ' + name
+		except (OSError, subprocess.SubprocessError, UnicodeError):
+			pass
+		return 'Development build'
+	try:
+		return 'Package ' + metadata('omf')['Version']
+	except (PackageNotFoundError, KeyError, TypeError):
+		return 'Development build'
+
+
 def _render_login_catalog():
 	'''Render the trusted README catalog from a checkout or installed package.'''
 	readme = Path(_omfDir).parent / 'readme.md'
@@ -1195,7 +1216,7 @@ def login_page():
 		nextUrl = "/"
 	if _current_user_is_authenticated():
 		return redirect(nextUrl)
-	return render_template("clusterLogin.html", next=nextUrl, model_catalog=_render_login_catalog())
+	return render_template("clusterLogin.html", next=nextUrl, model_catalog=_render_login_catalog(), releaseLabel=_release_label())
 
 
 @app.route("/logout", methods=["POST"])
@@ -3522,7 +3543,7 @@ def root():
 		if not(hideFlag or hideChar or isAlias):
 			modelNames.append(modelName)
 	modelNames.sort()
-	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips)
+	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips, releaseLabel=_release_label())
 
 
 @app.route("/delete/<objectType>/<owner>/<objectName>", methods=["POST"])
