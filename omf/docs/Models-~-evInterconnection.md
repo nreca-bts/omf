@@ -2,7 +2,7 @@
 
 The evInterconnection (Electric Vehicle Interconnection Analysis) model answers the question: if a fleet of electric vehicles charges at one site, what does the charging load look like, what does it do to the site's annual load and electricity bill, and how does the feeder respond when the combined peak is placed at that site? It is aimed at utility engineers and fleet planners doing a first screening of a fleet charging installation.
 
-The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a GridLAB-D power flow and protective-device check of the feeder (through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D power-flow and mapping code and its protective device table), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
+The model combines four pieces: a Python random (Monte Carlo) simulation of vehicle charging at one-minute resolution, a fuel-cost comparison between gasoline and electric vehicles, a feeder power flow and protective-device check using GridLAB-D or OpenDSS through [voltageDrop](Models-~-voltageDrop.md), and a REopt.jl run (through `omf/solvers/reopt_jl`, which uses Julia) that prices the combined annual load. Charts are drawn with matplotlib.
 
 ## Walkthrough
 
@@ -27,6 +27,7 @@ Feeder and map:
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (`feederName1`, Open Editor button) | Olin Barre Fault | - | The GridLAB-D feeder used for the power flows. Opens the feeder editor. The model uses the selected input feeder. |
+| Power Flow Engine (`powerFlowEngine`) | GridLAB-D | - | Use GridLAB-D or OpenDSS for all three feeder snapshots. Both options read the same GridLAB-D feeder. Existing studies default to GridLAB-D. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | - | How the feeder maps are drawn. Geospatial uses the coordinates in the feeder; Force Directed spaces elements evenly (useful for feeders without location data). |
 | Load Name (`loadName`) | 62474211556 | - | Name of the feeder object where the combined building and EV peak is placed. Choose a named `triplex_node` or `triplex_load` for a split-phase service, or a named `load` or `pqload` for one to three phases. Any other object type, or a name not in the feeder, stops the run with an error. |
 
@@ -87,7 +88,7 @@ Fleet and charging:
 
 ![Energy cost comparison](images/evInterconnection_energyCostComp.png)
 
-**Voltage Drop Diagram.** Three tabs of feeder maps from GridLAB-D power flows at 2000-01-01 00:00. Nodes are coloured by per-unit voltage on a 0.9 to 1.1 scale and lines by percent of their rating.
+**Voltage Drop Diagram.** Three tabs show maps from the selected engine. GridLAB-D uses 2000-01-01 00:00 and OpenDSS uses the static feeder values. Nodes are coloured by per-unit voltage on a 0.9 to 1.1 scale and lines by percent of their rating.
 
 - Base: the feeder as it is.
 - With Load: the Load Name object set to the peak one-minute site demand. Both EV snapshots disconnect demand players on the selected object so recorded readings cannot override its peak. The base feeder keeps its original players. Each minute includes that hour's building load and the fleet's controlled charging power. The node is labelled "LOAD: <name>".
@@ -95,7 +96,7 @@ Fleet and charging:
 
 ![Voltage drop diagram](images/evInterconnection_voltageDrop.png)
 
-**Protective Device Status.** Three tabs (Base, With Load, With Load and REopt) matching the power flows above. Each table lists every fuse, switch, recloser and sectionalizer with its Protective Device Name, Device Type, Initial States and Final States per phase, and Changes. The model reads the final phase states saved by GridLAB-D at the end of each solve. "No Change" means the final states match the input states. A temporary operation that resets before the solve ends does not appear as a change.
+**Protective Device Status.** Three tabs (Base, With Load, With Load and REopt) matching the power flows above. Each table lists every fuse, switch, recloser and sectionalizer with its Protective Device Name, Device Type, Initial States and Final States per phase, and Changes. The model reads the final phase states from each GridLAB-D solve or the static fuse check in OpenDSS. "No Change" means the final states match the input states. A temporary operation that resets before the solve ends does not appear as a change.
 
 ![Protective device status](images/evInterconnection_protectiveDeviceStatus.png)
 
@@ -130,7 +131,11 @@ Each vehicle needs (1 − arrival state of charge) × `batterySize` kWh. Uncontr
 
 Fleet totals multiply each by `numVehicles`.
 
-**Power flows.** The feeder is solved three times in GridLAB-D (single snapshot at 2000-01-01 00:00) using `voltageDrop.drawPlot` for the maps and `voltageDrop.drawTable` for the protective devices: once unchanged, once at the maximum one-minute site demand, and once at the corresponding maximum grid supply with REopt. The model treats building demand as constant within each hour. It adds the difference between the peak and mean charging power for that hour to the hourly site or grid supply. A 60 kW charger running for 15 minutes on a 10 kW building load gives a 70 kW feeder snapshot and a 25 kW billing-hour average.
+**Power flows.** The selected engine solves the original feeder, the maximum one-minute site demand and the corresponding maximum grid supply with REopt. Each case starts from the original feeder. The voltage map and device table use the same final solution. The model treats building demand as constant within each hour. It adds the difference between the peak and mean charging power for that hour to the hourly site or grid supply. A 60 kW charger running for 15 minutes on a 10 kW building load gives a 70 kW feeder snapshot and a 25 kW billing-hour average.
+
+**OpenDSS screening.** OpenDSS converts the feeder for each case with regulator taps and capacitor states held fixed. For each fuse with a positive current limit, it compares phase current in amperes with the limit, opens overloaded phases and solves again until no further phases open. Disconnected services show zero voltage. Switches, reclosers and sectionalizers retain their starting states. This is a steady-state overload check. It cannot predict trip timing or coordination. Choose GridLAB-D for player-driven demand, house end uses and weather-dependent `pqload` objects.
+
+The offline regression in `tests/test_interconnection_engines.py` compares the source real power and every energized phase voltage to GridLAB-D within 1% at three load levels on IEEE 13, IEEE 37 and the Olin Barre co-op feeder. A separate case checks that a blown fuse does not carry over to a later run.
 
 The combined profile includes the building, so the two EV snapshots replace all real demand on the selected object. They retain fixed reactive power but remove its ZIP, current and impedance loads, including their reactive components. Other objects on the same bus are unchanged. A split-phase service receives the full peak between the two legs through `power_12_real` on a `triplex_node` or `constant_power_12_real` on a `triplex_load`. For a `load` or `pqload` the peak is split equally among its connected A, B and C phases using per-phase constant power or the weather model's fixed `Pp` coefficient, respectively. For example, a 90 kW site on phases B and C receives 45 kW on each. If the feeder omits the phases property, the model assumes three phases. The modified feeder is saved in the model folder as `Olin Barre Fault - evInterconnection.omd`.
 
@@ -146,7 +151,7 @@ The combined profile includes the building, so the two EV snapshots replace all 
 - No generation or storage is included in REopt. The optimized bill, power flow and status table therefore repeat the building-with-EVs case.
 - The entire site peak (building plus EVs) is placed on a single feeder object. The default object is a 120 V triplex node, which is not sized for a load of this size. Each power flow is a single snapshot, not a time series.
 - If the selected feeder is missing, the model folder must contain exactly one input `.omd` file. It skips `Olin Barre Fault - evInterconnection.omd`, the copy with the raised load that each run writes into the same folder.
-- GridLAB-D and Julia with REopt.jl are required. REopt runs without a precompiled system image, which makes it slower, and the first REopt run on a server may need to install Julia and its packages.
+- The default engine requires GridLAB-D. OpenDSS uses OpenDSSDirect.py. Both routes use Julia with REopt.jl for pricing. REopt runs without a precompiled system image, which makes it slower, and the first REopt run on a server may need to install Julia and its packages.
 - The automated test replaces REopt with the result it gives the default scenario, in which the grid serves the whole load, so the OMF test suite does not check the REopt run itself.
 
 ## Related Models

@@ -37,7 +37,7 @@ _TRANSFORMER_TYPES = {'1': 'WYE_WYE', '2': 'DELTA_DELTA', '3': 'DELTA_GWYE', '4'
 _REGULATOR_TYPES = {'1': 'WYE_WYE', '2': 'OPEN_DELTA_ABBC', '3': 'OPEN_DELTA_BCAC', '4': 'OPEN_DELTA_CABA', '5': 'CLOSED_DELTA'}
 _ANGLES = {'A': 0, 'B': -120, 'C': 120, 'AB': 30, 'BC': -90, 'CA': 150} # Nominal phase and line-to-line angles, degrees.
 
-def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedance=None):
+def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedance=None, injectionElements=None, fixedCurrent=False):
 	''' Write the GridLAB-D feeder tree (left unchanged) to outputPath as an OpenDSS circuit and return {gldNodeName:
 	dssBusName}; a child node maps to its parent's bus. Phases A, B, C are OpenDSS nodes 1, 2, 3, and a split-phase
 	secondary's legs are nodes 1 and 2. values maps 'object.property', or a player or schedule name, to its value at
@@ -47,6 +47,9 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 	end uses have no static OpenDSS equivalent and are skipped with a warning; to keep their snapshot load, put it on
 	the parent meter, for example {'meter1.power_1': 1200+300j, 'meter1.power_2': 1100+250j}.
 	When supplied, linkElements receives each original link name and the DSS elements written for it.
+	injectionElements optionally maps each load or inverter name to a list of (DSS element, wired terminals).
+	fixedCurrent uses Isource elements for explicit load current phasors. For this mode, measure the supply at the
+	Vsource terminals, as Circuit.TotalPower would also count the current sources.
 	sourceImpedance optionally supplies (R1, X1, R0, X0) in ohms at a single balanced three-phase swing bus. '''
 	values = values or {}
 	obs = _prepare(tree, values)
@@ -177,7 +180,10 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 		parent = nodes[ob['parent']]
 		wired = '12' if 'S' in parent.get('phases', '').upper() else _phases(parent)
 		kv = base[roots[ob['parent']]] * (2 if wired == '12' else 3 ** 0.5 if len(wired) > 1 else 1) / 1000
-		out.append(f"new object=generator.{_dssName(name, names)} phases={1 if wired == '12' else len(wired)} "
+		element = 'generator.' + _dssName(name, names)
+		if injectionElements is not None:
+			injectionElements[name] = [(element, wired)]
+		out.append(f"new object={element} phases={1 if wired == '12' else len(wired)} "
 			f'bus1={busOf[ob["parent"]]}{_dssNodes(wired)} kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} '
 			f'model=1 vminpu=0.5 vmaxpu=2')
 		linked.add(busOf[ob['parent']])
@@ -185,8 +191,21 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 	for name, ob in nodes.items():
 		root = nodes[roots[name]]
 		parts = _capacitors(ob, root, busOf[name], names) if ob['object'] == 'capacitor' else []
+		if fixedCurrent and ob['object'] == 'load':
+			# Constant current is an absolute phasor in a GridLAB-D load.
+			# OpenDSS load model 5 instead rotates with the bus voltage.
+			for terminal, amps in _currentPhasors(ob):
+				element = 'isource.' + _dssName(name + '_' + terminal + '_i', names)
+				if injectionElements is not None:
+					injectionElements.setdefault(name, []).append((element, terminal))
+				first, second = _dssNodes(terminal[0]), _dssNodes(terminal[1:]) or '.0'
+				parts.append(f'new object={element} phases=1 bus1={busOf[name]}{first} bus2={busOf[name]}{second} '
+					f'amps={abs(amps):.12g} angle={math.degrees(cmath.phase(-amps)):.12g}')
 		for label, terminal, model, power, kv in _loads(ob, root, base[roots[name]], swingAngle):
-			parts.append(f'new object=load.{_dssName(name + "_" + label, names)} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
+			element = 'load.' + _dssName(name + "_" + label, names)
+			if injectionElements is not None:
+				injectionElements.setdefault(name, []).append((element, terminal))
+			parts.append(f'new object={element} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
 				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2')
 		out += parts
 		if parts:
@@ -462,6 +481,22 @@ def _capacitors(ob, root, bus, names):
 			out.append(f'new object=capacitor.{_dssName(ob["name"] + "_" + wired, names)} phases=1 bus1={bus}{_dssNodes(wired)} '
 				f'kv={kv:.9g} kvar={kvar:.9g}')
 	return out
+
+def _currentPhasors(ob):
+	"""Take explicit currents out of a private load copy. ZIP fractions stay with the ZIP load."""
+	phases = _phases(ob)
+	for phase, pair in zip('ABC', ('AB', 'BC', 'CA')):
+		if phase not in phases:
+			continue
+		wired = pair if 'D' in ob.get('phases', '').upper() else phase
+		for suffix, terminal in ((phase, wired), (phase + 'N', phase), (pair, pair)):
+			prop = 'constant_current_' + suffix
+			if prop in ob and not _num(ob, 'base_power_' + suffix) and all(p in phases for p in terminal):
+				current = _cplx(ob, prop)
+				del ob[prop]
+				if current:
+					yield terminal, current
+
 
 def _loads(ob, root, volts, swingAngle):
 	''' (label, terminal, OpenDSS model, VA at the terminal's base voltage, base kV) for each load part on a node.

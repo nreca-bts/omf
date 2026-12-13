@@ -22,6 +22,7 @@ from matplotlib import pyplot as plt
 import omf
 from omf.models import voltageDrop
 from omf.solvers import reopt_jl
+from omf.solvers.opendss import gldToDss, phaseSnapshot
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -124,9 +125,54 @@ def _applySitePeak(tree, loadName, watts):
 	return load['name']
 
 
+def _openDssFlow(omd, directory):
+	"""Solve a fixed-control snapshot, clearing fuse phases above their ampere limit.
+
+	Each pass either opens at least one additional phase or returns the final solution.
+	The input feeder and its initial protection states stay intact for other cases.
+	"""
+	tree = voltageDrop._gridlabNames(omd['tree'])
+	phaseSnapshot.checkStatic(tree)
+	while True:
+		result, notes = voltageDrop.solveOpenDss({'tree': tree}, directory)
+		if notes:
+			raise ValueError(' '.join(notes) + ' Choose GridLAB-D for this feeder.')
+		_, _, currents, _, states = result
+		changed = False
+		for key, obj in tree.items():
+			if obj.get('object') != 'fuse':
+				continue
+			name = obj.get('name', f'fuse_{key}')
+			limit = gldToDss._num(obj, 'current_limit', 'A')
+			if limit <= 0:
+				continue
+			for phase, amps in zip('ABC', currents[name]):
+				if amps > limit and states[name][phase] == 'GOOD':
+					obj['phase_' + phase + '_status'] = 'BLOWN'
+					changed = True
+		if not changed:
+			return result
+
+
+def _feederPlot(path, directory, neato, useDss, site=None):
+	"""Draw the map and report protective states from the same solved case."""
+	display = dict(neatoLayout=neato, edgeCol='PercentOfRating', nodeCol='perUnitVoltage',
+	               nodeLabs='Load' if site else None, loadLoc=site, customColormap=bool(site),
+	               scaleMin=.9, scaleMax=1.1, rezSqIn=225)
+	if not useDss:
+		return voltageDrop.drawPlot(path, returnDeviceStates=True, workDir=directory, **display)
+	with open(path) as source:
+		omd = json.load(source)
+	result = _openDssFlow(omd, directory)
+	if site:
+		display['loadLoc'] = site.strip('"\'')
+	return voltageDrop.drawMap(voltageDrop._mapTree(omd), *result, **display), result[-1]
+
+
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
-	outData = {}
+	useDss = phaseSnapshot.useOpenDss(inputDict)
+	outData = {'powerFlowEngine': inputDict.get('powerFlowEngine', 'GridLAB-D')}
 	# Skip the copy with the EV load added that earlier runs saved in this folder.
 	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER]
 	feederName = inputDict.get('feederName1')
@@ -270,20 +316,9 @@ def work(modelDir, inputDict):
 	outData["fuelCostCalcHtml"] = fuelCostHtml
 
 	# run and display voltage drop image and protective device status table
-	voltPlotChart, baseStates = voltageDrop.drawPlot(
-		pJoin(modelDir, feederName + ".omd"),
-		returnDeviceStates=True,
-		neatoLayout=neato,
-		edgeCol="PercentOfRating",
-		nodeCol="perUnitVoltage",
-		nodeLabs=None,
-		edgeLabs=None,
-		customColormap=False,
-		scaleMin=.9,
-		scaleMax=1.1,
-		rezSqIn=225,
-		workDir=modelDir)
+	voltPlotChart, baseStates = _feederPlot(pJoin(modelDir, feederName + ".omd"), modelDir, neato, useDss)
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
+	plt.close(voltPlotChart)
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
 	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"), baseStates)
@@ -298,14 +333,13 @@ def work(modelDir, inputDict):
 		path = pJoin(modelDir, EV_LOAD_FEEDER)
 		with open(path, "w") as dest:
 			json.dump(snapshot, dest)
-		chart, final = voltageDrop.drawPlot(path, returnDeviceStates=True, neatoLayout=neato, edgeCol="PercentOfRating",
-			nodeCol="perUnitVoltage", nodeLabs="Load", scaleMin=.9, scaleMax=1.1,
-			rezSqIn=225, workDir=modelDir, loadLoc=site)
+		chart, final = _feederPlot(path, modelDir, neato, useDss, site)
 		return chart, voltageDrop.drawTable(path, final)
 
 	# run and display voltage drop image and protective device status table with updated glm where the node with the specified load name is changed to the max value
 	loadVoltPlotChart, loadProtDevTable = voltplot_protdev(max_value=maxLoadValue, load_name=loadNameValue)
 	loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
+	plt.close(loadVoltPlotChart)
 	with open(pJoin(modelDir, "loadStatusTable.html"), "w") as tabFile:
 		tabFile.write(loadProtDevTable)
 	outData['loadProtDevTableHtml'] = loadProtDevTable
@@ -368,6 +402,7 @@ def work(modelDir, inputDict):
 	# Create 3rd powerflow run with maximum load from new ReOpt output load shape
 	REoptVoltPlotChart, REoptProtDevTable = voltplot_protdev(max_value=feederPeak(REoptLoadShape), load_name=loadNameValue)
 	REoptVoltPlotChart.savefig(pJoin(modelDir, "REoptVoltPlot.png"))
+	plt.close(REoptVoltPlotChart)
 	with open(pJoin(modelDir, "REoptStatusTable.html"), "w") as tabFile:
 		tabFile.write(REoptProtDevTable)
 	outData['REoptProtDevTableHtml'] = REoptProtDevTable
@@ -381,6 +416,7 @@ def new(modelDir):
 	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
 	defaultInputs = {
 		"feederName1": "Olin Barre Fault",
+		"powerFlowEngine": "GridLAB-D",
 		"modelType": modelName,
 		"runTime": "",
 		"layoutAlgorithm": "geospatial",
