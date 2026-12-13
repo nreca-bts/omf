@@ -392,6 +392,43 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual((self.model / 'allInputData.json').read_bytes(), before)
         self.assertEqual((self.model / 'error.txt').read_text(), 'AMI conversion failure')
 
+    def test_incomplete_upload_keeps_previous_files_and_clears_pending_changes(self):
+        from werkzeug.datastructures import FileStorage
+
+        for name in ['a.csv', 'b.h5', 'c.txt']:
+            (self.model / name).write_bytes(b'original')
+        before = {path.name: path.read_bytes() for path in self.model.iterdir()}
+        save = FileStorage.save
+        def interrupted(file, destination, *args, **kwargs):
+            save(file, destination, *args, **kwargs)
+            if file.filename == 'updated.h5':
+                raise OSError('incomplete upload')
+        with patch.object(web.models.transmission, 'run') as start, \
+                patch.object(FileStorage, 'save', interrupted), patch.dict(web.app.config, TESTING=True):
+            with self.assertRaisesRegex(OSError, 'incomplete upload'):
+                self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission',
+                    'a.csv': (io.BytesIO(b'new'), 'updated.csv'), 'b.h5': (io.BytesIO(b'partial'), 'updated.h5'),
+                    '_omfDeleteFile': 'c.txt'})
+            start.assert_not_called()
+        self.assertEqual({path.name: path.read_bytes() for path in self.model.iterdir()}, before)
+
+    def test_model_upload_publishes_only_complete_files_before_starting(self):
+        (self.model / 'old.txt').write_text('old')
+        (self.model / 'x.csv.uploading').write_text('unrelated')
+        def inspect(model):
+            self.assertEqual((self.model / 'x.csv').read_bytes(), b'one\r\ntwo')
+            self.assertEqual((self.model / 'x.csv.uploading').read_text(), 'unrelated')
+            self.assertEqual((self.model / 'y.h5').read_bytes(), bytes(range(256)))
+            self.assertFalse((self.model / 'old.txt').exists())
+            self.assertFalse(any(p.is_dir() for p in self.model.iterdir()))
+        with patch.object(web.models.transmission, 'run', side_effect=inspect) as start, \
+                patch.object(web.time, 'sleep'), patch.dict(web.app.config, TESTING=True):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission',
+                'x.csv': (io.BytesIO('one\r\ntwo'.encode('utf-16')), 'test.csv'),
+                'y.h5': (io.BytesIO(bytes(range(256))), 'binary.h5'), '_omfDeleteFile': 'old.txt'})
+            self.assertEqual(response.status_code, 302)
+            start.assert_called_once()
+
     def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
         inputs = self.model / 'allInputData.json'
         (self.model / 'source.dss').write_text('new circuit')

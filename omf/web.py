@@ -1619,39 +1619,9 @@ def runModel():
 		return 'The model is already running', 409
 	if _conversion_pending(modelDir):
 		return 'Wait for the input conversion to finish before running the model.', 423
-	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
-	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
-	# The form no longer posts that text, so write it to the named file, before any Clear or new upload applies.
 	with locked_open(os.path.join(modelDir, 'allInputData.json')) as f:
 		savedInputs = json.load(f)
-	for key in [k for k in pData if k.endswith('DataFileName')]:
-		pData[key] = name = _modelFileName(pData[key])
-		legacy = savedInputs.get(key[:-12], savedInputs.get(key[:-8]))
-		if legacy is not None and legacy != '' and name and not os.path.exists(os.path.join(modelDir, name)):
-			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
-			try:
-				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
-			except ValueError:
-				continue  # A binary file that the browser read as text cannot be recovered.
-			with open(os.path.join(modelDir, name), 'wb') as f:
-				f.write(data)
-	# Delete stored input files that the user cleared in the file chooser, before saving new uploads.
-	for clearedFile in request.form.getlist("_omfDeleteFile"):
-		safeFileName = _modelFileName(clearedFile)
-		if not safeFileName:
-			continue
-		clearedPath = path_manager.join('data', 'Model', user, modelName, safeFileName)
-		if os.path.isfile(clearedPath):
-			os.remove(clearedPath)
-	# File upload handling. The field's name, not the user's file name, says where the file goes.
-	for file_field, file in request.files.items():
-		safeFileField = _modelFileName(file_field)
-		if file.filename and safeFileField:
-			path = path_manager.join('data', 'Model', user, modelName, safeFileField)
-			if safeFileField.lower().endswith(('.csv', '.json', '.txt')):
-				_saveTextUpload(file, path)
-			else:
-				file.save(path)
+	_save_model_files(modelDir, pData, savedInputs)
 	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
 	filepath = os.path.join(modelDir, "allInputData.json")
 	with locked_open(filepath, 'r+') as f:
@@ -2578,19 +2548,56 @@ _RESERVED_FILENAMES = frozenset([
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
 
 
+def _save_model_files(model_dir, inputs, saved):
+	"""Finish reading and decoding every upload before changing the saved model."""
+	import tempfile
+	cleared = {_modelFileName(name) for name in request.form.getlist('_omfDeleteFile')} - {''}
+	with tempfile.TemporaryDirectory(dir=model_dir) as folder:
+		# A model from before the file chooser stored the text in x or xData.
+		# Keep it on the first run unless the user explicitly cleared it.
+		for key in [k for k in inputs if k.endswith('DataFileName')]:
+			inputs[key] = name = _modelFileName(inputs[key])
+			if not name or name in cleared or Path(model_dir, name).exists():
+				continue
+			legacy = saved.get(key[:-12], saved.get(key[:-8]))
+			if legacy is None or legacy == '':
+				continue
+			legacy = legacy if isinstance(legacy, str) else json.dumps(legacy)
+			try:
+				data = base64.b64decode(legacy) if name.endswith('.h5') else legacy.encode()
+			except ValueError:
+				continue  # A binary file read by the browser as text cannot be recovered.
+			Path(folder, name).write_bytes(data)
+		# A new upload supersedes both a legacy value and a pending Clear.
+		for field, upload in request.files.items():
+			name = _modelFileName(field)
+			if not upload.filename or not name:
+				continue
+			cleared.discard(name)
+			path = Path(folder, name)
+			if name.lower().endswith(('.csv', '.json', '.txt')):
+				_saveTextUpload(upload, path)
+			else:
+				upload.save(path)
+		for pending in Path(folder).iterdir():
+			os.replace(pending, Path(model_dir, pending.name))
+		for name in cleared:
+			path = Path(model_dir, name)
+			if path.is_file():
+				path.unlink()
+
+
 def _saveTextUpload(file, path):
 	''' Store an uploaded .csv, .json or .txt file as UTF-8 without a byte order mark (a UTF-16 file, known by its byte
-	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. Stream it, and replace the
-	old file only once the new one is complete. '''
+	order mark, re-encoded, other bytes that are not UTF-8 replaced), keeping its line ends. '''
 	head = file.read(3)
 	utf16 = head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 	decoder = codecs.getincrementaldecoder('utf-16' if utf16 else 'utf-8')('replace')
-	with open(path + '.uploading', 'w', encoding='utf-8', newline='') as f:
+	with open(path, 'w', encoding='utf-8', newline='') as f:
 		f.write(decoder.decode(b'' if head == codecs.BOM_UTF8 else head))
 		for chunk in iter(lambda: file.read(1 << 20), b''):
 			f.write(decoder.decode(chunk))
 		f.write(decoder.decode(b'', final=True))
-	os.replace(path + '.uploading', path)
 
 
 def _modelFileName(name):
