@@ -3,7 +3,56 @@
 OMF helps electric utilities model their grids and evaluate changes such as adding solar, installing batteries, and improving reliability. [Open OMF in your browser](https://omf.coop/), [read the full documentation](./omf/docs/README.md), or install your own copy with `python -m pip install 'git+https://github.com/nreca-bts/omf'`
 
 <!-- omf-catalog:start -->
-## Overview
+## Plan grid upgrades and evaluate new connections
+
+| Model | Question it answers | Inputs | Outputs |
+| --- | --- | --- | --- |
+| [circuitRealTime](./omf/docs/Models-~-circuitRealTime.md) | How does a circuit respond as I change it? | Circuit components and parameters | Interactive voltages, currents, and waveforms |
+| [cvrDynamic](./omf/docs/Models-~-cvrDynamic.md) | How does conservation voltage reduction affect a feeder over time, and what could it save? | Feeder, energy and program costs, and a simulation period or, for a quick estimate, monthly average and peak demand | With/without CVR load, losses, voltages, tap changes, and savings, or a quick estimate of monthly energy, loss, and peak reductions and their dollar value |
+| [derInterconnection](./omf/docs/Models-~-derInterconnection.md) | How would a proposed generator affect the feeder? | Feeder, DER location and equipment, operating scenarios, and screening thresholds | Voltage and thermal maps, flicker and tap checks, and fault-current tables |
+| [evInterconnection](./omf/docs/Models-~-evInterconnection.md) | Can a feeder serve a proposed EV charging load? | Feeder and charging location, vehicle and charger assumptions, and rates | Charging demand, feeder voltages, protective device response, and energy costs |
+| [gridlabMulti](./omf/docs/Models-~-gridlabMulti.md) | How does a proposed change affect feeder operation? | GridLAB-D feeder cases, simulation period, and cost assumptions | Side-by-side power, voltage, and cost-benefit results |
+| [hostingCapacity](./omf/docs/Models-~-hostingCapacity.md) | How much additional solar can the grid host? | AMI data or a feeder model, depending on the method | Hosting capacity estimates, tables, and maps where supported |
+| [hostingExpansion](./omf/docs/Models-~-hostingExpansion.md) | How does proposed solar generation line up with system load? | AMI or direct load data, site and year, and solar system size | Plots comparing estimated solar output with system demand |
+| [phaseBalance](./omf/docs/Models-~-phaseBalance.md) | Could inverter controls reduce phase imbalance on this feeder? | Feeder, inverter and control settings, and cost assumptions | Voltage and imbalance comparisons and estimated financial effects |
+| [solarEngineering](./omf/docs/Models-~-solarEngineering.md) | What changes on a feeder when solar is added? | Feeder with solar, location or weather, and simulation period | Generation, meter voltages, regulator taps, and capacitor operations |
+| [transmission](./omf/docs/Models-~-transmission.md) | Where could a branch outage overload the network, and what dispatch would minimize cost? | MATPOWER case with buses, branches, generators and, for optimization, costs and limits | AC or DC power flow, DC optimal dispatch, a branch N-1 contingency screen and optional checks for a proposed load |
+| [voltageDrop](./omf/docs/Models-~-voltageDrop.md) | Where are voltages high or low on a feeder, and how will it and its protection respond to a fault? | Feeder, display options, and an optional fault type and location | Color-coded voltage map across the feeder and, with a fault, protective device response |
+| [workPlan](./omf/docs/Models-~-workPlan.md) | Which upgrades should the co-op schedule, and what would each year cost? | OpenDSS circuit, load growth, new loads, design criteria, unit costs and optional annual budget | Equipment violations, proposed projects and phased construction spending with budget gaps |
+
+## Improve reliability and plan communications coverage
+
+| Model | Question it answers | Inputs | Outputs |
+| --- | --- | --- | --- |
+| [commsBandwidth](./omf/docs/Models-~-commsBandwidth.md) | Can the communications network carry simultaneous meter traffic? | Feeder, meter packet size, and radio and fiber capacities | Network layout, overloaded collectors or links, and equipment costs |
+| [outageCost](./omf/docs/Models-~-outageCost.md) | What do outages cost members, and how much could switching help? | Outage records, feeder, ties, customer count and optional costs per interruption and customer-hour | Reliability indices, major-event days and estimated interruption costs with and without fault location, isolation and service restoration (FLISR) |
+| [rfCoverage](./omf/docs/Models-~-rfCoverage.md) | Where might a radio tower provide coverage? | Tower coordinates, height, power, frequency, and terrain | Map of estimated signal coverage |
+| [smartSwitching](./omf/docs/Models-~-smartSwitching.md) | How much reliability benefit could an added recloser provide? | Feeder, proposed recloser location, and historical or simulated faults | Before/after reliability metrics, outage costs, and feeder graphic |
+
+## Compare solar, microgrid and storage investments
+
+| Model | Question it answers | Inputs | Outputs |
+| --- | --- | --- | --- |
+| [microgridDesign](./omf/docs/Models-~-microgridDesign.md) | Which mix of generation and storage is economical for a site? | A year of load, site details, tariffs, technology costs, and outage assumptions | REopt equipment sizing, financial results, dispatch, and outage resilience |
+| [pvWatts](./omf/docs/Models-~-pvWatts.md) | How much electricity would a PV system generate? | Site, array size and orientation, inverter efficiency, and simulation period | Estimated AC generation over time |
+| [solarCashflow](./omf/docs/Models-~-solarCashflow.md) | How might member-owned solar change utility finances and customer bills? | Utility costs and rates, member counts, and solar adoption and size | Monthly generation, revenue, and bills for solar and non-solar members |
+| [solarConsumer](./omf/docs/Models-~-solarConsumer.md) | How do rooftop purchase, community solar, and a solar PPA compare for a household? | Site, monthly use, retail and solar prices, and metering rules | Estimated generation and costs under each option |
+| [solarFinancial](./omf/docs/Models-~-solarFinancial.md) | What is the financial return of a PV project, and how does financing affect a co-op solar plant's cost? | Site and PV specs, and installation and operating costs and energy value or, for a utility-scale plant, construction costs and financing assumptions | Generation estimates, annual and cumulative cash flow, and project returns, or a cost breakdown and levelized cost by financing structure |
+| [storagePeakShave](./omf/docs/Models-~-storagePeakShave.md) | How much could a battery save in demand charges or earn by charging at low prices and discharging at high prices, and how much storage would keep a transformer or line below its limit? | Load profile, battery specs and costs, and demand charges and dispatch strategy, hourly prices, or an equipment loading limit and upgrade costs | Monthly peak reductions, arbitrage value, or required batteries and deferral economics, with battery dispatch and cash flow or avoided cost |
+
+## Forecast demand, compare rates and check meter data
+
+| Model | Question it answers | Inputs | Outputs |
+| --- | --- | --- | --- |
+| [anomalyDetector](./omf/docs/Models-~-anomalyDetector.md) | Which load readings look unusually high or low? | Time-stamped demand history and, for some methods, weather | Demand plots with flagged observations |
+| [demandResponse](./omf/docs/Models-~-demandResponse.md) | How might customers respond to a peak-time rebate, critical-peak, or time-of-use rate? | A year of hourly demand and program or rate assumptions | Changed load profile, peak reduction, and costs and benefits |
+| [forecastLoad](./omf/docs/Models-~-forecastLoad.md) | When might demand peak, and how could growth and solar change future net load? | Historical demand and temperatures for short-term forecasts, or hourly profiles and growth assumptions for long-term scenarios | Forecast errors, peak likelihood or projected net load under different scenarios |
+| [phaseId](./omf/docs/Models-~-phaseId.md) | Which phase is each meter likely connected to? | AMI voltage time series, meter IDs, and recorded phases | Inferred phases, confidence, and flagged discrepancies |
+| [transformerPairing](./omf/docs/Models-~-transformerPairing.md) | Which meters may be mapped to the wrong transformer? | Customer IDs and AMI voltage, real power, and reactive power | Suspected mapping corrections and correlation results |
+| [vbatDispatch](./omf/docs/Models-~-vbatDispatch.md) | How much peak demand could flexible thermal loads avoid, and what could they earn across stacked services? | Device counts and settings, temperature and demand profiles, and tariffs or, for stacked services, hourly load, regulation prices, and service and payment assumptions | Virtual battery capacity, dispatch, adjusted peaks, and bill savings, or stacked revenue, cash flow, and payback |
+| [weatherPull](./omf/docs/Models-~-weatherPull.md) | What historical weather data can I use for a model? | Data source, location or station, year, and parameter | Weather time series and downloadable CSV |
+
+## Explore example results
 
 #### GIS feeder editor
 
@@ -28,55 +77,6 @@ See how much additional solar the example feeder can host by location. [Hosting 
 See how outage start time and duration affect the modeled microgrid's ability to serve load. [Microgrid design guide](./omf/docs/Models-~-microgridDesign.md)
 
 [![Microgrid resilience results showing hours of load served and outage survival probability](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)
-
-## Grid studies and interconnection features
-
-| Model | Question it answers | Inputs | Outputs |
-| --- | --- | --- | --- |
-| [circuitRealTime](./omf/docs/Models-~-circuitRealTime.md) | How does a circuit respond as I change it? | Circuit components and parameters | Interactive voltages, currents, and waveforms |
-| [cvrDynamic](./omf/docs/Models-~-cvrDynamic.md) | How does conservation voltage reduction affect a feeder over time, and what could it save? | Feeder, energy and program costs, and a simulation period or, for a quick estimate, monthly average and peak demand | With/without CVR load, losses, voltages, tap changes, and savings, or a quick estimate of monthly energy, loss, and peak reductions and their dollar value |
-| [derInterconnection](./omf/docs/Models-~-derInterconnection.md) | How would a proposed generator affect the feeder? | Feeder, DER location and equipment, operating scenarios, and screening thresholds | Voltage and thermal maps, flicker and tap checks, and fault-current tables |
-| [evInterconnection](./omf/docs/Models-~-evInterconnection.md) | Can a feeder serve a proposed EV charging load? | Feeder and charging location, vehicle and charger assumptions, and rates | Charging demand, feeder voltages, protective device response, and energy costs |
-| [gridlabMulti](./omf/docs/Models-~-gridlabMulti.md) | How does a proposed change affect feeder operation? | GridLAB-D feeder cases, simulation period, and cost assumptions | Side-by-side power, voltage, and cost-benefit results |
-| [hostingCapacity](./omf/docs/Models-~-hostingCapacity.md) | How much additional solar can the grid host? | AMI data or a feeder model, depending on the method | Hosting capacity estimates, tables, and maps where supported |
-| [hostingExpansion](./omf/docs/Models-~-hostingExpansion.md) | How does proposed solar generation line up with system load? | AMI or direct load data, site and year, and solar system size | Plots comparing estimated solar output with system demand |
-| [phaseBalance](./omf/docs/Models-~-phaseBalance.md) | Could inverter controls reduce phase imbalance on this feeder? | Feeder, inverter and control settings, and cost assumptions | Voltage and imbalance comparisons and estimated financial effects |
-| [solarEngineering](./omf/docs/Models-~-solarEngineering.md) | What changes on a feeder when solar is added? | Feeder with solar, location or weather, and simulation period | Generation, meter voltages, regulator taps, and capacitor operations |
-| [transmission](./omf/docs/Models-~-transmission.md) | What voltages result from a transmission power-flow study? | MATPOWER case with buses, branches, and generators | Bus voltage table and circuit visualization |
-| [voltageDrop](./omf/docs/Models-~-voltageDrop.md) | Where are voltages high or low on a feeder, and how will it and its protection respond to a fault? | Feeder, display options, and an optional fault type and location | Color-coded voltage map across the feeder and, with a fault, protective device response |
-| [workPlan](./omf/docs/Models-~-workPlan.md) | Which equipment will break our design criteria during the work plan years, and what would fix it? | OpenDSS circuit, load growth, known new loads, RUS design criteria, and unit costs | Failed checks by year, first-pass projects with RUS codes and costs, loading tables, and a map |
-
-## Reliability, resilience, and communications features
-
-| Model | Question it answers | Inputs | Outputs |
-| --- | --- | --- | --- |
-| [commsBandwidth](./omf/docs/Models-~-commsBandwidth.md) | Can the communications network carry simultaneous meter traffic? | Feeder, meter packet size, and radio and fiber capacities | Network layout, overloaded collectors or links, and equipment costs |
-| [outageCost](./omf/docs/Models-~-outageCost.md) | What do outage records show about feeder reliability? | Feeder, outage CSV, and customer counts | Outage maps and timelines, SAIDI, SAIFI, and MAIFI |
-| [rfCoverage](./omf/docs/Models-~-rfCoverage.md) | Where might a radio tower provide coverage? | Tower coordinates, height, power, frequency, and terrain | Map of estimated signal coverage |
-| [smartSwitching](./omf/docs/Models-~-smartSwitching.md) | How much reliability benefit could an added recloser provide? | Feeder, proposed recloser location, and historical or simulated faults | Before/after reliability metrics, outage costs, and feeder graphic |
-
-## Solar, microgrids, and storage features
-
-| Model | Question it answers | Inputs | Outputs |
-| --- | --- | --- | --- |
-| [microgridDesign](./omf/docs/Models-~-microgridDesign.md) | Which mix of generation and storage is economical for a site? | A year of load, site details, tariffs, technology costs, and outage assumptions | REopt equipment sizing, financial results, dispatch, and outage resilience |
-| [pvWatts](./omf/docs/Models-~-pvWatts.md) | How much electricity would a PV system generate? | Site, array size and orientation, inverter efficiency, and simulation period | Estimated AC generation over time |
-| [solarCashflow](./omf/docs/Models-~-solarCashflow.md) | How might member-owned solar change utility finances and customer bills? | Utility costs and rates, member counts, and solar adoption and size | Monthly generation, revenue, and bills for solar and non-solar members |
-| [solarConsumer](./omf/docs/Models-~-solarConsumer.md) | How do rooftop purchase, community solar, and a solar PPA compare for a household? | Site, monthly use, retail and solar prices, and metering rules | Estimated generation and costs under each option |
-| [solarFinancial](./omf/docs/Models-~-solarFinancial.md) | What is the financial return of a PV project, and how does financing affect a co-op solar plant's cost? | Site and PV specs, and installation and operating costs and energy value or, for a utility-scale plant, construction costs and financing assumptions | Generation estimates, annual and cumulative cash flow, and project returns, or a cost breakdown and levelized cost by financing structure |
-| [storagePeakShave](./omf/docs/Models-~-storagePeakShave.md) | How much could a battery save in demand charges or earn by charging at low prices and discharging at high prices, and how much storage would keep a transformer or line below its limit? | Load profile, battery specs and costs, and demand charges and dispatch strategy, hourly prices, or an equipment loading limit and upgrade costs | Monthly peak reductions, arbitrage value, or required batteries and deferral economics, with battery dispatch and cash flow or avoided cost |
-
-## Load flexibility, forecasting, and meter data features
-
-| Model | Question it answers | Inputs | Outputs |
-| --- | --- | --- | --- |
-| [anomalyDetector](./omf/docs/Models-~-anomalyDetector.md) | Which load readings look unusually high or low? | Time-stamped demand history and, for some methods, weather | Demand plots with flagged observations |
-| [demandResponse](./omf/docs/Models-~-demandResponse.md) | How might customers respond to a peak-time rebate, critical-peak, or time-of-use rate? | A year of hourly demand and program or rate assumptions | Changed load profile, peak reduction, and costs and benefits |
-| [forecastLoad](./omf/docs/Models-~-forecastLoad.md) | How accurately would several day-ahead methods have forecast my hourly load, and how likely is tomorrow to set the month's demand peak? | Historical demand and temperature data and, for the peak likelihood, a three-day temperature forecast and optional saved forecast models | Backtested hourly forecasts, actuals, and error metrics by method, or a three-day demand forecast and the likelihood that tomorrow sets the monthly peak |
-| [phaseId](./omf/docs/Models-~-phaseId.md) | Which phase is each meter likely connected to? | AMI voltage time series, meter IDs, and recorded phases | Inferred phases, confidence, and flagged discrepancies |
-| [transformerPairing](./omf/docs/Models-~-transformerPairing.md) | Which meters may be mapped to the wrong transformer? | Customer IDs and AMI voltage, real power, and reactive power | Suspected mapping corrections and correlation results |
-| [vbatDispatch](./omf/docs/Models-~-vbatDispatch.md) | How much peak demand could flexible thermal loads avoid, and what could they earn across stacked services? | Device counts and settings, temperature and demand profiles, and tariffs or, for stacked services, hourly load, regulation prices, and service and payment assumptions | Virtual battery capacity, dispatch, adjusted peaks, and bill savings, or stacked revenue, cash flow, and payback |
-| [weatherPull](./omf/docs/Models-~-weatherPull.md) | What historical weather data can I use for a model? | Data source, location or station, year, and parameter | Weather time series and downloadable CSV |
 <!-- omf-catalog:end -->
 
 ## General platform functionality
