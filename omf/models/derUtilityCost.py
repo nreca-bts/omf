@@ -1234,7 +1234,8 @@ def work(modelDir, inputDict):
 	## Plot variables
 	###################################################################################################################################
 	## Convert all values from kW to Watts for plotting purposes only
-	grid_to_load_W = np.array(grid_to_load) * 1000.
+	# Use the same unrounded site load and reconciled deliveries as the bill.
+	grid_to_load_W = np.maximum(0., demand - BESS - generator) * 1000.
 	BESS_W = np.array(BESS) * 1000.
 	grid_charging_BESS_W = np.array(grid_charging_BESS) * 1000.
 	vbat_discharge_component_W = vbat_discharge_component * 1000.

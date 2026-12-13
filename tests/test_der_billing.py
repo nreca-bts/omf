@@ -41,6 +41,9 @@ class BillingTests(unittest.TestCase):
         bill = self.bill(der, load, np.full(8760, 1.001), None)
         self.assertEqual(bill['monthlyAdjustedPeakDemand'], [0] * 12)
         self.assertEqual(bill['monthlyAdjustedEnergyConsumptionCost'], [0] * 12)
+        for plot in ('derOverviewData', 'ThermalDEROverviewData'):
+            trace = next(t for t in json.loads(bill[plot]) if t['name'] == 'Grid Serving Load')
+            self.assertEqual(trace['y'], [0.] * 8760)
         self.assertAlmostEqual(sum(bill['monthlyEnergyConsumptionCost']),
                                bill['savings_consumption_GEN_allyears'][0])
 
