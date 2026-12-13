@@ -166,6 +166,10 @@
     max-width: 300px;
 }
 
+#modalInsert > #downloadDataTable .iconlabel-button {
+    min-width: 12em;
+}
+
 /***************************
  * loadFeederTable styling *
  ***************************/

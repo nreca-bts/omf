@@ -12,6 +12,7 @@ Each node sits at the `latitude` and `longitude` stored in the feeder. A feeder 
 
 - Drag the map to pan. Scroll, double-click or use the **+** and **−** buttons to zoom.
 - The layers box switches the background between **Satellite**, **Streets**, **Topo** and **Blank**. Its **Display full circuit** and **Highlight search results** buttons turn search highlighting off and on, and it lists the GeoJSON layers you add, each with a check box.
+- When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**.
 - The crosshair button zooms to the whole circuit.
 - The ruler button measures distances in meters: click points on the map, then double-click or press Escape to end the path. Click the button again to turn the ruler off.
 - The magnifier button finds a place or address with OpenStreetMap and zooms to it.
@@ -34,6 +35,16 @@ The table shows the object's ID (its key in the feeder) and type, then a node's 
 To move a node, drag it or type a new latitude or longitude. Its lines follow it.
 
 Edits stay in the browser until you click **File > Save**.
+
+## Tracing and editing several objects
+
+Click a node or line and choose **Upstream** or **Downstream**. The map traces the connections in cyan, including the starting object. Downstream follows `from` to `to` and parent to child. Upstream goes the other way. Both follow the recorded connections through open switches, so a trace cannot tell you whether equipment is energized. The selection panel counts each object once, even in a loop. **Zoom** fits the selection on the map and **Clear** removes the highlight.
+
+Use **± Select** in an object's properties to add it to the selection or remove it. In **Edit > Search objects...**, **Select results** replaces the selection with the matching nodes and lines. Configuration objects and the dotted links between parents and children are excluded from bulk edits.
+
+For example, search for `overhead_line`, select the results, choose `length`, enter a number and check the count on **Apply** before clicking it. The editor offers supported numeric fields only when every selected object has the same type and units and the field already holds a plain number on every object. It skips formulas and values with unit suffixes.
+
+**Undo** and **Redo** apply to the latest bulk change. Changing the selection or editing another property ends that history. Moving, renaming, rewiring, adding or deleting equipment clears the selection. Use **File > Save** to keep the edits.
 
 ## Searching
 
@@ -65,7 +76,10 @@ The new object takes the component's name, with `_` and its ID added when anothe
 
 **File > Save** writes the feeder to the model. To use your changes, go back to the model's page and run the model again.
 
-**Edit > Download data...** downloads the feeder as you see it, unsaved edits included, as a GeoJSON file named `geojson.json`. Check **Add coloring CSVs properties to GeoJSON file** to add the values from your Color circuit files to the objects' properties.
+**Edit > Download data...** includes unsaved edits and leaves the saved feeder unchanged.
+
+- **Download GeoJSON** saves `geojson.json`. Check **Include color CSV values in GeoJSON** to add values from your Color circuit files to the objects' properties.
+- If you can edit the feeder online, choose **Download GLM ZIP** for a GridLAB-D feeder or **Download DSS ZIP** for an OpenDSS feeder. Extract `feeder.zip` before opening the circuit so its simulation files stay together. The export uses the feeder's own format, even when the model runs a different solver.
 
 ## Edit menu
 

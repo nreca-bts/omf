@@ -2611,6 +2611,106 @@ def _editor_data(field):
 	return data
 
 
+def _feeder_archive(omd, main_name, source):
+	"""Bundle only the submitted simulator text, never files from the model directory."""
+	import zipfile
+
+	attachments = omd.get('attachments', {})
+	if not isinstance(attachments, dict):
+		raise ValueError
+	if main_name.endswith('.glm'):
+		attachments = feeder.resolveAmiAttachments(omd['tree'], attachments)
+	archive = io.BytesIO()
+	files, directories = {main_name}, set()
+	with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as output:
+		output.writestr(main_name, source)
+		for name, contents in attachments.items():
+			# Coloring files and map layers are structured OMD metadata.
+			if not isinstance(contents, str):
+				continue
+			if len(name) > 4096 or any(not part or len(part) > 255 or part.endswith('.')
+					or path_manager._sanitize_component(part) != part or re.search(r'[\x00-\x1f\x7f]', part)
+					for part in name.split('/')):
+				raise ValueError
+			# Preserve relative include paths without ambiguities on case-insensitive filesystems.
+			key = name.casefold()
+			parents = {key[:i] for i, c in enumerate(key) if c == '/'}
+			if key in files or key in directories or files & parents:
+				raise ValueError
+			if not key.endswith(('.glm', '.dss', '.player', '.csv', '.txt', '.dat', '.inc', '.tmy', '.tmy2', '.tmy3', '.epw', '.json')):
+				raise ValueError
+			files.add(key)
+			directories.update(parents)
+			output.writestr(name, contents)
+	archive.seek(0)
+	return archive
+
+
+@app.route("/exportFeeder/<owner>/<modelName>/<feederName>", methods=["POST"])
+@login_required
+@read_permission_function
+def exportFeeder(owner, modelName, feederName):
+	"""Export unsaved editor changes in the feeder's native format without saving or solving."""
+	from flask import send_file
+
+	def error(message, status=400):
+		return app.response_class(message, status=status, mimetype='text/plain')
+
+	try:
+		if any(not part or part.endswith('.') or path_manager._sanitize_component(part) != part
+				for part in (owner, modelName, feederName)):
+			return error('Invalid model or feeder name.')
+		metadata = _get_model_metadata(owner, modelName)
+		path = Path(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd'))
+		if (not isinstance(metadata, dict) or not any(re.fullmatch(r'feederName\d+', k) and v == feederName for k, v in metadata.items())
+				or path.is_symlink() or not path.is_file()):
+			return error('This feeder is no longer part of the model. Reload the map.', 404)
+	except (OSError, ValueError, PathManager.PathTraversalError):
+		return error('Invalid model or feeder name.')
+	try:
+		payload = _editor_data('feederObjectJson')
+		if payload.get('type') != 'FeatureCollection' or not isinstance(payload.get('features'), list):
+			raise ValueError
+		keys = set()
+		for feature in payload['features']:
+			props = feature['properties']
+			key = str(props['treeKey'])
+			if feature['type'] != 'Feature' or key in keys or 'tree' in props:
+				raise ValueError
+			if key != 'omd' and (not key.isdecimal() or feature['geometry']['type'] not in ('Point', 'LineString')
+					or not isinstance(props['treeProps'], dict) or not props['treeProps']):
+				raise ValueError
+			keys.add(key)
+		omd = geo.convert_featurecollection_to_omd(payload)
+		if not omd['tree']:
+			raise ValueError
+		for obj in omd['tree'].values():
+			obj.pop('geo_py_validation_status', None)
+		engine = models.__neoMetaModel__.feederFormat(omd)
+	except (BadRequest, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError, OverflowError):
+		return error('Expected a nonempty map with valid feeder features.')
+	if not engine:
+		return error('Cannot determine whether this feeder uses GridLAB-D or OpenDSS.')
+	try:
+		if engine == 'OpenDSS':
+			main_name = 'feeder.dss'
+			commands = dssConvert.evilGldTreeToDssTree(omd['tree'])
+			if len(commands) != len(omd['tree']):
+				raise ValueError
+			source = ''.join(dssConvert.dssLines(commands))
+		else:
+			main_name = 'feeder.glm'
+			source = feeder.sortedWrite(omd['tree'])
+	except Exception:
+		# Both legacy writers raise generic exceptions containing raw submitted object data.
+		return error(f'Could not convert all map objects to {engine}. Check their names and connections.')
+	try:
+		archive = _feeder_archive(omd, main_name, source)
+	except (ValueError, TypeError, PathManager.PathTraversalError):
+		return error('Use unique relative attachment names and supported simulator text files.')
+	return send_file(archive, mimetype='application/zip', as_attachment=True, download_name='feeder.zip')
+
+
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
