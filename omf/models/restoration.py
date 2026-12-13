@@ -30,7 +30,7 @@ from omf.solvers.opendss.dssConvert import _treeToDss_toBeTested as treeToDss
 from omf.solvers.opendss.dssConvert import _dss_to_clean_via_save_toBeTested as dss_to_clean_via_save
 from omf.solvers.opendss.__init__ import reduceCircuit
 from omf.solvers import PowerModelsONM
-from omf.comms import createGraph
+from omf.solvers.comms import createGraph
 
 # Model metadata:
 tooltip = 'Calculate load, generator and switching controls to maximize power restoration for a circuit with multiple networked microgrids.'

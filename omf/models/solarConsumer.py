@@ -11,7 +11,7 @@ import shutil, datetime
 from os.path import join as pJoin
 
 # OMF Imports
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import pysam

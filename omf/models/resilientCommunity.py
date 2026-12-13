@@ -27,7 +27,7 @@ from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 from omf.solvers.opendss import *
-from omf.comms import *
+from omf.solvers.comms import *
 from omf.solvers.opendss.dssConvert import *
 from omf.solvers.opendss.dssConvert import _windingEnds
 from omf.solvers.opendss.dssConvert import _dssToOmd_toBeTested as dssToOmd

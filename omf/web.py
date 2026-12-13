@@ -31,7 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
-from omf import models, transmission, weather, anonymization, distNetViz, omfStats, geo, comms
+from omf import models, anonymization, distNetViz, omfStats, geo
+from omf.solvers import comms, transmission, weather
 from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling
 from omf.solvers.gridlabd.loadModelingAmi import writeNewGlmAndPlayers
 from omf.solvers.opendss import dssConvert
