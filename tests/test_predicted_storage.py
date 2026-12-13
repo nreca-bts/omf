@@ -12,6 +12,15 @@ from omf.models.storagePeakShave import pulp24hrBattery
 
 
 class PredictionDispatchTests(unittest.TestCase):
+    def test_small_battery_shaves_the_same_amount_at_different_load_scales(self):
+        # Sharing 0.2 kWh evenly over a flat day should reduce every hour's
+        # peak, including the final hour, independent of the load baseline.
+        for load in (1, 10000.1, 100000.1):
+            with self.subTest(load=load):
+                power, energy = pulp24hrBattery([load] * 24, .2, .2, 1)
+                np.testing.assert_allclose(power, -.2 / 24, atol=1e-8)
+                self.assertAlmostEqual(energy[-1], 0)
+
     def test_midnight_and_1am_share_the_budget(self):
         power, stored = pulp24hrBattery([10, 10] + [0] * 22, 5, 5, 1)
         self.assertEqual(power, [-2.5, -2.5] + [0] * 22)

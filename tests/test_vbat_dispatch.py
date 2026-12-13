@@ -86,6 +86,43 @@ class DispatchTests(unittest.TestCase):
 
 
 class StackedDispatchTests(unittest.TestCase):
+    def test_unavoidable_overload_does_not_round_away_paid_reserve(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=2, use_arbitrage='off',
+                      use_deferral='on', use_regulation='on', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=.1,
+                      peakPercentile=.9, peakMultiplier=5, electricityCost=.1)
+        # The unavoidable first-hour penalty dwarfs the $0.01 reserve payment.
+        data = pd.DataFrame({'Load (kW)': [1000.000003, 50], 'VB Power lower (kW)': [0, -10],
+                             'VB Power upper (kW)': [0, 10], 'VB Energy lower (kWh)': [0, -10],
+                             'VB Energy upper (kWh)': [0, 10], 'Reg-up Price ($/MW)': [0, 1],
+                             'Reg-dn Price ($/MW)': 0.}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([2, 1],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['Regulation (kW)']), [0, 10])
+                self.assertEqual(list(result['VB power (kW)']), [0, 0])
+
+    def test_offering_regulation_does_not_create_unrelated_energy_savings(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=3, use_arbitrage='off',
+                      use_deferral='off', use_regulation='on', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=.10,
+                      peakPercentile=.9, peakMultiplier=5, electricityCost=.10)
+        # Only the middle hour pays for reserve. All 10 kW can be offered
+        # without shifting load or changing the utility's energy bill.
+        data = pd.DataFrame({'Load (kW)': 90, 'VB Power lower (kW)': -10.,
+                             'VB Power upper (kW)': 10., 'VB Energy lower (kWh)': -10.,
+                             'VB Energy upper (kWh)': 10., 'Reg-up Price ($/MW)': [0, 100, 0],
+                             'Reg-dn Price ($/MW)': 0.}, index=[1, 2, 3])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([2, 1, 1],))]:
+            for deferral in ('on', 'off'):
+                with self.subTest(solver=solver.__name__, deferral=deferral):
+                    result = solver(dict(inputs, use_deferral=deferral), *args, data)
+                    self.assertEqual(list(result['Regulation (kW)']), [0, 10, 0])
+                    self.assertEqual(list(result['VB power (kW)']), [0, 0, 0])
+                    self.assertEqual(list(result['Hour used']), [0, 1, 0])
+            idle = solver(inputs, *args, data.assign(**{'Reg-up Price ($/MW)': 0.}))
+            self.assertEqual(list(idle['Hour used']), [0, 0, 0])
+
     def test_dispatch_limit_uses_deliverable_kw_even_with_a_wider_energy_band(self):
         inputs = dict(capacitance=2, resistance=1, userHourLimit=1, use_arbitrage='on',
                       use_deferral='off', use_regulation='off', annual_peak_charge=0,
@@ -211,6 +248,19 @@ class StackedDispatchTests(unittest.TestCase):
 
 
 class WaterHeaterTests(unittest.TestCase):
+    def test_user_draws_cannot_wrap_or_truncate_to_other_profiles(self):
+        def fleet(draws):
+            return vbat.VB.WH(None, .4, 120, 4.5, 2, 3, 48.5, 1000, None,
+                              np.zeros((1, 19)), random_numbers=draws)
+
+        valid = [[18., -14., 1.]] * 49 + [[0., 0., 0.]]
+        np.testing.assert_array_equal(fleet(valid).random_numbers, valid)
+        for row in ([-1, 0, .5], [18.5, 0, .5], [1, -.5, .5], [1, 0, np.nan]):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, 'Water heater'):
+                fleet(valid[:-1] + [row])
+        with self.assertRaisesRegex(ValueError, 'Water heater'):
+            fleet(valid + valid[:1])
+
     def test_unavailable_tanks_do_not_reappear_in_the_last_hour(self):
         fleet = vbat.VB.WH(None, .4, 120, 4.5, 2, 3, 48.5, 1000, None, None)
         theta = np.full((50, 120), 48.5)

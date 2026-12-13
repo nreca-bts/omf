@@ -156,6 +156,19 @@ class WH(VirtualBattery):
         self.year = year
         self.water = water
         self.random_numbers = random_numbers ## for determining the water draw rate
+        if random_numbers is not None:
+            # Validate before NumPy truncates fractions or wraps negative profile indices.
+            draws = np.asarray(random_numbers, dtype=float)
+            if draws.shape != (self.N_wh, 3) or not np.isfinite(draws).all():
+                raise ValueError(f"Water heater random numbers need {self.N_wh} rows of three finite values.")
+            profiles, shifts, noise = draws.T
+            last = water.shape[1] - 1
+            if not ((profiles == np.floor(profiles)) & (profiles >= 0) & (profiles <= last)).all():
+                raise ValueError(f"Water heater profile numbers must be integers between 0 and {last}.")
+            if not ((shifts == np.floor(shifts)) & (shifts >= -14) & (shifts <= 0)).all():
+                raise ValueError("Water heater shifts must be integers between -14 and 0.")
+            if not ((noise >= 0) & (noise <= 1)).all():
+                raise ValueError("Water heater noise factors must be between 0 and 1.")
         # self.N = self.para[6] # number of TCL
 
     def calculate_twat(self,tout_avg,tout_madif):
@@ -329,23 +342,55 @@ def minimize_activity(model, power, peak_sum, load, periods, floor=0, solver=Non
     # usually smaller hourly changes to avoid rounding away small savings.
     measured = math.fsum(max(floor, max(load[h] + power[h].varValue for h in hours)) for hours in periods)
     roundoff = math.fsum(max(abs(power[h].varValue) for h in hours) for hours in periods) * 5e-8
-    peak_limit = peak_sum <= measured
-    model += peak_limit
+    _minimize_shift(model, power, peak_sum, measured, roundoff + 1e-7 * len(periods), solver)
+
+
+def _minimize_shift(model, power, objective, measured, roundoff, solver=None, peaks=()):
+    for peak in peaks:
+        peak.upBound = max(peak.lowBound, peak.varValue)
+    limit = objective <= measured
+    model += limit
     magnitude = pulp.LpVariable.dicts("AbsolutePower", power.keys(), lowBound=0)
     for h, change in power.items():
         model += magnitude[h] >= change
         model += magnitude[h] >= -change
     model.setObjective(pulp.lpSum(magnitude))
     status = model.solve(solver)
+    if status == pulp.LpStatusInfeasible and peaks:
+        for peak in peaks:
+            peak.upBound += abs(peak.upBound) * 5e-8
+        status = model.solve(solver)
     if status == pulp.LpStatusInfeasible:
-        # Rounded power can put the measured sum just below the LP optimum.
-        peak_limit.changeRHS(measured + roundoff + 1e-7 * len(periods))
+        # Rounded setpoints can put the measured sum just below the LP optimum.
+        limit.changeRHS(measured + roundoff)
         status = model.solve(solver)
     if status != pulp.LpStatusOptimal:
         raise RuntimeError("Minimum-activity VBAT dispatch failed: " + pulp.LpStatus[status])
 
 
 # ------------------------STACKED CODE FROM PNNL----------------------------- #
+
+def _solve_stacked(model, power, bids, eligible, *peaks):
+    """Avoid arbitrary changes to the power bill when only other services have value."""
+    # With no priced service the idle schedule is always optimal.
+    cost = pulp.LpAffineExpression({v: c for v, c in model.objective.items() if c})
+    if not cost:
+        for h in eligible:
+            power[h].bounds(0, 0)
+            bids[h].upBound = 0
+    if model.solve() != pulp.LpStatusOptimal:
+        raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
+    if eligible and cost and set(cost).isdisjoint(power[h] for h in eligible):
+        # Hold each peak separately. Rounding a large, unavoidable overload
+        # penalty must not erase a much smaller regulation payment.
+        held = [peak for peak in peaks if peak in cost]
+        for peak in held:
+            del cost[peak]
+        # Only the regulation terms remain.
+        terms = [v.varValue * c for v, c in cost.items()]
+        roundoff = math.fsum(map(abs, terms)) * 5e-8 + 1e-7
+        _minimize_shift(model, power, cost, math.fsum(terms), roundoff, peaks=held)
+
 
 def gt_hourly_rates(ind, gt_demand):
     """Use the same coincident-peak prices for dispatch and billing, including ties."""
@@ -404,10 +449,12 @@ def _deferral_peak(ind, model, data, power, reg_dn):
     # The tariff still bills scheduled load. For deferral, penalize overload
     # during a full call, leaving any spare capacity below the limit usable.
     # An unavoidable overload must not make the entire schedule infeasible.
-    peak = pulp.LpVariable("DeferralPeak", lowBound=threshold)
+    # Express the penalty in excess kW. A rounded absolute peak can swamp
+    # small reserve payments when comparing equal-value schedules.
+    excess = pulp.LpVariable("DeferralExcess", lowBound=0)
     for hour, load in data["Load (kW)"].items():
-        model += peak >= load + power[hour] + reg_dn[hour]
-    return peak
+        model += excess >= (load - threshold) + power[hour] + reg_dn[hour]
+    return excess
 
 
 def run_fhec(ind, gt_demand, Input):
@@ -486,6 +533,7 @@ def run_fhec(ind, gt_demand, Input):
     if regulation_option:
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
+    deferral_peak = None
     if deferral_option:
         deferral_peak = _deferral_peak(ind, model, Input, VBpower, reg_dn)
         objective += 1E03 * deferral_peak
@@ -511,11 +559,7 @@ def run_fhec(ind, gt_demand, Input):
             model += reg_up[hour] == 0
             model += reg_dn[hour] == 0
     
-    if model.solve() != pulp.LpStatusOptimal:
-        raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
-    if deferral_option and not (arbitrage_option or regulation_option) and use_list:
-        minimize_activity(model, VBpower, deferral_peak, Input["Load (kW)"], [Input.index],
-                          floor=float(ind["transformerThreshold"]))
+    _solve_stacked(model, VBpower, reg_up, use_list, deferral_peak)
 
     ###############################################################################
     
@@ -613,8 +657,9 @@ def run_okec(ind, Input):
         VBenergy[hour].lowBound = Input.loc[hour, "VB Energy lower (kWh)"]
         VBenergy[hour].upBound  = Input.loc[hour, "VB Energy upper (kWh)"]
     
-    # decision variable of annual peak demand
-    PeakDemand = pulp.LpVariable("annual peak demand", lowBound=0)
+    # Cost depends on the change from the original annual import peak.
+    baseline = max(0, peak)
+    PeakDemand = pulp.LpVariable("annual peak change", lowBound=-baseline)
     
     # decision variable: hourly regulation up capacity; dim: 8760 by 1
     reg_up = pulp.LpVariable.dicts("hour reg up", ((hour) for hour in Input.index), lowBound=0)
@@ -633,6 +678,7 @@ def run_okec(ind, Input):
     if regulation_option:
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
+    deferral_peak = None
     if deferral_option:
         deferral_peak = _deferral_peak(ind, model, Input, VBpower, reg_dn)
         objective += 1E03 * deferral_peak
@@ -660,13 +706,9 @@ def run_okec(ind, Input):
     
     # extra constraints
     for hour in Input.index:
-        model += PeakDemand >= Input.loc[hour, "Load (kW)"] + VBpower[hour]
+        model += PeakDemand >= (Input.loc[hour, "Load (kW)"] - baseline) + VBpower[hour]
     
-    if model.solve() != pulp.LpStatusOptimal:
-        raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
-    if deferral_option and not (arbitrage_option or regulation_option) and use_list:
-        minimize_activity(model, VBpower, deferral_peak, Input["Load (kW)"], [Input.index],
-                          floor=float(ind["transformerThreshold"]))
+    _solve_stacked(model, VBpower, reg_up, use_list, deferral_peak, PeakDemand)
 
     ###############################################################################
     
