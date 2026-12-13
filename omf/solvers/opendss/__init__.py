@@ -370,6 +370,13 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue, control=None):
 			raise ValueError(f'OpenDSS power flow did not converge with {kwValue:g} kW at {bus}.')
 		if power is not None:
 			dss.Circuit.SetActiveBus(bus)
+			if connection == 'delta':
+				# Sense across the inverter branches. A two-wire service has one
+				# line-to-line voltage and no neutral reference.
+				raw = dss.Bus.Voltages()
+				phasors = dict(zip(dss.Bus.Nodes(), map(complex, raw[::2], raw[1::2])))
+				pairs = zip(phases[:generator_phases], phases[1:] + phases[:1])
+				return [abs(phasors[a] - phasors[b]) / (kv * 1000) for a, b in pairs]
 			volts = dict(zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2]))
 			return [volts[node] for node in phases]
 	details = {}

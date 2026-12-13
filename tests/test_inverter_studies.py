@@ -89,6 +89,28 @@ class HostingInverters(unittest.TestCase):
         opendss.dss.Circuit.SetActiveElement('generator.omf_hostcap')
         self.assertAlmostEqual(-sum(opendss.dss.CktElement.Powers()[::2]), point['kw'], delta=.05)
 
+    def test_two_wire_delta_inverter_measures_across_the_wires(self):
+        self.path.write_text("""clear
+new circuit.test bus1=source basekv=4.16 pu=1.025
+new line.pair bus1=source.1.3 bus2=site.1.3 phases=2 length=1 r1=5 r0=5 x1=2 x0=2 c1=0 c0=0
+new load.site bus1=site.1.3 phases=1 conn=delta kv=4.16 kw=5 pf=1
+new load.unused bus1=site.1 phases=1 conn=wye kv=2.4 kw=5 enabled=no
+set voltagebases=[4.16]
+""")
+        control = controls.settings(dict(inverterControl='voltVar'))
+        trial = opendss.check_hosting_capacity_of_single_bus(self.path, 'site', 50, control)
+        point = trial['operating']
+        opendss.dss.Circuit.SetActiveElement('generator.omf_hostcap')
+        element = opendss.dss.CktElement
+        self.assertEqual(element.NumPhases(), 1)
+        self.assertEqual(set(element.NodeOrder()), {1, 3})
+        v = element.Voltages()
+        line_pu = abs(complex(*v[:2]) - complex(*v[2:4])) / 4160
+        # The unequal phase-to-ground magnitudes average 1.042 pu, while the inverter sees 1.047 pu.
+        self.assertAlmostEqual(point['pu'], line_pu, places=7)
+        self.assertAlmostEqual(point['kvar'], -55 * .44 * (line_pu - 1.02) / .06, delta=.002)
+        self.assertAlmostEqual(-sum(element.Powers()[1::2]), point['kvar'], delta=.002)
+
     def test_no_feasible_injection_does_not_report_the_last_violating_voltage(self):
         self.path.write_text(CIRCUIT.replace('pu=1.02', 'pu=1.08'))
         control = controls.settings(dict(inverterControl='voltVar'))
