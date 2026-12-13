@@ -257,21 +257,24 @@ def newQstsPlot(filePath, stepSizeInMinutes, numberOfSteps, keepAllFiles=False, 
 			all_load_df[f'V{phase}(PU)'] = all_load_df[f'V{phase}'] / (all_load_df['phase_kv'] * 1000)
 		all_load_df.drop(columns='phase_kv').to_csv(f'{dssFileLoc}/{filePrefix}_load.csv', index=False)
 
-def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float):
+def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:float, control=None):
 	'''
 	- Return the maximum hosting capacity at a single bus that is possible before a thermal violation or voltage violation is reached
 		- Report the limiting flags at the smallest tested size that violated either constraint.
 	'''
 	if not math.isfinite(max_test_kw) or max_test_kw < 0:
 		raise ValueError('Maximum tested generation must be finite and nonnegative.')
+	# Keep the actual injection for the last feasible trial, separate from its available kW.
+	operating = {}
 	lower_kw_bound = 0.0
 	upper_kw_bound = min(1.0, max_test_kw)
 	while True:
-		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, upper_kw_bound)
+		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, upper_kw_bound, control)
 		thermally_limited = results['thermally_limited']
 		voltage_limited = results['voltage_limited']
 		if thermally_limited or voltage_limited or upper_kw_bound == max_test_kw:
 			break
+		operating = results.get('operating', {})
 		lower_kw_bound = upper_kw_bound
 		upper_kw_bound = lower_kw_bound * 2
 		if upper_kw_bound > max_test_kw:
@@ -279,7 +282,7 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 	# - If no violations were found at the max_test_kw, then just report the hosting capacity to be the max_test_kw even though the actual hosting
 	#   capacity is higher
 	if not thermally_limited and not voltage_limited and upper_kw_bound == max_test_kw:
-		return {'bus': BUS_NAME, 'max_kw': max_test_kw, 'reached_max': False, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited}
+		return {'bus': BUS_NAME, 'max_kw': max_test_kw, 'reached_max': False, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited, **results.get('operating', {})}
 	# - Use the bounds to compute the hosting capacity of a single bus
 	kw_step = (upper_kw_bound - lower_kw_bound) / 2
 	kw = lower_kw_bound + kw_step
@@ -287,30 +290,34 @@ def get_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, max_test_kw:
 	#   minus a value that is less than 1 kW
 	#   - E.g. a reported hosting capacity of 139.5 kW means that a violation probably occurred at 140 kW
 	while not kw_step < .1:
-		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, kw)
+		results = check_hosting_capacity_of_single_bus(FILE_PATH, BUS_NAME, kw, control)
 		if results['thermally_limited'] or results['voltage_limited']:
 			upper_kw_bound = kw
 			# Keep the flags from the tightest violating upper bound.
 			thermally_limited = results['thermally_limited']
 			voltage_limited = results['voltage_limited']
 		else:
+			operating = results.get('operating', {})
 			lower_kw_bound = kw
 		kw_step = (upper_kw_bound - lower_kw_bound) / 2
 		kw = lower_kw_bound + kw_step
 
-	return {'bus': BUS_NAME, 'max_kw': lower_kw_bound, 'reached_max': True, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited}
+	if control and not operating:
+		# No positive trial was feasible. Do not present a voltage for an untested operating point.
+		operating = dict(kw=0.0, kvar=0.0, pu=None, curtailed_kw=0.0, iterations=0)
+	return {'bus': BUS_NAME, 'max_kw': lower_kw_bound, 'reached_max': True, 'thermally_limited': thermally_limited, 'voltage_limited': voltage_limited, **operating}
 
-def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float):
+def check_hosting_capacity_of_single_bus(FILE_PATH:str, BUS_NAME:str, kwValue: float, control=None):
 	''' Identify if an amount of generation that is added at BUS_NAME exceeds ANSI A Band voltage levels. '''
 	cwd = os.getcwd()
 	try:
-		return _hostingTrial(os.path.abspath(FILE_PATH), BUS_NAME, kwValue)
+		return _hostingTrial(os.path.abspath(FILE_PATH), BUS_NAME, kwValue, control)
 	finally:
 		# OpenDSS changes the process directory when setting its data path.
 		os.chdir(cwd)
 
 
-def _hostingTrial(fullpath, BUS_NAME, kwValue):
+def _hostingTrial(fullpath, BUS_NAME, kwValue, control=None):
 	filedir = os.path.dirname(fullpath)
 	ansi_a_max_pu = 1.05 #	ansi_b_max_pu = 1.058
 	# Never derive a limit from an incomplete redirect or failed solve.
@@ -353,9 +360,31 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	runDssCommand(f'new generator.{name} phases={generator_phases} status=fixed '
 		f'conn={connection} kv={kv} kw={float(kwValue)} pf=1 vminpu=0.1 vmaxpu=2', strict=True)
 	dss.Generators.Bus1(bus + ''.join(f'.{node}' for node in phases))
-	dss.Solution.SolveSnap()
-	if not dss.Solution.Converged():
-		raise ValueError(f'OpenDSS power flow did not converge with {kwValue:g} kW at {bus}.')
+	def solve(power=None):
+		if power is not None:
+			dss.Generators.Name(name)
+			dss.Generators.kW(power.real)
+			dss.Generators.kvar(power.imag)
+		dss.Solution.SolveSnap()
+		if not dss.Solution.Converged():
+			raise ValueError(f'OpenDSS power flow did not converge with {kwValue:g} kW at {bus}.')
+		if power is not None:
+			dss.Circuit.SetActiveBus(bus)
+			if connection == 'delta':
+				# Sense across the inverter branches. A two-wire service has one
+				# line-to-line voltage and no neutral reference.
+				raw = dss.Bus.Voltages()
+				phasors = dict(zip(dss.Bus.Nodes(), map(complex, raw[::2], raw[1::2])))
+				pairs = zip(phases[:generator_phases], phases[1:] + phases[:1])
+				return [abs(phasors[a] - phasors[b]) / (kv * 1000) for a, b in pairs]
+			volts = dict(zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2]))
+			return [volts[node] for node in phases]
+	details = {}
+	if control:
+		from . import inverterControls
+		details['operating'] = inverterControls.settle(solve, kwValue, control)
+	else:
+		solve()
 	# Use phase numbers and full precision. The exported pu columns are
 	# rounded and ordered by node position, which can include a neutral.
 	voltages = [pu for phase in (1, 2, 3) for pu in dss.Circuit.AllNodeVmagPUByPhase(phase)]
@@ -368,9 +397,9 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	# The overload report checks only the first terminal of each line.
 	therm_violation = not pd.read_csv(overloads).empty or any(
 		percent > 100 for percent in line_loading_percent().values())
-	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation}
+	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation, **details}
 
-def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None, failures=None):
+def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None, failures=None, control=None):
 	''' Generate hosting capacity results for all_buses. '''
 	fullpath = os.path.abspath(FNAME)
 	if not BUS_LIST:
@@ -382,7 +411,7 @@ def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = Non
 	# print('GEN_BUSES', gen_buses)
 	for bus in gen_buses:
 		try:
-			single_output = get_hosting_capacity_of_single_bus(fullpath, bus, max_test_kw)
+			single_output = get_hosting_capacity_of_single_bus(fullpath, bus, max_test_kw, control)
 			all_output.append(single_output)
 		except Exception as error:
 			if failures is not None:

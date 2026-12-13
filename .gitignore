@@ -33,7 +33,6 @@ omf/scratch/CIGAR/VOLTOUT.png
 omf/scratch/CIGAR/scratchwindow.py
 omf/solvers/PowerModelsONM/PowerModelsONM*
 omf/solvers/PowerModelsONM/Manifest.toml
-omf/solvers/PowerModelsONM/Project.toml
 omf/solvers/PowerModelsONM/build/*
 gridlabd.dmg
 omf/omf.error.log

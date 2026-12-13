@@ -20,7 +20,7 @@ from pathlib import Path
 from math import prod
 
 # OMF imports
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import pysam

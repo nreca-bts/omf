@@ -71,6 +71,13 @@
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
+				<label for="flisrEngine" class="tooltip">FLISR service check<span class="classic">OpenDSS also verifies voltage on every required phase before crediting a meter with service after switching.</span></label>
+				<select id="flisrEngine" name="flisrEngine">
+					<option value="Connectivity">Connectivity</option>
+					<option value="OpenDSS" {% if allInputDataDict.flisrEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS power flow</option>
+				</select>
+			</div>
+			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
 				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>

@@ -9,7 +9,7 @@ from zipfile import is_zipfile
 from pathlib import Path
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf.weather import getSubGridData
+from omf.solvers.weather import getSubGridData
 from shapely.geometry import shape, Point
 
 # Model metadata:

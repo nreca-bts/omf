@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cim="http://iec.ch/TC57/2013/CIM-schema-cim16#">
+  <cim:BaseVoltage rdf:ID="_base">
+    <cim:BaseVoltage.nominalVoltage>12.47</cim:BaseVoltage.nominalVoltage>
+  </cim:BaseVoltage>
+  <cim:ConnectivityNode rdf:ID="_start">
+    <cim:IdentifiedObject.name>supply</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:ConnectivityNode rdf:ID="_end">
+    <cim:IdentifiedObject.name>town</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:EnergySource rdf:ID="_source">
+    <cim:IdentifiedObject.name>substation</cim:IdentifiedObject.name>
+    <cim:ConductingEquipment.BaseVoltage rdf:resource="#_base"/>
+  </cim:EnergySource>
+  <cim:ACLineSegment rdf:ID="_line">
+    <cim:IdentifiedObject.name>main</cim:IdentifiedObject.name>
+    <cim:PowerSystemResource.Location rdf:resource="#_loc"/>
+    <cim:ACLineSegment.r>0.3</cim:ACLineSegment.r>
+    <cim:ACLineSegment.x>0.5</cim:ACLineSegment.x>
+  </cim:ACLineSegment>
+  <cim:Location rdf:ID="_loc"/>
+  <cim:PositionPoint rdf:ID="_first">
+    <cim:PositionPoint.Location rdf:resource="#_loc"/>
+    <cim:PositionPoint.sequenceNumber>1</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>4.31</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>50.81</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_last">
+    <cim:PositionPoint.Location rdf:resource="#_loc"/>
+    <cim:PositionPoint.sequenceNumber>2</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>4.32</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>50.82</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:EnergyConsumer rdf:ID="_load">
+    <cim:IdentifiedObject.name>shops</cim:IdentifiedObject.name>
+    <cim:EnergyConsumer.p>0.15</cim:EnergyConsumer.p>
+    <cim:EnergyConsumer.q>0.03</cim:EnergyConsumer.q>
+  </cim:EnergyConsumer>
+  <cim:Terminal rdf:ID="_t1">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_source"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_start"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_t2">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_line"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_end"/>
+    <cim:ACDCTerminal.sequenceNumber>2</cim:ACDCTerminal.sequenceNumber>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_t3">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_line"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_start"/>
+    <cim:ACDCTerminal.sequenceNumber>1</cim:ACDCTerminal.sequenceNumber>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_t4">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_load"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_end"/>
+  </cim:Terminal>
+</rdf:RDF>

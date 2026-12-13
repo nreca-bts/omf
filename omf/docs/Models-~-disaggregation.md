@@ -1,117 +1,72 @@
 ## Introduction
 
-The Disaggregation model does non-intrusive load monitoring (NILM). Given the power readings of one whole-building (site) meter, it estimates how much of that power each appliance is using. It learns what each appliance looks like from a training dataset that has both site-meter readings and per-appliance submeter readings. It then applies what it learned to a test dataset that has site-meter readings only.
+Disaggregation estimates the electricity used by individual appliances from one whole-building meter. Train the model on labeled appliance readings, then give it the whole-building readings for a different period. You can run both algorithms on CSV files offline with a standard OMF installation.
 
-The model is for analysts who want an appliance-level breakdown of a building's load. It uses the legacy disaggregation algorithms of the open-source NILMTK toolkit: Combinatorial Optimisation and an exact Factorial Hidden Markov Model. It uses matplotlib for the charts. NILMTK is not bundled with the OMF. On a standard OMF install the model cannot run, so it is hidden and does not appear in the New Model menu; see [Assumptions and Limitations](#assumptions-and-limitations).
+## Running the example
 
-## Walkthrough
+1. Create a Disaggregation study and leave both datasets set to **Upload CSV**. The example files are already loaded.
+2. Keep **Combinatorial Optimization** selected and click **Run Model**.
+3. Compare the measured and estimated power in **Test Data**. Download the per-interval results from **Raw Output Files**.
+4. Select **Factorial Hidden Markov Model** and run again to compare how the models assign appliance states.
 
-### Running the example
+The example uses two synthetic days of hourly readings for a water heater, refrigerator and lighting. The test day has a different usage pattern and a small additional load. Both algorithms estimate 5.090 kWh of appliance use for a 5.126 kWh meter total. The mean absolute difference is 1.5 W. The example demonstrates the workflow. Field accuracy depends on the appliances and the training data.
 
-1. The model is hidden, so it is not in the New Model menu. A developer can create one by calling `new()` in `omf/models/disaggregation.py` with a new model folder.
-2. The default inputs train on building 1 of the REDD low-frequency dataset and test on building 1 of the same dataset, using Combinatorial Optimization.
-3. Click Run Model.
+## Inputs
 
-The REDD dataset is not shipped with the OMF. The model looks for a NILMTK-format HDF5 copy of REDD at `./solvers/nilmtk/nilmtk/data/redd.h5`. That path is relative to the web server's working directory, normally the `omf/` folder. The REDD option works only after you download REDD, convert it with NILMTK, and save it at that path. The repository has no example CSV files for the upload option.
-
-### Inputs
-
-All inputs are under "Disaggregation Parameters".
-
-![Inputs with REDD selected](images/disaggregation_modelInput1.png)
-
-![Inputs with Upload CSV selected](images/disaggregation_modelInput2.png)
-
-| Input | Default | Description |
+| Input | Default | Purpose |
 |---|---|---|
-| Training Dataset (`trainSet`) | `REDD` (shown as "REDD Low Freq") | The data used to train the model. The choices are `REDD` (REDD Low Freq) or `CSV` (Upload CSV). The appliances in this data are the appliances the test meter is split into. |
-| Testing Dataset (`testSet`) | `REDD` | The site-meter data to disaggregate. The choices are `REDD` or `CSV`. |
-| Dissagregation Algorithm (`disaggAlgo`) | `combOpt` | `combOpt` (Combinatorial Optimization) or `fhmm` (Hidden Markov Model, the exact factorial HMM). |
-| Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainFileName`) | empty | Appears only when Training Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
-| Testing Data (.csv file) (stored as `input_testing.csv`, named in `testingDataFileName`; name shown in `testFileName`) | empty | Appears only when Testing Dataset is Upload CSV. See [Input file formats](#input-file-formats). |
-| Training Building (`trainBuilding`) | `1` | The building in the training dataset. REDD offers building 1 to building 6. It is hidden when Upload CSV is selected, because uploaded data is always stored as building 1. |
-| Testing Building (`testBuilding`) | `1` | The building in the testing dataset, with the same choices and behaviour as Training Building. |
-
-You can train and test on different buildings, for example train on REDD building 1 and test on REDD building 3.
+| Training Dataset | Upload CSV | Labeled whole-building and individual appliance readings |
+| Testing Dataset | Upload CSV | Whole-building meter readings to split among the appliances |
+| Disaggregation Algorithm | Combinatorial Optimization | Match each interval independently or infer a sequence with a factorial hidden Markov model |
+| Training Data | disaggregation_training.csv | Copied to input_training.csv in the study |
+| Testing Data | disaggregation_testing.csv | Copied to input_testing.csv in the study |
+| Training Building and Testing Building | 1 | Select a building from 1 to 6 when using the optional REDD dataset |
 
 ### Input file formats
 
-Both uploads are plain-text CSV files with no header row.
+Use UTF-8 CSV without column headers. The first line contains the sample period in whole seconds. Use UTC timestamps in `YYYY-MM-DD HH:MM:SS` format. Each reading represents average power in watts for the following interval. Power must be finite and nonnegative. Rows can arrive out of order, but the meter must have exactly one reading per interval with no gaps.
 
-- **Line 1** holds a single number: the sample period in seconds (the time between readings).
-- **Each later line** starts with a timestamp in `YYYY-MM-DD HH:MM:SS` format, followed by a power reading in watts. The model stores this reading as apparent power.
-- Timestamps are read as UTC and converted to US/Eastern time.
+The training file contains three fields per reading, in the order timestamp, watts and appliance. Use the exact label `meter` for the whole building. At least one appliance is required. Include each appliance at most once per timestamp. An omitted appliance draws zero watts for that interval.
 
-**Testing Data:** each data line has two fields, `timestamp,watts`. All lines are readings from the site meter. Example (illustrative values):
-
-```
-3
-2011-04-18 09:22:09,222.2
-2011-04-18 09:22:12,223.6
-2011-04-18 09:22:15,221.9
+```csv
+60
+2024-01-01 10:00:00,175,meter
+2024-01-01 10:00:00,120,Refrigerator
+2024-01-01 10:00:00,55,Lighting
+2024-01-01 10:01:00,120,meter
+2024-01-01 10:01:00,120,Refrigerator
 ```
 
-**Training Data:** each data line has three fields, `timestamp,watts,appliance`. The file must include rows whose appliance name is exactly `meter`; these are the whole-site readings. If there are no `meter` rows the run fails. Write one row for each appliance at each timestamp. When several appliances are on at the same time, give each its own row with the same timestamp. At any timestamp in the file where an appliance has no row, the model sets that appliance's power to 0 W. Appliance names become the labels on the output charts: underscores are replaced with spaces and the first letter is capitalised. Example (illustrative values):
+The test file contains only the timestamp and whole-building watts.
 
-```
-3
-2011-04-18 09:22:09,222.2,meter
-2011-04-18 09:22:09,6.0,refrigerator
-2011-04-18 09:22:09,190.0,dishwasher
-2011-04-18 09:22:12,223.6,meter
-2011-04-18 09:22:12,6.1,refrigerator
+```csv
+60
+2024-01-02 10:00:00,121
+2024-01-02 10:01:00,176
 ```
 
-A script that builds files in this format from REDD is at `omf/scratch/disaggDataGeneration/nilmtk/code/generateOmfDisaggCSV.py`.
+When sample periods differ, the longer period must be a whole multiple of the shorter one. The model averages complete groups of the shorter readings from the first timestamp. For example, use groups of 15 one-minute readings with a 15-minute meter.
 
-### Outputs
+## Results
 
-Every output is a static PNG image produced by matplotlib. The example images below are from an earlier OMF install.
+- **Disaggregation Overview** ranks appliances by estimated energy in kWh. Shares use the sum of estimated appliance energy as their denominator. The table also gives the measured total and the mean absolute difference between measured and estimated whole-building watts.
+- **Training Data** plots up to five appliances with the greatest training energy.
+- **Test Data** compares measured watts to the estimated sum over time.
+- **Disaggregation** plots each appliance's estimated watts over time.
+- **Raw Output Files** includes `disaggregation.csv` with UTC timestamps, measured power, each appliance estimate, the estimated total and the residual (measured minus estimated watts). It also includes the four PNG charts, study inputs and JSON results.
 
-![Disaggregation overview pie chart](images/disaggregation_pieChart.png)
+## Methodology and limitations
 
-**Dissaggregation Overview:** a pie chart showing each appliance's share of the total disaggregated energy over the test period. The legend lists the appliances from largest to smallest with their percentages.
+The CSV model learns an off state and up to two positive power levels per appliance, using k-means for more than two distinct positive readings. Combinatorial Optimization chooses the combination whose sum is closest to each test reading. The factorial hidden Markov model learns transition frequencies for each appliance with additive smoothing, assumes independent transitions and uses Viterbi decoding to select the most likely joint sequence. Its Gaussian measurement variance includes the training error from approximating each appliance by its power levels.
 
-![Training data chart](images/disaggregation_training.png)
+Only appliances in the training file can be estimated. Several combinations can have the same total. A low whole-building error does not establish that individual estimates are correct. Compare with independent submeter measurements when available.
 
-**Training Data, top 5 appliances:** power over time for the five training submeters with the most energy.
+Training accepts up to 16 appliances and 100,000 joint states. For the factorial model, the limit is 256 states and 100 million state transitions across the test period. Use fewer appliances or a shorter test period for larger studies.
 
-![Test data chart](images/disaggregation_test.png)
+### Legacy REDD studies
 
-**Test Data:** the sum of all predicted appliance power, labelled "total disaggregation output", plotted with the meters of the test building. The two curves will not match exactly, because the disaggregation is an estimate. How close they come depends mostly on how well the training data represents the test building.
+Selecting **REDD** for either dataset uses the original NILMTK backend for both inputs. It requires the separately installed NILMTK and nilm_metadata packages and converted REDD data at `omf/solvers/nilmtk/nilmtk/data/redd.h5`. These legacy packages depend on older scientific Python libraries. The installation notes are in `omf/solvers/nilmtk/nilmtkUbuntuInstall.txt`. This backend reports the original four charts and converts uploaded CSV timestamps to US/Eastern. Select CSV for both datasets to use the built-in model and tabular results.
 
-![Disaggregation time series](images/disaggregation_timeSeries.png)
+## Related models
 
-**Disaggregation:** the predicted power of each appliance over the test period. Summing these series gives the total shown on the Test Data chart.
-
-**Raw output files:** every file in the model folder: the four PNG images (`disaggPie.png`, `trainPlot.png`, `testPlot.png`, `disaggPlot.png`), `allInputData.json` and `allOutputData.json`. When CSVs are uploaded, the list also includes the uploaded files `input_training.csv` and `input_testing.csv`, the converted NILMTK files `trainData.h5` and `testData.h5` and the YAML metadata folders `train/` and `test/`.
-
-## Methodology
-
-1. **Load the data.** Uploaded CSVs are converted into NILMTK HDF5 datastores with NILMTK metadata. In the training file, the `meter` rows become the site meter (meter 1), and each other appliance becomes a submeter with its own meter number. All uploaded data is stored as building 1. REDD is read from `redd.h5`.
-2. **Choose the sample period.** The model reads the sample period of the training data and of the test data and uses the larger of the two.
-3. **Train.** The chosen NILMTK algorithm is trained on the submeters of the training building, resampled to that sample period.
-   - *Combinatorial Optimization* (`CombinatorialOptimisation`) clusters each appliance's power into a few on/off or multi-level states. At each time step it picks the combination of appliance states whose total is closest to the site-meter reading.
-   - *Hidden Markov Model* (`fhmm_exact.FHMM`) models each appliance as a hidden Markov model. It combines these into one factorial HMM and uses that to infer the most likely state of each appliance at each time step.
-4. **Disaggregate.** The site-meter data of the test building is loaded in chunks at the same sample period. Missing values are dropped, and each chunk is disaggregated into per-appliance power.
-5. **Summarise.** Predicted power is summed across appliances to give the total disaggregated power. It is summed over time to rank appliances by energy and give their percentage shares.
-
-## Assumptions and Limitations
-
-- **The model cannot run on a standard OMF install.**
-  - The NILMTK and nilm_metadata packages are not bundled: `omf/solvers/nilmtk` contains only the install notes `nilmtkUbuntuInstall.txt`. The model imports them from `omf.solvers.nilmtk`. Without them, a run stops with a message that points to the install notes.
-  - These legacy packages need old versions of their dependencies, including scipy 0.19.1, scikit-learn 0.19.2 and a pinned hmmlearn commit. Those versions conflict with the OMF's current dependencies.
-- **The REDD data is not included.** You must download REDD separately, convert it to `redd.h5` and place it at `./solvers/nilmtk/nilmtk/data/redd.h5`, relative to the server's working directory.
-- **The model can only find appliances that are in the training data.** It labels them with the training names.
-- **Fixed settings:**
-  - The time zone is fixed at US/Eastern, and timestamps in uploaded files are read as UTC.
-  - Power is always treated as apparent power in watts.
-- **Uploaded CSVs:**
-  - The training file must contain `meter` rows.
-- **Output size.** The charts are saved at 600 dpi and embedded in the page, so output pages can be large.
-- **Labels.** The on-page labels "Dissagregation Algorithm" and "Dissaggregation Overview" are misspelled in the interface.
-- The model has no automated tests.
-
-## Related Models
-
-- [solarDisagg](Models-~-solarDisagg.md): also splits measured meter data into components, in that case behind-the-meter solar generation and load, rather than appliances. It is a hidden model, so it does not appear in the New Model menu.
+[solarDisagg](Models-~-solarDisagg.md) separates behind-the-meter solar generation and load.

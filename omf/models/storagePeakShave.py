@@ -25,7 +25,7 @@ import numpy as np
 from scipy import sparse
 from scipy.optimize import linprog
 
-from omf import forecast as fc
+from omf.solvers import forecast as fc
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

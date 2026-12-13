@@ -31,7 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
-from omf import models, transmission, weather, anonymization, distNetViz, omfStats, geo, comms
+from omf import models, anonymization, distNetViz, omfStats, geo
+from omf.solvers import comms, transmission, weather
 from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling
 from omf.solvers.gridlabd.loadModelingAmi import writeNewGlmAndPlayers
 from omf.solvers.opendss import dssConvert
@@ -765,6 +766,27 @@ def _render_markdown_doc(source_path):
 	return render_template("docs.html", title=_doc_title(markdown_text, source_path), content=content)
 
 
+@lru_cache(maxsize=1)
+def _release_label():
+	"""Report only a tag on this checkout's exact revision, including lightweight releases."""
+	import subprocess
+	root = Path(_omfDir).parent
+	if (root / '.git').exists():
+		try:
+			tags = subprocess.check_output(['git', '-C', str(root), 'tag', '--points-at', 'HEAD',
+				'--sort=-version:refname'], stderr=subprocess.DEVNULL, text=True, timeout=3)
+			for name in tags.splitlines():
+				if re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', name):
+					return 'Release ' + name
+		except (OSError, subprocess.SubprocessError, UnicodeError):
+			pass
+		return 'Development build'
+	try:
+		return 'Package ' + metadata('omf')['Version']
+	except (PackageNotFoundError, KeyError, TypeError):
+		return 'Development build'
+
+
 def _render_login_catalog():
 	'''Render the trusted README catalog from a checkout or installed package.'''
 	readme = Path(_omfDir).parent / 'readme.md'
@@ -1194,7 +1216,7 @@ def login_page():
 		nextUrl = "/"
 	if _current_user_is_authenticated():
 		return redirect(nextUrl)
-	return render_template("clusterLogin.html", next=nextUrl, model_catalog=_render_login_catalog())
+	return render_template("clusterLogin.html", next=nextUrl, model_catalog=_render_login_catalog(), releaseLabel=_release_label())
 
 
 @app.route("/logout", methods=["POST"])
@@ -2311,34 +2333,50 @@ def dssImport(owner):
 	feederNum = secure_filename(str(request.form.get("feederNum", '1'))) or '1'
 	if os.path.isfile(path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')):
 		return 'Name already exists', 409
-	dss_path = path_manager.join('data', 'Model', owner, modelName, feederName + '.dss')
-	request.files['dssFile'].save(dss_path)
-	importProc = Process(target=_dss_import_background, args=[owner, modelName, feederName, feederNum])
+	from omf.solvers.opendss import feederImport
+	upload = request.files['dssFile']
+	suffix = Path(upload.filename or '').suffix.lower()
+	snapshot = None
+	if suffix in feederImport.FORMATS:
+		if not re.fullmatch(r'[1-9][0-9]{0,2}', request.form.get('feederNum', '1')) or not re.fullmatch(
+				r'[a-zA-Z0-9][a-zA-Z0-9_ -]{0,119}', request.form.get('feederNameOpendss', '')):
+			return 'Invalid feeder name or slot.', 400
+		if 'feederName' + feederNum not in _get_model_metadata(owner, modelName):
+			abort(404)
+		payload = upload.stream.read(feederImport.MAX_UPLOAD + 1)
+		if len(payload) > feederImport.MAX_UPLOAD:
+			return 'Feeder upload exceeds 16 MiB.', 413
+		snapshot = suffix, payload
+	else:
+		upload.save(path_manager.join('data', 'Model', owner, modelName, feederName + '.dss'))
+	importProc = Process(target=_dss_import_background, args=[owner, modelName, feederName, feederNum, snapshot])
 	importProc.start()
 	return 'Success'
 
 
-def _dss_import_background(owner, modelName, feederName, feederNum):
-	''' Function to run in the background for OpenDSS import. '''
+def _dss_import_background(owner, modelName, feederName, feederNum, snapshot=None):
+	"""Parse an uploaded feeder and replace the chosen slot only after conversion succeeds."""
+	from omf.solvers.opendss import feederImport
+	directory = Path(path_manager.join('data', 'Model', owner, modelName))
+	marker = directory / 'ZPID.txt'
 	try:
-		dss_path, pid_filepath = [
-			path_manager.join('data', 'Model', owner, modelName, filename) for filename in [feederName + '.dss', 'ZPID.txt']
-		]
-		with locked_open(pid_filepath, 'w') as pid_file:
+		with locked_open(marker, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
-		newFeeder = dict(**feeder.newFeederWireframe)
-		newFeeder['syntax'] = 'DSS'
-		dss_tree = dssConvert.dssToTree(dss_path)
-		glm_tree = dssConvert.evilDssTreeToGldTree(dss_tree)
-		newFeeder["tree"] = glm_tree
-		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
-			distNetViz.insert_coordinates(newFeeder["tree"])
+		if snapshot is not None:
+			newFeeder = feederImport.convert(*snapshot)
+		else:
+			newFeeder = dict(**feeder.newFeederWireframe)
+			newFeeder['syntax'] = 'DSS'
+			dss_tree = dssConvert.dssToTree(directory / (feederName + '.dss'))
+			newFeeder["tree"] = dssConvert.evilDssTreeToGldTree(dss_tree)
+			if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
+				distNetViz.insert_coordinates(newFeeder["tree"])
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
-	except Exception: 
-		filepath = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-		with locked_open(filepath, 'w') as errorFile:
-			errorFile.write('dssError')
-	os.remove(pid_filepath)
+	except Exception as exc:
+		with locked_open(directory / 'gridError.txt', 'w') as errorFile:
+			errorFile.write(str(exc) if isinstance(exc, feederImport.ImportProblem) else 'dssError')
+	finally:
+		marker.unlink(missing_ok=True)
 
 
 @app.route("/scadaLoadshape/<owner>/<feederName>", methods=["POST"])
@@ -2500,6 +2538,24 @@ def _new_simple_feeder(owner, modelName, feederNum=1, writeInput=False, feederNa
 	if writeInput:
 		_write_to_input(modelDir, feederName, 'feederName' + str(feederNum))
 	return 'Success'
+
+
+@app.route("/copyBaselineFeeder/<owner>/<modelName>", methods=["POST"])
+@login_required
+@write_permission_function
+@_require_idle_inputs
+def copyBaselineFeeder(owner, modelName):
+	"""Copy a saved solar baseline to a new slot without exposing a blank design."""
+	directory = path_manager.join('data', 'Model', owner, modelName)
+	try:
+		metadata = _get_model_metadata(owner, modelName)
+		if metadata.get('modelType') not in ('solarEngineering', 'gridlabMulti'):
+			abort(400)
+		number, name, circuit = models.solarEngineering.baselineCopy(directory, metadata)
+		_update_circuit_slot(owner, modelName, 'feeder', number, name, circuit)
+	except (OSError, ValueError, TypeError, KeyError, AttributeError):
+		return 'Could not copy the baseline. Check the saved feeder and reload the study.', 400
+	return jsonify(number=number, name=name)
 
 
 @app.route("/newSimpleFeeder/<owner>/<modelName>/<int:feederNum>/<writeInput>", methods=["POST"])
@@ -3597,7 +3653,7 @@ def root():
 		if not(hideFlag or hideChar or isAlias):
 			modelNames.append(modelName)
 	modelNames.sort()
-	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips)
+	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips, releaseLabel=_release_label())
 
 
 @app.route("/delete/<objectType>/<owner>/<objectName>", methods=["POST"])

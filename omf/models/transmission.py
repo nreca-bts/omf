@@ -22,7 +22,7 @@ from pypower.pfsoln import pfsoln
 from pypower.idx_brch import F_BUS, T_BUS, BR_R, BR_X, BR_B, BR_STATUS, SHIFT, QT, TAP, PF, RATE_A, ANGMIN, ANGMAX
 from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
 from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG, PMIN, PMAX
-from omf import transmission as network
+from omf.solvers import transmission as network
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

@@ -9,7 +9,7 @@ from pathlib import Path
 # OMF imports
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf import weather
+from omf.solvers import weather
 from omf.solvers import pysam
 
 # Model metadata:

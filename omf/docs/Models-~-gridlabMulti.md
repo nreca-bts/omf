@@ -1,25 +1,27 @@
 ## Introduction
 
-The gridlabMulti model runs the same GridLAB-D time-series simulation on two or more versions of a feeder and shows their results side by side. The usual use is a before/after comparison: an existing feeder, and a copy of it with a new technology added such as solar, batteries or a regulator change. You can then see how the change affects power drawn from the substation, technical losses, distributed generation (DG) output and customer meter voltages. A simple cost/benefit calculator on the results page turns the substation power of each version into capacity and energy costs and estimates savings and payback against a baseline.
+The **Compare feeders** option in [solarEngineering](Models-~-solarEngineering.md) runs the same GridLAB-D time-series simulation on two or more versions of a feeder and shows their results side by side. The usual use is a before/after comparison: an existing feeder, and a copy of it with a new technology added such as solar, batteries or a regulator change. You can then see how the change affects power drawn from the substation, technical losses, distributed generation (DG) output and customer meter voltages. A simple cost/benefit calculator on the results page turns the substation power of each version into capacity and energy costs and estimates savings and payback against a baseline.
 
-The model uses GridLAB-D, running one simulation per feeder, with typical-meteorological-year (TMY2) weather from `omf/data/Climate`. The cost/benefit analysis is calculated in the browser and can be recalculated without re-running GridLAB-D. This is an older model that does not use the shared model framework, so some standard OMF features, such as the raw output file list, are not on its page.
+The model uses GridLAB-D, running one simulation per feeder, with typical-meteorological-year (TMY2) weather from `omf/data/Climate`. The cost/benefit analysis is calculated in the browser and can be recalculated without re-running GridLAB-D. Saved gridlabMulti studies use this mode automatically.
 
 ## Walkthrough
 
 ### Running the example
 
-Choose **gridlabMulti** from the New Model menu on the OMF home page, give the model a name, and create it. The new model contains two feeders copied from `omf/static/publicFeeders`:
+Create a **solarEngineering** study, choose **Compare feeders**, then **Copy baseline**. Use the new design’s **Open Editor** button to change the copy. Each click makes a separate saved copy of the first feeder. Save map changes and refresh the study page before running.
+
+The original comparison example is available from Python using `solarEngineering.newComparison(modelDir)` or the compatible `gridlabMulti.new(modelDir)`. To reproduce it in the browser, open each design in the editor and load the following public feeders in order.
 
 - **Simple Market System** (`Simple Market System.omd`): a small residential feeder with a SWING node, a regulator, two transformers, three triplex meters, two houses with ZIP loads and water heaters, and a climate object.
 - **Simple Market System Indy Solar** (`Simple Market System Indy Solar.omd`): the same feeder with two solar panels and inverters added.
 
-The default run simulates 24 hours starting 2012-04-01 at a one-hour step, using Kansas City, MO weather (`omf/data/Climate/MO-KANSAS_CITY.tmy2`). Click **Run Model**. The page refreshes every 5 seconds until the run finishes. Large feeders or year-long simulations can take hours.
+The original example simulates 24 hours starting 2012-04-01 at a one-hour step, using Kansas City, MO weather (`omf/data/Climate/MO-KANSAS_CITY.tmy2`). Click **Run Model**. The page refreshes every 5 seconds until the run finishes. Large feeders or year-long simulations can take hours.
 
-Each feeder in the model is listed with its name and an **Open Editor** button. Use it to edit that feeder before running; see the [GIS feeder editor guide](Other-~-gridEdit.md). Feeders cannot be added to or removed from the model page. The model simulates every `.omd` feeder file in the model's folder, which is the two default feeders unless they are changed outside the page.
+Each feeder in the model is listed with its name and an **Open Editor** button. Use it to edit that feeder before running; see the [GIS feeder editor guide](Other-~-gridEdit.md). The comparison simulates every `.omd` feeder file in the study folder.
 
 ### Inputs
 
-| Input | Default | Units / options | Description |
+| Input | Original example | Units / options | Description |
 |---|---|---|---|
 | Feeders (`feederName1`, `feederName2`, ..., each with an Open Editor button) | Simple Market System; Simple Market System Indy Solar | feeder (.omd) | The feeder versions to compare. |
 | Simulation Length (`simLength`) | 24 | whole number of steps | The length of the simulation, in Length Units. |
@@ -27,7 +29,7 @@ Each feeder in the model is listed with its name and an **Open Editor** button. 
 | Simulation Start Date (YYYY-MM-DD) (`simStartDate`) | 2012-04-01 | date | The simulation start time (midnight on that date). |
 | Enable Email Update (`emailStatus`) | unchecked | checkbox | Request a status message at the signed-in account’s email address. Delivery requires configured email service. Failed delivery leaves results intact. |
 
-The weather location is fixed. A hidden field (`zipCode` = 64735) selects the Kansas City, MO TMY2 file, which is copied into each feeder's run folder as `climate.tmy2`. A feeder's weather comes from this file only if its climate object reads `climate.tmy2`, as the two default feeders do.
+For the original example, set **Zip Code** to 64735. This selects the Kansas City, MO TMY2 file, which is copied into each feeder's run folder as `climate.tmy2`. A feeder's weather comes from this file only if its climate object reads `climate.tmy2`, as the two default feeders do.
 
 The Cost Benefit Analysis section of the results page has its own inputs. They are described under Outputs. They are not saved with the model and return to their defaults when the page is reloaded.
 
@@ -55,7 +57,7 @@ Technical Losses and DG Power are hidden until you click their names in the lege
 
 **Cost Benefit Analysis.** An interactive calculator with its own inputs:
 
-| Input | Default | Units | Description |
+| Input | Original example | Units | Description |
 |---|---|---|---|
 | Co-op Energy Rate ($/kWh) (`distrEnergyRate`) | 0.08 | $/kWh | Price of energy drawn from the substation. |
 | Capacity Rate ($/kW) (`distrCapacityRate`) | 15 | $/kW per month | Demand charge applied to each calendar month's peak substation power. |
@@ -76,7 +78,7 @@ The screenshot predates the current calculator. The baseline row now shows zero 
 
 **Study Details.** This section has two parts:
 
-- **Simulation Location**: a US map with a dot at the weather station used (Kansas City, MO).
+- **Simulation Location**: a US map with a dot at the weather station used.
 - **Grid Components** compares feeder sizes when the fourth line of GridLAB-D output includes a component count.
 
 **Climate.** Weather over the simulation, recorded from the climate object of the last successful feeder with climate data. One chart is drawn, with these series:
@@ -121,11 +123,11 @@ Cost/benefit calculations, done in the browser:
 
 ## Assumptions and Limitations
 
-- Weather is always Kansas City, MO (zip code 64735). There is no location input.
+- All designs use the same zip code. Each feeder must reference the supplied climate file to use its weather.
 - The substation collector can start one recording interval after the simulation begins. Billing uses the samples actually recorded, including hourly readings in Days mode.
 - When a feeder has no triplex voltage readings, the report labels that chart as unavailable and keeps power and billing data.
 - The report lists failed feeders above the comparison. Expand a feeder name to see its error. A malformed OMD or an OpenDSS feeder leaves the other GridLAB-D results available. If all feeders fail, the model shows the errors and clears previous results.
-- Feeders cannot be added or removed on the model page.
+- Detailed engineering charts and the animated map are available separately for the first feeder in **Detailed feeder** mode.
 - The model preserves configured feeder order, appends new .omd files by name and uses the first successful study as the default baseline.
 - Calculator inputs return to their defaults when the page is reloaded.
 - The climate chart uses weather from the last successful feeder.

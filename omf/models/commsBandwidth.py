@@ -6,7 +6,7 @@ each meter sending a packet simultaneously.
 
 import os, datetime, shutil, math, json, re
 from os.path import join as pJoin
-from omf import comms
+from omf.solvers import comms
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

@@ -30,7 +30,7 @@ test('comparison charts preserve different collector start times and support leg
 		allOutputData: {timeStamps: ['2011-01-01 01:00:00 PST'],
 			feeder_a: {chartStart: '2011-01-01 00:00:00 PST'}, feeder_b: {}}
 	})
-	vm.runInContext(reportScript('gridlabMulti', 'function studyChart'), context)
+	vm.runInContext(reportScript('solarEngineering', 'function studyChart'), context)
 	const first = context.studyChart('feeder_a').plotOptions.series
 	const second = context.studyChart('feeder_b').plotOptions.series
 	assert.equal(second.pointStart - first.pointStart, 3600000)

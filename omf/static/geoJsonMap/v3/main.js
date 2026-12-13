@@ -517,6 +517,7 @@ function createFileMenu(controller) {
     dropdownDiv.insertElement({element: getGridlabdButton(controller)});
     dropdownDiv.insertElement({element: getCymdistButton(controller)});
     dropdownDiv.insertElement({element: getOpendssButton(controller)});
+    dropdownDiv.insertElement({element: getOpendssButton(controller, true)});
     document.getElementById('menuInsert').append(dropdownDiv.div);
 }
 

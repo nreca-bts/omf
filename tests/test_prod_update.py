@@ -117,16 +117,43 @@ class ProductionUpdateTests(unittest.TestCase):
             self.fail(f'Unexpected update command: {command}')
         return subprocess.CompletedProcess(command, 0)
 
-    def update(self):
+    def update(self, **options):
         self.expected = self.user_data(self.data)
         with patch.object(cli, 'PROD_ROOT', self.repo), \
                 patch.object(cli, '_is_root', return_value=True), \
                 patch.object(cli.subprocess, 'run', side_effect=self.command), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return cli.prod_update()
+            return cli.prod_update(**options)
 
     def assert_not_started(self):
         self.assertNotIn(['systemctl', 'start', 'omf'], self.commands)
+
+    def test_manual_deployment_is_pinned_to_the_verified_commit(self):
+        sha = self.git(self.upstream, 'rev-parse', 'HEAD').stdout.decode().strip()
+        def read_git(args, **kwargs):
+            if args[3] == 'remote':
+                return 'https://github.com/example/omf.git'
+            return self.git(self.repo, *args[3:]).stdout.decode()
+        with patch.object(cli.subprocess, 'check_output', side_effect=read_git):
+            self.assertEqual(self.update(repository='example/omf', revision=sha), 0)
+        self.assertIn(['git', '-C', str(self.repo), 'fetch', '--tags', 'origin', 'refs/heads/master'], self.commands)
+        self.assertIn(['git', '-C', str(self.repo), 'merge', '--ff-only', sha], self.commands)
+        self.assertEqual(self.user_data(self.data), self.expected)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD').stdout.decode().strip(), sha)
+
+    def test_manual_deployment_rejects_bad_origin_or_changed_tip_before_stop(self):
+        sha = self.git(self.upstream, 'rev-parse', 'HEAD').stdout.decode().strip()
+        for repo, revision, values, error in [
+            ('example/omf', '-m', [], ValueError),
+            ('example/omf', sha, ['https://github.com/wrong/omf'], RuntimeError),
+            ('example/omf', sha, ['git@github.com:example/omf.git', 'dev'], RuntimeError),
+            ('example/omf', sha, ['https://github.com/example/omf.git', 'master', '1' * 40], RuntimeError),
+        ]:
+            self.commands.clear()
+            with patch.object(cli.subprocess, 'check_output', side_effect=values), self.assertRaises(error):
+                self.update(repository=repo, revision=revision)
+            self.assertFalse(any(command[0] == 'systemctl' for command in self.commands))
+            self.assertEqual(self.user_data(self.data), self.expected)
 
     def test_preserves_all_user_data_while_updating_code_and_reference_data(self):
         self.assertEqual(self.update(), 0)

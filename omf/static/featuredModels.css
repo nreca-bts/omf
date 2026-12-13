@@ -20,3 +20,4 @@
 	#analyses .featuredStudies ul {grid-template-columns:1fr}
 	#analyses .featuredStudies a {flex-direction:row}
 }
+.featuredStudies .releaseLabel {display:block; margin-top:.8rem; color:#435650; font-size:.875rem}

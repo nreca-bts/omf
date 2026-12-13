@@ -14,7 +14,7 @@ import requests
 
 # OMF Imports
 from omf import omfDir
-from omf import weather
+from omf.solvers import weather
 
 NLR_KEY = "rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56"
 

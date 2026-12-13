@@ -15,6 +15,7 @@ import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import opendss
+from omf.solvers.opendss import inverterControls
 from omf.solvers import mohca_cl
 
 # Model metadata:
@@ -403,8 +404,10 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 	modelBasedStartTime = time.time()
 	failed = []
+	control = inverterControls.settings(inputDict)
+	outData['modelBasedControl'] = control
 	modelBasedHCResults = opendss.hosting_capacity_all(Path(modelDir, 'circuit.dss'),
-		max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]), failures=failed)
+		max_test_kw=int(inputDict["modelBasedHCMaxTestKw"]), failures=failed, control=control)
 	outData['modelBasedFailedBuses'] = sorted(failed)
 	if not modelBasedHCResults:
 		raise ValueError('No load bus returned a valid hosting capacity. Check the OpenDSS circuit and convergence.')
@@ -419,7 +422,8 @@ def run_modelBasedAlgorithm( modelDir, inputDict: dict, outData: dict ):
 	color_df.to_csv(Path(modelDir, 'colorByModelBased.csv'), index=False)
 	outData['modelBasedGraphData'] = plotlyJson(modelBasedHCFigure)
 	outData['modelBasedHCTableHeadings'] = sorted_modelBasedHCDF.columns.values.tolist()
-	outData['modelBasedHCTableValues'] = (list(sorted_modelBasedHCDF.itertuples(index=False, name=None)))
+	table = sorted_modelBasedHCDF.astype(object).where(sorted_modelBasedHCDF.notna(), None)
+	outData['modelBasedHCTableValues'] = list(table.itertuples(index=False, name=None))
 	outData['modelBasedRuntime'] = convertTime( modelBasedEndTime - modelBasedStartTime )
 	outData['modelBasedHCResults'] = modelBasedHCResults
 
@@ -480,6 +484,8 @@ def new(modelDir):
 		"completed_xfmrCustUIDisplay": completed_xfmrCustFileName,
 		"runModelBasedAlgorithm": 'on',
 		"modelBasedHCMaxTestKw": 50000,
+		"inverterControl": "fixed",
+		"inverterKvaRatio": "1.1",
 		"runDownlineAlgorithm": 'on',
 		'custTransPairingPresent': 'compute'
 	}

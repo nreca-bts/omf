@@ -62,6 +62,13 @@
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
+				<label class="tooltip" for="reliabilityEngine">Outage simulation<span class="classic">OpenDSS solves independent overhead and underground line outages on a radial feeder. Use GridLAB-D for triplex faults and time-dependent behavior.</span></label>
+				<select id="reliabilityEngine" name="reliabilityEngine">
+					<option value="GridLAB-D">GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.reliabilityEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS snapshots</option>
+				</select>
+			</div>
+			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
 				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
@@ -167,6 +174,13 @@
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
+	{% if allOutputDataDict.reliability %}
+	{% set report = allOutputDataDict.reliability %}
+	<div class="tightContent">
+		<p>{{ report.engine }} compared {{ report.events }} events for {{ report.customers | int }} customers.
+		{% if report.engine == 'OpenDSS' %}Each event starts on the intact radial feeder. Download noRecl_events.csv and recl_events.csv below for the customer counts and protective devices.{% endif %}</p>
+	</div>
+	{% endif %}
 	<div id="output">
 		<p class="reportTitle">Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dashed Lines)</p>
 		<div id="feederChart" class="content" style="margin-top:0px">

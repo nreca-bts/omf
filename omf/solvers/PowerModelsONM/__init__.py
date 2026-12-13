@@ -1,347 +1,148 @@
-"""
-Wrap PowerModelsONM Julia workflows for distribution restoration and operational-network
-model studies.
-"""
+"""Run restoration studies with PowerModelsONM 4 and the open-source HiGHS solver."""
 
+import json
+import math
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import tempfile
-import os, platform, json
-from pathlib import Path
-from os.path import join as pJoin
 
-thisDir = os.path.abspath(os.path.dirname(__file__))
+_SOURCE = Path(__file__).resolve().parent
+
+
+def _project():
+	"""Keep Julia's mutable manifest outside the installed Python package."""
+	return Path(os.environ.get('OMF_ONM_PROJECT', '~/.cache/omf/onm-4.0')).expanduser().resolve()
+
+
+def _julia():
+	name = 'julia.exe' if os.name == 'nt' else 'julia'
+	for variable in ('OMF_JULIA_BINDIR', 'JULIA_BINDIR', 'OMF_JULIA_HOME', 'JULIA_HOME'):
+		if os.environ.get(variable):
+			folder = Path(os.environ[variable]).expanduser()
+			candidate = folder / ('bin' if variable.endswith('HOME') else '') / name
+			if candidate.is_file():
+				return str(candidate)
+	# Also recognize the Julia runtime installed by OMF's REopt setup.
+	return shutil.which(name) or shutil.which(name, path=str(Path.home() / '.cache/omf/julia-1.9.4/bin'))
+
+
+def _run(*args):
+	executable = _julia()
+	if not executable:
+		raise RuntimeError('Install Julia 1.9 or newer and put julia on PATH or set OMF_JULIA_BINDIR.')
+	subprocess.run([executable, '--startup-file=no', f'--project={_project()}', *args], check=True)
+
 
 def check_instantiated():
-	''' Check whether ONM was previously instantiated and working. '''
-	return os.path.isfile(f'{thisDir}/instantiated.txt')
+	"""Ignore stale ONM 3 markers or a failed first package installation."""
+	project = _project()
+	return ((project / 'Manifest.toml').is_file() and (project / 'Project.toml').is_file()
+		and (project / 'Project.toml').read_bytes() == (_SOURCE / 'Project.toml').read_bytes()
+		and (project / 'instantiated.txt').is_file()
+		and (project / 'instantiated.txt').read_text() == _julia())
 
-def runCommands(commandList : list):
-	"""
-	Run the commands workflow and return its results.
-	"""
-	for x in commandList:
-		print(f'Running {x}')
-		os.system(x)
 
-def run_julia_script(juliaStr : str, cleanFileFormatting = True):
-	"""Run Julia in a temporary script and propagate any solver error."""
-	return _run_julia_script_toBeTested(juliaStr, cleanFileFormatting)
+def install_onm(target=None):
+	"""Instantiate OMF's Julia project on any platform with Julia installed."""
+	project = _project()
+	project.mkdir(parents=True, exist_ok=True)
+	marker = project / 'instantiated.txt'
+	marker.unlink(missing_ok=True)
+	shutil.copyfile(_SOURCE / 'Project.toml', project / 'Project.toml')
+	_run('-e', 'import Pkg; Pkg.instantiate(); import PowerModelsONM, PowerModelsDistribution, HiGHS, JSON')
+	marker.write_text(_julia())
 
-def _run_julia_script_toBeTested(juliaStr : str, cleanFileFormatting = True):
-	''' Creates a Julia File containing the script in juliaStr, cleans up file location formatting (optional), runs it from the command line, then deletes it.
-		Leads to far fewer permissions and formatting issues than running a julia script directly in a commandline command
-	'''
-	if cleanFileFormatting:
-		juliaStr = juliaStr.replace('\\','/')
-	with tempfile.TemporaryDirectory() as tempDir:
-		juliaFileLocation = pJoin(tempDir, 'temp_julia_script.jl')
-		print(f'Saving script to {juliaFileLocation}:\n{juliaStr}')
-		with open(juliaFileLocation, 'w') as juliaFile:
-			juliaFile.write(juliaStr)
-		subprocess.run(['julia', juliaFileLocation], check=True)
-	
-def install_onm(target : list = platform.system()):
-	''' WARNING, WIP. TODO: Linux support, license check, tests. '''
-	installCmd = {
-		'Darwin' : [
-			'sudo cat /Library/gurobi/gurobi.lic',
-			'HOMEBREW_NO_AUTO_UPDATE=1 brew install julia',
-			'''python3 -c 'from urllib.request import urlretrieve as wget; wget("https://packages.gurobi.com/9.1/gurobi9.1.2_mac64.pkg","./gurobi9.1.2_mac64.pkg")' ''',
-			'sudo installer -pkg gurobi9.1.2_mac64.pkg -target /',
-			'echo "export GUROBI_HOME=/Library/gurobi912/mac64" >> ~/.zshrc',
-			'echo "export PATH=/Library/gurobi912/mac64/bin:$PATH" >> ~/.zshrc',
-			'echo "export LD_LIBRARY_PATH=/Library/gurobi912/mac64/lib" >> ~/.zshrc',
-			'source ~/.zshrc',
-			'''julia -e 'import Pkg; Pkg.add("Gurobi")' ''',
-			'''julia -e 'import Pkg; Pkg.build("Gurobi")' ''',
-			'''julia -e 'import Pkg; Pkg.add(Pkg.PackageSpec(;name="PowerModelsDistribution", version="0.14.1"));' ''',
-			'''julia -e 'import Pkg; Pkg.add(Pkg.PackageSpec(;name="PowerModelsONM", version="3.5.0"));' ''',
-			f'touch "{thisDir}/instantiated.txt"'
-		],
-		'Linux' : [
-			'rm "julia-1.7.0-linux-x86_64.tar.gz"',
-			'wget "https://julialang-s3.julialang.org/bin/linux/x64/1.7/julia-1.7.0-linux-x86_64.tar.gz"',
-			'tar -x -f "julia-1.7.0-linux-x86_64.tar.gz" -C /usr/local --strip-components 1',
-			'rm "gurobi9.1.2_linux64.tar.gz"',
-			'wget "https://packages.gurobi.com/9.1/gurobi9.1.2_linux64.tar.gz"',
-			'tar -x -f "gurobi9.1.2_linux64.tar.gz"',
-			f'echo "export GUROBI_HOME={thisDir}/gurobi912/linux64" >> ./bashrc',
-			f'echo "export PATH={thisDir}/gurobi912/linux64/bin:$PATH" >> ./bashrc',
-			f'echo "export LD_LIBRARY_PATH={thisDir}/gurobi912/linux64/lib:$PATH" >> ./bashrc',
-			'source ~/.bashrc',
-			'''julia -e 'import Pkg; Pkg.add("Gurobi")' ''',
-			'''julia -e 'import Pkg; Pkg.build("Gurobi")' ''',
-			'''julia -e 'import Pkg; Pkg.add(Pkg.PackageSpec(;name="PowerModelsDistribution", version="0.14.1"));’ ''',
-			'''julia -e 'import Pkg; Pkg.add(Pkg.PackageSpec(;name="PowerModelsONM", version="3.5.0"));' ''',
-			f'touch {thisDir}/instantiated.txt'
-		],
-		'Windows' : [
-			# thisDir isn't actually the directory from which os.system is executing these commands, which is why cd {thisDir} prepends various lines
-			# IMPORTANT!: Environment variables need to be set manually through your windows gui
-			# 	PATH= %PATH%;{thisDir}\julia-1.7.0\bin;{thisDir}\gurobi912\win64\bin
-			#	LD_LIBRARY_PATH= {thisDir}\gurobi912\win64\lib;%PATH%
-			f'cd {thisDir} & del julia-1.7.0-win64.zip',
-			f'cd {thisDir} & curl -o julia-1.7.0-win64.zip https://julialang-s3.julialang.org/bin/winnt/x64/1.7/julia-1.7.0-win64.zip',
-			f'cd {thisDir} & tar -x -f "julia-1.7.0-win64.zip',
-			#f'set PATH="%PATH%;{thisDir}\julia-1.7.0\\bin"', #path set for just this session with set. setx is permanent but truncates the path which is very bad
-			# Despite adding Julia to the path, it wasn't finding it when run from within vscode, hence the cd {thisDir}\julia-1.7.0\bin prepending the lines
-			f'cd {thisDir}\julia-1.7.0\\bin & julia -e "import Pkg; Pkg.add(Pkg.PackageSpec(;name=\\"PowerModelsDistribution\\", version=\\"0.14.1\\"));"',
-			f'cd {thisDir}\julia-1.7.0\\bin & julia -e "import Pkg; Pkg.add(Pkg.PackageSpec(;name=\\"PowerModelsONM\\", version=\\"3.5.0\\"));"',
-			f'copy nul {thisDir}\instantiated.txt'
-		]
+
+def run_julia_script(juliaStr: str, cleanFileFormatting=True):
+	"""Run trusted Julia code in the same environment as the ONM adapter."""
+	with tempfile.TemporaryDirectory() as folder:
+		script = Path(folder, 'script.jl')
+		script.write_text(juliaStr.replace('\\', '/') if cleanFileFormatting else juliaStr, encoding='utf-8')
+		_run(str(script))
+
+
+def _request(action, output, **params):
+	with tempfile.TemporaryDirectory() as folder:
+		path = Path(folder, 'request.json')
+		params.update(action=action, output=os.fspath(output))
+		path.write_text(json.dumps(params, allow_nan=False), encoding='utf-8')
+		_run(str(_SOURCE / 'runner.jl'), str(path))
+	if not Path(output).is_file():
+		raise RuntimeError(f'PowerModelsONM did not write {output}.')
+
+
+def build_settings_file(circuitPath='circuit.dss', settingsPath='settings.json', loadPrioritiesFile='',
+		microgridTaggingFile='', max_switch_actions=1, vm_lb_pu=0.9, vm_ub_pu=1.1,
+		sbase_default=1000.0, line_limit_mult='Inf', vad_deg=5.0):
+	"""Build ONM 4 settings, preserving user load priorities and microgrid IDs."""
+	custom = {'settings': {'sbase_default': float(sbase_default)}}
+	if loadPrioritiesFile:
+		priorities = json.loads(Path(loadPrioritiesFile).read_text(encoding='utf-8-sig'))
+		custom['load'] = {name: {'priority': float(value)} for name, value in priorities.items()}
+	if microgridTaggingFile:
+		tags = json.loads(Path(microgridTaggingFile).read_text(encoding='utf-8-sig'))
+		custom['bus'] = {name: {'microgrid_id': str(value)} for name, value in tags.items()}
+	limit = float(line_limit_mult)
+	_request('settings', settingsPath, network=os.fspath(circuitPath), custom=custom,
+		max_switch_actions=int(max_switch_actions), vm_lb_pu=float(vm_lb_pu), vm_ub_pu=float(vm_ub_pu),
+		line_limit_mult=None if limit == math.inf else limit, vad_deg=float(vad_deg))
+
+
+def build_events_file(circuitPath='circuit.dss', eventsPath='events.json', custom_events='',
+		default_switch_state='PMD.OPEN', default_switch_dispatchable='PMD.NO', default_switch_status='PMD.ENABLED'):
+	"""Build switch events from the circuit and an optional JSON event array."""
+	events = json.loads(Path(custom_events).read_text(encoding='utf-8-sig')) if custom_events else []
+	state = default_switch_state.removeprefix('PMD.')
+	if state not in ('OPEN', 'CLOSED'):
+		raise ValueError('Switch state must be PMD.OPEN or PMD.CLOSED.')
+	dispatchable = {'PMD.YES': True, 'PMD.NO': False}[default_switch_dispatchable]
+	status = {'PMD.ENABLED': 1, 'PMD.DISABLED': 0}[default_switch_status]
+	_request('events', eventsPath, network=os.fspath(circuitPath), custom=events, state=state,
+		dispatchable=dispatchable, status=status)
+
+
+def _flag(value):
+	"""Accept both booleans and the legacy Julia literal strings."""
+	if isinstance(value, bool):
+		return value
+	if isinstance(value, str) and value.lower() in ('true', 'false'):
+		return value.lower() == 'true'
+	raise ValueError('Expected true or false.')
+
+
+def run_onm(circuitPath='circuit.dss', settingsPath='settings.json', outputPath='onm_out.json',
+		eventsPath='events.json', faultsPath='', gurobi='false', verbose='true', fixSmallNumbers='true',
+		applySwitchScores='true', skipList='["faults","stability"]', prettyPrint='true',
+		optSwitchFormulation='lindistflow', optSwitchSolver='mip_solver', optSwitchAlgorithm='global',
+		optSwitchProblem='block', optDispFormulation='lindistflow', optDispSolver='mip_solver', mip_solver_gap=0.05):
+	"""Run switching and dispatch with ONM 4's nested settings and HiGHS."""
+	if _flag(gurobi):
+		raise ValueError('OMF uses HiGHS. Set gurobi=false.')
+	gap = float(mip_solver_gap)
+	if not 0 <= gap <= 1:
+		raise ValueError('The relative MIP gap must be between zero and one.')
+	skip = json.loads(skipList) if isinstance(skipList, str) else skipList
+	algorithm = {'global': 'full-lookahead', 'iterative': 'rolling-horizon'}.get(optSwitchAlgorithm, optSwitchAlgorithm)
+	args = {'network': os.fspath(circuitPath), 'settings': os.fspath(settingsPath), 'output': os.fspath(outputPath),
+		'events': os.fspath(eventsPath), 'faults': os.fspath(faultsPath)}
+	overrides = {
+		'solvers': {'useGurobi': False, 'useKNITRO': False, 'HiGHS': {'mip_rel_gap': gap}},
+		'options': {
+			'problem': {'skip': skip, 'operations-formulation': optSwitchFormulation,
+				'operations-solver': optSwitchSolver, 'operations-algorithm': algorithm,
+				'operations-problem-type': optSwitchProblem, 'dispatch-formulation': optDispFormulation,
+				'dispatch-solver': optDispSolver},
+			'data': {'fix-small-numbers': _flag(fixSmallNumbers)},
+			'objective': {'enable-switch-state-open-cost': _flag(applySwitchScores)},
+			'outputs': {'pretty-print': _flag(prettyPrint), 'log-level': 'info' if _flag(verbose) else 'warn'},
+		},
 	}
-	runCommands(installCmd.get(target,'Linux'))
+	_request('solve', outputPath, args=args, overrides=overrides)
 
-def build_settings_file(circuitPath='circuit.dss',settingsPath='settings.json', loadPrioritiesFile='', microgridTaggingFile='', max_switch_actions=1, vm_lb_pu=0.9, vm_ub_pu=1.1, sbase_default=1000.0, line_limit_mult='Inf', vad_deg=5.0):
-	#Check for load priorities input
-	"""
-	Build the settings file artifact used by this workflow.
-	"""
-	if loadPrioritiesFile: 
-		with open(loadPrioritiesFile) as loadPrioritiesJson:
-			loadPriorities = json.load(loadPrioritiesJson)
-		prioritiesFormatted = ''
-		for load in loadPriorities:
-			prioritiesFormatted += f'''
-				"{load}" => Dict{{String,Any}}(
-					"priority" => {loadPriorities[load]},
-				),'''
-		priorityDictBuilder = f'''
-			"load" => Dict{{String,Any}}(
-				{prioritiesFormatted}
-			),'''
-	else:
-		loadPriorities = ''
-		priorityDictBuilder = ''
 
-	#Check for microgrid tagging input
-	if microgridTaggingFile: 
-		with open(microgridTaggingFile) as microgridTaggingJson:
-			microgridTags = json.load(microgridTaggingJson)
-		mgTaggingFormatted = ''
-		for bus in microgridTags:
-			mgTaggingFormatted += f'''
-				"{bus}" => Dict{{String,Any}}(
-					"microgrid_id" => "{microgridTags[bus]}",
-				),'''
-		mgTaggingDictBuilder = f'''
-			"bus" => Dict{{String,Any}}(
-				{mgTaggingFormatted}
-			),'''
-	else:
-		microgridTags = ''
-		mgTaggingDictBuilder = ''
-
-	if loadPrioritiesFile or microgridTaggingFile:
-		#Create the custom settings dict builder and custom settings parameter call
-		settingsHead = f'''custom_settings = Dict{{String,Any}}('''
-		settingsEnd = f'''
-			);'''
-		customSettingsDictBuilder = settingsHead + priorityDictBuilder + mgTaggingDictBuilder + settingsEnd
-		customSettingsSwitch = f'custom_settings=custom_settings,'
-	else:
-		customSettingsDictBuilder = ''
-		customSettingsSwitch = ''
-
-	juliaFileContents = f'''using PowerModelsONM;
-		{customSettingsDictBuilder}
-		build_settings_file(
-			"{circuitPath}",
-			"{settingsPath}",
-			{customSettingsSwitch}
-			max_switch_actions={max_switch_actions}, #actions per time step. should always be 1, could be 2 or 3.
-			vm_lb_pu={vm_lb_pu}, # min voltage allowed in per-unit
-			vm_ub_pu={vm_ub_pu}, # max voltage allowed in per-unit
-			sbase_default={sbase_default}, # between 1k and 100k
-			line_limit_mult={line_limit_mult},
-			vad_deg={vad_deg}
-		)'''
-	run_julia_script(juliaFileContents)
-
-def _build_settings_file_toBeTested(circuitPath='circuit.dss',settingsPath='settings.json', loadPrioritiesFile='', microgridTaggingFile='', max_switch_actions=1, vm_lb_pu=0.9, vm_ub_pu=1.1, sbase_default=1000.0, line_limit_mult='Inf', vad_deg=5.0):
-	#Check for load priorities input
-	"""
-	Internal helper for build settings file to be tested processing.
-	"""
-	if loadPrioritiesFile: 
-		with open(loadPrioritiesFile) as loadPrioritiesJson:
-			loadPriorities = json.load(loadPrioritiesJson)
-		prioritiesFormatted = ''
-		for load in loadPriorities:
-			prioritiesFormatted += f'''
-				"{load}" => Dict{{String,Any}}(
-					"priority" => {loadPriorities[load]},
-				),'''
-		priorityDictBuilder = f'''
-			"load" => Dict{{String,Any}}(
-				{prioritiesFormatted}
-			),'''
-	else:
-		loadPriorities = ''
-		priorityDictBuilder = ''
-
-	#Check for microgrid tagging input
-	if microgridTaggingFile: 
-		with open(microgridTaggingFile) as microgridTaggingJson:
-			microgridTags = json.load(microgridTaggingJson)
-		mgTaggingFormatted = ''
-		for bus in microgridTags:
-			mgTaggingFormatted += f'''
-				"{bus}" => Dict{{String,Any}}(
-					"microgrid_id" => "{microgridTags[bus]}",
-				),'''
-		mgTaggingDictBuilder = f'''
-			"bus" => Dict{{String,Any}}(
-				{mgTaggingFormatted}
-			),'''
-	else:
-		microgridTags = ''
-		mgTaggingDictBuilder = ''
-
-	if loadPrioritiesFile or microgridTaggingFile:
-		#Create the custom settings dict builder and custom settings parameter call
-		settingsHead = f'''custom_settings = Dict{{String,Any}}('''
-		settingsEnd = f'''
-			);'''
-		customSettingsDictBuilder = settingsHead + priorityDictBuilder + mgTaggingDictBuilder + settingsEnd
-		customSettingsSwitch = f'custom_settings=custom_settings,'
-	else:
-		customSettingsDictBuilder = ''
-		customSettingsSwitch = ''
-
-	juliaFileContents = f'''using PowerModelsONM;
-		{customSettingsDictBuilder}
-		build_settings_file(
-			"{circuitPath}",
-			"{settingsPath}",
-			{customSettingsSwitch}
-			max_switch_actions={max_switch_actions}, #actions per time step. should always be 1, could be 2 or 3.
-			vm_lb_pu={vm_lb_pu}, # min voltage allowed in per-unit
-			vm_ub_pu={vm_ub_pu}, # max voltage allowed in per-unit
-			sbase_default={sbase_default}, # between 1k and 100k
-			line_limit_mult={line_limit_mult},
-			vad_deg={vad_deg}
-		)'''
-	_run_julia_script_toBeTested(juliaFileContents)
-
-def build_events_file(circuitPath='circuit.dss', eventsPath="events.json", custom_events='', default_switch_state='PMD.OPEN', default_switch_dispatchable='PMD.NO', default_switch_status='PMD.ENABLED'):
-	# For now, custom_events follows the already established schema in Julia Vector or Dicts format
-	"""
-	Build the events file artifact used by this workflow.
-	"""
-	if custom_events: 
-		with open(custom_events) as custom_events_file:
-			custom_events_data = custom_events_file.read()
-		customEventsDictBuilder = f'''custom_events = {custom_events_data};
-		'''
-		customEventsSwitch = f'custom_events=custom_events,'
-	else:
-		customEventsDictBuilder = ''
-		customEventsSwitch = ''
-
-	juliaFileContents = f'''using PowerModelsONM;
-		{customEventsDictBuilder}
-		build_events_file(
-			"{circuitPath}",
-			"{eventsPath}",
-			{customEventsSwitch}
-			default_switch_state={default_switch_state},
-			default_switch_dispatchable={default_switch_dispatchable},
-			default_switch_status={default_switch_status}
-		)
-	'''
-	run_julia_script(juliaFileContents)
-	# TODO: Print out juliaFileContents within run_julia_script
-
-def run_onm(circuitPath='circuit.dss', settingsPath='settings.json', outputPath="onm_out.json", eventsPath="events.json", faultsPath='', gurobi='false', verbose='true', fixSmallNumbers='true', applySwitchScores='true', skipList='["faults","stability"]', prettyPrint='true', optSwitchFormulation="lindistflow", optSwitchSolver="mip_solver", optSwitchAlgorithm="global", optSwitchProblem="block", optDispFormulation="lindistflow", optDispSolver="mip_solver", mip_solver_gap=0.05):
-	#TODO: allow arguments to function for the ones hardcoded!
-	"""
-	Run the onm workflow and return its results.
-	"""
-	juliaFileContents = f'''using PowerModelsONM; 
-		args = Dict{{String,Any}}( 
-			"network"=>"{circuitPath}", 
-			"settings"=>"{settingsPath}", 
-			"events"=>"{eventsPath}", 
-			"faults"=>"{faultsPath}", 
-			"output"=>"{outputPath}", 
-			"verbose"=>{verbose}, 
-			"skip"=>{skipList}, 
-			"fix-small-numbers"=>{fixSmallNumbers}, 
-			"apply-switch-scores" => {applySwitchScores}, 
-			"pretty-print" => {prettyPrint}, 
-			"gurobi" => false, 
-			"opt-switch-formulation" => "{optSwitchFormulation}", 
-			"opt-switch-solver" => "{optSwitchSolver}", 
-			"opt-switch-algorithm" => "{optSwitchAlgorithm}", 
-			"opt-switch-problem" => "{optSwitchProblem}", 
-			"opt-disp-formulation" => "{optDispFormulation}", 
-			"opt-disp-solver" => "{optDispSolver}", 
-			"mip_solver_gap" => {mip_solver_gap} #0.02 = slow, 0.05 = default, 0.10 = fast 
-		); 
-		entrypoint(args); '''
-	run_julia_script(juliaFileContents)
-
-def _run_onm_toBeTested(circuitPath='circuit.dss', settingsPath='settings.json', outputPath="onm_out.json", eventsPath="events.json", faultsPath='', gurobi='false', verbose='true', fixSmallNumbers='true', applySwitchScores='true', skipList='["faults","stability"]', prettyPrint='true', optSwitchFormulation="lindistflow", optSwitchSolver="mip_solver", optSwitchAlgorithm="global", optSwitchProblem="block", optDispFormulation="lindistflow", optDispSolver="mip_solver", mip_solver_gap=0.05):
-	#TODO: allow arguments to function for the ones hardcoded!
-	"""
-	Internal helper for run onm to be tested processing.
-	"""
-	juliaFileContents = f'''using PowerModelsONM; 
-		args = Dict{{String,Any}}( 
-			"network"=>"{circuitPath}", 
-			"settings"=>"{settingsPath}", 
-			"events"=>"{eventsPath}", 
-			"faults"=>"{faultsPath}", 
-			"output"=>"{outputPath}", 
-			"verbose"=>{verbose}, 
-			"skip"=>{skipList}, 
-			"fix-small-numbers"=>{fixSmallNumbers}, 
-			"apply-switch-scores" => {applySwitchScores}, 
-			"pretty-print" => {prettyPrint}, 
-			"gurobi" => false, 
-			"opt-switch-formulation" => "{optSwitchFormulation}", 
-			"opt-switch-solver" => "{optSwitchSolver}", 
-			"opt-switch-algorithm" => "{optSwitchAlgorithm}", 
-			"opt-switch-problem" => "{optSwitchProblem}", 
-			"opt-disp-formulation" => "{optDispFormulation}", 
-			"opt-disp-solver" => "{optDispSolver}", 
-			"mip_solver_gap" => {mip_solver_gap} #0.02 = slow, 0.05 = default, 0.10 = fast 
-		); 
-		entrypoint(args); '''
-	_run_julia_script_toBeTested(juliaFileContents)
-
-if __name__ == '__main__':
-	# Basic Tests
-	thisDirPath = Path(thisDir)
-	omfDir = thisDirPath.parent.parent.absolute()
-	loadPrioritiesPath = ''
-	microgridTaggingPath = ''
-	circuitFile = 'iowa240_dwp_22.dss'
-	settingsFile = 'iowa240_dwp_22.settings.json'
-	eventsFile = 'iowa240_dwp_22.events.json'
-	outputFile = './onm_out.json'
-	# loadPrioritiesPath = f'{omfDir}/static/testFiles/iowa240_dwp_22.loadPriority.basic.json'
-	# microgridTaggingPath = f'{omfDir}/static/testFiles/iowa240_dwp_22.microgridTagging.basic.json'
-	# circuitFile = 'nreca1824_dwp.dss'
-	# eventsFile = 'nreca1824_dwp.events.json'
-	# install_onm()
-	# build_settings_file(
-	# 	circuitPath=f'{omfDir}/static/testFiles/{circuitFile}',
-	# 	settingsPath=f'{omfDir}/static/testFiles/{settingsFile}',
-	# 	loadPrioritiesFile=f'{loadPrioritiesPath}',
-	# 	microgridTaggingFile=f'{microgridTaggingPath}'
-	# )
-	# build_events_file(
-	# 	circuitPath=f'{omfDir}/static/testFiles/{circuitFile}',
-	# 	eventsPath=f'{omfDir}/static/testFiles/{eventsFile}',
-	# 	default_switch_state='PMD.OPEN',
-	# 	default_switch_dispatchable='PMD.NO'
-	# )
-
-	run_onm(
-		circuitPath=f'{omfDir}/static/testFiles/{circuitFile}',
-		settingsPath=f'{omfDir}/static/testFiles/{settingsFile}',
-		outputPath=outputFile,
-		eventsPath=f'{omfDir}/static/testFiles/{eventsFile}'
-	)
+# Compatibility with existing restoration callers.
+_run_julia_script_toBeTested = run_julia_script
+_build_settings_file_toBeTested = build_settings_file
+_run_onm_toBeTested = run_onm

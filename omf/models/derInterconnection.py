@@ -11,7 +11,7 @@ import networkx as nx
 from matplotlib import pyplot as plt
 from omf.solvers.gridlabd import feeder
 from omf.solvers import opendss
-from omf.solvers.opendss import gldToDss
+from omf.solvers.opendss import gldToDss, inverterControls
 from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
 
@@ -51,7 +51,130 @@ def _checkGridConnection(tree, breaker, meter):
 		missing = set(phases) - live.get(buses[node], set())
 		if missing:
 			raise ValueError(f"Node {node} has no closed path to the grid on phase(s) {''.join(sorted(missing))}. "
-				'Check the switches and fuses. This study cannot energize an island with a grid-following inverter.')
+				'Check the switches and fuses. An island needs a separate grid-forming source.')
+
+def _island(tree, inputs, impedance):
+	"""Replace all utility swings by a single V/f source and retain only its closed component."""
+	if inputs.get('operatingMode', 'grid') == 'grid':
+		return tree, None
+	if inputs['operatingMode'] != 'island':
+		raise ValueError('Choose grid or island operating mode.')
+	if impedance is None:
+		raise ValueError('Island operation requires all four source impedances in ohms for the grid-forming source.')
+	try:
+		rating = float(inputs.get('gridFormingKva', ''))
+		pu = float(inputs.get('islandVoltagePu', 1))
+		hz = float(inputs.get('islandFrequencyHz', 60))
+	except (TypeError, ValueError):
+		raise ValueError('Enter the grid-forming source rating (kVA), voltage (pu) and frequency (Hz).') from None
+	if not (math.isfinite(rating) and rating > 0 and .90 <= pu <= 1.10 and 59 <= hz <= 61):
+		raise ValueError('Island operation requires a positive kVA rating, 0.90–1.10 pu and 59–61 Hz.')
+	buses, links = voltageDrop._topology(tree)
+	swings = [ob['name'] for ob in tree.values() if ob.get('bustype', '').upper().startswith('SWING')]
+	bus = inputs.get('gridFormingBus', '').strip() or (swings[0] if len(swings) == 1 else '')
+	if not bus or buses.get(bus) != bus:
+		raise ValueError('Choose an existing unparented node for the grid-forming source.')
+	boundary = inputs.get('islandBoundary', '').strip()
+	if boundary and boundary not in links:
+		raise ValueError('Choose an existing feeder link to open at the island boundary.')
+	# The source voltage setpoint must not change the nominal voltage bases of the feeder.
+	circuit = {}
+	for key, ob in tree.items():
+		name = ob.get('name')
+		if boundary and ob is links[boundary]:
+			continue
+		if name in swings:
+			ob = dict(ob, bustype='PQ')
+		if name == bus:
+			ob = dict(ob, bustype='SWING')
+			for phase in 'ABC':
+				ob.pop('voltage_' + phase, None)
+			phases = gldToDss._phases(ob)
+			nominal = gldToDss._num(ob, 'nominal_voltage', 'V')
+			if len(phases) not in (1, 3) or 'S' in ob.get('phases', '').upper() or not 0 < nominal < math.inf:
+				raise ValueError('The grid-forming bus needs one or three primary phases and a positive nominal voltage.')
+		circuit[key] = ob
+	live = voltageDrop._livePhases(circuit)
+	inside = {name for name, root in buses.items() if live.get(root)}
+	if boundary and (sum(links[boundary][end] in inside for end in ('from', 'to')) != 1 or inside.intersection(swings)):
+		raise ValueError('The open boundary must separate the grid-forming bus from the utility. Check for alternate paths.')
+	outside = buses.keys() - inside
+	# Exclude loads and inverters behind open links as well as their child objects.
+	while True:
+		children = {ob['name'] for ob in circuit.values() if 'name' in ob and ob.get('parent') in outside}
+		if children <= outside:
+			break
+		outside.update(children)
+	isolated = {}
+	for key, ob in circuit.items():
+		if any(ob.get(prop) in outside for prop in ('name', 'parent', 'from', 'to')):
+			continue
+		name = ob.get('name')
+		if name in inside and set(gldToDss._phases(ob)) - live[buses[name]]:
+			raise ValueError(f'Grid-forming source cannot supply every phase at {name}. Check the island boundary and source phases.')
+		isolated[key] = ob
+	if inputs['newGenerationStepUp'] not in voltageDrop._topology(isolated)[1]:
+		raise ValueError('The island must contain the tested DER step-up link.')
+	return isolated, dict(bus=bus, boundary=boundary, phases=phases, voltagePu=pu, frequencyHz=hz,
+		ratingKva=rating, impedance=impedance, nodeCount=len(inside), excludedCount=len(buses) - len(inside))
+
+
+def _sourceCommands(island):
+	"""Specify the grid-forming source behind its Thevenin impedance, in ohms at 60 Hz."""
+	r1, x1, r0, x0 = island['impedance']
+	if len(island['phases']) == 1:
+		r1 = r0 = (2 * r1 + r0) / 3
+		x1 = x0 = (2 * x1 + x0) / 3
+	return [f"edit vsource.source pu={island['voltagePu']} frequency={island['frequencyHz']} r1={r1} x1={x1} r0={r0} x0={x0}",
+		f"set frequency={island['frequencyHz']}", 'solve']
+
+
+def _energize(island):
+	"""Set source and solution frequency together. Report the kVA required on the busiest phase."""
+	dss = opendss.dss
+	if dss.Vsources.Count() != 1:
+		raise ValueError('Island operation requires exactly one grid-forming source.')
+	for command in _sourceCommands(island):
+		opendss.runDssCommand(command, strict=True)
+	if not dss.Solution.Converged() or not math.isclose(dss.Solution.Frequency(), island['frequencyHz']):
+		raise ValueError('OpenDSS could not solve the island at the requested frequency.')
+	dss.Circuit.SetActiveElement('vsource.source')
+	n = dss.CktElement.NumPhases()
+	powers = dss.CktElement.Powers()[:2*n]
+	s = [-complex(p, q) for p, q in zip(powers[::2], powers[1::2])]
+	required = n * max(map(abs, s))
+	if not all(math.isfinite(abs(z)) for z in s):
+		raise ValueError('OpenDSS returned nonfinite power from the grid-forming source.')
+	return dict(kw=sum(s).real, kvar=sum(s).imag, requiredKva=required, overloaded=required > island['ratingKva'],
+		frequencyHz=dss.Solution.Frequency())
+
+
+def _dispatch(inputs):
+	try:
+		percent = float(inputs.get('dispatchPct', 100))
+	except (TypeError, ValueError):
+		percent = math.nan
+	if not 0 < percent <= 100:
+		raise ValueError('DER dispatch must be above 0 and at most 100%.')
+	return percent / 100
+
+
+def _controlledFlow(circuit, values, modelDir, impedance, island, inverter, control, dispatch):
+	"""Close the inverter loop at the first snapshot's taps. Leave its settled P/Q in the fault inputs."""
+	field = inverter['name'].strip('\'"') + '.VA_Out'
+	meter = inverter['parent']
+	available = values[field].real / 1000
+	if available <= 0:
+		raise ValueError('Inverter voltage control requires positive available solar kW.')
+	data = {}
+	def solve(power):
+		snapshot = {**values, field: power * 1000}
+		data.update(_powerFlow(circuit, snapshot, modelDir, impedance, fixedTaps=data.get('tapPositions'), island=island))
+		voltages = data['phaseVolts'][meter].values()
+		return [v / data['nominalVolts'][meter] for v in voltages]
+	point = inverterControls.settle(solve, available, control, dispatch)
+	return data, dict(point, availableKw=available, kva=available * control['ratio'])
+
 
 def _minimumLoadValues(tree):
 	"""Scale the snapshot's load components at each customer by one common factor."""
@@ -135,9 +258,25 @@ def work(modelDir, inputDict):
 	if not phases or 'S' in tree[addedBreakKey].get('phases', '').upper():
 		raise Exception(f'The model faults phases A, B and C at the POI, so the breaker {inputDict["newGenerationBreaker"]} must have at least '
 			'one of them, and must not be on a split-phase (triplex) circuit.')
-	_checkGridConnection(tree, tree[addedBreakKey], tree.get(nameToIndex.get(tree[addedDerInverterKey].get('parent')), {}))
 	sourceImpedance = _sourceImpedance(inputDict)
 	outData['sourceImpedance'] = sourceImpedance
+	breaker = tree[addedBreakKey]
+	loadTree = tree
+	tree, island = _island(tree, inputDict, sourceImpedance)
+	if island:
+		# Apply the V/f equivalent in each solve, including the fault cases.
+		sourceImpedance = None
+		outData['island'] = island
+		outData['islandSnapshots'] = []
+		if addedDerKey not in tree:
+			raise ValueError('The island must contain the tested DER and its inverter.')
+	inverter = tree[addedDerInverterKey]
+	_checkGridConnection(tree, breaker, tree.get(nameToIndex.get(inverter.get('parent')), {}))
+	control = inverterControls.settings(inputDict)
+	dispatch = _dispatch(inputDict)
+	if control or dispatch != 1:
+		outData['inverterControl'] = control or dict(label='Fixed power factor')
+		outData['inverterSnapshots'] = []
 	outData['fixedTaps'] = True
 
 	# set solar generation to provided insolation value
@@ -170,7 +309,7 @@ def work(modelDir, inputDict):
 	faultPOIVolts = []
 	faultVoltsThreshold = float(inputDict['faultVoltsThreshold'])
 	notes = []
-	poiShortCircuit = {} if sourceImpedance is None else None
+	poiShortCircuit = {} if sourceImpedance is None and not island else None
 	if len(phases) < 3:
 		notes.append(f'The breaker {inputDict["newGenerationBreaker"]} has phases {phases} only, so the fault tables show no SLG fault on another phase, and TLG faults {phases} alone.'
 			+ (' The POI has no unfaulted phase, so the effective grounding screen cannot show a voltage rise there.' if len(phases) == 1 else ''))
@@ -187,13 +326,13 @@ def work(modelDir, inputDict):
 
 		# Minimum values override the peak snapshot only at the listed sites.
 		if loadCondition == 'Peak':
-			_applyLoadFile(tree, peakLoadData)
+			_applyLoadFile(loadTree, peakLoadData)
 		elif minLoadData.strip():
-			_applyLoadFile(tree, minLoadData)
+			_applyLoadFile(loadTree, minLoadData)
 		else:
 			loadValues = _minimumLoadValues(tree)
 
-		flicker, derOnFaultCurrents = {}, {}
+		flicker, derOnFaultCurrents, faultVoltRows = {}, {}, {}
 		[maxFlickerLocation, maxFlickerVal] = ['',0]
 		tapPositions = None
 
@@ -213,7 +352,20 @@ def work(modelDir, inputDict):
 			circuit, values, solarNotes = _snapshot(tree)
 			values.update(loadValues)
 			# A DER trip is faster than the regulator delay. Freeze this load's DER-on taps for the off state.
-			data = _powerFlow(circuit, values, modelDir, sourceImpedance, fixedTaps=tapPositions)
+			if der == 'On' and control:
+				data, point = _controlledFlow(circuit, values, modelDir, sourceImpedance, island, inverter, control, dispatch)
+				outData['inverterSnapshots'].append(dict(point, load=loadCondition))
+			else:
+				if der == 'On' and dispatch != 1:
+					field = inverter['name'].strip('\'"') + '.VA_Out'
+					base = values[field] / 1000
+					values[field] *= dispatch
+					outData['inverterSnapshots'].append(dict(load=loadCondition, availableKw=base.real, kw=base.real * dispatch,
+						kvar=base.imag * dispatch, curtailed_kw=base.real * (1 - dispatch)))
+				data = _powerFlow(circuit, values, modelDir, sourceImpedance, fixedTaps=tapPositions, island=island)
+			if island:
+				outData['islandSnapshots'].append(dict(data['source'], load=loadCondition, der=der,
+					terminalPu=data['nodeVolts'][island['bus']] / data['nominalVolts'][island['bus']]))
 			if data['nodeVolts'][poi] <= 0:
 				raise ValueError(f'POI {poi} has no pre-fault voltage. Check its connection to the grid.')
 			notes += solarNotes + data['notes']
@@ -295,20 +447,30 @@ def work(modelDir, inputDict):
 			# fault the POI with the same loads, DER output and taps, and measure each link's highest phase current and the POI's
 			# voltages during the fault
 			for faultType, faultPhases in faults.items():
-				(faultVolts, _, faultCurrents, _, _), faultNotes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
-					values=data['values'], after=_fault(poi, faultPhases, poiShortCircuit), sourceImpedance=sourceImpedance)
+				if der == 'Off' and faultType not in derOnFaultCurrents:
+					continue
+				try:
+					(faultVolts, _, faultCurrents, _, _), faultNotes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
+						values=data['values'], after=_fault(poi, faultPhases, poiShortCircuit, island, bool(control or dispatch != 1)),
+						sourceImpedance=sourceImpedance)
+				except _UnsolvedFault:
+					# A comparison requires both measurements. Keep the valid load flows and other fault pairs.
+					notes.append(f'OpenDSS did not converge for {loadCondition} load, DER {der}, fault {faultType}. '
+						'Both DER states for this fault are omitted from the fault and grounding tables.')
+					outData.setdefault('omittedFaults', []).append(f'{loadCondition} load, {faultType}')
+					continue
 				notes += faultNotes
 				faultCurrents = {key: max(amps) for key, amps in faultCurrents.items()}
+				if island and addedBreakKey not in tree:
+					faultCurrents[inputDict['newGenerationBreaker']] = 0.0  # Open at the island boundary.
 
 				if der == 'On':
-					# get fault current values at the breaker and the transformer
-					faultBreaker.append([loadCondition, faultType, faultCurrents[inputDict['newGenerationBreaker']]])
-					faultStepUp.append([loadCondition, faultType, faultCurrents[inputDict['newGenerationStepUp']]])
 					derOnFaultCurrents[faultType] = faultCurrents
-				else: # der off
+				else:
 					for rows, link in [(faultBreaker, 'newGenerationBreaker'), (faultStepUp, 'newGenerationStepUp')]:
-						row = next(row for row in rows if row[:2] == [loadCondition, faultType])
-						row += [faultCurrents[inputDict[link]], row[2] - faultCurrents[inputDict[link]]]
+						on = derOnFaultCurrents[faultType][inputDict[link]]
+						off = faultCurrents[inputDict[link]]
+						rows.append([loadCondition, faultType, on, off, on - off])
 					# get the change the DER makes to each link's fault current, as a percentage of the current without it. A current
 					# below 0.01 A, such as the round-off OpenDSS leaves on a link with no load, counts as none.
 					for key, derOffVal in faultCurrents.items():
@@ -322,10 +484,8 @@ def work(modelDir, inputDict):
 				healthy = set(phases) - set(faultPhases)
 				postFaultVal = max(faultVolts[poi]['ABC'.index(p)] for p in (healthy or phases))
 				percentChange = 100 * postFaultVal / preFaultval if healthy else None
-				faultPOIVolts.append(['Der '+ der + ' ' + \
-					loadCondition + ' Load', poi, faultType, preFaultval,\
-						postFaultVal, percentChange, \
-						(percentChange is not None and percentChange >= faultVoltsThreshold)])
+				faultVoltRows[der, faultType] = [f'Der {der} {loadCondition} Load', poi, faultType, preFaultval,
+					postFaultVal, percentChange, percentChange is not None and percentChange >= faultVoltsThreshold]
 
 			# Compare the same conductor in the two solves. Opposite changes can cancel in an average.
 			if der == 'On':
@@ -342,6 +502,9 @@ def work(modelDir, inputDict):
 						if abs(change) >= abs(maxFlickerVal):
 							maxFlickerLocation, maxFlickerVal = location, change
 						flickerViolations.append([location, change, loadCondition + ' Load', abs(change) >= flickerThreshold])
+
+		# Report only successfully paired faults, in the original DER-on then DER-off order.
+		faultPOIVolts.extend(row for (_, fault), row in faultVoltRows.items() if ('Off', fault) in faultVoltRows)
 
 		# plot flicker
 		filename = 'flicker' + loadCondition
@@ -365,6 +528,10 @@ def work(modelDir, inputDict):
 	if poiShortCircuit is not None and poiShortCircuit['zsc'] < 0.01:
 		notes.append(f'The POI {poi} is {poiShortCircuit["zsc"]:.4f} ohm from the swing bus, which the model, like GridLAB-D, takes as an ideal source, '
 			'so its fault currents are far higher than a real source would allow.')
+	if island:
+		# The converter writes the last pre-fault circuit. Keep it reproducible with the V/f override.
+		with open(pJoin(modelDir, 'circuit.dss'), 'a') as file:
+			file.write('\n'.join(_sourceCommands(island)) + '\n')
 	outData['notes'] = list(dict.fromkeys(notes))
 
 	plt.close('all')
@@ -391,7 +558,7 @@ def _snapshot(tree):
 			notes.append(f'{error} Its inverter keeps the output the feeder sets, if any.')
 	return {key: ob for key, ob in tree.items() if key not in offline}, values, notes
 
-def _powerFlow(circuit, values, modelDir, sourceImpedance=None, fixedTaps=None):
+def _powerFlow(circuit, values, modelDir, sourceImpedance=None, fixedTaps=None, island=None):
 	''' Solve circuit, a GridLAB-D feeder tree, in OpenDSS with the snapshot values gldToDss.gldTreeToDss takes, at the regulator taps that
 	GridLAB-D 4.0 has at the end of its first time step (_taps), and sum up the results as the model shows them, by name: each node's
 	average phase voltage (leaving out phases at 0 V), to 0.01 V, its nominal voltage, and that average as a share of 120 V on it; each
@@ -405,6 +572,8 @@ def _powerFlow(circuit, values, modelDir, sourceImpedance=None, fixedTaps=None):
 	regulators = [name for name, ob in obs.items() if ob['object'] == 'regulator']
 	read = {}
 	def after(busOf, elements):
+		if island:
+			read['source'] = _energize(island)
 		read['reverseFlow'] = {name: any(_terminalPower(element) < -0.001 for element in elements.get(name, [])) for name in regulators}
 	(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
 		values=values, after=after, sourceImpedance=sourceImpedance)
@@ -484,12 +653,18 @@ def _taps(obs, volts):
 				moved = True
 	return taps, moved
 
-def _fault(poi, phases, read):
+class _UnsolvedFault(ValueError):
+	"""A failed fault solve has no usable currents or voltages."""
+
+
+def _fault(poi, phases, read, island=None, controlled=False):
 	''' Return an after function for voltageDrop.solveOpenDss that optionally records the positive-sequence short-circuit impedance
 	at the POI for the ideal-source warning, then faults phases of poi to ground through 0.0001 ohm. Each generator, which the converter
 	writes only for inverters, becomes OpenDSS's simple inverter (model 7) for the fault: it holds its output down to 0.8333 per unit
 	voltage, and below that the current it gives there, 1.2 times its current at nominal voltage. '''
 	def after(busOf, elements):
+		if island:
+			_energize(island)
 		if read is not None and 'zsc' not in read:
 			opendss.dss.Circuit.SetActiveBus(busOf[poi])
 			opendss.dss.Bus.ZscRefresh()
@@ -499,7 +674,9 @@ def _fault(poi, phases, read):
 			opendss.runDssCommand('solve')
 		for command in ['BatchEdit Generator..* model=7 vminpu=0.8333',
 			f'new object=fault.poi phases={len(phases)} bus1={busOf[poi]}{gldToDss._dssNodes(phases)} r=0.0001', 'solve']:
-			opendss.runDssCommand(command)
+			opendss.runDssCommand(command, strict=bool(island or controlled))
+		if (island or controlled) and not opendss.dss.Solution.Converged():
+			raise _UnsolvedFault('OpenDSS fault calculation did not converge.')
 	return after
 
 def _terminalPower(element):
@@ -555,7 +732,16 @@ def new(modelDir):
 		'tapThreshold': '2',
 		'faultCurrentThreshold': '10',
 		'faultVoltsThreshold': '138',
-		'newGenerationInsolation': '30'
+		'newGenerationInsolation': '30',
+		'inverterControl': 'fixed',
+		'inverterKvaRatio': '1.1',
+		'dispatchPct': '100',
+		'operatingMode': 'grid',
+		'gridFormingBus': '',
+		'islandBoundary': '',
+		'gridFormingKva': '',
+		'islandVoltagePu': '1',
+		'islandFrequencyHz': '60'
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:

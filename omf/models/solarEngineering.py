@@ -2,7 +2,8 @@
 The Solar Engineering model calculates the technical system impacts of solar on a feeder
 including the amount of distributed power generated, regulator tap changes, capacitor
 activation, current flows, and meter voltages. Solar Engineering uses GridLAB-D as the
-engine to calculate these outputs.
+engine to calculate these outputs. Comparison mode runs each feeder variant in its own
+folder and compares performance, costs and payback against a selectable baseline.
 """
 
 import json, os, csv, shutil, datetime, math, gc, platform
@@ -14,7 +15,10 @@ import matplotlib
 from matplotlib import pyplot as plt
 from matplotlib import animation
 from matplotlib.animation import FuncAnimation
-from omf import weather
+from pathlib import Path
+from flask import has_request_context, session
+from omf import web
+from omf.solvers import weather
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models import __neoMetaModel__, voltageDrop
@@ -24,7 +28,9 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
-tooltip = "The solarEngineering model shows users the technical system impacts of solar on a feeder including DG power generated, regulator tap changes, capacitor activation, and meter voltages. "
+# Comparison runs must keep successful feeders even when another feeder is incompatible.
+checksFeedersIndividually = True
+tooltip = "Inspect solar generation, regulator taps, capacitor switching and voltage maps or compare multiple feeder designs, costs and payback."
 hidden = False
 
 def _timestamps(data):
@@ -153,20 +159,55 @@ def _lineColors(graph, rawOut, step):
 	return colors
 
 
-def work(modelDir, inputDict):
-	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
-	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd')]
-	feederName = inputDict.get('feederName1')
-	if feederName not in feeders:
-		if len(feeders) != 1:
-			raise ValueError('Select a single input feeder for solar engineering.')
-		inputDict['feederName1'] = feederName = feeders[0]
-	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
-	shutil.copy(pJoin(__neoMetaModel__._omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
-		pJoin(modelDir, "climate.tmy2"))
-	with open(pJoin(modelDir, feederName + '.omd')) as f:
-		feederJson = json.load(f)
-	tree = feederJson["tree"]
+def roundSig(x, sig=3):
+	''' Round to a given number of sig figs. '''
+	roundPosSig = lambda y,sig: round(y, sig-int(math.floor(math.log10(y)))-1)
+	if x == 0: return 0
+	elif x!=x: return 0 # This is handling float's NaN.
+	elif x < 0: return -1*roundPosSig(-1*x, sig)
+	else: return roundPosSig(x, sig)
+
+def run(modelDir):
+	"""Capture the requesting user before starting a worker without a Flask context."""
+	with web.locked_open(pJoin(modelDir, 'allInputData.json')) as f:
+		inputs = json.load(f)
+	recipient = None
+	if inputs.get('emailStatus') == 'on' and has_request_context():
+		recipient = session.get('_user_id')
+	return __neoMetaModel__._startBackground(modelDir, runForeground, recipient=recipient)
+
+
+def runForeground(modelDir, test_mode=False, recipient=None):
+	"""Publish the comparison through the shared model runner before optional notification."""
+	heavyProcessing(modelDir, test_mode=test_mode)
+	if recipient and '@' in recipient:
+		status = "finished" if Path(modelDir, "allOutputData.json").is_file() else "failed"
+		try:
+			web._send_email(recipient, "OMF model status", f"Your model {Path(modelDir).name} {status}.")
+		except Exception as error:
+			print("Could not send solarEngineering status update:", error)
+
+
+
+def baselineCopy(modelDir, metadata):
+	"""Prepare a new comparison design without changing the original or overwriting an existing file."""
+	root = Path(modelDir)
+	slots = [int(k[10:]) for k in metadata if k.startswith('feederName') and k[10:].isdigit()]
+	source = metadata.get('feederName1')
+	if not source or source not in {p.stem for p in root.glob('*.omd') if p.is_file() and not p.is_symlink()}:
+		raise ValueError('Select a baseline feeder before making a comparison copy.')
+	with web.locked_open(root / (source + '.omd')) as f:
+		circuit = json.load(f)
+	number = max(slots) + 1
+	for index in range(number, number + 1000):
+		name = f'Design {index}'
+		if not (root / name).exists() and not (root / (name + '.omd')).exists():
+			return number, name, circuit
+	raise ValueError('Could not find an unused comparison name.')
+
+
+def _attachStudyRecorders(tree):
+	"""Use the same recorder definitions and sign conventions in both modes."""
 	feeder.removeNumberRefs({k: obj for k, obj in tree.items() if 'object' in obj})
 	# Set up GLM with correct time and recorders:
 	feeder.attachRecorders(tree, "Regulator", "object", "regulator")
@@ -180,6 +221,35 @@ def work(modelDir, inputDict):
 	feeder.attachRecorders(tree, "TriplexLosses", None, None)
 	feeder.attachRecorders(tree, "TransformerLosses", None, None)
 	feeder.groupSwingKids(tree)
+
+
+def work(modelDir, inputDict):
+	"""Old gridlabMulti studies have no mode and retain their comparison reports."""
+	mode = inputDict.get('mode', 'comparison' if inputDict.get('modelType') == 'gridlabMulti' else 'detail')
+	if mode == 'comparison':
+		return _compareFeeders(modelDir, inputDict)
+	if mode != 'detail' or inputDict.get('simLengthUnits') not in ('minutes', 'hours'):
+		raise ValueError('For a detailed study, select Minutes or Hours.')
+	return _detail(modelDir, inputDict)
+
+
+def _detail(modelDir, inputDict):
+	''' Run the model in its directory. WARNING: GRIDLAB CAN TAKE HOURS TO COMPLETE. '''
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for solar engineering.')
+		inputDict['feederName1'] = feederName = feeders[0]
+	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
+	shutil.copy(pJoin(__neoMetaModel__._omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
+		pJoin(modelDir, "climate.tmy2"))
+	with open(pJoin(modelDir, feederName + '.omd')) as f:
+		feederJson = json.load(f)
+	if feederFormat(feederJson) == 'OpenDSS':
+		raise ValueError('Select a GridLAB-D feeder for solar engineering.')
+	tree = feederJson["tree"]
+	_attachStudyRecorders(tree)
 	for key in tree:
 		if 'bustype' in tree[key].keys():
 			if tree[key]['bustype'] == 'SWING':
@@ -206,7 +276,7 @@ def work(modelDir, inputDict):
 	previous = {entry.name: entry.stat().st_mtime_ns for entry in os.scandir(modelDir)
 		if entry.name.endswith('.csv') and entry.is_file()}
 	# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
-	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson["attachments"], 
+	rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson.get("attachments", {}),
 		keepFiles=True, workDir=pJoin(modelDir))
 	for name, modified in previous.items():
 		if name in rawOut and os.stat(pJoin(modelDir, name)).st_mtime_ns == modified:
@@ -392,14 +462,152 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	gc.collect()
 	return genTime, mapTimestamp
 
+def _compareFeeders(modelDir, inputDict):
+	"""Run each active feeder in isolation and report only this run's results."""
+	modelPath = Path(modelDir)
+	available = {p.name[:-4] for p in modelPath.glob('*.omd') if p.is_file() and not p.is_symlink()}
+	if not available or available.intersection({'', '.', '..'}):
+		raise ValueError("Expected named .omd feeder files in the model folder.")
+	# The first study is the default cost baseline. Preserve configured order across reruns.
+	feederNames = []
+	keys = [key for key in inputDict if key.startswith('feederName') and key[10:].isdigit()]
+	for key in sorted(keys, key=lambda item: int(item[10:])):
+		name = inputDict.pop(key)
+		if name in available:
+			feederNames.append(name)
+			available.remove(name)
+	feederNames.extend(sorted(available))
+	output = {'failures': {}, 'numOfFeeders': 0}
+	for i, name in enumerate(feederNames, 1):
+		inputDict[f'feederName{i}'] = output[f'feederName{i}'] = name
+	inputDict["climateName"] = weather.zipCodeToClimateName(inputDict["zipCode"])
+	for feederName in feederNames:
+		folder = modelPath / feederName
+		prepared = False
+		try:
+			# Never clear unrelated folders or include their saved results in this comparison.
+			if folder.exists():
+				if folder.is_symlink() or not (folder / "feeder.omd").is_file():
+					raise FileExistsError(f"Cannot overwrite existing path {feederName}")
+				shutil.rmtree(folder)
+			folder.mkdir()
+			shutil.copy(modelPath / (feederName + ".omd"), folder / "feeder.omd")
+			prepared = True
+			shutil.copy(Path(__neoMetaModel__._omfDir, "data", "Climate", inputDict["climateName"] + ".tmy2"),
+				folder / "climate.tmy2")
+			startTime = datetime.datetime.now()
+			with open(pJoin(modelDir, feederName, "feeder.omd")) as f:
+				feederJson = json.load(f)
+			if not isinstance(feederJson, dict) or not isinstance(feederJson.get('tree'), dict):
+				raise ValueError('Expected an OMD file with a feeder tree.')
+			engine = feederFormat(feederJson)
+			if engine is not None and engine != feederEngine:
+				raise ValueError(f'This feeder uses {engine}. Import it in {feederEngine} format for this comparison.')
+			tree = feederJson["tree"]
+			_attachStudyRecorders(tree)
+			meterCount = sum(obj.get('object') == 'triplex_meter' for obj in tree.values())
+			feeder.adjustTime(tree=tree, simLength=float(inputDict["simLength"]),
+				simLengthUnits=inputDict["simLengthUnits"], simStartDate=inputDict["simStartDate"])
+			# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!)
+			rawOut = gridlabd.runInFilesystem(tree, attachments=feederJson.get("attachments", {}),
+				keepFiles=True, workDir=pJoin(modelDir, feederName))
+			stderr = rawOut.get('stderr', '')
+			if any(marker in stderr for marker in ('ERROR', 'FATAL', 'Traceback')):
+				raise RuntimeError(stderr)
+			cleanOut = {'stderr': stderr, 'stdout': rawOut.get('stdout', '')}
+			# Collectors can start one interval later than climate and inverter recorders.
+			stamps = alignRecorders(rawOut)
+			cleanOut['timeStamps'] = stamps
+			level = inputDict.get('simLengthUnits', 'hours')
+			# Tariffs use real watts at the recorder interval, including the hourly peaks of a Days run.
+			power = _consumption(rawOut, len(stamps))
+			cleanOut['billing'] = {'watts': power['Power'], 'stamps': stamps, 'hours': 1/60 if level == 'minutes' else 1}
+			# Climate
+			for key in rawOut:
+				if key.startswith('Climate_') and key.endswith('.csv'):
+					cleanOut['climate'] = {}
+					cleanOut['climate']['Rain Fall (in/h)'] = hdmAgg(rawOut[key].get('rainfall'), avg, level, stamps)
+					cleanOut['climate']['Wind Speed (m/s)'] = hdmAgg([mph * 0.44704 for mph in rawOut[key]['wind_speed']], avg, level, stamps)
+					cleanOut['climate']['Temperature (F)'] = hdmAgg(rawOut[key].get('temperature'), max, level, stamps)
+					cleanOut['climate']['Snow Depth (in)'] = hdmAgg(rawOut[key].get('snowdepth'), max, level, stamps)
+					cleanOut['climate']['Direct Insolation (W/ft^2)'] = hdmAgg(rawOut[key].get('solar_direct'), avg, level, stamps)
+			# A feeder can have power readings without a triplex voltage collector.
+			voltage = cleanOut['allMeterVoltages'] = {'triplexMeterCount': meterCount}
+			if 'VoltageJiggle.csv' in rawOut:
+				voltage['Min'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level, stamps)
+				voltage['Mean'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level, stamps)
+				voltage['StdDev'] = hdmAgg(gridlabd.meterVoltageStdDev(rawOut['VoltageJiggle.csv']), avg, level, stamps)
+				voltage['Max'] = hdmAgg([(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level, stamps)
+				# Both the mean and the standard deviation are already on the 120 V base.
+				voltage['stdDevPos'] = [x + y for x, y in zip(voltage['Mean'], voltage['StdDev'])]
+				voltage['stdDevNeg'] = [x - y for x, y in zip(voltage['Mean'], voltage['StdDev'])]
+			consumption = cleanOut['Consumption'] = {
+				key: hdmAgg(power[key], avg, level, stamps) for key in ('Power', 'DG', 'Losses')}
+			if level in ('days', 'months'):
+				consumption['sampleHours'] = hdmAgg(stamps, len, level, stamps)
+			# Aggregate up the timestamps:
+			if level=='days':
+				cleanOut['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:10], 'days')
+			elif level=='months':
+				cleanOut['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:7], 'months')
+			# Write the output.
+			with open(pJoin(modelDir, feederName, "allOutputData.json"),"w") as outFile:
+				json.dump(cleanOut, outFile, indent=4)
+			# Update the runTime in the input file.
+			endTime = datetime.datetime.now()
+			inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
+			with open(pJoin(modelDir, feederName, "allInputData.json"),"w") as inFile:
+				json.dump(inputDict, inFile, indent=4)
+			output['feeder_' + feederName] = {key: cleanOut[key] for key in
+				('Consumption', 'billing', 'allMeterVoltages', 'stderr', 'stdout')}
+			# FBS and Newton-Raphson collectors may start one interval apart.
+			output['feeder_' + feederName]['chartStart'] = cleanOut['timeStamps'][0]
+			output['numOfFeeders'] += 1
+			output['timeStamps'] = cleanOut['timeStamps']
+			if cleanOut.get('climate'):
+				output['climate'] = cleanOut['climate']
+				output['climateStart'] = cleanOut['timeStamps'][0]
+		except Exception:
+			error = traceback.format_exc()
+			output['failures']['feeder_' + feederName] = {'stderr': error}
+			if prepared:
+				(folder / 'stderr.txt').write_text(error)
+	if not output['numOfFeeders']:
+		errors = "\n".join(f"{key[7:]}: {report['stderr']}" for key, report in output['failures'].items())
+		raise RuntimeError("No feeders completed.\n" + errors)
+	output.setdefault('climate', {})
+	return output
+
+
+def alignRecorders(raw):
+	"""Align model series to the instants at which the swing collectors measured power."""
+	def stampKey(data):
+		return '# timestamp' if '# timestamp' in data else '# property.. timestamp'
+	swing = next((data for name, data in raw.items() if name.startswith('SwingKids_') and name.endswith('.csv')), {})
+	stamps = swing.get(stampKey(swing), [])
+	if not stamps:
+		raise ValueError('No substation power samples were recorded. Try a longer simulation.')
+	for name, data in raw.items():
+		if not name.endswith('.csv') or not (name.startswith(('Climate_', 'Inverter_', 'Windmill_', 'SwingKids_')) or name.endswith('Losses.csv') or name == 'VoltageJiggle.csv'):
+			continue
+		times = data[stampKey(data)]
+		if times != stamps:
+			index = {stamp: i for i, stamp in enumerate(times)}
+			if any(stamp not in index for stamp in stamps):
+				raise ValueError(f'{name} is missing samples recorded at the substation.')
+			positions = [index[stamp] for stamp in stamps]
+			raw[name] = {key: [values[i] for i in positions] for key, values in data.items()}
+	return stamps
+
+
 def avg(inList):
 	''' Average a list. Really wish this was built-in. '''
 	return sum(inList)/len(inList)
 
-def hdmAgg(series, func, level):
+def hdmAgg(series, func, level, stamps=None):
 	''' Simple hour/day/month aggregation for Gridlab. '''
 	if level in ['days','months']:
-		return aggSeries(series, func, level)
+		return aggSeries(stamps, series, func, level)
 	else:
 		return series
 
@@ -468,9 +676,28 @@ def stringToMag(s):
 	return abs(complex(value.replace('i', 'j')))
 
 
+def _newComparisonInputs(modelDir, inputs):
+	"""The legacy constructor refuses an existing folder before writing inputs."""
+	return not Path(modelDir).exists() and __neoMetaModel__.new(modelDir, inputs)
+
+
+def newComparison(modelDir):
+	"""Preserve the original gridlabMulti example for scripts and the legacy creation route."""
+	inputs = dict(simStartDate='2012-04-01', simLengthUnits='hours', zipCode='64735',
+		feederName1='Simple Market System', feederName2='Simple Market System Indy Solar',
+		modelType=modelName, mode='comparison', simLength='24', runTime='')
+	if not _newComparisonInputs(modelDir, inputs):
+		return False
+	for key in ('feederName1', 'feederName2'):
+		name = inputs[key] + '.omd'
+		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', name), Path(modelDir, name))
+	return True
+
+
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultInputs = {
+		"mode": "detail",
 		"simStartDate": "2012-04-02",
 		"simLengthUnits": "hours",
 		"feederName1": "Olin Barre GH EOL Solar AVolts CapReg",

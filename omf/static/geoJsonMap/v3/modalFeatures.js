@@ -1237,7 +1237,7 @@ function getCymdistButton(controller) {
  * @param {FeatureController} controller - a ControllerInterface instance
  * @returns {PropTable}
  */
-function _getOpendssTable(observable, controller) {
+function _getOpendssTable(observable, controller, snapshot) {
     if (!(observable instanceof Feature)) {
         throw TypeError('The "observable" argument must be instanceof Feature.');
     }
@@ -1257,25 +1257,53 @@ function _getOpendssTable(observable, controller) {
     const nameLabel = document.createElement('label');
     nameLabel.htmlFor = 'opendssNameInput';
     nameLabel.innerText = 'Name';
-    // - .dss file input
+    if (snapshot) {
+        nameInput.maxLength = 120;
+        nameInput.pattern = '[a-zA-Z0-9][a-zA-Z0-9_ \\-]*';
+        nameInput.title = 'Begin with a letter or digit. Use letters, digits, underscores, hyphens and spaces.';
+    }
     const dssInput = document.createElement('input');
     dssInput.type = 'file';
-    dssInput.accept = '.dss';
+    dssInput.accept = snapshot ? '.zip,.geojson,.xml,.rdf' : '.dss';
     dssInput.required = true;
     dssInput.id = 'dssInput';
     dssInput.addEventListener('change', function() {
         const dssFile = this.files[0];
+        this.setCustomValidity('');
+        if (snapshot && dssFile) {
+            if (!/\.(zip|geojson|xml|rdf)$/i.test(dssFile.name)) {
+                this.setCustomValidity('Choose a SMART-DS ZIP, GeoJSON or CIM XML file.');
+            } else if (dssFile.size > 16 * 1024 * 1024) {
+                this.setCustomValidity('Choose a file up to 16 MiB.');
+            }
+        }
         observable.setProperty('dssFile', dssFile, 'formProps');
     });
     const dssLabel = document.createElement('label');
     dssLabel.htmlFor = 'dssInput';
-    dssLabel.innerHTML = 'Data File (.dss)';
+    dssLabel.textContent = snapshot ? 'Feeder file (up to 16 MiB)' : 'Data File (.dss)';
     const propTable = new PropTable();
     // - Don't close the modal when it is clicked on
     propTable.div.addEventListener('click', function(e) {
         e.stopPropagation();
     });
-    propTable.insertTHeadRow({elements: ['OpenDSS Conversion'], colspans: [2]});
+    propTable.insertTHeadRow({elements: [snapshot ? 'SMART-DS, GeoJSON or CIM' : 'OpenDSS Conversion'], colspans: [2]});
+    if (snapshot) {
+        const note = document.createElement('p');
+        note.style.maxWidth = '28rem';
+        note.textContent = 'Import one SMART-DS feeder ZIP with Master.dss, or a single-voltage three-phase GeoJSON or CIM XML feeder. '
+            + 'This replaces the current feeder with an OpenDSS snapshot. Time profiles are omitted. See Help for required fields.';
+        for (const [label, file] of [['GeoJSON example', 'feeder.geojson'], ['CIM example', 'feeder.xml']]) {
+            const link = document.createElement('a');
+            link.href = '/static/testFiles/feederImport/' + file;
+            link.download = file;
+            link.style.color = '#155c37';
+            link.style.textDecoration = 'underline';
+            link.textContent = label;
+            note.append(' ', link);
+        }
+        propTable.insertTBodyRow({elements: [note], colspans: [2]});
+    }
     propTable.insertTBodyRow({elements: [nameLabel, nameInput]});
     propTable.insertTBodyRow({elements: [dssLabel, dssInput]});
     const button = new IconLabelButton({text: 'Import'});
@@ -1302,7 +1330,7 @@ function _getOpendssTable(observable, controller) {
  * @param {FeatureController} controller - a ControllerInterface instance
  * @returns {HTMLButtonElement}
  */
-function getOpendssButton(controller) {
+function getOpendssButton(controller, snapshot=false) {
     if (!(controller instanceof FeatureController)) {
         throw TypeError('The "controller" argument must be instanceof FeatureController.');
     }
@@ -1333,9 +1361,9 @@ function getOpendssButton(controller) {
         },
         type: 'Feature'
     });
-    const propTable = _getOpendssTable(feature, controller);
+    const propTable = _getOpendssTable(feature, controller, snapshot);
 
-    const button = new IconLabelButton({text: 'OpenDSS conversion...'});
+    const button = new IconLabelButton({text: snapshot ? 'SMART-DS, GeoJSON or CIM...' : 'OpenDSS conversion...'});
     button.button.classList.add('-white');
     const modalInsert = document.getElementById('modalInsert');
     button.button.addEventListener('click', function() {

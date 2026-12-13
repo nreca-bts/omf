@@ -50,6 +50,9 @@ from omf.models import hostingExpansion
 from omf.models import newResDist
 from omf.models import wteFeasibility
 from omf.models import workPlan
+from omf.models import resourcePlanning
+from omf.models import feederFlexibility
+from omf.models import feederQuality
 
 # Model types merged into a host keep their old names as aliases, so saved models of those types still open and run and old imports still work.
 # Add one line per merge, for example: oldType = hostType

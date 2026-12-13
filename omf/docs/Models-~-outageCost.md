@@ -24,7 +24,7 @@ Click **Run Model**. With the default 200-second threshold, the example has 363 
 | ASAI | Fraction of customer service time available | 0.99976 | 0.99979 |
 | MAIFI | Momentary interruptions per customer per year | 106.45833 | 51.18229 |
 
-FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
+With **OpenDSS power flow** selected, the model also checks 28 distinct switching states on the example and obtains the same five indices. FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
 ### Inputs
 
@@ -33,6 +33,7 @@ The **Annual reliability and interruption costs** fields are optional. Leaving t
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `Olin Barre Fault Test 2` | - | The feeder. It is used for the map background and for the FLISR switching topology. |
+| FLISR service check (`flisrEngine`) | Connectivity | - | Choose **OpenDSS power flow** to require voltage on each restored meter’s supply phases. |
 | Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `smartswitch_outagesNew3.csv` | - | One row per outage. See Input file formats. |
 | Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
 | Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. See Methodology. |
@@ -144,7 +145,8 @@ The model estimates restoration independently for each fault. It reuses the resu
 1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Resolve numbered GridLAB-D objects and their references. Include closed sectionalizers. Exclude links marked open and devices with no conducting phases. For banked switches, reclosers and sectionalizers, a majority of open phases opens the entire bank. Fuses and individually operated devices retain per-phase states.
 2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
 3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. A meter needs a conducting path on every phase specified for it. A split-phase meter needs the primary phase of its service transformer. If a link omits its phases, assume it carries all three. Keep any meter the model cannot match to a powered node.
-4. Recalculate all five indices using the remaining interruptions and the original reporting years.
+4. With OpenDSS selected, convert the GridLAB-D feeder using the voltageDrop solver. Solve the original feeder and each distinct combination of opened devices and closed ties. A restored meter must have more than 1 volt on every required phase or both split-phase legs before the event and after switching. Unknown meter names receive no credit. The model stops if a power flow fails.
+5. Recalculate all five indices using the remaining interruptions and the original reporting years. Recorded interruption counts and costs always come from the CSV.
 
 ### Synthetic fault generation
 
@@ -167,7 +169,7 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 - Number of Customers is entered by hand. It is not counted from the feeder.
 - The major-event screen assumes complete reporting and one constant customer count. Check for missing years or partial history before using it for regulatory reporting.
 - The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.
-- FLISR estimates connectivity only. It assumes immediate switching, with no power flow, voltage checks or thermal limits. Interpret the comparison as a screening estimate.
+- Both checks assume immediate switching. The OpenDSS option tests energization at a single operating point. It does not establish acceptable service voltage, thermal capacity or protection coordination. The tie CSV supplies no impedance, so an added tie acts as a closed switch.
 - The example includes numeric meter lists that do not match feeder meter names and two rows listing `earthquake` in the meter column. The model retains those entries as interruptions in both tables. Check meter identifiers before interpreting the results.
 - Synthetic fault generation:
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
@@ -178,6 +180,6 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 
 ## Related Models
 
-- [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
+- [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D or OpenDSS to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

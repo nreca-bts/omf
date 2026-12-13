@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from omf.models import gridlabMulti as multi
+from omf.models import gridlabMulti as multi, solarEngineering
 
 
 class GridlabMultiResultsTests(unittest.TestCase):
@@ -51,8 +51,9 @@ class GridlabMultiResultsTests(unittest.TestCase):
                     'temperature': [40], 'snowdepth': [0], 'solar_direct': [0]}
             return raw
 
-        with patch.object(multi.gridlabd, 'runInFilesystem', side_effect=staggered):
-            result = multi.work(self.model, json.loads(self.inputs.read_text()))
+        # The old constructor opens the same comparison in the merged solar study.
+        with patch.object(solarEngineering.gridlabd, 'runInFilesystem', side_effect=staggered):
+            result = solarEngineering.work(self.model, json.loads(self.inputs.read_text()))
         self.assertEqual(result['feeder_' + self.first]['chartStart'], '2012-04-01 00:00:00 PDT')
         self.assertEqual(result['feeder_' + self.second]['chartStart'], '2012-04-01 01:00:00 PDT')
         self.assertEqual(result['climateStart'], '2012-04-01 00:00:00 PDT')

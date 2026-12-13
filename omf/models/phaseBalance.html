@@ -94,6 +94,13 @@
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
+			<div class="shortInput">
+				<label for="powerFlowEngine" class="tooltip">Power Flow Engine<span class="classic">OpenDSS converts a GridLAB-D feeder for a single snapshot with fixed taps and capacitor states. Use GridLAB-D for players and dynamic loads.</span></label>
+				<select id="powerFlowEngine" name="powerFlowEngine">
+					<option value="GridLAB-D" {% if allInputDataDict.powerFlowEngine != 'OpenDSS' %}selected{% endif %}>GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.powerFlowEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS (snapshot)</option>
+				</select>
+			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Variables</p>
 			</div>
@@ -242,6 +249,9 @@
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<p class="reportTitle" style="page-break-before:always">Circuit Locational Metrics</p>
+		{% if allOutputDataDict.get('powerFlowEngine') == 'OpenDSS' %}
+		<p>The controller and all three cases use OpenDSS with fixed regulator taps, capacitor states and protective devices.</p>
+		{% endif %}
 		<!-- Tab links -->
 		<div class="tab">
 		  <button id='firstTabButton' class="tabLinks active" onclick="openTab(event, 'baseDiagram')">Base</button>

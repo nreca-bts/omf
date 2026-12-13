@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 # OMF imports
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf import weather
+from omf.solvers import weather
 from omf.solvers import opendss
 from omf.solvers import pysam
 from omf.solvers import decaf_cl
