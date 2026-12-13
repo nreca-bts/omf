@@ -25,6 +25,8 @@ class RestorationResultsTests(unittest.TestCase):
                             'new object=load.house kw=10 daily=day\n')
         self.flow = [{} for _ in range(3)]
         self.shed = [[], ['house'], []]
+        self.switches = [{}, {}, {}]
+        self.served = [100, 0, 100]
         self.features = [{'geometry': {'type': 'Point', 'coordinates': [-103.5, 35.5]},
                           'properties': {'name': 'house'}}]
 
@@ -35,9 +37,9 @@ class RestorationResultsTests(unittest.TestCase):
         output = {
             'Simulation time steps': [0, 1, 2], 'Generator profiles': {}, 'Storage SOC (%)': {},
             'Voltages': {f'{name} voltage (p.u.)': [1, 1, 1] for name in ('Min', 'Mean', 'Max')},
-            'Load served': {'Total load (%)': [100, 0, 100]}, 'Powerflow output': self.flow,
-            'Device action timeline': [{'Switch configurations': {}, 'Shedded loads': shed}
-                                       for shed in self.shed],
+            'Load served': {'Total load (%)': self.served}, 'Powerflow output': self.flow,
+            'Device action timeline': [{'Switch configurations': config, 'Shedded loads': shed}
+                                       for config, shed in zip(self.switches, self.shed)],
         }
         (self.root / 'output.json').write_text(json.dumps(output))
         with patch.object(restoration.geo, 'omdGeoJson', return_value={'features': self.features}):
@@ -146,6 +148,56 @@ class RestorationResultsTests(unittest.TestCase):
         result = self.replay()
         self.assertEqual(result['lostKWh'], [0, 7.5, 0])
         self.assertIn('<td>House</td><td>1.0</td>', result['customerOutageHtml'])
+
+    def test_controls_follow_devices_that_drop_out_of_hourly_powerflow(self):
+        # The second step loses the generator entirely. The battery changes
+        # capitalization in hour two and drops out in hour three.
+        g = {'real power setpoint (kW)': [2, 3]}
+        b = {'real power setpoint (kW)': [-1, -2]}
+        self.flow = [{'generator': {'Home': g}, 'storage': {'b': b}},
+                     {'storage': {'B': b}}, {'generator': {'home': g}}]
+        self.features.extend([{'geometry': {'type': 'Point', 'coordinates': [1, 2]},
+                               'properties': {'name': name}} for name in ('home', 'b')])
+        result = self.replay()
+        timeline = result['timelineStatsHtml']
+        self.assertEqual(timeline.count('Generator Control'), 3)
+        self.assertEqual(timeline.count('Battery Control'), 2)
+        self.assertIn('<td>2</td><td>Generator Control</td><td>5.000 kW</td><td>0.000 kW</td>', timeline)
+        self.assertIn('<td>3</td><td>Battery Control</td><td>-3.000 kW</td><td>0.000 kW</td>', timeline)
+        profiles = {trace.name: list(trace.y) for trace in result['gens'].data}
+        self.assertEqual(profiles['Diesel DG'], [5, 0, 5])
+        self.assertEqual(profiles['Energy Storage'], [3, 3, 0])
+
+    def test_switch_first_seen_after_hour_one_and_reappearing_keeps_its_state(self):
+        self.switches = [{'sw': 'open'}, {'Later': 'open'}, {'SW': 'closed', 'later': 'open'}]
+        self.tree['2'] = {'name': 'sw', 'object': 'line', 'from': 'a', 'to': 'b'}
+        self.tree['3'] = dict(self.tree['2'], name='later')
+        self.features.extend([{'geometry': {'type': 'Point', 'coordinates': [i, 2]},
+                               'properties': {'name': name}} for i, name in enumerate(('a', 'b'))])
+        result = self.replay()
+        self.assertEqual(result['timelineStatsHtml'].count('Switch Opening'), 2)
+        self.assertEqual(result['timelineStatsHtml'].count('Switch Closing'), 1)
+        self.assertIn('<td>3</td><td>Switch Closing</td>', result['timelineStatsHtml'])
+
+    def test_incomplete_load_served_profile_does_not_produce_a_short_chart(self):
+        for values in ([], [50, 80], [50, 80, 100, 100]):
+            self.served = values
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, 'Total load'):
+                self.replay()
+
+    def test_invalid_location_data_cannot_publish_nonsensical_priorities(self):
+        for impact in (-1, 2, float('inf'), float('nan')):
+            with self.subTest(impact=impact), self.assertRaisesRegex(ValueError, 'impact'):
+                restoration.combineLoadPriorityWithLCI(
+                    self.root, ['house'], self.priorities, {'house': 1}, impact)
+        self.feeder.write_text(json.dumps({'tree': self.tree}))
+        scores = self.root / 'scores.json'
+        for key in ('base crit score', 'locational crit score'):
+            for value in (-1, float('inf'), float('nan')):
+                scores.write_text(json.dumps({'load.house': {'locational crit index': 1,
+                    'base crit score': 3, 'locational crit score': 2, key: value}}))
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    restoration.getResComInfo(self.root, self.feeder, 'Yes', scores)
 
     def test_control_timeline_uses_total_kw_instead_of_phase_a(self):
         self.features.extend([{'geometry': {'type': 'Point', 'coordinates': [-103.1, 35.1]},

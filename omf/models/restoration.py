@@ -1120,6 +1120,10 @@ def getResComInfo(modelDir, pathToOmd, useLci, rescomOutputFilePath):
 					lciDict[loadName] = loadData['locational crit index']
 					lcsDict[loadName] = loadData['locational crit score']
 					bcsDict[loadName] = loadData['base crit score']
+					for key in ('base crit score', 'locational crit score'):
+						score = loadData[key]
+						if type(score) not in (int, float) or not math.isfinite(score) or score < 0:
+							raise ValueError(f'{key} for {loadName} must be finite and nonnegative.')
 				except KeyError as e:
 					errorString = f'ERROR: Missing expected key {e} in Load LCI Data (.json file) for load {loadName}. Data found: {loadData}'
 					raise KeyError(errorString)	
@@ -1142,6 +1146,8 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	# 	R&D Manager at Los Alamos National Laboratory (LANL)
 	
 	lciImpact = float(lciImpact)
+	if not 0 <= lciImpact <= 1:
+		raise ValueError('LCI impact must be between 0 and 1.')
 	# A model without a Load Priorities file, such as a saved microgridControl model, runs as with a file containing {}.
 	loadWeights = {}
 	if loadPriorityFilePath:
@@ -1162,7 +1168,7 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 		loadWeight = loadWeights.get(loadName,1)
 		if loadName in loadLciDict:
 			lci = loadLciDict[loadName]
-			if not isinstance(lci, (int, float)) or not 0 <= lci <= 1:
+			if type(lci) not in (int, float) or not 0 <= lci <= 1:
 				raise ValueError(f'LCI for {loadName} must be a number between 0 and 1.')
 			# Map LCI 0, 0.5 and 1 exactly to ONM priorities 1, 10 and 100.
 			loadWeightsMerged[loadName] = mergeLciAndWeights(100.0**lci, loadWeight)
@@ -1402,6 +1408,25 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 
 	return gensFigure, mgGensFigures
 
+def _controlActions(previous, current, timestep):
+	"""Compare per-device setpoints, including resources absent from one step."""
+	actions = []
+	for kind, label in (('generator', 'Generator Control'), ('storage', 'Battery Control')):
+		def powers(step):
+			return {name.lower(): (name, math.fsum(values['real power setpoint (kW)']))
+				for name, values in step.get(kind, {}).items()}
+		before, after = powers(previous), powers(current)
+		# Match the zero contribution used by the generation plots when a
+		# resource disappears. Use the latest spelling for the displayed name.
+		for key, (name, _) in (before | after).items():
+			old = before.get(key, (None, 0.0))[1]
+			new = after.get(key, (None, 0.0))[1]
+			if abs(new - old) > max(1e-7, 0.5 * abs(old)):
+				actions.append({'device': name, 'time': str(timestep), 'action': label,
+					'loadBefore': str(old), 'loadAfter': str(new)})
+	return actions
+
+
 def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile, loadMgDict, obMgDict, busMgDict, mgIDs, loadLciDict, loadLcsDict, loadBcsDict, useLci):
 	''' Run full microgrid control process. '''
 	# Gather output data.
@@ -1438,27 +1463,22 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	outageDurations = {}
 	prevLoadsShed = []
 	powerflowOld = {}
-	switchConfigsOld = {switch:'closed' for switch in deviceActionTimeline[0]['Switch configurations'].keys()}
-
+	switchStates = {}
 	for deviceActions in deviceActionTimeline:
-		# TODO: replace the stuff with incrementing timestep in the loop to just use the following:
-		#		for i, deviceActions in enumerate(deviceActionTimeline):
-		#			timestep = i+startTime
-		# Switch timeline actions
 		switchActions = []
-		switchConfigsNew = deviceActions['Switch configurations']
-		for switch in switchConfigsNew:
-			if switchConfigsNew[switch] != switchConfigsOld[switch]:
+		# ONM can omit a switch in an intermediate sample. Retain its
+		# last known state and use the initial closed state on first sight.
+		for switch, state in deviceActions['Switch configurations'].items():
+			old = switchStates.get(switch.lower(), 'closed')
+			if state != old:
 				switchActions.append({
-					'device':		switch,
-					'time':			str(timestep),
-					'action':		'Switch Opening' if switchConfigsNew[switch] == 'open' else 'Switch Closing',
-					'loadBefore':	switchConfigsOld[switch],
-					'loadAfter':	switchConfigsNew[switch]
+					'device': switch,
+					'time': str(timestep),
+					'action': 'Switch Opening' if state == 'open' else 'Switch Closing',
+					'loadBefore': old,
+					'loadAfter': state
 				})
-		switchConfigsOld = deviceActions['Switch configurations']
-		
-		# Load timeline actions
+			switchStates[switch.lower()] = state
 		loadActions = []
 		# Resolve each enabled OpenDSS load once per hour, including cached
 		# actions recorded with different capitalization.
@@ -1490,47 +1510,11 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		prevLoadsShed = allShed
 
 		# Generator timeline actions
-		genActions = []
-		if not powerflow:
-			raise Exception('PowerModelsONM returned output without powerflow information')
 		powerflowNew = powerflow[timestep-startTime]
-		for generator in list(powerflowNew.get('generator',{}).keys()):
-			entryNew = math.fsum(powerflowNew['generator'][generator]['real power setpoint (kW)'])
-			if generator in list(powerflowOld.get('generator',{}).keys()):
-				entryOld = math.fsum(powerflowOld['generator'][generator]['real power setpoint (kW)'])
-			else:
-				entryOld = 0.0
-			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
-				genActions.append({
-				'device':		generator,
-				'time':			str(timestep),
-				'action':		'Generator Control',
-				'loadBefore':	f'{entryOld}',
-				'loadAfter':	f'{entryNew}'
-				})
-
-		# Battery timeline actions
-		batActions = []		
-		for battery in list(powerflowNew.get('storage',{}).keys()):
-			entryNew = math.fsum(powerflowNew['storage'][battery]['real power setpoint (kW)'])
-			if battery in list(powerflowOld.get('storage',{}).keys()):
-				entryOld = math.fsum(powerflowOld['storage'][battery]['real power setpoint (kW)'])
-			else:
-				entryOld = 0.0
-			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
-				batActions.append({
-				'device':		battery,
-				'time':			str(timestep),
-				'action':		'Battery Control',
-				'loadBefore':	f'{entryOld}',
-				'loadAfter':	f'{entryNew}'
-				})
+		timelineActions += switchActions + _controlActions(powerflowOld, powerflowNew, timestep) + loadActions
 		powerflowOld = powerflowNew
-
-		# The order of addition is the order that actions will appear in each timestep on a table
-		timelineActions += switchActions + genActions + batActions + loadActions
 		timestep += 1
-	outputTimeline = pd.DataFrame(timelineActions, columns=['time','device','action','loadBefore','loadAfter']).sort_values('time')
+	outputTimeline = pd.DataFrame(timelineActions, columns=['time','device','action','loadBefore','loadAfter'])
 
 	# Create traces
 	# generation profiles code moved to bottom of this file to use data gathered later
@@ -1541,6 +1525,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		('Max voltage (p.u.)','Maximum Voltage'),
 		('Mean voltage (p.u.)','Mean Voltage')]
 	for deviceActions, name in voltsKeysAndNames:
+		if len(voltages[deviceActions]) != numTimeSteps:
+			raise ValueError(f'ONM must provide one {deviceActions} per simulation hour.')
 		volts.add_trace(go.Scatter(
 			x=simTimeSteps,
 			y=voltages[deviceActions],
@@ -1571,6 +1557,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		# Some ONM outputs, such as the 2021 one that microgridControl's example caches, have no total.
 		if deviceActions not in loadServed:
 			continue
+		if len(loadServed[deviceActions]) != numTimeSteps:
+			raise ValueError(f'ONM must provide one {deviceActions} per simulation hour.')
 		loads.add_trace(go.Scatter(
 			x=simTimeSteps,
 			y=loadServed[deviceActions],
