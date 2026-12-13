@@ -302,7 +302,7 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 					'Voltage':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'Voltage_Y.csv', 'property':'voltage_1.real,voltage_1.imag,voltage_2.real,voltage_2.imag,voltage_12.real,voltage_12.imag'},
 					'Capacitor':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'Capacitor_Y.csv', 'property':'switchA,switchB,switchC,phases'},
 					'Climate':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'climate.csv', 'property':'temperature,solar_direct,wind_speed,rainfall,snowdepth,solar_global'},
-					'Inverter':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'inverter_Y.csv', 'property':'power_A.real,power_A.imag,power_B.real,power_B.imag,power_C.real,power_C.imag'},
+					'Inverter':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'inverter_Y.csv', 'property':'power_A.real,power_A.imag,power_B.real,power_B.imag,power_C.real,power_C.imag,VA_Out.real'},
 					'Windmill':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'windmill_Y.csv', 'property':'voltage_A.real,voltage_A.imag,voltage_B.real,voltage_B.imag,voltage_C.real,voltage_C.imag,current_A.real,current_A.imag,current_B.real,current_B.imag,current_C.real,current_C.imag'},
 					'CollectorVoltage':{'interval':'1', 'object':'collector', 'limit':'0', 'file':'VoltageJiggle.csv', 'group':'class=triplex_meter', 'property':'min(voltage_12.mag),mean(voltage_12.mag),max(voltage_12.mag),std(voltage_12.mag)'},
 					'OverheadLosses':{'group':'class=overhead_line', 'interval':'1', 'object':'collector', 'limit':'0', 'file':'OverheadLosses.csv', 'property':'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'},
@@ -336,23 +336,28 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 
 
 def groupSwingKids(tree):
-	''' Apply group properties to all links attached to swing nodes.'''
-	swings = {ob['name'] for ob in tree.values() if ob.get('bustype') == 'SWING'}
-	swingTypes = {}
+	"""Group SWING links by class and by which terminal is at the substation."""
+	swings = {ob['name'].strip("'\"") for ob in tree.values() if ob.get('bustype') == 'SWING'}
+	groups = {}
 	for ob in tree.values():
-		if 'from' in ob and 'to' in ob and (ob['from'] in swings or ob['to'] in swings):
-			ob['groupid'] = 'swingKids'
-			swingTypes[ob['object']] = None
+		if 'from' not in ob or 'to' not in ob:
+			continue
+		start = ob['from'].strip("'\"") in swings
+		end = ob['to'].strip("'\"") in swings
+		if not start and not end:
+			continue
+		ob['groupid'] = 'swingKids' if start else 'swingKidsReverse'
+		groups[ob['object'], ob['groupid']] = 'power_in' if start else 'power_out'
 
-	# A collector sums every link of its class. Extra collectors would write to the same CSV.
 	existing = {(ob.get('group'), ob.get('file')) for ob in tree.values() if ob.get('object') == 'collector'}
-	for kind in swingTypes:
-		group = f'class={kind} AND groupid=swingKids'
-		filename = f'SwingKids_{kind}.csv'
+	for (kind, groupid), power in groups.items():
+		group = f'class={kind} AND groupid={groupid}'
+		prefix = 'SwingKids_' if power == 'power_in' else 'SwingKids_reverse_'
+		filename = prefix + kind + '.csv'
 		if (group, filename) not in existing:
 			tree[getMaxKey(tree) + 1] = {
 				'interval': '1', 'object': 'collector', 'limit': '0', 'group': group,
-				'file': filename, 'property': 'sum(power_in.real),sum(power_in.imag)'
+				'file': filename, 'property': f'sum({power}.real),sum({power}.imag)'
 			}
 
 

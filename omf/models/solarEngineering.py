@@ -44,10 +44,10 @@ def _consumption(recorders, steps):
 		if not filename.endswith('.csv'):
 			continue
 		if filename.startswith('SwingKids_'):
-			key, watts = 'Power', data['sum(power_in.real)']
+			key, watts = 'Power', gridlabd.swingPower(data)
 		elif filename.startswith('Inverter_'):
 			key = 'DG'
-			watts = vecSum(*(data[f'power_{p}.real'] for p in 'ABC'))
+			watts = gridlabd.inverterWatts(data)
 		elif filename.startswith('Windmill_'):
 			key = 'DG'
 			# GridLAB-D records current into the turbine. Negate Re(V * conj(I)) for generation.
@@ -69,6 +69,25 @@ def _consumption(recorders, steps):
 		totals[key] = vecSum(totals[key], watts)
 	totals['timeStamps'] = stamps
 	return totals
+
+
+def _swingPowerFactors(rows, recorders):
+	"""Use terminal powers when the GridLAB-D swing meter omits incoming links."""
+	links = [data for name, data in recorders.items() if name.startswith('SwingKids_') and name.endswith('.csv')]
+	if not any('sum(power_out.real)' in data for data in links):
+		factors = []
+		for row in rows:
+			apparent = stringToMag(row[3])
+			factors.append(abs(float(row[2])) / apparent if apparent else None)
+		return factors
+	# Collectors may start a step later than the swing voltage recorder.
+	readings = [dict(zip(_timestamps(data), map(complex, gridlabd.swingPower(data), gridlabd.swingPower(data, 'imag'))))
+		for data in links]
+	factors = []
+	for stamp, *_ in rows:
+		value = sum(link[stamp] for link in readings) if all(stamp in link for link in readings) else None
+		factors.append(abs(value.real) / abs(value) if value else None)
+	return factors
 
 
 def _lineColors(graph, rawOut, step):
@@ -106,6 +125,7 @@ def work(modelDir, inputDict):
 	with open(pJoin(modelDir, feederName + '.omd')) as f:
 		feederJson = json.load(f)
 	tree = feederJson["tree"]
+	feeder.removeNumberRefs({k: obj for k, obj in tree.items() if 'object' in obj})
 	# Set up GLM with correct time and recorders:
 	feeder.attachRecorders(tree, "Regulator", "object", "regulator")
 	feeder.attachRecorders(tree, "Capacitor", "object", "capacitor")
@@ -230,7 +250,7 @@ def work(modelDir, inputDict):
 		outData['allMeterVoltages'] = {'timeStamps': _timestamps(rawOut['VoltageJiggle.csv'])}
 		outData['allMeterVoltages']['Min'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['min(voltage_12.mag)']], min, level)
 		outData['allMeterVoltages']['Mean'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['mean(voltage_12.mag)']], avg, level)
-		outData['allMeterVoltages']['StdDev'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['std(voltage_12.mag)']], avg, level)
+		outData['allMeterVoltages']['StdDev'] = hdmAgg(gridlabd.meterVoltageStdDev(rawOut['VoltageJiggle.csv']), avg, level)
 		outData['allMeterVoltages']['Max'] = hdmAgg([float(i / 2) for i in rawOut['VoltageJiggle.csv']['max(voltage_12.mag)']], max, level)
 	outData['Consumption'] = _consumption(rawOut, int(inputDict['simLength']))
 	for key in rawOut:
@@ -266,10 +286,7 @@ def work(modelDir, inputDict):
 	outData['swingTimestamps'] = stamps
 	outData['swingVoltage'] = [stringToMag(row[1]) for row in subData]
 	outData['downlineNodeVolts'] = [stringToMag(row[1]) for row in downData]
-	outData['powerFactors'] = []
-	for row in subData:
-		apparent = stringToMag(row[3])
-		outData['powerFactors'].append(abs(float(row[2])) / apparent if apparent else None)
+	outData['powerFactors'] = _swingPowerFactors(subData, rawOut)
 	# If there is a var volt system, find the min and max voltage for a band
 	minVoltBand = []
 	maxVoltBand = []

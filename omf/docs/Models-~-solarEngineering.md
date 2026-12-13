@@ -126,7 +126,7 @@ The still below is from an earlier version without line coloring.
 
 1. **Weather.** The zip code is mapped to the nearest same-state city with a TMY2 file. That file is copied into the model folder as `climate.tmy2`, which the feeder's climate object reads.
 2. **Recorders.** The model adds the following to the feeder:
-   - recorders on every regulator (taps), capacitor (switch states), inverter (per-phase power), wind turbine (voltages and currents) and the climate object;
+   - recorders on every regulator (taps), capacitor (switch states), inverter (total and per-phase power), wind turbine (voltages and currents) and the climate object;
    - collectors summing line and transformer losses;
    - a collector of triplex meter voltage minimum, mean, maximum and standard deviation;
    - a collector of power flowing into the links attached to the swing bus;
@@ -135,7 +135,7 @@ The still below is from an earlier version without line coloring.
    - hourly group recorders of node, triplex node and triplex meter voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
 3. **Clock.** The simulation runs from the start date for Simulation Length steps. All recorders and collectors use the step size (3,600 s for hours, 60 s for minutes). The map's group recorders always record hourly.
 4. **Power flow.** GridLAB-D runs the feeder with its attachments: the example feeder's three phase-voltage player files and `schedules.glm`. If GridLAB-D produces no voltage output, the run stops and shows GridLAB-D's error log.
-5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
+5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. For a link ending at the swing bus, the model subtracts its output power so that losses are included in imports. In this case the power factor also uses all signed swing-link terminal readings. Inverter generation uses the real part of total AC output, including split-phase equipment. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.
 6. **Voltage normalization.** Each node's active phase magnitudes are averaged and scaled to a 120 V base using its nominal voltage. When the nominal voltage is missing, the model uses 120 V for triplex recordings and the swing bus nominal voltage for other nodes.
 7. **Line loading.** Each frame compares the largest phase current magnitude with the line’s continuous amp rating. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
 

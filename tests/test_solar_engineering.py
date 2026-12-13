@@ -23,6 +23,22 @@ class SolarRecorderTests(unittest.TestCase):
         self.assertEqual(model._consumption(records, 2), {
             'Power': [-3000, 3000], 'DG': [210, 104], 'Losses': [30, 60], 'timeStamps': ['t1', 't2']})
 
+    def test_reversed_links_use_signed_terminal_power_and_split_phase_pv(self):
+        raw = {
+            'SwingKids_line.csv': {'sum(power_in.real)': [100, 0], 'sum(power_in.imag)': [50, 0]},
+            'SwingKids_reverse_line.csv': {'sum(power_out.real)': [-200, 300], 'sum(power_out.imag)': [-350, 0]},
+            'Inverter_site.csv': {'VA_Out.real': [5000, 0], 'power_A.real': [0, 0],
+                                  'power_B.real': [0, 0], 'power_C.real': [0, 0]},
+        }
+        for data in raw.values():
+            data['# timestamp'] = ['t1', 't2']
+        result = model._consumption(raw, 2)
+        self.assertEqual(result['Power'], [300, -300])
+        self.assertEqual(result['DG'], [5000, 0])
+        # The swing voltage recorder starts one step before the collectors.
+        rows = [[t, 7200, 0, 0] for t in ('t0', 't1', 't2')]
+        self.assertEqual(model._swingPowerFactors(rows, raw), [None, .6, 1.])
+
     def test_delayed_substation_collector(self):
         records = {
             'SwingKids_line.csv': {'# property.. timestamp': ['t1', 't2'], 'sum(power_in.real)': [600, 700]},
