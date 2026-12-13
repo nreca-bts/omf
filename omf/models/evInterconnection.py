@@ -51,7 +51,12 @@ def _setPeakLoad(load, watts):
 		targets = ['power_12' if kind == 'triplex_node' else 'constant_power_12']
 	elif kind in ('load', 'pqload'):
 		phases = str(load.get('phases', 'ABC')).upper()
-		targets = ['constant_power_' + p for p in 'ABC' if p in phases]
+		terminals = 'ABC'
+		if kind == 'pqload':
+			# GridLAB-D writes Pp to every phase energized at the parent meter.
+			# Explicit wye/delta terms remain independent of that weather model.
+			terminals = ('AB', 'BC', 'CA') if 'D' in phases else ('AN', 'BN', 'CN')
+		targets = ['constant_power_' + terminal for terminal in terminals if terminal[0] in phases]
 		if not targets:
 			raise ValueError('The selected load must have at least one A, B or C phase.')
 	else:
@@ -69,12 +74,8 @@ def _setPeakLoad(load, watts):
 			load.pop(real, None)
 			load[real] = 0
 	perPhase = watts / len(targets)
-	if kind == 'pqload':
-		# This class derives the real power on each connected phase from Pp.
-		load['Pp'] = perPhase
-	else:
-		for prop in targets:
-			load[prop + '_real'] = perPhase
+	for prop in targets:
+		load[prop + '_real'] = perPhase
 
 
 def _runReopt(modelDir, scenario):
