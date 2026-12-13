@@ -19,7 +19,7 @@ The **Network** input is an **Open Editor** button. It opens the OMF transmissio
 
 The editor's **File** menu (not shown to non-administrators on public models) has **Save**, **Rename**, **New Blank Network...**, **Download .omt File**, and two importers:
 
-- **MATPOWER case file (.m).** Give the network a name and choose the file. The importer reads version 2 cases with literal bus, generator, branch and optional generator cost matrices. Columns can be separated by spaces, tabs or commas. The importer generates a network layout and replaces the selected network in the model. Generator cost data stays with each unit for export and does not affect the power flow.
+- **MATPOWER case file (.m).** Give the network a name and choose the file. The importer reads version 2 cases with literal bus, generator, branch and optional generator cost matrices. Columns can be separated by spaces, tabs or commas. Bus numbers must be unique nonnegative integers. Each branch and generator must reference existing buses. Use bus types 1–4 and branch status 0 (offline) or 1 (online). The importer generates a network layout and replaces the selected network in the model. Generator cost data stays with each unit for export and does not affect the power flow.
 - **CGMES/CIM files** (`.xml`, `.rdf` or `.zip`, CGMES version 2.4.15 or 3.0). Pandapower converts the network to OMF format. OMF keeps supplied bus coordinates and generates positions for any missing buses. Check these positions in the editor before using the diagram.
 
 The model always runs the network (`.omt` file) that is stored in the model folder.
