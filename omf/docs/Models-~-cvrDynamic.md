@@ -25,7 +25,7 @@ The Quick Estimate replaces the former cvrStatic model: saved cvrStatic models o
 
 ### Inputs
 
-**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a numeric or rectangular complex `power_12` value (for example `1607.04` or `1607.04-635.894j`).
+**Feeder.** An **Open Editor** button that opens the model's feeder in the OMF map editor. In both modes the feeder must have a SWING bus and a regulator whose `from` end is the SWING bus (the substation regulator). The Hourly Simulation needs triplex meters for the meter-voltage charts; capacitors are optional. The Quick Estimate scales the feeder's residential loads, which must be `triplex_node` objects with a numeric, rectangular or degree-polar `power_12` value or a `power_12_real` component. Existing `triplex_load` objects need numeric `base_power_12` and their own ZIP shares.
 
 **Mode and costs**
 
@@ -180,10 +180,10 @@ The per-load-level power flow results are not shown on the page. They are in the
 1. **Feeder preparation.**
     - The GridLAB-D clock is set to a single time step at 2013-01-01 00:00.
     - The substation regulator is the regulator whose `from` end is the SWING bus. Its configuration is replaced with: MANUAL control, INDIVIDUAL control level, 10 raise and 10 lower taps, regulation 0.10, and tap position `baselineTap` on phases A, B and C.
-    - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power equal to the real part of its `power_12`, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
+    - Each `triplex_node` with a `power_12` value is replaced by a `triplex_load` with base power in VA equal to its real watts divided by the magnitude of the power factor, the ZIP fractions and power factor from the inputs, and 120 V nominal voltage.
     - Recorders capture: real and reactive losses summed over overhead, underground and triplex lines and transformers; substation regulator taps and `power_in`; minimum and maximum triplex meter `voltage_12` magnitude; and voltages at the SWING node and the regulator output.
 2. **Load levels.** The smallest of the 24 monthly values is rounded down and the largest rounded up to one significant figure. The model uses ten evenly spaced levels including both ends, from 700,000 W to 7,000,000 W in 700,000 W steps with the defaults. If the endpoints coincide, the model solves that load once per tap. It uses the simulated value at an exact match and interpolates between adjacent levels elsewhere.
-3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their total base power equals the level, and GridLAB-D solves the feeder at `baselineTap`.
+3. **Baseline runs.** For each load level, all triplex loads are scaled proportionally so their nominal real power in watts equals the level, and GridLAB-D solves the feeder at `baselineTap`.
 4. **CVR runs.** For each load level, the CVR tap is chosen from that level's baseline minimum meter voltage Vmin (120 V base):
     - lower = floor((Vmin / 114 - 1) x 100) - 1
     - If lower is negative, the CVR tap equals `baselineTap`; otherwise CVR tap = `baselineTap` - lower.
@@ -218,11 +218,11 @@ The per-load-level power flow results are not shown on the page. They are in the
 ### Quick Estimate
 
 - Each load level is a single static power flow; time-of-day load shape and controller dynamics are not modeled.
-- The 114 V minimum-voltage target and the regulator settings (10 taps each way, 10% regulation, all phases moved together) are fixed. The CVR tap is not limited to the -10 to +10 range.
-- Only `triplex_node` loads are converted and scaled. Three-phase `load` objects stay at their original values at every load level.
+- The 114 V minimum-voltage target and the regulator settings (10 taps each way, 10% regulation, all phases moved together) are fixed. The CVR tap cannot drop below -10.
+- Only triplex loads are scaled. Three-phase `load` objects stay at their original values at every load level.
 - Earlier quick estimates used different interpolation rules. Rerunning a saved model can change its reductions. Older versions used the following method.
     - For a value between two load levels, the bracketing levels are the level below and the second level above, skipping the nearest level above. Values below the lowest level use the first two levels, and values above the ninth level use the last two levels.
-- The ZIP, power factor and Baseline Tap fields are not validated. Z + I + P is not checked to equal 1.
+- ZIP shares must be between 0 and 1 and add up to 1. Power factor must be nonzero with magnitude at most 1. Baseline Tap must be a whole number between -10 and +10.
 - The load levels require positive monthly averages and peaks.
 
 ## Related Models
