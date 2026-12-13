@@ -429,6 +429,33 @@ class BackgroundJobTests(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             start.assert_called_once()
 
+    def test_pending_conversion_keeps_editor_changes_out_of_the_target_slot(self):
+        (self.model / 'ZPID.txt').write_text('WORKING')
+        inputs = self.model / 'allInputData.json'
+        before = inputs.read_bytes()
+        for route, form in [('saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'}),
+                            ('renameNetwork/owner/tx/case9/new/1', {}), ('removeNetwork/owner/tx/1', {})]:
+            with self.subTest(route=route):
+                self.assertEqual(self.post('/' + route, form).status_code, 423)
+                self.assertEqual(inputs.read_bytes(), before)
+                self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_rename_updates_shared_circuit_references_and_preserves_other_slots(self):
+        inputs = self.model / 'allInputData.json'
+        for kind, ext in [('Feeder', '.omd'), ('Network', '.omt')]:
+            with self.subTest(kind=kind):
+                prefix = kind.lower() + 'Name'
+                inputs.write_text(json.dumps({prefix + '1': 'a', prefix + '2': 'a', prefix + '3': 'b'}))
+                (self.model / ('a' + ext)).write_bytes(b'opaque data')
+                (self.model / ('b' + ext)).write_bytes(b'other')
+                self.assertEqual(self.post('/rename' + kind + '/owner/tx/a/west/1', {}).data, b'Success')
+                self.assertEqual(json.loads(inputs.read_text()),
+                                 {prefix + '1': 'west', prefix + '2': 'west', prefix + '3': 'b'})
+                self.assertEqual((self.model / ('west' + ext)).read_bytes(), b'opaque data')
+                self.assertFalse((self.model / ('a' + ext)).exists())
+                self.assertEqual(self.post('/rename' + kind + '/owner/tx/b/east/2', {}).data, b'Failure')
+                self.assertEqual((self.model / ('b' + ext)).read_bytes(), b'other')
+
     def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
         inputs = self.model / 'allInputData.json'
         (self.model / 'source.dss').write_text('new circuit')

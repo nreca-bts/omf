@@ -1581,13 +1581,18 @@ def _model_inputs_in_use(model_dir):
 	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
 
 
-def _require_idle_inputs(func):
+def _require_idle_inputs(func=None, *, cancels_conversion=False):
 	"""A save from another editor tab must not change a running simulation's files."""
+	if func is None:
+		return lambda route: _require_idle_inputs(route, cancels_conversion=cancels_conversion)
 	@wraps(func)
 	def wrapper(owner, **kwargs):
 		model_name = kwargs.get('modelName') or request.form['modelName']
-		if _model_inputs_in_use(path_manager.join('data', 'Model', owner, model_name)):
+		directory = path_manager.join('data', 'Model', owner, model_name)
+		if _model_inputs_in_use(directory):
 			return 'Wait for the model to finish before saving changes.', 409
+		if not cancels_conversion and _conversion_pending(directory):
+			return 'Wait for the input conversion to finish before saving changes.', 423
 		return func(owner=owner, **kwargs)
 	return wrapper
 
@@ -2058,11 +2063,11 @@ def matpowerImport(owner):
 	return 'Success'
 
 
-def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None):
+def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None, *, rename_from=None):
 	"""Publish a replacement, or clear the slot, before retiring any unreferenced file."""
 	import tempfile
 	extension = {'network': '.omt', 'feeder': '.omd'}[kind]
-	if name is not None:
+	if name is not None and rename_from is None:
 		# Both parsers can accept an empty file or one containing only commands.
 		if kind == 'feeder' and not any(obj.get('object') not in (None, '', '!CMD')
 				for obj in circuit['tree'].values()):
@@ -2078,9 +2083,19 @@ def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None
 	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
 		if name is not None:
 			destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
-			converted = Path(staging, 'circuit' + extension)
-			with converted.open('w', encoding='utf-8') as output:
-				json.dump(circuit, output, indent=4)
+			if rename_from is None:
+				converted = Path(staging, 'circuit' + extension)
+				with converted.open('w', encoding='utf-8') as output:
+					json.dump(circuit, output, indent=4)
+			else:
+				# The editor may refer to an old selection in a different tab.
+				converted = Path(path_manager.join('data', 'Model', owner, modelName, rename_from + extension))
+				if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
+					return 'Failure'
+				previous = rename_from
+				for field, value in metadata.items():
+					if field.startswith(prefix) and value == previous:
+						metadata[field] = name
 			metadata[key] = name
 		pending = Path(staging, 'allInputData.json')
 		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
@@ -2096,6 +2111,7 @@ def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None
 			raise
 	if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
 		Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
+	return 'Success'
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
@@ -2491,8 +2507,6 @@ def newBlankFeeder(owner):
 	modelDir = path_manager.join("data", "Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, feederName + '.omd')):
 		return 'Name already exists', 409
-	if _conversion_pending(modelDir):
-		return 'Another import into this model is still running', 423
 	with open(os.path.join(_omfDir, 'static', 'SimpleFeeder.json')) as f:
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, json.load(f))
 	return redirect(url_for("distribution_get", owner=owner, modelName=modelName, feeder_num=feederNum))
@@ -2510,8 +2524,6 @@ def newBlankNetwork(owner):
 	modelDir = path_manager.join("data","Model", owner, modelName)
 	if os.path.exists(os.path.join(modelDir, networkName + '.omt')):
 		return 'Name already exists', 409
-	if _conversion_pending(modelDir):
-		return 'Another import into this model is still running', 423
 	with open(os.path.join(_omfDir, 'static', 'SimpleNetwork.json')) as f:
 		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, json.load(f))
 	return redirect(url_for('networkGet', owner=owner, modelName=modelName, networkNum=networkNum))
@@ -2642,7 +2654,7 @@ def _editor_data(field):
 @app.route("/saveFeeder/<owner>/<modelName>/<feederName>/<int:feederNum>", methods=["POST"])
 @login_required
 @write_permission_function
-@_require_idle_inputs
+@_require_idle_inputs(cancels_conversion=True)
 def saveFeeder(owner, modelName, feederName, feederNum):
 	"""Save feeder data. Also used for cancelling a file import, file conversion, or feeder-load overwrite."""
 	model_dir = path_manager.join("data", "Model", owner, modelName)
@@ -2667,7 +2679,7 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 @app.route("/saveFile/<owner>/<modelName>/<fileName>", methods=["POST"])
 @login_required
 @write_permission_function
-@_require_idle_inputs
+@_require_idle_inputs(cancels_conversion=True)
 def saveFile(owner, modelName, fileName):
 	"""Save file data. Also used for cancelling a file import, file conversion, or file-load overwrite."""
 	# Validate the file path before changing anything. Check the name PathManager
@@ -2716,15 +2728,7 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 def renameFeeder(owner, modelName, oldName, newName, feederNum):
 	''' rename a feeder. '''
 	newName = secure_filename(newName) or 'feeder'
-	model_dir_path = path_manager.join("data", "Model", owner, modelName)
-	new_feeder_filepath = path_manager.join("data", "Model", owner, modelName, newName + ".omd")
-	old_feeder_filepath = path_manager.join("data", "Model", owner, modelName, oldName + ".omd")
-	if os.path.isfile(new_feeder_filepath) or not os.path.isfile(old_feeder_filepath):
-		return "Failure"
-	with locked_open(old_feeder_filepath, 'r+'):
-		os.rename(old_feeder_filepath, new_feeder_filepath)
-	_write_to_input(model_dir_path, newName, 'feederName' + str(feederNum))
-	return 'Success'
+	return _update_circuit_slot(owner, modelName, 'feeder', feederNum, newName, rename_from=oldName)
 
 
 @app.route("/renameNetwork/<owner>/<modelName>/<oldName>/<networkName>/<int:networkNum>", methods=["POST"])
@@ -2734,15 +2738,7 @@ def renameFeeder(owner, modelName, oldName, newName, feederNum):
 def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 	''' rename a network. '''
 	networkName = secure_filename(networkName) or 'network'
-	model_dir, new_network_filepath, old_network_filepath = [
-		path_manager.join('data', 'Model', owner, modelName, filename) for filename in ('', networkName + '.omt', oldName + '.omt')
-	]
-	if os.path.isfile(new_network_filepath) or not os.path.isfile(old_network_filepath):
-		return "Failure"
-	with locked_open(old_network_filepath, 'r+'):
-		os.rename(old_network_filepath, new_network_filepath)
-	_write_to_input(model_dir, networkName, 'networkName' + str(networkNum))
-	return 'Success'
+	return _update_circuit_slot(owner, modelName, 'network', networkNum, networkName, rename_from=oldName)
 
 
 @app.route("/removeFeeder/<owner>/<modelName>/<int:feederNum>", methods=["POST"])
