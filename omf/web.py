@@ -4,7 +4,7 @@ API routes, and deployment utilities.
 """
 
 import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
 from functools import lru_cache, wraps
@@ -1576,8 +1576,40 @@ def newModel(modelType, modelName):
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
+@contextmanager
+def _submission_lock(model_dir):
+	"""Lock the model through worker startup. Process exit releases the lock even after a crash."""
+	if os.name == 'nt':
+		path = Path(model_dir).resolve()
+		try:
+			fd = os.open(path.with_name('.start-' + path.name), os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
+		except FileExistsError:
+			yield False
+			return
+	else:
+		# The directory stays in place when allInputData.json is replaced.
+		fd = os.open(model_dir, os.O_RDONLY | os.O_DIRECTORY)
+	try:
+		try:
+			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except BlockingIOError:
+			yield False
+			return
+		try:
+			yield True
+		finally:
+			fcntl.flock(fd, fcntl.LOCK_UN)
+	finally:
+		os.close(fd)
+
+
 def _model_inputs_in_use(model_dir):
-	'''A solver may still be using the files after its parent model process has gone away.'''
+	"""Protect the inputs from the start of a submission until the last solver exits."""
+	with _submission_lock(model_dir) as available:
+		return not available or _worker_active(model_dir)
+
+
+def _worker_active(model_dir):
 	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
 
 
@@ -1620,25 +1652,24 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
-	if _model_inputs_in_use(modelDir):
-		return 'The model is already running', 409
-	if _conversion_pending(modelDir):
-		return 'Wait for the input conversion to finish before running the model.', 423
-	with locked_open(os.path.join(modelDir, 'allInputData.json')) as f:
-		savedInputs = json.load(f)
-	_save_model_files(modelDir, pData, savedInputs)
-	# Get existing model viewers and add them to pData if they exist, then write pData to update allInputData.json
-	filepath = os.path.join(modelDir, "allInputData.json")
-	with locked_open(filepath, 'r+') as f:
-		model_metadata = json.load(f)
-		viewers = model_metadata.get('viewers')
-		if viewers is not None:
-			pData['viewers'] = viewers
-		f.seek(0)
-		f.truncate(0)
-		json.dump(pData, f, indent=4)
-	# Start a background process and return.
-	modelModule.run(modelDir)
+	if not Path(modelDir, 'allInputData.json').is_file():
+		abort(404)
+	# Reserve the study before an upload, clear or second submission can change its inputs.
+	with _submission_lock(modelDir) as available:
+		if not available or _worker_active(modelDir):
+			return 'The model is already running', 409
+		if _conversion_pending(modelDir):
+			return 'Wait for the input conversion to finish before running the model.', 423
+		savedInputs = _get_model_metadata(user, modelName)
+		# Only the editor manages circuit slots. A stale form can refer to
+		# renamed or deleted circuits and omit recently imported ones.
+		slot = re.compile(r'(feeder|network)Name[0-9]+')
+		pData = {k: v for k, v in pData.items() if not slot.fullmatch(k)}
+		pData.update((k, v) for k, v in savedInputs.items() if slot.fullmatch(k))
+		if savedInputs.get('viewers') is not None:
+			pData['viewers'] = savedInputs['viewers']
+		with _save_model_files(modelDir, pData, savedInputs):
+			modelModule.run(modelDir)
 	time.sleep(2)
 	return redirect(url_for('showModel', owner=user, modelName=modelName))
 
@@ -1702,8 +1733,7 @@ def shareModel():
 			emails.append(account)
 	emails = emails or None
 	# Reject sharing while the model is running
-	status = models.__neoMetaModel__.getStatus(path_manager.join('data', 'Model', owner, model_name))
-	if status == 'running':
+	if _model_inputs_in_use(path_manager.join('data', 'Model', owner, model_name)):
 		return ("The model cannot be shared while it is running. Please wait until the model finishes running.", 409)
 	# Determine what changed
 	model_metadata = _get_model_metadata(owner, model_name)
@@ -1838,6 +1868,15 @@ def _write_to_input(workDir, entry, key):
 		return "Failed"
 
 
+def _read_editor_file(path, *, as_text=False):
+	"""A previously open editor can request a file that was removed or renamed."""
+	try:
+		with locked_open(path) as f:
+			return f.read() if as_text else json.load(f)
+	except FileNotFoundError:
+		abort(404)
+
+
 @app.route("/network/<owner>/<modelName>/<int:networkNum>")
 @login_required
 @read_permission_function
@@ -1850,8 +1889,7 @@ def networkGet(owner, modelName, networkNum):
 	if not networkName:
 		abort(404)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
-	with locked_open(network_filepath) as f:
-		data = json.load(f)
+	data = _read_editor_file(network_filepath)
 	#Currently unused template variables: networks, publicNetworks, currUser, 
 	return render_template("transEdit.html", networks=yourNetworks, publicNetworks=publicNetworks, modelName=modelName, networkData=data,
 		networkName=networkName, networkNum=networkNum, is_admin=User.cu()=="admin", public=owner=="public",
@@ -1866,9 +1904,10 @@ def distribution_get(owner, modelName, feeder_num):
 	'''Render the editing interface for distribution networks.'''
 	feeder_dict = _get_model_metadata(owner, modelName)
 	feeder_name = feeder_dict.get('feederName' + str(feeder_num))
+	if not feeder_name:
+		abort(404)
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
-	with locked_open(feeder_filepath) as f:
-		data = json.load(f)
+	data = _read_editor_file(feeder_filepath)
 	jasmine = spec = None
 	if request.path.endswith('/test') and User.cu() == 'admin':
 		from omf.static.testFiles.test_distNetVizInterface import helper
@@ -1966,7 +2005,9 @@ def _conversion_job(marker):
 	'''Reserve the upload slot before touching source files or starting a worker.'''
 	def decorate(func):
 		@wraps(func)
-		def wrapper(owner, **kwargs):
+		def wrapper(owner=None, **kwargs):
+			if owner is None:
+				owner = request.form['user']
 			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
 			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
 				abort(404)
@@ -2537,8 +2578,7 @@ def networkData(owner, modelName, networkName):
 	Perform network data processing for OMF helper-library workflows.
 	"""
 	filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
-	with locked_open(filepath) as netFile:
-		thisNet = json.load(netFile)
+	thisNet = _read_editor_file(filepath)
 	return json.dumps(thisNet), 200, {'Content-Type': 'application/json'}
 
 
@@ -2560,11 +2600,17 @@ _RESERVED_FILENAMES = frozenset([
 _RESERVED_FILENAMES_FOLDED = frozenset(name.casefold() for name in _RESERVED_FILENAMES)
 
 
+@contextmanager
 def _save_model_files(model_dir, inputs, saved):
-	"""Finish reading and decoding every upload before changing the saved model."""
+	"""Publish all inputs together and undo the submission if starting the worker fails."""
 	import tempfile
 	cleared = {_modelFileName(name) for name in request.form.getlist('_omfDeleteFile')} - {''}
-	with tempfile.TemporaryDirectory(dir=model_dir) as folder:
+	# Stage beside the physical model, including for symlinked studies. The solver
+	# must never see backups as model inputs or include them in its results.
+	with tempfile.TemporaryDirectory(prefix='.run-', dir=Path(model_dir).resolve().parent) as folder:
+		staging = Path(folder)
+		folder = staging / '.uploads'
+		folder.mkdir()
 		# A model from before the file chooser stored the text in x or xData.
 		# Keep it on the first run unless the user explicitly cleared it.
 		for key in [k for k in inputs if k.endswith('DataFileName')]:
@@ -2591,12 +2637,32 @@ def _save_model_files(model_dir, inputs, saved):
 				_saveTextUpload(upload, path)
 			else:
 				upload.save(path)
-		for pending in Path(folder).iterdir():
-			os.replace(pending, Path(model_dir, pending.name))
-		for name in cleared:
-			path = Path(model_dir, name)
-			if path.is_file():
-				path.unlink()
+		metadata = Path(folder, 'allInputData.json')
+		metadata.write_text(json.dumps(inputs, indent=4), encoding='utf-8')
+		shutil.copymode(Path(model_dir, metadata.name), metadata)
+		# Never show the previous result alongside the new inputs. Retain the
+		# original files until startup succeeds, without copying large uploads.
+		with ExitStack() as rollback:
+			for name in cleared | {'allOutputData.json'}:
+				path = Path(model_dir, name)
+				if path.is_file():
+					os.replace(path, staging / name)
+					rollback.callback(os.replace, staging / name, path)
+			for pending in Path(folder).iterdir():
+				path = Path(model_dir, pending.name)
+				replacing = path.is_file()
+				if replacing:
+					backup = staging / path.name
+					try:
+						os.link(path, backup)
+					except OSError:
+						shutil.copy2(path, backup)
+					rollback.callback(os.replace, backup, path)
+				os.replace(pending, path)
+				if not replacing:
+					rollback.callback(path.unlink, missing_ok=True)
+			yield
+			rollback.pop_all()
 
 
 def _saveTextUpload(file, path):
@@ -2661,6 +2727,8 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	feeder_file = path_manager.join("data", "Model", owner, modelName, feederName + ".omd")
 	payload = _editor_data('feederObjectJson')
+	if _get_model_metadata(owner, modelName).get('feederName' + str(feederNum)) not in (None, feederName):
+		return 'The selected feeder has changed. Reopen the editor.', 409
 	if payload.get('type') == 'FeatureCollection':
 		payload = omf.geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
@@ -2715,6 +2783,8 @@ def saveNetwork(owner, modelName, networkName, networkNum):
 	# Validate the network path BEFORE writing metadata to prevent second-order injection
 	filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.omt')
 	payload = _editor_data('networkObjectJson')
+	if _get_model_metadata(owner, modelName).get('networkName' + str(networkNum)) not in (None, networkName):
+		return 'The selected network has changed. Reopen the editor.', 409
 	serialized = json.dumps(payload, indent=4)
 	mode = 'r+' if os.path.isfile(filepath) else 'w'
 	with locked_open(filepath, mode) as f:
@@ -2751,6 +2821,8 @@ def renameNetwork(owner, modelName, oldName, networkName, networkNum):
 @_require_idle_inputs
 def removeFeederRequest(owner, modelName, feederNum, feederName=None):
 	''' Remove feeder from web.'''
+	if feederName is not None and _get_model_metadata(owner, modelName).get('feederName' + str(feederNum)) != feederName:
+		return 'The selected feeder has changed. Reopen the editor.', 409
 	_update_circuit_slot(owner, modelName, 'feeder', feederNum)
 	return 'Success', 200
 
@@ -2766,12 +2838,10 @@ def loadFeeder(frfeederName, frmodelName, modelName, feederNum, frUser, owner):
 		frFeederPath = path_manager.join('data', 'Model', frUser, frmodelName, frfeederName + '.omd')
 	else:
 		frFeederPath = path_manager.join('static', 'publicFeeders', frfeederName + '.omd')
-	print("Entered loadFeeder with info: frfeederName %s, frmodelName: %s, modelName: %s, feederNum: %s"%(frfeederName, frmodelName, str(modelName), str(feederNum)))
-	# I can't use shutil.copyfile() becasue I need locks on the source and destination file
-	#shutil.copyfile(os.path.join(frmodelDir, frfeederName + '.omd'), os.path.join(modelDir, feederName + '.omd'))
-	with locked_open(frFeederPath) as inFeeder:
-		feeder_string = inFeeder.read()
+	feeder_string = _read_editor_file(frFeederPath, as_text=True)
 	feederName = _get_model_metadata(owner, modelName).get('feederName' + str(feederNum))
+	if not feederName:
+		abort(404)
 	destPath = path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')
 	mode = 'r+' if os.path.isfile(destPath) else 'w'
 	with locked_open(destPath, mode) as outFile:
@@ -2791,11 +2861,7 @@ def loadFile(frfileName, frmodelName, modelName, fileNum, frUser, owner):
 		frFilePath = path_manager.join('data', 'Model', frUser, frmodelName, frfileName)
 	else:
 		frFilePath = path_manager.join('solvers', 'opendss', frfileName)
-	print("Entered loadFile with info: frfileName %s, frmodelName: %s, modelName: %s, fileNum: %s"%(frfileName, frmodelName, str(modelName), str(fileNum)))
-	# I can't use shutil.copyfile() because I need locks on the source and destination file
-	#shutil.copyfile(os.path.join(frmodelDir, frfileName + '.omd'), os.path.join(modelDir, fileName + '.omd'))
-	with locked_open(frFilePath) as inFile:
-		file_string = inFile.read()
+	file_string = _read_editor_file(frFilePath, as_text=True)
 	fileName = _get_model_metadata(owner, modelName).get('fileName' + str(fileNum))
 	if not fileName:
 		return 'No file in this slot', 404
@@ -2947,17 +3013,41 @@ def anonymize(owner, feederName):
 	return 'Success'
 
 
+def _owns_worker_marker(marker):
+	try:
+		return marker.read_text() == str(os.getpid())
+	except FileNotFoundError:
+		return False
+
+
+def _save_anonymized_circuit(path, original, circuit, *, marker=None):
+	"""Reject invalid output or a stale edit before overwriting a circuit."""
+	serialized = json.dumps(circuit, indent=4, allow_nan=False)
+	model_dir = Path(path).parent
+	with locked_open(path, 'r+') as f:
+		if f.read() != original or _model_inputs_in_use(model_dir):
+			raise ValueError('Circuit changed or in use during anonymization.')
+		if marker is not None:
+			# A feeder edit can cancel this job and start another one.
+			if not _owns_worker_marker(marker):
+				return
+		elif _conversion_pending(model_dir):
+			raise ValueError('Another circuit conversion is in progress.')
+		f.seek(0)
+		f.write(serialized)
+		f.truncate()
+
+
 def _background_anonymize(owner, modelName, feederName, options):
-	"""
-	Internal helper for web background anonymize processing.
-	"""
+	"""Anonymize a feeder without overwriting a newer edit."""
+	pid_filepath = Path(path_manager.join('data', 'Model', owner, modelName, 'NPID.txt'))
 	try:
 		omdPath = path_manager.join('data', 'Model', owner, modelName, feederName + '.omd')
-		pid_filepath = path_manager.join('data', 'Model', owner, modelName, 'NPID.txt')
 		with locked_open(pid_filepath, 'w') as pid_file:
 			pid_file.write(str(os.getpid()))
 		with locked_open(omdPath, 'r') as inFile:
-			inFeeder = json.load(inFile)
+			original = inFile.read()
+		inFeeder = json.loads(original)
 		# Name option
 		if options['nameOption'] == 'pseudonymize':
 			anonymization.distPseudomizeNames(inFeeder)
@@ -2983,40 +3073,33 @@ def _background_anonymize(owner, modelName, feederName, options):
 			anonymization.distShuffleLoads(inFeeder, options['shufPerc'])
 		if options['addNoise'] == 'addNoise':
 			anonymization.distAddNoise(inFeeder, options['noisePerc'])
-		with locked_open(omdPath, 'r+') as f:
-			f.truncate(0)
-			json.dump(inFeeder, f, indent=4)
+		_save_anonymized_circuit(omdPath, original, inFeeder, marker=pid_filepath)
 	except Exception:
-		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
-		with locked_open(error_path, 'w') as errorFile:
-			errorFile.write('anonymizeError')
-	os.remove(pid_filepath)
+		if _owns_worker_marker(pid_filepath):
+			error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
+			with locked_open(error_path, 'w') as errorFile:
+				errorFile.write('anonymizeError')
+	finally:
+		if _owns_worker_marker(pid_filepath):
+			pid_filepath.unlink(missing_ok=True)
 
 
 @app.route("/zillowHouses", methods=["POST"])
 @login_required
 @write_permission_function
-def zillow_houses():
-	"""
-	Perform zillow houses processing for OMF helper-library workflows.
-	"""
-	owner = request.form.get("user")
-	model_name = request.form.get("modelName")
+@_conversion_job('ZPID.txt')
+def zillow_houses(owner):
+	"""Generate synthetic houses in the shared feeder conversion slot."""
+	model_name = request.form['modelName']
 	model_dir = path_manager.join("data", "Model", owner, model_name)
-	triplex_objects = json.loads(request.form.get("triplexObjects"))
-	error_filepath = os.path.join(model_dir, "error.txt")
-	if os.path.isfile(error_filepath):
-		os.remove(error_filepath)
-	payload_filepath = os.path.join(model_dir, "zillow_houses.json")
-	if os.path.isfile(payload_filepath):
-		os.remove(payload_filepath)
-	# Write the ZPID.txt file now so there is no way the client will get a 404 when they check for an ongoing process. Process hasn't started yet though.
-	zpid_filepath = os.path.join(model_dir, "ZPID.txt")
-	with locked_open(zpid_filepath, 'w'):
-		pass
+	try:
+		triplex_objects = json.loads(request.form['triplexObjects'])
+	except ValueError:
+		abort(400)
+	Path(model_dir, 'zillow_houses.json').unlink(missing_ok=True)
 	importProc = Process(target=_background_zillow_houses, args=[model_dir, triplex_objects])
 	importProc.start()
-	return ""
+	return "Success"
 
 
 def _background_zillow_houses(model_dir, triplex_objects):
@@ -3033,11 +3116,11 @@ def _background_zillow_houses(model_dir, triplex_objects):
 		payload_filepath = os.path.join(model_dir, "zillow_houses.json")
 		with locked_open(payload_filepath, 'w') as f:
 			json.dump(zillow_houses, f)
-	except Exception as e:
+	except Exception:
 		with locked_open(os.path.join(model_dir, "error.txt"), 'w') as error_file:
-			message = 'zillowError' if len(e.args) == 0 else e.args[0]
-			error_file.write(message)
-	os.remove(pid_filepath)
+			error_file.write('zillowError')
+	finally:
+		Path(pid_filepath).unlink(missing_ok=True)
 
 
 @app.route("/checkZillowHouses", methods=["POST"])
@@ -3130,16 +3213,7 @@ def _background_anonymizeTran(owner, modelName, networkName, options):
 			anonymization.tranShuffleLoadsAndGens(inNetwork, options['shufPerc'])
 		if options['addNoise']:
 			anonymization.tranAddNoise(inNetwork, options['noisePerc'])
-		# Anonymization runs in a separate process. A newer edit, rename or
-		# simulation may have started since the worker read its input.
-		serialized = json.dumps(inNetwork, indent=4, allow_nan=False)
-		model_dir = Path(omtPath).parent
-		with locked_open(omtPath, 'r+') as outFile:
-			if outFile.read() != original or _model_inputs_in_use(model_dir) or _conversion_pending(model_dir):
-				raise ValueError('Network changed or in use during anonymization.')
-			outFile.seek(0)
-			outFile.write(serialized)
-			outFile.truncate()
+		_save_anonymized_circuit(omtPath, original, inNetwork)
 	except Exception:
 		app.logger.exception('Could not anonymize network %r in model %r', networkName, modelName)
 		error_path = path_manager.join('data', 'Model', owner, modelName, 'gridError.txt')
@@ -3170,9 +3244,10 @@ def displayOmdMap(owner, modelName, feederNum):
 	'''API to render omd on a leaflet map using a new template '''
 	feeder_dict = _get_model_metadata(owner, modelName)
 	feeder_name = feeder_dict.get('feederName' + str(feederNum))
+	if not feeder_name:
+		abort(404)
 	feeder_filepath = path_manager.join('data', 'Model', owner, modelName, feeder_name + '.omd')
-	with locked_open(feeder_filepath) as f:
-		omd = json.load(f)
+	omd = _read_editor_file(feeder_filepath)
 	# Show which simulation engine the model runs, the feeder formats it takes, and the engine this feeder was built for.
 	model = getattr(models, feeder_dict.get('modelType', ''), None)
 	model_engine = getattr(model, 'feederEngine', None)
@@ -3227,9 +3302,10 @@ def commsMap(owner, modelName, feederNum):
 	'''Render omc on a leaflet map.'''
 	feederDict = _get_model_metadata(owner, modelName)
 	feederName = feederDict.get('feederName' + str(feederNum))
+	if not feederName:
+		abort(404)
 	feederFile = path_manager.join('data', 'Model', owner, modelName, feederName + '.omc')
-	with locked_open(feederFile) as commsGeoJson:
-		geojson = json.load(commsGeoJson)
+	geojson = _read_editor_file(feederFile)
 	return render_template('commsNetViz.html', geojson=geojson, owner=owner, modelName=modelName, feederNum=feederNum, feederName=feederName)
 
 

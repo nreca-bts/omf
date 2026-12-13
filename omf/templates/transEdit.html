@@ -1339,26 +1339,26 @@ function renameNetwork() {
 }
 
 function checkNetworkName(newName) {
-	// Check to make sure network name is unique.
-	if (true) {
+	const failed = () => alert("The network could not be renamed. Check the current name and try again.")
+	$.ajax({
+		url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
+	}).done(function (data) {
+		if (data.exists) {
+			alert("You already have a Network named '" + newName + "', please choose a different name.")
+			return renameNetwork()
+		}
+		if (unsavedChanges) return failed()
+		gebi("fileOps").click()
 		$.ajax({
-			url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
-		}).done(function (data) {
-			if (data.exists) {
-				alert("You already have a Network named '" + newName + "', please choose a different name.")
-				renameNetwork()
-			}
-			else{
-				gebi("fileOps").click();
-				post_to_url("/renameNetwork/" + [owner, modelName, lastNetworkName, newName, {{ networkNum }}].map(encodeURIComponent).join("/"))
-				document.getElementById('networkName').innerHTML = newName;
-				lastNetworkName = newName; //permits multiple name changes without forcing page refresh.
-				// Send updated name to model.
-				window.opener.$(window.opener.document).trigger('mainWindow', [modelName, "networkName{{ networkNum }}", lastNetworkName]);
-				clickCloseEvent("File","fileOps")
-			}
-		})
-	}
+			type: 'POST',
+			url: "/renameNetwork/" + [owner, modelName, lastNetworkName, newName, {{ networkNum }}].map(encodeURIComponent).join("/"),
+			data: {_csrf_token: "{{ csrf_token() }}"}
+		}).done(function(result) {
+			// Reload the slot so all editor actions use the server's stored name.
+			if (result === 'Success') window.location.reload()
+			else failed()
+		}).fail(failed)
+	}).fail(failed)
 }
 
 function anonymize() {
