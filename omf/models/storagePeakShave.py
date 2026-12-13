@@ -14,7 +14,7 @@ replaces the storageDeferral model, calculates the amount of energy storage capa
 needed to keep the load on a substation transformer or line under a user-defined limit.
 """
 
-import json, shutil
+import json, os, shutil, tempfile
 from math import ceil, fsum, inf, isfinite
 from datetime import datetime as dt, timedelta
 import pulp
@@ -122,10 +122,15 @@ def work(modelDir, inputDict):
 	if mode == 'arbitrage':
 		prices = csvValidateAndLoad(pJoin(modelDir, inputDict['priceCurveDataFileName']), header=None, ignore_nans=False)[0]
 
-	dc = [{'power': load, 'month': date.month -1, 'hour': date.hour} for load, date in zip(demand, dates)]
+	# A rolling forecast can include parts of the same calendar month a year apart.
+	periods = list(dict.fromkeys((d.year, d.month) for d in dates))
+	if dispatch == 'prediction':
+		out['billingMonths'] = [dt(year, month, 1).strftime('%b %Y') for year, month in periods]
+	monthIndex = {period: i for i, period in enumerate(periods)}
+	dc = [{'power': load, 'month': monthIndex[date.year, date.month], 'hour': date.hour}
+		for load, date in zip(demand, dates)]
 
-	# list of 12 lists of monthly demands
-	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(12)]
+	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(len(periods))]
 	monthlyPeakDemand = [max(0, max(loads)) for loads in demandByMonth]
 	if mode == 'deferral':
 		# Assume unity power factor when converting the MVA limit to kW.
@@ -209,7 +214,7 @@ def work(modelDir, inputDict):
 		out['LCOE'] = sum(out['costToRecharge']) / discharged + capitalPerKwh if discharged else None
 	else:
 		demandCharge, retailCost = [float(inputDict[x]) for x in ('demandCharge', 'retailCost')]
-		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(12)]
+		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(len(periods))]
 		monthlyPeakNet = [max(0, max(net)) for net in netByMonth]
 		ps = [h-s for h, s in zip(monthlyPeakDemand, monthlyPeakNet)]
 
@@ -357,6 +362,14 @@ def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	out['NPV'] = npv(discountRate, cashFlowCurve)
 	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit > 0 else None
 
+def _publishNetwork(path, target):
+	"""Record the input scaling used for training before replacing an earlier export."""
+	import h5py
+	with h5py.File(path, 'r+') as archive:
+		archive.attrs['omf_training_only_scaling'] = True
+	os.replace(path, target)
+
+
 def _prediction(modelDir, ind, out):
 	"""Forecast the last 365 days and keep actual loads for billing and reporting."""
 	df = pd.read_csv(pJoin(modelDir, ind['histCurveDataFileName']), skipinitialspace=True)
@@ -379,12 +392,24 @@ def _prediction(modelDir, ind, out):
 		if not all(map(isfinite, df[key])):
 			raise ValueError('Use finite loads and temperatures for Prediction.')
 
-	features, load = fc.makeUsefulDf(df)
-	model = None
-	if ind['newModel'] != 'True':
+	if ind['newModel'] == 'True':
+		epochs = int(str(ind['epochs']))
+		if epochs < 1:
+			raise ValueError('Use at least one epoch to train the storage forecast.')
+		features, load = fc.backtest_features(df)
+		with tempfile.TemporaryDirectory(dir=modelDir) as folder:
+			path = pJoin(folder, 'neural_net_model.h5')
+			predictions, error = fc.neural_net_predictions(features, load, epochs=epochs, save_file=path)
+			_publishNetwork(path, pJoin(modelDir, 'neural_net_model.h5'))
+	else:
+		import h5py
 		from tensorflow import keras
 		from filecmp import cmp
 		path = pJoin(modelDir, ind['modelDataFileName'])
+		# Unmarked networks (including NCENT) expect their legacy full-history scaling.
+		with h5py.File(path, 'r') as archive:
+			training_only = archive.attrs.get('omf_training_only_scaling', False)
+		features, load = fc.backtest_features(df) if training_only else fc.makeUsefulDf(df)
 		# Modern Keras cannot deserialize the legacy initializers in the packaged network.
 		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'NCENT.h5'), shallow=False):
 			model = keras.Sequential([
@@ -395,15 +420,17 @@ def _prediction(modelDir, ind, out):
 			model.load_weights(path)
 		else:
 			model = keras.models.load_model(path, compile=False)
-	predictions, error = fc.neural_net_predictions(features, load, epochs=int(ind['epochs']), model=model,
-		save_file=pJoin(modelDir, 'neural_net_model.h5') if model is None else None)
+		predictions, error = fc.neural_net_predictions(features, load, model=model)
 	if len(predictions) != 8760 or not all(map(isfinite, predictions)):
 		raise ValueError('Prediction must produce 8,760 finite hourly loads.')
 	out['predictedLoad'] = [p * 1000.0 for p in predictions]
 	out['trainAccuracy'] = round(100 - error['train'], 1)
 	out['testAccuracy'] = round(100 - error['test'], 1)
-	out['startDate'] = dates.iloc[-8760].date().isoformat()
-	return load.iloc[-8760:].tolist(), predictions, dates.iloc[-8760:]
+	study = dates.iloc[-8760:]
+	out['startDate'] = study.iloc[0].date().isoformat()
+	if study.diff().iloc[1:].ne(pd.Timedelta(hours=1)).any():
+		out['timestamps'] = ((study - pd.Timestamp('1970-01-01', tz=study.dt.tz)) // pd.Timedelta(milliseconds=1)).tolist()
+	return load.iloc[-8760:].tolist(), predictions, study
 
 def new(modelDir, **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
