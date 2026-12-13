@@ -142,7 +142,7 @@ def heavyProcessing(modelDir, test_mode=False):
 		outData['pythonHash'] = currentPythonHash
 		outData['oldVersion'] = False
 		# Raw input/output file names.
-		outData['fileNames'] = os.listdir(modelDir)
+		outData['fileNames'] = [name for name in os.listdir(modelDir) if name not in ('PPID.txt', 'PID.txt')]
 		outData['fileNames'].append('allOutputData.json')
 		# The output file is also the finished flag. Publish it only after both files are complete.
 		temp = tempfile.NamedTemporaryFile('w', dir=modelDir, delete=False)
@@ -169,13 +169,13 @@ def heavyProcessing(modelDir, test_mode=False):
 	finally:
 		(modelPath / 'PPID.txt').unlink(missing_ok=True)
 
-def _runBackground(modelDir, ready):
+def _runBackground(modelDir, ready, target, kwargs):
 	"""Let the parent close the PID file before the worker can remove it."""
 	with ready:
 		if not ready.poll(180):
 			return
 		ready.recv_bytes()
-	heavyProcessing(modelDir)
+	target(modelDir, **kwargs)
 
 
 def _workerContext():
@@ -188,20 +188,30 @@ def _workerContext():
 def run(modelDir):
 	''' Run the model in a separate process. web.py calls this to run the model.
 	This function will return fast, but results take a while to hit the file system.'''
+	return _startBackground(modelDir, heavyProcessing)
+
+
+def _startBackground(modelDir, target, **kwargs):
+	"""Publish the worker marker before allowing any model to start or finish."""
 	ctx = _workerContext()
 	# A spawned worker can start after run() returns and the parent has released
 	# an Event's named semaphore. A pipe keeps the start signal queued for it.
 	ready, signal = ctx.Pipe(duplex=False)
 	with ready, signal:
-		backProc = ctx.Process(target=_runBackground, args=(modelDir, ready))
+		backProc = ctx.Process(target=_runBackground, args=(modelDir, ready, target, kwargs))
 		backProc.start()
+		marker = pathlib.Path(modelDir, 'PPID.txt')
+		owned = False
 		try:
-			with web.locked_open(pJoin(modelDir, "PPID.txt"), "w") as pPidFile:
+			with web.locked_open(marker, "x") as pPidFile:
+				owned = True
 				pPidFile.write(str(backProc.pid))
 			signal.send_bytes(b'')
 		except BaseException:
 			backProc.terminate()
 			backProc.join()
+			if owned:
+				marker.unlink(missing_ok=True)
 			raise
 	print("SENT TO BACKGROUND", modelDir)
 	return backProc
@@ -276,7 +286,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	rawFilesTemplate = '''
 		<p class="reportTitle">Raw Input and Output Files</p>
 		<div id="rawOutput" class="content" style="margin-top:0px">
-			{% for name in allOutputDataDict['fileNames'] %}
+			{% for name in allOutputDataDict['fileNames'] if name not in ('PPID.txt', 'PID.txt') %}
 				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']|urlencode}}/{{allInputDataDict['modelName']|urlencode}}/{{name|urlencode}}">{{name}}</a>
 			{% endfor %}
 		</div>

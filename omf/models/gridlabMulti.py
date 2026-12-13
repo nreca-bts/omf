@@ -5,7 +5,7 @@ installing a new technology) and then see how that change impacts feeder power f
 model also performs a simple cost/benefit analysis.
 """
 
-import json, os, shutil, datetime, math, multiprocessing, traceback
+import json, os, shutil, datetime, math, traceback
 from os.path import join as pJoin
 from pathlib import Path
 from functools import reduce
@@ -16,6 +16,7 @@ from omf import weather, web
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
 from omf.models.__neoMetaModel__ import *
+from omf.models.__neoMetaModel__ import _startBackground
 
 # Model metadata:
 modelName, template = metadata(__file__)
@@ -43,11 +44,7 @@ def run(modelDir):
 	recipient = None
 	if inputs.get('emailStatus') == 'on' and has_request_context():
 		recipient = session.get('_user_id')
-	Path(modelDir, 'allOutputData.json').unlink(missing_ok=True)
-	backProc = multiprocessing.Process(target=runForeground, args=(modelDir,), kwargs={'recipient': recipient})
-	backProc.start()
-	with web.locked_open(pJoin(modelDir, "PPID.txt"), "w+") as pPidFile:
-		pPidFile.write(str(backProc.pid))
+	return _startBackground(modelDir, runForeground, recipient=recipient)
 
 
 def runForeground(modelDir, test_mode=False, recipient=None):
