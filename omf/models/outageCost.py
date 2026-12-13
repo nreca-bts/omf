@@ -677,7 +677,9 @@ def _afterFlisr(mc, pathToOmd, pathToTieLines):
 			elif not plan['isolated']:
 				cache[line] = ('notIsolated', set())
 			else:
-				cache[line] = ('isolated', meterNames & plan['powered'])
+				powered = meterNames & plan['powered']
+				powered.update(alias for alias, name in plan['aliases'].items() if name in plan['powered'])
+				cache[line] = ('isolated', powered)
 		status, powered = cache[line]
 		coverage[status] += 1
 		remaining.append(' '.join(meter for meter in meters if meter not in powered))
