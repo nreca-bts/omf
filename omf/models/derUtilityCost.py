@@ -50,6 +50,45 @@ def calculate_fval(peak, adjusted_peak, DER_contribution):
 
 	return fval
 
+def _read_curve(modelDir, inputDict, key, label, count=8760):
+	"""Keep each hourly or monthly value at its original position, including across gaps."""
+	rows = list(csv.reader(inputText(modelDir, inputDict, key).splitlines()))
+	error = f'{label} must have exactly {count} rows with one finite number per row. Got {len(rows)} rows.'
+	if len(rows) != count or any(len(row) != 1 for row in rows):
+		raise ValueError(error)
+	try:
+		values = np.array([row[0] for row in rows], dtype=float)
+	except ValueError as exc:
+		raise ValueError(error) from exc
+	if not np.isfinite(values).all():
+		raise ValueError(error)
+	return values
+
+
+def _check_dispatch(results):
+	"""Do not report savings from an unsuccessful solve, even if series are present."""
+	if not isinstance(results, dict) or not isinstance(results.get('Messages'), dict):
+		raise RuntimeError('REopt failed to return solver messages.')
+	errors = results['Messages'].get('errors')
+	if errors is None or errors:
+		raise RuntimeError(f'REopt failed to return an error-free dispatch. Errors: {errors}')
+	# Older output files may have only Messages and the dispatch series.
+	if results.get('status', 'optimal') != 'optimal':
+		raise RuntimeError(f"REopt did not return an optimal dispatch (status {results['status']}).")
+
+
+def _dispatch_series(results, section, name):
+	"""Require a full year before NumPy arithmetic can broadcast an incomplete series."""
+	error = f'REopt {section}.{name} must contain 8760 finite hourly values.'
+	try:
+		values = np.asarray(results[section][name], dtype=float)
+	except (KeyError, TypeError, ValueError) as exc:
+		raise RuntimeError(error) from exc
+	if values.shape != (8760,) or not np.isfinite(values).all():
+		raise RuntimeError(error)
+	return values
+
+
 def _minimum_bills(tariff):
 	"""URDB v3 allows separate monthly and annual minimums. Newer rates specify one amount and unit."""
 	unit = tariff.get('minchargeunits')
@@ -284,21 +323,22 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	## Convert user provided demand and temperature data from str to float
 	## NOTE: assumes the input temperature curve is in degrees Fahrenheit. The degrees Celsius conversion is used later for vbatDispatch, which expects deg C. 
-	temperatures_degF = [float(value) for value in inputText(modelDir, inputDict, 'temperatureCurveDataFileName').split('\n') if value.strip()]
-	temperatures_degC = [(value-32.0)*(5/9) for value in temperatures_degF]
-	demand = [float(value) for value in inputText(modelDir, inputDict, 'demandCurveDataFileName').split('\n') if value.strip()]
-	
-	## Check if the demand and temperature curves are the correct length and account for leap years by removing Dec 31 data.
-	if len(demand) != 8760:
-		raise Exception(f'Demand Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
-	if len(temperatures_degF) != 8760:
-		raise Exception(f'Temperature Curve must have exactly 8760 elements, but got {len(temperatures_degF)}. If this is a leap year, remove December 31 and ensure that there are 8760 elements.')
+	temperatures_degF = _read_curve(modelDir, inputDict, 'temperatureCurveDataFileName', 'Temperature Curve')
+	temperatures_degC = (temperatures_degF - 32.0) * (5/9)
+	demand = _read_curve(modelDir, inputDict, 'demandCurveDataFileName', 'Demand Curve')
+	if np.any(demand < 0):
+		raise ValueError('Demand Curve must contain nonnegative site loads.')
 
 	## Gather input variables to pass to the omf.solvers.reopt_jl model
 	latitude = float(inputDict['latitude'])
 	longitude = float(inputDict['longitude'])
 	year = int(inputDict['year'])
 	projectionLength = int(inputDict['projectionLength'])
+	if not 1 <= projectionLength <= 75:
+		raise ValueError('Projection length must be between 1 and 75 years.')
+	discountRate = float(inputDict['discountRate']) / 100
+	if not np.isfinite(discountRate) or discountRate < 0:
+		raise ValueError('Discount rate must be a finite, nonnegative percentage.')
 	
 	########################################################################################################################################################
 	## Construct the timestamp array
@@ -379,16 +419,10 @@ def work(modelDir, inputDict):
 		energy_periods = _energy_periods(response_file, timestamps, rateFile)
 		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
-		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
-		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
-		if len(energy_rate_array) != 8760:
-			raise ValueError(f'Energy Rate Curve must have exactly 8760 values, but got {len(energy_rate_array)}.')
-		
-		peakDemandCharge = np.array([float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()])
-		if np.sum(peakDemandCharge) == 0.0:
+		energy_rate_array = _read_curve(modelDir, inputDict, 'wholesaleRateCurveDataFileName', 'Energy Rate Curve')
+		peakDemandCharge = _read_curve(modelDir, inputDict, 'monthlyDemandChargesDataFileName', 'Monthly Demand Charges', 12)
+		if not np.any(peakDemandCharge):
 			warnings.warn('The Monthly Demand Charges CSV file contains all zeros. This will cause the DER demand charge savings to be zero as well.')
-		if len(peakDemandCharge) != 12:
-			raise ValueError(f'The Monthly Demand Charges CSV file must have 12 values, but got {len(peakDemandCharge)} instead.')
 
 	########################################################################################################################
 	## Inputs for REopt.jl solver
@@ -404,12 +438,12 @@ def work(modelDir, inputDict):
 			'add_tou_energy_rates_to_urdb_rate': True
 		},
 		'ElectricLoad': {
-			'loads_kw': demand,
+			'loads_kw': demand.tolist(),
 			'year': year
 		},
 		'Financial': {
 			'analysis_years': projectionLength,
-			'offtaker_discount_rate_fraction': float(inputDict['discountRate']) / 100
+			'offtaker_discount_rate_fraction': discountRate
 		}
 	}
 
@@ -507,30 +541,24 @@ def work(modelDir, inputDict):
 	try: 
 		with open(pJoin(modelDir, 'results.json')) as jsonFile:
 			reoptResults = json.load(jsonFile)
-		outData.update(reoptResults) ## Update output file with reopt results
-		reoptErrorMsgs = reoptResults['Messages']['errors']
+		_check_dispatch(reoptResults)
+		outData.update(reoptResults)
 	except FileNotFoundError:
 		raise RuntimeError('REopt failed to produce results.json for this run.')
 
 	## Check if DER technology is enabled by the user and define relevant variables from REopt
+	grid_to_load = _dispatch_series(reoptResults, 'ElectricUtility', 'electric_to_load_series_kw')
 	if 'ElectricStorage' in scenario:
-		try:
-			BESS = reoptResults['ElectricStorage']['storage_to_load_series_kw']
-		except KeyError:
-			raise Exception(f'No BESS found in REopt. An error may have occurred, see REopts warning list: {reoptErrorMsgs}.')
-		
-		grid_charging_BESS = reoptResults['ElectricUtility']['electric_to_storage_series_kw']
-		outData['chargeLevelBattery'] = list(np.array(reoptResults['ElectricStorage']['soc_series_fraction']) * 100.)
+		BESS = _dispatch_series(reoptResults, 'ElectricStorage', 'storage_to_load_series_kw')
+		grid_charging_BESS = _dispatch_series(reoptResults, 'ElectricUtility', 'electric_to_storage_series_kw')
+		outData['chargeLevelBattery'] = (100 * _dispatch_series(reoptResults, 'ElectricStorage', 'soc_series_fraction')).tolist()
 	else:
 		BESS = np.zeros_like(demand)
 		grid_charging_BESS = np.zeros_like(demand)
 		outData['chargeLevelBattery'] = list(np.zeros_like(demand))
 
 	if GENcheck == 'enabled':
-		try:
-			generator = np.array(reoptResults['Generator']['electric_to_load_series_kw'])
-		except KeyError:
-			raise Exception(f'No fossil fuel generator found in REopt results. An error may have occurred, see REopts warning list: {reoptErrorMsgs}.')
+		generator = _dispatch_series(reoptResults, 'Generator', 'electric_to_load_series_kw')
 	else:
 		generator = np.zeros_like(demand)
 
@@ -1161,7 +1189,6 @@ def work(modelDir, inputDict):
 	## Plot variables
 	###################################################################################################################################
 	## Convert all values from kW to Watts for plotting purposes only
-	grid_to_load = reoptResults['ElectricUtility']['electric_to_load_series_kw']
 	grid_to_load_W = np.array(grid_to_load) * 1000.
 	BESS_W = np.array(BESS) * 1000.
 	grid_charging_BESS_W = np.array(grid_charging_BESS) * 1000.
