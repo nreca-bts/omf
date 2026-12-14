@@ -61,7 +61,8 @@ test('GridLAB-D devices are open when gldToDss._isOpen says so, which GridLAB-D 
 test('OpenDSS enabled flags, open and close commands and switch controls follow OpenDSS', () => {
     // Each rule was checked with OpenDSSDirect.py 0.9.4 on a source, a switch line and a load.
     for (const [enabled, open] of [['n', true], ['no', true], ['false', true], ['0', true], ['y', false], ['Yes', false], ['true', false]]) {
-        assert.equal(isOpenDssLine({ object: 'line', name: 'sw', enabled }, new Set()), open, enabled)
+        // Without the circuit's command list, only the line's own setting is read.
+        assert.equal(isOpenDssLine({ object: 'line', name: 'sw', enabled }), open, enabled)
     }
     const run = objects => {
         const graph = new FeatureGraph()
@@ -89,9 +90,54 @@ test('OpenDSS enabled flags, open and close commands and switch controls follow 
     assert.equal(isOpenDssLine({ object: 'line', name: 'other' }, new Set(['line.sw'])), false)
 })
 
+test('OpenDSS disable, enable and edit commands and the element.property= form set whether an element is in service', () => {
+    // Each rule was checked with OpenDSSDirect.py 0.9.4 on a source, a switch line and a load: the load had no voltage exactly when the switch
+    // line is listed here.
+    const run = objects => {
+        const graph = new FeatureGraph()
+        objects.forEach((props, i) => add(graph, String(i + 1), props.name, props))
+        return [...getOpenDssElements(graph.getObservables())].sort()
+    }
+    const line = (extra = {}) => ({ object: 'line', name: 'sw', switch: 'yes', ...extra })
+    const cmd = (name, extra = {}) => ({ object: '!CMD', name, ...extra })
+    assert.deepEqual(run([line({ enabled: 'n' })]), ['line.sw'])
+    assert.deepEqual(run([line(), cmd('disable', { '!TARGET': 'line.sw' })]), ['line.sw'])
+    assert.deepEqual(run([line(), cmd('disable', { '!TARGET': 'line.sw' }), cmd('enable', { '!TARGET': 'line.sw' })]), [])
+    assert.deepEqual(run([line({ enabled: 'n' }), cmd('enable', { '!TARGET': 'line.sw' })]), [])
+    assert.deepEqual(run([line(), cmd('edit', { '!TARGET': 'line.sw', enabled: 'no' })]), ['line.sw'])
+    assert.deepEqual(run([line({ enabled: 'false' }), cmd('edit', { '!TARGET': 'line.sw', enabled: 'yes' })]), [])
+    assert.deepEqual(run([line(), cmd('Line.SW.Enabled=No')]), ['line.sw'])
+    assert.deepEqual(run([line(), cmd('line.sw.enabled=n'), cmd('line.sw.enabled=y')]), [])
+    // Enabling an element does not close a terminal that a command opened.
+    assert.deepEqual(run([line(), cmd('open', { '!TARGET': 'line.sw', term: '1' }), cmd('disable', { '!TARGET': 'line.sw' }),
+        cmd('enable', { '!TARGET': 'line.sw' })]), ['line.sw'])
+    // A later edit of a switch control's state works like an open or close command.
+    const control = { object: 'swtcontrol', name: 'ctl', switchedobj: 'line.sw', switchedterm: '1', state: 'closed' }
+    assert.deepEqual(run([line(), control, cmd('edit', { '!TARGET': 'swtcontrol.ctl', state: 'open' })]), ['line.sw'])
+    assert.deepEqual(run([line(), control, cmd('swtcontrol.ctl.state=open')]), ['line.sw'])
+    assert.deepEqual(run([line(), { ...control, state: 'open' }, cmd('swtcontrol.ctl.state=c')]), [])
+    // Commands that do not set these properties change nothing.
+    assert.deepEqual(run([line(), cmd('edit', { '!TARGET': 'line.sw', length: '2' }), cmd('set', { voltagebases: '[12.47]' }), cmd('solve')]), [])
+})
+
+test('the iowa240c2 public feeders disable five more circuit breakers with element.enabled= commands', () => {
+    for (const file of ['iowa240c2_working_coords.clean.omd', 'iowa240c2_workingOnm.clean.dss.omd']) {
+        const omd = JSON.parse(fs.readFileSync(path.join(__dirname, '../omf/static/publicFeeders', file), 'utf8'))
+        const graph = new FeatureGraph()
+        Object.entries(omd.tree).forEach(([key, props]) => graph.insertObservable(new Feature({ type: 'Feature',
+            geometry: { type: 'Point', coordinates: [null, null] }, properties: { treeKey: key, treeProps: props } })))
+        const open = getOpenDssElements(graph.getObservables())
+        const lines = Object.values(omd.tree).filter(props => props.from && isOpenDssLine(props, open)).map(props => props.name).sort()
+        assert.deepEqual(lines, ['cb_101', 'cb_102', 'cb_201', 'cb_202', 'cb_204', 'cb_301', 'cb_302', 'cb_303'], file)
+        // Their own settings disable only the three tie switches. The commands also disable the three feeder breakers and two others.
+        assert.deepEqual(Object.values(omd.tree).filter(props => props.from && isOpenDssLine(props)).map(props => props.name).sort(),
+            ['cb_102', 'cb_204', 'cb_303'], file)
+    }
+})
+
 test('the iowa240 public feeder has exactly its three disabled tie switches open', () => {
     const omd = JSON.parse(fs.readFileSync(path.join(__dirname, '../omf/static/publicFeeders/iowa240_in_Florida.omd'), 'utf8'))
-    const open = Object.values(omd.tree).filter(props => isOpenDssLine(props, new Set()) || isOpenGridlabdDevice(props))
+    const open = Object.values(omd.tree).filter(props => isOpenDssLine(props) || isOpenGridlabdDevice(props))
     assert.deepEqual(open.map(props => props.name).sort(), ['cb_102', 'cb_204', 'cb_303'])
 })
 

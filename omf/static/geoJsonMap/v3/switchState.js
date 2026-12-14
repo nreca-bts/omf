@@ -55,21 +55,36 @@ function isDssOpenWord(value) {
 }
 
 /**
- * - Find the elements of an OpenDSS circuit that the circuit's own commands and switch controls leave open, as "<class>.<name>" in lower case. The
- *   rules below match what OpenDSSDirect.py 0.9.4 (DSS C-API 0.14.5) does with a line between a source and a load:
+ * - Find the elements of an OpenDSS circuit that the circuit's own settings, commands and switch controls leave open or out of service, as
+ *   "<class>.<name>" in lower case. The rules below match what OpenDSSDirect.py 0.9.4 (DSS C-API 0.14.5) does with a line between a source and a
+ *   load. Commands run in file order, which is the order of the OMD keys:
+ *   - "enabled=no" on an element takes it out of service. So do a later "disable <element>", "edit <element> enabled=no" or
+ *     "<element>.enabled=no" command, and the matching "enable" or "enabled=yes" puts it back
  *   - "open <element> <terminal>" opens the element, and a later "close" closes it again. A command that names one conductor leaves the others
- *     connected, so it does not open the element. Commands run in file order, which is the order of the OMD keys
- *   - A SwtControl acts on its switchedobj. Its "state" works like a command at its place in the file. Without a state, a "normal" or, failing that,
- *     an "action" of open keeps the element open even after a later close command, while one of closed does not close an opened element
+ *     connected, so it does not open the element. Enabling an element does not close it
+ *   - A SwtControl acts on its switchedobj. Its "state", including one set later by an edit or "<control>.state=" command, works like an open or
+ *     close command at its place in the file. Without a state, a "normal" or, failing that, an "action" of open keeps the element open even after a
+ *     later close command, while one of closed does not close an opened element. Later edits of "normal" or "action" are not read
  *   - Fuse, Recloser and Relay states are not read. That engine left the line dead for some fuse and recloser settings whose state was closed, so the
  *     editor does not guess what they do
  * @param {Array} features - Feature instances in OMD key order
- * @returns {Set} names of open elements
+ * @returns {Set} names of open or disabled elements
  */
 function getOpenDssElements(features) {
     const open = new Set();
     const normallyOpen = new Set();
+    const disabled = new Map();
+    const controls = new Map();
     const target = name => String(name ?? '').trim().toLowerCase();
+    const setState = (element, state) => isDssOpenWord(state) ? open.add(element) : open.delete(element);
+    // - An edit command, or the "<class>.<name>.<property>=<value>" form, that sets a property of an element
+    const edit = (element, property, value) => {
+        if (property === 'enabled') {
+            disabled.set(element, isDssNo(value));
+        } else if (property === 'state' && controls.has(element)) {
+            setState(controls.get(element), value);
+        }
+    };
     for (const feature of features) {
         // - The feeder's "omd" feature holds metadata and has no treeProps
         if (!feature.hasProperty('treeProps', 'meta')) {
@@ -80,43 +95,58 @@ function getOpenDssElements(features) {
         if (object === '!cmd') {
             // - FeatureGraph moves a command's text from "name" to "CMD_command"
             const command = String(props.CMD_command ?? props.name ?? '').trim().toLowerCase();
-            if (!['open', 'close'].includes(command) || !props.hasOwnProperty('!TARGET')) {
-                continue;
-            }
             const element = target(props['!TARGET']);
-            if (command === 'open') {
+            if (!props.hasOwnProperty('!TARGET')) {
+                const assignment = /^(.+)\.([^.=\s]+)\s*=\s*(\S+)$/.exec(command);
+                if (assignment !== null) {
+                    edit(assignment[1], assignment[2], assignment[3]);
+                }
+            } else if (command === 'open') {
                 if (props.cond === undefined || String(props.cond).trim() === '0') {
                     open.add(element);
                 }
-            } else {
+            } else if (command === 'close') {
                 open.delete(element);
-            }
-        } else if (object === 'swtcontrol' && props.hasOwnProperty('switchedobj')) {
-            const element = target(props.switchedobj);
-            if (props.hasOwnProperty('state')) {
-                if (isDssOpenWord(props.state)) {
-                    open.add(element);
-                } else {
-                    open.delete(element);
+            } else if (['enable', 'disable'].includes(command)) {
+                disabled.set(element, command === 'disable');
+            } else if (command === 'edit') {
+                for (const property of ['enabled', 'state']) {
+                    if (props.hasOwnProperty(property)) {
+                        edit(element, property, props[property]);
+                    }
                 }
+            }
+            continue;
+        }
+        // - An element defined with "new", which the OMD stores as its class and name
+        const element = `${object}.${target(props.name)}`;
+        if (props.hasOwnProperty('enabled')) {
+            disabled.set(element, isDssNo(props.enabled));
+        }
+        if (object === 'swtcontrol' && props.hasOwnProperty('switchedobj')) {
+            const switched = target(props.switchedobj);
+            controls.set(element, switched);
+            if (props.hasOwnProperty('state')) {
+                setState(switched, props.state);
             } else if (isDssOpenWord(props.normal ?? props.action)) {
-                normallyOpen.add(element);
+                normallyOpen.add(switched);
             }
         }
     }
-    return new Set([...open, ...normallyOpen]);
+    return new Set([...open, ...normallyOpen, ...[...disabled].filter(([, off]) => off).map(([element]) => element)]);
 }
 
 /**
  * - Whether an OpenDSS line, switch or other two-terminal element is out of service: disabled with "enabled=no", or opened by a command or switch
  *   control
  * @param {Object} props - the treeProps of a line feature
- * @param {Set} openElements - from getOpenDssElements()
+ * @param {Set} [openElements] - from getOpenDssElements() for the whole circuit, which also covers the line's own "enabled" setting and any later
+ *  command that changes it. Without it, only the line's own "enabled" setting is read
  * @returns {boolean}
  */
-function isOpenDssLine(props, openElements) {
-    if (props.hasOwnProperty('enabled') && isDssNo(props.enabled)) {
-        return true;
+function isOpenDssLine(props, openElements = null) {
+    if (openElements === null) {
+        return props.hasOwnProperty('enabled') && isDssNo(props.enabled);
     }
     const element = `${String(props.object ?? '').trim()}.${String(props.name ?? '').trim()}`.toLowerCase();
     return openElements.has(element);
