@@ -95,9 +95,39 @@ def _run_test_subprocess(module):
 	return result, perf_counter() - started_at
 
 
-def run_all_tests(parallel_modules=()):
-	'''Run every discovered test, optionally isolating selected modules in subprocesses.'''
+def _run_in_process(mod, misfires):
+	'''Run one module's tests here, recording a failure instead of stopping.'''
+	print(f'!!!!! NOW TESTING {mod} !!!!!', flush=True)
+	started_at = perf_counter()
+	try:
+		run_tests_on_module(mod)
+	except:
+		misfires.append(mod)
+		traceback.print_exc()
+	finally:
+		print(f'{mod} took {perf_counter() - started_at:.2f}s', flush=True)
+
+
+def run_named_tests(modules):
+	'''Run the named modules' tests in the given order and report every failure, so one failure does not hide the next.'''
+	misfires = []
+	for mod in dict.fromkeys(modules):
+		_run_in_process(mod, misfires)
+	_print_header('failed tests report')
+	print(f'Number of tests failed: {len(misfires)} of {len(dict.fromkeys(modules))}', flush=True)
+	print(misfires, flush=True)
+	if misfires:
+		sys.exit(1)
+
+
+def run_all_tests(parallel_modules=(), excluded_modules=()):
+	'''Run every discovered test, optionally isolating selected modules in subprocesses and leaving out excluded ones.'''
 	all_testable_mods, untested_models, import_failures = get_all_testable_modules()
+	excluded = list(dict.fromkeys(excluded_modules))
+	unknown = set(excluded).difference(all_testable_mods)
+	if unknown:
+		raise ValueError('Excluded modules must be discovered tests: ' + ', '.join(sorted(unknown)))
+	all_testable_mods = [mod for mod in all_testable_mods if mod not in excluded]
 	selected = list(dict.fromkeys(parallel_modules))
 	unknown = set(selected).difference(all_testable_mods)
 	if unknown:
@@ -112,15 +142,7 @@ def run_all_tests(parallel_modules=()):
 		for mod in all_testable_mods:
 			if mod in background:
 				continue
-			print(f'!!!!! NOW TESTING {mod} !!!!!', flush=True)
-			started_at = perf_counter()
-			try:
-				run_tests_on_module(mod)
-			except:
-				misfires.append(mod)
-				traceback.print_exc()
-			finally:
-				print(f'{mod} took {perf_counter() - started_at:.2f}s', flush=True)
+			_run_in_process(mod, misfires)
 
 		for mod, future in background.items():
 			print(f'!!!!! NOW TESTING {mod} !!!!!', flush=True)
@@ -140,8 +162,9 @@ def run_all_tests(parallel_modules=()):
 	print(f'Number of tests failed: {len(misfires)}', flush=True)
 	print(misfires, flush=True)
 	_print_header('untested modules report')
-	print(f'Number of untested modules: {len(IGNORE_FILES) + len(untested_models) + len(import_failures)}', flush=True)
+	print(f'Number of untested modules: {len(IGNORE_FILES) + len(excluded) + len(untested_models) + len(import_failures)}', flush=True)
 	print('Skipped on purpose:', IGNORE_FILES, flush=True)
+	print('Excluded with --exclude:', excluded, flush=True)
 	print('Models with no _tests():', untested_models, flush=True)
 	print('Modules that failed to import:', import_failures, flush=True)
 	if len(misfires) > 0:
@@ -150,22 +173,26 @@ def run_all_tests(parallel_modules=()):
 if __name__ == '__main__':
 	import argparse
 
-	parser = argparse.ArgumentParser(description='Check an OMF installation, test one module, or run the full suite.')
-	parser.add_argument('module', nargs='?', help='Dotted OMF module name, such as omf.models.modelSkeleton')
+	parser = argparse.ArgumentParser(description='Check an OMF installation, test some modules, or run the full suite.')
+	parser.add_argument('module', nargs='*', help='Dotted OMF module names, such as omf.models.modelSkeleton. Give none to run the full suite.')
 	parser.add_argument('--smoke', nargs='?', const='basic', choices=('basic', 'solvers'),
 		help='Check a model and OpenDSS. Use --smoke solvers to also require GridLAB-D and SPLAT on Ubuntu.')
 	parser.add_argument('--parallel-module', action='append', default=[],
 		help='Queue this discovered module for an isolated worker (repeat in priority order).')
+	parser.add_argument('--exclude', action='append', default=[],
+		help='Leave this discovered module out of the full suite (repeat for several).')
 	args = parser.parse_args()
 	if args.smoke:
-		if args.module or args.parallel_module:
+		if args.module or args.parallel_module or args.exclude:
 			parser.error('--smoke runs separately from module and full-suite tests.')
 		run_smoke_tests(system_solvers=args.smoke == 'solvers')
-	elif args.module is None:
-		run_all_tests(args.parallel_module)
-	elif args.parallel_module:
-		parser.error('--parallel-module applies only when running the full suite.')
-	elif args.module.startswith('omf.'):
-		run_tests_on_module(args.module)
+	elif not args.module:
+		run_all_tests(args.parallel_module, args.exclude)
+	elif args.parallel_module or args.exclude:
+		parser.error('--parallel-module and --exclude apply only when running the full suite.')
+	elif not all(mod.startswith('omf.') for mod in args.module):
+		parser.error('modules must be dotted names beginning with omf.')
+	elif len(args.module) == 1:
+		run_tests_on_module(args.module[0])
 	else:
-		parser.error('module must be a dotted name beginning with omf.')
+		run_named_tests(args.module)
