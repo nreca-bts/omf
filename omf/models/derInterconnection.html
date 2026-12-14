@@ -454,6 +454,21 @@
 			$(".firstTab").css('display', 'block');
 		</script>
 
+		{% if allOutputDataDict.impactMap %}
+		<p class="reportTitle" style="page-break-before:always">Impact Map</p>
+		<div class="tightContent">
+			<p style="padding:8px;">Choose a column in Result overlay, in the map's layer list. derVoltageImpact.csv colors nodes by their voltage flicker when the DER trips (the largest phase change, as in the flicker table, positive for a drop) and by their node-average per-unit voltage with the DER on and off, at peak and minimum load. derFaultCurrentImpact.csv colors links by the largest change the DER makes to their fault current over both load conditions and every fault at the POI, with the currents of that case. The map opens on the peak load flicker.</p>
+			<div id="impactMap"></div>
+			<script>
+				const impactFrame = document.createElement('iframe')
+				impactFrame.style = 'width:1000px; height:800px; border-radius:8px;'
+				document.getElementById('impactMap').appendChild(impactFrame)
+				impactFrame.contentWindow.document.open()
+				impactFrame.contentWindow.document.write(allOutputData.impactMap)
+				impactFrame.contentWindow.document.close()
+			</script>
+		</div>
+		{% endif %}
 		<!-- Tables-->
 		<p class="reportTitle" style="page-break-before:always">Maximum and Minimum Node-Average Voltages</p>
 		<div class="content tableContainer">

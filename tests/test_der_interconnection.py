@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -92,3 +94,40 @@ class InterconnectionTests(unittest.TestCase):
         self.tree['1']['voltage_A'] = '7190'
         with self.assertRaisesRegex(ValueError, 'balanced three-phase'):
             self.study()
+
+    def test_impact_overlays_follow_the_flicker_and_fault_tables(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(model, '_draw_plot') as plot:
+            Path(folder, 'example.omd').write_text(json.dumps(dict(tree=self.tree)))
+            plot.return_value.savefig.side_effect = lambda file: Path(file).touch()
+            result = model.work(folder, self.inputs)
+            read = lambda name: list(csv.DictReader(io.StringIO(Path(folder, name).read_text())))
+            nodes, links = read('derVoltageImpact.csv'), read('derFaultCurrentImpact.csv')
+            Path(folder, 'allInputData.json').write_text(json.dumps(dict(self.inputs, modelType=model.modelName)))
+            Path(folder, 'allOutputData.json').write_text(json.dumps(result))
+            page = model.__neoMetaModel__.renderTemplate(folder)
+        self.assertIn('Impact Map', page)
+        self.assertIn('allOutputData.impactMap', page)
+        names = {ob['name'] for ob in self.tree.values()}
+        self.assertLessEqual({'grid', 'bus', 'poi', 'm'}, {row['name'] for row in nodes})
+        self.assertLessEqual({row['name'] for row in nodes}, names)
+        self.assertEqual({row['name'] for row in links}, {'reg', 'breaker', 'step'})
+        # The flicker columns hold each node's largest phase change in the flicker table.
+        for row in nodes:
+            for load in ('Peak', 'Min'):
+                changes = [v[1] for v in result['flickerViolations'] if v[0].split(' ')[0] == row['name'] and v[2] == load + ' Load']
+                largest = max(changes, key=abs)
+                self.assertAlmostEqual(float(row[f'{load.lower()} load flicker when DER trips (%)']), largest, places=4)
+                for der in ('on', 'off'):
+                    self.assertTrue(0.9 < float(row[f'{load.lower()} load DER {der} pu']) < 1.1)
+        poi = next(row for row in nodes if row['name'] == 'poi')
+        self.assertNotEqual(float(poi['peak load DER on pu']), float(poi['peak load DER off pu']))
+        # The fault current columns hold each link's largest change in the fault current table, with that case's currents.
+        for row in links:
+            cases = [v for v in result['faultCurrentViolations'] if v[3] == row['name']]
+            worst = max(cases, key=lambda v: v[6])
+            self.assertAlmostEqual(float(row['fault current change (%)']), worst[6], places=4)
+            self.assertAlmostEqual(float(row['DER off fault current (A)']), worst[4], places=4)
+            self.assertAlmostEqual(float(row['DER on fault current (A)']), worst[5], places=4)
+        self.assertGreater(max(float(row['fault current change (%)']) for row in links), 0)
+        for name in ('derVoltageImpact.csv', 'derFaultCurrentImpact.csv', 'peak load flicker when DER trips (%)'):
+            self.assertIn(name, result['impactMap'])
