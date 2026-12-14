@@ -1094,14 +1094,23 @@ class _CimReader:
         if not (control and _flag(data.get('controlEnabled'), 'true') and _flag(control.get('enabled'), 'true')
                 and _enum(control.get('mode') or 'voltage') == 'voltage'):
             return
-        # OpenDSS regulates on a potential-transformer secondary, usually 120 V. CIMHub and the OpenDSS
-        # export give targetValue on that base; a larger value is primary volts.
-        target = _number(control.get('targetValue'), 'targetValue', positive=True) / self.kv_unit / 1000
-        band = _number(control.get('targetDeadband', 0), 'targetDeadband') / self.kv_unit / 1000
+        monitored = winding
+        for end, (other, number) in self.ends.items():
+            if other is item and self.fields(end).get('Terminal') == control.get('Terminal'):
+                monitored = number
+        # OpenDSS regulates a phase-to-neutral voltage on a potential-transformer secondary, usually 120 V.
+        # CIMHub and the OpenDSS export give targetValue on that base; a larger value is the primary voltage,
+        # which on a three-phase end may be line to line. Values are in the file's voltage unit.
+        volts = 1000 * self.kv_unit
+        target = _number(control.get('targetValue'), 'targetValue', positive=True) * volts
+        band = _number(control.get('targetDeadband', 0), 'targetDeadband') * volts
         ratio = _number(data['ptRatio'], 'ptRatio', positive=True) if data.get('ptRatio') else None
         if target > 300:
             if ratio is None:
                 raise ImportProblem(f'{label} needs ptRatio to convert its targetValue to the 120 V base.')
+            rated = item['windings'][monitored - 1]['kv'] * 1000
+            if item['phases'] == 3 and abs(math.log(target / rated)) < abs(math.log(target * _SQRT3 / rated)):
+                target, band = target / _SQRT3, band / _SQRT3
             target, band = target / ratio, band / ratio
         props = {'vreg': _fmt(target), 'band': _fmt(band)}
         if ratio:
@@ -1117,10 +1126,6 @@ class _CimReader:
             props['tapdelay'] = _fmt(_number(data['subsequentDelay'], 'subsequentDelay'))
         if _flag(control.get('reversible'), 'false'):
             props['reversible'] = 'yes'
-        monitored = winding
-        for end, (other, number) in self.ends.items():
-            if other is item and self.fields(end).get('Terminal') == control.get('Terminal'):
-                monitored = number
         if monitored != winding:
             props['tapwinding'] = str(winding)
         if item['phases'] == 3 and control.get('monitoredPhase'):

@@ -192,6 +192,16 @@ new load.h120 bus1=m.1 phases=1 kv=0.12 kw=2 kvar=0.5
 new load.ab bus1=p.2.3 phases=1 kv=12.47 kw=20 kvar=5 conn=delta
 set voltagebases=[12.47, 0.24]
 '''
+# A 12.47 kV gang-operated three-phase regulator holding 124 V on a 120 V base at its output.
+GANG_REGULATOR = '''new circuit.reg basekv=12.47 bus1=src phases=3
+new linecode.ohl nphases=3 r1=0.3 x1=0.6 r0=0.6 x0=1.8 c1=0 c0=0 units=km
+new line.l1 bus1=src bus2=p phases=3 linecode=ohl length=1 units=km
+new transformer.reg phases=3 windings=2 buses=[p, r] conns=[wye, wye] kvs=[12.47, 12.47] kvas=[5000, 5000] xhl=0.01 %rs=[0.005, 0.005]
+new regcontrol.reg transformer=reg winding=2 vreg=124 band=2 ptratio=60
+new line.l2 bus1=r bus2=e phases=3 linecode=ohl length=8 units=km
+new load.e bus1=e phases=3 kv=12.47 kw=3000 kvar=1000
+set voltagebases=[12.47]
+'''
 # A 12.47 kV : 480 V delta-wye transformer built from a catalog entry (xfmrcode), which the OpenDSS CIM100
 # export writes as a TransformerTank with TransformerEndInfo, ShortCircuitTest and NoLoadTest records.
 TANK = '''new circuit.tank basekv=12.47 bus1=src phases=3
@@ -399,14 +409,7 @@ edit load.670a model=8 zipv=[0.3 0.3 0.4 0.2 0.3 0.5 0]''')
     def test_three_phase_regulators_keep_their_tap_range(self):
         # The OpenDSS export gives a three-phase tap changer's neutralU line to neutral while its ratedU is
         # line to line. Read as a ratio, that would scale every tap of a gang-operated regulator by 1/sqrt(3).
-        reference = native('''new circuit.reg basekv=12.47 bus1=src phases=3
-new linecode.ohl nphases=3 r1=0.3 x1=0.6 r0=0.6 x0=1.8 c1=0 c0=0 units=km
-new line.l1 bus1=src bus2=p phases=3 linecode=ohl length=1 units=km
-new transformer.reg phases=3 windings=2 buses=[p, r] conns=[wye, wye] kvs=[12.47, 12.47] kvas=[5000, 5000] xhl=0.01 %rs=[0.005, 0.005]
-new regcontrol.reg transformer=reg winding=2 vreg=124 band=2 ptratio=60
-new line.l2 bus1=r bus2=e phases=3 linecode=ohl length=8 units=km
-new load.e bus1=e phases=3 kv=12.47 kw=3000 kvar=1000
-set voltagebases=[12.47]''')
+        reference = native(GANG_REGULATOR)
         xml = export_cim100(reference).decode()
         self.assertIn('neutralU>7199.5579<', xml)
         xml = re.sub(r'<cim:TapChanger.step>\d+<', '<cim:TapChanger.step>0<', xml)
@@ -417,6 +420,62 @@ set voltagebases=[12.47]''')
         self.assertGreater(winding_taps(reference)['reg'], 1.02)
         self.assertEqual(winding_taps(imported), winding_taps(reference))
         self.compare(imported, reference, 5e-4)
+
+    def test_regulator_targets_in_primary_volts(self):
+        # The same 124 V target and 2 V band given on the primary as phase-to-neutral volts (times the PT
+        # ratio 60) and as line-to-line volts (times 60 and sqrt 3) must give the same regulator control.
+        reference = native(GANG_REGULATOR)
+        xml = re.sub(r'<cim:TapChanger.step>\d+<', '<cim:TapChanger.step>0<', export_cim100(reference).decode())
+        for case, scale in (('phase to neutral', 60), ('line to line', 60 * 3 ** .5)):
+            with self.subTest(case=case):
+                primary = edit_record(xml, 'TapChangerControl', 'reg_Ctrl', 'targetValue>124<', f'targetValue>{124 * scale}<')
+                primary = edit_record(primary, 'TapChangerControl', 'reg_Ctrl', 'targetDeadband>2<',
+                                      f'targetDeadband>{2 * scale}<')
+                omd = feederImport.convert('.xml', primary.encode())
+                control = next(row for row in omd['tree'].values() if row['object'] == 'regcontrol')
+                self.assertAlmostEqual(float(control['vreg']), 124, places=6)
+                self.assertAlmostEqual(float(control['band']), 2, places=6)
+                imported = solve(omd)
+                self.assertEqual(winding_taps(imported), winding_taps(reference))
+
+    def test_regulators_in_kv_based_cim_files(self):
+        # The kV-based CIM example with a three-phase regulator between its line and its load. Voltages are in
+        # kV and power in MW and MVA; the target is 124 V on 120 V with a PT ratio of 60, given in primary
+        # line-to-line kV.
+        nodes = re.sub(r'(<cim:Terminal.ConductingEquipment rdf:resource="#_load"/>\s*'
+                       r'<cim:Terminal.ConnectivityNode rdf:resource=")#_end"', r'\1#_reg"', CIM.decode())
+        ends = ''.join(f'''<cim:Terminal rdf:ID="_t{4 + n}"><cim:Terminal.ConductingEquipment rdf:resource="#_xf"/>
+<cim:Terminal.ConnectivityNode rdf:resource="#{node}"/><cim:ACDCTerminal.sequenceNumber>{n}</cim:ACDCTerminal.sequenceNumber>
+</cim:Terminal><cim:PowerTransformerEnd rdf:ID="_e{n}"><cim:PowerTransformerEnd.PowerTransformer rdf:resource="#_xf"/>
+<cim:TransformerEnd.Terminal rdf:resource="#_t{4 + n}"/><cim:TransformerEnd.endNumber>{n}</cim:TransformerEnd.endNumber>
+<cim:TransformerEnd.BaseVoltage rdf:resource="#_base"/><cim:PowerTransformerEnd.ratedU>12.47</cim:PowerTransformerEnd.ratedU>
+<cim:PowerTransformerEnd.connectionKind rdf:resource="http://iec.ch/TC57/2013/CIM-schema-cim16#WindingConnection.Y"/>
+<cim:PowerTransformerEnd.ratedS>5</cim:PowerTransformerEnd.ratedS><cim:PowerTransformerEnd.r>0.01</cim:PowerTransformerEnd.r>
+<cim:PowerTransformerEnd.x>0.02</cim:PowerTransformerEnd.x></cim:PowerTransformerEnd>''' for n, node in ((1, '_end'), (2, '_reg')))
+        fields = {'RatioTapChanger.stepVoltageIncrement': .625, 'TapChanger.highStep': 16, 'TapChanger.lowStep': -16,
+                  'TapChanger.neutralStep': 0, 'TapChanger.step': 0, 'TapChanger.ptRatio': 60}
+        regulator = f'''<cim:ConnectivityNode rdf:ID="_reg"><cim:IdentifiedObject.name>regulated</cim:IdentifiedObject.name>
+</cim:ConnectivityNode><cim:PowerTransformer rdf:ID="_xf"><cim:IdentifiedObject.name>reg</cim:IdentifiedObject.name>
+</cim:PowerTransformer>{ends}<cim:RatioTapChanger rdf:ID="_rtc"><cim:IdentifiedObject.name>reg</cim:IdentifiedObject.name>
+<cim:RatioTapChanger.TransformerEnd rdf:resource="#_e2"/><cim:TapChanger.TapChangerControl rdf:resource="#_ctl"/>
+{''.join(f'<cim:{field}>{value}</cim:{field}>' for field, value in fields.items())}</cim:RatioTapChanger>
+<cim:TapChangerControl rdf:ID="_ctl"><cim:RegulatingControl.Terminal rdf:resource="#_t6"/>
+<cim:RegulatingControl.mode rdf:resource="http://iec.ch/TC57/2013/CIM-schema-cim16#RegulatingControlModeKind.voltage"/>
+<cim:RegulatingControl.targetValue>{124 * 60 * 3 ** .5 / 1000}</cim:RegulatingControl.targetValue>
+<cim:RegulatingControl.targetDeadband>{2 * 60 * 3 ** .5 / 1000}</cim:RegulatingControl.targetDeadband>
+</cim:TapChangerControl></rdf:RDF>'''
+        omd = feederImport.convert('.xml', nodes.replace('</rdf:RDF>', regulator).encode())
+        control = next(row for row in omd['tree'].values() if row['object'] == 'regcontrol')
+        self.assertEqual(control['ptratio'], '60')
+        self.assertAlmostEqual(float(control['vreg']), 124, places=6)
+        self.assertAlmostEqual(float(control['band']), 2, places=6)
+        imported = solve(omd)
+        self.assertTrue(imported.Solution.Converged())
+        self.assertAlmostEqual(-imported.Circuit.TotalPower()[0], 150, delta=.5)
+        # 124 V on 120 V is 1.033 pu; the 2 V band allows 1.025 to 1.042 pu at the regulated bus.
+        self.assertTrue(1.02 < winding_taps(imported)['reg'] < 1.045)
+        imported.Circuit.SetActiveBus('regulated')
+        self.assertTrue(all(1.024 < value < 1.042 for value in imported.Bus.puVmagAngle()[::2]))
 
     def test_ieee123_cim100_export_imports_and_matches_the_native_solution(self):
         # The repo's IEEE 123 circuit without its generator: a gang-operated three-phase regulator, single-
