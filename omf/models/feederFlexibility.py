@@ -42,9 +42,12 @@ _DEFAULTS = {
 	# 2011 American Control Conference: capacitor banks are typically designed for 40,000-50,000 switching cycles,
 	# an average of 6-7 a day. The tap limit is a planning assumption, not a standard value.
 	'vvoCapOps': '6', 'vvoTapOps': '30', 'vvoMaxMinutes': '10',
+	# Where the voltage limits apply: load terminals, or also every bus node (line to neutral).
+	'vvoVoltageAt': 'loads',
 }
 # The service voltage limits default to ANSI C84.1 Range A for 120-600 V service, 114-126 V on a 120 V base (0.95-1.05 pu).
 _STUDIES = {'scenarios': 'Scenario comparison', 'vvo': 'Volt-VAR optimization'}
+_VOLTAGE_AT = {'loads': 'Load terminals', 'nodes': 'Load terminals and bus nodes'}
 # A year of 15-minute steps.
 _MAX_STEPS = 366 * 96
 _LOADS = {'native': 'As modeled', 'power': 'Constant power', 'current': 'Constant current',
@@ -101,6 +104,8 @@ def _settings(inputs):
 		raise ValueError('Choose feeder demand or losses as the optimization objective.')
 	if values['vvoDerControl'] not in vvo.DER_CONTROLS:
 		raise ValueError('Choose an inverter reactive power control.')
+	if values['vvoVoltageAt'] not in _VOLTAGE_AT:
+		raise ValueError('Choose where the voltage limits apply: load terminals, or load terminals and bus nodes.')
 	number('vvoStepMinutes', 1, 60, True)
 	if 1440 % values['vvoStepMinutes']:
 		raise ValueError('Choose a time step that divides one day, such as 15, 30 or 60 minutes.')
@@ -275,7 +280,8 @@ def _vvo(omd, settings, series):
 	"""Run the volt-VAR search and add the costs of energy and the billing peak."""
 	loads, ders, stepHours, source = series
 	commands, names = _commands(omd)
-	study = vvo.Study(commands, settings['loadModel'], settings['pExponent'], settings['qExponent'], settings['minPU'], settings['maxPU'])
+	study = vvo.Study(commands, settings['loadModel'], settings['pExponent'], settings['qExponent'], settings['minPU'], settings['maxPU'],
+		busNodes=settings['vvoVoltageAt'] == 'nodes')
 	output = study.run(loads, ders, stepHours, settings['vvoObjective'], settings['vvoDerControl'], settings['vvoCapOps'],
 		settings['vvoTapOps'], settings['vvoMaxMinutes'] * 60)
 	for case in (output['baseline'], output['optimized']):
@@ -296,9 +302,10 @@ def _vvo(omd, settings, series):
 def _vvoFiles(modelDir, output, omd):
 	"""Write the summary, the control schedule and each map object's voltages before and after, which the map shows."""
 	base, best = output['baseline'], output['optimized']
+	where = 'load terminal or bus node' if output.get('busNodes') else 'service'
 	labels = [('energyKWh', 'Feeder energy (kWh)'), ('peakKW', 'Peak demand (kW)'), ('lossKWh', 'Losses (kWh)'),
-		('cost', 'Energy and demand cost ($)'), ('violationSteps', 'Steps with a service voltage violation'),
-		('minPU', 'Lowest service voltage (pu)'), ('maxPU', 'Highest service voltage (pu)'),
+		('cost', 'Energy and demand cost ($)'), ('violationSteps', f'Steps with a {where} voltage violation'),
+		('minPU', f'Lowest {where} voltage (pu)'), ('maxPU', f'Highest {where} voltage (pu)'),
 		('maxLoadingPct', 'Highest line or transformer loading (% of normal rating)'),
 		('overloadSteps', 'Steps with a line or transformer above its normal rating'),
 		('excessSteps', 'Steps loading a line or transformer above its rating and the baseline'),

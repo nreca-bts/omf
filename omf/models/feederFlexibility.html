@@ -88,7 +88,7 @@
 				<input type="text" name="derSite" id="derSite" value="{{inputs.derSite}}" placeholder="Largest enabled load">
 			</div>
 			<p class="inputSectionHeader">Volt-VAR optimization</p>
-			<p class="note screening">A screening study. It searches regulator taps, capacitor states and inverter reactive power one time step at a time with OpenDSS power flows. The search is a heuristic and does not prove the schedule optimal. It keeps the service voltage limits above at every load terminal, tap ranges, the daily operation limits below and IEEE 1547 Category B reactive power limits, and it does not lower the objective by loading a line or transformer above its normal rating (or above the feeder's own controls' loading where that is higher). Without a load period file, it repeats the representative day over the billing period at one-hour steps. These settings apply only when Study is Volt-VAR optimization.</p>
+			<p class="note screening">A screening study. It searches regulator taps, capacitor states and inverter reactive power one time step at a time with OpenDSS power flows. The search is a heuristic and does not prove the schedule optimal. It keeps the service voltage limits above at every load terminal (and, if chosen below, at every bus node), tap ranges, the daily operation limits below and IEEE 1547 Category B reactive power limits, and it does not lower the objective by loading a line or transformer above its normal rating (or above the feeder's own controls' loading where that is higher). Without a load period file, it repeats the representative day over the billing period at one-hour steps. These settings apply only when Study is Volt-VAR optimization.</p>
 			<div class="shortInput">
 				<label for="vvoObjective">Objective</label>
 				<select id="vvoObjective" name="vvoObjective">
@@ -102,6 +102,14 @@
 				<select id="vvoDerControl" name="vvoDerControl">
 					{% for key, name in [('fixedQ', 'Scheduled reactive power'), ('voltVar', 'Volt-VAR reference voltage'), ('none', 'As modeled')] %}
 					<option value="{{key}}" {% if inputs.get('vvoDerControl', 'fixedQ') == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="vvoVoltageAt" class="tooltip">Voltage limits apply at<span class="classic">Load terminals: each load's service voltage, line to line for delta loads and line to neutral for wye loads. Load terminals and bus nodes: also each phase node of every bus but the source, line to neutral on its bus's voltage base; use it only for a four-wire wye feeder, since on a three-wire delta feeder a node's voltage to ground is not a service voltage.</span></label>
+				<select id="vvoVoltageAt" name="vvoVoltageAt">
+					{% for key, name in [('loads', 'Load terminals'), ('nodes', 'Load terminals and bus nodes')] %}
+					<option value="{{key}}" {% if inputs.get('vvoVoltageAt', 'loads') == key %}selected{% endif %}>{{name}}</option>
 					{% endfor %}
 				</select>
 			</div>
@@ -125,10 +133,11 @@
 	{% set result = allOutputDataDict %}
 	{% if result.study == 'vvo' %}
 	{% set base, best = result.baseline, result.optimized %}
+	{% set where = 'load terminal and bus node' if result.busNodes else 'service' %}
 	<div id="output" class="flexStudy">
 		<p class="reportTitle">Volt-VAR optimization (screening study)</p>
 		<div class="content">
-			<p class="note screening">This is a heuristic screening study, not a proven-optimal volt-VAR optimization. Each step starts from the previous step's settings and keeps a change only when it lowers voltage violations, then line and transformer loading beyond the allowance, or the objective. It spends an operation on the objective only while enough operations remain that day to fall back on another schedule: the feeder's own controls, or a schedule that changes settings only to correct violations. The search runs with each and keeps the result with fewer voltage violations, then less loading beyond the allowance, then the lower objective; here it kept the one that falls back on {{'the feeder\'s own controls' if result.fallback == 'feeder controls' else 'violation corrections'}}. Voltage limits apply at load terminals only. Line and transformer loading is held within each one's normal rating as OpenDSS gives it, or within the feeder's own controls' loading at that step where that is higher, except where correcting a voltage violation raises it or the operation limits leave no setting within it.</p>
+			<p class="note screening">This is a heuristic screening study, not a proven-optimal volt-VAR optimization. Each step starts from the previous step's settings and keeps a change only when it lowers voltage violations, then line and transformer loading beyond the allowance, or the objective. It spends an operation on the objective only while enough operations remain that day to fall back on another schedule: the feeder's own controls, or a schedule that changes settings only to correct violations. The search runs with each and keeps the result with fewer voltage violations, then less loading beyond the allowance, then the lower objective; here it kept the one that falls back on {{'the feeder\'s own controls' if result.fallback == 'feeder controls' else 'violation corrections'}}. Voltage limits apply {{'at load terminals and at every bus node but the source, line to neutral' if result.busNodes else 'at load terminals only'}}. Line and transformer loading is held within each one's normal rating as OpenDSS gives it, or within the feeder's own controls' loading at that step where that is higher, except where correcting a voltage violation raises it or the operation limits leave no setting within it.</p>
 			{% if best.excessSteps %}
 			<p class="note flag">In {{best.excessSteps}} steps, the optimized schedule loads a line or transformer above its normal rating and above the feeder's own controls' loading: correcting a voltage violation raised it, or the operation limits left no setting within it. vvoSchedule.csv gives each step's highest loading.</p>
 			{% endif %}
@@ -139,7 +148,7 @@
 			<table>
 				<thead><tr><th>Measure</th><th>Feeder's own controls</th><th>Optimized</th><th>Change</th></tr></thead>
 				<tbody>
-				{% for key, label, fmt in [('energyKWh', 'Feeder energy, kWh', '{:,.1f}'), ('peakKW', 'Peak demand, kW', '{:,.2f}'), ('lossKWh', 'Losses, kWh', '{:,.1f}'), ('cost', 'Energy and demand cost, $', '{:,.2f}'), ('violationSteps', 'Steps with a voltage violation', '{:,}'), ('minPU', 'Lowest service voltage, pu', '{:.4f}'), ('maxPU', 'Highest service voltage, pu', '{:.4f}'), ('maxLoadingPct', 'Highest line or transformer loading, % of normal rating', '{:,.1f}'), ('overloadSteps', 'Steps with a line or transformer above its normal rating', '{:,}'), ('excessSteps', 'Steps loading a line or transformer above its rating and the baseline', '{:,}'), ('tapOps', 'Regulator tap operations', '{:,}'), ('capOps', 'Capacitor switching operations', '{:,}'), ('maxDailyTapOps', 'Most tap operations by a regulator in a day', '{:,}'), ('maxDailyCapOps', 'Most switching operations by a capacitor in a day', '{:,}')] %}
+				{% for key, label, fmt in [('energyKWh', 'Feeder energy, kWh', '{:,.1f}'), ('peakKW', 'Peak demand, kW', '{:,.2f}'), ('lossKWh', 'Losses, kWh', '{:,.1f}'), ('cost', 'Energy and demand cost, $', '{:,.2f}'), ('violationSteps', 'Steps with a voltage violation', '{:,}'), ('minPU', 'Lowest ' ~ where ~ ' voltage, pu', '{:.4f}'), ('maxPU', 'Highest ' ~ where ~ ' voltage, pu', '{:.4f}'), ('maxLoadingPct', 'Highest line or transformer loading, % of normal rating', '{:,.1f}'), ('overloadSteps', 'Steps with a line or transformer above its normal rating', '{:,}'), ('excessSteps', 'Steps loading a line or transformer above its rating and the baseline', '{:,}'), ('tapOps', 'Regulator tap operations', '{:,}'), ('capOps', 'Capacitor switching operations', '{:,}'), ('maxDailyTapOps', 'Most tap operations by a regulator in a day', '{:,}'), ('maxDailyCapOps', 'Most switching operations by a capacitor in a day', '{:,}')] %}
 				{% if key in best %}
 					<tr>
 						<td>{{label}}</td><td>{{fmt.format(base[key])}}</td>
@@ -177,7 +186,7 @@
 				vvoGraph('vvoDemandChart', 'Feeder demand (kW)', [
 					{name:"Feeder's own controls", data:vvoBase.demand, color:'#737e8c'},
 					{name:'Optimized', data:vvoBest.demand, color:'#216e46'}])
-				vvoGraph('vvoVoltageChart', 'Service voltage (pu)', [
+				vvoGraph('vvoVoltageChart', {{(where ~ ' voltage (pu)')|capitalize|tojson}}, [
 					{name:'Baseline lowest', data:vvoBase.minPU, color:'#737e8c'}, {name:'Baseline highest', data:vvoBase.maxPU, color:'#a7adb5'},
 					{name:'Optimized lowest', data:vvoBest.minPU, color:'#216e46'}, {name:'Optimized highest', data:vvoBest.maxPU, color:'#285d9a'}],
 					[allOutputData.minPULimit, allOutputData.maxPULimit])
@@ -186,9 +195,9 @@
 				vvoGraph('vvoDerChart', 'Optimized inverter reactive power (kvar)', allOutputData.ders.map(name => ({name, data:vvoBest.derKvar[name]})), [], true)
 			</script>
 		</div>
-		<p class="reportTitle">Map: service voltage before and after</p>
+		<p class="reportTitle">Map: {{where}} voltage before and after</p>
 		<div class="content">
-			<p class="note">Choose a column in Result overlay, in the map's layer list, to color the loads and buses. The overlay starts with each one's lowest service voltage under the optimized schedule. vvoVoltages.csv holds the same values.</p>
+			<p class="note">Choose a column in Result overlay, in the map's layer list, to color the loads and buses. The overlay starts with each one's lowest {{where}} voltage under the optimized schedule. vvoVoltages.csv holds the same values.</p>
 			<div id="vvoMap"></div>
 			<script>
 				const vvoFrame = document.createElement('iframe')

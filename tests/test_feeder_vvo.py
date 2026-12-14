@@ -15,7 +15,7 @@ from omf.solvers.opendss import dssConvert, flexibility, vvo
 PROFILE = [0.55, 0.51, 0.49, 0.48, 0.50, 0.57, 0.65, 0.73, 0.76, 0.74, 0.73, 0.71,
            0.72, 0.74, 0.78, 0.83, 0.90, 0.97, 1.00, 0.98, 0.92, 0.83, 0.72, 0.62]
 NEW_INPUTS = ('study', 'vvoObjective', 'vvoDerControl', 'vvoStepMinutes', 'vvoSeriesDataFileName',
-              'vvoSeriesFileName', 'vvoCapOps', 'vvoTapOps', 'vvoMaxMinutes')
+              'vvoSeriesFileName', 'vvoCapOps', 'vvoTapOps', 'vvoMaxMinutes', 'vvoVoltageAt')
 # A 1650 kVA inverter at the end of a long line raises its bus above 1.05 pu at full output and light load.
 DER_CIRCUIT = '''new object=circuit.test bus1=source phases=3 basekv=12.47 pu=1.02 mvasc3=2000 mvasc1=2000
 new object=line.main bus1=source bus2=b phases=3 r1=6 x1=6 r0=6 x0=6 c1=0 c0=0 normamps=999
@@ -184,6 +184,29 @@ new object=load.z bus1=b phases=3 kv=12.47 kw=1000 kvar=0 model=2'''
                 for kvar, der in zip(kvars, ders):
                     self.assertAlmostEqual(kvar, scale * der, delta=0.5)
 
+    def test_bus_nodes_are_checked_when_chosen(self):
+        # At 122 V the regulators' line drop compensation lifts their output bus rg60 above 1.05 pu at peak, while every load
+        # terminal stays within the limits. Checking bus nodes as well finds and removes that; the source bus is not checked.
+        commands = flexibility.circuit_commands(ieee13('122'))
+        loads, nodes = (vvo.Study(commands, loadModel='exponential', busNodes=busNodes) for busNodes in (False, True))
+        loadsOnly, withNodes = loads.run(PROFILE), nodes.run(PROFILE)
+        self.assertEqual((loadsOnly['busNodes'], withNodes['busNodes']), (False, True))
+        self.assertEqual(len(loads.services), 17)
+        self.assertEqual(loadsOnly['baseline']['violationSteps'], 0)
+        self.assertGreater(withNodes['baseline']['violationSteps'], 0)
+        self.assertGreater(withNodes['baseline']['maxPU'], 1.05)
+        self.assertEqual(withNodes['optimized']['violationSteps'], 0)
+        buses = {row['name']: row for row in withNodes['nodes'] if row['kind'] == 'bus'}
+        self.assertNotIn('sourcebus', buses)
+        self.assertNotIn('rg60', {row['name'] for row in loadsOnly['nodes']})
+        self.assertGreater(buses['rg60']['baselineMaxPU'], 1.05)
+        for name, row in buses.items():
+            self.assertGreaterEqual(row['optimizedMinPU'], 0.95 - 1e-6, name)
+            self.assertLessEqual(row['optimizedMaxPU'], 1.05 + 1e-6, name)
+        # The bus node checks are line to neutral on each bus's own base: the 0.48 kV transformer secondary 634 is near 1 pu.
+        self.assertTrue(0.9 < buses['634']['baselineMinPU'] < 1.1)
+        self.assertEqual({load for load, _, _ in nodes.services if load is not None}, {load for load, _, _ in loads.services})
+
     def test_category_b_curve(self):
         for pu, share in [(0.90, 0.44), (0.92, 0.44), (0.95, 0.22), (0.98, 0), (1.0, 0), (1.02, 0),
                           (1.05, -0.22), (1.08, -0.44), (1.10, -0.44)]:
@@ -228,6 +251,8 @@ class ModelTests(unittest.TestCase):
         page = lifecycle.renderTemplate(str(folder))
         self.assertIn('name="vvoCapOps" value="6"', page)
         self.assertIn('<option value="scenarios" selected', page)
+        self.assertIn('<option value="loads" selected', page)
+        self.assertEqual(model._settings(inputs)['vvoVoltageAt'], 'loads')
         lifecycle.heavyProcessing(folder, test_mode=True)
         output = json.loads((folder / 'allOutputData.json').read_text())
         self.assertEqual(len(output['summary']), 7)
@@ -291,6 +316,24 @@ class ModelTests(unittest.TestCase):
         lifecycle.heavyProcessing(folder, test_mode=True)
         self.assertFalse((folder / 'vvoVoltages.csv').exists())
 
+    def test_bus_node_limits_from_the_page_input(self):
+        folder, inputs = self.folder(ieee13('122'), study='vvo', loadModel='exponential', vvoVoltageAt='nodes')
+        page = lifecycle.renderTemplate(str(folder))
+        self.assertIn('<option value="nodes" selected', page)
+        lifecycle.heavyProcessing(folder, test_mode=True)
+        output = json.loads((folder / 'allOutputData.json').read_text())
+        self.assertTrue(output['busNodes'])
+        self.assertGreater(output['baseline']['violationSteps'], 0)
+        self.assertEqual(output['optimized']['violationSteps'], 0)
+        with (folder / 'vvoSummary.csv').open() as f:
+            summary = {row['measure']: row for row in csv.DictReader(f)}
+        self.assertGreater(float(summary['Highest load terminal or bus node voltage (pu)']['baseline']), 1.05)
+        self.assertIn('rg60', (folder / 'vvoVoltages.csv').read_text())
+        page = lifecycle.renderTemplate(str(folder))
+        self.assertIn('Highest load terminal and bus node voltage, pu', page)
+        self.assertIn('Voltage limits apply at load terminals and at every bus node', page)
+        self.assertIn('"Load terminal and bus node voltage (pu)"', page)
+
     def test_gridlabd_feeder_names_map_rows_by_object(self):
         omd = json.loads(Path(omf.omfDir, 'static', 'publicFeeders', 'ieee37fixed.omd').read_text())
         folder, inputs = self.folder(omd['tree'], study='vvo', vvoTapOps='4')
@@ -337,7 +380,7 @@ class ModelTests(unittest.TestCase):
     def test_invalid_vvo_inputs(self):
         for inputs in [dict(study='other'), dict(vvoObjective='cost'), dict(vvoDerControl='droop'),
                        dict(vvoStepMinutes='7'), dict(vvoStepMinutes='90'), dict(vvoCapOps='-1'),
-                       dict(vvoTapOps='1.5'), dict(vvoMaxMinutes='0')]:
+                       dict(vvoTapOps='1.5'), dict(vvoMaxMinutes='0'), dict(vvoVoltageAt='everywhere')]:
             with self.subTest(inputs=inputs), self.assertRaises(ValueError):
                 model._settings(inputs)
 

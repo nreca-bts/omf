@@ -66,7 +66,7 @@ def _score(metrics, objective):
 class Study:
 	"""One private OpenDSS circuit, compiled once and re-solved at each time step."""
 
-	def __init__(self, commands, loadModel='native', pExponent=0.8, qExponent=2, minPU=0.95, maxPU=1.05):
+	def __init__(self, commands, loadModel='native', pExponent=0.8, qExponent=2, minPU=0.95, maxPU=1.05, busNodes=False):
 		if loadModel not in flexibility._MODELS:
 			raise ValueError('Select a supported load model.')
 		if not 0 < minPU < maxPU:
@@ -104,6 +104,9 @@ class Study:
 			idx = load.Next()
 		if not self.services:
 			raise ValueError('The feeder needs at least one enabled load.')
+		self.busNodes = bool(busNodes)
+		if self.busNodes:
+			self.services += self._busNodes()
 		self.ders = self._ders()
 		self.dersChanged = False
 		# Lines (including switches) and transformers (including regulators), whose loading OpenDSS gives as a percentage of
@@ -128,6 +131,29 @@ class Study:
 			pairs = [(conductors[i], conductors[-1]) for i in range(phases)]
 			base = 1000 * kv / (math.sqrt(3) if phases > 1 else 1)
 		return [(i, j, base) for i, j in pairs]
+
+	def _busNodes(self):
+		"""Each phase node of every bus but the source's, line to neutral on its bus's voltage base, to check the voltage
+		limits at bus nodes as well as at load terminals. These are service voltages only on a four-wire wye feeder: on a
+		three-wire delta feeder, a node's voltage to ground is not one."""
+		ctx = self.ctx
+		ctx.Text.Command('calcvoltagebases')  # Each bus's base from the feeder's voltagebases setting.
+		sources, idx = set(), ctx.Vsources.First()
+		while idx:
+			sources.add(ctx.CktElement.BusNames()[0].split('.')[0].lower())
+			idx = ctx.Vsources.Next()
+		found = []
+		for bus in ctx.Circuit.AllBusNames():
+			bus = bus.lower()
+			ctx.Circuit.SetActiveBus(bus)
+			kv = ctx.Bus.kVBase()
+			if bus in sources or not kv > 0:
+				continue
+			for number in ctx.Bus.Nodes():
+				i = self.position.get(f'{bus}.{number}')
+				if 1 <= number <= 3 and i is not None:
+					found.append((None, bus, (i, None, 1000 * kv)))
+		return found
 
 	def _regulators(self):
 		ctx, reg = self.ctx, self.ctx.RegControls
@@ -312,8 +338,8 @@ class Study:
 			maxSeconds=600, maxEvaluations=400):
 		"""Compare the feeder's own controls with a searched schedule over the load multipliers in loads.
 
-		Limits the search keeps, where a reachable setting allows it: every load terminal's service voltage within [minPU,
-		maxPU], then every line's and transformer's loading within its normal rating, or within the feeder's own controls'
+		Limits the search keeps, where a reachable setting allows it: every load terminal's service voltage (and, with
+		busNodes, every bus node's voltage) within [minPU, maxPU], then every line's and transformer's loading within its normal rating, or within the feeder's own controls'
 		loading at that step where that is higher (a voltage correction may raise loading, a lower objective may not). Limits
 		it always keeps: regulator taps within their range and RegControl MaxTapChange per step, capacitor and tap operations
 		per device per day, and inverter reactive power within Category B capability. After
@@ -355,7 +381,7 @@ class Study:
 					optimized, tracker['optimized'], fallback = rows, track, 'violation corrections'
 		result = dict(objective=objective, derControl=derControl if self.ders else 'none', stepHours=stepHours, steps=len(loads),
 			stepsPerDay=perDay, regulators=[r['name'] for r in self.regulators], capacitors=[c['name'] for c in self.capacitors],
-			ders=[f"{d['kind']}.{d['name']}" for d in self.ders], minPULimit=self.minPU, maxPULimit=self.maxPU,
+			ders=[f"{d['kind']}.{d['name']}" for d in self.ders], minPULimit=self.minPU, maxPULimit=self.maxPU, busNodes=self.busNodes,
 			capOpsPerDay=capOpsPerDay, tapOpsPerDay=tapOpsPerDay, load=list(loads), derMultiplier=ders,
 			baseline=self._summary(baseline, stepHours, perDay), optimized=self._summary(optimized, stepHours, perDay),
 			optimizedSteps=sum(1 for row in optimized if not row['held']), heldSteps=sum(1 for row in optimized if row['held']),
@@ -586,11 +612,12 @@ class Study:
 			maxDailyCapOps=max([daily('caps', i) for i in range(len(self.capacitors))] or [0]))
 
 	def _nodes(self, tracker):
-		"""The lowest and highest service voltage over the period, before and after optimization, at each load and at each
-		bus with loads."""
+		"""The lowest and highest checked voltage over the period, before and after optimization, at each load and at each
+		bus with loads, or with busNodes at each bus checked."""
 		groups = {}
 		for i, (load, bus, _) in enumerate(self.services):
-			groups.setdefault(('load', load), []).append(i)
+			if load is not None:
+				groups.setdefault(('load', load), []).append(i)
 			groups.setdefault(('bus', bus), []).append(i)
 		return [dict(kind=kind, name=name, **{label + suffix: pick(values[i] for i in members)
 				for label, (low, high) in tracker.items() for suffix, pick, values in (('MinPU', min, low), ('MaxPU', max, high))})
