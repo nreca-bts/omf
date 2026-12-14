@@ -361,6 +361,13 @@ class StaleMarkerRouteTests(StudyTestCase):
         self.assertEqual(sorted(p.name for p in self.model.iterdir()),
                          ['allInputData.json', 'allOutputData.json', 'case9.omt'])
 
+    def test_cancelling_a_deleted_study_does_nothing(self):
+        shutil.rmtree(self.model)
+        lifecycle.cancel(self.model)
+        response = self.post('/cancelModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(self.model.exists())
+
     def test_cancel_with_a_dead_worker_still_stops_its_solver(self):
         solver = sleeping_process(self)
         (self.model / 'PPID.txt').write_text(str(exited_pid()))

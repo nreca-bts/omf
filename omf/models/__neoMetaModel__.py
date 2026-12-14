@@ -471,6 +471,9 @@ def cancel(modelDir):
 	signal was refused, or the run is in the foreground of another process, which cancel never signals. A late
 	cancellation keeps finished results. '''
 	modelPath = pathlib.Path(modelDir)
+	# A study deleted in another tab has nothing left to stop. Its folder cannot be locked.
+	if not modelPath.is_dir():
+		return
 	stopped = False
 	# Let a submission that is starting a run finish writing PPID.txt. Stop the run even if the lock stays taken.
 	with web._submission_lock(modelDir, wait=web._SUBMISSION_LOCK_WAIT):
