@@ -2,7 +2,7 @@
 
 The outageCost model compares recorded feeder reliability with a switching estimate for fault location, isolation and service restoration (FLISR). It reports interruption indices, a timeline and a filterable outage map. It can also generate synthetic faults from the historical records.
 
-The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. The annual report uses your interruption rates to estimate costs before and after switching. It also compares reliability with and without major-event days.
+The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. All indices are per year of a study period, which defaults to the whole calendar years that the outage file spans. The annual report uses your interruption rates to estimate costs before and after switching. It also compares reliability with and without major-event days.
 
 ## Walkthrough
 
@@ -14,7 +14,7 @@ Choose **outageCost** from the New Model menu and give the model a name. The exa
 - **Outage data:** `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
 - **Tie lines:** `omf/static/examples/reliability/olin-barre-tie-switches.csv`, with 16 normally-open ties.
 
-Click **Run Model**. With the default 200-second threshold, the example has 363 sustained customer interruptions totaling 24,175 customer-minutes and 20,440 momentary customer interruptions.
+Click **Run Model**. The study period defaults to 2000-01-01 through 2000-12-31, the calendar year that contains every outage in the file. With the default 200-second threshold, the example has 363 sustained customer interruptions totaling 24,175 customer-minutes and 20,440 momentary customer interruptions.
 
 | Index | Units | Recorded | Estimated with FLISR |
 |---|---|---:|---:|
@@ -28,7 +28,7 @@ With **OpenDSS power flow** selected, the model also checks 28 distinct switchin
 
 ### Inputs
 
-The **Annual reliability and interruption costs** fields are optional. Leaving them blank preserves the all-years reliability tables and adds a screen for the latest year.
+The **Annual reliability and interruption costs** fields are optional. Leaving them blank uses whole calendar years from the first to the last outage, omits dollar amounts and adds a screen for the last year of the study period. Studies saved before the study period inputs existed open with these defaults.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
@@ -40,7 +40,9 @@ The **Annual reliability and interruption costs** fields are optional. Leaving t
 | Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). Generated faults get their timeline only with `0` or `2`. |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Enter the feeder customer count as a positive integer. The model uses this count for SAIDI, SAIFI, MAIFI and ASAI. |
 | Sustained Threshold (s) (`sustainedOutageThreshold`) | 200 | seconds | Enter a nonnegative value. Decimals are allowed. Longer outages count as sustained. Outages at or below the threshold count as momentary. |
-| Report year (`reportYear`) | Latest start year | year | A year with recorded outage starts. The annual comparison uses only that year. |
+| Study period start (`studyStart`) | Blank: January 1 of the first outage start year | `YYYY-MM-DD` | First day the outage file covers. |
+| Study period end (`studyEnd`) | Blank: December 31 of the last outage start year | `YYYY-MM-DD` | Last day the outage file covers. The day is included. It must be on or after the start. Outages that start outside the period are left out of every index and cost, and the report gives their count. |
+| Report year (`reportYear`) | Last year of the study period | year | Any year that overlaps the study period, including a year without outages. The annual comparison uses only the part of that year inside the period. |
 | Major-event threshold (`majorDayThreshold`) | Estimate from prior years | min/customer | Supply a positive utility threshold or leave blank for the IEEE 1366 2.5 beta method. |
 | Sustained interruption (`sustainedCost`) | Blank | $/customer interruption | One fixed charge for each affected customer in a sustained outage. |
 | Sustained time (`hourlyCost`) | Blank | $/customer-hour | Additional cost for the full duration of sustained interruptions. |
@@ -67,7 +69,7 @@ Apart from the Lattice Method's use of the Component Type Filter, the filters af
 
 | Column | Required | Format | Used for |
 |---|---|---|---|
-| `Start` | yes | `YYYY-MM-DD HH:MM:SS` | Durations, indices, map, number of years. |
+| `Start` | yes | `YYYY-MM-DD HH:MM:SS` | Durations, indices, map, default study period. |
 | `Finish` | yes | `YYYY-MM-DD HH:MM:SS` | Durations, timeline day, map time filter. |
 | `Meters Affected` | yes | Meter names separated by spaces. May be blank. | A blank cell contributes zero customer interruptions. Use the feeder meter names for the FLISR comparison. |
 | `Object Name` | for FLISR credit | Exact feeder line name | FLISR matches identifiers as text. Keep leading zeros, so `0012` and `12` remain distinct. |
@@ -93,7 +95,7 @@ tie2,ABCN,node2044520881,nodeT6246302228919964,overhead_line
 
 ### Outputs
 
-**Reliability Metrics for Input Data** uses all recorded interruptions. **Estimated Reliability with FLISR** uses the same units and reporting years. It also counts isolated faults, unmatched lines, failed isolations and events with no listed meters.
+**Reliability Metrics for Input Data** first states the study period, whether it is the default, and how many outages start inside and outside it. The table uses every interruption that starts inside the period. **Estimated Reliability with FLISR** uses the same outages, units and study period. It also counts isolated faults, unmatched lines, failed isolations and events with no listed meters.
 
 **Outage timelines.** Each stacked bar shows the total outage duration in seconds for one day of the year, with one segment per outage. The finish time determines the day. January 1 is day 1 and December 31 is day 365 or 366. The chart groups records from multiple years by day number.
 
@@ -114,7 +116,9 @@ The second chart shows generated faults when **Generate Faults?** is `1` or `2` 
 
 Each name in `Meters Affected` counts as one customer interruption. Repeated names count once within an event. The same customer can have an interruption in each of several events. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
 
-Let *N* be the customer count and *Y* the number of distinct calendar years in the `Start` column. Each represented year counts as a full year, even if the file covers only part of it. A year with no recorded starts contributes nothing to the denominator.
+Let *N* be the customer count and *Y* the length of the study period in years. Each calendar year in the period contributes the fraction of its own days that the period covers, so a whole year counts as 1 whether it has 365 or 366 days. Only outages that start inside the period count. An outage that starts on the last day keeps all of its minutes.
+
+The default period runs from January 1 of the year of the first outage start to December 31 of the year of the last. It therefore covers whole calendar years, like earlier versions of the model, but it also counts a year with no outages between them as a year without interruptions. Earlier versions left such a year out of *Y*. If the file covers only part of a year, or is missing a year of records, enter the dates it really covers. Otherwise the indices are understated.
 
 | Index | Calculation |
 |---|---|
@@ -122,15 +126,17 @@ Let *N* be the customer count and *Y* the number of distinct calendar years in t
 | SAIFI | Sustained customer interruptions divided by (*N* × *Y*) |
 | MAIFI | Momentary customer interruptions divided by (*N* × *Y*) |
 | CAIDI | Sustained customer-minutes divided by sustained customer interruptions, or zero if there are none |
-| ASAI | 1 minus sustained customer-minutes divided by (*N* × total minutes in the represented years) |
+| ASAI | 1 minus sustained customer-minutes divided by (*N* × total minutes in the study period) |
 
-A 10-minute sustained outage affecting 20 meters contributes 200 customer-minutes and 20 sustained customer interruptions. ASAI counts 525,600 minutes for each ordinary year and 527,040 for each leap year. The model rounds each final index to five decimal places.
+A 10-minute sustained outage affecting 20 meters contributes 200 customer-minutes and 20 sustained customer interruptions. ASAI counts 525,600 minutes for each ordinary year and 527,040 for each leap year. For a study period of January 1 through June 30, 2024, *Y* is 182/366 years. The model rounds each final index to five decimal places.
 
 ### Annual cost and major-event comparison
 
 The report year is the year an interruption **starts**. Assign all of its minutes to that date, even if service returns after midnight. The daily SAIDI is the sustained customer-minutes for that day divided by the number of customers.
 
-For an automatic threshold, take the natural logarithms of the **positive** daily SAIDI values in the five calendar years immediately before the report year. The IEEE 1366 2.5 beta threshold is exp(mean + 2.5 × sample standard deviation) of those logs. The report shows which years contributed data. An estimate with fewer than five years represented is provisional. With fewer than two positive days the report omits the adjusted comparison. Enter a utility threshold to analyze a single year such as the example.
+The report year must overlap the study period. Its indices use only the part of the year inside the period and are annualized over those days, as in the all-period table. Its counts, customer-hours and costs are totals for those days. The report says when the period covers only part of the year.
+
+For an automatic threshold, take the natural logarithms of the **positive** daily SAIDI values in the five calendar years immediately before the report year, using only days inside the study period. The IEEE 1366 2.5 beta threshold is exp(mean + 2.5 × sample standard deviation) of those logs. The report lists the years of the study period in that window, including years without outages. The estimate is provisional when the study period does not cover all five of those years. With fewer than two positive days the report omits the adjusted comparison. Enter a utility threshold to analyze a single year such as the example.
 
 A major-event day has a recorded daily SAIDI **strictly above** the threshold. Expand the list to see the dates and values. The adjusted rows remove the same dates from both cases and keep the full customer count. The timeline still groups outages by finish date. The all-years tables keep every day.
 
@@ -167,7 +173,7 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 
 - The dollar comparison depends on the supplied rates. It excludes synthetic faults.
 - Number of Customers is entered by hand. It is not counted from the feeder.
-- The major-event screen assumes complete reporting and one constant customer count. Check for missing years or partial history before using it for regulatory reporting.
+- The indices and the major-event screen assume complete reporting within the study period and one constant customer count. The default period assumes the file covers every day of its first and last years. Set the period to the days the file really covers before using the results for regulatory reporting.
 - The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.
 - Both checks assume immediate switching. The OpenDSS option tests energization at a single operating point. It does not establish acceptable service voltage, thermal capacity or protection coordination. The tie CSV supplies no impedance, so an added tie acts as a closed switch.
 - The example includes numeric meter lists that do not match feeder meter names and two rows listing `earthquake` in the meter column. The model retains those entries as interruptions in both tables. Check meter identifiers before interpreting the results.

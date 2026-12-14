@@ -213,8 +213,18 @@
 			</div>
 			<hr>
 			<div class="shortInput">
+				<label class="tooltip" for="studyStart">Study period start
+					<span class="classic">First day the outage file covers. Leave blank for January 1 of the first outage year. Outages that start outside the period are left out of the metrics and costs.</span></label>
+				<input type="text" id="studyStart" name="studyStart" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" value="{{ allInputDataDict.studyStart }}">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="studyEnd">Study period end
+					<span class="classic">Last day the outage file covers, included in the period. Leave blank for December 31 of the last outage year.</span></label>
+				<input type="text" id="studyEnd" name="studyEnd" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" value="{{ allInputDataDict.studyEnd }}">
+			</div>
+			<div class="shortInput">
 				<label for="reportYear">Report year</label>
-				<input type="text" id="reportYear" name="reportYear" pattern="[0-9]{4}" placeholder="Latest year in outage data" value="{{ allInputDataDict.reportYear }}">
+				<input type="text" id="reportYear" name="reportYear" pattern="[0-9]{4}" placeholder="Last year of the study period" value="{{ allInputDataDict.reportYear }}">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip" for="majorDayThreshold">Major-event threshold (min/customer)
@@ -246,6 +256,9 @@
 		{% if annual %}
 		<p class="reportTitle">Annual reliability and interruption costs for {{ annual.year }}</p>
 		<div id="annualOutages" class="tightContent">
+			{% if annual.reportDays is defined and annual.reportDays < annual.yearDays %}
+			<p>The study period covers {{ annual.reportDays }} of the {{ annual.yearDays }} days in {{ annual.year }}. SAIDI and SAIFI are annualized over those days. Customer-hours and costs are totals for those days.</p>
+			{% endif %}
 			{% if annual.threshold is none %}
 			<p>Major-event days could not be classified. Supply a utility threshold or at least two days with positive SAIDI in the five preceding years.</p>
 			{% else %}
@@ -253,7 +266,7 @@
 				Recorded daily SAIDI must exceed {{ '%.6g' | format(annual.threshold) }} minutes per customer.
 				{% if annual.manual %}You supplied this threshold.
 				{% else %}The IEEE 1366 2.5 beta estimate uses {{ annual.positiveDays }} days with positive SAIDI in {{ annual.historyYears | join(', ') }}.
-				{% if annual.historyYears | length < 5 %}This estimate is provisional because fewer than five years are represented.{% endif %}
+				{% if annual.get('provisional', annual.historyYears | length < 5) %}This estimate is provisional because the study period has fewer than five full years before {{ annual.year }}.{% endif %}
 				{% endif %}
 				Both cases use the dates identified from recorded outages.</p>
 			{% if annual.majorDays %}
