@@ -1,12 +1,39 @@
-export { ClusterControlClass };
+export { ClusterControlClass, clusterByDefault, clusterGroupOptions };
 import { FeatureController } from './featureController.js'
 import { LeafletLayer } from './leafletLayer.js';
+
+// - Feeders with more nodes than this open with node clustering on. It is a display choice, not an engineering value: below it, the canvas
+//   renderer draws every node quickly and seeing each one helps editing
+const CLUSTER_NODE_THRESHOLD = 5000;
+
+/**
+ * @param {number} nodeCount - the number of nodes drawn on the map
+ * @returns {boolean} whether node clustering starts on
+ */
+function clusterByDefault(nodeCount) {
+    return nodeCount > CLUSTER_NODE_THRESHOLD;
+}
+
+/**
+ * - Options for LeafletLayer.nodeClusterLayers. Nodes stop clustering at zoom 19, the zoom that the editor's zoom buttons use, so every node can be
+ *   clicked, dragged and edited there
+ * @returns {Object}
+ */
+function clusterGroupOptions() {
+    return {
+        disableClusteringAtZoom: 19,
+        showCoverageOnHover: false,
+    };
+}
 
 const ClusterControlClass = L.Control.extend({
     options: {
         position: 'topleft' // - Position the control in the top left corner by default
     },
     /**
+     * - Clustering moves each node's LeafletLayer group between LeafletLayer.nodeLayers and LeafletLayer.nodeClusterLayers. It must move the groups,
+     *   which LeafletLayer adds and removes, and not the markers inside them. The control that was turned off in 2024 moved the markers, so a node
+     *   deleted after a toggle stayed on the map
      * @param {FeatureController} controller - a ControllerInterface instance 
      * @param {Object} options - a plain JavaScript object containing L.Control option values that should override the default values
      * @returns {undefined}
@@ -17,43 +44,53 @@ const ClusterControlClass = L.Control.extend({
         } 
         this._controller = controller;
         this._on = false;
-        // - Create div
+        // - The options take effect when the group is added to the map, so set them first
+        L.setOptions(LeafletLayer.nodeClusterLayers, clusterGroupOptions());
         this._div = L.DomUtil.create('div', 'leaflet-bar');
         this._div.classList.add('leaflet-customControlDiv');
         L.DomEvent.disableClickPropagation(this._div);
-        this._div.appendChild(this._getExpandSvg());
-        // - Add a tooltip
-        this._div.title = '- The node grouping tool allows you to group nodes into a cluster\n- Click this button to enable\n- Click this button to disable'
-        // - Attach listeners
-        this._div.addEventListener('click', () => {
-            // - Clustering was enabled, so disable it
-            if (this._on) {
-                this._div.style.removeProperty('border');
-                this._div.replaceChildren(this._getExpandSvg());
-                for (const node of LeafletLayer.nodeClusterLayers.getLayers()) {
-                    LeafletLayer.nodeLayers.addLayer(node);
-                }
-                LeafletLayer.nodeClusterLayers.clearLayers();
-                this._on = false;
-            // - Clustering was disabled, so enable it
-            } else {
-                this._div.style.border = '2px solid #7FFF00';
-                this._div.replaceChildren(this._getCompressSvg());
-                for (const node of LeafletLayer.nodeLayers.getLayers()) {
-                    LeafletLayer.nodeClusterLayers.addLayer(node);
-                }
-                LeafletLayer.nodeLayers.clearLayers();
-                this._on = true;
-            }
-            // - Force redraw
-            for (const layer of [LeafletLayer.nodeLayers, LeafletLayer.nodeClusterLayers]) {
-                LeafletLayer.map.removeLayer(layer);
-                LeafletLayer.map.addLayer(layer);
-            }
-        });
+        this._button = document.createElement('button');
+        this._button.type = 'button';
+        this._button.className = 'clusterControlButton';
+        this._button.setAttribute('aria-label', 'Group nearby nodes');
+        this._div.appendChild(this._button);
+        this._button.addEventListener('click', () => this.setClustering(!this._on));
+        this._render();
         if (options !== null) {
             L.setOptions(this, options);
         }
+    },
+    /**
+     * @param {boolean} on - whether to group nearby nodes into clusters
+     * @returns {undefined}
+     */
+    setClustering(on) {
+        on = Boolean(on);
+        if (on !== this._on) {
+            const groups = this._controller.observableGraph.getObservables(ob => ob.isNode())
+                .map(ob => ob.getObservers().find(observer => observer instanceof LeafletLayer)?.getLayer())
+                .filter(group => group !== undefined);
+            if (on) {
+                LeafletLayer.nodeLayers.clearLayers();
+                LeafletLayer.nodeClusterLayers.addLayers(groups);
+            } else {
+                LeafletLayer.nodeClusterLayers.clearLayers();
+                groups.forEach(group => LeafletLayer.nodeLayers.addLayer(group));
+            }
+            this._on = on;
+        }
+        this._render();
+    },
+    isClustering() {
+        return this._on;
+    },
+    _render() {
+        this._button.setAttribute('aria-pressed', String(this._on));
+        this._button.title = this._on ?
+            'Nearby nodes are grouped into numbered clusters. Click a cluster, or zoom in, to see its nodes. Click to show every node.' :
+            'Click to group nearby nodes into numbered clusters.';
+        this._button.replaceChildren(this._on ? this._getCompressSvg() : this._getExpandSvg());
+        this._div.classList.toggle('-on', this._on);
     },
     onAdd(map) {
         return this._div; 

@@ -2,6 +2,24 @@
     height: 35px;
     width: 35px;
 }
+
+/* Node clustering toggle */
+.leaflet-customControlDiv .clusterControlButton {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: inherit;
+    background: white;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.leaflet-customControlDiv.-on {
+    border: 2px solid #7FFF00;
+}
 .circuitActions {
     display: flex;
     gap: .25rem;

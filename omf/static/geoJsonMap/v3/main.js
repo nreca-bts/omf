@@ -9,7 +9,7 @@ import { LeafletLayer } from './leafletLayer.js';
 import { Nav } from './nav.js';
 import { SearchModal } from './searchModal.js';
 import { TopTab } from './topTab.js';
-import { ClusterControlClass } from './clusterControl.js';
+import { ClusterControlClass, clusterByDefault } from './clusterControl.js';
 import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
 import { createUndoControl } from './undoControl.js';
@@ -178,10 +178,12 @@ function setupMap(controller, nav) {
     });
     LeafletLayer.control.addTo(LeafletLayer.map);
     // - I have to add the cluster control before LeafletLayer instances are created. I have no choice
+    // - 2024-09-03: the cluster control was turned off because toggling it lost track of node layers. ClusterControlClass now moves each node's
+    //   LeafletLayer group instead of the markers inside it
     const clusterControl = new ClusterControlClass(controller);
-    // - 2024-09-03: disabled the cluster control
-    //LeafletLayer.map.addControl(clusterControl);
+    LeafletLayer.map.addControl(clusterControl);
     LeafletLayer.clusterControl = clusterControl;
+    LeafletLayer.map.addLayer(LeafletLayer.nodeClusterLayers);
     // - Create layers for all visible objects
     controller.observableGraph.getObservables().forEach(ob => {
         if (!ob.isConfigurationObject()) {
@@ -190,6 +192,8 @@ function setupMap(controller, nav) {
         }
     });
     LeafletLayer.map.fitBounds(LeafletLayer.nodeLayers.getBounds());
+    // - Large feeders start with nearby nodes grouped into clusters
+    clusterControl.setClustering(clusterByDefault(LeafletLayer.nodeLayers.getLayers().length));
     // - Disable the following annoying default Leaflet keyboard shortcuts:
     //  - TODO: do a better job and stop the event(s) from propagating in text inputs instead
     document.getElementById('map').onkeydown = function(e) {

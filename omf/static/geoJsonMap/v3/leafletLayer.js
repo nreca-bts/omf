@@ -204,7 +204,7 @@ class LeafletLayer {    // implements ObserverInterface
         if (observable.isNode()) {
             // - If clustering is active and a component is added, then the layer of the component should go into the nodeClusterLayers group (very
             //   rare case but it's good to cover it)
-            if (LeafletLayer.clusterControl._on) {
+            if (LeafletLayer.clusterControl?.isClustering()) {
                 LeafletLayer.nodeClusterLayers.addLayer(ll.getLayer());
             } else {
                 LeafletLayer.nodeLayers.addLayer(ll.getLayer());

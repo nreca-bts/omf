@@ -13,12 +13,24 @@ Each node sits at the `latitude` and `longitude` stored in the feeder. A feeder 
 - Drag the map to pan. Scroll, double-click or use the **+** and **−** buttons to zoom.
 - The layers box switches the background between **Satellite**, **Streets**, **Topo** and **Blank**. Its **Display full circuit** and **Highlight search results** buttons turn search highlighting off and on, and it lists the GeoJSON layers you add, each with a check box.
 - When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**.
+- The grouping button above the crosshair groups nearby nodes into numbered circles. See [Grouping nodes](#grouping-nodes).
 - The crosshair button zooms to the whole circuit.
 - The **↶** and **↷** buttons under it undo and redo edits. See [Undoing changes](#undoing-changes).
 - The ruler button measures distances in meters: click points on the map, then double-click or press Escape to end the path. Click the button again to turn the ruler off.
 - The magnifier button finds a place or address with OpenStreetMap and zooms to it.
 
 Nodes are gray circles, except loads (blue), capacitors (purple) and generators (red). Lines are black, except transformers (orange), regulators (red) and underground lines (gray). A dotted line joins a child object, one with a `parent` property, to its parent.
+
+### Grouping nodes
+
+Large circuits draw faster when nearby nodes are grouped. Each time the editor opens, grouping is on for a circuit with more than 5,000 nodes and off for a smaller one. Click the grouping button to turn it on or off. Its border is green while grouping is on. The choice lasts until the page reloads.
+
+While grouping is on, a numbered circle stands for the nodes near it, and lines are drawn as usual. Click a circle to zoom in on its nodes. Zoomed in as far as the pin zooms, every node is drawn on its own, so you can click, drag and edit it.
+
+- The pin in the search results zooms to a node and opens its properties, even when the node was inside a group.
+- Traces and selections are drawn over the map, so their blue circles show where their nodes are grouped.
+- Search highlights show only on nodes drawn on their own. Zoom in to see the rest.
+- Undo, redo and new objects work as usual. A node that is added or put back joins the groups.
 
 ## Viewing and editing properties
 
