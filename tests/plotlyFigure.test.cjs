@@ -44,15 +44,19 @@ const savedFigure = {
 		yaxis2: {anchor: 'x2', title: {text: 'Power (kW)'}}},
 }
 
-test('the bundle draws a saved figure with base64 typed arrays and string titles', async t => {
-	let browser
+async function launchOrSkip(t) {
 	try {
-		browser = await require('playwright').chromium.launch()
+		return await require('playwright').chromium.launch()
 	} catch (error) {
 		// The CI job installs no browser. The test above still checks every page's script tag there.
 		t.skip('Playwright with Chromium is not available: ' + error.message.split('\n')[0])
-		return
+		return null
 	}
+}
+
+test('the bundle draws a saved figure with base64 typed arrays and string titles', async t => {
+	const browser = await launchOrSkip(t)
+	if (!browser) return
 	try {
 		const page = await browser.newPage()
 		const errors = []
@@ -80,6 +84,28 @@ test('the bundle draws a saved figure with base64 typed arrays and string titles
 		assert.deepEqual(drawn.lineRuns, [2, 2])
 		assert.equal(drawn.bars, 3)
 		assert.deepEqual(drawn.titles, ['Saved chart', 'Hour', 'Power (kW)'])
+	} finally {
+		await browser.close()
+	}
+})
+
+test('omf.css keeps each chart as tall as its figure on a page without a doctype', async t => {
+	const browser = await launchOrSkip(t)
+	if (!browser) return
+	try {
+		const page = await browser.newPage({viewport: {width: 1000, height: 900}})
+		// Content without a doctype renders in quirks mode, like the model pages. There, plotly.js 2's inline
+		// height: 100% on .plot-container takes the window's height unless omf.css overrides it.
+		await page.setContent('<div id="chart" style="width:800px"></div>')
+		await page.addStyleTag({path: path.join(omf, 'static/css/omf.css')})
+		await page.addScriptTag({path: path.join(vendor, bundle)})
+		const sizes = await page.evaluate(async () => {
+			const gd = document.getElementById('chart')
+			await Plotly.newPlot(gd, [{y: [1, 3, 2]}], {height: 300})
+			return {mode: document.compatMode, chart: Math.round(gd.getBoundingClientRect().height)}
+		})
+		assert.equal(sizes.mode, 'BackCompat')
+		assert.equal(sizes.chart, 300)
 	} finally {
 		await browser.close()
 	}
