@@ -345,6 +345,18 @@ class StaleMarkerRouteTests(StudyTestCase):
         self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 302)
         self.assertFalse(self.model.exists())
 
+    def test_synthetic_houses_stop_waiting_for_a_killed_worker(self):
+        marker = self.model / 'ZPID.txt'
+        form = {'user': 'owner', 'modelName': 'tx'}
+        worker = sleeping_process(self)
+        for token in ('', str(worker.pid)):
+            with self.subTest(token=token):
+                marker.write_text(token)
+                self.assertEqual(self.post('/checkZillowHouses', form).status_code, 202)
+        # A killed worker left its PID and no houses: report the failure instead of waiting for good.
+        marker.write_text(str(exited_pid()))
+        self.assertEqual(self.post('/checkZillowHouses', form).status_code, 404)
+
     def test_matpower_and_cim_imports_record_their_worker(self):
         seen = []
         def parse(*args, **kwargs):

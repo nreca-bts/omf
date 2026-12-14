@@ -3480,8 +3480,8 @@ def check_zillow_houses():
 		with locked_open(error_filepath) as f:
 			error_message = f.read()
 		return jsonify(error=error_message), 500
-	pid_filepath = os.path.join(model_dir, "ZPID.txt")
-	if os.path.isfile(pid_filepath):
+	# A marker left by a killed worker does not count, so the page stops waiting and reports the failure.
+	if _marker_active(os.path.join(model_dir, "ZPID.txt")):
 		return ("", 202)
 	payload_filepath = os.path.join(model_dir, "zillow_houses.json")
 	if os.path.isfile(payload_filepath):
