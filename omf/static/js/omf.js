@@ -769,27 +769,3 @@ var omfFileChooser = (function() {
 
 	return {choose: choose, view: view, edit: edit, clear: clear}
 })()
-
-function parsePlotlyFigure(json) {
-	// Older saved figures can contain Plotly.py 6+ binary vectors. Plotly.js 1.50.1
-	// needs ordinary x/y arrays, as written by plotlyJson for new runs.
-	const figure = JSON.parse(json)
-	if (!figure || !Array.isArray(figure.data)) return figure
-	const types = {i1: Int8Array, u1: Uint8Array, i2: Int16Array, u2: Uint16Array,
-		i4: Int32Array, u4: Uint32Array, f4: Float32Array, f8: Float64Array}
-	for (const trace of figure.data) {
-		for (const axis of ['x', 'y']) {
-			const vector = trace && trace[axis]
-			if (!vector || typeof vector.bdata !== 'string' || vector.shape !== undefined ||
-				typeof vector.dtype !== 'string' || !Object.prototype.hasOwnProperty.call(types, vector.dtype)) continue
-			try {
-				const bytes = Uint8Array.from(atob(vector.bdata), c => c.charCodeAt(0))
-				const values = new types[vector.dtype](bytes.buffer)
-				trace[axis] = Array.from(values, value => Number.isFinite(value) ? value : null)
-			} catch {
-				// Leave a malformed vector alone so the other traces can still render.
-			}
-		}
-	}
-	return figure
-}

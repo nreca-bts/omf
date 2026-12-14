@@ -12,15 +12,17 @@
 	</style>
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.2.7/highcharts-more.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	
 	<!-- Plots, which exist only once the model has run -->
 	{% if allOutputDataDict %}
 	<script type="text/javascript">
 		$(window).on('pageshow',function(){
-			Plotly.newPlot( 'plotSax', JSON.parse(allOutputData['plotSax']) );
-			Plotly.newPlot( 'plotLof', JSON.parse(allOutputData['plotLof']) );
-			Plotly.newPlot( 'plotIso', JSON.parse(allOutputData['plotIso']) );
+			// The saved plots are trace lists without a layout. plotly.js 2 would hover over the closest point,
+			// so keep the hover they had with plotly.js 1: every trace at the hovered x.
+			Plotly.newPlot( 'plotSax', JSON.parse(allOutputData['plotSax']), {hovermode: 'x'} );
+			Plotly.newPlot( 'plotLof', JSON.parse(allOutputData['plotLof']), {hovermode: 'x'} );
+			Plotly.newPlot( 'plotIso', JSON.parse(allOutputData['plotIso']), {hovermode: 'x'} );
 		});
 	</script>
 	{% endif %}

@@ -456,8 +456,9 @@ def inputText(modelDir, inputDict, key):
 		return f.read()
 
 def plotlyJson(ob):
-	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists. Model pages load
-	plotly.js 1.50.1, which reads the base64 typed arrays that plotly.py 6 and later write as missing data. '''
+	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists, not the base64
+	typed arrays that plotly.py 6 and later write. The model pages load plotly.js 2.35.3, which reads both, so older saved
+	figures still render. Lists keep the saved outputs readable by the models' Python code and tests. '''
 	from plotly.basedatatypes import BaseFigure
 	from plotly.utils import PlotlyJSONEncoder
 	if isinstance(ob, BaseFigure):

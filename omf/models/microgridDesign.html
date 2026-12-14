@@ -5,7 +5,7 @@
 		<option value="false" {{ 'selected' if value|string|lower == 'false' }}>No</option>
 	{%- endmacro %}
 	{{ omfHeaders }}
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script type="text/javascript">
 
 		function populateTables() {
@@ -478,6 +478,9 @@
 			$(".firstTab").css('display', 'block');
 			populateTables();
 
+			// The saved layouts set no hovermode. Keep the hover they had with plotly.js 1, every series at the
+			// hovered time, rather than plotly.js 2's closest point.
+			const plotlyLayout = key => ({hovermode: 'x', ...JSON.parse(allOutputData[key])})
 			for (var i = 0; i < numCols ; i++) {
 
 				indexString = '' + (i+1);
@@ -486,15 +489,15 @@
 				//#a = gebi('performa' + indexString);
 				//a.href = link;
 				
-				Plotly.newPlot('powerGenerationPlotly' + indexString, JSON.parse(allOutputData['powerGenerationData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('solarPlotly' + indexString, JSON.parse(allOutputData['solarData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
+				Plotly.newPlot('powerGenerationPlotly' + indexString, JSON.parse(allOutputData['powerGenerationData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('solarPlotly' + indexString, JSON.parse(allOutputData['solarData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), plotlyLayout('plotlyLayout'));
 				// Battery charge and resilience results exist only when the run has storage and an outage.
-				if (allOutputData['batteryChargeData' + indexString]) Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
-				if (allOutputData['resilienceData' + indexString]) Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
-				if (allOutputData['resilienceProbData' + indexString]) Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
+				if (allOutputData['batteryChargeData' + indexString]) Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), plotlyLayout('batteryChargeLayout' + indexString ));
+				if (allOutputData['resilienceData' + indexString]) Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), plotlyLayout('resilienceLayout' + indexString));
+				if (allOutputData['resilienceProbData' + indexString]) Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), plotlyLayout('resilienceProbLayout' + indexString));
 
 			}
 
