@@ -726,11 +726,10 @@
 		<div id="openDssEngine" class="tightContent" style="padding: 0 10px">
 			<p>OpenDSS solved this study on the converted feeder. These results differ from a GridLAB-D run in what they model:</p>
 			<ul>
-				{% if heldControls %}<li>Regulator taps and capacitor switches stay where the feeder saves them. The tap and switch charts read them back from OpenDSS. Regulator and capacitor control settings do not act.</li>{% endif %}
+				{% for note in allOutputDataDict.get('openDssNotes', []) %}<li>{{ note }}</li>{% endfor %}
 				<li>The DG series is the PV's real power. A GridLAB-D run of this page plots its inverters' VA_Out, which is apparent power for a PWM inverter.</li>
 				<li>Each time step is its own converged OpenDSS solution. At hourly steps a GridLAB-D run's network can lag its inverters by one step, so while PV ramps the two engines' head-end power parts by a few percent.</li>
 			</ul>
-			{% for note in allOutputDataDict.get('openDssNotes', []) %}<p>{{ note }}</p>{% endfor %}
 		</div>
 		{% endif %}
 		<p class="reportTitle ">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
