@@ -1,9 +1,15 @@
 ## Tests
-Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name).
+Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name). Name several modules to run each of them and get one report of the failures.
 
-Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory.
+Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory. Leave a module out of the integration suite with `--exclude` and its dotted name. Every discovered module with a `_tests()` runs in the suite. A test that needs an optional package, such as TensorFlow for forecastLoad's neural networks or CVXPY for solarDisagg, runs the parts it can and prints what it skipped.
 
-We run all tests on Linux, and smoke tests on Windows, on every push to master and every pull request using GitHub Actions. The macOS smoke tests run only when someone starts the workflow by hand (Actions, OMF Tests, Run workflow). Only the Linux tests can fail the OMF test summary check; Windows and macOS problems show as warnings. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
+GitHub Actions runs the OMF Tests workflow (`.github/workflows/omf-tests.yml`) on every push to master and every pull request:
+
+- **Ubuntu 24.04, Python 3.11:** the Python tests in `tests/` against the installed package, the Node tests, and the full integration suite, including microgridDesign's REopt run with a cached Julia system image.
+- **Ubuntu 24.04, Python 3.12:** the same Python tests and the integration suite without microgridDesign, the only module test that runs REopt.
+- **Windows, Python 3.11:** the `--smoke` check, then the module tests of opendss, gldToDss, voltageDrop, derInterconnection, hostingCapacity, transmission, pvWatts and storagePeakShave, which need no GridLAB-D, SPLAT, Julia or network access. Other models are not run on Windows.
+
+A failure in any job fails the workflow, and the release workflow needs a passing run on the master commit. The macOS job is commented out in the workflow. Python 3.13 is not tested, because OMF requires NumPy 1.x, which has no wheels for Python 3.13. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
 
 ## Static files and model inputs
 

@@ -1,6 +1,6 @@
 # Installation Instructions
 
-Install OMF from GitHub in a Python environment with Git available. CI uses Python 3.11 and installs the revision under test with `python -m pip install .`.
+Install OMF from GitHub in a Python environment with Git available. CI tests Python 3.11 on Ubuntu and Windows and Python 3.12 on Ubuntu, and installs the revision under test with `python -m pip install .`. Python 3.13 does not work yet: OMF requires NumPy 1.x, which has no wheels for Python 3.13.
 
 ```bash
 python -m pip install 'git+https://github.com/nreca-bts/omf'
@@ -22,11 +22,13 @@ On Ubuntu 24.04 x86-64, use the same solver check as Linux CI. On first import, 
 python -m omf.runAllTests --smoke solvers
 ```
 
-Run the full integration suite or a single module with the same test runner.
+Run the full integration suite, the suite without some modules, or one or more modules with the same test runner.
 
 ```bash
 python -m omf.runAllTests
+python -m omf.runAllTests --exclude omf.models.microgridDesign
 python -m omf.runAllTests omf.models.modelSkeleton
+python -m omf.runAllTests omf.models.voltageDrop omf.models.transmission
 ```
 
 CI also runs the standalone tests in `tests/`. From a clone of the repository, run them with the commands below; the second needs Node.js.
