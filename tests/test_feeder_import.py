@@ -448,6 +448,22 @@ set voltagebases=[12.47]''')
             feederImport.convert('.xml', shifted.encode())
         self.assertIn('Transformer "t3" has a phase displacement OpenDSS cannot represent', str(raised.exception))
 
+    def test_transformer_tank_core_losses_match_the_reference(self):
+        # NoLoadTest gives the exciting current, which includes the in-phase core-loss current (0.8246% for
+        # %imag=0.8 and %noloadloss=0.2), and the core loss in kW.
+        reference = native(TANK)
+        xml = export_cim100(reference).decode()
+        self.assertIn('excitingCurrent>0.82462113<', xml)
+        omd = feederImport.convert('.xml', xml.encode())
+        transformer = next(row for row in omd['tree'].values() if row.get('name') == 't3')
+        self.assertAlmostEqual(float(transformer['%imag']), .8, places=6)
+        self.assertAlmostEqual(float(transformer['%noloadloss']), .2, places=6)
+        imported = solve(omd)
+        for engine in (imported, reference):
+            engine.Circuit.SetActiveElement('transformer.t3')
+        for got, expected in zip(imported.CktElement.Losses(), reference.CktElement.Losses()):
+            self.assertAlmostEqual(got, expected, delta=abs(expected) * 1e-3)
+
     def test_center_tapped_transformer_round_trip(self):
         reference = native(CENTER_TAP)
         omd = feederImport.convert('.xml', export_cim100(reference))

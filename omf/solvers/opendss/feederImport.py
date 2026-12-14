@@ -1041,9 +1041,15 @@ class _CimReader:
             if index.get(info) == 0:
                 for test in self.kids('NoLoadTest', info):
                     test = self.fields(test)
-                    # Exciting current is a percentage. Core loss is in kW.
-                    item['%imag'] = _number(test.get('excitingCurrent', 0), 'excitingCurrent')
-                    item['%noloadloss'] = _number(test.get('loss', 0), 'no-load loss') / first['kva'] * 100
+                    # Core loss is in kW. The exciting current is a percentage of the rated current at the test's
+                    # basePower. It includes the core-loss current, which is in phase with the voltage, while
+                    # OpenDSS takes the magnetizing current alone as %imag, both on winding 1's kVA.
+                    base_kva = _number(test.get('basePower'), 'basePower', positive=True) * self.kw_unit \
+                        if test.get('basePower') else first['kva']
+                    loss = _number(test.get('loss', 0), 'no-load loss') / first['kva'] * 100
+                    exciting = _number(test.get('excitingCurrent', 0), 'excitingCurrent') * base_kva / first['kva']
+                    item['%noloadloss'] = loss
+                    item['%imag'] = math.sqrt(max(exciting ** 2 - loss ** 2, 0))
         for field in ('xhl', 'xht', 'xlt')[:1 if len(windings) == 2 else 3]:
             if not item.get(field):
                 raise ImportProblem(f'{label} needs a ShortCircuitTest for each pair of ends.')
