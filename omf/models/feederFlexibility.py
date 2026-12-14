@@ -1,7 +1,9 @@
-"""Compare feeder controls, demand reductions and DER dispatch with solved OpenDSS snapshots."""
+"""Compare feeder controls, demand reductions and DER dispatch with solved OpenDSS snapshots, or screen a volt-VAR
+optimization schedule over a load period."""
 
 import csv
 from functools import lru_cache
+import io
 import json
 import math
 from pathlib import Path
@@ -9,15 +11,16 @@ import shutil
 import tempfile
 import warnings
 
-from omf.models import __neoMetaModel__
+from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
-from omf.solvers.opendss import flexibility, gldToDss
+from omf.solvers.opendss import flexibility, gldToDss, vvo
 
 
 modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'OpenDSS'
 feederFormats = ('OpenDSS', 'GridLAB-D')
-tooltip = 'Compare voltage control, conservation voltage reduction, demand response, efficiency and DER dispatch on a feeder. Estimate monthly savings and check service voltages.'
+tooltip = ('Compare voltage control, conservation voltage reduction, demand response, efficiency and DER dispatch on a feeder. '
+	'Estimate monthly savings and check service voltages, or screen a volt-VAR optimization schedule over a load period.')
 hidden = False
 
 _DEFAULTS = {
@@ -28,7 +31,18 @@ _DEFAULTS = {
 	'energyRate': '0.08', 'demandRate': '15', 'derRate': '0.03', 'days': '30', 'eventDays': '30',
 	'profile': '0.55, 0.51, 0.49, 0.48, 0.50, 0.57, 0.65, 0.73, 0.76, 0.74, 0.73, 0.71, '
 		'0.72, 0.74, 0.78, 0.83, 0.90, 0.97, 1.00, 0.98, 0.92, 0.83, 0.72, 0.62',
+	# Volt-VAR optimization. Saved studies without these inputs keep the scenario comparison.
+	'study': 'scenarios', 'vvoObjective': 'demand', 'vvoDerControl': 'fixedQ', 'vvoStepMinutes': '60',
+	'vvoSeriesDataFileName': 'input_vvoSeries.csv', 'vvoSeriesFileName': '',
+	# Krok and Genc, "A Coordinated Optimization Approach to Volt/VAr Control for Large Power Distribution Networks",
+	# 2011 American Control Conference: capacitor banks are typically designed for 40,000-50,000 switching cycles,
+	# an average of 6-7 a day. The tap limit is a planning assumption, not a standard value.
+	'vvoCapOps': '6', 'vvoTapOps': '30', 'vvoMaxMinutes': '10',
 }
+# The service voltage limits default to ANSI C84.1 Range A for 120-600 V service, 114-126 V on a 120 V base (0.95-1.05 pu).
+_STUDIES = {'scenarios': 'Scenario comparison', 'vvo': 'Volt-VAR optimization'}
+# A year of 15-minute steps.
+_MAX_STEPS = 366 * 96
 _LOADS = {'native': 'As modeled', 'power': 'Constant power', 'current': 'Constant current',
 	'impedance': 'Constant impedance', 'exponential': 'CVR exponents'}
 
@@ -77,23 +91,69 @@ def _settings(inputs):
 	if len(profile) != 24 or not all(0 <= x <= 5 for x in profile) or not any(profile):
 		raise ValueError('Enter 24 hourly load multipliers between 0 and 5, separated by commas, with at least one positive hour.')
 	values['profile'] = profile
+	if values['study'] not in _STUDIES:
+		raise ValueError('Choose a scenario comparison or volt-VAR optimization.')
+	if values['vvoObjective'] not in vvo.OBJECTIVES:
+		raise ValueError('Choose feeder demand or losses as the optimization objective.')
+	if values['vvoDerControl'] not in vvo.DER_CONTROLS:
+		raise ValueError('Choose an inverter reactive power control.')
+	number('vvoStepMinutes', 1, 60, True)
+	if 1440 % values['vvoStepMinutes']:
+		raise ValueError('Choose a time step that divides one day, such as 15, 30 or 60 minutes.')
+	number('vvoCapOps', 0, 1000, True)
+	number('vvoTapOps', 0, 10000, True)
+	number('vvoMaxMinutes', 0.1, 240)
 	return values
 
 
-def _circuit(omd, settings):
-	"""Convert only static GridLAB-D feeders. Do not silently drop a house or an unsupported load."""
+def _series(modelDir, inputs, settings):
+	"""Load and DER multipliers for each step of the uploaded period, or the representative day repeated over the
+	billing period at one-hour steps when no file is given."""
+	text = inputText(modelDir, inputs, 'vvoSeriesDataFileName') if modelDir else ''
+	if not text.strip():
+		loads = settings['profile'] * settings['days']
+		return loads, [1.0] * len(loads), 1.0, 'profile'
+	rows = [row for row in csv.reader(text.splitlines()) if any(cell.strip() for cell in row)]
+	header = [cell.strip().lower() for cell in rows[0]]
+	if 'load' not in header or len(set(header)) != len(header):
+		raise ValueError('The load period file needs a header row with a load column, and optionally der and time columns.')
+	columns = {name: header.index(name) for name in ('load', 'der') if name in header}
+	step = settings['vvoStepMinutes']
+	if not 1 <= len(rows) - 1 <= _MAX_STEPS * 15 // step:
+		raise ValueError(f'The load period file needs between 1 and {_MAX_STEPS * 15 // step} rows at {step}-minute steps (one year).')
+	values = {name: [] for name in columns}
+	for line, row in enumerate(rows[1:], 2):
+		for name, index in columns.items():
+			try:
+				value = float(row[index])
+			except (IndexError, ValueError):
+				value = math.nan
+			if not 0 <= value <= 5:
+				raise ValueError(f'Row {line} of the load period file needs a {name} multiplier from 0 to 5.')
+			values[name].append(value)
+	return values['load'], values.get('der', [1.0] * len(values['load'])), step / 60, 'file'
+
+
+def _commands(omd):
+	"""Convert only static GridLAB-D feeders. Do not silently drop a house or an unsupported load. Also return the
+	feeder's names on each OpenDSS bus, where they differ from the bus name, for the result map."""
 	if feederFormat(omd) == 'GridLAB-D':
 		with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings():
 			warnings.simplefilter('error', UserWarning)
 			path = Path(folder, 'feeder.dss')
 			try:
-				gldToDss.gldTreeToDss(omd['tree'], str(path))
+				buses = gldToDss.gldTreeToDss(omd['tree'], str(path))
 			except UserWarning as exc:
 				raise ValueError(f'Use a static feeder for OpenDSS. {exc}') from exc
-			commands = path.read_text()
-	else:
-		commands = flexibility.circuit_commands(omd['tree'])
-	return flexibility.Circuit(commands, settings['control'], settings['derSite'],
+			names = {}
+			for name, bus in buses.items():
+				names.setdefault(bus.lower(), []).append(name)
+			return path.read_text(), names
+	return flexibility.circuit_commands(omd['tree']), None
+
+
+def _circuit(omd, settings):
+	return flexibility.Circuit(_commands(omd)[0], settings['control'], settings['derSite'],
 		settings['pExponent'], settings['qExponent'])
 
 
@@ -185,11 +245,84 @@ def _study(circuit, s):
 		loadModel=_LOADS[mode], peakHour=peak, peakAdjustment=adjustment, solves=point.cache_info().misses)
 
 
+def _vvo(omd, settings, series):
+	"""Run the volt-VAR search and add the costs of energy and the billing peak."""
+	loads, ders, stepHours, source = series
+	commands, names = _commands(omd)
+	study = vvo.Study(commands, settings['loadModel'], settings['pExponent'], settings['qExponent'], settings['minPU'], settings['maxPU'])
+	output = study.run(loads, ders, stepHours, settings['vvoObjective'], settings['vvoDerControl'], settings['vvoCapOps'],
+		settings['vvoTapOps'], settings['vvoMaxMinutes'] * 60)
+	for case in (output['baseline'], output['optimized']):
+		case['cost'] = max(0, case['energyKWh']) * settings['energyRate'] + max(0, case['peakKW']) * settings['demandRate']
+	output.update(study='vvo', seriesSource=source, loadModel=_LOADS[settings['loadModel']])
+	# Name the map's objects as the feeder does: OpenDSS loads and buses, or the GridLAB-D objects on each bus.
+	rows = []
+	lookup = {str(ob['name']).lower(): str(ob['name']) for ob in omd['tree'].values() if 'name' in ob}
+	for row in output['nodes']:
+		if names is None and row['name'] in lookup:
+			rows.append(dict(row, mapNames=[lookup[row['name']]]))
+		elif names is not None and row['kind'] == 'bus':
+			rows.append(dict(row, mapNames=names.get(row['name'], [])))
+	output['nodes'] = rows
+	return output
+
+
+def _vvoFiles(modelDir, output, omd):
+	"""Write the summary, the control schedule and each map object's voltages before and after, which the map shows."""
+	base, best = output['baseline'], output['optimized']
+	labels = [('energyKWh', 'Feeder energy (kWh)'), ('peakKW', 'Peak demand (kW)'), ('lossKWh', 'Losses (kWh)'),
+		('cost', 'Energy and demand cost ($)'), ('violationSteps', 'Steps with a service voltage violation'),
+		('minPU', 'Lowest service voltage (pu)'), ('maxPU', 'Highest service voltage (pu)'),
+		('tapOps', 'Regulator tap operations'), ('capOps', 'Capacitor switching operations'),
+		('maxDailyTapOps', 'Most tap operations by one regulator in a day'),
+		('maxDailyCapOps', 'Most switching operations by one capacitor in a day')]
+	with Path(modelDir, 'vvoSummary.csv').open('w', newline='') as f:
+		writer = csv.writer(f)
+		writer.writerow(['measure', 'baseline', 'optimized', 'change'])
+		for key, label in labels:
+			writer.writerow([label, base[key], best[key], best[key] - base[key]])
+	schedule, baseline = output['schedule'], output['baselineSchedule']
+	columns = [('load multiplier', output['load']), ('DER multiplier', output['derMultiplier'])]
+	for key, label in (('demand', 'demand kW'), ('losses', 'losses kW'), ('minPU', 'lowest pu'), ('maxPU', 'highest pu')):
+		columns += [(f'baseline {label}', baseline[key]), (f'optimized {label}', schedule[key])]
+	for name in output['regulators']:
+		columns += [(f'baseline tap {name}', baseline['taps'][name]), (f'optimized tap {name}', schedule['taps'][name])]
+	for name in output['capacitors']:
+		columns += [(f'baseline capacitor {name} on', baseline['capacitors'][name]), (f'optimized capacitor {name} on', schedule['capacitors'][name])]
+	for name in output['ders']:
+		columns.append((f'optimized {name} kvar', schedule['derKvar'][name]))
+	columns += [('optimized DER setting', schedule['derSetting']), ('held after time limit', schedule['held'])]
+	with Path(modelDir, 'vvoSchedule.csv').open('w', newline='') as f:
+		writer = csv.writer(f)
+		writer.writerow(['step', 'hour'] + [label for label, _ in columns])
+		for step in range(output['steps']):
+			writer.writerow([step, step * output['stepHours']] + [values[step] for _, values in columns])
+	text = io.StringIO()
+	writer = csv.writer(text, lineterminator='\n')
+	writer.writerow(['name', 'baseline lowest pu', 'optimized lowest pu', 'baseline highest pu', 'optimized highest pu'])
+	# A load can share its name with a bus. The map colors one object by each name, so keep the load's row.
+	seen = set()
+	for row in output['nodes']:
+		for name in row['mapNames']:
+			if name not in seen:
+				seen.add(name)
+				writer.writerow([name] + [round(row[key], 5) for key in ('baselineMinPU', 'optimizedMinPU', 'baselineMaxPU', 'optimizedMaxPU')])
+	Path(modelDir, 'vvoVoltages.csv').write_text(text.getvalue())
+	output['vvoMap'] = voltageDrop.resultMap(omd, {'vvoVoltages.csv': {'csv': text.getvalue(), 'colorOnLoadColumnIndex': '2'}})
+
+
 def work(modelDir, inputDict):
 	"""Write auditable billing totals and hourly records in addition to the onscreen charts."""
 	settings = _settings(inputDict)
 	name = selectedFeederName(modelDir, inputDict)
 	omd = json.loads(Path(modelDir, name + '.omd').read_text())
+	for stale in ('flexibilitySummary.csv', 'flexibilityHourly.csv', 'vvoSummary.csv', 'vvoSchedule.csv', 'vvoVoltages.csv'):
+		Path(modelDir, stale).unlink(missing_ok=True)
+	if settings['study'] == 'vvo':
+		output = _vvo(omd, settings, _series(modelDir, inputDict, settings))
+		_vvoFiles(modelDir, output, omd)
+		output.update(stdout='Success', stderr='')
+		return output
 	output = _study(_circuit(omd, settings), settings)
 	with Path(modelDir, 'flexibilitySummary.csv').open('w', newline='') as f:
 		writer = csv.DictWriter(f, fieldnames=list(output['summary'][0]))
@@ -208,9 +341,13 @@ def work(modelDir, inputDict):
 
 @neoMetaModel_test_setup
 def _tests():
-	"""Run the bundled IEEE 37 comparison offline."""
+	"""Run the bundled IEEE 37 comparison and two days of volt-VAR optimization offline."""
 	with tempfile.TemporaryDirectory() as folder:
 		model = Path(folder, modelName)
 		assert new(model)
 		result = work(model, _DEFAULTS.copy())
 		assert len(result['summary']) == 7 and result['summary'][5]['derKWh'] > 0
+		result = work(model, dict(_DEFAULTS, study='vvo', days='2', eventDays='2'))
+		base, best = result['baseline'], result['optimized']
+		assert best['violationSteps'] == 0 and best['energyKWh'] <= base['energyKWh'] and best['maxDailyTapOps'] <= 30
+		assert Path(model, 'vvoVoltages.csv').exists() and 'vvoVoltages.csv' in result['vvoMap']
