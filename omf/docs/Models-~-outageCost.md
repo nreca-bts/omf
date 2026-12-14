@@ -173,7 +173,7 @@ The model estimates restoration independently for each fault. It reuses the resu
 2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
 3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. A meter needs a conducting path on every phase specified for it. A split-phase meter needs the primary phase of its service transformer. If a link omits its phases, assume it carries all three. Keep any meter the model cannot match to a powered node.
 4. With OpenDSS selected, convert the GridLAB-D feeder using the voltageDrop solver. Solve the original feeder and each distinct combination of opened devices and closed ties. A restored meter must have more than 1 volt on every required phase or both split-phase legs before the event and after switching. Unknown meter names receive no credit. The model stops if a power flow fails.
-5. Recalculate all five indices using the remaining interruptions and the original reporting years. Recorded interruption counts and costs always come from the CSV.
+5. Recalculate all five indices using the remaining interruptions and the same study period. Recorded interruption counts and costs always come from the CSV.
 
 ### Synthetic fault generation
 
