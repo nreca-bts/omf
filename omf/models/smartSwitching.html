@@ -98,6 +98,12 @@
 			{% set retiredRestoration = retiredDistributions.get(allInputDataDict.restorationDistribution) %}
 			{% set failureDistribution = 'EXPONENTIAL' if retiredFailure else allInputDataDict.failureDistribution %}
 			{% set restorationDistribution = 'PARETO' if retiredRestoration else allInputDataDict.restorationDistribution %}
+			{# Send the saved retired choice with the form, so the run can say on the output page what it replaced.
+			After a failed run it is saved as retiredFailureDistribution or retiredRestorationDistribution. #}
+			{% set savedRetiredFailure = allInputDataDict.failureDistribution if retiredFailure else allInputDataDict.retiredFailureDistribution %}
+			{% set savedRetiredRestoration = allInputDataDict.restorationDistribution if retiredRestoration else allInputDataDict.retiredRestorationDistribution %}
+			{% if savedRetiredFailure in retiredDistributions %}<input type="hidden" name="retiredFailureDistribution" value="{{ savedRetiredFailure }}">{% endif %}
+			{% if savedRetiredRestoration in retiredDistributions %}<input type="hidden" name="retiredRestorationDistribution" value="{{ savedRetiredRestoration }}">{% endif %}
 			{% if retiredFailure or retiredRestoration %}
 			<div class="wideInput" id="retiredDistributionWarning">
 				<p style="color:red"><b>Retired distribution.</b>

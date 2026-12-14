@@ -952,16 +952,23 @@ def _replaceRetiredDistributions(inputDict):
 	"""Run a saved study that chose a retired distribution with the default one, and say so."""
 	warnings = []
 	for key, defaults in _DEFAULT_DISTRIBUTIONS.items():
+		# The page sends the saved retired choice as retiredFailureDistribution or retiredRestorationDistribution,
+		# because its form already shows the default. Drop it so later runs do not repeat the warning.
+		formRetired = _RETIRED_DISTRIBUTIONS.get(inputDict.pop('retired' + key[0].upper() + key[1:], None))
 		retired = _RETIRED_DISTRIBUTIONS.get(inputDict.get(key))
-		if retired is None:
-			continue
-		first, second = [defaults[name] for name in defaults if name != key]
 		kind, effect = (('failure', 'a new fault would start every second') if key == 'failureDistribution'
 			else ('restoration', 'every outage would last one second'))
-		warnings.append(f'This study used the {retired} {kind} distribution, which smartSwitching no longer offers. '
-			f'It draws times of 0 to 1 second, so {effect}. '
-			f'This run used the default {defaults[key].title()} {kind} distribution with parameters {first} and {second}.')
-		inputDict.update(defaults)
+		if retired is not None:
+			first, second = [defaults[name] for name in defaults if name != key]
+			warnings.append(f'This study used the {retired} {kind} distribution, which smartSwitching no longer offers. '
+				f'It draws times of 0 to 1 second, so {effect}. '
+				f'This run used the default {defaults[key].title()} {kind} distribution with parameters {first} and {second}.')
+			inputDict.update(defaults)
+		elif formRetired is not None:
+			first, second = [inputDict.get(name) for name in defaults if name != key]
+			warnings.append(f'This study used the {formRetired} {kind} distribution, which smartSwitching no longer offers. '
+				f'It draws times of 0 to 1 second, so {effect}. '
+				f'This run used the {str(inputDict.get(key)).title()} {kind} distribution from the form with parameters {first} and {second}.')
 	return warnings
 
 

@@ -49,7 +49,7 @@ Enter nonnegative values for the prices, customer load and sustained outage thre
 **Retired distributions.** Earlier versions also offered Bernoulli and Beta. Both draw values between 0 and 1, and the model reads every draw as a time in seconds. As a failure distribution, either one started a new fault every second. OpenDSS stopped with "Over 100,000 events in one year", and GridLAB-D logged about 300,000 events in the first simulated day of the default feeder and kept running. As a restoration distribution, either one made every outage last one second. They are no longer offered for failure or restoration. A saved study that chose one still opens and runs:
 
 - When the page opens, it shows a red notice above the distribution inputs, and the form shows the default distribution for that input with its default parameters: Exponential (3.858e-7, 0.0) for failure, Pareto (1.0, 1.0002778) for restoration.
-- When the study runs, the model uses those defaults, saves them as the study's inputs and shows a warning above the outputs that names the retired distribution and the distribution it ran instead.
+- When the study runs, the model uses the distribution in the form (the default, unless you chose another) and saves it as the study's input. A run that does not go through the form, such as one started from the API, uses the default. Either way, the output page shows a warning above the outputs that names the retired distribution and the distribution the run used instead. The form sends the retired choice in a hidden field for this, and the model does not save that field once the run finishes.
 
 ### Input file formats
 

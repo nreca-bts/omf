@@ -222,6 +222,21 @@ New Annual Interval started at 2024-12-31 00:00:00
         self.assertEqual(model._replaceRetiredDistributions(current), [])
         self.assertEqual(current, {'failureDistribution': 'WEIBULL', 'restorationDistribution': 'GAMMA'})
 
+    def test_form_run_reports_the_retired_choice_it_replaced(self):
+        # The page shows the defaults and sends the saved retired choice in a hidden field.
+        form = {'failureDistribution': 'WEIBULL', 'failureDistParam1': '5', 'failureDistParam2': '2',
+                'retiredFailureDistribution': 'BERNOULLI', 'restorationDistribution': 'PARETO',
+                'restorationDistParam1': '1.0', 'restorationDistParam2': '1.0002778',
+                'retiredRestorationDistribution': 'not a retired name'}
+        warnings = model._replaceRetiredDistributions(form)
+        self.assertEqual(warnings, ['This study used the Bernoulli failure distribution, which smartSwitching no longer '
+                                    'offers. It draws times of 0 to 1 second, so a new fault would start every second. '
+                                    'This run used the Weibull failure distribution from the form with parameters 5 and 2.'])
+        # The form's choices run unchanged, and the hidden fields are not saved for later runs.
+        self.assertEqual(form, {'failureDistribution': 'WEIBULL', 'failureDistParam1': '5', 'failureDistParam2': '2',
+                                'restorationDistribution': 'PARETO', 'restorationDistParam1': '1.0',
+                                'restorationDistParam2': '1.0002778'})
+
 
 class SavedRetiredDistributionTests(unittest.TestCase):
     """A saved study that chose Bernoulli or Beta still opens, runs and says what it ran."""
@@ -246,6 +261,19 @@ class SavedRetiredDistributionTests(unittest.TestCase):
         from omf.models import __neoMetaModel__
         return __neoMetaModel__.renderTemplate(str(self.modelDir))
 
+    def test_page_resends_a_retired_choice_saved_by_a_failed_run(self):
+        from omf.models import __neoMetaModel__
+        with TemporaryDirectory() as folder:
+            modelDir = Path(folder, 'test', 'Failed form run')
+            model.new(str(modelDir))
+            inputs = json.loads((modelDir / 'allInputData.json').read_text())
+            inputs.update(retiredRestorationDistribution='BETA', stderr='Traceback')
+            (modelDir / 'allInputData.json').write_text(json.dumps(inputs))
+            page = __neoMetaModel__.renderTemplate(str(modelDir))
+        self.assertNotIn('id="retiredDistributionWarning"', page)
+        self.assertIn('<input type="hidden" name="retiredRestorationDistribution" value="BETA">', page)
+        self.assertNotIn('name="retiredFailureDistribution"', page)
+
     def test_open_run_and_show_warnings(self):
         from omf.models import __neoMetaModel__
         page = self.render()
@@ -253,8 +281,11 @@ class SavedRetiredDistributionTests(unittest.TestCase):
         self.assertIn('This saved study uses the Bernoulli failure distribution', page)
         self.assertIn('This saved study uses the Beta restoration distribution', page)
         form = page.split('<form')[1].split('</form>')[0]
-        self.assertNotIn('BERNOULLI', form)
-        self.assertNotIn('BETA', form)
+        self.assertNotIn('<option value="BERNOULLI"', form)
+        self.assertNotIn('<option value="BETA"', form)
+        # The saved choices go back with the form only as hidden fields, so a run from the form can report them.
+        self.assertEqual(re.findall(r'<input type="hidden" name="(retired\w+)" value="(\w+)">', form),
+                         [('retiredFailureDistribution', 'BERNOULLI'), ('retiredRestorationDistribution', 'BETA')])
         self.assertIn('<option value="EXPONENTIAL" selected>', page)
         self.assertIn('<option value="PARETO" selected>', page)
         for name, value in {**model._DEFAULT_DISTRIBUTIONS['failureDistribution'],
@@ -272,6 +303,7 @@ class SavedRetiredDistributionTests(unittest.TestCase):
         self.assertNotIn('stderr', saved)
         page = self.render()
         self.assertNotIn('id="retiredDistributionWarning"', page)
+        self.assertNotIn('name="retiredFailureDistribution"', page)
         self.assertIn('id="distributionWarnings"', page)
         self.assertIn('WARNING: </span>This study used the Bernoulli failure distribution', page)
         self.assertIn('This run used the default Pareto restoration distribution', page)
