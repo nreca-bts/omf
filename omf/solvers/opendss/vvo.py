@@ -145,8 +145,14 @@ class Study:
 					kva = api.kVARated()
 					ctx.Text.Command(f'? {kind}.{api.Name()}.conn')
 					delta = ctx.Text.Result().strip().lower().startswith(('d', 'l'))
-					terminal = self._terminal(delta, ctx.CktElement.NumPhases(), api.kV())
-					if not kva > 0 or not api.kV() > 0 or any(i is None for i, _, _ in terminal):
+					# OpenDSSDirect's PVsystems interface has no kV, so read the rating as a property for both kinds.
+					ctx.Text.Command(f'? {kind}.{api.Name()}.kv')
+					try:
+						kv = float(ctx.Text.Result())
+					except ValueError:
+						kv = math.nan
+					terminal = self._terminal(delta, ctx.CktElement.NumPhases(), kv) if kv > 0 else []
+					if not kva > 0 or not kv > 0 or any(i is None for i, _, _ in terminal):
 						raise ValueError(f'{kind.capitalize()} {api.Name()} needs a connected bus, a voltage rating and a positive kVA rating.')
 					base = api.kW() if kind == 'generator' else api.Irradiance()
 					found.append(dict(kind=kind, name=api.Name(), kva=kva, base=base, kvar=api.kvar(), terminal=terminal))

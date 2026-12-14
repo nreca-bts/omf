@@ -21,6 +21,8 @@ DER_CIRCUIT = '''new object=circuit.test bus1=source phases=3 basekv=12.47 pu=1.
 new object=line.main bus1=source bus2=b phases=3 r1=6 x1=6 r0=6 x0=6 c1=0 c0=0 normamps=999
 new object=load.house bus1=b phases=3 kv=12.47 kw=200 kvar=50
 new object=generator.pv bus1=b phases=3 kv=12.47 kw=1500 kvar=0 kva=1650 model=1'''
+# The same feeder with a PV system in place of the generator.
+PV_CIRCUIT = DER_CIRCUIT.replace('generator.pv', 'pvsystem.pv').replace('kw=1500 kvar=0 kva=1650 model=1', 'pmpp=1500 kva=1650 irradiance=1')
 
 
 def ieee13(vreg='122'):
@@ -128,6 +130,19 @@ class SolverTests(unittest.TestCase):
         # The inverter sits on its Category B curve, centered on the chosen reference voltage.
         target = vvo.curveShare(voltVar['maxPU'][0], voltVar['derSetting'][0]) * 1650
         self.assertAlmostEqual(voltVar['derKvar']['generator.pv'][0], max(-limit, min(limit, target)), delta=2)
+
+    def test_pv_systems_are_searched_like_generators(self):
+        loads, ders = [0.3, 1.0, 0.6], [1.0, 0.0, 0.5]
+        limit = min(0.44 * 1650, math.sqrt(1650 ** 2 - 1500 ** 2))
+        for mode in ('fixedQ', 'voltVar'):
+            with self.subTest(mode=mode):
+                result = vvo.Study(PV_CIRCUIT).run(loads, ders, stepHours=8, derControl=mode)
+                kvar = result['schedule']['derKvar']['pvsystem.pv']
+                self.assertEqual(result['ders'], ['pvsystem.pv'])
+                self.assertEqual((result['baseline']['violationSteps'], result['optimized']['violationSteps']), (1, 0))
+                self.assertLess(kvar[0], 0)
+                self.assertLessEqual(abs(kvar[0]), limit + 1e-6)
+                self.assertEqual(kvar[1], 0)
 
     def test_category_b_curve(self):
         for pu, share in [(0.90, 0.44), (0.92, 0.44), (0.95, 0.22), (0.98, 0), (1.0, 0), (1.02, 0),
