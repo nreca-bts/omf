@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -208,7 +209,7 @@ class GridlabPackageRunTests(unittest.TestCase):
 
     def test_snapshot_writes_outputs_and_no_checkpoint(self):
         with tempfile.TemporaryDirectory() as folder:
-            # Neither the model's folder nor OMF's can shadow the package.
+            # A gridlabd.py in the model's folder must not answer the runner's import.
             Path(folder, 'gridlabd.py').write_text('open("shadowed", "w").close()\n')
             out = gridlabd.runInFilesystem(_snapshot_tree(), workDir=folder, glmName='main.glm')
             self.assertNotIn('ERROR', out['stderr'])
@@ -217,6 +218,20 @@ class GridlabPackageRunTests(unittest.TestCase):
             self.assertFalse(Path(folder, 'shadowed').exists())
             self.assertFalse(Path(folder, '_checkpoint.json').exists())
             self.assertFalse(Path(folder, 'main_checkpoint.json').exists())
+
+    def test_runner_folder_cannot_shadow_the_package(self):
+        """Python puts a script's own folder first on sys.path, so a gridlabd.py beside the runner would answer its
+        import unless the runner takes that folder off. (A model folder is not on the path of a script run by name.)"""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder, 'packageRunner.py')
+            shutil.copy(RUNNER, runner)
+            Path(folder, 'gridlabd.py').write_text('raise SystemExit("shadowed")\n')
+            Path(folder, 'main.glm').write_text(feeder.sortedWrite(_snapshot_tree()))
+            run = subprocess.run([sys.executable, str(runner), 'main.glm', '-w'], cwd=folder, capture_output=True,
+                                 text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            self.assertNotIn('shadowed', run.stderr)
+            self.assertTrue(Path(folder, 'volts.csv').is_file())
 
     def test_failed_solve_is_an_error(self):
         tree = _snapshot_tree()
