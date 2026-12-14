@@ -50,7 +50,7 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 | [resourcePlanning](./omf/docs/Models-~-resourcePlanning.md) · Beta | Which capacity additions meet our reliability target at least cost? | Coincident load and renewable output, generator availability, growth, costs and shortage limit | Expected shortage hours, unserved energy and discounted expansion plan |
 | [transmission](./omf/docs/Models-~-transmission.md) · Beta | Where could a branch outage overload the network, and what dispatch would minimize cost? | MATPOWER case with buses, branches, generators and, for optimization, costs and limits | AC or DC power flow, DC optimal dispatch, a branch N-1 contingency screen and optional checks for a proposed load |
 | [voltageDrop](./omf/docs/Models-~-voltageDrop.md) | Where are voltages high or low on a feeder, and how will it and its protection respond to a fault? | Feeder, display options, and an optional fault type and location | Color-coded voltage map across the feeder and, with a fault, protective device response |
-| [workPlan](./omf/docs/Models-~-workPlan.md) | Which upgrades should the co-op schedule, and what would each year cost? | OpenDSS circuit, load growth, new loads, design criteria, unit costs and optional annual budget | Equipment violations, proposed projects and phased construction spending with budget gaps |
+| [workPlan](./omf/docs/Models-~-workPlan.md) | Which upgrades should the co-op schedule, and what would each year cost? | OpenDSS circuit, load growth by customer class, new loads, design criteria, unit costs and optional annual budget | Equipment violations, proposed projects and phased construction spending with budget gaps |
 
 ## Improve reliability and plan communications coverage
 
