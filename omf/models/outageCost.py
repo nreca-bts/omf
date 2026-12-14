@@ -817,7 +817,9 @@ def _iceSettings(inputs):
 		# Without class information, treat every customer as residential.
 		shares['Residential'] = 100
 	shares = {key: share or 0.0 for key, share in shares.items()}
-	if not math.isclose(sum(shares.values()), 100, abs_tol=0.01):
+	# Allow rounded entries such as three shares of 33.33%. The weights use the shares'
+	# own total, so they always add up to one.
+	if not math.isclose(sum(shares.values()), 100, abs_tol=0.1):
 		raise ValueError('The customer class shares must add up to 100%.')
 	multiplier = _rate(inputs, 'iceDollarMultiplier', 'Dollar-year multiplier')
 	multiplier = 1.0 if multiplier is None else multiplier
@@ -832,7 +834,8 @@ def _icePerCustomer(ice, seconds, sustained):
 	of 5 minutes or less, take the momentary cost. Longer ones interpolate linearly in hours
 	between the table's durations, and those over 16 hours keep the 16-hour cost."""
 	hours = np.where(sustained, np.asarray(seconds, dtype=float) / 3600, 0)
-	perCustomer = sum(ice['shares'][key] / 100 * np.interp(hours, _ICE_HOURS, ice['tables'][key])
+	total = sum(ice['shares'].values())
+	perCustomer = sum(ice['shares'][key] / total * np.interp(hours, _ICE_HOURS, ice['tables'][key])
 		for key in _ICE_CLASSES)
 	return perCustomer * ice['multiplier']
 

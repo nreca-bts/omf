@@ -51,6 +51,9 @@ class IceCostTests(unittest.TestCase):
         self.assertAlmostEqual(perCustomer(dict(iceShareLargeCI='100', iceShareResidential='0'), 3600), 17804)
         self.assertAlmostEqual(perCustomer(dict(residential, iceDollarMultiplier='2'), 3600), 10.2)
         self.assertAlmostEqual(perCustomer(dict(iceShareResidential='50', iceShareSmallCI='50'), 3600), (5.1 + 647) / 2)
+        # Rounded thirds are accepted and weighted by their own total.
+        thirds = dict(iceShareResidential='33.33', iceShareSmallCI='33.33', iceShareLargeCI='33.33')
+        self.assertAlmostEqual(perCustomer(thirds, 3600), (5.1 + 647 + 17804) / 3)
         self.assertAlmostEqual(perCustomer(dict(residential, iceCostsResidential='1, 2,3 4,5,6'), 7200), 3 + 1 / 3)
 
     def test_hand_computed_costs_for_a_tiny_outage_set(self):
@@ -113,6 +116,7 @@ class IceCostTests(unittest.TestCase):
     def test_invalid_settings(self):
         self.assertEqual(model._iceSettings(dict(costMethod='ice'))['shares'], dict(Residential=100, SmallCI=0, LargeCI=0))
         for inputs in [dict(costMethod='survey'), dict(costMethod='ice', iceShareResidential='90'),
+                dict(costMethod='ice', iceShareResidential='99.85'), dict(costMethod='ice', iceShareResidential='100.15'),
                 dict(costMethod='ice', iceShareResidential='-10', iceShareSmallCI='110'),
                 dict(costMethod='ice', iceDollarMultiplier='0'), dict(costMethod='ice', iceDollarMultiplier='nan'),
                 dict(costMethod='ice', iceCostsSmallCI='1,2,3,4,5'), dict(costMethod='ice', iceCostsSmallCI='1,2,3,4,5,x'),
