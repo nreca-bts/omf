@@ -6,9 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import omf
-
-SCRIPT = Path(omf.omfDir, 'scratch', 'weatherTesting', 'forecastFuncs.py')
+# omf/scratch is not part of the installed package, so read the script from the repository these tests belong to.
+SCRIPT = Path(__file__).resolve().parents[1] / 'omf' / 'scratch' / 'weatherTesting' / 'forecastFuncs.py'
 
 
 def load_forecast():
