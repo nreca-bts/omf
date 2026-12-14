@@ -1,18 +1,21 @@
-"""solarEngineering's OpenDSS engine: its climate, player and solar readings, and the engine input."""
+"""solarEngineering's OpenDSS engine: its climate, player and solar readings, and a comparison with GridLAB-D over the same day."""
 from collections import Counter
 import datetime
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest import mock
 
 from omf.models import solarEngineering
+from omf.solvers import gridlabd
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import gldTimeSeries, gldToDss
 
 FEEDERS = Path(solarEngineering.__file__).parents[1] / 'static' / 'publicFeeders'
 DEFAULT_FEEDER = 'Olin Barre GH EOL Solar AVolts CapReg'
+SECOND_FEEDER = 'Orville Tree Pond Calibrated'
 # A per-unit day for the loads that stand in for the default example's houses: a made-up residential shape with morning and evening
 # peaks, not measured data. Both engines get the same file, so it only has to move the load.
 HOUSE_SHAPE = [0.45, 0.40, 0.38, 0.37, 0.38, 0.45, 0.60, 0.72, 0.68, 0.60, 0.55, 0.53,
@@ -46,6 +49,46 @@ def default_variant(controls):
     omd['attachments']['houseLoad.player'] = ''.join(f'{start + datetime.timedelta(hours=h):%Y-%m-%d %H:%M:%S},{value}\n'
         for h, value in enumerate(HOUSE_SHAPE))
     return omd
+
+
+def run_engines(omd, start, length, folder, units='hours'):
+    """Run one solarEngineering detail study per engine on omd for length hours or minutes. Returns ({engine: allOutputData}, GridLAB-D's real PV watts).
+    The page's GridLAB-D DG series is the inverters' VA_Out, apparent power for a PWM inverter, so the real power comes from the
+    inverter recorders' power_A/B/C."""
+    outputs = {}
+    for engine in ('GridLAB-D', 'OpenDSS'):
+        study = Path(folder, engine)
+        assert solarEngineering.new(str(study))
+        for old in study.glob('*.omd'):
+            old.unlink()
+        (study / 'feeder.omd').write_text(json.dumps(omd))
+        inputs = json.loads((study / 'allInputData.json').read_text())
+        inputs.update(feederName1='feeder', simStartDate=start, simLength=str(length), simLengthUnits=units, powerFlowEngine=engine)
+        outputs[engine] = solarEngineering.work(str(study), inputs)
+    inverters = gridlabd.anaDataTree(str(Path(folder, 'GridLAB-D')), lambda name: name.startswith('Inverter_')).values()
+    real = [sum(values) for values in zip(*([sum(phases) for phases in zip(data['power_A.real'], data['power_B.real'],
+        data['power_C.real'])] for data in inverters))]
+    return outputs, real
+
+
+def differences(outputs, realDg):
+    """{quantity: (largest absolute GridLAB-D minus OpenDSS difference, its share of the GridLAB-D series' largest magnitude)}."""
+    gld, dss = outputs['GridLAB-D'], outputs['OpenDSS']
+    pairs = {'Head-end real power (W)': (gld['Consumption']['Power'], dss['Consumption']['Power']),
+        'Losses (W)': (gld['Consumption']['Losses'], dss['Consumption']['Losses']),
+        'PV real power (W)': (realDg, dss['Consumption']['DG']),
+        'PV series on the page (W)': (gld['Consumption']['DG'], dss['Consumption']['DG']),
+        'Substation power factor': (gld['powerFactors'], dss['powerFactors'])}
+    for stat in ('Min', 'Mean', 'Max', 'StdDev'):
+        pairs[f'{stat} meter voltage (V)'] = (gld['allMeterVoltages'][stat], dss['allMeterVoltages'][stat])
+    if gld.get('downlineNodeVolts'):
+        pairs['Measured node voltage (V)'] = (gld['downlineNodeVolts'], dss['downlineNodeVolts'])
+    found = {}
+    for name, (a, b) in pairs.items():
+        assert len(a) == len(b), name
+        worst = max(abs(x - y) for x, y in zip(a, b))
+        found[name] = (worst, worst / (max(abs(x) for x in a) or 1))
+    return found
 
 
 class ClimateAndPlayerTests(unittest.TestCase):
@@ -195,6 +238,79 @@ class EngineInputTests(unittest.TestCase):
         del omd['attachments']['houseLoad.player']
         with self.assertRaisesRegex(ValueError, 'needs the file houseLoad.player'):
             gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
+
+
+@unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+class EngineComparisonTests(unittest.TestCase):
+    """Run both engines over the same period and require these largest differences, as a share of the GridLAB-D series' largest
+    magnitude: head-end real power 1%; losses 2%; PV real power 0.5%; triplex meter minimum, mean and maximum voltage and the measured
+    node voltage 0.5%. The substation power factor gets 0.05 and the spread (StdDev) of meter voltages 0.25 V, absolute: the power factor
+    swings as the net power crosses zero, and the spread is a small number. Climate readings agree within 0.01 in their units. Both
+    engines solve the same converted circuit, so what is left is the time steps (below) and each solver's convergence."""
+    TOLERANCES = {'Head-end real power (W)': 0.01, 'Losses (W)': 0.02, 'PV real power (W)': 0.005, 'Min meter voltage (V)': 0.005,
+        'Mean meter voltage (V)': 0.005, 'Max meter voltage (V)': 0.005, 'Measured node voltage (V)': 0.005}
+
+    def check(self, outputs, realDg, tolerances=None, powerFactor=0.05, spread=0.25):
+        gld, dss = outputs['GridLAB-D'], outputs['OpenDSS']
+        self.assertEqual(gld['timeStamps'], dss['timeStamps'])
+        self.assertLessEqual(set(gld), set(dss))
+        self.assertEqual(dss['powerFlowEngine'], 'OpenDSS')
+        found = differences(outputs, realDg)
+        for name, limit in dict(self.TOLERANCES, **(tolerances or {})).items():
+            if name in found:
+                self.assertLessEqual(found[name][1], limit, f'{name}: {found[name]}')
+        self.assertLessEqual(found['Substation power factor'][0], powerFactor)
+        self.assertLessEqual(found['StdDev meter voltage (V)'][0], spread)
+        for key, values in gld['climate'].items():
+            for a, b in zip(values, dss['climate'][key]):
+                self.assertAlmostEqual(a, b, delta=0.01, msg=key)
+        return found
+
+    def test_default_example_minute_steps(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # Midnight to noon covers the morning PV ramp to net export.
+            outputs, realDg = run_engines(default_variant(controls=False), '2012-04-02', 720, folder, 'minutes')
+        found = self.check(outputs, realDg)
+        self.assertLess(min(outputs['OpenDSS']['Consumption']['Power']), -5e6)
+        # The page's GridLAB-D PV series is apparent power: real power over the inverter's 0.9899 power factor.
+        self.assertAlmostEqual(found['PV series on the page (W)'][1], 1 - 0.9899, delta=0.002)
+        for key in ('Regulator_testReg', 'Capacitor_CAP134'):
+            self.assertEqual(outputs['GridLAB-D'][key], outputs['OpenDSS'][key])
+
+    def test_default_example_hourly_steps(self):
+        """At hourly steps GridLAB-D's network lags its inverter: the injection it solves with follows the PV meter's voltage at the
+        previous step, so while the PV ramps the head-end power parts by up to about 5% of its peak. The PV itself, and the head-end
+        power before sunrise, still agree."""
+        with tempfile.TemporaryDirectory() as folder:
+            outputs, realDg = run_engines(default_variant(controls=False), '2012-04-02', 24, folder)
+        # At 07:00 the net power is near zero, where the power factor moves most for the same difference in power.
+        self.check(outputs, realDg, {'Head-end real power (W)': 0.06, 'Losses (W)': 0.1, 'Max meter voltage (V)': 0.01}, powerFactor=0.2,
+            spread=0.5)
+        gld, dss = (outputs[engine]['Consumption']['Power'] for engine in ('GridLAB-D', 'OpenDSS'))
+        for hour in range(5):
+            self.assertAlmostEqual(gld[hour], dss[hour], delta=0.001 * abs(gld[hour]))
+
+    def test_second_feeder(self):
+        omd = json.loads((FEEDERS / (SECOND_FEEDER + '.omd')).read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            # The feeder's SCADA player holds still on some 2014 days; 15 July moves.
+            outputs, realDg = run_engines(omd, '2014-07-15', 24, folder)
+        self.check(outputs, realDg)
+
+    def test_default_example_with_controls(self):
+        """With the saved volt_var_control, regulator and capacitor controls, GridLAB-D moves the taps and OpenDSS holds them, so the
+        voltages part by the tap steps. The PV, which does not depend on the voltage, still agrees."""
+        with tempfile.TemporaryDirectory() as folder:
+            outputs, realDg = run_engines(default_variant(controls=True), '2012-04-02', 24, folder)
+        gld, dss = outputs['GridLAB-D'], outputs['OpenDSS']
+        found = differences(outputs, realDg)
+        self.assertLessEqual(found['PV real power (W)'][1], 0.005)
+        taps = dss['Regulator_testReg']
+        self.assertEqual({len(set(taps[phase])) for phase in ('RegTapA', 'RegTapB', 'RegTapC')}, {1})
+        self.assertIn('The feeder\'s volt_var_control is not modeled in OpenDSS.', dss['openDssNotes'])
+        self.assertNotEqual(gld['Regulator_testReg'], taps)
+        # Each tap step is 10%/12, about 0.83% of the voltage; GridLAB-D moves up to four steps from where OpenDSS holds them.
+        self.assertLessEqual(found['Mean meter voltage (V)'][1], 0.05)
 
 
 if __name__ == '__main__':
