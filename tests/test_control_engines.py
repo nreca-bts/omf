@@ -89,6 +89,19 @@ class ControlMappingTests(unittest.TestCase):
         control = _line(_convert(tree, controls=True), 'new object=regcontrol.Reg1_A_control')
         self.assertEqual((control['delay'], control['tapdelay']), ('90', '60'))
 
+    def test_line_drop_compensation_without_transducer_ratios(self):
+        # GridLAB-D (regulator.cpp) leaves the compensation out when current_transducer_ratio is 0. A power_transducer_ratio
+        # of 0 would divide the voltage by 0 in either engine.
+        tree = load_controlled_ieee13('LINE_DROP_COMP')['tree']
+        config = next(obj for obj in tree.values() if obj.get('object') == 'regulator_configuration')
+        config['current_transducer_ratio'] = '0'
+        control = _line(_convert(tree, controls=True), 'new object=regcontrol.Reg1_A_control')
+        self.assertEqual({key: control.get(key) for key in ('vreg', 'ptratio', 'ctprim', 'r', 'x')},
+                         {'vreg': '122', 'ptratio': '20', 'ctprim': None, 'r': None, 'x': None})
+        config['power_transducer_ratio'] = '0'
+        with self.assertRaisesRegex(ValueError, 'power_transducer_ratio'):
+            _convert(tree, controls=True)
+
     def test_type_a_taps_on_winding_two(self):
         tree = load_controlled_ieee13('OUTPUT_VOLTAGE')['tree']
         for obj in tree.values():

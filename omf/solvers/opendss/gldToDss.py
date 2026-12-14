@@ -504,7 +504,8 @@ def _regControls(config, ob, windings, busOf, names):
 	RegControl reads winding 2 with ptratio 1; REMOTE_NODE reads sense_node, as RegControl's bus (node = phase) with
 	ptratio 1; LINE_DROP_COMP takes V / power_transducer_ratio - I / current_transducer_ratio * (R + jX) with
 	compensator_r_setting_X and compensator_x_setting_X in volts, which is RegControl's V / ptratio + (R + jX) * I / ctprim
-	with I into winding 2, so ptratio, ctprim, R and X take those four values.
+	with I into winding 2, so ptratio, ctprim, R and X take those four values. GridLAB-D leaves the compensation out when
+	current_transducer_ratio is 0, so R and X are then left out too, and a power_transducer_ratio of 0 raises ValueError.
 	GridLAB-D waits dwell_time and then time_delay before a phase's first tap change, and both its timers must expire
 	between later ones; RegControl's delay takes the sum and tapdelay the longer of the two. GridLAB-D's automatic control
 	works only for WYE_WYE, so other connections, BANK control_level and reverse_flow_control other than LOCK_NONE raise
@@ -520,14 +521,18 @@ def _regControls(config, ob, windings, busOf, names):
 		raise ValueError(f'Regulator {regulator} has a reverse_flow_control, which has no RegControl mapping here.')
 	if control == 'REMOTE_NODE' and ob.get('sense_node') not in busOf:
 		raise ValueError(f'Regulator {regulator} has REMOTE_NODE control and no sense_node the feeder defines.')
+	ptRatio, ctRatio = _num(config, 'power_transducer_ratio'), _num(config, 'current_transducer_ratio')
+	if control == 'LINE_DROP_COMP' and ptRatio <= 0:
+		raise ValueError(f'Regulator {regulator} has LINE_DROP_COMP control and no power_transducer_ratio.')
 	tapWinding = 2 if config.get('Type', 'B').upper() in ('A', '1') else 1
 	dwell, delay = _num(config, 'dwell_time', 's'), _num(config, 'time_delay', 's')
 	out = []
 	for element, phase in zip(windings, _phases(ob)): # A WYE_WYE regulator has one winding per phase, in phase order.
+		compensator = f' ctprim={ctRatio:.9g} r={_num(config, "compensator_r_setting_" + phase):.9g} ' \
+			f'x={_num(config, "compensator_x_setting_" + phase):.9g}' if ctRatio else ''
 		sense = {'REMOTE_NODE': f' bus={busOf.get(ob.get("sense_node"))}{_dssNodes(phase)} ptratio=1',
 			'OUTPUT_VOLTAGE': ' ptratio=1',
-			'LINE_DROP_COMP': f' ptratio={_num(config, "power_transducer_ratio"):.9g} ctprim={_num(config, "current_transducer_ratio"):.9g} '
-				f'r={_num(config, "compensator_r_setting_" + phase):.9g} x={_num(config, "compensator_x_setting_" + phase):.9g}'}[control]
+			'LINE_DROP_COMP': f' ptratio={ptRatio:.9g}{compensator}'}[control]
 		out.append(f'new object=regcontrol.{_dssName(f"{regulator}_{phase}_control", names)} transformer={element.split(".", 1)[1]} '
 			f'winding=2 tapwinding={tapWinding} vreg={_num(config, "band_center", "V"):.9g} band={_num(config, "band_width", "V"):.9g}'
 			f'{sense} delay={dwell + delay:.9g} tapdelay={max(dwell, delay):.9g}')
