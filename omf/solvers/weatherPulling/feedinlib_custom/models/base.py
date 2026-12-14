@@ -190,7 +190,7 @@ def get_power_plant_data(dataset, **kwargs):
         * pvlib PV module and inverter datasets: 'sandiamod', 'cecinverter'
 
           The original data sets are hosted here:
-          https://github.com/NREL/SAM/tree/develop/deploy/libraries
+          https://github.com/NatLabRockies/SAM/tree/develop/deploy/libraries
 
           See :pvlib:`retrieve_sam <pvlib.pvsystem.retrieve_sam>` for further
           information.
