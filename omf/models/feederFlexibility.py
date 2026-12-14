@@ -299,6 +299,9 @@ def _vvoFiles(modelDir, output, omd):
 	labels = [('energyKWh', 'Feeder energy (kWh)'), ('peakKW', 'Peak demand (kW)'), ('lossKWh', 'Losses (kWh)'),
 		('cost', 'Energy and demand cost ($)'), ('violationSteps', 'Steps with a service voltage violation'),
 		('minPU', 'Lowest service voltage (pu)'), ('maxPU', 'Highest service voltage (pu)'),
+		('maxLoadingPct', 'Highest line or transformer loading (% of normal rating)'),
+		('overloadSteps', 'Steps with a line or transformer above its normal rating'),
+		('excessSteps', 'Steps loading a line or transformer above its rating and the baseline'),
 		('tapOps', 'Regulator tap operations'), ('capOps', 'Capacitor switching operations'),
 		('maxDailyTapOps', 'Most tap operations by one regulator in a day'),
 		('maxDailyCapOps', 'Most switching operations by one capacitor in a day')]
@@ -309,7 +312,8 @@ def _vvoFiles(modelDir, output, omd):
 			writer.writerow([label, base[key], best[key], best[key] - base[key]])
 	schedule, baseline = output['schedule'], output['baselineSchedule']
 	columns = [('load multiplier', output['load']), ('DER multiplier', output['derMultiplier'])]
-	for key, label in (('demand', 'demand kW'), ('losses', 'losses kW'), ('minPU', 'lowest pu'), ('maxPU', 'highest pu')):
+	for key, label in (('demand', 'demand kW'), ('losses', 'losses kW'), ('minPU', 'lowest pu'), ('maxPU', 'highest pu'),
+			('maxLoading', 'highest loading %')):
 		columns += [(f'baseline {label}', baseline[key]), (f'optimized {label}', schedule[key])]
 	for name in output['regulators']:
 		columns += [(f'baseline tap {name}', baseline['taps'][name]), (f'optimized tap {name}', schedule['taps'][name])]

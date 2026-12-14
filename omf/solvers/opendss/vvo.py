@@ -8,6 +8,7 @@ is a heuristic. It does not prove that a schedule is optimal, and it checks only
 import math
 import time
 
+import numpy as np
 import opendssdirect as dss
 
 from omf.solvers.opendss import flexibility, inverterControls
@@ -31,20 +32,35 @@ def curveShare(pu, reference=1.0):
 	return inverterControls.target(pu + 1 - reference, 1, _CURVE).imag
 
 
+# The limits a candidate must not exceed, in the order the search corrects them: service voltage, then line and transformer
+# loading beyond the allowance (see Study._solve). A voltage correction may raise loading; a lower objective may not.
+_LIMITS = ('violation', 'excess')
+
+
+def _corrects(new, old):
+	"""Whether new lowers the voltage violation, or the loading excess at no more voltage violation."""
+	for key in _LIMITS:
+		if new[key] < old[key] - 1e-7:
+			return True
+		if new[key] > old[key] + 1e-7:
+			return False
+	return False
+
+
 def _improves(new, old, objective):
-	"""Prefer smaller voltage violations, then a lower objective by more than a small tolerance.
+	"""Prefer smaller voltage violations, then a smaller loading excess, then a lower objective by more than a small
+	tolerance.
 
 	The tolerance keeps the search from spending an operation on a change that saves almost nothing."""
-	if new['violation'] < old['violation'] - 1e-7:
-		return True
-	if new['violation'] > old['violation'] + 1e-7:
-		return False
+	if any(abs(new[key] - old[key]) > 1e-7 for key in _LIMITS):
+		return _corrects(new, old)
 	return new[objective] < old[objective] - max(1e-4 * abs(old[objective]), 0.01)
 
 
 def _score(metrics, objective):
-	"""A scalar for the continuous search: any violation outweighs any objective change on a feeder."""
-	return metrics['violation'] * 1e6 + metrics[objective]
+	"""A scalar for the continuous search: any voltage violation outweighs any loading excess, and either outweighs any
+	objective change on a feeder."""
+	return metrics['violation'] * 1e9 + metrics['excess'] * 1e6 + metrics[objective]
 
 
 class Study:
@@ -90,6 +106,11 @@ class Study:
 			raise ValueError('The feeder needs at least one enabled load.')
 		self.ders = self._ders()
 		self.dersChanged = False
+		# Lines (including switches) and transformers (including regulators), whose loading OpenDSS gives as a percentage of
+		# their normal rating: NormAmps for a line, and for a transformer normhkVA, 110% of its rating unless set.
+		names = ctx.PDElements.AllNames()
+		self.branches = np.array([i for i, name in enumerate(names) if name.lower().startswith(('line.', 'transformer.'))], dtype=int)
+		self.allowance = np.full(len(self.branches), 100.0)
 		self.solves = 0
 
 	def _terminal(self, delta, phases, kv):
@@ -237,8 +258,13 @@ class Study:
 		volts = [complex(x, y) for x, y in zip(parts[::2], parts[1::2])]
 		pu = [abs(volts[i] - (0 if j is None else volts[j])) / base for _, _, (i, j, base) in self.services]
 		power = ctx.Circuit.TotalPower()
+		# Each line's and transformer's loading, in percent of its normal rating, and the sum of its excess over the
+		# allowance in per unit: 100% of the rating, or the feeder's own controls' loading at that step where it is higher.
+		loading = np.nan_to_num(np.asarray(ctx.PDElements.AllPctNorm(), dtype=float)[self.branches], nan=0.0, posinf=0.0, neginf=0.0)
 		metrics = dict(demand=-power[0], kvar=-power[1], losses=ctx.Circuit.Losses()[0] / 1000, pu=pu, volts=volts,
-			minPU=min(pu), maxPU=max(pu), violation=sum(max(0, self.minPU - v) + max(0, v - self.maxPU) for v in pu))
+			minPU=min(pu), maxPU=max(pu), violation=sum(max(0, self.minPU - v) + max(0, v - self.maxPU) for v in pu),
+			loading=loading, maxLoading=float(loading.max()) if len(loading) else 0.0,
+			excess=float(np.maximum(loading - self.allowance, 0).sum()) / 100)
 		if not all(math.isfinite(metrics[key]) for key in ('demand', 'losses', 'minPU', 'maxPU')) or metrics['minPU'] < 1e-3:
 			return None
 		return metrics
@@ -286,9 +312,11 @@ class Study:
 			maxSeconds=600, maxEvaluations=400):
 		"""Compare the feeder's own controls with a searched schedule over the load multipliers in loads.
 
-		Limits the search keeps: every load terminal's service voltage within [minPU, maxPU] where a reachable setting allows it, regulator
-		taps within their range and RegControl MaxTapChange per step, capacitor and tap operations per device per day, and
-		inverter reactive power within Category B capability. Line and transformer loading are not checked. After
+		Limits the search keeps, where a reachable setting allows it: every load terminal's service voltage within [minPU,
+		maxPU], then every line's and transformer's loading within its normal rating, or within the feeder's own controls'
+		loading at that step where that is higher (a voltage correction may raise loading, a lower objective may not). Limits
+		it always keeps: regulator taps within their range and RegControl MaxTapChange per step, capacitor and tap operations
+		per device per day, and inverter reactive power within Category B capability. After
 		maxSeconds, the step being searched keeps the best settings found so far, the remaining steps hold them, and the result
 		counts them as held."""
 		if objective not in OBJECTIVES:
@@ -315,10 +343,11 @@ class Study:
 		tracker['optimized'] = extremes()
 		optimized = self._optimize(loads, ders, baseline, baseline, *limits, tracker['optimized'])
 		fallback = 'feeder controls'
-		if any(row['violation'] > 1e-7 for row in optimized):
+		if any(row[key] > 1e-7 for row in optimized for key in _LIMITS):
 			reference = self._optimize(loads, ders, baseline, baseline, *limits, None, feasibility=True)
 			if any((r['taps'], r['caps']) != (b['taps'], b['caps']) for r, b in zip(reference, baseline)):
-				key = lambda rows: (sum(row['violation'] > 1e-7 for row in rows), round(sum(row['violation'] for row in rows), 6),
+				key = lambda rows: (sum(row['violation'] > 1e-7 for row in rows), sum(row['excess'] > 1e-7 for row in rows),
+					round(sum(row['violation'] for row in rows), 6), round(sum(row['excess'] for row in rows), 6),
 					sum(row[objective] for row in rows))
 				track = extremes()
 				rows = self._optimize(loads, ders, baseline, reference, *limits, track)
@@ -337,13 +366,14 @@ class Study:
 				capacitors={c['name']: [row['caps'][i] for row in rows] for i, c in enumerate(self.capacitors)},
 				derKvar={d: [row['kvars'][i] for row in rows] for i, d in enumerate(result['ders'])},
 				derSetting=[row.get('setting') for row in rows], held=[row['held'] for row in rows],
-				**{key: [row[key] for row in rows] for key in ('demand', 'kvar', 'losses', 'minPU', 'maxPU', 'violation')})
+				**{key: [row[key] for row in rows] for key in ('demand', 'kvar', 'losses', 'minPU', 'maxPU', 'violation', 'maxLoading', 'excess')})
 		return result
 
 	@staticmethod
 	def _track(row, tracker):
 		"""Keep each node's extremes, not every step's voltages, so long periods on large feeders fit in memory."""
 		row.pop('volts', None)
+		row.pop('loading', None)
 		pu = row.pop('pu')
 		if tracker is None:
 			return row
@@ -360,6 +390,7 @@ class Study:
 		ctx = self.ctx
 		ctx.Text.Command('set controlmode=static')
 		self._apply(*self.initial, None)
+		self.allowance = np.full(len(self.branches), 100.0)
 		rows = []
 		for load, der in zip(loads, ders):
 			self._setStep(load, der)
@@ -367,7 +398,10 @@ class Study:
 			if metrics is None or not ctx.Solution.ControlActionsDone():
 				raise ValueError(f'OpenDSS did not converge with the feeder\'s own controls at load multiplier {load:g}.')
 			taps, caps = self._read()
-			rows.append(self._track(dict(metrics, taps=taps, caps=caps, kvars=self._derOutputs(), held=False), tracker))
+			# The branches the feeder's own controls load above their rating, which set the search's allowance at this step.
+			over = {int(i): float(metrics['loading'][i]) for i in np.flatnonzero(metrics['loading'] > 100)}
+			rows.append(self._track(dict(metrics, taps=taps, caps=caps, kvars=self._derOutputs(), held=False, overloaded=over, excess=0.0),
+				tracker))
 		return rows
 
 	def _optimize(self, loads, ders, baseline, reference, perDay, objective, derControl, capLimit, tapLimit, deadline,
@@ -389,7 +423,7 @@ class Study:
 				for key, i, _ in devices:
 					rest[key, i][k] = rest[key, i][k + 1] + distance(reference[k + 1], reference[k], key, i)
 		if feasibility:
-			better = lambda new, old: new['violation'] < old['violation'] - 1e-7
+			better = _corrects
 		else:
 			better = lambda new, old: _improves(new, old, objective)
 		rows, previous, used = [], None, None
@@ -397,6 +431,9 @@ class Study:
 			if step % perDay == 0:
 				used = dict(caps=[0] * len(self.capacitors), taps=[0] * len(self.regulators))
 			self._setStep(load, der)
+			self.allowance = np.full(len(self.branches), 100.0)
+			for i, value in baseline[step]['overloaded'].items():
+				self.allowance[i] = value
 			limits = []
 			if mode != 'none':
 				# Active power does not depend on the settings searched, so measure it once a step.
@@ -442,8 +479,7 @@ class Study:
 				return True
 
 			def accept(candidate, metrics, taps, caps):
-				return candidate is not None and better(candidate, metrics) and (
-					candidate['violation'] < metrics['violation'] - 1e-7 or reserved(taps, caps))
+				return candidate is not None and better(candidate, metrics) and (_corrects(candidate, metrics) or reserved(taps, caps))
 
 			held = previous is not None and time.monotonic() > deadline
 			# Start from the last step's settings and, when the limits allow moving to them, the reference schedule's and the
@@ -541,6 +577,8 @@ class Study:
 			lossKWh=sum(row['losses'] for row in rows) * stepHours,
 			minPU=min(row['minPU'] for row in rows), maxPU=max(row['maxPU'] for row in rows),
 			violationSteps=sum(row['violation'] > 1e-7 for row in rows),
+			maxLoadingPct=max(row['maxLoading'] for row in rows), overloadSteps=sum(row['maxLoading'] > 100 + 1e-6 for row in rows),
+			excessSteps=sum(row['excess'] > 1e-7 for row in rows),
 			tapOps=sum(v for k, v in ops.items() if k.startswith('regulator.')),
 			capOps=sum(v for k, v in ops.items() if k.startswith('capacitor.')),
 			ops=ops,

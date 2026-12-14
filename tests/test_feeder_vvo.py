@@ -66,14 +66,15 @@ class SolverTests(unittest.TestCase):
                                              for taps in result['schedule']['taps'].values()))
 
     def test_tight_limits_fall_back_on_violation_corrections(self):
-        # With few operations a day, a search that falls back on the feeder's own controls, which hold 125 V, runs out of
+        # With few operations a day, a search that falls back on the feeder's own controls, which hold 124 V, runs out of
         # operations before the overvoltage at light load. Falling back on a schedule that only corrects violations does not.
-        study = vvo.Study(flexibility.circuit_commands(ieee13('125')), loadModel='exponential')
-        result = study.run(PROFILE, capOpsPerDay=2, tapOpsPerDay=10)
-        self.assertEqual(result['baseline']['violationSteps'], 24)
+        study = vvo.Study(flexibility.circuit_commands(ieee13('124')), loadModel='impedance')
+        result = study.run(PROFILE, capOpsPerDay=2, tapOpsPerDay=6)
+        self.assertEqual(result['baseline']['violationSteps'], 19)
         self.assertEqual(result['fallback'], 'violation corrections')
         self.assertEqual(result['optimized']['violationSteps'], 0)
-        self.assertLessEqual(result['optimized']['maxDailyTapOps'], 10)
+        self.assertEqual(result['optimized']['excessSteps'], 0)
+        self.assertLessEqual(result['optimized']['maxDailyTapOps'], 6)
         self.assertLessEqual(result['optimized']['maxDailyCapOps'], 2)
 
     def test_objective_is_not_worse_than_the_feeders_own_controls(self):
@@ -86,6 +87,24 @@ class SolverTests(unittest.TestCase):
                     self.assertEqual(result['optimized']['violationSteps'], 0)
                     self.assertLessEqual(result['optimized'][key], result['baseline'][key])
                     self.assertEqual(result['objective'], objective)
+
+    def test_objective_is_not_lowered_by_overloading_a_line(self):
+        # Two thirds of the load is constant power, so a lower voltage lowers demand but raises the line current. At the
+        # regulator's 120 V the line carries 99% of its 140 A rating; the search lowers the voltage only as far as the rating
+        # allows. With a higher rating it goes further.
+        circuit = '''new object=circuit.t bus1=src phases=3 basekv=12.47 pu=1 mvasc3=200000 mvasc1=200000
+new object=transformer.reg phases=3 windings=2 buses=[src r] conns=[wye wye] kvs=[12.47 12.47] kvas=[10000 10000] xhl=0.01 %loadloss=0.0001
+new object=regcontrol.reg transformer=reg winding=2 vreg=120 band=2 ptratio=60
+new object=line.feed bus1=r bus2=b phases=3 r1=0.01 x1=0.01 r0=0.01 x0=0.01 c1=0 c0=0 normamps={}
+new object=load.p bus1=b phases=3 kv=12.47 kw=2000 kvar=0 model=1
+new object=load.z bus1=b phases=3 kv=12.47 kw=1000 kvar=0 model=2'''
+        rated, loose = (vvo.Study(circuit.format(amps)).run([1.0] * 4, stepHours=6) for amps in (140, 999))
+        self.assertLess(rated['baseline']['maxLoadingPct'], 100)
+        self.assertLessEqual(rated['optimized']['maxLoadingPct'], 100)
+        self.assertEqual((rated['optimized']['overloadSteps'], rated['optimized']['excessSteps']), (0, 0))
+        self.assertLess(rated['optimized']['energyKWh'], rated['baseline']['energyKWh'])
+        self.assertLess(loose['optimized']['energyKWh'], rated['optimized']['energyKWh'])
+        self.assertLess(loose['optimized']['minPU'], rated['optimized']['minPU'] - 0.01)
 
     def test_operation_limits_hold_in_every_day(self):
         commands = flexibility.circuit_commands(ieee13('126'))
@@ -259,8 +278,13 @@ class ModelTests(unittest.TestCase):
         self.assertIn('Volt-VAR optimization (screening study)', page)
         self.assertIn('vvoSchedule.csv', page)
         self.assertIn('heuristic', page)
-        self.assertEqual(output['fallback'], 'feeder controls')
-        self.assertIn('here it kept the one that falls back on the feeder&#39;s own controls', page)
+        # Correcting the overvoltage raises a line's loading above the feeder's own controls' loading in some steps; the
+        # first search then leaves loading beyond the allowance, and the violation-correction fallback wins.
+        self.assertEqual(output['fallback'], 'violation corrections')
+        self.assertIn('here it kept the one that falls back on violation corrections', page)
+        self.assertIn('Highest line or transformer loading, % of normal rating', page)
+        self.assertGreater(float(summary['Highest line or transformer loading (% of normal rating)']['baseline']), 100)
+        self.assertIn('optimized highest loading %', schedule[0])
         # A scenario run afterwards removes the VVO files.
         inputs['study'] = 'scenarios'
         (folder / 'allInputData.json').write_text(json.dumps(inputs))
