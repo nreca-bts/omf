@@ -1,6 +1,7 @@
 export { FeatureGraph, FeatureNotFoundError };
 import { Feature, ObserverError, UnsupportedOperationError } from './feature.js';
 import { Validity } from '../v4/mvc/models/validity/validity.js';
+import { isOpenGridlabdDevice, getOpenDssElements, isOpenDssLine } from './switchState.js';
 
 class FeatureGraph {
 
@@ -102,19 +103,33 @@ class FeatureGraph {
     /**
      * Follow the recorded line orientation, including parent-to-child links.
      * Lines are vertices too, so a trace can start on a line or reach its children.
-     * This is a structural trace, independent of switching states and power flow.
+     * By default this is a structural trace, independent of switching states and power flow. With respectSwitches, a line that is open on every
+     * phase it has (see switchState.js) joins the trace, with anything attached to it, but the trace does not cross it. That includes the line
+     * the trace starts on. The open lines that stopped the trace are added to the stoppedAt set, if one is given.
      */
-    trace(start, direction) {
+    trace(start, direction, {respectSwitches = false, stoppedAt = null} = {}) {
         if (!['upstream', 'downstream'].includes(direction)) {
             throw Error('Choose upstream or downstream.');
         }
         const [entry, exit] = direction === 'downstream' ? ['from', 'to'] : ['to', 'from'];
+        const openDssElements = respectSwitches ? getOpenDssElements(this.getObservables()) : null;
+        const isOpen = line => {
+            if (!respectSwitches || line.isParentChildLine()) {
+                return false;
+            }
+            const props = line.getProperties('treeProps');
+            return isOpenGridlabdDevice(props) || isOpenDssLine(props, openDssElements);
+        };
         const reached = new Set([start]);
         // Set iteration also visits newly added features. Loops and parallel lines need no recursion.
         for (const feature of reached) {
             const key = feature.getProperty('treeKey', 'meta');
             if (feature.isLine()) {
-                reached.add(this.getObservable(this.getKey(feature.getProperty(exit), key)));
+                if (isOpen(feature)) {
+                    stoppedAt?.add(feature);
+                } else {
+                    reached.add(this.getObservable(this.getKey(feature.getProperty(exit), key)));
+                }
             }
             for (const neighbor of this.#graph.neighbors(key)) {
                 const line = this.getObservable(neighbor);

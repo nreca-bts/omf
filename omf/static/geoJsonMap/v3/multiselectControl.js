@@ -24,8 +24,16 @@ class MultiselectControl {
     #selected = new Set();
     #edit = null;
     #applying = false;
+    // - Whether traces stop at open switching devices (see FeatureGraph.trace). On by default, because a trace usually answers "what does this
+    //   device feed?" The choice is kept in the viewer's browser
+    respectSwitches = true;
 
     constructor(controller, map) {
+        try {
+            this.respectSwitches = localStorage.getItem('omfTraceRespectSwitches') !== 'false';
+        } catch {
+            // - No browser storage: keep the default
+        }
         this.#controller = controller;
         this.#map = map;
         this.#overlay = L.featureGroup().addTo(map);
@@ -50,6 +58,7 @@ class MultiselectControl {
     }
 
     actionsFor(feature) {
+        const wrapper = document.createElement('div');
         const actions = document.createElement('div');
         actions.className = 'circuitActions';
         const toggle = this.#button('± Select', () => {
@@ -60,17 +69,39 @@ class MultiselectControl {
         toggle.title = 'Add or remove this object from the selection';
         actions.append(toggle);
         for (const label of ['Upstream', 'Downstream']) {
-            const button = this.#button(label, () => {
-                const trace = this.#controller.observableGraph.trace(feature, label.toLowerCase());
-                this.select(trace, label + ' from ' + feature.getProperty('name'));
-            });
-            button.title = 'Trace ' + label.toLowerCase() + ' using line direction, regardless of switch state';
+            const button = this.#button(label, () => this.trace(feature, label.toLowerCase()));
+            button.title = 'Trace ' + label.toLowerCase() + ' using line direction';
             actions.append(button);
         }
-        return actions;
+        const option = document.createElement('label');
+        option.className = 'circuitTraceOption';
+        option.title = 'When checked, a trace stops at switches, fuses, reclosers and sectionalizers that are open on every phase, and at ' +
+            'OpenDSS lines that are disabled or opened by a command or switch control. When unchecked, it follows line direction through them.';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = this.respectSwitches;
+        checkbox.addEventListener('change', () => {
+            this.respectSwitches = checkbox.checked;
+            try {
+                localStorage.setItem('omfTraceRespectSwitches', String(checkbox.checked));
+            } catch {
+                // - No browser storage: the choice lasts until the page reloads
+            }
+        });
+        option.append(checkbox, ' Stop at open devices');
+        wrapper.append(actions, option);
+        return wrapper;
     }
 
-    select(features, trace = '') {
+    trace(feature, direction) {
+        const stopped = new Set();
+        const features = this.#controller.observableGraph.trace(feature, direction,
+            {respectSwitches: this.respectSwitches, stoppedAt: stopped});
+        const label = direction[0].toUpperCase() + direction.slice(1) + ' from ' + feature.getProperty('name');
+        this.select(features, label, this.respectSwitches ? stopped : null);
+    }
+
+    select(features, trace = '', stopped = null) {
         this.#map.closePopup();
         this.#overlay.clearLayers();
         this.#selected = new Set();
@@ -83,14 +114,16 @@ class MultiselectControl {
             if (feature.isNode()) {
                 L.circleMarker(L.GeoJSON.coordsToLatLng(coordinates), {...style, radius: 10, weight: 4}).addTo(this.#overlay);
             } else if (feature.isLine()) {
+                // - Open devices that stopped the trace are drawn in red
                 L.polyline(L.GeoJSON.coordsToLatLngs(coordinates), {...style, weight: 8, opacity: 0.65,
+                    color: stopped?.has(feature) ? '#d7263d' : style.color,
                     dashArray: feature.isParentChildLine() ? '4 8' : null}).addTo(this.#overlay);
             } else {
                 continue;
             }
             if (!feature.isParentChildLine()) this.#selected.add(feature);
         }
-        this.#render(trace);
+        this.#render(trace, stopped);
     }
 
     #clear() {
@@ -115,7 +148,7 @@ class MultiselectControl {
         }
     }
 
-    #render(trace = '') {
+    #render(trace = '', stopped = null) {
         this.#panel.replaceChildren();
         if (!this.#selected.size) return;
         const items = [...this.#selected];
@@ -130,7 +163,16 @@ class MultiselectControl {
         this.#panel.append(heading, count);
         if (trace) {
             const note = document.createElement('div');
-            note.textContent = 'Follows line direction through open switches.';
+            note.className = 'circuitTraceNote';
+            if (!stopped) {
+                note.textContent = 'Follows line direction through open switches.';
+            } else if (stopped.size === 0) {
+                note.textContent = 'No open device on this path.';
+            } else {
+                const names = [...stopped].map(f => f.getProperty('name'));
+                note.textContent = 'Stopped at ' + names.length + (names.length === 1 ? ' open device (red): ' : ' open devices (red): ') +
+                    names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '');
+            }
             this.#panel.append(note);
         }
         const buttons = document.createElement('div');

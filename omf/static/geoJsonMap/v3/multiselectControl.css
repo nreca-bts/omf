@@ -8,6 +8,15 @@
     width: 100%;
 }
 
+.circuitTraceOption {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+    margin-top: .25rem;
+    font-size: 12px;
+    cursor: pointer;
+}
+
 .circuitActions button,
 #multiselectInsert button {
     background: #216e46;

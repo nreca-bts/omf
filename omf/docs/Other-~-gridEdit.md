@@ -38,7 +38,16 @@ Edits stay in the browser until you click **File > Save**.
 
 ## Tracing and editing several objects
 
-Click a node or line and choose **Upstream** or **Downstream**. The map traces the connections in cyan, including the starting object. Downstream follows `from` to `to` and parent to child. Upstream goes the other way. Both follow the recorded connections through open switches, so a trace cannot tell you whether equipment is energized. The selection panel counts each object once, even in a loop. **Zoom** fits the selection on the map and **Clear** removes the highlight.
+Click a node or line and choose **Upstream** or **Downstream**. The map traces the connections in cyan, including the starting object. Downstream follows `from` to `to` and parent to child. Upstream goes the other way. The selection panel counts each object once, even in a loop. **Zoom** fits the selection on the map and **Clear** removes the highlight.
+
+**Stop at open devices**, under the trace buttons, is checked by default. A trace then stops at each open switching device: the device and anything attached to it are part of the trace, but the trace does not go past it. Those devices are drawn in red and named in the selection panel. A trace that starts on an open device stops there. Uncheck the box to follow the recorded connections through open devices instead. Your browser remembers the choice.
+
+A device counts as open when:
+
+- GridLAB-D: a `switch`, `fuse`, `recloser` or `sectionalizer` has `status` `OPEN`, or is open on every phase in its `phases`. A switch, recloser or sectionalizer in `BANKED` mode, the default, opens all its phases when more than half of its `phase_A_state` to `phase_C_state` values are `OPEN`. In `INDIVIDUAL` mode, and on a fuse, a phase is open when its `phase_X_state` is `OPEN` or its `phase_X_status` is `BLOWN`. This is the rule the GridLAB-D to OpenDSS converter uses, and GridLAB-D 4.0 gave the same result in our checks.
+- OpenDSS: a line or other element has `enabled` set to no, is opened by an `open` command on all its conductors that no later `close` command undoes, or is held open by a `SwtControl`: by its `state`, or, when it has no state, by a `normal` or `action` of open.
+
+A trace shows the switch states saved in the feeder. It does not run a power flow, so it cannot prove that equipment is energized. It does not follow single phases: a device that is still closed on one phase does not stop it. It ignores the state of OpenDSS `Fuse`, `Recloser` and `Relay` controls, other GridLAB-D link types, and players, schedules or protection that operate switches during a simulation.
 
 Use **± Select** in an object's properties to add it to the selection or remove it. In **Edit > Search objects...**, **Select results** replaces the selection with the matching nodes and lines. Configuration objects and the dotted links between parents and children are excluded from bulk edits.
 
