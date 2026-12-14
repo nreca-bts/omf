@@ -1,6 +1,7 @@
 """Distribution imports, including the actual SMART-DS snapshots shipped with the map."""
 import io
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -162,3 +163,332 @@ class DistributionImportTests(unittest.TestCase):
             self.assertEqual(client.get('/checkConversion/study/owner').get_json(), {'exists': False})
             self.assertEqual(json.loads(metadata.read_text())['feederName1'], 'converted')
             self.assertEqual({p.name for p in folder.iterdir()}, {'allInputData.json', 'converted.omd'})
+
+
+IEEE13 = Path(omfDir, 'solvers', 'opendss', 'ieee13.clean.dss').read_text()
+UNBALANCED = json.loads((EXAMPLES / 'two-voltage-unbalanced-feeder.geojson').read_text())
+# The OpenDSS CIM100 export needs a GUID for the feeder container.
+FEEDER_ID = '5B816B93-7A5F-B64C-8460-47C17D6E4B0F'
+# IEEE PES Distribution Test Feeders, "IEEE 13 Node Test Feeder", voltage profile table dated 6-24-2004
+# (feeder13.zip at https://cmte.ieee.org/pes-testfeeders/resources/). Per-unit magnitudes for phases
+# A, B and C with the regulators on the published taps 10, 8 and 11.
+IEEE13_PUBLISHED = {
+    '650': (1.0, 1.0, 1.0), 'rg60': (1.0625, 1.0500, 1.0687), '632': (1.0210, 1.0420, 1.0174),
+    '633': (1.0180, 1.0401, 1.0148), '634': (.9940, 1.0218, .9960), '645': (None, 1.0329, 1.0155),
+    '646': (None, 1.0311, 1.0134), '671': (.9900, 1.0529, .9778), '680': (.9900, 1.0529, .9778),
+    '684': (.9881, None, .9758), '611': (None, None, .9738), '652': (.9825, None, None),
+    '692': (.9900, 1.0529, .9777), '675': (.9835, 1.0553, .9758)}
+# A 12.47 kV feeder with a 7.2 kV : 120/240 V center-tapped transformer, a 240 V and a 120 V load
+# on the split-phase secondary, and a primary load connected across phases B and C.
+CENTER_TAP = '''new circuit.ct basekv=12.47 bus1=src phases=3
+new linecode.ohl nphases=3 r1=0.3 x1=0.6 r0=0.6 x0=1.8 c1=0 c0=0 units=km
+new line.l1 bus1=src bus2=p phases=3 linecode=ohl length=1 units=km
+new transformer.ct phases=1 windings=3 buses=[p.1, s.1.0, s.0.2] kvs=[7.2, 0.12, 0.12] kvas=[50, 50, 50]
+~ %rs=[0.6, 1.2, 1.2] xhl=2.04 xht=2.04 xlt=1.36 conns=[wye, wye, wye]
+new linecode.tpx nphases=2 rmatrix=[0.5 | 0.1 0.5] xmatrix=[0.3 | 0.2 0.3] cmatrix=[0 | 0 0] units=km
+new line.svc bus1=s.1.2 bus2=m.1.2 phases=2 linecode=tpx length=0.03 units=km
+new load.h240 bus1=m.1.2 phases=1 kv=0.24 kw=8 kvar=2
+new load.h120 bus1=m.1 phases=1 kv=0.12 kw=2 kvar=0.5
+new load.ab bus1=p.2.3 phases=1 kv=12.47 kw=20 kvar=5 conn=delta
+set voltagebases=[12.47, 0.24]
+'''
+
+
+def native(text):
+    engine = dss.NewContext()
+    engine.Basic.AllowChangeDir(False)
+    engine.Text.Commands(text + '\ncalcvoltagebases\nsolve')
+    return engine
+
+
+def export_cim100(engine):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, 'feeder.xml')
+        engine.Text.Command(f'export cim100 fid={FEEDER_ID} substation=sub1 subgeo=sg1 geo=g1 file={path}')
+        return path.read_bytes()
+
+
+def node_voltages(engine, per_unit=True):
+    """{(bus, node): voltage magnitude} and {bus: base kV} for a solved circuit."""
+    volts, bases = {}, {}
+    for bus in engine.Circuit.AllBusNames():
+        engine.Circuit.SetActiveBus(bus)
+        magnitudes = (engine.Bus.puVmagAngle() if per_unit else engine.Bus.VMagAngle())[::2]
+        volts.update({(bus, node): value for node, value in zip(engine.Bus.Nodes(), magnitudes)})
+        bases[bus] = engine.Bus.kVBase()
+    return volts, bases
+
+
+def taps(engine):
+    """Regulator steps. The IEEE 13 regulators use the OpenDSS default range, 0.9 to 1.1 in 32 steps of 0.00625."""
+    out = []
+    for name in ('reg1', 'reg2', 'reg3'):
+        engine.Transformers.Name(name)
+        engine.Transformers.Wdg(2)
+        out.append(round((engine.Transformers.Tap() - 1) / .00625))
+    return out
+
+
+def cim_record(xml, kind, name):
+    pattern = rf'<cim:{kind} rdf:about="[^"]*">(?:(?!</cim:{kind}>).)*?<cim:IdentifiedObject.name>{name}<.*?</cim:{kind}>'
+    return re.search(pattern, xml, re.S).group(0)
+
+
+def edit_record(xml, kind, name, old, new):
+    """Change one field of the named CIM record in an exported file."""
+    record = cim_record(xml, kind, name)
+    changed = re.sub(old, new, record, count=1)
+    assert changed != record, (kind, name, old)
+    return xml.replace(record, changed)
+
+
+def base_voltage(xml, volts):
+    return re.search(rf'<cim:BaseVoltage rdf:about="urn:uuid:([^"]+)">(?:(?!</cim:BaseVoltage>).)*?'
+                     rf'nominalVoltage>{volts}<', xml, re.S).group(1)
+
+
+class UnbalancedImportTests(unittest.TestCase):
+    """Unbalanced, multi-voltage CIM100 and GeoJSON imports, checked by solving them in OpenDSS."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ieee13 = native(IEEE13)
+        cls.ieee13_cim = export_cim100(cls.ieee13).decode()
+
+    def compare(self, imported, reference, tolerance):
+        got, got_bases = node_voltages(imported)
+        expected, expected_bases = node_voltages(reference)
+        self.assertEqual(set(got), set(expected))
+        self.assertEqual(got_bases.keys(), expected_bases.keys())
+        for bus, base in expected_bases.items():
+            self.assertAlmostEqual(got_bases[bus], base, places=6, msg=bus)
+        worst = max(abs(got[key] - expected[key]) for key in expected)
+        self.assertLess(worst, tolerance)
+        return worst
+
+    def test_ieee13_cim100_export_imports_and_matches_the_native_solution(self):
+        omd = feederImport.convert('.xml', self.ieee13_cim.encode())
+        rows = {(row['object'], row.get('name')): row for row in omd['tree'].values()}
+        # Single- and two-phase segments keep their phases, loads stay per phase and bases are per level.
+        self.assertEqual((rows['line', '684611']['from'], rows['line', '684611']['!FROCODE']), ('684', '.3'))
+        # Phase conductors keep their CIM sequence order, as in the source model (bus1=632.3.2).
+        self.assertEqual(rows['line', '632645']['!TOCODE'], '.3.2')
+        self.assertEqual(rows['load', '652']['!CONNCODE'], '.1')
+        self.assertEqual(rows['transformer', 'xfm1']['kvs'], '[4.16, 0.48]')
+        self.assertEqual(sum(1 for kind, _ in rows if kind == 'regcontrol'), 3)
+        voltagebases = next(row for row in omd['tree'].values() if 'voltagebases' in row)['voltagebases']
+        self.assertEqual(voltagebases, '[115, 4.16, 0.48]')
+        imported = solve(omd)
+        self.assertTrue(imported.Solution.Converged())
+        # The CIM export rounds impedances to about seven digits, which moves voltages by about 1e-4 pu.
+        self.compare(imported, self.ieee13, 5e-4)
+        self.assertEqual(taps(imported), taps(self.ieee13))
+        self.assertAlmostEqual(-imported.Circuit.TotalPower()[0], -self.ieee13.Circuit.TotalPower()[0], delta=5)
+
+    def test_imported_regulators_control_their_taps(self):
+        # Start every regulator at its neutral step. Their controls must drive them to the native taps.
+        xml = re.sub(r'<cim:TapChanger.step>\d+<', '<cim:TapChanger.step>0<', self.ieee13_cim)
+        imported = solve(feederImport.convert('.xml', xml.encode()))
+        self.assertTrue(imported.Solution.Converged())
+        self.assertNotEqual(taps(self.ieee13), [0, 0, 0])
+        self.assertEqual(taps(imported), taps(self.ieee13))
+        self.compare(imported, self.ieee13, 5e-4)
+
+    def test_ieee13_on_published_taps_matches_the_published_voltages(self):
+        fixed = IEEE13 + ''.join(f'\nedit transformer.reg{i} wdg=2 tap={1 + tap * .00625}\nedit regcontrol.reg{i} enabled=no'
+                                 for i, tap in zip((1, 2, 3), (10, 8, 11)))
+        reference = native(fixed)
+        omd = feederImport.convert('.xml', export_cim100(reference))
+        self.assertFalse(any(row['object'] == 'regcontrol' for row in omd['tree'].values()))
+        imported = solve(omd)
+        self.assertEqual(taps(imported), [10, 8, 11])
+        volts, _ = node_voltages(imported)
+        worst = 0
+        for bus, phases in IEEE13_PUBLISHED.items():
+            for node, published in zip((1, 2, 3), phases):
+                self.assertEqual((bus, node) in volts, published is not None, (bus, node))
+                if published is not None:
+                    worst = max(worst, abs(volts[bus, node] - published))
+        # OpenDSS itself differs from the published table by about 0.0013 pu on these taps.
+        self.assertLess(worst, .002)
+
+    def test_tap_ranges_load_response_capacitor_steps_and_phase_shift(self):
+        # The OpenDSS export writes tap ranges and capacitor steps but not ZIP loads or a leading phase shift,
+        # so those two are added to the exported file. The reference has the same settings natively.
+        reference = native(IEEE13.replace(
+            'new object=capacitor.cap1 bus1=675 phases=3 kvar=600 kv=4.16',
+            'new object=capacitor.cap1 bus1=675 phases=3 numsteps=3 kvar=[200 200 200] states=[1 1 0] kv=4.16') + '''
+edit transformer.reg1 maxtap=1.15 mintap=0.85 numtaps=48
+edit transformer.sub leadlag=lead
+edit load.670a model=8 zipv=[0.3 0.3 0.4 0.2 0.3 0.5 0]''')
+        xml = export_cim100(reference).decode()
+        xml = edit_record(xml, 'PowerTransformerEnd', 'sub_End_2', 'phaseAngleClock>1<', 'phaseAngleClock>11<')
+        xml = edit_record(xml, 'EnergyConsumer', '670a', '<cim:EnergyConsumer.p>',
+                          '<cim:EnergyConsumer.LoadResponse rdf:resource="urn:uuid:zip-mix"/><cim:EnergyConsumer.p>')
+        fractions = zip(('pConstantImpedance', 'pConstantCurrent', 'pConstantPower', 'qConstantImpedance', 'qConstantCurrent',
+                         'qConstantPower'), (30, 30, 40, 20, 30, 50))
+        xml = xml.replace('</rdf:RDF>', '<cim:LoadResponseCharacteristic rdf:about="urn:uuid:zip-mix">' + ''.join(
+            f'<cim:LoadResponseCharacteristic.{field}>{value}</cim:LoadResponseCharacteristic.{field}>'
+            for field, value in fractions) + '</cim:LoadResponseCharacteristic></rdf:RDF>')
+        omd = feederImport.convert('.xml', xml.encode())
+        rows = {(row['object'], row.get('name')): row for row in omd['tree'].values()}
+        self.assertEqual((rows['load', '670a']['model'], rows['load', '670a']['zipv']), ('8', '[0.3 0.3 0.4 0.2 0.3 0.5 0]'))
+        self.assertEqual((rows['capacitor', 'cap1']['numsteps'], rows['capacitor', 'cap1']['states']), ('3', '[1 1 0]'))
+        self.assertEqual(rows['transformer', 'sub']['leadlag'], 'lead')
+        self.assertIn('wdg=2 maxtap=1.15 mintap=0.85 numtaps=48 tap=', ''.join(dssConvert.dssLines(
+            dssConvert.evilGldTreeToDssTree(omd['tree']))))
+        imported = solve(omd)
+        self.compare(imported, reference, 5e-4)
+        self.assertEqual(taps(imported), taps(reference))
+        for bus in ('650', '675', '634'):
+            for engine in (imported, reference):
+                engine.Circuit.SetActiveBus(bus)
+            self.assertTrue(all(abs(a - b) < .05 for a, b in zip(imported.Bus.puVmagAngle()[1::2], reference.Bus.puVmagAngle()[1::2])), bus)
+
+    def test_per_phase_capacitor_bank_and_transformer_ends_without_mesh_impedance(self):
+        # The same IEEE 13 circuit described two other ways CIM allows: the 600 kvar bank as one
+        # susceptance per phase, and the 480 V transformer's leakage reactance split between its ends.
+        xml = self.ieee13_cim
+        bank = cim_record(xml, 'LinearShuntCompensator', 'cap1')
+        bank_id = re.search(r'rdf:about="([^"]+)"', bank).group(1)
+        susceptance = re.search(r'bPerSection>([^<]+)<', bank).group(1)
+        xml = xml.replace('</rdf:RDF>', ''.join(
+            f'<cim:LinearShuntCompensatorPhase rdf:about="urn:uuid:cap1-{phase}">'
+            f'<cim:IdentifiedObject.name>cap1_{phase}</cim:IdentifiedObject.name>'
+            f'<cim:ShuntCompensatorPhase.phase rdf:resource="http://iec.ch/TC57/CIM100#SinglePhaseKind.{phase}"/>'
+            f'<cim:LinearShuntCompensatorPhase.bPerSection>{susceptance}</cim:LinearShuntCompensatorPhase.bPerSection>'
+            f'<cim:ShuntCompensatorPhase.ShuntCompensator rdf:resource="{bank_id}"/></cim:LinearShuntCompensatorPhase>'
+            for phase in 'ABC') + '</rdf:RDF>')
+        mesh = cim_record(xml, 'TransformerMeshImpedance', 'xfm1_Zsc_1')
+        reactance = float(re.search(r'TransformerMeshImpedance.x>([^<]+)<', mesh).group(1))
+        xml = xml.replace(mesh, '')
+        for end, share in (('xfm1_End_1', reactance / 2), ('xfm1_End_2', reactance / 2 * (.48 / 4.16) ** 2)):
+            xml = edit_record(xml, 'PowerTransformerEnd', end, '<cim:PowerTransformerEnd.r>',
+                              f'<cim:PowerTransformerEnd.x>{share}</cim:PowerTransformerEnd.x><cim:PowerTransformerEnd.r>')
+        omd = feederImport.convert('.xml', xml.encode())
+        rows = {(row['object'], row.get('name')): row for row in omd['tree'].values()}
+        self.assertEqual([(rows['capacitor', f'cap1_{p}']['!CONNCODE'], rows['capacitor', f'cap1_{p}']['kv'])
+                          for p in 'abc'], [('.1', '2.40177712'), ('.2', '2.40177712'), ('.3', '2.40177712')])
+        self.assertAlmostEqual(float(rows['transformer', 'xfm1']['xhl']), 2, places=4)
+        imported = solve(omd)
+        self.compare(imported, self.ieee13, 5e-4)
+        self.assertEqual(taps(imported), taps(self.ieee13))
+
+    def test_center_tapped_transformer_round_trip(self):
+        reference = native(CENTER_TAP)
+        omd = feederImport.convert('.xml', export_cim100(reference))
+        rows = {(row['object'], row.get('name')): row for row in omd['tree'].values()}
+        transformer = rows['transformer', 'ct']
+        self.assertEqual((transformer['windings'], transformer['phases'], transformer['kvs']), ('3', '1', '[7.2, 0.12, 0.12]'))
+        imported = solve(omd)
+        self.assertTrue(imported.Solution.Converged())
+        got, bases = node_voltages(imported, per_unit=False)
+        expected, _ = node_voltages(reference, per_unit=False)
+        self.assertEqual(set(got), set(expected))
+        for key, value in expected.items():
+            self.assertAlmostEqual(got[key], value, delta=value * 1e-6, msg=key)
+        # Each 120 V leg of the split-phase secondary has a 120 V base.
+        self.assertAlmostEqual(bases['m'], .12, places=5)
+        self.assertAlmostEqual(bases['p'], 12.47 / 3 ** .5, places=5)
+
+    def test_cim_errors_name_the_problem(self):
+        xml = self.ieee13_cim
+        unknown = xml.replace('SinglePhaseKind.C"', 'SinglePhaseKind.X"', 1)
+        mismatch = edit_record(xml, 'EnergyConsumer', '652', r'BaseVoltage rdf:resource="urn:uuid:[^"]+"',
+                               f'BaseVoltage rdf:resource="urn:uuid:{base_voltage(xml, 480)}"')
+        across = edit_record(mismatch, 'ACLineSegment', '684652', r'<cim:ConductingEquipment.BaseVoltage [^>]+>', '')
+        dangling = edit_record(xml, 'PowerTransformerEnd', 'xfm1_End_2', r'<cim:TransformerEnd.Terminal [^>]+>', '')
+        load = cim_record(xml, 'EnergyConsumer', '652')
+        unsupported = xml.replace(load, load.replace('cim:EnergyConsumer>', 'cim:PowerElectronicsConnection>').replace(
+            '<cim:EnergyConsumer ', '<cim:PowerElectronicsConnection ', 1))
+        for case, payload, message in [
+                ('unknown phase', unknown, 'has unknown phases "X"'),
+                ('voltage mismatch at a bus', mismatch, 'Voltage mismatch at bus "652": Load "652" is 0.48 kV but Line "684652" is 4.16 kV'),
+                ('voltage mismatch across a line', across, 'Voltage mismatch across Line "684652": bus "684" is 4.16 kV and bus "652" is 0.48 kV'),
+                ('dangling transformer', dangling, 'Transformer "xfm1" is dangling: end 2 is not connected to a bus'),
+                ('unsupported class', unsupported, 'Unsupported CIM equipment "PowerElectronicsConnection"')]:
+            with self.subTest(case=case):
+                with self.assertRaises(feederImport.ImportProblem) as raised:
+                    feederImport.convert('.xml', payload.encode())
+                self.assertIn(message, str(raised.exception))
+
+    def test_unbalanced_two_voltage_geojson_matches_a_hand_written_model(self):
+        omd = feederImport.convert('.geojson', json.dumps(UNBALANCED).encode())
+        imported = solve(omd)
+        self.assertTrue(imported.Solution.Converged())
+        # The same circuit written by hand from the schema in the editor guide. A single-phase winding
+        # or load on one phase is rated at the level's kV / sqrt(3).
+        ln = 12.47 / 3 ** .5
+        reference = native(f'''new circuit.ref bus1=substation basekv=12.47
+new line.main bus1=substation bus2=junction phases=3 length=1 units=none r1=0.35 x1=0.75 r0=0.85 x0=2.1 c1=0 c0=0
+new line.farm_lateral bus1=junction.2 bus2=farm_tap.2 phases=1 length=1 units=none r1=0.9 x1=0.8 r0=0.9 x0=0.8 c1=0 c0=0
+new line.orchard_lateral bus1=junction.1.3 bus2=orchard_tap.1.3 phases=2 length=1 units=none r1=0.6 x1=0.55 r0=0.6 x0=0.55 c1=0 c0=0
+new line.orchard_cutout bus1=orchard_tap.1.3 bus2=orchard.1.3 phases=2 switch=yes
+new transformer.plant_xfmr phases=3 windings=2 buses=[junction, plant] conns=[delta, wye] kvs=[12.47, 0.48] kvas=[750, 750] %rs=[0.5, 0.5] xhl=5.75
+new transformer.barn_xfmr phases=1 windings=2 buses=[farm_tap.2, barn.2] kvs=[{ln}, {0.208 / 3 ** .5}] kvas=[25, 25] %rs=[0.7, 0.7] xhl=2
+new load.store bus1=junction.1 phases=1 kv={ln} kw=80 kvar=20
+new load.plant_motors bus1=plant phases=3 kv=0.48 kw=450 kvar=200
+new load.barn_lights bus1=barn.2 phases=1 kv={0.208 / 3 ** .5} kw=12 kvar=4
+new load.orchard_pumps bus1=orchard.1.3 phases=1 conn=delta kv=12.47 kw=60 kvar=25
+set voltagebases=[12.47, 0.48, 0.208]''')
+        worst = self.compare(imported, reference, 1e-9)
+        self.assertLess(worst, 1e-9)
+        volts, bases = node_voltages(imported)
+        self.assertEqual({node for bus, node in volts if bus == 'farm_tap'}, {2})
+        self.assertEqual({node for bus, node in volts if bus == 'orchard'}, {1, 3})
+        self.assertAlmostEqual(bases['plant'], .48 / 3 ** .5, places=5)
+        self.assertTrue(all(.95 < value < 1.01 for value in volts.values()))
+        loads = 80 + 450 + 12 + 60
+        self.assertGreater(-imported.Circuit.TotalPower()[0], loads)
+        self.assertLess(-imported.Circuit.TotalPower()[0], loads * 1.02)
+
+    def test_geojson_errors_name_the_problem(self):
+        def change(name, **props):
+            case = json.loads(json.dumps(UNBALANCED))
+            feature = next(f for f in case['features'] if f['properties']['name'] == name)
+            for key, value in props.items():
+                if value is None:
+                    feature['properties'].pop(key, None)
+                else:
+                    feature['properties'][key] = value
+            return case
+
+        island = json.loads(json.dumps(UNBALANCED))
+        island['features'] += [
+            {'type': 'Feature', 'properties': {'object': 'bus', 'name': name, 'kv': kv},
+             'geometry': {'type': 'Point', 'coordinates': point}}
+            for name, kv, point in (('shed', 12.47, [4.33, 50.83]), ('shed_lv', 0.48, [4.34, 50.83]))]
+        island['features'].append({'type': 'Feature', 'properties': {
+            'object': 'transformer', 'name': 'shed_xfmr', 'from': 'shed', 'to': 'shed_lv', 'kv_from': 12.47, 'kv_to': 0.48,
+            'kva': 50, 'r_pct': 1, 'x_pct': 3}, 'geometry': {'type': 'LineString', 'coordinates': [[4.33, 50.83], [4.34, 50.83]]}})
+        unmatched = change('plant_xfmr', to=None)
+        unmatched['features'][11]['geometry']['coordinates'][-1] = [4.5, 50.5]
+        for case, data, message in [
+                ('unknown phases', change('farm_lateral', phases='ABD'),
+                 'Line "farm_lateral" has unknown phases "ABD". Give phases as the letters A, B and C'),
+                ('repeated phase', change('barn_lights', phases='BB'), 'Load "barn_lights" has unknown phases "BB"'),
+                ('voltage mismatch across a switch', change('orchard', kv=0.48),
+                 'Voltage mismatch across Switch "orchard_cutout": bus "orchard_tap" is 12.47 kV and bus "orchard" is 0.48 kV'),
+                ('voltage mismatch at a bus', change('barn_xfmr', kv_to=0.24),
+                 'Voltage mismatch at bus "barn": Transformer "barn_xfmr" is 0.24 kV but Bus "barn" is 0.208 kV'),
+                ('transformer to a missing bus', change('plant_xfmr', to='nowhere'),
+                 'Transformer "plant_xfmr" is dangling: connect each end to a defined bus'),
+                ('transformer end on no bus', unmatched, 'Transformer "plant_xfmr" is dangling: match each end'),
+                ('transformer without a path to the source', island,
+                 'Transformer "shed_xfmr" is dangling: bus "shed" has no path to the source'),
+                ('phase that does not reach the bus', change('barn_lights', phases='A'),
+                 'Load "barn_lights" uses phase A at bus "barn", but phase A does not reach that bus from the source'),
+                ('missing secondary voltage', change('barn_xfmr', kv_to=None), 'Transformer "barn_xfmr" needs kv_from and kv_to'),
+                ('delta single-phase winding', change('barn_xfmr', conn_to='delta'), 'Delta applies to three-phase transformers'),
+                ('single-phase source', change('substation', phases='A'), 'The source must supply phases A, B and C')]:
+            with self.subTest(case=case):
+                with self.assertRaises(feederImport.ImportProblem) as raised:
+                    feederImport.convert('.geojson', json.dumps(data).encode())
+                self.assertIn(message, str(raised.exception))
+
+    def test_geojson_phase_numbers_and_balanced_files_still_import(self):
+        case = json.loads(GIS)
+        case['features'][2]['properties']['phases'] = 3
+        rows = dssConvert.evilGldTreeToDssTree(feederImport.convert('.geojson', json.dumps(case).encode())['tree'])
+        line = next(row for row in rows if row.get('object') == 'line.main')
+        self.assertEqual((line['bus1'], line['bus2'], line['phases']), ('supply', 'town', '3'))
