@@ -106,7 +106,7 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Load period (.csv file) <i>optional</i><span class="classic">A header row with a load column of multipliers on every load and an optional der column of multipliers on every generator and PV system, one row per time step. See the Help link.</span></label>
+				<label class="tooltip">Load period (.csv file) <i>optional</i><span class="classic">A header row with a load column of multipliers on every load and an optional der column of multipliers on every generator and PV system, one row per time step. A time column of dates and times must advance by the time step below. See the Help link.</span></label>
 				{{ file_chooser('vvoSeriesDataFile', 'vvoSeriesFileName', data_file_name_id='vvoSeriesDataFileName', accept='.csv') }}
 			</div>
 			{{ number('vvoStepMinutes', 'Load period time step (minutes)', 1, 60, 1, '60') }}

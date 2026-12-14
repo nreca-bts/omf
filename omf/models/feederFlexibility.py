@@ -1,15 +1,19 @@
 """Compare feeder controls, demand reductions and DER dispatch with solved OpenDSS snapshots, or screen a volt-VAR
 optimization schedule over a load period."""
 
+from collections import Counter
 import csv
 from functools import lru_cache
 import io
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import warnings
+
+from dateutil import parser as dateParser
 
 from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
@@ -121,6 +125,15 @@ def _series(modelDir, inputs, settings):
 	step = settings['vvoStepMinutes']
 	if not 1 <= len(rows) - 1 <= _MAX_STEPS * 15 // step:
 		raise ValueError(f'The load period file needs between 1 and {_MAX_STEPS * 15 // step} rows at {step}-minute steps (one year).')
+	# A column of dates and times must advance by the time step, which sets each row's hours of energy. Its first rows show it.
+	for name in ('time', 'timestamp', 'datetime'):
+		if name in header:
+			index = header.index(name)
+			found = _timeStep([row[index].strip() if index < len(row) else '' for row in rows[1:1001]])
+			if found is not None and found != step:
+				raise ValueError(f'The {name} column of the load period file advances {found:g} minutes a row, but the load period '
+					f'time step is {step} minutes. Set the time step to match the file.')
+			break
 	values = {name: [] for name in columns}
 	for line, row in enumerate(rows[1:], 2):
 		for name, index in columns.items():
@@ -132,6 +145,19 @@ def _series(modelDir, inputs, settings):
 				raise ValueError(f'Row {line} of the load period file needs a {name} multiplier from 0 to 5.')
 			values[name].append(value)
 	return values['load'], values.get('der', [1.0] * len(values['load'])), step / 60, 'file'
+
+
+def _timeStep(values):
+	"""The most common number of minutes between rows of a column of dates and times, or None when the column holds
+	something else, such as row numbers or hours, which the study does not read."""
+	if len(values) < 2 or not all(re.search(r'\d[-/]\d', value) for value in values):
+		return None
+	try:
+		times = [dateParser.parse(value) for value in values]
+		gaps = Counter(round((b - a).total_seconds() / 60, 6) for a, b in zip(times, times[1:]))
+	except (ValueError, OverflowError, TypeError):
+		return None
+	return gaps.most_common(1)[0][0]
 
 
 def _commands(omd):

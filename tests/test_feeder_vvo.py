@@ -292,6 +292,17 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(ders[47], 1.0)
         path.write_text('load\n1\n0.5\n')
         self.assertEqual(model._series(folder, inputs, settings)[:2], ([1.0, 0.5], [1.0, 1.0]))
+        # A column of dates and times must advance by the time step; one irregular row, such as a clock change, is allowed.
+        stamps = lambda times: 'Time,load\n' + ''.join(f'2024-03-10 {t},1\n' for t in times)
+        for text in [stamps(['00:00', '00:30', '01:00', '01:30']), stamps(['00:00', '00:30', '02:00', '02:30', '03:00']),
+                     'datetime,load\n3/10/2024 0:00,1\n3/10/2024 0:30,1\n', 'time,load\n0.5,1\n1.0,1\n']:
+            path.write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(model._series(folder, inputs, settings)[2], 0.5)
+        for text in [stamps(['00:00', '00:15', '00:30']), 'timestamp,load\n3/10/2024 0:00,1\n3/10/2024 1:00,1\n']:
+            path.write_text(text)
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'Set the time step to match the file'):
+                model._series(folder, inputs, settings)
         for text, message in [('der\n1\n', 'load column'), ('load,LOAD\n1,1\n', 'load column'),
                               ('load\nnan\n', 'Row 2'), ('load\n1\n-1\n', 'Row 3'), ('load\n6\n', 'Row 2'),
                               ('load,der\n1\n', 'der multiplier'), ('load\n' + '1\n' * (366 * 48 + 1), 'between 1 and')]:
