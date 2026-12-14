@@ -631,6 +631,7 @@ def _tests():
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
 	assert sum(row[6] for row in out['constructionValues'] if row[1] == 'CWP') == 521098
+	assert out['summaryValues'][0][7] == 835150 and sum(r[0] == 'Low voltage' for r in out['violationValues']) == 110
 	assert set(out['fileNames']) == {'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv', 'output_load_forecast.csv'}, out['fileNames']
 	assert out['classValues'] == [['Unclassified', 194, 1176.5, 2.0, 2.0, 1748.2, 571.7]] and not out['mapClassColoring'], 'With no classes every load grows at Load Growth.'
 	# Growth by class: the illustrative classes file puts 8 large loads in faster-growing classes, which enlarges the substation transformer.
@@ -644,6 +645,9 @@ def _tests():
 	assert [row[:2] for row in out['classValues']] == [['Commercial', 6], ['Industrial', 1], ['Grain dryer', 1], ['Unclassified', 186]], out['classValues']
 	assert out['classForecastValues'][-1][2:] == [312.2, 43.0, 262.2, 1340.7, 9250.0, 11208.2], out['classForecastValues'][-1]
 	assert [p[5] for p in out['projectValues'] if p[3] == 'sub_xfmr'] == [12740], 'At least 12,740 kVA, up from 12,503 kVA with uniform growth.'
+	# The guide's walkthrough quotes these: the same CWP projects, a $847,000 long-range plan (from $835,150) and 112 low-voltage buses (from 110).
+	assert out['summaryValues'][0][4:8] == [3, 521098, 4, 847000], out['summaryValues']
+	assert sum(r[0] == 'Low voltage' for r in out['violationValues']) == 112
 	assert out['mapClassColoring'] and 'loadGrowthClass.csv' in out['violationMap']
 	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
 	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': '', 'loadClassesUIDisplay': '', 'commercialGrowth': '', 'industrialGrowth': ''}, indent=4))
