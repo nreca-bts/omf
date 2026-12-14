@@ -287,8 +287,8 @@ def _strClean(x):
 	polar = re.fullmatch(r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?d', x)
 	if polar:
 		return abs(float(polar.group(1)))
-	elif re.findall('^([+-]?\d+\.?\d*e?[+-]?\d*)$',x) != []:
-		matches = re.findall('([+-]?\d+\.?\d*e?[+-]?\d*)',x)
+	elif re.findall(r'^([+-]?\d+\.?\d*e?[+-]?\d*)$',x) != []:
+		matches = re.findall(r'([+-]?\d+\.?\d*e?[+-]?\d*)',x)
 		if len(matches)==0:
 			return 0.0
 		else:
