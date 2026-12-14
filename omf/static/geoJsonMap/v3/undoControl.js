@@ -2,10 +2,18 @@ export { createUndoControl, isTextEntryTarget };
 
 /**
  * @param {EventTarget} target
- * @returns {boolean} whether keyboard shortcuts on this element belong to the browser, as in a text box, so the editor must not take them
+ * @returns {boolean} whether keyboard shortcuts on this element belong to the browser, as in a text box, so the editor must not take them. Check
+ *  boxes, radio buttons, buttons and drop-down lists have no typing to undo, so the editor's shortcuts work there
  */
 function isTextEntryTarget(target) {
-    return Boolean(target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)));
+    if (!target) {
+        return false;
+    }
+    if (target.isContentEditable || target.tagName === 'TEXTAREA') {
+        return true;
+    }
+    const textTypes = ['text', 'search', 'number', 'email', 'url', 'tel', 'password', 'date', 'datetime-local', 'month', 'time', 'week'];
+    return target.tagName === 'INPUT' && textTypes.includes(String(target.type || 'text').toLowerCase());
 }
 
 /**
