@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs, threading
 from contextlib import contextmanager, ExitStack
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -1590,37 +1590,86 @@ def newModel(modelType, modelName):
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
+# Seconds a save, share, delete, import, cancellation or background worker waits for another one to release the
+# submission lock. Each holds it only while it checks and writes the model's files. A run submission does not wait:
+# a second Run gets 409 at once.
+_SUBMISSION_LOCK_WAIT = 30
+_thread_submission_locks = threading.local()
+
+
+def _held_submission_locks():
+	"""The submission locks that this request, or this thread outside a request, holds. A request can call helpers
+	that lock the same model again. A forked worker inherits a copy of the set, so it is keyed by process ID."""
+	owner = request.environ if has_request_context() else _thread_submission_locks.__dict__
+	held = owner.get('omf.submissionLocks')
+	if held is None or held[0] != os.getpid():
+		held = owner['omf.submissionLocks'] = (os.getpid(), set())
+	return held[1]
+
+
 @contextmanager
-def _submission_lock(model_dir):
-	"""Lock the model through worker startup. Process exit releases the lock even after a crash."""
+def _submission_lock(model_dir, wait=0):
+	"""Lock the model through worker startup. Process exit releases the lock even after a crash.
+	Yields whether the lock is held. A caller that already holds it gets it again; others wait up to wait seconds."""
+	held = _held_submission_locks()
+	deadline = time.monotonic() + wait
 	if os.name == 'nt':
 		path = Path(model_dir).resolve()
-		try:
-			fd = os.open(path.with_name('.start-' + path.name), os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
-		except FileExistsError:
-			yield False
+		key = str(path)
+		if key in held:
+			yield True
 			return
+		while True:
+			try:
+				fd = os.open(path.with_name('.start-' + path.name), os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
+				break
+			except FileExistsError:
+				if time.monotonic() >= deadline:
+					yield False
+					return
+				time.sleep(0.05)
 	else:
 		# The directory stays in place when allInputData.json is replaced.
 		fd = os.open(model_dir, os.O_RDONLY | os.O_DIRECTORY)
-	try:
-		try:
-			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-		except BlockingIOError:
-			yield False
+		info = os.fstat(fd)
+		key = (info.st_dev, info.st_ino)
+		if key in held:
+			os.close(fd)
+			yield True
 			return
+	try:
+		while True:
+			try:
+				fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+				break
+			except BlockingIOError:
+				if time.monotonic() >= deadline:
+					yield False
+					return
+				time.sleep(0.05)
+		held.add(key)
 		try:
 			yield True
 		finally:
+			held.discard(key)
 			fcntl.flock(fd, fcntl.LOCK_UN)
 	finally:
 		os.close(fd)
 
 
+@contextmanager
+def _inputs_lock(model_dir, wait=_SUBMISSION_LOCK_WAIT):
+	"""Hold the submission lock while the caller checks the model's inputs and then changes them, so a run cannot
+	start in between. Yields whether a run, or a submission that kept the lock past wait, still uses the inputs."""
+	with _submission_lock(model_dir, wait) as available:
+		yield not available or _worker_active(model_dir)
+
+
 def _model_inputs_in_use(model_dir):
-	"""Protect the inputs from the start of a submission until the last solver exits."""
-	with _submission_lock(model_dir) as available:
-		return not available or _worker_active(model_dir)
+	"""Protect the inputs from the start of a submission until the last solver exits.
+	This only checks. A caller that then changes the inputs holds _inputs_lock instead."""
+	with _inputs_lock(model_dir, wait=0) as busy:
+		return busy
 
 
 def _worker_active(model_dir):
@@ -1635,11 +1684,12 @@ def _require_idle_inputs(func=None, *, cancels_conversion=False):
 	def wrapper(owner, **kwargs):
 		model_name = kwargs.get('modelName') or request.form['modelName']
 		directory = path_manager.join('data', 'Model', owner, model_name)
-		if _model_inputs_in_use(directory):
-			return 'Wait for the model to finish before saving changes.', 409
-		if not cancels_conversion and _conversion_pending(directory):
-			return 'Wait for the input conversion to finish before saving changes.', 423
-		return func(owner=owner, **kwargs)
+		with _inputs_lock(directory) as busy:
+			if busy:
+				return 'Wait for the model to finish before saving changes.', 409
+			if not cancels_conversion and _conversion_pending(directory):
+				return 'Wait for the input conversion to finish before saving changes.', 423
+			return func(owner=owner, **kwargs)
 	return wrapper
 
 
@@ -1669,8 +1719,8 @@ def runModel():
 	if not Path(modelDir, 'allInputData.json').is_file():
 		abort(404)
 	# Reserve the study before an upload, clear or second submission can change its inputs.
-	with _submission_lock(modelDir) as available:
-		if not available or _worker_active(modelDir):
+	with _inputs_lock(modelDir, wait=0) as busy:
+		if busy:
 			return 'The model is already running', 409
 		if _conversion_pending(modelDir):
 			return 'Wait for the input conversion to finish before running the model.', 423
@@ -1746,33 +1796,35 @@ def shareModel():
 		if account not in emails:
 			emails.append(account)
 	emails = emails or None
-	# Reject sharing while the model is running
-	if _model_inputs_in_use(path_manager.join('data', 'Model', owner, model_name)):
-		return ("The model cannot be shared while it is running. Please wait until the model finishes running.", 409)
-	# Determine what changed
-	model_metadata = _get_model_metadata(owner, model_name)
-	old_viewers = model_metadata.get("viewers")
-	if emails is None and old_viewers is None:
-		return jsonify(emails), 200
-	# Update the viewers list in metadata
-	if emails is not None:
-		model_metadata["viewers"] = emails
-	else:
-		del model_metadata["viewers"]
-	filepath = path_manager.join('data', 'Model', owner, model_name, 'allInputData.json')
-	serialized = json.dumps(model_metadata, indent=4)
-	with locked_open(filepath, 'r+') as f:
-		f.truncate(0)
-		f.write(serialized)
-	# Revoke access for viewers who were removed
-	if old_viewers is not None:
-		for v in old_viewers:
-			if emails is None or v not in emails:
-				_revoke_viewership(owner, model_name, v)
-	# Grant access for new viewers
-	if emails is not None:
-		for e in emails:
-			_grant_viewership(owner, model_name, e)
+	# Reject sharing while the model is running. Hold the lock until the viewers are saved, so a run or an import
+	# that rewrites the inputs cannot start from the old list.
+	with _inputs_lock(path_manager.join('data', 'Model', owner, model_name)) as busy:
+		if busy:
+			return ("The model cannot be shared while it is running. Please wait until the model finishes running.", 409)
+		# Determine what changed
+		model_metadata = _get_model_metadata(owner, model_name)
+		old_viewers = model_metadata.get("viewers")
+		if emails is None and old_viewers is None:
+			return jsonify(emails), 200
+		# Update the viewers list in metadata
+		if emails is not None:
+			model_metadata["viewers"] = emails
+		else:
+			del model_metadata["viewers"]
+		filepath = path_manager.join('data', 'Model', owner, model_name, 'allInputData.json')
+		serialized = json.dumps(model_metadata, indent=4)
+		with locked_open(filepath, 'r+') as f:
+			f.truncate(0)
+			f.write(serialized)
+		# Revoke access for viewers who were removed
+		if old_viewers is not None:
+			for v in old_viewers:
+				if emails is None or v not in emails:
+					_revoke_viewership(owner, model_name, v)
+		# Grant access for new viewers
+		if emails is not None:
+			for e in emails:
+				_grant_viewership(owner, model_name, e)
 	return jsonify(emails), 200
 
 
@@ -2002,15 +2054,17 @@ def _conversion_job(marker):
 			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
 			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
 				abort(404)
-			if _model_inputs_in_use(directory):
-				return 'Wait for the model to finish before importing changes.', 409
-			if _conversion_pending(directory):
-				return 'Another conversion is still running', 423
 			path = Path(directory, marker)
-			try:
-				path.touch(exist_ok=False)
-			except FileExistsError:
-				return 'Another conversion is still running', 423
+			# The marker reserves the inputs once it exists. Hold the lock until then.
+			with _inputs_lock(directory) as busy:
+				if busy:
+					return 'Wait for the model to finish before importing changes.', 409
+				if _conversion_pending(directory):
+					return 'Another conversion is still running', 423
+				try:
+					path.touch(exist_ok=False)
+				except FileExistsError:
+					return 'Another conversion is still running', 423
 			started = False
 			try:
 				_cleanup_error_files(directory)
@@ -3149,8 +3203,9 @@ def _save_anonymized_circuit(path, original, circuit, *, marker=None):
 	"""Reject invalid output or a stale edit before overwriting a circuit."""
 	serialized = json.dumps(circuit, indent=4, allow_nan=False)
 	model_dir = Path(path).parent
-	with locked_open(path, 'r+') as f:
-		if f.read() != original or _model_inputs_in_use(model_dir):
+	# Lock before opening the circuit: every caller takes the submission lock before any file lock.
+	with _inputs_lock(model_dir) as busy, locked_open(path, 'r+') as f:
+		if f.read() != original or busy:
 			raise ValueError('Circuit changed or in use during anonymization.')
 		if marker is not None:
 			# A feeder edit can cancel this job and start another one.
@@ -3623,16 +3678,17 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
-			if _model_inputs_in_use(model_dir):
-				return 'Cancel the run before deleting this model', 409
-			if not _cancel_pid_processes(model_dir):
-				return 'Wait for the input conversion to finish before deleting this model.', 423
-			model_metadata = _get_model_metadata(owner, objectName)
-			old_viewers = model_metadata.get("viewers")
-			if old_viewers is not None:
-				for v in old_viewers:
-					_revoke_viewership(owner, objectName, v)
-			shutil.rmtree(model_dir)
+			with _inputs_lock(model_dir) as busy:
+				if busy:
+					return 'Cancel the run before deleting this model', 409
+				if not _cancel_pid_processes(model_dir):
+					return 'Wait for the input conversion to finish before deleting this model.', 423
+				model_metadata = _get_model_metadata(owner, objectName)
+				old_viewers = model_metadata.get("viewers")
+				if old_viewers is not None:
+					for v in old_viewers:
+						_revoke_viewership(owner, objectName, v)
+				shutil.rmtree(model_dir)
 	return redirect("/")
 
 
