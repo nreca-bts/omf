@@ -568,6 +568,23 @@ div.omfFileChooserActions {
 	}
 }
 
+/* Browsers without the Popover API: omf.js shows and hides the menu under its button. */
+div.omfFileChooserNoPopover {
+	position: relative;
+}
+
+div.omfFileChooserNoPopover div.omfFileChooserActions {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	z-index: 10;
+	margin: 3px 0;
+}
+
+div.omfFileChooserActions[hidden] {
+	display: none;
+}
+
 div.omfFileChooserActions button {
 	display: block;
 	width: 100%;

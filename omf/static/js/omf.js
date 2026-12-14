@@ -686,25 +686,65 @@ var omfFileChooser = (function() {
 		var toggle = root.querySelector('.omfFileChooserToggle')
 		var menu = root.querySelector('.omfFileChooserActions')
 		var actions = {browse: function() { p.fileInput.click() }, view: view, edit: edit, clear: clear}
-		// Model settings can disable uploads after page load. Stored files stay viewable.
-		menu.addEventListener('beforetoggle', function(event) {
-			if (event.newState !== 'open') return
+		// Browsers without the Popover API ignore the popover attributes, so this script opens and closes the menu.
+		var popover = typeof menu.showPopover === 'function'
+		function isOpen() {
+			return popover ? menu.matches(':popover-open') : !menu.hidden
+		}
+		function close() {
+			if (!isOpen()) return
+			if (popover) {
+				menu.hidePopover()
+			} else {
+				menu.hidden = true
+				toggle.setAttribute('aria-expanded', 'false')
+			}
+		}
+		function prepareButtons() {
+			// Model settings can disable uploads after page load. Stored files stay viewable.
 			menu.querySelectorAll('button').forEach(function(button) {
 				button.disabled = p.fileInput.disabled && button.dataset.action !== 'view'
 			})
-		})
+		}
+		if (popover) {
+			menu.addEventListener('beforetoggle', function(event) {
+				if (event.newState === 'open') prepareButtons()
+			})
+		} else {
+			// omf.css places the menu under its button. Drop the popover attributes so that only this script opens it.
+			root.classList.add('omfFileChooserNoPopover')
+			toggle.removeAttribute('popovertarget')
+			menu.removeAttribute('popover')
+			menu.hidden = true
+			toggle.setAttribute('aria-expanded', 'false')
+			toggle.setAttribute('aria-controls', menu.id)
+			toggle.addEventListener('click', function() {
+				if (isOpen()) return close()
+				prepareButtons()
+				menu.hidden = false
+				toggle.setAttribute('aria-expanded', 'true')
+			})
+			// Close on outside clicks and Escape, as a popover does.
+			document.addEventListener('click', function(event) {
+				if (!root.contains(event.target)) close()
+			})
+			root.addEventListener('keydown', function(event) {
+				if (event.key === 'Escape' && isOpen()) {
+					close()
+					toggle.focus()
+				}
+			})
+		}
 		menu.addEventListener('click', function(event) {
 			var button = event.target.closest('button')
 			if (!button) return
-			menu.hidePopover()
+			close()
 			actions[button.dataset.action](button)
 		})
-		// The browser handles outside clicks and Escape. Also close when tabbing away.
+		// Also close when tabbing away.
 		root.addEventListener('focusout', function(event) {
 			var next = event.relatedTarget
-			if (next && next !== toggle && !menu.contains(next) && menu.matches(':popover-open')) {
-				menu.hidePopover()
-			}
+			if (next && next !== toggle && !menu.contains(next)) close()
 		})
 	}
 
