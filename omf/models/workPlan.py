@@ -321,6 +321,16 @@ def _classMultiplier(rate, longRate, year, cwpYears):
 	''' Compound growth through the CWP at rate, then at longRate. '''
 	return (1 + rate) ** year if year <= cwpYears or rate == longRate else (1 + rate) ** cwpYears * (1 + longRate) ** (year - cwpYears)
 
+def classColoring(omdTree, loadClasses):
+	''' Map coloring rows of name, growth class and CWP growth: each load's row, then a row for each bus with loads. A
+	feeder can draw a load on top of its bus, so the bus takes its loads' class, or Mixed with no rate when they differ. '''
+	parents = {ob['name'].lower(): ob['parent'] for ob in omdTree.values() if ob.get('object') == 'load' and 'name' in ob and 'parent' in ob}
+	buses = defaultdict(set)
+	for name, cls, rate in loadClasses:
+		if name.lower() in parents:
+			buses[parents[name.lower()]].add((cls, rate))
+	return [list(row) for row in loadClasses] + [[bus, *next(iter(found))] if len(found) == 1 else [bus, 'Mixed', ''] for bus, found in buses.items()]
+
 def violationMap(modelDir, omdName, first, loadClasses=None):
 	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files.
 	loadClasses, rows of load name, class and CWP growth, adds a coloring by growth class that the map's color menu offers. '''
@@ -332,7 +342,7 @@ def violationMap(modelDir, omdName, first, loadClasses=None):
 	omd['attachments'] = {'coloringFiles': {'firstYearFailing.csv': {'csv': 'name,first year failing\n' + ''.join(f'{k},{v}\n' for k, v in years.items()), 'colorOnLoadColumnIndex': '1'}}}
 	if loadClasses:
 		table = io.StringIO()
-		csv.writer(table, lineterminator='\n').writerows([['name', 'growth class', 'CWP growth (%/yr)']] + loadClasses)
+		csv.writer(table, lineterminator='\n').writerows([['name', 'growth class', 'CWP growth (%/yr)']] + classColoring(omd['tree'], loadClasses))
 		omd['attachments']['coloringFiles']['loadGrowthClass.csv'] = {'csv': table.getvalue()}
 	with tempfile.TemporaryDirectory() as tempDir:
 		with open(Path(tempDir, 'color.omd'), 'w') as f:

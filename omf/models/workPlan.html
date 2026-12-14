@@ -174,7 +174,7 @@
 	{% if allOutputDataDict['violationMap'] %}
 	<p class="reportTitle">Map: Year Each Element First Fails (gray never fails)</p>
 	{% if allOutputDataDict.get('mapClassColoring') %}
-	<div class="tightContent"><p style="padding:8px;">To color loads by growth class instead, open the map's Color circuit... menu and choose loadGrowthClass.csv.</p></div>
+	<div class="tightContent"><p style="padding:8px;">To color loads and their buses by growth class instead, choose "growth class — loadGrowthClass.csv" in the map's Result overlay list. A bus whose loads are in different classes shows Mixed.</p></div>
 	{% endif %}
 	<div id="violationMap" class="tightContent"></div>
 	<script>

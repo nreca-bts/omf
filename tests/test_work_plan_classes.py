@@ -119,8 +119,15 @@ class GrowthByClassTests(StudyFolder):
         html = workPlan.violationMap(self.folder, 'iowa240.clean.dss.omd', {('Low voltage', 'bus3118'): (2028, 113.8)},
                                      [['load_1003', 'Commercial', 4.0], ['load_1004', 'Mill & Co (A/B)', 6.0]])
         self.assertIn('loadGrowthClass.csv', html)
-        # The map embeds the omd as JSON with & written as \u0026.
-        self.assertIn(r'\nload_1003,Commercial,4.0\nload_1004,Mill \u0026 Co (A/B),6.0\n', html)
+        # The map embeds the omd as JSON with & written as \u0026. Each load's bus takes its class.
+        self.assertIn(r'\nload_1003,Commercial,4.0\nload_1004,Mill \u0026 Co (A/B),6.0\nt_bus1003_l,Commercial,4.0\n'
+                      r't_bus1004_l,Mill \u0026 Co (A/B),6.0\n', html)
+
+    def test_a_bus_whose_loads_differ_is_mixed(self):
+        tree = {'1': {'object': 'bus', 'name': 'b1'}, '2': {'object': 'load', 'name': 'House', 'parent': 'b1'},
+                '3': {'object': 'load', 'name': 'shop', 'parent': 'b1'}, '4': {'object': 'load', 'name': 'barn', 'parent': 'b2'}}
+        rows = workPlan.classColoring(tree, [['house', 'Residential', 1.0], ['shop', 'Commercial', 3.0], ['barn', 'Other', 2.0]])
+        self.assertEqual(rows[3:], [['b1', 'Mixed', ''], ['b2', 'Other', 2.0]])
 
 
 class SavedStudyTests(StudyFolder):
