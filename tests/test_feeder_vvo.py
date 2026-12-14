@@ -112,7 +112,9 @@ class SolverTests(unittest.TestCase):
         results = {mode: vvo.Study(DER_CIRCUIT).run(loads, ders, stepHours=8, derControl=mode)
                    for mode in ('none', 'fixedQ', 'voltVar')}
         self.assertEqual(results['none']['optimized']['violationSteps'], 1)
-        self.assertEqual(results['none']['schedule']['derKvar']['generator.pv'], [0, 0, 0])
+        # As modeled, the generator's measured reactive power output is zero, to the solver's precision.
+        for kvar in results['none']['schedule']['derKvar']['generator.pv']:
+            self.assertAlmostEqual(kvar, 0, delta=0.01)
         for mode in ('fixedQ', 'voltVar'):
             with self.subTest(mode=mode):
                 result = results[mode]
@@ -143,6 +145,25 @@ class SolverTests(unittest.TestCase):
                 self.assertLess(kvar[0], 0)
                 self.assertLessEqual(abs(kvar[0]), limit + 1e-6)
                 self.assertEqual(kvar[1], 0)
+
+    def test_inverters_as_modeled_match_the_baseline(self):
+        # A generator keeps its power factor and a PV system its power factor as their output changes, in the baseline and in
+        # the search alike, so with nothing to control the two runs agree. A second run on the same study starts from the
+        # modeled reactive power again after a search set it.
+        circuit = (DER_CIRCUIT.replace('kvar=0 kva=1650', 'kvar=300 kva=1650') + '\n'
+                   + 'new object=pvsystem.roof bus1=b phases=3 kv=12.47 pmpp=300 kva=330 irradiance=1 pf=0.95')
+        loads, ders = [0.5, 0.5, 0.5], [1.0, 0.5, 0.0]
+        study = vvo.Study(circuit)
+        searched = study.run(loads, ders, stepHours=8, derControl='fixedQ')
+        result = study.run(loads, ders, stepHours=8, derControl='none')
+        for key in ('demand', 'kvar'):
+            for a, b, c in zip(result['baselineSchedule'][key], result['schedule'][key], searched['baselineSchedule'][key]):
+                self.assertAlmostEqual(a, b, delta=0.01)
+                self.assertAlmostEqual(a, c, delta=0.01)
+        for name, scale in (('generator.pv', 300), ('pvsystem.roof', 300 * math.tan(math.acos(0.95)))):
+            for kvars in (result['baselineSchedule']['derKvar'][name], result['schedule']['derKvar'][name]):
+                for kvar, der in zip(kvars, ders):
+                    self.assertAlmostEqual(kvar, scale * der, delta=0.5)
 
     def test_category_b_curve(self):
         for pu, share in [(0.90, 0.44), (0.92, 0.44), (0.95, 0.22), (0.98, 0), (1.0, 0), (1.02, 0),

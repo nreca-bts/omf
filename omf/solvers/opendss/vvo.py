@@ -89,6 +89,7 @@ class Study:
 		if not self.services:
 			raise ValueError('The feeder needs at least one enabled load.')
 		self.ders = self._ders()
+		self.dersChanged = False
 		self.solves = 0
 
 	def _terminal(self, delta, phases, kv):
@@ -155,7 +156,10 @@ class Study:
 					if not kva > 0 or not kv > 0 or any(i is None for i, _, _ in terminal):
 						raise ValueError(f'{kind.capitalize()} {api.Name()} needs a connected bus, a voltage rating and a positive kVA rating.')
 					base = api.kW() if kind == 'generator' else api.Irradiance()
-					found.append(dict(kind=kind, name=api.Name(), kva=kva, base=base, kvar=api.kvar(), terminal=terminal))
+					# How the feeder sets its reactive power, to restore after a search sets it: a generator keeps its power factor
+					# as its kW changes, and a PV system keeps its power factor, or its kvar when it has no power factor below 1.
+					pf = api.PF() if kind == 'generator' else api.pf()
+					found.append(dict(kind=kind, name=api.Name(), kva=kva, base=base, kvar=api.kvar(), pf=pf, terminal=terminal))
 				idx = api.Next()
 		return found
 
@@ -187,6 +191,7 @@ class Study:
 				api.Irradiance(item['base'] * der)
 
 	def _apply(self, taps, caps, kvars):
+		"""Set taps and capacitor states, and each inverter's kvar unless kvars is None, which leaves them as modeled."""
 		ctx = self.ctx
 		for item, tap in zip(self.regulators, taps):
 			ctx.RegControls.Name(item['name'])
@@ -197,8 +202,30 @@ class Study:
 				ctx.Capacitors.Close()
 			else:
 				ctx.Capacitors.Open()
-		for item, kvar in zip(self.ders, kvars):
-			self._api(item).kvar(kvar)
+		if kvars is not None:
+			self.dersChanged = self.dersChanged or bool(self.ders)
+			for item, kvar in zip(self.ders, kvars):
+				self._api(item).kvar(kvar)
+
+	def _restoreDers(self):
+		"""Return inverters set by an earlier search to their modeled reactive power: setting kvar replaces a power factor."""
+		for item in self.ders:
+			api = self._api(item)
+			if item['kind'] == 'generator':
+				api.PF(item['pf'])
+			elif abs(item['pf']) < 1 - 1e-9:
+				api.pf(item['pf'])
+			else:
+				api.kvar(item['kvar'])
+		self.dersChanged = False
+
+	def _derOutputs(self):
+		"""Each inverter's reactive power output in the last solve, in kvar, positive when it injects."""
+		outputs = []
+		for item in self.ders:
+			self._api(item)
+			outputs.append(round(-sum(self.ctx.CktElement.Powers()[1::2]), 4) + 0.0)
+		return tuple(outputs)
 
 	def _solve(self):
 		ctx = self.ctx
@@ -233,11 +260,11 @@ class Study:
 	def _evaluate(self, taps, caps, mode, setting, limits, warm):
 		"""Solve one candidate. Under volt-VAR, iterate each inverter onto its curve with damping."""
 		if mode == 'fixedQ':
-			kvars = [setting * limit for limit in limits]
+			kvars = [setting * limit + 0.0 for limit in limits]
 		elif mode == 'voltVar':
 			kvars = [max(-limit, min(limit, q)) for q, limit in zip(warm, limits)]
 		else:
-			kvars = [item['kvar'] for item in self.ders]
+			kvars = None  # As modeled, as in the baseline.
 		for _ in range(40):
 			self._apply(taps, caps, kvars)
 			metrics = self._solve()
@@ -252,7 +279,7 @@ class Study:
 		else:
 			metrics = None
 		if metrics is not None:
-			metrics['kvars'] = tuple(kvars)
+			metrics['kvars'] = tuple(kvars) if kvars is not None else self._derOutputs()
 		return metrics
 
 	def run(self, loads, ders=None, stepHours=1.0, objective='demand', derControl='none', capOpsPerDay=6, tapOpsPerDay=30,
@@ -275,6 +302,8 @@ class Study:
 			raise ValueError('The time step must divide one day.')
 		started = time.monotonic()
 		self.solves = 0
+		if self.dersChanged:
+			self._restoreDers()
 		extremes = lambda: ([math.inf] * len(self.services), [-math.inf] * len(self.services))
 		tracker = dict(baseline=extremes())
 		baseline = self._baseline(loads, ders, tracker['baseline'])
@@ -329,7 +358,7 @@ class Study:
 		"""The feeder's own RegControls and CapControls act at each step from the settings they reached at the last one."""
 		ctx = self.ctx
 		ctx.Text.Command('set controlmode=static')
-		self._apply(*self.initial, [item['kvar'] for item in self.ders])
+		self._apply(*self.initial, None)
 		rows = []
 		for load, der in zip(loads, ders):
 			self._setStep(load, der)
@@ -337,7 +366,7 @@ class Study:
 			if metrics is None or not ctx.Solution.ControlActionsDone():
 				raise ValueError(f'OpenDSS did not converge with the feeder\'s own controls at load multiplier {load:g}.')
 			taps, caps = self._read()
-			rows.append(self._track(dict(metrics, taps=taps, caps=caps, kvars=tuple(item['kvar'] for item in self.ders), held=False), tracker))
+			rows.append(self._track(dict(metrics, taps=taps, caps=caps, kvars=self._derOutputs(), held=False), tracker))
 		return rows
 
 	def _optimize(self, loads, ders, baseline, reference, perDay, objective, derControl, capLimit, tapLimit, deadline,
@@ -368,7 +397,7 @@ class Study:
 				used = dict(caps=[0] * len(self.capacitors), taps=[0] * len(self.regulators))
 			self._setStep(load, der)
 			limits = []
-			if self.ders:
+			if mode != 'none':
 				# Active power does not depend on the settings searched, so measure it once a step.
 				self._apply(*self.initial, [0.0] * len(self.ders))
 				if self._solve() is None:
