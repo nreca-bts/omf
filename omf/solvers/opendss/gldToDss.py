@@ -557,7 +557,8 @@ def _capacitors(ob, root, bus, names, controlLines=None):
 def _capControls(ob, elements, connected, names):
 	''' OpenDSS CapControls for a capacitor in VOLT control. GridLAB-D (capacitor.cpp) closes a phase in pt_phase when
 	its parent node's line-to-neutral voltage is at or below voltage_set_low and opens it at or above voltage_set_high
-	(or voltage_center -/+ voltage_deadband / 2); OpenDSS (CapControl.pas, type voltage) closes below ON and opens above
+	(GridLAB-D 6 instead uses voltage_deadband_center -/+ voltage_deadband / 2 when both are positive; GridLAB-D 4.0 has
+	neither property); OpenDSS (CapControl.pas, type voltage) closes below ON and opens above
 	OFF, reading the monitored element's terminal voltage on PTPhase over PTRatio. So each switched phase's capacitor is
 	both monitored and controlled, with ON and OFF the two set points and PTRatio 1. A BANK capacitor switches all its
 	phases on its one pt_phase. GridLAB-D waits dwell_time and time_delay before switching, which become Delay and
@@ -572,7 +573,7 @@ def _capControls(ob, elements, connected, names):
 	bank = ob.get('control_level', 'INDIVIDUAL').upper() == 'BANK'
 	if bank and (len(sensed) != 1 or sensed not in elements):
 		raise ValueError(f'Capacitor {name} is a BANK, which maps to a CapControl only when it senses one of its own phases.')
-	center, deadband = _num(ob, 'voltage_center', 'V'), _num(ob, 'voltage_deadband', 'V')
+	center, deadband = _num(ob, 'voltage_deadband_center', 'V'), _num(ob, 'voltage_deadband', 'V')
 	low, high = (center - deadband / 2, center + deadband / 2) if center > 0 and deadband > 0 else \
 		(_num(ob, 'voltage_set_low', 'V'), _num(ob, 'voltage_set_high', 'V'))
 	delay = _num(ob, 'dwell_time', 's') + _num(ob, 'time_delay', 's')

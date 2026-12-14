@@ -123,6 +123,14 @@ class ControlMappingTests(unittest.TestCase):
                     _convert(tree, controls=True)
                 _convert(tree)  # The default snapshot conversion does not need a mapping.
 
+    def test_deadband_set_points(self):
+        # GridLAB-D 6 (capacitor.cpp) replaces the two set points with voltage_deadband_center -/+ voltage_deadband / 2
+        # when both are positive. GridLAB-D 4.0 has neither property.
+        tree = load_controlled_ieee13('REMOTE_NODE')['tree']
+        next(obj for obj in tree.values() if obj.get('name') == 'Cap675').update(voltage_deadband_center='2500', voltage_deadband='40')
+        cap = _line(_convert(tree, controls=True), 'new object=capcontrol.Cap675_A_control')
+        self.assertEqual((cap['on'], cap['off']), ('2480', '2520'))
+
     def test_bank_capacitor_switches_on_its_sensed_phase(self):
         tree = load_controlled_ieee13('REMOTE_NODE')['tree']
         next(obj for obj in tree.values() if obj.get('name') == 'Cap675').update(control_level='BANK', pt_phase='B')
