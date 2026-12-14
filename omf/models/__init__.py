@@ -52,6 +52,7 @@ from omf.models import workPlan
 from omf.models import resourcePlanning
 from omf.models import feederFlexibility
 from omf.models import feederQuality
+from omf.models import measurementVerification
 
 # Only the models registered above have Python modules and New Model entries.
 # Resolve old names at the data boundary. Keep modelType in the saved inputs
