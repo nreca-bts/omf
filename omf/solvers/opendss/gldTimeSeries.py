@@ -65,6 +65,10 @@ class Clock:
 def readTmy2(text):
 	''' The hourly records of a TMY2 file, in file order, in GridLAB-D 4.0's units: direct normal, diffuse horizontal and global horizontal
 	sun in W/sf, temperature in F, wind speed in mph, and precipitable water (which GridLAB-D reports as rainfall) and snow depth in inches. '''
+	# Field columns from NREL's User's Manual for TMY2s (NREL/SP-463-7668, 1995), its table of TMY2 data elements: global horizontal 18-21,
+	# direct normal 24-27 and diffuse horizontal 30-33 in Wh/m2, dry bulb 68-71 in 0.1 C, wind speed 96-98 in 0.1 m/s, precipitable water
+	# 124-126 in mm and snow depth 134-136 in cm. GridLAB-D 4.0's units (10.7639 W/m2 per W/sf, 0.44704 m/s per mph) were checked against
+	# its climate recorder in tests.test_solar_engineering_engines.
 	records = []
 	for number, line in enumerate(text.splitlines()[1:], 2):
 		if not line.strip():

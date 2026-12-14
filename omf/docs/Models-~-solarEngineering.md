@@ -10,7 +10,7 @@ The solarEngineering model shows the technical effects of solar (and other distr
 
 It is meant for distribution engineers who want to see how a feeder with PV behaves over a day or more.
 
-The engine is GridLAB-D (`omf.solvers.gridlabd`). The model adds recorders and collectors to the feeder, runs GridLAB-D for the chosen period, and reads the results back. Weather comes from a TMY2 typical-year file chosen by zip code from the OMF's `omf/data/Climate` library. The voltage map animation is drawn with matplotlib and saved as an MP4 with ffmpeg.
+The default engine is GridLAB-D (`omf.solvers.gridlabd`). The model adds recorders and collectors to the feeder, runs GridLAB-D for the chosen period, and reads the results back. A detailed study can use OpenDSS instead (see [OpenDSS engine](#opendss-engine)). It converts the same GridLAB-D feeder and solves the same period and step. Weather comes from a TMY2 typical-year file chosen by zip code from the OMF's `omf/data/Climate` library. The voltage map animation is drawn with matplotlib and saved as an MP4 with ffmpeg.
 
 ![solarEngineering power consumption chart](images/solarEngineering_PowerConsumption.png)
 
@@ -64,6 +64,7 @@ For example, a 1.4 MW array is about 105,000 sq ft at efficiency 0.155.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder ("Open Editor" button) | Olin Barre GH EOL Solar AVolts CapReg | - | Opens the feeder editor (see above). |
+| Power Flow Engine (`powerFlowEngine`) | GridLAB-D | GridLAB-D or OpenDSS | OpenDSS converts the GridLAB-D feeder and solves each time step (see [OpenDSS engine](#opendss-engine)). Detailed studies only; comparison mode always uses GridLAB-D. Studies saved without this setting use GridLAB-D. |
 | Zip Code (`zipCode`) | 59001 | 5-digit zip | Location for weather. The model finds the nearest city in the same state that has a TMY2 file in `omf/data/Climate`. Zip codes not in `omf/static/data/geography/climate-zip-codes.csv` cause an error. |
 | Simulation Length (`simLength`) | 24 | time steps | Number of steps to simulate, 3 to 9999. |
 | Length Units (`simLengthUnits`) | Hours | Hours or Minutes | Size of each time step and the recording interval of the charts. |
@@ -71,13 +72,13 @@ For example, a 1.4 MW array is about 105,000 sq ft at efficiency 0.155.
 
 ### Outputs
 
-Every section except the raw file list has a **Hide / Show** toggle. The sections appear in this order.
+Every section except the raw file list has a **Hide / Show** toggle. The sections appear in this order. An OpenDSS study starts with an **OpenDSS Engine** section that lists what it models differently from GridLAB-D.
 
 **Power Consumption From Transmission System.** Three time series in watts:
 
 - Substation Powerflow: total power entering the feeder from the substation. Negative values mean the feeder is exporting.
 - Technical Losses: overhead, underground and triplex line losses plus transformer losses. Hidden by default; click the legend to show it.
-- DG Power: output of all inverters and wind turbines. Hidden by default.
+- DG Power: output of all inverters and wind turbines. Hidden by default. Under GridLAB-D the inverter part is the inverters' `VA_Out`, which is apparent power for a PWM inverter: 1% above real power on the example's 0.9899 power factor inverter. Under OpenDSS the series is named DG Real Power and is real power.
 
 All three show signed real power. Reactive power does not contribute to the energy totals. Rerun saved studies to regenerate these series.
 
@@ -126,9 +127,9 @@ The still below is from an earlier version without line coloring.
 
 **Other Climate Variables.** Wind speed (m/s), temperature (degrees F) and snow depth (in) at each time step. The model multiplies GridLAB-D's wind speed in mph by 0.44704.
 
-**Study Details.** A US map marking the TMY2 weather city, next to the GridLAB-D console output.
+**Study Details.** A US map marking the TMY2 weather city, next to the GridLAB-D console output, or a summary of an OpenDSS run.
 
-**Gridlab-D Warnings.** GridLAB-D's error and warning output.
+**Gridlab-D Warnings.** GridLAB-D's error and warning output. An OpenDSS study shows **OpenDSS Notes** here instead.
 
 **Raw Input and Output Files.** Links to the generated GLM, every recorder CSV, the climate file, the MP4 and the JSON input and output files.
 
@@ -149,14 +150,52 @@ The still below is from an earlier version without line coloring.
 6. **Voltage normalization.** Each node's active phase magnitudes are averaged and scaled to a 120 V base using its nominal voltage. When the nominal voltage is missing, the model uses 120 V for triplex recordings and the swing bus nominal voltage for other nodes.
 7. **Line loading.** Each frame compares the largest phase current magnitude at either end with the line’s continuous amp rating. Cable charging can cause an overload at one end even with no load at the other end. Lines at or above their rating are red in either flow direction. Lines below their rating are green. Gray indicates missing current or rating data, a nonpositive rating or a different type of connection.
 
+### OpenDSS engine
+
+With **Power Flow Engine** set to OpenDSS, `omf.solvers.opendss.gldTimeSeries` runs the study:
+
+1. **Conversion.** `gldToDss` converts the GridLAB-D feeder once. Each player becomes an OpenDSS loadshape on the loads it drives, or steps the swing bus voltage. Player times follow the feeder clock's time zone and US daylight time rules.
+2. **Weather and PV.** The solver reads the same `climate.tmy2` as GridLAB-D 4.0 does: each hour takes the record for the hour ending one hour later on the same month and day. It uses the same units and the climate object's NONE, LINEAR or QUADRATIC interpolation. Each solar object's output uses GridLAB-D 4.0's equations for panel insolation, module temperature, efficiency, derating and soiling, and for a PWM or other non-four-quadrant inverter in constant power factor mode. Each generator gets the resulting loadshape. The climate readings and PV output match GridLAB-D's recorders (see the engine comparison below).
+3. **Power flow.** OpenDSS solves one yearly-mode step per time step. Each step is a converged solution.
+4. **Results.** The solver reports the same quantities. Head-end power is the power from the source. Losses cover overhead, underground and triplex lines and transformers. DG is the generators' real power. Meter voltages are each triplex meter's 240 V magnitude divided by 2. Taps and capacitor states are read back from OpenDSS. The voltage map uses hourly frames of node voltages and line currents.
+
+It refuses a feeder it cannot follow over time, with a message that names the objects. Refused objects are houses and their end uses (ZIP loads, water heaters), wind turbines, loads driven by schedules, looping players, players on other classes, and weather other than a TMY2 file. The example feeder has houses, so it runs in GridLAB-D only as saved.
+
+### Engine comparison
+
+`tests/test_solar_engineering_engines.py` runs both engines on the same feeder and compares the results. On the example feeder, each triplex meter's houses are replaced by one ZIP triplex load on a shared player, and the wind turbine is removed. The player's daily shape is made up; both engines read the same file. The second feeder, Orville Tree Pond Calibrated, runs as saved for 2014-07-15. Its SCADA load player is constant on some days in 2014. "Held" means the regulator and capacitor are MANUAL and the volt-var controller is removed. Each cell is the largest absolute difference (GridLAB-D minus OpenDSS) over the run, with its share of the GridLAB-D series' peak.
+
+| Quantity | Example, held, 1-minute steps, 12 h | Example, held, hourly, 24 h | Example, saved controls, hourly, 24 h | Orville Tree Pond, hourly, 24 h |
+|---|---|---|---|---|
+| Head-end real power (kW) | 42.2 (0.78%) | 254 (4.7%) | 237 (4.4%) | 0.03 (0.001%) |
+| Losses (kW) | 12.1 (1.4%) | 64.2 (7.5%) | 76.4 (8.7%) | 0.01 (0.04%) |
+| PV real power (kW) | 0.02 (0.0003%) | 0.02 (0.0003%) | 0.02 (0.0003%) | 0.0002 (0.0002%) |
+| Substation power factor | 0.018 | 0.17 | 0.28 | 0.00001 |
+| Minimum meter voltage (V) | 0.02 (0.01%) | 0.07 (0.06%) | 3.35 (2.8%) | 0.001 (0.001%) |
+| Mean meter voltage (V) | 0.06 (0.05%) | 0.31 (0.25%) | 2.14 (1.7%) | 0.001 (0.001%) |
+| Maximum meter voltage (V) | 0.35 (0.25%) | 0.97 (0.68%) | 3.14 (2.2%) | 0.001 (0.001%) |
+| Meter voltage spread, StdDev (V) | 0.07 | 0.26 | 1.68 | 0.0002 |
+
+On the example, peak PV is about 7 MW and peak export about 5.4 MW. Climate readings agree within 0.01 in their units.
+
+Systematic differences:
+
+- **Time steps.** At hourly steps, GridLAB-D's network lags its inverter while PV ramps. A GridLAB-D rerun of the same study at 60-second steps cut the 09:00 head-end difference from 254 kW to 32 kW. In Minutes mode the remaining differences are largest when the hourly players step. Before sunrise both engines agree within 0.1%.
+- **Controls.** OpenDSS holds the regulator taps and capacitor switches where the feeder saves them. GridLAB-D's volt-var controller moved the example's regulator up to four steps of 0.83%, so meter voltages differ by up to 2.8%. Losses and head-end power follow the voltages.
+- **DG series.** See Outputs: GridLAB-D's page series is apparent power for PWM inverters.
+- **Not explained.** On the example, night-time losses differ by about 0.3 kW of 3 kW (10%). Most of the gap is in overhead lines. Head-end power still agrees within 0.3 kW. On Orville Tree Pond, losses agree within 0.04%.
+
+The tests require: head-end power within 1% of peak, losses 2%, PV 0.5%, meter and measured node voltages 0.5%, power factor 0.05 and voltage spread 0.25 V. The hourly example allows 6% on head-end power and 10% on losses for the step lag. Its PV and pre-dawn head-end power must still agree.
+
 ## Assumptions and Limitations
 
-- Requires GridLAB-D and ffmpeg on the OMF server. Runtime grows with feeder size and the number of steps. The automated test of this model is not run on Windows.
+- Requires GridLAB-D (for the default engine) and ffmpeg on the OMF server. Runtime grows with feeder size and the number of steps. The automated test of this model is not run on Windows.
 - Weather is a TMY2 typical year from the OMF's climate library, chosen by nearest city in the same state, not measured data for the simulated dates.
 - The model studies the feeder as given. It does not add solar, compare with a no-solar base case, or sweep penetration levels.
 - The feeder needs a SWING bus.
 - The model uses the selected feeder. If that name is missing, the model folder must contain exactly one .omd file.
 - The voltage map uses hourly frames even in Minutes mode. The time-series charts use the selected step size and the simulation clock.
+- The OpenDSS engine holds regulator taps and capacitor switches where the feeder saves them, and it does not model volt-var controllers (the page notes one). It refuses feeders with houses, wind turbines or schedule-driven loads. It is a screening option for feeders whose loads are driven by players; use GridLAB-D for controls and end-use loads.
 
 ## Related Models
 
