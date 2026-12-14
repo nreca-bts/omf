@@ -193,6 +193,32 @@ class EngineInputTests(unittest.TestCase):
                     solarEngineering.work(folder, inputs)
             openDss.assert_not_called()
 
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_saved_study_without_the_input_opens_and_runs(self):
+        """A study saved before the engine input opens with GridLAB-D selected, runs in GridLAB-D and shows the GridLAB-D page."""
+        from omf.models import __neoMetaModel__
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent, 'study')
+            self.assertTrue(solarEngineering.new(str(folder)))
+            inputs = json.loads((folder / 'allInputData.json').read_text())
+            del inputs['powerFlowEngine']
+            inputs['simLength'] = '3'
+            (folder / 'allInputData.json').write_text(json.dumps(inputs))
+            blank = __neoMetaModel__.renderTemplate(str(folder))
+            __neoMetaModel__.heavyProcessing(str(folder), test_mode=True)
+            self.assertEqual(__neoMetaModel__.getStatus(str(folder)), 'finished')
+            out = json.loads((folder / 'allOutputData.json').read_text())
+            page = __neoMetaModel__.renderTemplate(str(folder))
+        self.assertNotIn('powerFlowEngine', out)
+        self.assertNotIn('OpenDSS', out['stdout'])
+        self.assertEqual(len(out['Consumption']['Power']), 3)
+        for html in (blank, page):
+            self.assertIn('<option value="GridLAB-D" selected>', html)
+            self.assertNotIn('<option value="OpenDSS" selected>', html)
+        self.assertIn('Gridlab-D Warnings', page)
+        self.assertNotIn('OpenDSS Engine', page)
+        self.assertNotIn('OpenDSS holds these', page)
+
     def test_bad_engine_and_comparison_mode_are_refused(self):
         with tempfile.TemporaryDirectory() as parent:
             folder = str(Path(parent, 'study'))
