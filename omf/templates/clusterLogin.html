@@ -19,10 +19,11 @@
 		#loginLinks button:hover {text-decoration:underline}
 		nav {font-size:clamp(.875rem, 1.7vw, 1.125rem); column-gap:clamp(.65rem, 2vw, 1.5rem)}
 		nav a {padding:.5rem 0}
+		nav a span {font-family:"DejaVu Sans", "Segoe UI Symbol", sans-serif}
 		form#loginForm {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px 0; max-width:320px; margin:0 auto}
 		input[type='text'], input[type='password'], button {box-sizing:border-box; padding:10px 12px; border:1px solid #8796a3; border-radius:6px; font:inherit}
 		input[type='text'], input[type='password'] {width:100%}
-		button {padding:10px 24px; border-color:seagreen; background:seagreen; color:white; font-weight:bold; cursor:pointer}
+		button {padding:10px 24px; border-color:#216e46; background:#216e46; color:white; font-weight:bold; cursor:pointer}
 		button:hover {border-color:#155333; background:#155333}
 		input:focus-visible, button:focus-visible {outline:2px solid #216e46; outline-offset:2px}
 		label#remember {display:flex; align-items:center; gap:8px; color:#555; cursor:pointer}
@@ -33,7 +34,7 @@
 		#model-catalog h4 {margin:1.25rem 0 .25rem; font-size:1.125rem; line-height:1.25}
 		#model-catalog p {margin:0 0 .75rem}
 		#model-catalog img {display:block; box-sizing:border-box; width:100%; height:auto; aspect-ratio:4/3; border:1px solid #d7e0e5; border-radius:6px; object-fit:contain}
-		#model-catalog a:is(:hover, :focus-visible) img {border-color:seagreen}
+		#model-catalog a:is(:hover, :focus-visible) img {border-color:#216e46}
 		#model-catalog hr {width:100%; margin:2rem 0 1rem; border:0; border-top:1px solid #d7e0e5}
 		#model-catalog table {width:100%; table-layout:fixed; border-collapse:collapse; font:inherit}
 		#model-catalog th, #model-catalog td {padding:.6rem .75rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
@@ -126,7 +127,7 @@
 		</section>
 		<nav aria-label="Resources">
 			<a id="docsEntry" href="/docs/"><span aria-hidden="true">✑</span> Documentation</a>
-			<a id="discussionEntry" href="https://groups.google.com/forum/#!forum/open-modeling-framework-forum"><span aria-hidden="true">✉︎</span> Discussion</a>
+			<a id="discussionEntry" href="https://groups.google.com/forum/#!forum/open-modeling-framework-forum"><span aria-hidden="true">✉</span> Discussion</a>
 			<a id="developerEntry" href="https://github.com/dpinney/omf"><span aria-hidden="true">∯</span> Development</a>
 		</nav>
 	</main>
