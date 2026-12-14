@@ -1,7 +1,7 @@
 ## Tests
 Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name). Name several modules to run each of them and get one report of the failures.
 
-Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory. Leave a module out of the integration suite with `--exclude` and its dotted name. Every discovered module with a `_tests()` runs in the suite. A test that needs an optional package, such as TensorFlow for forecastLoad's neural networks or CVXPY for solarDisagg, runs the parts it can and prints what it skipped.
+Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory. Leave a module out of the integration suite with `--exclude` and its dotted name. Every discovered module with a `_tests()` runs in the suite, except on Windows, where the suite leaves out the modules listed in `NO_WINDOWS_SUPPORT` in `omf/runAllTests.py`. A test that needs an optional package, such as TensorFlow for forecastLoad's neural networks or CVXPY for solarDisagg, runs the parts it can and prints what it skipped.
 
 GitHub Actions runs the OMF Tests workflow (`.github/workflows/omf-tests.yml`) on every push to master and every pull request:
 

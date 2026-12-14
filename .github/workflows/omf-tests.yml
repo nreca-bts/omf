@@ -152,7 +152,7 @@ jobs:
           omf.models.derInterconnection omf.models.hostingCapacity omf.models.transmission omf.models.pvWatts
           omf.models.storagePeakShave
 
-  # Uncomment this job to resume advisory macOS smoke tests.
+  # Uncomment this job to resume advisory macOS tests. It reuses the Windows steps, so it also runs the module tests above.
 #   macos:
 #     name: OMF smoke tests on macos-latest (advisory)
 #     runs-on: macos-latest
