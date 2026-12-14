@@ -277,6 +277,14 @@ class EngineInputTests(unittest.TestCase):
         load['base_power_12'] = 'LIGHTS*1000'
         with self.assertRaisesRegex(ValueError, 'cannot evaluate these schedules'):
             gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
+        load['base_power_12'] = 'houseLoad.value*1000'
+        with self.assertRaisesRegex(ValueError, r"players \['houseLoad.value'\] have no value at 2012-04-01 23:00:00 PDT\. Start the study"):
+            gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 1, 23), 3600, 2, climate)
+        solar = next(ob for ob in omd['tree'].values() if ob.get('object') == 'solar')
+        solar['orientation'] = 'FIXED_AXIS'
+        with self.assertRaisesRegex(ValueError, 'cannot follow solar solar172822'):
+            gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
+        solar['orientation'] = 'DEFAULT'
         del omd['attachments']['houseLoad.player']
         with self.assertRaisesRegex(ValueError, 'needs the file houseLoad.player'):
             gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)

@@ -263,7 +263,11 @@ def run(tree, attachments, workDir, start, step, count, climateFile=None, probes
 		inverter = objects.get(ob.get('parent', ''), {})
 		if inverter.get('object') != 'inverter':
 			raise ValueError(f'Solar {name} needs an inverter as its parent.')
-		static = gldToDss.solarPower(ob, inverter)
+		try:
+			static = gldToDss.solarPower(ob, inverter)
+		except ValueError:
+			raise ValueError(f'The OpenDSS engine cannot follow solar {name}: it follows solar objects with the DEFAULT orientation and '
+				'solar_power_model under an inverter other than FOUR_QUADRANT in CONSTANT_PF mode. Choose GridLAB-D.') from None
 		if any(x.get('generator_status', 'ONLINE').upper() == 'OFFLINE' for x in (ob, inverter)):
 			static, series = 0j, [0j] * count
 		else:
@@ -276,7 +280,7 @@ def run(tree, attachments, workDir, start, step, count, climateFile=None, probes
 	for stamp, values in zip(stamps, playerValues):
 		missing = [key for key in named if values[key] is None]
 		if missing:
-			raise ValueError(f'The players {missing} have no value at {stamp}.')
+			raise ValueError(f'The players {missing} have no value at {stamp}. Start the study within their data, or choose GridLAB-D.')
 	swingKeys = sorted(key for kind, key, _, _ in players if kind == 'swing')
 	loadKeys = sorted(key for kind, key, _, _ in players if kind == 'load')
 	def swingVolts(values):
