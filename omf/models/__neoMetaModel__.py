@@ -413,8 +413,9 @@ def getStatus(modelDir):
 		modFiles = os.listdir(modelDir)
 	except:
 		modFiles = []
-	# A marker left by a killed worker or a server restart does not count.
-	hasPID = "PPID.txt" in modFiles and web._marker_active(pJoin(modelDir, 'PPID.txt'))
+	# A marker left by a killed worker or a server restart does not count. A solver that outlived its worker still
+	# runs, and the guards refuse a new run until it exits, so the page shows it as running and offers Cancel.
+	hasPID = any(name in modFiles and web._marker_active(pJoin(modelDir, name)) for name in ('PPID.txt', 'PID.txt'))
 	hasOutput = "allOutputData.json" in modFiles
 	if hasPID:
 		return 'running'

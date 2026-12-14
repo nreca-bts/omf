@@ -3723,7 +3723,7 @@ def _fast_input_scan(file_path):
 def _model_status_from_filenames(file_names, model_dir):
 	'''Return the same status used by the default model getStatus without an extra listdir.'''
 	file_names = set(file_names)
-	if "PPID.txt" in file_names and _marker_active(os.path.join(model_dir, 'PPID.txt')):
+	if any(name in file_names and _marker_active(os.path.join(model_dir, name)) for name in ('PPID.txt', 'PID.txt')):
 		return 'running'
 	elif "allOutputData.json" in file_names:
 		return 'finished'

@@ -422,6 +422,19 @@ class StaleMarkerRouteTests(StudyTestCase):
                 self.assertEqual(lifecycle.getStatus(self.model), status)
                 self.assertEqual(web._model_status_from_filenames(os.listdir(self.model), self.model), status)
 
+    def test_status_pages_show_a_solver_that_outlived_its_worker(self):
+        solver = sleeping_process(self)
+        (self.model / 'PPID.txt').write_text(str(exited_pid()))
+        (self.model / 'PID.txt').write_text(str(solver.pid))
+        # The guards refuse a run while the solver lives, so the page offers Cancel rather than Run.
+        self.assertEqual(lifecycle.getStatus(self.model), 'running')
+        self.assertEqual(web._model_status_from_filenames(os.listdir(self.model), self.model), 'running')
+        self.assertIn(b'id="cancelButton"', self.client.get('/model/owner/tx').data)
+        solver.kill()
+        solver.wait()
+        self.assertEqual(lifecycle.getStatus(self.model), 'stopped')
+        self.assertEqual(web._model_status_from_filenames(os.listdir(self.model), self.model), 'stopped')
+
     def test_foreground_runs_record_their_own_process(self):
         seen = []
         with patch.object(web.models.transmission, 'work', side_effect=lambda d, i: seen.append(
