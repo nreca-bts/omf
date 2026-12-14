@@ -263,3 +263,46 @@ test('a bulk edit in the selection panel is one undo step that restores distinct
     controller.history.redo()
     assert.deepEqual(values(), ['4.5', 4.5])
 })
+
+test('undoing a large bulk edit redraws the selection panel once, not once per object', () => {
+    let panel
+    let redraws = 0
+    const element = tag => ({
+        tag, children: [], setAttribute() {}, reportValidity: () => true,
+        addEventListener(event, action) { this[event] = action },
+        append(...items) { this.children.push(...items) },
+        replaceChildren() { this.children = []; if (this === panel) redraws++ },
+        add(option) { this.value ??= option.value }
+    })
+    context.document = { createElement: element }
+    context.Option = class { constructor(value) { this.value = value } }
+    context.L = {
+        control: () => ({ addTo() { panel = this.onAdd() } }),
+        featureGroup: () => ({ addTo: () => ({ clearLayers() {} }) }),
+        circleMarker: () => ({ addTo() {} }),
+        GeoJSON: { coordsToLatLng: coords => coords },
+        DomEvent: { disableClickPropagation() {}, disableScrollPropagation() {} }
+    }
+    const graph = new FeatureGraph()
+    const loads = Array.from({ length: 300 }, (_, i) => feature(String(i + 1), { object: 'load', name: 'load' + i, kw: String(i) }))
+    loads.forEach(f => graph.insertObservable(f))
+    const controller = new FeatureController(graph)
+    const control = new MultiselectControl(controller, { closePopup() {} })
+    control.select(loads)
+    Object.assign(panel.children.find(item => item.tag === 'input'), { value: '9', valueAsNumber: 9 })
+    panel.children.find(item => item.textContent === 'Apply to 300').click()
+    assert.ok(loads.every(f => f.getProperty('kw') === '9'))
+    redraws = 0
+    controller.history.undo()
+    assert.ok(loads.every((f, i) => f.getProperty('kw') === String(i)))
+    assert.equal(redraws, 1)
+    // The panel is drawn again with the restored selection and its Apply button.
+    assert.ok(panel.children.some(item => item.textContent === 'Apply to 300'))
+    redraws = 0
+    controller.history.redo()
+    assert.equal(redraws, 1)
+    // An edit outside undo and redo still redraws at once.
+    redraws = 0
+    controller.setProperty(list(loads[0]), 'kw', '1')
+    assert.equal(redraws, 1)
+})

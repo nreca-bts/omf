@@ -62,6 +62,14 @@ class EditHistory {
     }
 
     /**
+     * @returns {boolean} whether undo or redo is putting features back right now. Views that redraw on every change can wait for the next
+     *  notification instead, which comes once the whole step is back
+     */
+    get applying() {
+        return this.#applying;
+    }
+
+    /**
      * @param {Function} listener - called with this history after every change to the undo or redo stack
      */
     subscribe(listener) {

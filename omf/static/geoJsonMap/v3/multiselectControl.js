@@ -23,6 +23,7 @@ class MultiselectControl {
     #overlay;
     #selected = new Set();
     #applying = false;
+    #stale = false;
     // - Whether traces stop at open switching devices (see FeatureGraph.trace). On by default, because a trace usually answers "what does this
     //   device feed?" The choice is kept in the viewer's browser
     respectSwitches = true;
@@ -46,6 +47,14 @@ class MultiselectControl {
         L.DomEvent.disableScrollPropagation(this.#panel);
         this.#panel.addEventListener('keydown', event => event.stopPropagation());
         controller.observableGraph.registerObserver(this);
+        // - Undo and redo change every feature of a step one by one. Redraw the panel once the step is back, not once per feature: redrawing per
+        //   feature made undoing a bulk edit of 18,000 nodes take 40 seconds
+        controller.history?.subscribe(() => {
+            if (this.#stale) {
+                this.#stale = false;
+                this.#render();
+            }
+        });
     }
 
     #button(label, action) {
@@ -139,6 +148,8 @@ class MultiselectControl {
         if (this.#applying || !this.#selected.size) return;
         if (['name', 'from', 'to', 'parent'].includes(key)) {
             this.#clear();
+        } else if (this.#controller.history?.applying) {
+            this.#stale = true;
         } else {
             this.#render();
         }
