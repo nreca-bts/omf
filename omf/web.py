@@ -2282,7 +2282,8 @@ def matpowerImport(owner):
 
 
 def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None, *, rename_from=None):
-	"""Publish a replacement, or clear the slot, before retiring any unreferenced file."""
+	"""Publish a replacement, or clear the slot, before retiring any unreferenced file. The inputs are read again under
+	the submission lock and only the circuit slots change, so a share or other edit saved during a conversion is kept."""
 	import tempfile
 	extension = {'network': '.omt', 'feeder': '.omd'}[kind]
 	if name is not None and rename_from is None:
@@ -2294,42 +2295,70 @@ def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None
 			raise ValueError('No network buses were imported.')
 	model_dir = Path(path_manager.join('data', 'Model', owner, modelName))
 	input_path = model_dir / 'allInputData.json'
-	metadata = _get_model_metadata(owner, modelName)
 	prefix = kind + 'Name'
 	key = prefix + str(number)
-	previous = metadata.pop(key, None)
+	if name is not None:
+		destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
 	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
 		if name is not None:
-			destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
 			if rename_from is None:
+				# Write a new circuit before taking the lock. A large one takes a while.
 				converted = Path(staging, 'circuit' + extension)
 				with converted.open('w', encoding='utf-8') as output:
 					json.dump(circuit, output, indent=4)
 			else:
-				# The editor may refer to an old selection in a different tab.
 				converted = Path(path_manager.join('data', 'Model', owner, modelName, rename_from + extension))
-				if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
-					return 'Failure'
-				previous = rename_from
-				for field, value in metadata.items():
-					if field.startswith(prefix) and value == previous:
-						metadata[field] = name
-			metadata[key] = name
-		pending = Path(staging, 'allInputData.json')
-		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
-		shutil.copymode(input_path, pending)
-		if name is not None:
-			# Don't overwrite a file saved in another tab while conversion was running.
-			os.link(converted, destination)
-		try:
-			os.replace(pending, input_path)
-		except OSError:
+		# Routes that change a slot already hold the lock. Import workers wait for it.
+		with _submission_lock(model_dir, wait=_SUBMISSION_LOCK_WAIT) as locked:
+			if not locked:
+				raise TimeoutError('The model inputs stayed locked.')
+			metadata = _get_model_metadata(owner, modelName)
+			previous = metadata.pop(key, None)
 			if name is not None:
-				destination.unlink()
-			raise
-	if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
-		Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
+				if rename_from is not None:
+					# The editor may refer to an old selection in a different tab.
+					if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
+						return 'Failure'
+					previous = rename_from
+					for field, value in metadata.items():
+						if field.startswith(prefix) and value == previous:
+							metadata[field] = name
+				metadata[key] = name
+			pending = Path(staging, 'allInputData.json')
+			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+			shutil.copymode(input_path, pending)
+			if name is not None:
+				# Don't overwrite a file saved in another tab while conversion was running.
+				_link_or_copy(converted, destination)
+			try:
+				os.replace(pending, input_path)
+			except OSError:
+				if name is not None:
+					destination.unlink()
+				raise
+			if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
+				Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
 	return 'Success'
+
+
+def _link_or_copy(source, destination):
+	"""Hard-link source to destination. Where that fails (another file system, one without hard links, or a Windows
+	permission error), copy the file and its metadata as shutil.copy2 does. Like os.link, never replace a destination."""
+	try:
+		os.link(source, destination)
+		return
+	except FileExistsError:
+		raise
+	except OSError:
+		pass
+	with open(source, 'rb') as reader, open(destination, 'xb') as writer:
+		try:
+			shutil.copyfileobj(reader, writer)
+		except BaseException:
+			writer.close()
+			Path(destination).unlink(missing_ok=True)
+			raise
+	shutil.copystat(source, destination)
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):

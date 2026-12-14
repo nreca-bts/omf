@@ -389,5 +389,67 @@ class StaleMarkerRouteTests(StudyTestCase):
         self.assertFalse((self.model / 'PPID.txt').exists())
 
 
+class CircuitSlotTests(StudyTestCase):
+    def import_network(self, name='west'):
+        return self.post('/matpowerImport/owner', {'modelName': 'tx', 'networkNameM': name,
+            'matFile': (io.BytesIO(b'case data'), name + '.m')})
+
+    def test_unsharing_during_an_import_keeps_the_new_viewers(self):
+        self.assertEqual(self.post('/shareModel', {'user': 'owner', 'modelName': 'tx', 'email': 'viewer'}).status_code, 200)
+        network = json.loads((self.model / 'case9.omt').read_text())
+        dump, unshared = json.dump, []
+        def unshare_while_writing(data, *args, **kwargs):
+            # The owner removes the viewer while the import is writing the converted network.
+            if data is network and not unshared:
+                unshared.append(self.post('/shareModel', {'user': 'owner', 'modelName': 'tx'}).status_code)
+            return dump(data, *args, **kwargs)
+        with patch.object(web.transmission, 'parse', return_value=network), patch.object(web.transmission, 'layout'), \
+                patch.object(web.json, 'dump', unshare_while_writing):
+            self.assertEqual(self.import_network().data, b'Success')
+        self.assertEqual(unshared, [200])
+        inputs = json.loads(self.inputs.read_text())
+        self.assertNotIn('viewers', inputs)
+        self.assertEqual(inputs['networkName1'], 'west')
+        self.assertTrue((self.model / 'west.omt').exists())
+        self.assertNotIn('readonly_models', json.loads((self.root / 'data/User/viewer.json').read_text()))
+
+    def test_slot_changes_reread_the_inputs_under_the_lock(self):
+        seen = []
+        read = web._get_model_metadata
+        def record(*args):
+            seen.append(os.name == 'nt' or lock_is_held(self.model))
+            return read(*args)
+        with patch.object(web, '_get_model_metadata', record), \
+                patch.object(web.transmission, 'parse', return_value={'bus': {'1': {}}}), \
+                patch.object(web.transmission, 'layout'):
+            self.assertEqual(self.import_network().data, b'Success')
+        self.assertEqual(seen, [True])
+
+    def test_a_failed_hard_link_falls_back_to_a_copy(self):
+        network = (self.model / 'case9.omt').read_text()
+        with patch.object(web.os, 'link', side_effect=OSError(18, 'Invalid cross-device link')) as link, \
+                patch.object(web.transmission, 'parse', return_value=json.loads(network)), \
+                patch.object(web.transmission, 'layout'):
+            self.assertEqual(self.import_network().data, b'Success')
+            self.assertEqual(json.loads((self.model / 'west.omt').read_text()), json.loads(network))
+            self.assertEqual(json.loads(self.inputs.read_text())['networkName1'], 'west')
+            # A rename moves the file the same way.
+            self.assertEqual(self.post('/renameNetwork/owner/tx/west/east/1', {}).data, b'Success')
+            self.assertEqual(link.call_count, 2)
+        self.assertFalse((self.model / 'west.omt').exists())
+        self.assertEqual(json.loads((self.model / 'east.omt').read_text()), json.loads(network))
+        self.assertEqual(json.loads(self.inputs.read_text())['networkName1'], 'east')
+        self.assertEqual(list(self.model.glob('tmp*')), [])
+
+    def test_the_copy_never_replaces_a_file_saved_meanwhile(self):
+        source, destination = self.model / 'source.omt', self.model / 'west.omt'
+        source.write_text('converted')
+        destination.write_text('saved in another tab')
+        with patch.object(web.os, 'link', side_effect=PermissionError):
+            with self.assertRaises(FileExistsError):
+                web._link_or_copy(source, destination)
+        self.assertEqual(destination.read_text(), 'saved in another tab')
+
+
 if __name__ == '__main__':
     unittest.main()
