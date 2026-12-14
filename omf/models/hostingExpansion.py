@@ -431,7 +431,8 @@ def work(modelDir, inputDict: dict) -> dict:
 	if mismatch:
 		outData['optUpg_skipped'] = True
 		outData['optUpg_skipReason'] = (f'Upgrade planning did not run. {DECAF_STUDY} covers only the Iowa 240-bus '
-			f'test circuit, and this circuit is not Iowa 240. {mismatch} The load and solar results above use this circuit.')
+			f'test circuit, and this circuit is not Iowa 240. {mismatch} The load vs. solar chart above still ran; '
+			'it uses this circuit only for the storage rating.')
 	else:
 		# DECAF returns its plan without writing a file. Save it under this run's site and target,
 		# and build the page from the saved copy so the two always agree.

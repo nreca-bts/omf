@@ -149,6 +149,7 @@ class HostingExpansionRunTests(unittest.TestCase):
         planner.assert_not_called()
         self.assertTrue(out['optUpg_skipped'])
         self.assertIn('this circuit is not Iowa 240', out['optUpg_skipReason'])
+        self.assertIn('uses this circuit only for the storage rating', out['optUpg_skipReason'])
         self.assertNotIn('optUpg_summaryValues', out)
         self.assertIn('scatterFigure', out)
         self.assertEqual(len(pd.read_csv(self.modelDir / 'output_LoadvsPySAM.csv')), 8760)

@@ -1,6 +1,6 @@
 ## Introduction
 
-The hostingExpansion model looks at two questions for a distribution feeder. First, how does the feeder's hourly load compare with the output of a proposed solar PV system? Second, which equipment upgrades would raise the hosting capacity at one site to a target, and what would they cost? It is meant for utility planners who are screening solar interconnections and upgrade options.
+The hostingExpansion model looks at two questions for a distribution feeder. First, how does the feeder's hourly load compare with the output of a proposed solar PV system? Second, for the Iowa 240-bus test circuit only, which equipment upgrades would raise the hosting capacity at one site to a target, and what would they cost? It is meant for utility planners who are screening solar interconnections and upgrade options.
 
 The model has two independent parts:
 
@@ -92,7 +92,7 @@ This is a time-series chart in watts. Drag across it to zoom, as in the second s
 - **DC Nameplate Capacity (W)** (dashed red): the System Capacity input as a flat line.
 - **Storage Rating (W)** shows the total stated power rating of enabled batteries as a flat green line. Both solar traces exclude storage. This model has no battery dispatch schedule.
 
-**Optimal Upgrades Note (other circuits).** When the circuit is not Iowa 240, this note replaces every upgrade output below. It says that upgrade planning did not run and how the circuit's buses differ from Iowa 240. `allOutputData.json` records the same text in `optUpg_skipReason`, with `optUpg_skipped` set to true.
+**Optimal Upgrades Note (other circuits).** When the circuit is not Iowa 240, this note replaces every upgrade output below. It says that upgrade planning did not run and how the circuit's buses differ from Iowa 240. The load vs. solar chart still runs; it uses the circuit only for the storage rating. `allOutputData.json` records the same text in `optUpg_skipReason`, with `optUpg_skipped` set to true.
 
 **Optimal Upgrades Source.** On Iowa 240, this note says that the upgrade results come from DECAF's Iowa 240-bus study, not from a power flow of the loaded circuit, and names the file that holds the planner's full result. `allOutputData.json` records `optUpg_study` and `optUpg_file`, with `optUpg_skipped` set to false. Results saved before this check existed show the note without the file name.
 
