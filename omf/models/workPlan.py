@@ -30,7 +30,8 @@ DEFAULT_CLASS = 'Unclassified'
 # OpenDSS does not use a load's class= number itself (its default is 1). The model reads a class= the feeder states
 # with the load_class numbering of GridLAB-D's powerflow loads, {U=0, R=1, C=2, I=3, A=4}
 # (omf/scratch/gridlabClassReference.py), counting A (agricultural) as other. EPRI's ckt5
-# test circuit numbers its loads this way: class=1 loads use its residential load shape, class=2 its commercial ones.
+# test circuit numbers its loads this way: class=1 loads use its residential load shape, class=2 its commercial ones. OMF's
+# GridLAB-D-to-OpenDSS converter (omf/solvers/opendss/gldToDss.py) writes a GridLAB-D load_class this way too.
 DSS_CLASS_NUMBERS = {1: 'Residential', 2: 'Commercial', 3: 'Industrial', 4: 'Other'}
 # A large-load class name appears in tables, a CSV and the map legend. The map's growth class coloring labels a bus with loads in
 # different classes Mixed, so no class may take that name.

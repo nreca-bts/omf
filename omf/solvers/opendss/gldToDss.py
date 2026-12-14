@@ -201,12 +201,15 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 				first, second = _dssNodes(terminal[0]), _dssNodes(terminal[1:]) or '.0'
 				parts.append(f'new object={element} phases=1 bus1={busOf[name]}{first} bus2={busOf[name]}{second} '
 					f'amps={abs(amps):.12g} angle={math.degrees(cmath.phase(-amps)):.12g}')
+		# OpenDSS stores a load's class= without using it. Keep GridLAB-D's load_class with GridLAB-D's own numbers
+		# (R=1, C=2, I=3, A=4; U, unknown, is left out) for models that group loads by class, such as workPlan.
+		loadClass = {'R': ' class=1', 'C': ' class=2', 'I': ' class=3', 'A': ' class=4'}.get(str(ob.get('load_class', '')).strip().upper(), '')
 		for label, terminal, model, power, kv in _loads(ob, root, base[roots[name]], swingAngle):
 			element = 'load.' + _dssName(name + "_" + label, names)
 			if injectionElements is not None:
 				injectionElements.setdefault(name, []).append((element, terminal))
 			parts.append(f'new object={element} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
-				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2')
+				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2{loadClass}')
 		out += parts
 		if parts:
 			linked.add(busOf[name])

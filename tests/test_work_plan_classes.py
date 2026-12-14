@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omf.models import workPlan
-from omf.solvers.opendss import dssConvert
+from omf.solvers.opendss import dssConvert, gldToDss
 
 # workPlan outputs from master before growth by class (34c3d7320), with violationMap patched out.
 BEFORE_CLASSES = Path(__file__).parent / 'fixtures' / 'work-plan-before-classes.json'
@@ -105,6 +105,27 @@ class GrowthByClassTests(StudyFolder):
         # 100 * 1.03^2 = 106.09 and 200 * 1.08^2 = 233.28.
         self.assertEqual(result['classForecastValues'][-1], [2028, 'Long-range', 106.1, 233.3, 0.0, 339.4])
         self.assertIn('2 loads take their class from the load classes file and 0 from', ' '.join(result['notes']))
+
+    def test_gridlabd_load_class_survives_conversion_to_opendss(self):
+        # GridLAB-D's load_class letters reach workPlan through the GridLAB-D-to-OpenDSS converter as class= numbers.
+        tree = {'1': dict(object='meter', name='source', phases='ABCN', nominal_voltage='7200', bustype='SWING'),
+                '2': dict(object='load', name='farm', parent='source', phases='ABCN', constant_power_A='10000',
+                          constant_power_B='10000', load_class='A'),
+                '3': dict(object='load', name='store', parent='source', phases='AN', constant_power_A='50000+10000j', load_class='c'),
+                '4': dict(object='load', name='odd', parent='source', phases='BN', constant_power_B='5000', load_class='U'),
+                '5': dict(object='load', name='plain', parent='source', phases='CN', constant_power_C='5000')}
+        (self.folder / 'iowa240.clean.dss.omd').unlink()
+        (self.folder / 'input_newLoads.csv').unlink()
+        circuit = Path(self.folder.parent, 'converted.dss')
+        gldToDss.gldTreeToDss(tree, str(circuit))
+        self.assertIn('load.store_A', circuit.read_text())
+        dssConvert.dssToOmd(str(circuit), str(self.folder / 'converted.omd'), RADIUS=0)
+        result = self.run_study(feederName1='converted', newLoadsUIDisplay='', baseYear='2026', cwpYears='1', projectionLength='2',
+                                commercialGrowth='3', otherGrowth='5')
+        # A (agricultural) counts as other. U (unknown) and a load with no load_class are in the default class.
+        self.assertEqual([row[:3] for row in result['classValues']], [['Commercial', 1, 50.0], ['Other', 2, 20.0], ['Unclassified', 2, 10.0]])
+        self.assertIn("0 loads take their class from the load classes file and 3 from the circuit's OpenDSS class numbers.",
+                      ' '.join(result['notes']))
 
     def test_loads_without_class_information_share_one_default_class(self):
         result = self.run_study(residentialGrowth='5')
