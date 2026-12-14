@@ -67,7 +67,7 @@ This mode is a screening study. Its search is a heuristic: it finds a schedule t
 | Load period time step | 60 minutes | The time step of the file's rows, from 1 to 60 minutes. It must divide one day. Ignored without a file. |
 | Switching operations per capacitor per day | 6 | Each capacitor bank's limit of state changes in each day. Krok and Genc (2011 American Control Conference, "A Coordinated Optimization Approach to Volt/VAr Control for Large Power Distribution Networks") give 40,000 to 50,000 switching cycles as a typical bank design life, an average of 6 to 7 a day. |
 | Tap operations per regulator per day | 30 | Each regulator's limit of tap steps in each day. This default is a planning assumption, not a standard value: set the limit your maintenance practice allows. |
-| Search time limit | 10 minutes | After this time, the remaining steps hold the last settings, and the page says how many. |
+| Search time limit | 10 minutes | After this time, the step being searched keeps the best settings found so far, the remaining steps hold them, and the page says how many. The limit is checked between power flows, so a run can end a little after it. |
 
 The default service limits, 0.95 to 1.05 pu, are ANSI C84.1 Range A for service voltage, 114 to 126 V on a 120 V base.
 

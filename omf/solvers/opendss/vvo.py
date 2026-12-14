@@ -289,7 +289,8 @@ class Study:
 		Limits the search keeps: every load terminal's service voltage within [minPU, maxPU] where a reachable setting allows it, regulator
 		taps within their range and RegControl MaxTapChange per step, capacitor and tap operations per device per day, and
 		inverter reactive power within Category B capability. Line and transformer loading are not checked. After
-		maxSeconds, the remaining steps hold the last settings, and the result counts them as held."""
+		maxSeconds, the step being searched keeps the best settings found so far, the remaining steps hold them, and the result
+		counts them as held."""
 		if objective not in OBJECTIVES:
 			raise ValueError('Choose demand or losses as the objective.')
 		if derControl not in DER_CONTROLS:
@@ -460,7 +461,9 @@ class Study:
 			if best is None:
 				raise ValueError(f'OpenDSS did not converge for any starting setting at load multiplier {load:g}.')
 			(taps, caps), metrics = best
-			while not held and len(cache) < maxEvaluations:
+			# The time limit can also end the search within a step, which keeps the best settings found so far.
+			searching = lambda: len(cache) < maxEvaluations and time.monotonic() <= deadline
+			while not held and searching():
 				improved = False
 				for i in range(len(self.capacitors)):
 					trial = caps[:i] + (1 - caps[i],) + caps[i + 1:]
@@ -470,7 +473,7 @@ class Study:
 							caps, metrics, improved = trial, candidate, True
 				for i in range(len(self.regulators)):
 					for direction in (1, -1):
-						while len(cache) < maxEvaluations:
+						while searching():
 							trial = taps[:i] + (taps[i] + direction,) + taps[i + 1:]
 							if not allowed(trial, caps):
 								break

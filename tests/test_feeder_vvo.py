@@ -179,6 +179,8 @@ class SolverTests(unittest.TestCase):
         schedule = result['schedule']
         self.assertEqual(schedule['held'], [False] + [True] * 23)
         self.assertTrue(all(len(set(taps)) == 1 for taps in schedule['taps'].values()))
+        # The limit also ends the search within a step: with none left, each pass solves about one setting a step.
+        self.assertLess(result['solves'], 24 * 5)
 
     def test_invalid_runs(self):
         study = vvo.Study(flexibility.circuit_commands(ieee13()))
