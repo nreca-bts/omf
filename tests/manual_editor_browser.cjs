@@ -17,7 +17,7 @@ const path = require('node:path')
 const BASE = (process.argv[2] || 'http://127.0.0.1:5001').replace(/\/$/, '')
 const MAIN_JS = fs.readFileSync(path.join(__dirname, '../omf/static/geoJsonMap/v3/main.js'), 'utf8')
 const stamp = Date.now().toString(36)
-const studies = { gld: 'editorCheckGld' + stamp, dss: 'editorCheckDss' + stamp, big: 'editorCheckBig' + stamp }
+const studies = { gld: 'editorCheckGld' + stamp, dss: 'editorCheckDss' + stamp, dss2: 'editorCheckDssCmd' + stamp, big: 'editorCheckBig' + stamp }
 
 function log(...args) { console.log('-', ...args) }
 
@@ -36,7 +36,8 @@ async function login() {
 
 async function createStudies({ post }) {
     await post(`/newModel/voltageDrop/${studies.gld}`)
-    for (const [study, feeder] of [[studies.dss, 'iowa240_in_Florida'], [studies.big, 'greensboro_NC_rural']]) {
+    for (const [study, feeder] of [[studies.dss, 'iowa240_in_Florida'], [studies.dss2, 'iowa240c2_working_coords.clean'],
+        [studies.big, 'greensboro_NC_rural']]) {
         await post(`/newModel/voltageDrop/${study}`)
         await post(`/loadFeeder/${encodeURIComponent(feeder)}/publicFeeders/${study}/1/public/test`)
     }
@@ -315,6 +316,103 @@ async function clustering(page, picks) {
     assert.equal(await page.evaluate(k => window.__omf.controller.observableGraph.hasObservable(k), picks.cluster), true)
 }
 
+// Multiselect, bulk edit, search highlights, a result overlay and a GeoJSON layer while nodes are clustered, and the undo shortcut after a
+// check box.
+async function clusteredOverlays(page) {
+    const toggle = () => page.click('.clusterControlButton')
+    const closeModal = () => page.locator('#modalInsert').click({ position: { x: 5, y: 5 } })
+    const editMenu = async item => {
+        if (!(await page.locator('#editMenu > :last-child.-expanded').count())) await page.click('#editMenu > button')
+        await page.getByText(item, { exact: true }).click()
+    }
+    await page.evaluate(() => { window.__omf.LeafletLayer.map.closePopup() })
+    await toggle()
+    assert.equal(await page.getAttribute('.clusterControlButton', 'aria-pressed'), 'true')
+    await page.click('.leaflet-customControlDiv[title*="focus button"]')
+    await page.waitForSelector('.marker-cluster')
+    // Select every plain node through the Search Objects tab while they are clustered, then bulk edit and undo. The menu item closes the side
+    // panel when it is already open on that tab.
+    if (!(await page.locator('nav.js-nav--sideNav.open').count())) await editMenu('Search objects...')
+    const criterion = page.locator('tr:has(input.searchModalValueInput)').first()
+    await criterion.locator('select[data-role="keySelect"]').selectOption('object')
+    await criterion.locator('select[data-role="operatorSelect"]').selectOption('=')
+    await criterion.locator('input.searchModalValueInput').fill('node')
+    await page.locator('.searchModal:has(input.searchModalValueInput) button:has-text("Select results")').first().click()
+    const nodes = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('object') === 'node').length)
+    assert.ok((await selectionText(page)).includes(`${nodes} nodes, 0 lines`), await selectionText(page))
+    const circles = await page.evaluate(() => { let n = 0; window.__omf.LeafletLayer.map.eachLayer(l => { if (l instanceof L.CircleMarker && l.options.interactive === false) n++ }); return n })
+    assert.equal(circles, nodes, 'the selection is drawn over the clusters')
+    const before = await circuit(page)
+    await page.selectOption('#multiselectInsert select', 'nominal_voltage')
+    await page.fill('#multiselectInsert input[type="number"]', '7777')
+    await page.click(`#multiselectInsert button:has-text("Apply to ${nodes}")`)
+    assert.equal(await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('object') === 'node')
+        .every(f => f.getProperty('nominal_voltage') === '7777')), true)
+    await page.evaluate(() => document.activeElement?.blur())
+    await page.keyboard.press('Control+z')
+    assert.equal(await circuit(page), before)
+    log(`while clustered: selected ${nodes} nodes from search, bulk edited them and undid it`)
+    // Search highlights on and off.
+    await page.check('input[name="circuitDisplay"][value="displaySearch"]')
+    await page.check('input[name="circuitDisplay"][value="displayCircuit"]')
+    await page.click('#multiselectInsert button:has-text("Clear")')
+    // A result overlay from Edit > Color circuit..., kept when clustering is turned off and on.
+    const names = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('object') === 'node')
+        .slice(0, 50).map(f => f.getProperty('name')))
+    await editMenu('Color circuit...')
+    await page.setInputFiles('#colorInput', { name: 'reviewColors.csv', mimeType: 'text/csv',
+        buffer: Buffer.from('name,value\n' + names.map((n, i) => `${n},${i}`).join('\n') + '\n') })
+    const row = page.locator('#colorModal tr:has-text("reviewColors.csv")')
+    await row.locator('select').selectOption({ label: 'value (column 1)' })
+    await row.locator('button:has-text("Color")').click()
+    await closeModal()
+    const fill = () => page.evaluate(n => {
+        const { controller, LeafletLayer } = window.__omf
+        const f = controller.observableGraph.getObservables(o => o.isNode() && o.getProperty('name') === n)[0]
+        return Object.values(f.getObservers().find(o => o instanceof LeafletLayer).getLayer()._layers)[0].options.fillColor
+    }, names[25])
+    const colored = await fill()
+    assert.ok(colored.startsWith('#'), colored)
+    await toggle()
+    await toggle()
+    assert.equal(await fill(), colored)
+    log('while clustered: the result overlay colors nodes, and keeps them through two toggles')
+    // A GeoJSON layer from Edit > Add GeoJSON data..., still drawn after two toggles.
+    const center = await page.evaluate(() => { const c = window.__omf.LeafletLayer.map.getCenter(); return [c.lng, c.lat] })
+    await editMenu('Add GeoJSON data...')
+    await page.setInputFiles('#geojsonInput', { name: 'reviewLayer.geojson', mimeType: 'application/geo+json', buffer: Buffer.from(JSON.stringify({
+        type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: center }, properties: { name: 'reviewPoint' } }] })) })
+    const drawn = () => page.evaluate(() => { let n = 0; window.__omf.LeafletLayer.map.eachLayer(l => { if (l.feature?.properties?.name === 'reviewPoint') n++ }); return n > 0 })
+    await page.waitForFunction(() => { let n = 0; window.__omf.LeafletLayer.map.eachLayer(l => { if (l.feature?.properties?.name === 'reviewPoint') n++ }); return n > 0 })
+    await closeModal()
+    await toggle()
+    await toggle()
+    assert.equal(await drawn(), true)
+    log('while clustered: a GeoJSON layer stays on the map through two toggles')
+    // Ctrl+Z works right after clicking a check box, which has no typing to undo.
+    const key = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('object') === 'node')[0]
+        .getProperty('treeKey', 'meta'))
+    const unchanged = await circuit(page)
+    await page.evaluate(k => { window.__omf.controller.setProperty([window.__omf.controller.observableGraph.getObservable(k)], 'nominal_voltage', '1234') }, key)
+    await page.check('input[name="circuitDisplay"][value="displaySearch"]')
+    await page.check('input[name="circuitDisplay"][value="displayCircuit"]')
+    await page.keyboard.press('Control+z')
+    assert.equal(await circuit(page), unchanged, 'Ctrl+Z after clicking a radio button')
+    log('Ctrl+Z undoes right after clicking a radio button')
+    await toggle()
+}
+
+// The iowa240c2 public feeder disables its three feeder breakers with "line.<name>.enabled=n" commands.
+async function traceOpendssCommands(page) {
+    const key = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('name') === 'bus1')[0]
+        .getProperty('treeKey', 'meta'))
+    await openPopup(page, key)
+    await page.click('.leaflet-popup-content button:has-text("Downstream")')
+    const text = await selectionText(page)
+    assert.ok(/Stopped at 3 open devices \(red\): (cb_[123]01(, )?){3}/.test(text), text)
+    log('OpenDSS: the downstream trace from bus1 stops at the three breakers that commands disable')
+}
+
 async function traceOpendss(page) {
     const keys = await page.evaluate(() => {
         const graph = window.__omf.controller.observableGraph
@@ -342,9 +440,13 @@ async function traceOpendss(page) {
         const picks = await undoRedoAndSave(page, api, studies.gld)
         await traceGridlabd(page, picks)
         await clustering(page, picks)
+        await clusteredOverlays(page)
         await page.close()
         page = await openEditor(context, studies.dss, errors)
         await traceOpendss(page)
+        await page.close()
+        page = await openEditor(context, studies.dss2, errors)
+        await traceOpendssCommands(page)
         await page.close()
         page = await openEditor(context, studies.big, errors)
         assert.equal(await page.getAttribute('.clusterControlButton', 'aria-pressed'), 'true', 'greensboro_NC_rural opens clustered')
