@@ -178,8 +178,8 @@ function setupMap(controller, nav) {
     });
     LeafletLayer.control.addTo(LeafletLayer.map);
     // - I have to add the cluster control before LeafletLayer instances are created. I have no choice
-    // - 2024-09-03: the cluster control was turned off because toggling it lost track of node layers. ClusterControlClass now moves each node's
-    //   LeafletLayer group instead of the markers inside it
+    // - 2024-09-03: the cluster control was turned off, with no reason recorded. Its toggle lost track of node layers, so a node deleted after a
+    //   toggle came back. ClusterControlClass now moves each node's LeafletLayer group instead of the markers inside it
     const clusterControl = new ClusterControlClass(controller);
     LeafletLayer.map.addControl(clusterControl);
     LeafletLayer.clusterControl = clusterControl;

@@ -288,7 +288,7 @@ class LeafletLayer {    // implements ObserverInterface
             this.bindPopup();
             mousedownPoint.lat = e.latlng.lat;
             mousedownPoint.lng = e.latlng.lng;
-            // - One drag is one undo step. main.js ends the step on any mouseup, in case the cursor leaves the marker
+            // - One drag is one undo step. undoControl.js also ends the step on any mouseup, in case the cursor leaves the marker
             this.#controller.history.beginGesture('Move ' + this.#observable.getProperty('name'));
             LeafletLayer.map.dragging.disable();
             LeafletLayer.map.on('mousemove', trackCursor);
