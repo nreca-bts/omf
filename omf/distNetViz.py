@@ -104,6 +104,8 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 			thisTree = dssConvert.dssToTree(pathToOmdOrGlm)
 			thisFeed = {'tree':dssConvert.evilDssTreeToGldTree(thisTree)}
 			dss_schema = True
+		if dss_schema:
+			thisFeed['syntax'] = 'DSS'
 		tree = thisFeed['tree']
 	## Force layout of feeders with no lat/lon information so we can actually see what's there.
 	if forceLayout:

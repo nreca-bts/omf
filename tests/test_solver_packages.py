@@ -95,6 +95,15 @@ class SolverPackageTests(unittest.TestCase):
                     # Both menus offer a load, but Add copies different properties into the feeder.
                     self.assertIn('kw' if schema == 'dss' else 'constant_power_A', components['load'])
                     self.assertEqual(components, web.get_components(schema))
+                    # View raw data serializes a working copy of this feeder. Reopening it as
+                    # an OMD must keep the same solver's Add menu.
+                    data, _ = json.JSONDecoder().raw_decode(html.split('let gReadFeeder = ', 1)[1])
+                    saved = Path(folder, 'saved.omd')
+                    saved.write_text(json.dumps(data))
+                    omf.distNetViz.viz(str(saved), outputPath=folder, open_file=False)
+                    reopened = Path(folder, 'viewer.html').read_text(encoding='utf-8')
+                    menu, _ = json.JSONDecoder().raw_decode(reopened.split('const components = ', 1)[1])
+                    self.assertEqual(menu['load'], components['load'])
 
     def assert_inlined_assets(self, html, jquery_version):
         self.assertIn('jQuery JavaScript Library v' + jquery_version, html)
