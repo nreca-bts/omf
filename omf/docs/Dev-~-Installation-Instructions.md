@@ -22,6 +22,27 @@ On Ubuntu 24.04 x86-64, use the same solver check as Linux CI. On first import, 
 python -m omf.runAllTests --smoke solvers
 ```
 
+### Which GridLAB-D OMF runs
+
+OMF uses the first of these it finds, so an existing installation is never replaced without notice:
+
+1. `OMF_GRIDLABD`, if set: the path of a `gridlabd` command, or `pip` for the `gridlabd` Python package.
+2. A `gridlabd` command on `PATH`, such as the GridLAB-D 4.0 that OMF installs.
+3. The `gridlabd` Python package, version 6 or later, if it is installed.
+4. The bundled GridLAB-D 4.0 installer, which runs with `sudo` on first import.
+
+The first run in each process prints the engine it uses, for example `GridLAB-D runs use /usr/bin/gridlabd`. `python -m omf.runAllTests omf.solvers.gridlabd` also prints the version.
+
+GridLAB-D 4.0 remains the recommended engine. GridLAB-D 6.0.0 installs from PyPI with `python -m pip install gridlabd==6.0.0`, and OMF can run it with `OMF_GRIDLABD=pip`. Use it only for testing. In a comparison of OMF's GridLAB-D tests run on both versions (Linux x86-64, Python 3.11), version 6.0.0 failed 8 of 21 test modules and 5 of 10 `runAllTests` modules that pass with 4.0, for these reasons:
+
+- Version 6.0 no longer accepts some properties that OMF's feeders and models write. Triplex nodes do not accept `power_1_real`, `power_12_real` or `impedance_2`. Solar objects do not accept `generator_mode`. Links have `continuous_rating_A`, `_B` and `_C` instead of `continuous_rating`, so the rating recorders in Smart Switching, which the reliability tests also run, stop the run. Solar Engineering records the same property.
+- A `collector` with several aggregates, such as OMF's loss collectors, writes only the last value. CVR Dynamic, Solar Engineering and the multi-feeder comparison then fail to read losses.
+- Since GridLAB-D 5.0, a constant-current load keeps its power factor relative to fixed nominal phase angles. In 4.0 the current is a fixed phasor. On a feeder whose swing bus is not at 0 degrees, results change. On the IEEE 37 feeders, with the swing at -30 degrees, the head-end demand falls from 2,522.8 kW to 2,327.7 kW (-7.7%). On IEEE 13 it changes by -0.5% and node voltages by up to 0.26%.
+- Phase Balance's unit tests get different results, up to 90 kW per case. The cause has not been found.
+- The package provides no `gridlabd` command and no `--server` mode. OMF runs it through `omf/solvers/gridlabd/packageRunner.py`. The co-simulation in `omf.solvers.gridlabd.cosim` and the solver smoke check still need a `gridlabd` command.
+- Every run appends debug lines to `/tmp/gld_debug.log`.
+- Wheels are built for Python 3.10 and later on Linux x86-64 (glibc 2.28 or later), macOS and 64-bit Windows. OMF supports Python 3.9, and Linux on ARM has no wheel. OMF has tested the package only on Linux x86-64.
+
 Run the full integration suite, the suite without some modules, or one or more modules with the same test runner.
 
 ```bash
