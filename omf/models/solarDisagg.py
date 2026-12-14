@@ -285,6 +285,7 @@ def _tests():
 		net, consumption, solar = [np.array(trace['y'], dtype=float) for trace in json.loads(chart['data'])]
 		# The solver's constraints: solar is generation (at most 0) and at most the home's net load.
 		assert len(solar) == 90 * 24 * 4 and np.isfinite(solar).all() and solar.max() <= 1e-6 and (solar - net).max() <= 1e-6
+		# work() draws consumption as net load minus solar, so this only checks the chart, not the solver.
 		np.testing.assert_allclose(consumption + solar, net, atol=1e-9)
 
 if __name__ == '__main__':
