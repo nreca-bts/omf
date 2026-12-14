@@ -523,6 +523,29 @@ edit load.670a model=8 zipv=[0.3 0.3 0.4 0.2 0.3 0.5 0]''')
         for got, expected in zip(imported.CktElement.Losses(), reference.CktElement.Losses()):
             self.assertAlmostEqual(got, expected, delta=abs(expected) * 1e-3)
 
+    def test_ieee37_cim100_export_imports_and_matches_the_native_solution(self):
+        # The repo's IEEE 37 circuit: a 4.8 kV delta feeder behind a 230 kV delta-delta substation, with an
+        # open-delta pair of line-to-line regulators, delta loads, a 480 V transformer and exponential (CVR)
+        # loads, OpenDSS load model 4 with its default exponents 1 and 2. The export writes one shared
+        # LoadResponseCharacteristic for those loads, so other exponents are set on it and on the reference.
+        text = Path(omfDir, 'solvers', 'opendss', 'ieee37.clean.dss').read_text()
+        for exponents in (('1', '2'), ('0.8', '3')):
+            with self.subTest(exponents=exponents):
+                reference = native(text.replace('model=4', 'model=4 cvrwatts={} cvrvars={}'.format(*exponents)))
+                xml = export_cim100(reference).decode()
+                for field, default, value in zip(('pVoltageExponent', 'qVoltageExponent'), ('1', '2'), exponents):
+                    if value != default:
+                        xml = edit_record(xml, 'LoadResponseCharacteristic', 'Mix Motor/Res', f'{field}>{default}<',
+                                          f'{field}>{value}<')
+                omd = feederImport.convert('.xml', xml.encode())
+                load = next(row for row in omd['tree'].values() if row.get('name') == 's714a')
+                self.assertEqual((load['model'], load['cvrwatts'], load['cvrvars']), ('4', *exponents))
+                imported = solve(omd)
+                self.assertTrue(imported.Solution.Converged())
+                self.assertNotEqual(set(winding_taps(reference).values()), {1})
+                self.assertEqual(winding_taps(imported), winding_taps(reference))
+                self.compare(imported, reference, 5e-4)
+
     def test_center_tapped_transformer_round_trip(self):
         reference = native(CENTER_TAP)
         omd = feederImport.convert('.xml', export_cim100(reference))

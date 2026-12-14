@@ -836,10 +836,10 @@ class _CimReader:
         fields = self.fields(key)
         if _flag(fields.get('exponentModel'), 'false'):
             p, q = (_number(fields.get(field, 0), 'load exponent') for field in ('pVoltageExponent', 'qVoltageExponent'))
-            if p != q or p not in (0, 1, 2):
-                raise ImportProblem(f'{label} uses a voltage-exponent load model. Only exponents 0, 1 and 2 '
-                                    '(constant power, current and impedance) are supported.')
-            return {'model': {0: '1', 1: '5', 2: '2'}[p]}
+            if p == q and p in (0, 1, 2):
+                return {'model': {0: '1', 1: '5', 2: '2'}[p]}
+            # OpenDSS load model 4 is the exponential model: P and Q vary as V to the powers cvrwatts and cvrvars.
+            return {'model': '4', 'cvrwatts': _fmt(p), 'cvrvars': _fmt(q)}
         values = [_number(fields.get(field, 0), field) for field in _ZIP_FIELDS]
         if not any(values):
             return {}
