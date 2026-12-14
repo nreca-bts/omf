@@ -3,6 +3,34 @@
 OMF helps electric utilities model their grids and evaluate changes such as adding solar, installing batteries, and improving reliability. [Open OMF in your browser](https://omf.coop/), [read the full documentation](./omf/docs/README.md), or install your own copy with `python -m pip install 'git+https://github.com/nreca-bts/omf'`
 
 <!-- omf-catalog:start -->
+## Overview
+
+#### GIS feeder editor
+
+Select a line on the map to inspect its connections or edit its properties. [GIS feeder editor guide](./omf/docs/Other-~-gridEdit.md)
+
+[![GIS feeder editor showing a feeder on a satellite map with an overhead line's properties open](./omf/docs/images/mapEditor_overview.png)](./omf/docs/images/mapEditor_overview.png)
+
+#### DER interconnection
+
+Compare feeder voltages at peak and minimum load with a proposed generator on or off. [DER interconnection guide](./omf/docs/Models-~-derInterconnection.md)
+
+[![Peak-load voltages on a 120-volt base with the proposed generator on](./omf/docs/images/overview/der-interconnection.png)](./omf/docs/images/overview/der-interconnection.png)
+
+#### Solar hosting capacity
+
+Find where the feeder can accommodate more solar and how much each site can add. [Hosting capacity guide](./omf/docs/Models-~-hostingCapacity.md)
+
+[![Feeder map color-coded by hosting capacity in kilowatts with one bus selected](./omf/docs/images/overview/hosting-capacity.png)](./omf/docs/images/overview/hosting-capacity.png)
+
+#### Microgrid resilience
+
+See how long a microgrid can serve critical loads depending on when an outage begins. [Microgrid design guide](./omf/docs/Models-~-microgridDesign.md)
+
+[![Hours of critical load served by outage start time and the probability of serving it for up to 72 hours](./omf/docs/images/overview/microgrid-resilience.png)](./omf/docs/images/overview/microgrid-resilience.png)
+
+---
+
 The six featured studies cover common co-op decisions. **Beta** studies offer additional analyses. Check their assumptions against local data before using the results.
 
 ## Plan grid upgrades and evaluate new connections
@@ -57,32 +85,6 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 | [transformerPairing](./omf/docs/Models-~-transformerPairing.md) · Beta | Which meters may be mapped to the wrong transformer? | Customer IDs and AMI voltage, real power, and reactive power | Suspected mapping corrections and correlation results |
 | [vbatDispatch](./omf/docs/Models-~-vbatDispatch.md) · Beta | How much peak demand could flexible thermal loads avoid, and what could they earn across stacked services? | Device counts and settings, temperature and demand profiles, and tariffs or, for stacked services, hourly load, regulation prices, and service and payment assumptions | Virtual battery capacity, dispatch, adjusted peaks, and bill savings, or stacked revenue, cash flow, and payback |
 | [weatherPull](./omf/docs/Models-~-weatherPull.md) · Beta | What historical weather data can I use for a model? | Data source, location or station, year, and parameter | Weather time series and downloadable CSV |
-
-## Explore example results
-
-#### GIS feeder editor
-
-View a feeder on a satellite, street, or topographic map and edit its equipment in the browser. [GIS feeder editor guide](./omf/docs/Other-~-gridEdit.md)
-
-[![GIS feeder editor showing a feeder on a satellite map with an overhead line's properties open](./omf/docs/images/mapEditor_overview.png)](./omf/docs/images/mapEditor_overview.png)
-
-#### DER interconnection
-
-Compare feeder voltages for scenarios with and without the proposed generator. [DER interconnection guide](./omf/docs/Models-~-derInterconnection.md)
-
-[![DER interconnection load-flow results with scenario controls and a color-coded voltage map](./omf/docs/images/derInterconnection_loadFlowPlots.png)](./omf/docs/images/derInterconnection_loadFlowPlots.png)
-
-#### Solar hosting capacity
-
-See how much additional solar the example feeder can host by location. [Hosting capacity guide](./omf/docs/Models-~-hostingCapacity.md)
-
-[![Hosting capacity results mapped across an example feeder](./omf/docs/images/hostingCapacity_resultsMap.png)](./omf/docs/images/hostingCapacity_resultsMap.png)
-
-#### Microgrid resilience
-
-See how outage start time and duration affect the modeled microgrid's ability to serve load. [Microgrid design guide](./omf/docs/Models-~-microgridDesign.md)
-
-[![Microgrid resilience results showing hours of load served and outage survival probability](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)](./omf/docs/images/multiSiteMicrogridDesign_resilience.png)
 <!-- omf-catalog:end -->
 
 ## General platform functionality

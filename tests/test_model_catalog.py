@@ -13,12 +13,25 @@ class ModelCatalogTests(unittest.TestCase):
     def setUp(self):
         self.client = web.app.test_client()
         self.login = self.client.get('/login_page').get_data(as_text=True)
-        self.featured, self.catalog = self.login.split('</main>')
+        self.catalog, self.featured = self.login.split('<footer>')
         self.available = {name for name, module in models.MODELS.items() if not getattr(module, 'hidden', False)}
 
     @staticmethod
     def guides(html):
         return re.findall(r'href="/docs/Models-~-(\w+)\.md"', html)
+
+    def test_readme_overview_precedes_the_model_tables(self):
+        introduction, tables = self.catalog.split('<table>', 1)
+        self.assertIn('/static/images/gridAbstract.png', introduction)
+        self.assertIn('<h2>Overview</h2>', introduction)
+        screenshots = re.findall(r'<a href="(/docs/images/[^"]+)">(<img [^>]+>)</a>', introduction)
+        self.assertEqual(len({url for url, _ in screenshots}), 4)
+        self.assertNotIn('<img ', tables)
+        for url, image in screenshots:
+            with self.subTest(url=url):
+                self.assertIn(f'src="{url}"', image)
+                self.assertRegex(image, r'alt="[^"]+"')
+                self.assertIn('loading="lazy"', image)
 
     def test_public_catalog_lists_every_available_model_and_its_guide(self):
         tables = re.findall(r'<tbody>(.*?)</tbody>', self.catalog, re.S)
@@ -76,6 +89,16 @@ class ModelCatalogTests(unittest.TestCase):
                     self.assertIn('readonly', field.group())
                 self.assertNotIn('disabled', field.group())
                 self.assertIn('id="runButton"', html)
+
+    def test_saved_models_come_first_and_shortcuts_open_for_new_users(self):
+        studies = self.member()
+        empty = self.client.get('/').get_data(as_text=True)
+        self.assertIn('<details class="featuredStudies" open>', empty)
+        example = studies / 'Example'
+        example.mkdir(parents=True)
+        (example / 'allInputData.json').write_text('{"modelType":"workPlan","created":"2026-06-01 08:55:00"}')
+        home = self.client.get('/').get_data(as_text=True)
+        self.assertLess(home.index('/model/member/Example'), home.index('<details class="featuredStudies">'))
 
     def test_featured_guides_match_the_studies_members_can_start(self):
         self.member()
