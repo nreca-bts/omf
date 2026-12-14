@@ -1,14 +1,51 @@
-"""The OpenDSS time-series engine's climate, player and solar readings, checked against GridLAB-D 4.0."""
+"""solarEngineering's OpenDSS engine: its climate, player and solar readings, and the engine input."""
+from collections import Counter
 import datetime
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 from omf.models import solarEngineering
+from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import gldTimeSeries, gldToDss
 
 FEEDERS = Path(solarEngineering.__file__).parents[1] / 'static' / 'publicFeeders'
 DEFAULT_FEEDER = 'Olin Barre GH EOL Solar AVolts CapReg'
+# A per-unit day for the loads that stand in for the default example's houses: a made-up residential shape with morning and evening
+# peaks, not measured data. Both engines get the same file, so it only has to move the load.
+HOUSE_SHAPE = [0.45, 0.40, 0.38, 0.37, 0.38, 0.45, 0.60, 0.72, 0.68, 0.60, 0.55, 0.53,
+    0.52, 0.52, 0.55, 0.60, 0.70, 0.85, 0.95, 1.00, 0.95, 0.85, 0.70, 0.55, 0.45]
+PEAK_VA_PER_HOUSE = 5000
+
+
+def default_variant(controls):
+    """The default example with each triplex meter's houses (and their ZIP loads and water heaters) replaced by one triplex load on
+    houseLoad.player, and without the wind turbine: the objects the OpenDSS engine cannot follow. Without controls, the regulator and
+    capacitor are MANUAL and the volt_var_control is gone, so both engines hold them where the feeder saves them."""
+    omd = json.loads((FEEDERS / (DEFAULT_FEEDER + '.omd')).read_text())
+    tree = omd['tree']
+    houses = Counter(ob['parent'] for ob in tree.values() if ob.get('object') == 'house')
+    phases = {ob.get('name'): ob.get('phases') for ob in tree.values()}
+    for key, ob in list(tree.items()):
+        kind = ob.get('object')
+        if kind in ('house', 'ZIPload', 'waterheater', 'windturb_dg') or (kind == 'volt_var_control' and not controls):
+            del tree[key]
+        elif kind == 'regulator_configuration' and not controls:
+            ob['Control'] = 'MANUAL'
+        elif kind == 'capacitor' and not controls:
+            ob['control'] = 'MANUAL'
+    for meter, count in sorted(houses.items()):
+        feeder.insert(tree, {'object': 'triplex_load', 'name': meter + '_houses', 'parent': meter, 'phases': phases[meter],
+            'nominal_voltage': '120', 'base_power_12': f'houseLoad.value*{count * PEAK_VA_PER_HOUSE}', 'power_fraction_12': '0.5',
+            'current_fraction_12': '0.2', 'impedance_fraction_12': '0.3', 'power_pf_12': '0.95', 'current_pf_12': '0.95',
+            'impedance_pf_12': '0.95'})
+    feeder.insert(tree, {'object': 'player', 'name': 'houseLoad', 'file': 'houseLoad.player', 'loop': '0'})
+    start = datetime.datetime(2012, 4, 2)
+    omd['attachments']['houseLoad.player'] = ''.join(f'{start + datetime.timedelta(hours=h):%Y-%m-%d %H:%M:%S},{value}\n'
+        for h, value in enumerate(HOUSE_SHAPE))
+    return omd
 
 
 class ClimateAndPlayerTests(unittest.TestCase):
@@ -80,6 +117,84 @@ class ClimateAndPlayerTests(unittest.TestCase):
             gldTimeSeries.readPlayer('2012-04-02 01:00:00,1\n2012-04-02 00:00:00,2\n', clock)
         with self.assertRaisesRegex(ValueError, 'no timestamp'):
             gldTimeSeries.readPlayer('yesterday,1\n', clock)
+
+
+class EngineInputTests(unittest.TestCase):
+    def test_saved_studies_without_the_input_use_gridlabd(self):
+        self.assertEqual(solarEngineering.feederEngine, 'GridLAB-D')
+        with tempfile.TemporaryDirectory() as parent:
+            folder = str(Path(parent, 'study'))
+            self.assertTrue(solarEngineering.new(folder))
+            inputs = json.loads(Path(folder, 'allInputData.json').read_text())
+            self.assertEqual(inputs['powerFlowEngine'], 'GridLAB-D')
+            del inputs['powerFlowEngine']
+            with mock.patch.object(solarEngineering, '_detailOpenDss') as openDss, \
+                mock.patch.object(solarEngineering.gridlabd, 'runInFilesystem', side_effect=RuntimeError('ran GridLAB-D')):
+                with self.assertRaisesRegex(RuntimeError, 'ran GridLAB-D'):
+                    solarEngineering.work(folder, inputs)
+            openDss.assert_not_called()
+
+    def test_bad_engine_and_comparison_mode_are_refused(self):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = str(Path(parent, 'study'))
+            self.assertTrue(solarEngineering.new(folder))
+            inputs = json.loads(Path(folder, 'allInputData.json').read_text())
+            with self.assertRaisesRegex(ValueError, 'GridLAB-D or OpenDSS'):
+                solarEngineering.work(folder, dict(inputs, powerFlowEngine='PSSE'))
+            with self.assertRaisesRegex(ValueError, 'Choose GridLAB-D to compare'):
+                solarEngineering.work(folder, dict(inputs, mode='comparison', powerFlowEngine='OpenDSS'))
+
+    def test_opendss_study_runs_and_renders(self):
+        """An OpenDSS study gives the page the GridLAB-D study's keys and says what it does not model."""
+        from omf.models import __neoMetaModel__
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent, 'study')
+            self.assertTrue(solarEngineering.new(str(folder)))
+            for old in folder.glob('*.omd'):
+                old.unlink()
+            (folder / 'feeder.omd').write_text(json.dumps(default_variant(controls=False)))
+            inputs = json.loads((folder / 'allInputData.json').read_text())
+            inputs.update(feederName1='feeder', simLength='6', powerFlowEngine='OpenDSS')
+            (folder / 'allInputData.json').write_text(json.dumps(inputs))
+            __neoMetaModel__.heavyProcessing(str(folder), test_mode=True)
+            self.assertEqual(__neoMetaModel__.getStatus(str(folder)), 'finished')
+            out = json.loads((folder / 'allOutputData.json').read_text())
+            for key in ('Consumption', 'allMeterVoltages', 'climate', 'Regulator_testReg', 'Capacitor_CAP134', 'swingVoltage', 'powerFactors',
+                'timeStamps', 'swingTimestamps', 'genTime', 'mapTimestamp', 'stdout', 'stderr'):
+                self.assertIn(key, out)
+            self.assertEqual(len(out['Consumption']['Power']), 6)
+            self.assertEqual(out['timeStamps'][0], '2012-04-02 00:00:00 PDT')
+            self.assertTrue((folder / f"voltageChart_{out['mapTimestamp']}.mp4").exists())
+            out['openDssNotes'].append('<b>note</b>')
+            (folder / 'allOutputData.json').write_text(json.dumps(out))
+            page = __neoMetaModel__.renderTemplate(str(folder))
+        for text in ('OpenDSS Engine', 'OpenDSS holds these taps where the feeder saves them.', 'OpenDSS Notes', '&lt;b&gt;note&lt;/b&gt;',
+            '<option value="OpenDSS" selected>'):
+            self.assertIn(text, page)
+        self.assertNotIn('Gridlab-D Warnings', page)
+        self.assertNotIn('<b>note</b>', page)
+
+    def test_objects_without_an_opendss_equivalent_are_refused(self):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = str(Path(parent, 'study'))
+            self.assertTrue(solarEngineering.new(folder))
+            inputs = json.loads(Path(folder, 'allInputData.json').read_text())
+            with self.assertRaisesRegex(ValueError, "cannot follow these GridLAB-D objects over time: .*'house': 333"):
+                solarEngineering.work(folder, dict(inputs, powerFlowEngine='OpenDSS'))
+        omd = default_variant(controls=False)
+        climate = (Path(solarEngineering.__file__).parents[1] / 'data' / 'Climate' / 'MT-BILLINGS.tmy2').read_text()
+        player = next(ob for ob in omd['tree'].values() if ob.get('name') == 'houseLoad')
+        player['loop'] = '2'
+        with self.assertRaisesRegex(ValueError, 'does not repeat player houseLoad'):
+            gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
+        player['loop'] = '0'
+        load = next(ob for ob in omd['tree'].values() if ob.get('object') == 'triplex_load')
+        load['base_power_12'] = 'LIGHTS*1000'
+        with self.assertRaisesRegex(ValueError, 'cannot evaluate these schedules'):
+            gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
+        del omd['attachments']['houseLoad.player']
+        with self.assertRaisesRegex(ValueError, 'needs the file houseLoad.player'):
+            gldTimeSeries.run(omd['tree'], omd['attachments'], None, datetime.datetime(2012, 4, 2), 3600, 2, climate)
 
 
 if __name__ == '__main__':

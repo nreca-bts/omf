@@ -61,6 +61,13 @@
 				</select>
 			</div>
 			<div class="shortInput">
+				<label for="powerFlowEngine" class="tooltip">Power Flow Engine<span class="classic">GridLAB-D runs the feeder as saved. OpenDSS converts it and solves the same time steps with regulator taps and capacitor switches held where the feeder saves them. OpenDSS refuses houses, wind turbines, schedules and other objects it cannot follow, and runs detailed studies only.</span></label>
+				<select id="powerFlowEngine" name="powerFlowEngine">
+					<option value="GridLAB-D" {% if allInputDataDict.powerFlowEngine != 'OpenDSS' %}selected{% endif %}>GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.powerFlowEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS (time series)</option>
+				</select>
+			</div>
+			<div class="shortInput">
 				<label>User</label>
 				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/></td>
 			</div>
@@ -108,6 +115,7 @@
 	<script>
 		(function () {
 			const mode = gebi("mode")
+			const engine = gebi("powerFlowEngine")
 			const units = gebi("simLengthUnits")
 			const copy = gebi("copyBaseline")
 			function addDesign(number, name) {
@@ -136,6 +144,8 @@
 				gebi("emailStatus").disabled = !compare
 				document.querySelectorAll(".comparisonDesign").forEach(row => row.style.display = compare ? "" : "none")
 				units.querySelector('[value="days"]').disabled = !compare
+				engine.querySelector('[value="OpenDSS"]').disabled = compare
+				if (compare) engine.value = "GridLAB-D"
 				if (!compare && units.value === "days") units.value = "hours"
 				gebi("simLength").min = compare ? 1 : 3
 				if (compare) gebi("simLength").removeAttribute("max")
@@ -708,7 +718,21 @@
 	{% endif %}
 	{% else %}
 	{% if modelStatus == 'finished' %}
+	{% set openDss = allOutputDataDict.get('powerFlowEngine') == 'OpenDSS' %}
+	{% set heldControls = openDss and not allOutputDataDict.get('openDssControls') %}
 	<div id="output">
+		{% if openDss %}
+		<p class="reportTitle">OpenDSS Engine <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="openDssEngine" class="tightContent" style="padding: 0 10px">
+			<p>OpenDSS solved this study on the converted feeder. These results differ from a GridLAB-D run in what they model:</p>
+			<ul>
+				{% if heldControls %}<li>Regulator taps and capacitor switches stay where the feeder saves them. The tap and switch charts read them back from OpenDSS. Regulator and capacitor control settings do not act.</li>{% endif %}
+				<li>The DG series is the PV's real power. A GridLAB-D run of this page plots its inverters' VA_Out, which is apparent power for a PWM inverter.</li>
+				<li>Each time step is its own converged OpenDSS solution. At hourly steps a GridLAB-D run's network can lag its inverters by one step, so while PV ramps the two engines' head-end power parts by a few percent.</li>
+			</ul>
+			{% for note in allOutputDataDict.get('openDssNotes', []) %}<p>{{ note }}</p>{% endfor %}
+		</div>
+		{% endif %}
 		<p class="reportTitle ">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="powerConsumptionReport" class="tightContent ">
 			<div id="powerTimeSeries"></div>
@@ -737,7 +761,7 @@
 					},
 					"color":"seagreen",
 					"data":allOutputData.Consumption.DG,
-					"name":"DG Power (W)",
+					"name":allOutputData.powerFlowEngine === "OpenDSS" ? "DG Real Power (W)" : "DG Power (W)",
 					"visible": false
 				}
 				var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
@@ -873,6 +897,7 @@
 		</div>
 			<p class="reportTitle " style="">Regulator Tap Changes <a target="_self" class="toggle">Hide / Show</a></p>
 			<div id="newRegulatorReport" class="tightContent ">
+				{% if heldControls %}<p style="padding-left: 10px">OpenDSS holds these taps where the feeder saves them.</p>{% endif %}
 				<script type="text/javascript">
 
 					var regNamesArray=[]
@@ -963,6 +988,7 @@
 			</div>
 			<p class="reportTitle ">Cap Bank Activation <a target="_self" class="toggle">Hide / Show</a></p>
 			<div id="newCapbankReport" class="tightContent ">
+				{% if heldControls %}<p style="padding-left: 10px">OpenDSS holds these switches where the feeder saves them.</p>{% endif %}
 				<script type="text/javascript">
 					var capNamesArray=[]
 					for (var key in allOutputData)
@@ -1175,7 +1201,7 @@
 			</div>
 			<script>gebi("stdout").textContent = allOutputData.stdout</script>
 		</div>
-		<p class="reportTitle " style="page-break-before:always">Gridlab-D Warnings <a target="_self" class="toggle">Hide / Show</a></p>
+		<p class="reportTitle " style="page-break-before:always">{% if openDss %}OpenDSS Notes{% else %}Gridlab-D Warnings{% endif %} <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="gridlabDWarningsBlock" class="tightContent  detailsContainer" style="position: relative;">
 				<pre id="stderr" style="font-size:13px; text-align:left; padding-left: 10px;overflow-x: scroll; overflow-y: scroll; width: 100%"></pre>
 			<script>gebi("stderr").textContent = allOutputData.stderr</script>
