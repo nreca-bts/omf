@@ -1,7 +1,6 @@
 .featuredStudies {color:#18362e; line-height:1.4}
-.featuredStudies h1 {margin:0; line-height:1.2}
-.studyHeading {display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between}
-.studyHeading h1 {font-size:1.5rem}
+.featuredStudies summary {cursor:pointer; color:#216e46; font-weight:600; padding:.5rem 0}
+.featuredStudies summary:hover {text-decoration:underline}
 .featuredStudies p {margin:.5rem 0 1.25rem; color:#435650}
 .featuredStudies ul {padding:0; margin:0; list-style:none}
 .featuredStudies li {border-top:1px solid #d3dfda}
@@ -13,11 +12,11 @@
 #analyses .featuredStudies ul {display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:2.5rem}
 #analyses .featuredStudies li {display:flex; flex-direction:column; align-items:flex-start; padding:.7rem 0}
 #analyses .featuredStudies button {font:inherit; font-weight:600; background:none; padding:0; text-align:left; margin:0}
-#analyses .featuredStudies button::after {content:' →'; color:#216e46}
+#analyses .featuredStudies button::after {content:'\00a0→'; color:#216e46}
 #analyses .featuredStudies a {padding:.25rem 0 0; font-size:.9rem}
 @media (max-width:760px) {
 	.featuredStudies a {flex-direction:column; align-items:flex-start; gap:.2rem}
 	#analyses .featuredStudies ul {grid-template-columns:1fr}
 	#analyses .featuredStudies a {flex-direction:row}
 }
-.featuredStudies .releaseLabel {display:block; margin-top:.8rem; color:#435650; font-size:.875rem}
+footer .releaseLabel {float:right; margin:.6rem 0 .6rem 1rem; color:#435650; font-size:.875rem}
