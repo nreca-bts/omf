@@ -9,7 +9,8 @@ import zipfile
 
 import opendssdirect as dss
 
-from omf import geo, omfDir, web
+from omf import omfDir, web
+from omf.solvers import geo
 from omf.solvers.opendss import dssConvert, feederImport
 
 

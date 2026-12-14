@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from omf.models import outageCost
+from omf.solvers import geo
 
 
 class OutageGenerationTests(unittest.TestCase):
@@ -78,7 +79,7 @@ class OutageGenerationTests(unittest.TestCase):
         inputs.update(generateRandom='2', graphData='0', componentTypeFilter='triplex_line')
         self.csv = model / inputs['outageDataFileName']
         self.records((10, 'overhead_line,-103 35,bird,TLG,001'))
-        with patch.object(outageCost.geo, 'omdGeoJson', return_value={'features': []}):
+        with patch.object(geo, 'omdGeoJson', return_value={'features': []}):
             result = outageCost.work(str(model), inputs)
         self.assertEqual(result['reliability']['baseline']['CAIDI'], 10)
         self.assertEqual(json.loads(result['timelineData'])['data'][0]['y'][0], 600)
@@ -112,7 +113,7 @@ class OutageGenerationTests(unittest.TestCase):
                     for name, lon, lat in [('a', -104, 35), ('b', -102, 35), ('c', -104, 36), ('d', -102, 36)]]
 
         def sample(component):
-            with patch.object(outageCost.geo, 'omdGeoJson', return_value={'features': features}):
+            with patch.object(geo, 'omdGeoJson', return_value={'features': features}):
                 return outageCost.randomFaultsRefined(self.csv, feeder, self.folder, 3, 1, '0', component, '0').iloc[0]
 
         row = sample('All')

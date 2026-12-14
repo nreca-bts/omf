@@ -6,7 +6,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import geo, web
+from omf import web
+from omf.solvers import geo
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import dssConvert
 

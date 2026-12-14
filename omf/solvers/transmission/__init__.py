@@ -8,6 +8,7 @@ import networkx as nx
 import numpy as np
 import omf
 from omf._viewer import render_viewer
+from omf.solvers._layout import schematic_layout
 
 # The bus, gen and branch tables of a network, with each table's keys in MATPOWER column order.
 _MATPOWER_COLUMNS = {
@@ -315,11 +316,7 @@ def netToNxGraph(inNet):
 
 def latlonToNet(inGraph, inNet):
 	''' Add lat/lon information to network json. '''
-	cleanG = nx.Graph(inGraph.edges())
-	cleanG.add_nodes_from(inGraph)
-	# pos = nx.nx_agraph.graphviz_layout(cleanG, prog='neato')
-	pos = nx.kamada_kawai_layout(cleanG)
-	pos = {k:(1000 * pos[k][0],1000 * pos[k][1]) for k in pos} # get out of array notation
+	pos = schematic_layout(inGraph)
 	for idnum, item in inNet['bus'].items():
 		obName = item.get('bus_i')
 		thisPos = pos.get(obName, None)

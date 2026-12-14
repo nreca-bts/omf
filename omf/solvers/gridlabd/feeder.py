@@ -8,6 +8,7 @@ from collections import deque
 from pathlib import Path
 import networkx as nx
 import omf
+from omf.solvers._layout import schematic_layout
 from omf.solvers.opendss import dssConvert
 import matplotlib
 from matplotlib import pyplot as plt
@@ -535,15 +536,9 @@ def latLonNxGraph(inGraph, labels=False, neatoLayout=False, showPlot=False):
 	plt.tight_layout()
 	plt.gca().invert_yaxis()
 	plt.gca().set_aspect('equal')
-	# Layout the graph via GraphViz neato. Handy if there's no lat/lon data.
+	# Use a schematic layout when geographic coordinates are unavailable.
 	if neatoLayout:
-		# HACK: work on a new graph without attributes because graphViz tries to read attrs.
-		cleanG = nx.Graph(inGraph.edges()) # Return a list of edges
-		# HACK2: might miss nodes without edges without the following.
-		cleanG.add_nodes_from(inGraph)
-		# pos = nx.nx_agraph.graphviz_layout(cleanG, prog='neato')
-		pos = nx.kamada_kawai_layout(cleanG)
-		pos = {k:(1000 * pos[k][0],1000 * pos[k][1]) for k in pos} # get out of array notation
+		pos = schematic_layout(inGraph)
 	else:
 		pos = {n: inGraph.nodes[n].get('pos', (0, 0)) for n in inGraph}
 	# Draw all the edges.
@@ -871,7 +866,7 @@ def _tests():
 	#with open(os.path.join(omf.omfDir, 'static/publicFeeders/Olin Barre Geo.omd')) as inFile:
 	#	tree = json.load(inFile)['tree']	
 	oldsz = len(tree)
-	#from omf import distNetViz
+	#from omf.solvers import distNetViz
 	#distNetViz.viz_mem(tree, open_file=True, forceLayout=True)
 	mergeContigLines(tree)
 	#dump(tree, 'Olin Barre Geo reduced.glm')

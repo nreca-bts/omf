@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omf.models import restoration
+from omf.solvers import geo
 
 
 class RestorationResultsTests(unittest.TestCase):
@@ -42,7 +43,7 @@ class RestorationResultsTests(unittest.TestCase):
                                        for config, shed in zip(self.switches, self.shed)],
         }
         (self.root / 'output.json').write_text(json.dumps(output))
-        with patch.object(restoration.geo, 'omdGeoJson', return_value={'features': self.features}):
+        with patch.object(geo, 'omdGeoJson', return_value={'features': self.features}):
             return restoration.graphMicrogrid(str(self.root), self.feeder, None, self.customers, self.priorities,
                                               **microgrids, loadLciDict={}, loadLcsDict={}, loadBcsDict={}, useLci='No')
 

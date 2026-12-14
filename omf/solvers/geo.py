@@ -5,6 +5,7 @@ shapes, GeoJSON export, and geographic lookup helpers.
 import json, os, shutil, math, tempfile, random, webbrowser, re
 import pathlib
 from copy import deepcopy
+from functools import lru_cache
 from os.path import join as pJoin
 from pyproj import Proj, transform, Transformer # Remove this import when deprecating other functions
 import pyproj
@@ -19,8 +20,6 @@ from matplotlib import pyplot as plt
 import omf
 from omf.solvers import opendss
 from omf.solvers.gridlabd import feeder
-from omf.models import __neoMetaModel__
-from omf.models.__neoMetaModel__ import *
 
 # Source: https://github.com/fitnr/stateplane/blob/master/stateplane/dicts.py
 # These are NAD83 EPSG identifiers.
@@ -30,18 +29,17 @@ shortToEpsg = {"AK_1":26931,"AK_2":26932,"AK_3":26933,"AK_4":26934,"AK_5":26935,
 # Reverse above dict to map in the other direction.
 epsgToShort = {v: k for k, v in shortToEpsg.items()}
 
-def statePlaneToLatLon(easting, northing, epsg = None):
-	"""
-	Perform state plane to lat lon processing for OMF helper-library workflows.
-	"""
-	if not epsg:
-		# Center of the USA default
-		epsg = 26978
-	inProj = 'EPSG:' + str(epsg)
-	outProj = 'EPSG:4326'
-	transformer = Transformer.from_crs(inProj, outProj)
-	lat, lon = transformer.transform(easting, northing)
-	return (lat, lon)
+@lru_cache(maxsize=8)
+def _toWgs84(epsg):
+	"""Reuse the projection across points on the same feeder."""
+	return Transformer.from_crs(epsg, 4326, always_xy=True)
+
+
+def statePlaneToLatLon(easting, northing, epsg=None, *, errcheck=False):
+	"""Convert projected coordinates to latitude and longitude, defaulting to NAD83 / Kansas South."""
+	lon, lat = _toWgs84(epsg or 26978).transform(easting, northing, errcheck=errcheck)
+	return lat, lon
+
 
 def latLonToStatePlane(lat, lon, epsg = None):
 	"""
@@ -641,10 +639,10 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	# - Load feeder data
 	with open(omd_path) as f:
 		omd = json.load(f)
-	omf.geo.insert_missing_nodes(omd)
-	omf.geo.insert_wgs84_coordinates(omd)
-	feature_collection = omf.geo.convert_omd_to_featurecollection(omd)
-	components_collection = omf.geo.get_component_featurecollection()
+	insert_missing_nodes(omd)
+	insert_wgs84_coordinates(omd)
+	feature_collection = convert_omd_to_featurecollection(omd)
+	components_collection = get_component_featurecollection()
 	# - Load JavaScript
 	main_js_filepath = (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap' / 'v3' / 'main.js').resolve(True)
 	all_js_filepaths = list((pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.js'))
@@ -960,7 +958,7 @@ def insert_missing_nodes(omd):
 					max_tree_key += 1
 					new_tree[max_tree_key] = {'name': v['parent'], 'object': 'bus', 'geo_py_validation_status': 'missing'}
 					name_to_treekey._map[v['parent']] = [max_tree_key]
-					#print(f'omf.geo.insert_missing_nodes() created a placeholder bus node for the missing node named {v["parent"]}')
+					#print(f'insert_missing_nodes() created a placeholder bus node for the missing node named {v["parent"]}')
 	for k in new_tree.keys():
 		omd['tree'][str(k)] = new_tree[k]
 
@@ -1336,7 +1334,7 @@ def _testFixedLatLonOmd(coordFilePath, outFilePath):
 	Internal helper for geo test fixed lat lon omd processing.
 	"""
 	import csv
-	omdFilePath = pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'restoration/iowa-240/iowa-240-nine-switches.dss.omd')
+	omdFilePath = pJoin(omf.omfDir, 'static', 'examples', 'restoration/iowa-240/iowa-240-nine-switches.dss.omd')
 	with open(coordFilePath, 'r') as coordFile:
 		coordReader = csv.reader(coordFile)
 		coordDict = {row[0]:(row[2],row[1]) for row in coordReader}
@@ -1346,15 +1344,15 @@ def _testFixedLatLonOmd(coordFilePath, outFilePath):
 def _testLatLonfix():
 	'''Test for fixing a feeder with corrupted auto-assign lat/lon values using findCorruptNodes(), fixCorruptedLatLons(), and createFixedLatLonOmd()'''
 	exceptNodes = ['sourcebus', '_hvmv_sub_lsb', 'hvmv_sub_48332', 'hvmv_sub_hsb', 'regxfmr_hvmv_sub_lsb']
-	# omdPath = pJoin(__neoMetaModel__._omfDir, 'scratch', 'RONM', 'nreca1824.dss.omd')
-	omdPath = pJoin(__neoMetaModel__._omfDir, 'scratch', 'RONM', 'nreca1824cleanishCoords.dss.omd')
-	newOmdPath = pJoin(__neoMetaModel__._omfDir, 'scratch', 'RONM', 'nreca1824cleanCoords.dss.omd')
+	# omdPath = pJoin(omf.omfDir, 'scratch', 'RONM', 'nreca1824.dss.omd')
+	omdPath = pJoin(omf.omfDir, 'scratch', 'RONM', 'nreca1824cleanishCoords.dss.omd')
+	newOmdPath = pJoin(omf.omfDir, 'scratch', 'RONM', 'nreca1824cleanCoords.dss.omd')
 	badNodes = findCorruptNodes(omdPath, '30.134247', '-84.946092', exceptNodes)
 	# badNodes = ['l0247160', 'l0247162', 'l0247171']
 	print("Number of bad nodes: " + str(len(badNodes)))
 	fixedCoords = fixCorruptedLatLons(omdPath, badNodes, exceptNodes)
 	createFixedLatLonOmd(omdPath, fixedCoords, newOmdPath, False)
-	map_omd(newOmdPath, pJoin(__neoMetaModel__._omfDir, 'scratch', 'RONM'), 'html', openBrowser=True, conversion=False)
+	map_omd(newOmdPath, pJoin(omf.omfDir, 'scratch', 'RONM'), open_browser=True)
 
 
 def _tests():
@@ -1367,7 +1365,7 @@ def _tests():
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	prefix = pathlib.Path(__file__).parent
+	prefix = pathlib.Path(omf.omfDir)
 	map_omd(prefix / 'static/publicFeeders/Olin Barre LatLon.omd', tempfile.mkdtemp(), open_browser=True)
 	# viz(str(prefix / 'static/publicFeeders/Olin Barre LatLon.omd'))
 	# viz(str(prefix / 'solvers/opendss/iowa240.clean.dss'))
@@ -1391,7 +1389,7 @@ def _tests():
 	# showOnMap(omdGeoJson(prefix / 'static/publicFeeders/ABEC Frank LO Houses.omd', conversion=False))
 	# rasterTilesFromOmd(prefix / 'static/publicFeeders/Autocli Alberich Calibrated.omd', prefix / 'scratch/omdTests/autoclitiles', conversion=True)
 	# print(convertOmd(prefix / 'static/publicFeeders/Autocli Alberich Calibrated.omd'))
-	# fixMissingNodes(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240c2_working_coords.clean.omd'), pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240c1.clean.dss.omd'), pJoin(__neoMetaModel__._omfDir, 'scratch', 'MapTestOutput', 'iowa240c2_fixed_coords2.clean.omd'))
+	# fixMissingNodes(pJoin(omf.omfDir, 'static', 'publicFeeders', 'iowa240c2_working_coords.clean.omd'), pJoin(omf.omfDir, 'static', 'publicFeeders', 'iowa240c1.clean.dss.omd'), pJoin(omf.omfDir, 'scratch', 'MapTestOutput', 'iowa240c2_fixed_coords2.clean.omd'))
 
 if __name__ == '__main__':
 	_tests()

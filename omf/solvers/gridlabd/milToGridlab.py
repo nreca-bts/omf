@@ -11,9 +11,8 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 import omf
-from omf import geo
 from omf.solvers.gridlabd import feeder
-from omf.solvers import gridlabd
+from omf.solvers import geo, gridlabd
 
 def _csvToArray(csvString):
 	''' Simple csv data ingester. '''

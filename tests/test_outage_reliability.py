@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from omf import flisr
 from omf.models import outageCost
+from omf.solvers import flisr
 
 
 class OutageReliabilityTests(unittest.TestCase):

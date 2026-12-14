@@ -1076,7 +1076,7 @@ def _testsFull():
 	"""
 	from omf.solvers.opendss import getVoltages, voltageCompare
 	import pandas as pd
-	from omf import distNetViz
+	from omf.solvers import distNetViz
 	import omf
 	rpt_key_lines = [
 		'new object=transformer.t86066_a phases=1 windings=2 xhl=2 buses=[pc-59734.1.0,t86066.1.0] conns=[wye,wye] kvs=[7.2,0.12] kvas=[15,15] taps=[1,1] wdg=1 %r=0 rdcohms=0 wdg=2 %r=0 rdcohms=0',
