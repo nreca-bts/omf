@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,3 +171,117 @@ Year,Month,Day,Hour,Minute,Surface Albedo
             <value>3</value><value>2</value></temperature></parameters></data></dwml>"""
         out, _ = self.download('ndfd', payload, ndfdParam='temp')
         self.assertEqual(out['rawData'], [3, 3, -9999, -9999, 2])
+
+
+class TypicalYearTests(unittest.TestCase):
+    """The tmy3 source returns one column of the NSRDB GOES typical year."""
+
+    # A typical year takes each month from a different year. NSRDB omits February 29.
+    payload = """Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation,Version
+NSRDB,123,,ST,US,42,-71,0,10,4.0.0
+Year,Month,Day,Hour,Minute,Temperature
+2009,1,1,0,0,-3.5
+2017,2,28,23,0,1.25
+2004,3,1,0,0,0
+2012,12,31,23,0,-1"""
+
+    def pull(self, parameter, year='2020', key='test-key', payload=None, status=200):
+        payload = self.payload if payload is None else payload
+        response = SimpleNamespace(status_code=status, text=payload, iter_lines=lambda: payload.encode().splitlines())
+        inputs = dict(source='tmy3', year=year, LatInput='42', LonInput='-71', pullCDSCoperData='off')
+        if parameter is not None:
+            inputs['weatherParameterTmy3'] = parameter
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSRDB_API_KEY=key), \
+                patch.object(weather.requests, 'get', return_value=response) as get:
+            result = weatherPull.work(folder, inputs)
+            rows = (Path(folder) / 'weather.csv').read_text().splitlines()
+        self.assertEqual([float(row) for row in rows], result['rawData'])
+        return result, get
+
+    def test_typical_year_is_placed_on_the_selected_calendar(self):
+        out, get = self.pull('Temperature')
+        request = get.call_args.kwargs
+        self.assertIn('/nsrdb-GOES-tmy-v4-0-0-download.csv', request['url'])
+        self.assertEqual(request['params']['names'], 'tmy')
+        self.assertEqual(request['params']['interval'], 60)
+        self.assertEqual(request['params']['attributes'], 'air_temperature')
+        self.assertTrue(request['params']['api_key'] == 'test-key')
+        self.assertEqual(out['startDate'], '2020-01-01T00:00:00Z')
+        self.assertEqual(len(out['rawData']), 8784)
+        self.assertEqual(out['rawData'][0], -3.5)
+        self.assertEqual(out['rawData'][1415], 1.25)
+        self.assertEqual(out['rawData'][1416:1440], [-9999] * 24)  # No typical February 29.
+        self.assertEqual(out['rawData'][1440], 0)
+        self.assertEqual(out['rawData'][-1], -1)
+        self.assertEqual(out['errorCount'], 8780)
+        self.assertEqual(out['missingCodes'], [-9999])
+        ordinary, _ = self.pull('Temperature', year='2019')
+        self.assertEqual(len(ordinary['rawData']), 8760)
+        self.assertEqual(ordinary['rawData'][1416], 0)
+
+    def test_saved_tmy3_columns_use_the_matching_nsrdb_column(self):
+        for saved, column, attribute in [('Dry-bulb (C)', 'Temperature', 'air_temperature'),
+                                         ('Presssure (mbar)', 'Pressure', 'surface_pressure'),
+                                         (None, 'GHI', 'ghi'), ('TBD', 'GHI', 'ghi')]:
+            with self.subTest(saved=saved):
+                payload = self.payload.replace('Temperature', column)
+                out, get = self.pull(saved, payload=payload)
+                self.assertEqual(get.call_args.kwargs['params']['attributes'], attribute)
+                self.assertEqual(out['rawData'][0], -3.5)
+
+    def test_tmy3_columns_without_an_nsrdb_match_stop_before_the_request(self):
+        with patch.object(weather.requests, 'get') as get, patch.dict(os.environ, NSRDB_API_KEY='test-key'):
+            with self.assertRaisesRegex(ValueError, 'no ETR'):
+                weatherPull._typicalYear(2020, 42, -71, 'ETR (W/m^2)')
+            get.assert_not_called()
+
+    def test_key_comes_only_from_the_environment_and_stays_out_of_errors(self):
+        with patch.object(weather.requests, 'get') as get, patch.dict(os.environ, NSRDB_API_KEY=' '):
+            with self.assertRaisesRegex(RuntimeError, 'NSRDB_API_KEY'):
+                weatherPull._typicalYear(2020, 42, -71, 'GHI')
+            get.assert_not_called()
+        with patch.dict(os.environ, NSRDB_API_KEY='hidden-key'):
+            with patch.object(weather.requests, 'get',
+                              side_effect=weather.requests.ConnectionError('url: /download.csv?api_key=hidden-key')):
+                with self.assertRaisesRegex(RuntimeError, 'Unable to connect') as error:
+                    weatherPull._typicalYear(2020, 42, -71, 'GHI')
+            self.assertNotIn('hidden-key', str(error.exception))
+        with self.assertRaises(RuntimeError) as error:
+            self.pull('GHI', key='hidden-key', payload='{"errors": ["api_key hidden-key is not valid"]}', status=403)
+        self.assertNotIn('hidden-key', str(error.exception))
+        self.assertIn('403', str(error.exception))
+
+    def test_page_selects_saved_columns_and_flags_missing_ones(self):
+        from omf.models import __neoMetaModel__
+        with tempfile.TemporaryDirectory() as folder:
+            modelDir = Path(folder, 'test', 'saved tmy3')
+            weatherPull.new(str(modelDir))
+            inputs = json.loads((modelDir / 'allInputData.json').read_text())
+            del inputs['weatherParameterTmy3']
+            (modelDir / 'allInputData.json').write_text(json.dumps(inputs | {'source': 'tmy3'}))
+            page = __neoMetaModel__.renderTemplate(str(modelDir))
+            self.assertIn('<option value="tmy3" selected>Typical Year (NSRDB TMY)</option>', page)
+            self.assertNotIn('id="tmyParameterWarning"', page)
+            offered = re.findall(r'<option value="([^"]+)" (?:selected)?>[^<]*</option>',
+                                 page.split('id="weatherParameterTmy3"')[1].split('</select>')[0])
+            self.assertEqual(offered, list(weatherPull._TMY_ATTRIBUTES))
+            for saved, column in weatherPull._TMY3_COLUMNS.items():
+                with self.subTest(saved=saved):
+                    (modelDir / 'allInputData.json').write_text(json.dumps(inputs | {
+                        'source': 'tmy3', 'weatherParameterTmy3': saved}))
+                    page = __neoMetaModel__.renderTemplate(str(modelDir))
+                    self.assertIn(f'<option value="{column}" selected>', page)
+            (modelDir / 'allInputData.json').write_text(json.dumps(inputs | {
+                'source': 'tmy3', 'weatherParameterTmy3': 'ETR (W/m^2)'}))
+            page = __neoMetaModel__.renderTemplate(str(modelDir))
+            self.assertIn('id="tmyParameterWarning"', page)
+            self.assertIn('TMY3 column "ETR (W/m^2)"', page)
+
+    @unittest.skipUnless(os.environ.get('NSRDB_API_KEY', '').strip(), 'Set NSRDB_API_KEY to request the NSRDB typical year.')
+    def test_live_typical_year(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = weatherPull.work(folder, dict(source='tmy3', year='2019', LatInput='39.10', LonInput='-94.67',
+                                                pullCDSCoperData='off', weatherParameterTmy3='Temperature'))
+        self.assertEqual(len(out['rawData']), 8760)
+        self.assertEqual(out['errorCount'], 0)
+        self.assertTrue(all(-40 < value < 50 for value in out['rawData']))
