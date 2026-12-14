@@ -131,7 +131,7 @@ The still below is from an earlier version without line coloring.
 
 **Gridlab-D Warnings.** GridLAB-D's error and warning output. An OpenDSS study shows **OpenDSS Notes** here instead.
 
-**Raw Input and Output Files.** Links to the generated GLM, every recorder CSV, the climate file, the MP4 and the JSON input and output files.
+**Raw Input and Output Files.** Links to the generated GLM, every recorder CSV, the climate file, the MP4 and the JSON input and output files. An OpenDSS study writes no GLM or recorder CSVs; files left from an earlier GridLAB-D run of the same study stay in the list.
 
 ## Methodology
 
@@ -154,12 +154,12 @@ The still below is from an earlier version without line coloring.
 
 With **Power Flow Engine** set to OpenDSS, `omf.solvers.opendss.gldTimeSeries` runs the study:
 
-1. **Conversion.** `gldToDss` converts the GridLAB-D feeder once. Each player becomes an OpenDSS loadshape on the loads it drives, or steps the swing bus voltage. Player times follow the feeder clock's time zone and US daylight time rules.
+1. **Conversion.** `gldToDss` converts the GridLAB-D feeder into one OpenDSS circuit. It converts it again for each distinct set of load player values, to read each load's power at those values. Each player becomes an OpenDSS loadshape on the loads it drives, or steps the swing bus voltage. Player times follow the feeder clock's time zone and US daylight time rules.
 2. **Weather and PV.** The solver reads the same `climate.tmy2` as GridLAB-D 4.0 does: each hour takes the record for the hour ending one hour later on the same month and day. It uses the same units and the climate object's NONE, LINEAR or QUADRATIC interpolation. Each solar object's output uses GridLAB-D 4.0's equations for panel insolation, module temperature, efficiency, derating and soiling, and for a PWM or other non-four-quadrant inverter in constant power factor mode. Each generator gets the resulting loadshape. The climate readings and PV output match GridLAB-D's recorders (see the engine comparison below).
 3. **Power flow.** OpenDSS solves one yearly-mode step per time step. Each step is a converged solution.
 4. **Results.** The solver reports the same quantities. Head-end power is the power from the source. Losses cover overhead, underground and triplex lines and transformers. DG is the generators' real power. Meter voltages are each triplex meter's 240 V magnitude divided by 2. Taps and capacitor states are read back from OpenDSS. The voltage map uses hourly frames of node voltages and line currents.
 
-It refuses a feeder it cannot follow over time, with a message that names the objects. Refused objects are houses and their end uses (ZIP loads, water heaters), wind turbines, loads driven by schedules, looping players, players on other classes, and weather other than a TMY2 file. The example feeder has houses, so it runs in GridLAB-D only as saved.
+It refuses a feeder it cannot follow over time, with a message that names the objects. Refused objects are houses and their end uses (ZIP loads, water heaters), wind turbines, loads driven by schedules, looping players, players on other classes, and weather other than a TMY2 file. It also refuses solar objects whose output `gldToDss.solarPower` does not give (a non-default orientation or power model, or a FOUR_QUADRANT or non-CONSTANT_PF inverter), and any other object the converter leaves out. The example feeder has houses, so it runs in GridLAB-D only as saved.
 
 ### Engine comparison
 
@@ -195,7 +195,7 @@ The tests require: head-end power within 1% of peak, losses 2%, PV 0.5%, meter a
 - The feeder needs a SWING bus.
 - The model uses the selected feeder. If that name is missing, the model folder must contain exactly one .omd file.
 - The voltage map uses hourly frames even in Minutes mode. The time-series charts use the selected step size and the simulation clock.
-- The OpenDSS engine holds regulator taps and capacitor switches where the feeder saves them, and it does not model volt-var controllers (the page notes one). It refuses feeders with houses, wind turbines or schedule-driven loads. It is a screening option for feeders whose loads are driven by players; use GridLAB-D for controls and end-use loads.
+- The OpenDSS engine holds regulator taps and capacitor switches where the feeder saves them, and it does not model volt-var controllers (the page notes one). It refuses feeders with houses, wind turbines or schedule-driven loads. Its run time grows with the number of distinct load player values, since each one means another conversion of the feeder (0.07 s for the example feeder with stand-in loads and 0.14 s for Orville Tree Pond on the test machine). It is a screening option for feeders whose loads are driven by players; use GridLAB-D for controls and end-use loads.
 
 ## Related Models
 
