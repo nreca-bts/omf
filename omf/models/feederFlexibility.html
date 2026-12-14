@@ -143,7 +143,7 @@
 			{% endif %}
 			<p class="note">{{result.steps}} steps of {{'%g'|format(result.stepHours * 60)}} minutes from {{'the uploaded load period' if result.seriesSource == 'file' else 'the representative day over ' ~ inputs.days ~ ' days'}} &middot; objective: {{'feeder demand' if result.objective == 'demand' else 'losses'}} &middot; {{result.loadModel}} &middot; service limits {{result.minPULimit}}&ndash;{{result.maxPULimit}} pu &middot; {{result.regulators|length}} regulators, {{result.capacitors|length}} capacitors, {{result.ders|length}} generators and PV systems &middot; {{result.solves}} power flows in {{'%.1f'|format(result.runtimeSeconds)}} s</p>
 			{% if result.heldSteps %}
-			<p class="note flag">The search time limit ended the search after {{result.optimizedSteps}} steps. The last {{result.heldSteps}} steps hold the last settings. Raise the time limit to search them.</p>
+			<p class="note flag">The search time limit ended the search after {{result.optimizedSteps}} steps. The last {{result.heldSteps}} steps hold the last settings. Raise the time limit to search them. The limit bounds only the search: the baseline's power flows, and those of the held steps, run regardless.</p>
 			{% endif %}
 			<table>
 				<thead><tr><th>Measure</th><th>Feeder's own controls</th><th>Optimized</th><th>Change</th></tr></thead>
@@ -158,7 +158,7 @@
 				{% endfor %}
 				</tbody>
 			</table>
-			<p class="note">The baseline lets the feeder's RegControls and CapControls act at each step from where they were at the last one, with generators and PV systems as modeled. The optimized schedule allows {{result.tapOpsPerDay}} tap operations per regulator and {{result.capOpsPerDay}} switching operations per capacitor in each day. Energy is net substation energy. The cost prices it and the highest demand at the input rates.</p>
+			<p class="note">The baseline lets the feeder's RegControls and CapControls act at each step from where they were at the last one, with generators and PV systems as modeled. The optimized schedule allows {{result.tapOpsPerDay}} tap operations per regulator and {{result.capOpsPerDay}} switching operations per capacitor in each day. Energy is net substation energy. The cost prices it and the highest demand at the input rates, charging the billing peak rate once, on the highest demand of the whole period, so a load period longer than one billing period understates the demand charges.</p>
 		</div>
 		<p class="reportTitle">Control schedule</p>
 		<div class="content">

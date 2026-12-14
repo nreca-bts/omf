@@ -303,6 +303,7 @@ class ModelTests(unittest.TestCase):
         self.assertIn('Volt-VAR optimization (screening study)', page)
         self.assertIn('vvoSchedule.csv', page)
         self.assertIn('heuristic', page)
+        self.assertIn('charging the billing peak rate once, on the highest demand of the whole period', page)
         # Correcting the overvoltage raises a line's loading above the feeder's own controls' loading in some steps; the
         # first search then leaves loading beyond the allowance, and the violation-correction fallback wins.
         self.assertEqual(output['fallback'], 'violation corrections')
