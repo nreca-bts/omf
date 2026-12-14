@@ -1797,8 +1797,10 @@ def _signal_marker(marker):
 		os.kill(marker.pid, signal.SIGTERM)
 	except ProcessLookupError:
 		return 'exited'
-	except OSError:
-		return 'running'
+	except OSError as error:
+		# Windows without psutil cannot check a PID first. Its os.kill reports a process that no longer exists as
+		# ERROR_INVALID_PARAMETER (87), so cancel can still clear the marker of a dead run there.
+		return 'exited' if getattr(error, 'winerror', None) == 87 else 'running'
 	return 'signalled'
 
 

@@ -289,6 +289,21 @@ class MarkerStateTests(unittest.TestCase):
             kill.assert_not_called()
             self.assertFalse(self.marker.exists())
 
+    def test_cancel_clears_a_marker_that_windows_reports_as_gone(self):
+        # Windows without psutil counts every numeric marker as live, and os.kill then reports a missing process
+        # as ERROR_INVALID_PARAMETER. Any other refusal keeps the marker.
+        worker = sleeping_process(self)
+        marker = self.model / 'PPID.txt'
+        for winerror, kept in [(5, True), (87, False)]:
+            with self.subTest(winerror=winerror):
+                marker.write_text(str(worker.pid))
+                error = OSError(22, 'Windows error')
+                error.winerror = winerror
+                with patch.object(web.os, 'kill', side_effect=error) as kill:
+                    lifecycle.cancel(self.model)
+                kill.assert_called_once_with(worker.pid, web.signal.SIGTERM)
+                self.assertEqual(marker.exists(), kept)
+
     def test_a_marker_rewritten_after_it_was_read_is_kept(self):
         self.marker.write_text('')
         age(self.marker, web._MARKER_GRACE_SECONDS + 1)
