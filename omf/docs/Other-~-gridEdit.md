@@ -14,6 +14,7 @@ Each node sits at the `latitude` and `longitude` stored in the feeder. A feeder 
 - The layers box switches the background between **Satellite**, **Streets**, **Topo** and **Blank**. Its **Display full circuit** and **Highlight search results** buttons turn search highlighting off and on, and it lists the GeoJSON layers you add, each with a check box.
 - When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**.
 - The crosshair button zooms to the whole circuit.
+- The **↶** and **↷** buttons under it undo and redo edits. See [Undoing changes](#undoing-changes).
 - The ruler button measures distances in meters: click points on the map, then double-click or press Escape to end the path. Click the button again to turn the ruler off.
 - The magnifier button finds a place or address with OpenStreetMap and zooms to it.
 
@@ -36,6 +37,33 @@ To move a node, drag it or type a new latitude or longitude. Its lines follow it
 
 Edits stay in the browser until you click **File > Save**.
 
+## Undoing changes
+
+**↶** (Undo) and **↷** (Redo) step back and forward through your edits:
+
+- adding or deleting objects;
+- moving or dragging a node;
+- editing, adding or deleting a property;
+- connecting a line or child to another object by changing `from`, `to` or `parent`;
+- bulk edits.
+
+Each drag, property change and bulk edit is one step. Hover over a button to see which edit it will undo or redo.
+
+The keyboard shortcuts are:
+
+- Ctrl+Z (Cmd+Z on a Mac) to undo;
+- Ctrl+Shift+Z, Cmd+Shift+Z or Ctrl+Y to redo.
+
+While you type in a text box, these keys undo your typing instead.
+
+Undo puts objects back exactly as they were, with the same IDs, names and connections. When you undo deleting a node, the lines and children deleted with it come back too.
+
+A new edit after an undo removes the steps you could have redone. The editor keeps the last 100 steps, or fewer after very large bulk edits. The history is lost when the page reloads, and the editor reloads after server operations such as loading or converting a feeder.
+
+Undo does not cover attachments: the files and layers changed through **Edit > Attachments...**, **Edit > Color circuit...** and **Edit > Add GeoJSON data...**.
+
+Undo and redo change only the circuit in your browser. Click **File > Save** to save the result, as with any other edit.
+
 ## Tracing and editing several objects
 
 Click a node or line and choose **Upstream** or **Downstream**. The map traces the connections in cyan, including the starting object. Downstream follows `from` to `to` and parent to child. Upstream goes the other way. The selection panel counts each object once, even in a loop. **Zoom** fits the selection on the map and **Clear** removes the highlight.
@@ -53,7 +81,7 @@ Use **± Select** in an object's properties to add it to the selection or remove
 
 For example, search for `overhead_line`, select the results, choose `length`, enter a number and check the count on **Apply** before clicking it. The editor offers supported numeric fields only when every selected object has the same type and units and the field already holds a plain number on every object. It skips formulas and values with unit suffixes.
 
-**Undo** and **Redo** apply to the latest bulk change. Changing the selection or editing another property ends that history. Moving, renaming, rewiring, adding or deleting equipment clears the selection. Use **File > Save** to keep the edits.
+Each bulk change is one step that **↶** (Undo) or Ctrl+Z reverses, restoring each object's old value. Moving, renaming, rewiring, adding or deleting equipment clears the selection. Use **File > Save** to keep the edits.
 
 ## Searching
 

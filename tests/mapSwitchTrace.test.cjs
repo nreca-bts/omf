@@ -6,10 +6,10 @@ const vm = require('node:vm')
 const graphology = require('../omf/static/geoJsonMap/v3/lib/graphology.js')
 
 // Load the editor modules the way the standalone HTML map does: as plain scripts without import and export lines.
-const source = ['switchState', 'feature', 'featureGraph', 'featureController', 'multiselectControl'].map(file =>
+const source = ['switchState', 'feature', 'featureGraph', 'editHistory', 'featureController', 'multiselectControl'].map(file =>
     fs.readFileSync(path.join(__dirname, '../omf/static/geoJsonMap/v3', file + '.js'), 'utf8')
         .replace(/^(import|export) .*$/gm, '')).join('\n')
-const context = { graphology, structuredClone }
+const context = { graphology, structuredClone, queueMicrotask }
 const { Feature, FeatureGraph, FeatureController, MultiselectControl, isOpenGridlabdDevice, getOpenDssElements, isOpenDssLine } =
     vm.runInNewContext(source + '\n({ Feature, FeatureGraph, FeatureController, MultiselectControl, isOpenGridlabdDevice, ' +
         'getOpenDssElements, isOpenDssLine })', context)

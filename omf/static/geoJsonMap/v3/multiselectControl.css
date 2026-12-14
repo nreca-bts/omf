@@ -58,3 +58,34 @@
     min-width: 0;
     padding: .3rem;
 }
+
+/* Undo and redo buttons */
+.undoControl {
+    display: flex;
+    flex-direction: column;
+}
+
+.undoControl .undoControlButton {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    background: white;
+    color: black;
+    font-size: 18px;
+    line-height: 30px;
+    cursor: pointer;
+}
+
+.undoControl .undoControlButton + .undoControlButton {
+    border-top: 1px solid #ccc;
+}
+
+.undoControl .undoControlButton:hover:not(:disabled) {
+    background: #f4f4f4;
+}
+
+.undoControl .undoControlButton:disabled {
+    color: #bbb;
+    cursor: default;
+}

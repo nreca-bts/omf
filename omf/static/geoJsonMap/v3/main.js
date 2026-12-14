@@ -12,6 +12,7 @@ import { TopTab } from './topTab.js';
 import { ClusterControlClass } from './clusterControl.js';
 import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
+import { createUndoControl } from './undoControl.js';
 import { ColorModal } from './colorModal.js';
 
 function main() {
@@ -274,6 +275,7 @@ function setupControls(controller) {
     }
     addCustomRadioControl(controller);
     addZoomControl(controller);
+    createUndoControl(controller, LeafletLayer.map);
     controller.selection = new MultiselectControl(controller, LeafletLayer.map);
     addRuler();
     addGeocoding();

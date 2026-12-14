@@ -6,10 +6,10 @@ const vm = require('node:vm')
 const graphology = require('../omf/static/geoJsonMap/v3/lib/graphology.js')
 
 // Load the editor in the same order as the standalone HTML map.
-const source = ['feature', 'featureGraph', 'featureController', 'multiselectControl'].map(file =>
+const source = ['switchState', 'feature', 'featureGraph', 'editHistory', 'featureController', 'multiselectControl'].map(file =>
     fs.readFileSync(path.join(__dirname, '../omf/static/geoJsonMap/v3', file + '.js'), 'utf8')
         .replace(/^(import|export) .*$/gm, '')).join('\n')
-const context = { graphology, structuredClone }
+const context = { graphology, structuredClone, queueMicrotask }
 const { Feature, FeatureGraph, FeatureController, MultiselectControl, commonNumericFields } = vm.runInNewContext(
     source + '\n({ Feature, FeatureGraph, FeatureController, MultiselectControl, commonNumericFields })', context)
 
@@ -65,7 +65,7 @@ test('batch edits exclude names, mixed equipment, mixed units, missing fields an
     }
 })
 
-test('bulk edit restores distinct values and types, invalidating undo after another edit', () => {
+test('bulk edit restores distinct values and types through the undo history, and another edit clears redo', async () => {
     // Only stub the map surface and form controls. Use the actual graph and controller notifications.
     let panel
     const element = tag => ({
@@ -87,7 +87,8 @@ test('bulk edit restores distinct values and types, invalidating undo after anot
     const graph = new FeatureGraph()
     const a = add(graph, '1', 'load A', { kw: '3.00' })
     const b = add(graph, '2', 'load B', { kw: 0 })
-    const control = new MultiselectControl(new FeatureController(graph), { closePopup() {} })
+    const controller = new FeatureController(graph)
+    const control = new MultiselectControl(controller, { closePopup() {} })
     control.select([a, b])
     const button = label => panel.children.find(item => item.textContent === label)
     const values = () => [a.getProperty('kw'), b.getProperty('kw')]
@@ -95,12 +96,17 @@ test('bulk edit restores distinct values and types, invalidating undo after anot
     Object.assign(input, { value: '4.5', valueAsNumber: 4.5 })
     button('Apply to 2').click()
     assert.deepEqual(values(), ['4.5', 4.5])
-    button('Undo kw').click()
-    assert.deepEqual(values(), ['3.00', 0])
-    button('Redo kw').click()
-    assert.deepEqual(values(), ['4.5', 4.5])
-    a.setProperty('kw', '9')
+    // The panel no longer has its own one-step Undo button: the bulk edit is one step of the editor's undo history.
     assert.equal(button('Undo kw'), undefined)
+    controller.history.undo()
+    assert.deepEqual(values(), ['3.00', 0])
+    controller.history.redo()
+    assert.deepEqual(values(), ['4.5', 4.5])
+    controller.history.undo()
+    a.setProperty('kw', '9')
+    await Promise.resolve()
+    assert.equal(controller.history.canRedo, false)
+    assert.equal(controller.history.undoLabel, 'Edit')
     a.setProperty('name', 'renamed')
     assert.equal(panel.children.length, 0)
 })

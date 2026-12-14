@@ -22,7 +22,6 @@ class MultiselectControl {
     #panel;
     #overlay;
     #selected = new Set();
-    #edit = null;
     #applying = false;
     // - Whether traces stop at open switching devices (see FeatureGraph.trace). On by default, because a trace usually answers "what does this
     //   device feed?" The choice is kept in the viewer's browser
@@ -105,7 +104,6 @@ class MultiselectControl {
         this.#map.closePopup();
         this.#overlay.clearLayers();
         this.#selected = new Set();
-        this.#edit = null;
         // Separate, non-interactive paths keep custom colors, search highlights and click targets intact.
         const style = {color: '#00baff', interactive: false, fill: false};
         for (const feature of features) {
@@ -131,7 +129,6 @@ class MultiselectControl {
         this.#selected.clear();
         this.#overlay.clearLayers();
         this.#panel.replaceChildren();
-        this.#edit = null;
     }
 
     // Drop stale traces after topology changes, including dragging a node.
@@ -143,7 +140,6 @@ class MultiselectControl {
         if (['name', 'from', 'to', 'parent'].includes(key)) {
             this.#clear();
         } else {
-            this.#edit = null;
             this.#render();
         }
     }
@@ -199,30 +195,22 @@ class MultiselectControl {
             field.addEventListener('change', resetInput);
             const apply = this.#button('Apply to ' + items.length, () => {
                 if (!value.reportValidity() || !Number.isFinite(value.valueAsNumber)) return;
-                const key = field.value;
-                const before = items.map(f => f.getProperty(key));
-                const after = before.map(old => typeof old === 'number' ? value.valueAsNumber : value.value);
-                this.#edit = {key, before, after};
-                this.#apply(false);
+                this.#apply(field.value, value);
             });
+            apply.title = 'Change every selected object at once. Undo puts back each old value.';
             this.#panel.append(field, value, apply);
         } else if (!trace && items.length > 1) {
             this.#panel.append('No shared numeric field. Select the same equipment type and units.');
         }
-        if (this.#edit) {
-            const edit = this.#edit;
-            this.#panel.append(this.#button((edit.undone ? 'Redo ' : 'Undo ') + edit.key,
-                () => this.#apply(!edit.undone)));
-        }
     }
 
-    #apply(undo) {
-        const edit = this.#edit;
-        const values = undo ? edit.before : edit.after;
+    // A bulk edit is one step in the editor's undo history. Numbers stay numbers and text stays text.
+    #apply(key, input) {
+        const items = [...this.#selected];
         this.#applying = true;
         try {
-            [...this.#selected].forEach((feature, i) => this.#controller.setProperty([feature], edit.key, values[i]));
-            edit.undone = undo;
+            this.#controller.history.transact(`Edit ${key} of ${items.length} objects`, () => items.forEach(feature =>
+                this.#controller.setProperty([feature], key, typeof feature.getProperty(key) === 'number' ? input.valueAsNumber : input.value)));
         } finally {
             this.#applying = false;
         }

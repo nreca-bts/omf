@@ -1,6 +1,7 @@
 export { FeatureController };
 import { Feature } from './feature.js';
 import { FeatureGraph } from './featureGraph.js';
+import { EditHistory } from './editHistory.js';
 import { LeafletLayer } from './leafletLayer.js';
 import { hideModalInsert } from './main.js';
 import { LoadingSpan } from '../v4/ui-components/loading-span/loading-span.js';
@@ -8,6 +9,7 @@ import { LoadingSpan } from '../v4/ui-components/loading-span/loading-span.js';
 class FeatureController { // implements ControllerInterface
     selection; // Shared map selection for feature popups and search results.
     observableGraph; // - A FeatureGraph instance. It must be public so that views can query all of the data if they need to
+    history; // - The EditHistory for undo and redo. Every edit that goes through this controller is one step
 
     /**
      * @param {FeatureGraph} observableGraph - a FeatureGraph instance that contains all of the actual data
@@ -17,6 +19,7 @@ class FeatureController { // implements ControllerInterface
             throw TypeError('The "observableGraph" argument must be instanceof FeatureGraph.')
         }
         this.observableGraph = observableGraph;
+        this.history = new EditHistory(observableGraph, {onInsert: observable => this.#addLayer(observable)});
     }
 
     // *********************************
@@ -28,6 +31,10 @@ class FeatureController { // implements ControllerInterface
      * @returns {undefined}
      */
     addObservables(observables) {
+        this.history.transact('Add ' + FeatureController.#describe(observables), () => this.#addObservables(observables));
+    }
+
+    #addObservables(observables) {
         for (const observable of observables) {
             const treeKey = (this.observableGraph.getMaxKey() + 1).toString();
             observable.setProperty('treeKey', treeKey, 'meta');
@@ -44,20 +51,41 @@ class FeatureController { // implements ControllerInterface
                 observable.setProperty('name', name);
             }
             this.observableGraph.insertObservable(observable);
-            if (!observable.isConfigurationObject()) {
-                LeafletLayer.createAndGroupLayer(observable, this);
-            }
-            if (observable.isLine()) {
-                observable.getObservers().filter(ob => ob instanceof LeafletLayer)[0].getLayer().bringToBack();
-            }
+            this.#addLayer(observable);
             if (observable.isChild()) {
                 const parentKey = this.observableGraph.getKey(observable.getProperty('parent'), observable.getProperty('treeKey', 'meta'));
                 const parentChildLineFeature = this.observableGraph.getParentChildLineFeature(parentKey, treeKey);
                 this.observableGraph.insertObservable(parentChildLineFeature);
-                LeafletLayer.createAndGroupLayer(parentChildLineFeature, this);
-                parentChildLineFeature.getObservers().filter(ob => ob instanceof LeafletLayer)[0].getLayer().bringToBack();
+                this.#addLayer(parentChildLineFeature);
             }
         }
+    }
+
+    /**
+     * - Draw a feature that was just inserted into the graph. Lines go under nodes
+     * @param {Feature} observable
+     * @returns {undefined}
+     */
+    #addLayer(observable) {
+        if (observable.isConfigurationObject()) {
+            return;
+        }
+        LeafletLayer.createAndGroupLayer(observable, this);
+        if (observable.isLine()) {
+            observable.getObservers().find(ob => ob instanceof LeafletLayer)?.getLayer().bringToBack();
+        }
+    }
+
+    /**
+     * @param {Array} observables
+     * @returns {string} a short description of the features for the undo and redo buttons
+     */
+    static #describe(observables) {
+        if (observables.length === 1) {
+            const ob = observables[0];
+            return ob.hasProperty('name') ? String(ob.getProperty('name')) : ob.hasProperty('object') ? String(ob.getProperty('object')) : 'object';
+        }
+        return observables.length + ' objects';
     }
 
     /**
@@ -77,10 +105,12 @@ class FeatureController { // implements ControllerInterface
         if (typeof namespace !== 'string') {
             throw TypeError('The "namespace" argument must be a string.');
         }
-        observables.forEach(ob => {
-            if (ob.hasProperty(propertyKey, namespace)) {
-                ob.deleteProperty(propertyKey, namespace);
-            }
+        this.history.transact(`Delete ${propertyKey} of ${FeatureController.#describe(observables)}`, () => {
+            observables.forEach(ob => {
+                if (ob.hasProperty(propertyKey, namespace)) {
+                    ob.deleteProperty(propertyKey, namespace);
+                }
+            });
         });
         // - Currently, this function is a convenience function that views could do themselves because nothing else needs to be done besides calling
         //   deleteProperty() on the ObservableInterface instances
@@ -96,9 +126,11 @@ class FeatureController { // implements ControllerInterface
             throw TypeError('The "observables" argument must be instanceof Array.');
         }
         const observablesCopy = [...observables];
-        for (const ob of observablesCopy) {
-            ob.deleteObservable();
-        }
+        this.history.transact('Delete ' + FeatureController.#describe(observablesCopy), () => {
+            for (const ob of observablesCopy) {
+                ob.deleteObservable();
+            }
+        });
         // - I shouldn't have to do this because all visited nodes are deleted
         //this.observableGraph.markNodesAsUnvisited();
         // - Currently, this function is a convenience function that views could do themselves because nothing else needs to be done besides calling
@@ -118,12 +150,14 @@ class FeatureController { // implements ControllerInterface
         if (!(coordinates instanceof Array)) {
             throw TypeError('The "coordinates" argument must be instanceof Array.');
         }
-        observables.forEach(ob => {
-            ob.setCoordinates(coordinates);
+        this.history.transact('Move ' + FeatureController.#describe(observables), () => {
+            observables.forEach(ob => {
+                ob.setCoordinates(coordinates);
+            });
+            // - I have to mark all the nodes as unvisted here because I can't do it in any of the other coordinate-related functions since they all
+            //   call each other
+            this.observableGraph.markNodesAsUnvisited();
         });
-        // - I have to mark all the nodes as unvisted here because I can't do it in any of the other coordinate-related functions since they all call
-        //   each other
-        this.observableGraph.markNodesAsUnvisited();        
     }
 
     /**
@@ -146,7 +180,7 @@ class FeatureController { // implements ControllerInterface
         if (typeof namespace !== 'string') {
             throw TypeError('The "namespace" argument must be a string.');
         }
-        observables.forEach(ob => {
+        this.history.transact(`Edit ${propertyKey} of ${FeatureController.#describe(observables)}`, () => observables.forEach(ob => {
             ob.setProperty(propertyKey, propertyValue, namespace); 
             const obKey = ob.getProperty('treeKey', 'meta');
             if (['from', 'to'].includes(propertyKey)) {
@@ -170,9 +204,12 @@ class FeatureController { // implements ControllerInterface
                     parentChildLine.setCoordinates([[sourceLon, sourceLat], [targetLon, targetLat]]);
                 }
             } 
-        });
-        // - <FeatureGraph>.handleUpdatedProperty() no longer marks nodes as visited, so I don't need to undo that here
-        //this.observableGraph.markNodesAsUnvisited();
+            // - Setting a line's coordinates marks it as visited. A visited line would survive the deletion of its node and point at a node that
+            //   no longer exists, so clear the marks
+            if (['from', 'to', 'parent'].includes(propertyKey)) {
+                this.observableGraph.markNodesAsUnvisited();
+            }
+        }));
     }
     
     // ********************
