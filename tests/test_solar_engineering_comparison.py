@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -59,9 +61,12 @@ class SolarComparisonTests(unittest.TestCase):
 
     def test_reject_busy_stale_and_unrelated_studies(self):
         before = self.inputs.read_bytes()
+        worker = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.kill)
         for marker, status in [('PPID.txt', 409), ('PID.txt', 409), ('ZPID.txt', 423)]:
             path = self.model / marker
-            path.write_text('123')
+            path.write_text(str(worker.pid))
             self.assertEqual(self.copy().status_code, status)
             path.unlink()
         self.circuit.rename(self.model / 'changed.omd')

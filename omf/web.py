@@ -30,6 +30,12 @@ except:
 		return
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
+try:
+	# Optional, not a declared dependency. Without it the run markers read /proc on Linux.
+	import psutil
+except ImportError:
+	psutil = None
+from collections import namedtuple
 import omf
 from omf import models, omfStats
 from omf.solvers import anonymization, comms, distNetViz, geo, transmission, weather
@@ -1672,8 +1678,133 @@ def _model_inputs_in_use(model_dir):
 		return busy
 
 
+# A run or conversion marker (PPID.txt, PID.txt, ZPID.txt and the other conversion markers) holds the PID of the
+# process that uses the model's inputs. It stays behind when the server restarts or the process is killed, so a marker
+# counts only while its process is alive.
+#
+# A marker can exist for a moment before its PID is written: _conversion_job creates the marker before the route saves
+# the upload and starts the worker, which writes its PID first; GridLAB-D's PID.txt is created before the .glm file is
+# written and the solver started. The slowest case is a worker started with the spawn method (the default on macOS
+# and Windows), which imports omf.web again before it writes its PID: about 4 s on a 4-core Linux machine. A marker
+# with no PID counts as starting for a minute after it was written, a wide margin for a busy server, and is then stale.
+_MARKER_GRACE_SECONDS = 60
+# The marker's process must have started before the marker was written, or its PID belongs to a later process. Allow
+# for file systems that keep modification times to the second (2 s on FAT) and for small clock adjustments.
+_MARKER_START_TOLERANCE_SECONDS = 5
+_Marker = namedtuple('_Marker', 'state pid identity')
+
+
+def _process_start(pid):
+	"""Return (alive, started): whether a process with this PID is running, and when it started, in seconds since the
+	epoch, or None where the platform cannot tell. A zombie (exited but not yet reaped) is not alive."""
+	if psutil is not None:
+		try:
+			process = psutil.Process(pid)
+			if process.status() == psutil.STATUS_ZOMBIE:
+				return False, None
+			return True, process.create_time()
+		except psutil.NoSuchProcess:
+			return False, None
+		except psutil.Error:
+			return True, None
+	stat = None
+	if sys.platform.startswith('linux') and os.path.isdir('/proc/self'):
+		try:
+			with open(f'/proc/{pid}/stat', 'rb') as f:
+				stat = f.read()
+		except (FileNotFoundError, ProcessLookupError):
+			return False, None
+		except OSError:
+			pass
+	if stat:
+		# The command name, in parentheses, can contain spaces. After it come the state, then 18 more fields, then
+		# the start time in clock ticks after boot (proc(5)).
+		fields = stat[stat.rfind(b')') + 2:].split() or [b'']
+		if fields[0] in (b'Z', b'X', b'x'):
+			return False, None
+		try:
+			with open('/proc/stat', 'rb') as f:
+				boot = next(int(line.split()[1]) for line in f if line.startswith(b'btime '))
+			return True, boot + int(fields[19]) / os.sysconf('SC_CLK_TCK')
+		except (OSError, StopIteration, IndexError, ValueError):
+			return True, None
+	if os.name == 'posix':
+		try:
+			os.kill(pid, 0)
+		except ProcessLookupError:
+			return False, None
+		except PermissionError:
+			pass
+		return True, None
+	# On Windows os.kill would end the process, so without psutil the marker counts, as it always did.
+	return True, None
+
+
+def _marker_state(path):
+	"""Read a run or conversion marker. state is 'missing'; 'live' when it names a running process that started before
+	the marker was written; 'foreground' for a live run that must not be signalled (runForeground writes its PID
+	negated); 'starting' while a marker with no PID is younger than _MARKER_GRACE_SECONDS; or 'stale'. A marker that
+	cannot be read counts as live, with no PID to signal. identity lets _remove_marker keep a marker rewritten since."""
+	try:
+		with locked_open(path, 'rb') as f:
+			token = f.read(32).strip()
+			info = os.fstat(f.fileno())
+	except FileNotFoundError:
+		return _Marker('missing', None, None)
+	except OSError:
+		return _Marker('live', None, None)
+	identity = (info.st_ino, info.st_mtime_ns, info.st_size)
+	number = int(token) if re.fullmatch(rb'-?[0-9]{1,10}', token) else None
+	# Older versions marked every foreground run with -999.
+	if number is None or number == -999:
+		fresh = time.time() - info.st_mtime < _MARKER_GRACE_SECONDS
+		return _Marker('starting' if fresh else 'stale', None, identity)
+	pid = abs(number)
+	# 0 and 1 (init) never name a job.
+	if pid > 1:
+		alive, started = _process_start(pid)
+		if alive and (started is None or started <= info.st_mtime + _MARKER_START_TOLERANCE_SECONDS):
+			return _Marker('foreground' if number < 0 else 'live', pid, identity)
+	return _Marker('stale', pid, identity)
+
+
+def _marker_active(path, clean=False):
+	"""Whether a marker still reserves the model. With clean, which needs the submission lock, remove a stale one."""
+	marker = _marker_state(path)
+	if clean and marker.state == 'stale':
+		_remove_marker(path, marker)
+	return marker.state in ('live', 'foreground', 'starting')
+
+
+def _remove_marker(path, marker):
+	"""Remove a marker unless it changed after it was read, as when a starting worker has just written its PID."""
+	try:
+		info = os.stat(path)
+	except FileNotFoundError:
+		return
+	if marker.identity == (info.st_ino, info.st_mtime_ns, info.st_size):
+		Path(path).unlink(missing_ok=True)
+
+
+def _signal_marker(marker):
+	"""Send SIGTERM to the process that a live or foreground marker names. Return 'signalled', 'exited' (it ended after
+	the marker was read) or 'running' when it cannot be stopped from here: a foreground run, this process itself, an
+	unreadable marker or a refused signal. Only _marker_state's checked PIDs are ever signalled."""
+	if marker.state != 'live' or marker.pid in (None, os.getpid()):
+		return 'running'
+	try:
+		os.kill(marker.pid, signal.SIGTERM)
+	except ProcessLookupError:
+		return 'exited'
+	except OSError:
+		return 'running'
+	return 'signalled'
+
+
 def _worker_active(model_dir):
-	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
+	"""Whether a run or its solver uses the inputs. Callers hold the submission lock, so stale markers are removed."""
+	# Check both markers, so both are cleaned.
+	return any([_marker_active(Path(model_dir, name), clean=True) for name in ('PPID.txt', 'PID.txt')])
 
 
 def _require_idle_inputs(func=None, *, cancels_conversion=False):
@@ -1687,7 +1818,7 @@ def _require_idle_inputs(func=None, *, cancels_conversion=False):
 		with _inputs_lock(directory) as busy:
 			if busy:
 				return 'Wait for the model to finish before saving changes.', 409
-			if not cancels_conversion and _conversion_pending(directory):
+			if not cancels_conversion and _conversion_pending(directory, clean=True):
 				return 'Wait for the input conversion to finish before saving changes.', 423
 			return func(owner=owner, **kwargs)
 	return wrapper
@@ -1697,8 +1828,9 @@ def _require_idle_inputs(func=None, *, cancels_conversion=False):
 _CONVERSION_MARKERS = ('ZPID.txt', 'APID.txt', 'WPID.txt', 'NPID.txt', 'CPID.txt')
 
 
-def _conversion_pending(model_dir):
-	return any(Path(model_dir, marker).exists() for marker in _CONVERSION_MARKERS)
+def _conversion_pending(model_dir, clean=False):
+	"""Whether a conversion worker reserves the inputs. With clean, which needs the submission lock, remove stale markers."""
+	return any([_marker_active(Path(model_dir, marker), clean) for marker in _CONVERSION_MARKERS])
 
 
 @app.route("/runModel/", methods=["POST"])
@@ -1722,7 +1854,7 @@ def runModel():
 	with _inputs_lock(modelDir, wait=0) as busy:
 		if busy:
 			return 'The model is already running', 409
-		if _conversion_pending(modelDir):
+		if _conversion_pending(modelDir, clean=True):
 			return 'Wait for the input conversion to finish before running the model.', 423
 		savedInputs = _get_model_metadata(user, modelName)
 		# Only the editor manages circuit slots. A stale form can refer to
@@ -2059,7 +2191,7 @@ def _conversion_job(marker):
 			with _inputs_lock(directory) as busy:
 				if busy:
 					return 'Wait for the model to finish before importing changes.', 409
-				if _conversion_pending(directory):
+				if _conversion_pending(directory, clean=True):
 					return 'Another conversion is still running', 423
 				try:
 					path.touch(exist_ok=False)
@@ -2205,6 +2337,9 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	try:
+		# A killed import then leaves a marker that names a dead process, which the guards remove.
+		with locked_open(os.path.join(model_dir, 'ZPID.txt'), 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
 		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
@@ -2283,6 +2418,9 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 	pid_filepath = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
 	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'cimError.txt')
 	try:
+		# A killed import then leaves a marker that names a dead process, which the guards remove.
+		with locked_open(pid_filepath, 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		newNet = transmission.parseCim(cim_filepaths, cgmes_version=cgmes_version)
 		if not any('latitude' in bus and 'longitude' in bus for bus in newNet.get('bus', {}).values()):
 			transmission.layout(newNet)
@@ -2766,23 +2904,17 @@ def _modelFileName(name):
 
 
 def _cancel_pid_processes(model_dir):
-	"""Cancel known editor workers. Return False while an import still owns a reservation."""
+	"""Cancel known editor workers. Return False while an import still owns a reservation.
+	Callers hold the submission lock. Markers of exited or reused PIDs are removed without a signal."""
 	for name in _CONVERSION_MARKERS:
-		pid_path = os.path.join(model_dir, name)
-		try:
-			with locked_open(pid_path) as f:
-				token = f.read().strip()
-			# An import can hold a reservation without a signalable worker PID.
-			if token in ('', 'WORKING'):
-				continue
-			pid = int(token)
-			if pid > 1 and pid != os.getpid():
-				os.kill(pid, signal.SIGTERM)
-		except FileNotFoundError:
+		pid_path = Path(model_dir, name)
+		marker = _marker_state(pid_path)
+		# An import can hold a reservation before its worker has written its PID.
+		if marker.state in ('missing', 'starting'):
 			continue
-		except (ProcessLookupError, ValueError, OverflowError):
-			pass
-		Path(pid_path).unlink(missing_ok=True)
+		if marker.state != 'stale' and _signal_marker(marker) == 'running':
+			continue
+		_remove_marker(pid_path, marker)
 	return not _conversion_pending(model_dir)
 
 
@@ -3211,7 +3343,7 @@ def _save_anonymized_circuit(path, original, circuit, *, marker=None):
 			# A feeder edit can cancel this job and start another one.
 			if not _owns_worker_marker(marker):
 				return
-		elif _conversion_pending(model_dir):
+		elif _conversion_pending(model_dir, clean=True):
 			raise ValueError('Another circuit conversion is in progress.')
 		f.seek(0)
 		f.write(serialized)
@@ -3556,10 +3688,10 @@ def _fast_input_scan(file_path):
 			tail = text[-100:]
 	return keys
 
-def _model_status_from_filenames(file_names):
+def _model_status_from_filenames(file_names, model_dir):
 	'''Return the same status used by the default model getStatus without an extra listdir.'''
 	file_names = set(file_names)
-	if "PPID.txt" in file_names:
+	if "PPID.txt" in file_names and _marker_active(os.path.join(model_dir, 'PPID.txt')):
 		return 'running'
 	elif "allOutputData.json" in file_names:
 		return 'finished'
@@ -3631,7 +3763,7 @@ def root():
 			mod["modelType"] = key_vals.get("modelType","")
 			creation = key_vals.get("created","")
 			mod["created"] = creation.split('.', 1)[0]
-			mod["status"] = _model_status_from_filenames(mod_info['file_names'])
+			mod["status"] = _model_status_from_filenames(mod_info['file_names'], mod_info['path'])
 			safe_models.append(mod)
 	else:
 		for mod in allModels:

@@ -2,14 +2,18 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from omf import omfDir, web
+from omf.models import __neoMetaModel__ as lifecycle
 
 
 class InlineProcess:
@@ -19,6 +23,30 @@ class InlineProcess:
 
     def start(self):
         self.target(*self.args)
+
+
+def sleeping_process(test):
+    '''Start a process that stays alive during the test, so a marker can name a live PID.'''
+    process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    return process
+
+
+def exited_pid():
+    '''The PID of a process that has exited, as a killed worker leaves in its marker.'''
+    process = subprocess.Popen([sys.executable, '-c', 'pass'])
+    process.wait()
+    return process.pid
+
+
+def age(path, seconds):
+    '''Make a file look as if it was written some seconds ago.'''
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+PROC = sys.platform.startswith('linux') and os.path.isdir('/proc/self')
 
 
 def lock_is_held(directory):
@@ -155,6 +183,210 @@ class SubmissionLockTests(StudyTestCase):
             self.assertEqual(other, [True])
         self.assertFalse(lock_is_held(self.model))
         self.assertFalse(web._model_inputs_in_use(self.model))
+
+
+class MarkerStateTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.model = Path(temporary.name)
+        self.marker = self.model / 'ZPID.txt'
+
+    def state(self):
+        return web._marker_state(self.marker).state
+
+    def test_a_live_pid_is_active_until_its_process_exits(self):
+        worker = sleeping_process(self)
+        self.marker.write_text(str(worker.pid))
+        self.assertEqual(web._marker_state(self.marker)[:2], ('live', worker.pid))
+        self.assertTrue(web._conversion_pending(self.model))
+        worker.kill()
+        worker.wait()
+        self.assertEqual(self.state(), 'stale')
+        self.assertFalse(web._conversion_pending(self.model))
+
+    @unittest.skipUnless(PROC, 'Only Linux /proc shows unreaped processes here.')
+    def test_a_killed_worker_that_is_not_yet_reaped_is_stale(self):
+        worker = sleeping_process(self)
+        self.marker.write_text(str(worker.pid))
+        worker.kill()
+        # The server reaps its workers late, so a killed one stays a zombie for a while.
+        for _ in range(100):
+            if Path(f'/proc/{worker.pid}/stat').read_bytes().split(b') ')[1][:1] == b'Z':
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.state(), 'stale')
+
+    def test_an_empty_or_unparseable_marker_is_starting_only_during_the_grace_period(self):
+        for token in ('', 'WORKING', '-999'):
+            with self.subTest(token=token):
+                self.marker.write_text(token)
+                self.assertEqual(self.state(), 'starting')
+                self.assertTrue(web._conversion_pending(self.model))
+                age(self.marker, web._MARKER_GRACE_SECONDS + 1)
+                self.assertEqual(self.state(), 'stale')
+                self.assertFalse(web._conversion_pending(self.model))
+
+    def test_invalid_and_exited_pids_are_stale(self):
+        for token in ('0', '1', '-1', str(exited_pid())):
+            with self.subTest(token=token):
+                self.marker.write_text(token)
+                self.assertEqual(self.state(), 'stale')
+
+    @unittest.skipUnless(PROC or web.psutil, 'Process start times need /proc or psutil.')
+    def test_a_pid_reused_by_a_later_process_is_stale(self):
+        worker = sleeping_process(self)
+        self.marker.write_text(str(worker.pid))
+        # The marker predates the process, so this PID now belongs to a different process.
+        age(self.marker, 3600)
+        self.assertEqual(self.state(), 'stale')
+        # Within the tolerance for coarse file times the process still counts.
+        age(self.marker, 1)
+        self.assertEqual(self.state(), 'live')
+
+    def test_psutil_is_used_when_installed(self):
+        class NoSuchProcess(Exception):
+            pass
+        processes = {101: ('sleeping', 1000.0), 102: ('zombie', 1000.0)}
+        class Process:
+            def __init__(self, pid):
+                if pid not in processes:
+                    raise NoSuchProcess(pid)
+                self.pid = pid
+            def status(self):
+                return processes[self.pid][0]
+            def create_time(self):
+                return processes[self.pid][1]
+        fake = types.SimpleNamespace(Process=Process, NoSuchProcess=NoSuchProcess, Error=Exception, STATUS_ZOMBIE='zombie')
+        with patch.object(web, 'psutil', fake):
+            for token, mtime, state in [('101', 1500.0, 'live'), ('-101', 1500.0, 'foreground'),
+                    ('101', 900.0, 'stale'), ('102', 1500.0, 'stale'), ('103', 1500.0, 'stale')]:
+                with self.subTest(token=token, mtime=mtime):
+                    self.marker.write_text(token)
+                    os.utime(self.marker, (mtime, mtime))
+                    self.assertEqual(self.state(), state)
+
+    def test_only_checked_processes_are_signalled(self):
+        worker = sleeping_process(self)
+        with patch.object(web.os, 'kill') as kill:
+            for token in ('', str(exited_pid()), str(-worker.pid), str(os.getpid())):
+                self.marker.write_text(token)
+                marker = web._marker_state(self.marker)
+                if marker.state in ('live', 'foreground'):
+                    self.assertEqual(web._signal_marker(marker), 'running')
+            kill.assert_not_called()
+            self.marker.write_text(str(worker.pid))
+            age(self.marker, 3600)
+            self.assertEqual(web._cancel_pid_processes(self.model), True)
+            kill.assert_not_called()
+            self.assertFalse(self.marker.exists())
+
+    def test_a_marker_rewritten_after_it_was_read_is_kept(self):
+        self.marker.write_text('')
+        age(self.marker, web._MARKER_GRACE_SECONDS + 1)
+        stale = web._marker_state(self.marker)
+        self.marker.write_text(str(os.getpid()))
+        web._remove_marker(self.marker, stale)
+        self.assertTrue(self.marker.exists())
+
+
+class StaleMarkerRouteTests(StudyTestCase):
+    def test_a_dead_run_and_solver_no_longer_lock_the_study(self):
+        for name in ('PPID.txt', 'PID.txt'):
+            (self.model / name).write_text(str(exited_pid()))
+        self.assertEqual(lifecycle.getStatus(self.model), 'stopped')
+        response = self.post('/saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'})
+        self.assertEqual(response.data, b'Success')
+        self.assertFalse((self.model / 'PPID.txt').exists())
+        self.assertFalse((self.model / 'PID.txt').exists())
+        for name in ('PPID.txt', 'PID.txt'):
+            (self.model / name).write_text(str(exited_pid()))
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'):
+            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'})
+        self.assertEqual(response.status_code, 302)
+        start.assert_called_once()
+        self.assertFalse((self.model / 'PID.txt').exists())
+
+    def test_a_live_run_still_locks_the_study(self):
+        worker = sleeping_process(self)
+        (self.model / 'PID.txt').write_text(str(worker.pid))
+        response = self.post('/saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'})
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue((self.model / 'PID.txt').exists())
+
+    def test_a_killed_import_no_longer_blocks_saves_runs_imports_or_deletes(self):
+        marker = self.model / 'ZPID.txt'
+        marker.touch()
+        response = self.post('/saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'})
+        self.assertEqual(response.status_code, 423)
+        self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
+        # An empty marker from a killed import becomes stale after the grace period.
+        age(marker, web._MARKER_GRACE_SECONDS + 1)
+        self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': False})
+        response = self.post('/saveNetwork/owner/tx/case9/1', {'networkObjectJson': '{"bus":{}}'})
+        self.assertEqual(response.data, b'Success')
+        self.assertFalse(marker.exists())
+        # One that names an exited worker is stale at once.
+        marker.write_text(str(exited_pid()))
+        with patch.object(web, 'Process'):
+            response = self.post('/matpowerImport/owner', {'modelName': 'tx', 'networkNameM': 'west',
+                'matFile': (io.BytesIO(b'case data'), 'west.m')})
+        self.assertEqual(response.data, b'Success')
+        self.assertEqual(marker.read_text(), '')
+        marker.write_text(str(exited_pid()))
+        self.assertEqual(self.post('/delete/Model/owner/tx', {}).status_code, 302)
+        self.assertFalse(self.model.exists())
+
+    def test_matpower_and_cim_imports_record_their_worker(self):
+        seen = []
+        def parse(*args, **kwargs):
+            seen.append((self.model / 'ZPID.txt').read_text())
+            return {'bus': {}}
+        with patch.object(web.transmission, 'parse', parse), patch.object(web.transmission, 'parseCim', parse), \
+                patch.object(web.transmission, 'layout'):
+            self.post('/matpowerImport/owner', {'modelName': 'tx', 'networkNameM': 'west',
+                'matFile': (io.BytesIO(b'case data'), 'west.m')})
+            self.post('/cimImport/owner', {'modelName': 'tx', 'networkNameC': 'east',
+                'cimFiles': (io.BytesIO(b'<a/>'), 'in.xml')})
+        self.assertEqual(seen, [str(os.getpid())] * 2)
+        self.assertFalse((self.model / 'ZPID.txt').exists())
+
+    def test_cancel_cleans_up_every_marker_of_a_dead_run(self):
+        (self.model / 'allOutputData.json').write_text('{}')
+        for name in ('PPID.txt', 'PID.txt', 'ZPID.txt'):
+            (self.model / name).write_text(str(exited_pid()))
+        with patch.object(web.os, 'kill') as kill:
+            lifecycle.cancel(self.model)
+        kill.assert_not_called()
+        self.assertEqual(sorted(p.name for p in self.model.iterdir()),
+                         ['allInputData.json', 'allOutputData.json', 'case9.omt'])
+
+    def test_cancel_with_a_dead_worker_still_stops_its_solver(self):
+        solver = sleeping_process(self)
+        (self.model / 'PPID.txt').write_text(str(exited_pid()))
+        (self.model / 'PID.txt').write_text(str(solver.pid))
+        lifecycle.cancel(self.model)
+        self.assertEqual(solver.wait(10), -15)
+        self.assertFalse((self.model / 'PPID.txt').exists())
+        self.assertFalse((self.model / 'PID.txt').exists())
+
+    def test_status_pages_ignore_a_dead_run(self):
+        marker = self.model / 'PPID.txt'
+        worker = sleeping_process(self)
+        for token, status in [(str(worker.pid), 'running'), (str(-worker.pid), 'running'), ('', 'running'),
+                              (str(exited_pid()), 'stopped')]:
+            with self.subTest(token=token):
+                marker.write_text(token)
+                self.assertEqual(lifecycle.getStatus(self.model), status)
+                self.assertEqual(web._model_status_from_filenames(os.listdir(self.model), self.model), status)
+
+    def test_foreground_runs_record_their_own_process(self):
+        seen = []
+        with patch.object(web.models.transmission, 'work', side_effect=lambda d, i: seen.append(
+                web._marker_state(Path(d, 'PPID.txt'))[:2]) or {}):
+            lifecycle.runForeground(self.model)
+        self.assertEqual(seen, [('foreground', os.getpid())])
+        self.assertFalse((self.model / 'PPID.txt').exists())
 
 
 if __name__ == '__main__':

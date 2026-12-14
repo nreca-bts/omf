@@ -220,7 +220,8 @@ def _startBackground(modelDir, target, **kwargs):
 def runForeground(modelDir):
 	''' Run all model work immediately in the same thread. '''
 	with web.locked_open(pJoin(modelDir, "PPID.txt"),"w+") as pPidFile:
-		pPidFile.write('-999') # HACK: put in an invalid PID to indicate the model is running.
+		# A negative PID marks a foreground run: the web app checks that this process is alive but never signals it.
+		pPidFile.write(str(-os.getpid()))
 	print("FOREGROUND RUNNING", modelDir)
 	heavyProcessing(modelDir)
 
@@ -412,7 +413,8 @@ def getStatus(modelDir):
 		modFiles = os.listdir(modelDir)
 	except:
 		modFiles = []
-	hasPID = "PPID.txt" in modFiles
+	# A marker left by a killed worker or a server restart does not count.
+	hasPID = "PPID.txt" in modFiles and web._marker_active(pJoin(modelDir, 'PPID.txt'))
 	hasOutput = "allOutputData.json" in modFiles
 	if hasPID:
 		return 'running'
@@ -462,32 +464,28 @@ def plotlyJson(ob):
 		ob = {'data': ob.data, 'layout': ob.layout}
 	return json.dumps(ob, cls=PlotlyJSONEncoder)
 
-def _terminateProcess(path):
-	''' Signal only individual background processes. In particular, -999 marks a foreground run. '''
-	try:
-		with web.locked_open(path) as f:
-			pid = int(f.read())
-		if pid == -999 or pid == os.getpid():
-			return False
-		if pid <= 1:
-			path.unlink(missing_ok=True)
-			return False
-		os.kill(pid, 15)
-		return True
-	except (ProcessLookupError, ValueError, OverflowError):
-		path.unlink(missing_ok=True)
-	except OSError:
-		pass
-	return False
-
 def cancel(modelDir):
-	''' A late cancellation must not remove finished results or signal an old solver process. '''
+	''' Stop the run, its solver and an import, and remove their markers (PPID.txt, PID.txt, ZPID.txt), so a killed
+	worker cannot leave the study locked. Only a process that is alive and started before its marker was written is
+	signalled, never a later process that reuses its PID. A marker stays only while its process still runs: the
+	signal was refused, or the run is in the foreground of another process, which cancel never signals. A late
+	cancellation keeps finished results. '''
 	modelPath = pathlib.Path(modelDir)
-	if not _terminateProcess(modelPath / 'PPID.txt'):
-		return
-	_terminateProcess(modelPath / 'PID.txt')
-	for name in ['PID.txt', 'PPID.txt', 'allOutputData.json']:
-		(modelPath / name).unlink(missing_ok=True)
+	stopped = False
+	# Let a submission that is starting a run finish writing PPID.txt. Stop the run even if the lock stays taken.
+	with web._submission_lock(modelDir, wait=web._SUBMISSION_LOCK_WAIT):
+		for name in ['PPID.txt', 'PID.txt', 'ZPID.txt']:
+			path = modelPath / name
+			marker = web._marker_state(path)
+			if marker.state in ('live', 'foreground'):
+				result = web._signal_marker(marker)
+				if result == 'running':
+					continue
+				stopped = stopped or (name == 'PPID.txt' and result == 'signalled')
+			if marker.state != 'missing':
+				web._remove_marker(path, marker)
+		if stopped:
+			(modelPath / 'allOutputData.json').unlink(missing_ok=True)
 	print("CANCELED", modelDir)
 
 def roundSig(x, sig=3):
