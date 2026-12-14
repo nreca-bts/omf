@@ -673,9 +673,8 @@ def work(modelDir, inputDict):
 			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
 
 			# The peak includes previous charging, but only remainingLoad can be shed.
-			# Enforce WH > AC > HP before solving to preserve thermal energy balance.
+			# Each fleet may also charge while a higher-priority fleet charges: the billed peak it minimizes includes that charging.
 			inputDict_vbatDispatch['meterDemand'] = (remainingLoad + grid_charging_BESS + thermalCharging).tolist()
-			inputDict_vbatDispatch['reservedChargeHours'] = np.flatnonzero(thermalCharging > 0).tolist()
 
 			## Save the vbatDispatch inputs
 			with open(pJoin(modelDir, outputName('vbatDispatch_inputs'+suffix+'.json')), 'w') as jsonFile:
