@@ -2,10 +2,11 @@
 from copy import deepcopy
 import os
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from omf.solvers import opendss
+from omf.solvers import gridlabd, opendss
 from omf.solvers.opendss import gldToDss
 if __package__:
     from .engine_comparison import CONTROL_CASES, gridlabd_settled, load_controlled_ieee13, opendss_settled
@@ -140,6 +141,12 @@ class ControlMappingTests(unittest.TestCase):
             self.assertEqual(_line(lines, f'new object=capcontrol.Cap675_{phase}_control')['element'], 'capacitor.Cap675_B')
 
 
+def _gridlabd_available():
+    """A GridLAB-D that gridlabd.gridlabdCommand can start: OMF_GRIDLABD, a gridlabd command or the gridlabd 6 package."""
+    return bool(os.environ.get('OMF_GRIDLABD', '').strip() or shutil.which('gridlabd') or gridlabd._packageVersion())
+
+
+@unittest.skipUnless(_gridlabd_available(), 'Requires GridLAB-D (a gridlabd command or the gridlabd Python package)')
 class ControlEngineTests(unittest.TestCase):
     """GridLAB-D runs until its controls settle; OpenDSS settles them in one snapshot solve with the converter's controls.
 
