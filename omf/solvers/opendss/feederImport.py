@@ -1059,7 +1059,14 @@ class _CimReader:
         high, low = _number(data.get('highStep'), 'highStep'), _number(data.get('lowStep'), 'lowStep')
         step = _number(data.get('step', data.get('normalStep', neutral)), 'step')
         rated = item['windings'][winding - 1]['kv']
-        scale = _number(data['neutralU'], 'neutralU', positive=True) * self.kv_unit / rated if data.get('neutralU') else 1
+        scale = 1
+        if data.get('neutralU'):
+            # neutralU is the winding voltage on the neutral step. The OpenDSS CIM100 export gives it line to
+            # neutral even for a three-phase end, whose ratedU is line to line, so compare it with whichever
+            # of the two ratings it is nearer.
+            neutral_kv = _number(data['neutralU'], 'neutralU', positive=True) * self.kv_unit
+            ratings = (rated, rated / _SQRT3) if item['phases'] == 3 else (rated,)
+            scale = neutral_kv / min(ratings, key=lambda kv: abs(math.log(neutral_kv / kv)))
         if not low <= step <= high:
             raise ImportProblem(f'{label} has a step outside lowStep and highStep.')
         item.setdefault('taps', {})[winding] = scale * (1 + (step - neutral) * increment)

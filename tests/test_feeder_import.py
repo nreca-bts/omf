@@ -229,6 +229,17 @@ def taps(engine):
     return out
 
 
+def winding_taps(engine):
+    """{transformer: tap of winding 2} for every two-winding transformer."""
+    out = {}
+    for name in engine.Transformers.AllNames():
+        engine.Transformers.Name(name)
+        if engine.Transformers.NumWindings() == 2:
+            engine.Transformers.Wdg(2)
+            out[name] = round(engine.Transformers.Tap(), 6)
+    return out
+
+
 def cim_record(xml, kind, name):
     pattern = rf'<cim:{kind} rdf:about="[^"]*">(?:(?!</cim:{kind}>).)*?<cim:IdentifiedObject.name>{name}<.*?</cim:{kind}>'
     return re.search(pattern, xml, re.S).group(0)
@@ -373,6 +384,39 @@ edit load.670a model=8 zipv=[0.3 0.3 0.4 0.2 0.3 0.5 0]''')
         imported = solve(omd)
         self.compare(imported, self.ieee13, 5e-4)
         self.assertEqual(taps(imported), taps(self.ieee13))
+
+    def test_three_phase_regulators_keep_their_tap_range(self):
+        # The OpenDSS export gives a three-phase tap changer's neutralU line to neutral while its ratedU is
+        # line to line. Read as a ratio, that would scale every tap of a gang-operated regulator by 1/sqrt(3).
+        reference = native('''new circuit.reg basekv=12.47 bus1=src phases=3
+new linecode.ohl nphases=3 r1=0.3 x1=0.6 r0=0.6 x0=1.8 c1=0 c0=0 units=km
+new line.l1 bus1=src bus2=p phases=3 linecode=ohl length=1 units=km
+new transformer.reg phases=3 windings=2 buses=[p, r] conns=[wye, wye] kvs=[12.47, 12.47] kvas=[5000, 5000] xhl=0.01 %rs=[0.005, 0.005]
+new regcontrol.reg transformer=reg winding=2 vreg=124 band=2 ptratio=60
+new line.l2 bus1=r bus2=e phases=3 linecode=ohl length=8 units=km
+new load.e bus1=e phases=3 kv=12.47 kw=3000 kvar=1000
+set voltagebases=[12.47]''')
+        xml = export_cim100(reference).decode()
+        self.assertIn('neutralU>7199.5579<', xml)
+        xml = re.sub(r'<cim:TapChanger.step>\d+<', '<cim:TapChanger.step>0<', xml)
+        omd = feederImport.convert('.xml', xml.encode())
+        transformer = next(row for row in omd['tree'].values() if row.get('name') == 'reg')
+        self.assertNotIn('maxtap', transformer)
+        imported = solve(omd)
+        self.assertGreater(winding_taps(reference)['reg'], 1.02)
+        self.assertEqual(winding_taps(imported), winding_taps(reference))
+        self.compare(imported, reference, 5e-4)
+
+    def test_ieee123_cim100_export_imports_and_matches_the_native_solution(self):
+        # The repo's IEEE 123 circuit without its generator: a gang-operated three-phase regulator, single-
+        # and two-phase regulator banks, single-phase capacitors, switches and delta loads.
+        text = re.sub(r'(?im)^new object=(generator|monitor|energymeter)\..*$', '',
+                      Path(omfDir, 'solvers', 'opendss', 'ieee123_solarRamp.clean.dss').read_text())
+        reference = native(text)
+        imported = solve(feederImport.convert('.xml', export_cim100(reference)))
+        self.assertTrue(imported.Solution.Converged())
+        self.assertEqual(winding_taps(imported), winding_taps(reference))
+        self.compare(imported, reference, 5e-4)
 
     def test_center_tapped_transformer_round_trip(self):
         reference = native(CENTER_TAP)
