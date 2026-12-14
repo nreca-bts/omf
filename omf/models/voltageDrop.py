@@ -12,7 +12,7 @@ from matplotlib import pyplot as plt
 # OMF imports
 import omf
 from omf.solvers.gridlabd import feeder
-from omf.solvers import gridlabd, opendss
+from omf.solvers import geo, gridlabd, opendss
 from omf.solvers.opendss import dssConvert, gldToDss
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -37,7 +37,7 @@ def work(modelDir, inputDict):
 	feederPath = pJoin(modelDir, feederName + ".omd")
 	with open(feederPath) as f:
 		omd = json.load(f)
-	_clearOutputs(modelDir, omd, ["output.png", "*Dump.csv", "*_rating.csv", "*_state.csv", "Fault_check_out.txt", "Metrics_Output.csv", "statusTable.html"])
+	_clearOutputs(modelDir, omd, ["output.png", "*Dump.csv", "*_rating.csv", "*_state.csv", "Fault_check_out.txt", "Metrics_Output.csv", "statusTable.html", "voltageDropNodes.csv"])
 	# The word None in an input means no value.
 	opt = lambda key: None if inputDict.get(key, "None") == "None" else inputDict[key]
 	display = dict(
@@ -57,6 +57,11 @@ def work(modelDir, inputDict):
 	plt.close(chart)
 	with open(pJoin(modelDir,"output.png"),"rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
+	# Per-unit voltages by name, which the result map offers as overlays.
+	nodes = nodeVoltageCsv(volts, bases)
+	with open(pJoin(modelDir, "voltageDropNodes.csv"), "w", newline='') as nodeFile:
+		nodeFile.write(nodes)
+	outData["voltageMap"] = resultMap(omd, {"voltageDropNodes.csv": {"csv": nodes, "colorOnLoadColumnIndex": "1"}})
 	# A fault adds the protective device status table. Saved faultAnalysis models, an alias of this model, always showed it.
 	if opt("faultType") or inputDict.get("modelType") == "faultAnalysis":
 		outData["tableHtml"] = drawTable(feederPath, final=states)
@@ -655,6 +660,30 @@ def _ratings(tree):
 		name = ob.get('name', f"{ob['object']}_{key}")
 		ratings[name.replace('"','')] = rating
 	return ratings
+
+def nodeVoltageCsv(volts, bases):
+	''' Return CSV text of each node's mean, lowest and highest phase voltage in per unit, by name, from volts and bases as solveOpenDss
+	returns them. A phase at 0 V is left out, as in drawMap, and a node with every phase at 0 V, such as one a fault took off the source, gets 0. '''
+	text = io.StringIO()
+	writer = csv.writer(text, lineterminator='\n')
+	writer.writerow(['name', 'voltage pu', 'lowest phase pu', 'highest phase pu'])
+	for name, phases in volts.items():
+		if not bases.get(name):
+			continue
+		active = [v / bases[name] for v in phases if v] or [0.0]
+		writer.writerow([name, round(sum(active) / len(active), 5), round(min(active), 5), round(max(active), 5)])
+	return text.getvalue()
+
+def resultMap(omd, coloringFiles):
+	''' Return the offline map of the loaded .omd file omd with coloringFiles, {CSV file name: {'csv': text, 'colorOnLoadColumnIndex': '1'}},
+	whose columns the map's Result overlay list offers. The first column of each CSV names the feeder's objects. The map is built in a
+	temporary folder so the model folder gets no extra files, as workPlan's is. '''
+	with tempfile.TemporaryDirectory() as folder:
+		with open(pJoin(folder, 'color.omd'), 'w') as f:
+			json.dump(dict(omd, attachments={'coloringFiles': coloringFiles}), f)
+		geo.map_omd(pJoin(folder, 'color.omd'), folder, open_browser=False)
+		with open(pJoin(folder, 'geoJson_offline.html')) as f:
+			return f.read()
 
 def drawTable(path, final=None):
 	''' Return an HTML table of the initial and final phase states of each protective device in the .glm or .omd feeder at path.
