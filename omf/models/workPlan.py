@@ -477,7 +477,7 @@ def work(modelDir, inputDict):
 		row[0] += baseYear
 		row.insert(1, 'CWP' if row[0] <= baseYear + cwpYears else 'Long-range')
 	projects, annual = _constructionPlan(projects, baseYear, cwpYears, yearRows[-1][0], duration, escalation, discount, budget)
-	# One pair of rates describes the forecast when every class in the study grows alike.
+	# One pair of rates describes the forecast when every class in the study grows alike. An entered long-range rate applies to every class.
 	pairs = {(rates[cls], laterRates[cls]) for cls in classes}
 	byClass = len(pairs) > 1
 	cwpRate, laterRate = (None, longRate) if byClass else pairs.pop()
@@ -526,7 +526,7 @@ def work(modelDir, inputDict):
 		'notes': notes,
 		'summaryHeadings': ['Feeder', 'Base year', 'Circuit kW at base', 'CWP growth (%/yr)', 'CWP projects', 'CWP cost ($)', 'Long-range projects', 'Long-range cost ($)', 'Long-range growth (%/yr)'],
 		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], 'By class' if byClass else cwpRate * 100, sum(p[1] == 'CWP' for p in projects), _totalCost(r[2] for r in codeRows),
-			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows), 'By class' if byClass else laterRate * 100]],
+			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows), 'By class' if laterRate is None else laterRate * 100]],
 		'classHeadings': ['Class', 'Loads', f'{baseYear} kW', 'CWP growth (%/yr)', 'Long-range growth (%/yr)', f'{yearRows[-1][0]} kW', f'Change by {yearRows[-1][0]} (kW)'],
 		'classValues': [[cls, classCounts[cls], round(classKw[cls], 1), round(rates[cls] * 100, 6), round(laterRates[cls] * 100, 6),
 			round(classKw[cls] * classMults[-1][cls], 1), round(classKw[cls] * classMults[-1][cls] - classKw[cls], 1)] for cls in classes],

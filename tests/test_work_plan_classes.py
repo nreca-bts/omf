@@ -95,6 +95,8 @@ class GrowthByClassTests(StudyFolder):
         self.assertEqual(result['classForecastValues'][-1], [2028, 'Long-range', 110.0, 190.0, 0.0, 300.0])
         self.assertEqual([row[4] for row in result['classValues']], [0.0, 0.0])
         self.assertIn('class rates (see Load Growth by Class) through 2027, then 0%/yr', result['notes'][0])
+        # The CWP rates differ by class, but one entered long-range rate applies to every class.
+        self.assertEqual([result['summaryValues'][0][i] for i in (3, 8)], ['By class', 0.0])
 
     def test_file_overrides_feeder_class_and_large_loads_get_their_own_rate(self):
         self.use_two_loads()
