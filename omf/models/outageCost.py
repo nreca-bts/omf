@@ -644,13 +644,17 @@ def _threshold(seconds):
 	return threshold
 
 
-def _dailyOutages(mc, threshold):
-	"""Assign each interruption and its entire duration to its start date."""
+def _dailyOutages(mc, threshold, ice=None):
+	"""Assign each interruption and its entire duration to its start date.
+	With ICE settings, also total each day's estimated customer cost."""
 	start, _, seconds = _outageTimes(mc)
 	counts = mc['Meters Affected'].map(lambda value: len(_meters(value))).astype(int)
 	sustained = counts.where(seconds > threshold, 0)
 	# Sum customer-seconds first so equivalent days do not depend on the number of rows.
 	columns = {'interruptions': sustained, 'momentary': counts - sustained, 'seconds': seconds * sustained}
+	if ice is not None:
+		columns['cost'] = counts * _icePerCustomer(ice, seconds, seconds > threshold)
+		columns['longEvents'] = ((seconds > _ICE_HOURS[-1] * 3600) & (sustained > 0)).astype(int)
 	daily = pd.DataFrame(columns).groupby(start.dt.normalize()).sum()
 	daily['minutes'] = daily.pop('seconds') / 60
 	return daily
@@ -764,6 +768,72 @@ def _rate(inputs, key, label):
 	return value
 
 
+# Customer interruption cost per event in 2013 US dollars, from Table ES-1 (page xii) of
+# "Updated Value of Service Reliability Estimates for Electric Utility Customers in the
+# United States", Lawrence Berkeley National Laboratory report LBNL-6941E, January 2015
+# (https://www.osti.gov/servlets/purl/1172643). These are the averages weighted by season and
+# time of day. The report sizes a momentary interruption as 5 minutes when it normalizes by
+# unserved kWh, and truncates its estimates at 16 hours.
+_ICE_HOURS = (5 / 60, 0.5, 1, 4, 8, 16)
+_ICE_CLASSES = {
+	'Residential': ('Residential', (3.9, 4.5, 5.1, 9.5, 17.2, 32.4)),
+	'SmallCI': ('Small C&I (under 50,000 kWh/year)', (412, 520, 647, 1880, 4690, 9055)),
+	'LargeCI': ('Medium and large C&I (over 50,000 kWh/year)', (12952, 15241, 17804, 39458, 84083, 165482)),
+}
+
+
+def _iceTable(inputs, key, label, default):
+	"""Use the LBNL costs unless the user supplies six nonnegative costs for this class."""
+	raw = str(inputs.get('iceCosts' + key) or '').strip()
+	if not raw:
+		return list(default), False
+	try:
+		values = [float(value) for value in re.split(r'[\s,]+', raw) if value]
+	except ValueError:
+		values = []
+	if len(values) != len(_ICE_HOURS) or not all(math.isfinite(v) and v >= 0 for v in values):
+		raise ValueError(f'{label} costs need six nonnegative dollar values: momentary, 30 minutes, 1, 4, 8 and 16 hours.')
+	return values, True
+
+
+def _iceSettings(inputs):
+	"""Return None for flat rates, or the validated ICE settings. Saved studies without
+	a cost method use flat rates."""
+	method = str(inputs.get('costMethod') or 'flat').strip()
+	if method == 'flat':
+		return None
+	if method != 'ice':
+		raise ValueError('Choose flat rates or ICE / LBNL estimates for interruption costs.')
+	shares, tables, custom = {}, {}, []
+	for key, (label, default) in _ICE_CLASSES.items():
+		shares[key] = _rate(inputs, 'iceShare' + key, f'{label} share')
+		tables[key], changed = _iceTable(inputs, key, label, default)
+		if changed:
+			custom.append(label)
+	if all(share is None for share in shares.values()):
+		# Without class information, treat every customer as residential.
+		shares['Residential'] = 100
+	shares = {key: share or 0.0 for key, share in shares.items()}
+	if not math.isclose(sum(shares.values()), 100, abs_tol=0.01):
+		raise ValueError('The customer class shares must add up to 100%.')
+	multiplier = _rate(inputs, 'iceDollarMultiplier', 'Dollar-year multiplier')
+	multiplier = 1.0 if multiplier is None else multiplier
+	if multiplier <= 0:
+		raise ValueError('Dollar-year multiplier must be positive.')
+	return {'shares': shares, 'tables': tables, 'custom': custom, 'multiplier': multiplier,
+		'hours': list(_ICE_HOURS)}
+
+
+def _icePerCustomer(ice, seconds, sustained):
+	"""Estimated cost of one customer interruption. Momentary interruptions, and sustained ones
+	of 5 minutes or less, take the momentary cost. Longer ones interpolate linearly in hours
+	between the table's durations, and those over 16 hours keep the 16-hour cost."""
+	hours = np.where(sustained, np.asarray(seconds, dtype=float) / 3600, 0)
+	perCustomer = sum(ice['shares'][key] / 100 * np.interp(hours, _ICE_HOURS, ice['tables'][key])
+		for key in _ICE_CLASSES)
+	return perCustomer * ice['multiplier']
+
+
 def _annualReport(recorded, switched, customers, inputs, period=None):
 	"""Screen one year against prior years, using the same dates in both cases.
 	Every rate and threshold uses the parts of the years inside the study period."""
@@ -799,18 +869,25 @@ def _annualReport(recorded, switched, customers, inputs, period=None):
 	if threshold is not None:
 		tied = np.isclose(dailySaidi, threshold, rtol=1e-14, atol=0)
 		major = dailySaidi[(dailySaidi > threshold) & ~tied]
+	ice = _iceSettings(inputs)
+	if ice is not None and ('cost' not in recorded or 'cost' not in switched):
+		raise ValueError('ICE costs need daily outages computed with the ICE settings.')
 	rates = [_rate(inputs, key, label) for key, label in (
 		('sustainedCost', 'Sustained interruption cost'), ('hourlyCost', 'Customer-hour cost'),
 		('momentaryCost', 'Momentary interruption cost'))]
-	priced = any(rate is not None for rate in rates)
+	priced = ice is not None or any(rate is not None for rate in rates)
 	fixed, hourly, momentary = (rate or 0 for rate in rates)
 
 	def case(days):
 		out = dict(zip(_METRIC_UNITS, _indices(days, customers, reportPeriod)))
 		out.update(sustained=int(days.interruptions.sum()), customerHours=float(days.minutes.sum() / 60),
 			momentary=int(days.momentary.sum()))
-		if priced:
+		if ice is not None:
+			cost = float(days['cost'].sum())
+			out['longEvents'] = int(days['longEvents'].sum())
+		elif priced:
 			cost = out['sustained'] * fixed + out['customerHours'] * hourly + out['momentary'] * momentary
+		if priced:
 			if not math.isfinite(cost):
 				raise ValueError('Reduce the interruption rates. The total cost is too large.')
 			out['cost'] = cost
@@ -829,7 +906,9 @@ def _annualReport(recorded, switched, customers, inputs, period=None):
 		# Fewer than five full years of history in the study period.
 		provisional=yearStart - historyStart < yearStart - _wholeYears(year - 5, year)[0],
 		reportDays=(reportPeriod[1] - reportPeriod[0]).days, yearDays=(yearEnd - yearStart).days,
-		allDays=compare(current))
+		costMethod='flat' if ice is None else 'ice', allDays=compare(current))
+	if ice is not None:
+		report['ice'] = ice
 	if major is not None:
 		report['majorDays'] = {date.date().isoformat(): float(value) for date, value in major.items()}
 		report['excludingMajorDays'] = compare(current.drop(major.index))
@@ -911,17 +990,18 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 		inputs = reportInputs or {}
 		customers = _customers(numberOfCustomers)
 		threshold = _threshold(sustainedOutageThreshold)
+		ice = _iceSettings(inputs)
 		# Validate every row, then keep the outages that start in the study period.
 		starts = _outageTimes(mc)[0]
 		period = _studyPeriod(starts, inputs)
 		inside = ((starts >= period[0]) & (starts < period[1])).to_numpy()
 		events = mc[inside].reset_index(drop=True)
 		isDefault = not any(str(inputs.get(key) or '').strip() for key in ('studyStart', 'studyEnd'))
-		recorded = _dailyOutages(events, threshold)
+		recorded = _dailyOutages(events, threshold, ice)
 		before = _indices(recorded, customers, period)
 		checkVoltages = inputs.get('flisrEngine') == 'OpenDSS'
 		adjusted, coverage = _afterFlisr(events, pathToOmd, pathToTieLines, checkVoltages)
-		switched = _dailyOutages(adjusted, threshold)
+		switched = _dailyOutages(adjusted, threshold, ice)
 		after = _indices(switched, customers, period)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
 			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage,
@@ -1178,9 +1258,17 @@ def new(modelDir):
 		'studyEnd': '',
 		'reportYear': '',
 		'majorDayThreshold': '',
+		'costMethod': 'flat',
 		'sustainedCost': '',
 		'hourlyCost': '',
 		'momentaryCost': '',
+		'iceShareResidential': '100',
+		'iceShareSmallCI': '0',
+		'iceShareLargeCI': '0',
+		'iceCostsResidential': '',
+		'iceCostsSmallCI': '',
+		'iceCostsLargeCI': '',
+		'iceDollarMultiplier': '1',
 		'causeFilter': '0',
 		'componentTypeFilter': 'overhead_line',
 		'faultTypeFilter': 'All',

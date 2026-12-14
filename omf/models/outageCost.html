@@ -231,6 +231,15 @@
 					<span class="classic">Leave blank to estimate from daily SAIDI in the five preceding years. Enter a positive utility threshold to override.</span></label>
 				<input type="number" id="majorDayThreshold" name="majorDayThreshold" min="0" step="any" placeholder="IEEE 1366, 2.5 beta" value="{{ allInputDataDict.majorDayThreshold }}">
 			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="costMethod">Interruption cost method
+					<span class="classic">Flat rates use the three rates below. ICE / LBNL estimates use published cost per interruption by customer class and duration.</span></label>
+				<select id="costMethod" name="costMethod">
+					<option value="flat">Flat rates</option>
+					<option value="ice" {% if allInputDataDict.costMethod == 'ice' %}selected{% endif %}>ICE / LBNL VoS estimates</option>
+				</select>
+			</div>
+			<div id="flatCostInputs">
 			<p>Enter the rates you use to value customer interruptions. Leave all three blank to omit costs.</p>
 			{% for key, label in [('sustainedCost', 'Sustained ($/customer interruption)'), ('hourlyCost', 'Sustained ($/customer-hour)'), ('momentaryCost', 'Momentary ($/customer interruption)')] %}
 			<div class="shortInput">
@@ -238,6 +247,36 @@
 				<input type="number" id="{{ key }}" name="{{ key }}" min="0" step="any" placeholder="Optional" value="{{ allInputDataDict[key] }}">
 			</div>
 			{% endfor %}
+			</div>
+			<div id="iceCostInputs">
+			<p>ICE / LBNL estimates use the 2015 LBNL value-of-service tables in 2013 dollars. Enter the share of customers in each class. Optionally replace a class's six costs per customer interruption: momentary, 30 minutes, 1, 4, 8 and 16 hours.</p>
+			{% for key, label in [('Residential', 'Residential'), ('SmallCI', 'Small C&I'), ('LargeCI', 'Medium and large C&I')] %}
+			<div class="shortInput">
+				<label for="iceShare{{ key }}">{{ label }} share (%)</label>
+				<input type="number" id="iceShare{{ key }}" name="iceShare{{ key }}" min="0" max="100" step="any" value="{{ allInputDataDict['iceShare' + key] }}">
+			</div>
+			<div class="shortInput">
+				<label for="iceCosts{{ key }}">{{ label }} costs ($, optional)</label>
+				<input type="text" id="iceCosts{{ key }}" name="iceCosts{{ key }}" placeholder="LBNL 2015 table" value="{{ allInputDataDict['iceCosts' + key] }}">
+			</div>
+			{% endfor %}
+			<div class="shortInput">
+				<label class="tooltip" for="iceDollarMultiplier">Dollar-year multiplier
+					<span class="classic">Multiplies every ICE cost. 1 keeps 2013 dollars. For another year, enter that year's CPI divided by the 2013 CPI.</span></label>
+				<input type="number" id="iceDollarMultiplier" name="iceDollarMultiplier" min="0" step="any" placeholder="1" value="{{ allInputDataDict.iceDollarMultiplier }}">
+			</div>
+			</div>
+			<script>
+				(function() {
+					const method = document.getElementById("costMethod")
+					const show = () => {
+						document.getElementById("flatCostInputs").hidden = method.value === "ice"
+						document.getElementById("iceCostInputs").hidden = method.value !== "ice"
+					}
+					method.addEventListener("change", show)
+					show()
+				})()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -298,7 +337,16 @@
 				{% endfor %}
 				</tbody>
 			</table>
-			{% if annual.priced %}<p>Estimated costs use your rates. Blank rates count as zero. Avoided costs exclude switching and equipment expenses.</p>{% endif %}
+			{% if annual.get('costMethod') == 'ice' %}
+			{% set ice = annual.ice %}
+			<p><strong>Estimated costs (ICE / LBNL VoS).</strong> Each customer interruption is valued at the cost per event for its duration from
+				{% if ice.custom %}your tables for {{ ice.custom | join(', ') }} and {% endif %}Table ES-1 of LBNL's 2015 value-of-service study (report LBNL-6941E), in 2013 dollars
+				multiplied by {{ '%g' | format(ice.multiplier) }}. Customer mix: {{ '%g' | format(ice.shares.Residential) }}% residential, {{ '%g' | format(ice.shares.SmallCI) }}% small C&amp;I and {{ '%g' | format(ice.shares.LargeCI) }}% medium and large C&amp;I.
+				Momentary interruptions, and sustained ones of 5 minutes or less, take the momentary cost. Costs are interpolated linearly between 5 minutes, 30 minutes, 1, 4, 8 and 16 hours.
+				{% set long = annual.allDays.recorded.get('longEvents', 0) %}
+				{% if long %}{{ long }} recorded interruption{{ '' if long == 1 else 's' }} lasted over 16 hours and {{ 'was' if long == 1 else 'were' }} valued at the 16-hour cost, which likely understates {{ 'it' if long == 1 else 'them' }}.{% endif %}
+				These are screening estimates for average customers. They are not utility-specific, and the study does not cover outages of a day or more. Avoided costs exclude switching and equipment expenses.</p>
+			{% elif annual.priced %}<p>Estimated costs use your rates. Blank rates count as zero. Avoided costs exclude switching and equipment expenses.</p>{% endif %}
 		</div>
 		{% endif %}
 		<p class="reportTitle">Outage Timeline for Input Data</p>

@@ -2,7 +2,7 @@
 
 The outageCost model compares recorded feeder reliability with a switching estimate for fault location, isolation and service restoration (FLISR). It reports interruption indices, a timeline and a filterable outage map. It can also generate synthetic faults from the historical records.
 
-The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. All indices are per year of a study period, which defaults to the whole calendar years that the outage file spans. The annual report uses your interruption rates to estimate costs before and after switching. It also compares reliability with and without major-event days.
+The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. All indices are per year of a study period, which defaults to the whole calendar years that the outage file spans. The annual report estimates customer interruption costs before and after switching, either from your flat rates or from published interruption cost estimates by customer class and duration (ICE / LBNL). It also compares reliability with and without major-event days.
 
 ## Walkthrough
 
@@ -28,7 +28,7 @@ With **OpenDSS power flow** selected, the model also checks 28 distinct switchin
 
 ### Inputs
 
-The **Annual reliability and interruption costs** fields are optional. Leaving them blank uses whole calendar years from the first to the last outage, omits dollar amounts and adds a screen for the last year of the study period. Studies saved before the study period inputs existed open with these defaults.
+The **Annual reliability and interruption costs** fields are optional. Leaving them blank uses whole calendar years from the first to the last outage, omits dollar amounts and adds a screen for the last year of the study period. Studies saved before the study period and cost method inputs existed open with these defaults.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
@@ -44,9 +44,13 @@ The **Annual reliability and interruption costs** fields are optional. Leaving t
 | Study period end (`studyEnd`) | Blank: December 31 of the last outage start year | `YYYY-MM-DD` | Last day the outage file covers. The day is included. It must be on or after the start. Outages that start outside the period are left out of every index and cost, and the report gives their count. |
 | Report year (`reportYear`) | Last year of the study period | year | Any year that overlaps the study period, including a year without outages. The annual comparison uses only the part of that year inside the period. |
 | Major-event threshold (`majorDayThreshold`) | Estimate from prior years | min/customer | Supply a positive utility threshold or leave blank for the IEEE 1366 2.5 beta method. |
-| Sustained interruption (`sustainedCost`) | Blank | $/customer interruption | One fixed charge for each affected customer in a sustained outage. |
-| Sustained time (`hourlyCost`) | Blank | $/customer-hour | Additional cost for the full duration of sustained interruptions. |
-| Momentary interruption (`momentaryCost`) | Blank | $/customer interruption | One charge for each affected customer in a momentary outage. |
+| Interruption cost method (`costMethod`) | Flat rates (`flat`) | - | Flat rates use the three rates below. ICE / LBNL VoS estimates (`ice`) use the class shares, tables and multiplier below. A saved study without this input uses flat rates. |
+| Sustained interruption (`sustainedCost`) | Blank | $/customer interruption | Flat rates only. One fixed charge for each affected customer in a sustained outage. |
+| Sustained time (`hourlyCost`) | Blank | $/customer-hour | Flat rates only. Additional cost for the full duration of sustained interruptions. |
+| Momentary interruption (`momentaryCost`) | Blank | $/customer interruption | Flat rates only. One charge for each affected customer in a momentary outage. |
+| Residential, Small C&I and Medium and large C&I share (`iceShareResidential`, `iceShareSmallCI`, `iceShareLargeCI`) | 100, 0, 0 | % of customers | ICE only. The shares must add up to 100. Blank counts as 0. If all three are blank, every customer counts as residential. |
+| Residential, Small C&I and Medium and large C&I costs (`iceCostsResidential`, `iceCostsSmallCI`, `iceCostsLargeCI`) | Blank: the LBNL table | $ per customer interruption | ICE only. Six nonnegative numbers separated by commas or spaces, for momentary, 30 minutes, 1, 4, 8 and 16 hours. They replace that class's LBNL costs. |
+| Dollar-year multiplier (`iceDollarMultiplier`) | 1 | - | ICE only. Multiplies every ICE cost, including replaced tables. 1 keeps the LBNL table's 2013 dollars. To restate in another year's dollars, enter that year's consumer price index divided by the 2013 index. |
 | Cause Filter (`causeFilter`) | 0 | - | Map only. `0` shows all causes. Any other value shows only outages whose Cause matches it exactly, for example `bird`. |
 | Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also limits fault placement to feeder lines of the selected types with outage history. |
 | Fault Type Filter (`faultTypeFilter`) | All Faults (`All`) | - | Map only. Shows only outages with this GridLAB-D fault code, for example `SLG-A`, `DLG-BC`, `LL-AB`, `TLG`, `OC-A`, `OC2-AB` or `OC3`. |
@@ -140,9 +144,26 @@ For an automatic threshold, take the natural logarithms of the **positive** dail
 
 A major-event day has a recorded daily SAIDI **strictly above** the threshold. Expand the list to see the dates and values. The adjusted rows remove the same dates from both cases and keep the full customer count. The timeline still groups outages by finish date. The all-years tables keep every day.
 
-The annual cost is the sum of the three rates multiplied by sustained customer interruptions, sustained customer-hours and momentary customer interruptions, respectively. All rates must be nonnegative. Unspecified rates count as zero once a rate is entered. With all rates blank, dollar amounts are hidden. Avoided cost is the recorded estimate minus the FLISR estimate.
+With **Flat rates**, the annual cost is the sum of the three rates multiplied by sustained customer interruptions, sustained customer-hours and momentary customer interruptions, respectively. All rates must be nonnegative. Unspecified rates count as zero once a rate is entered. With all rates blank, dollar amounts are hidden. Avoided cost is the recorded estimate minus the FLISR estimate.
 
 For example, at $5 per sustained interruption and $8 per customer-hour, an hour-long outage affecting two customers costs $26. Restoring one of the two immediately avoids $13. These are estimated customer costs. They exclude switching expenses and capital costs.
+
+### ICE / LBNL interruption cost estimates
+
+With **ICE / LBNL VoS estimates**, the model values each customer interruption with the estimated cost per event from Table ES-1 (page xii) of *Updated Value of Service Reliability Estimates for Electric Utility Customers in the United States*, Lawrence Berkeley National Laboratory report LBNL-6941E, January 2015 (https://www.osti.gov/servlets/purl/1172643). The report presents its model as the basis for the 2015 update of the Interruption Cost Estimate (ICE) Calculator. The costs are in 2013 dollars and are averages weighted by season and time of day.
+
+| Customer class | Momentary | 30 minutes | 1 hour | 4 hours | 8 hours | 16 hours |
+|---|---:|---:|---:|---:|---:|---:|
+| Medium and large C&I (over 50,000 kWh/year) | $12,952 | $15,241 | $17,804 | $39,458 | $84,083 | $165,482 |
+| Small C&I (under 50,000 kWh/year) | $412 | $520 | $647 | $1,880 | $4,690 | $9,055 |
+| Residential | $3.9 | $4.5 | $5.1 | $9.5 | $17.2 | $32.4 |
+
+1. **Duration.** The report treats a momentary interruption as 5 minutes. Momentary interruptions (at or below the sustained threshold) and sustained interruptions of 5 minutes or less take the momentary cost. Between 5 minutes and 16 hours, the cost is interpolated linearly in hours between the table's durations. The report truncates its estimates at 16 hours and does not cover interruptions of 24 hours or more, so a longer interruption keeps the 16-hour cost. The page counts these interruptions, because their cost is likely understated.
+2. **Customer class.** The outage file and the feeder do not say which class each meter belongs to. Each customer interruption therefore takes the share-weighted average of the three class costs. For example, with 80% residential and 20% small C&I customers, a 1-hour interruption costs 0.8 × $5.1 + 0.2 × $647 = $133.48 per customer.
+3. **Dollar year.** Every cost is multiplied by the dollar-year multiplier. The default of 1 reports 2013 dollars.
+4. **Total.** The recorded cost is the sum over interruptions of the number of affected customers times the cost per customer. The FLISR cost uses the customers left without service after switching. Avoided cost is the difference.
+
+The page labels these costs as estimates and states the method, the class shares, the multiplier and any replaced tables.
 
 ### FLISR comparison
 
@@ -171,7 +192,8 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 
 ## Assumptions and Limitations
 
-- The dollar comparison depends on the supplied rates. It excludes synthetic faults.
+- The dollar comparison depends on the supplied rates or on the LBNL averages. It excludes synthetic faults. The LBNL costs are national averages from surveys that 10 utilities fielded between 1989 and 2012, with no data from the Northeast or mid-Atlantic. They are not appropriate for resilience planning or outages of a day or more. Prefer your own utility's survey values when you have them.
+- ICE costs use one customer mix for every interruption. They do not use the season, time of day or region of each outage, or the size of each customer.
 - Number of Customers is entered by hand. It is not counted from the feeder.
 - The indices and the major-event screen assume complete reporting within the study period and one constant customer count. The default period assumes the file covers every day of its first and last years. Set the period to the days the file really covers before using the results for regulatory reporting.
 - The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.

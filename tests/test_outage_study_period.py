@@ -130,18 +130,21 @@ class StudyPeriodTests(unittest.TestCase):
             folder = Path(tmp, 'model')
             model.new(str(folder))
             saved = json.loads((folder / 'allInputData.json').read_text())
-            for key in [key for key in saved if key.startswith('study')]:
+            for key in [key for key in saved if key.startswith(('study', 'ice')) or key == 'costMethod']:
                 del saved[key]
             saved.update(numberOfCustomers='2', sustainedCost='5')
             outages(rows).to_csv(folder / saved['outageDataFileName'], index=False)
             with patch.object(geo, 'omdGeoJson', return_value={'features': []}):
                 out = model.work(str(folder), saved)
         self.assertTrue(out['reliability']['period']['default'])
+        self.assertEqual(out['reliability']['annual']['costMethod'], 'flat')
         self.assertEqual(out['reliability']['annual']['allDays']['recorded']['cost'], 10)
         page = model.template.render(allInputDataDict=saved, allOutputDataDict=out, modelStatus='finished')
         self.assertRegex(page, r'name="studyStart"[^>]*value=""')
+        self.assertIn('<option value="flat">Flat rates</option>', page)
+        self.assertNotIn('<option value="ice" selected', page)
         # Outputs saved before this change have no period, report days or cost method.
-        for key in ('reportDays', 'yearDays', 'provisional'):
+        for key in ('reportDays', 'yearDays', 'provisional', 'costMethod'):
             del out['reliability']['annual'][key]
         del out['reliability']['period']
         page = model.template.render(allInputDataDict=saved, allOutputDataDict=out, modelStatus='finished')
