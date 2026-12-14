@@ -79,6 +79,23 @@ class ImportAliasTests(unittest.TestCase):
                     self.assertIs(getattr(sys.modules[package], name), current)
                 self.assertEqual(again, [])
 
+    def test_two_old_names_of_one_module_imported_at_once_keep_its_spec(self):
+        # Two threads can each import an old name of storagePeakShave. Both can read its spec before the
+        # import system sets either alias's spec on it, and both restore a spec afterwards.
+        finder = next(f for f in sys.meta_path if isinstance(f, _aliases._AliasFinder))
+        current = importlib.import_module('omf.models.storagePeakShave')
+        spec = current.__spec__
+        self.addCleanup(setattr, current, '__spec__', spec)
+        aliases = [finder.find_spec(f'omf.models.{name}') for name in ('storageArbitrage', 'storageDeferral')]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', DeprecationWarning)
+            modules = [finder.create_module(alias) for alias in aliases]
+        for module, alias in zip(modules, aliases):
+            module.__spec__ = alias  # The import system does this after create_module().
+        for module in modules:
+            finder.exec_module(module)
+        self.assertIs(current.__spec__, spec)
+
     def test_aliases_share_attributes_and_patches(self):
         forget('omf.feeder')
         with warnings.catch_warnings():

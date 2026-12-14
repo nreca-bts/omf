@@ -49,6 +49,9 @@ MOVED = {
 # The import system and this module add frames between the warning and the line that used the old name.
 _SKIPPED_MODULES = (__name__, 'importlib', 'importlib._bootstrap', 'importlib._bootstrap_external')
 
+# Each current module's own spec, by module name, restored after an import through an old name.
+_OWN_SPECS = {}
+
 
 def message(old):
 	''' Explain where an old module name went. '''
@@ -88,11 +91,13 @@ class _AliasFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 		_warn(spec.name)
 		module = importlib.import_module(MOVED[spec.name])
 		# The import system gives the module this alias's spec next. Keep the module's own spec to restore.
-		spec.loader_state = module.__spec__
+		# Another thread may be importing another old name of the same module, so its spec can be that alias's.
+		if not isinstance(getattr(module.__spec__, 'loader', None), _AliasFinder):
+			_OWN_SPECS[module.__name__] = module.__spec__
 		return module
 
 	def exec_module(self, module):
-		module.__spec__ = module.__spec__.loader_state
+		module.__spec__ = _OWN_SPECS[module.__name__]
 
 	def get_code(self, fullname):
 		# python -m asks for code to run. Running a module needs its current name.
