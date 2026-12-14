@@ -80,10 +80,10 @@ The Load Classes File is a CSV with a header row and one row per existing load:
 | Column | Description |
 | --- | --- |
 | `load` | The load's name in the circuit, as the circuit editor shows it. Case does not matter. Each load may appear once. |
-| `class` | `residential`, `commercial`, `industrial`, `other` or `unclassified` (the default class). For a row with a growth rate, the name of a large-load class instead: up to 40 letters, digits, spaces and `- _ . & ( ) /` characters, other than those five names. |
+| `class` | `residential`, `commercial`, `industrial`, `other` or `unclassified` (the default class). For a row with a growth rate, the name of a large-load class instead: up to 40 letters, digits, spaces and `- _ . & ( ) /` characters, other than those five names and `mixed`, which the map uses for a bus whose loads are in different classes. |
 | `growth` | Optional. Leave it blank to use the class's rate from the page. A number (%/yr, at least -100) makes the load part of the large-load class named in its class column, at this rate through the CWP. Loads that share a large-load class must share its rate. |
 
-The model checks the whole file before it solves anything. It stops with a message that names the problem when the header lacks `load` or `class`, a row has no load name or class, a load is not in the circuit (it lists up to ten such names), a load appears twice, a class is not one of the five names and has no rate, a rate is not a number of at least -100, a large-load name is one of the five class names or uses other characters, or one large-load class has two rates.
+The model checks the whole file before it solves anything. It stops with a message that names the problem when the header lacks `load` or `class`, a row has no load name or class, a load is not in the circuit (it lists up to ten such names), a load appears twice, a class is not one of the five names and has no rate, a rate is not a number of at least -100, a large-load name is one of the five class names or `mixed`, or uses other characters, or one large-load class has two rates.
 
 ### How loads get a class
 

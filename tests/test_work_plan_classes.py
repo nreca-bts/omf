@@ -202,6 +202,7 @@ class BadInputTests(StudyFolder):
                 ('load,class\nload_1003,farm\n', 'Load load_1003 has the class farm. Use residential, commercial'),
                 ('load,class,growth\nload_1003,commercial,5\n', 'its own growth rate, so its class needs a name of its own'),
                 ('load,class,growth\nload_1003,<b>Mill</b>,5\n', 'its own growth rate, so its class needs a name of its own'),
+                ('load,class,growth\nload_1003,MIXED,5\n', 'its own growth rate, so its class needs a name of its own'),
                 ('load,class,growth\nload_1003,Mill,fast\n', 'growth must be a number of at least -100'),
                 ('load,class,growth\nload_1003,Mill,-101\n', 'growth must be a number of at least -100'),
                 ('load,class,growth\nload_1003,Mill,5\nload_1004,mill,6\n', 'The large-load class Mill has more than one growth rate')]:

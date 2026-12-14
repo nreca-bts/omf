@@ -32,8 +32,10 @@ DEFAULT_CLASS = 'Unclassified'
 # (omf/scratch/gridlabClassReference.py), counting A (agricultural) as other. EPRI's ckt5
 # test circuit numbers its loads this way: class=1 loads use its residential load shape, class=2 its commercial ones.
 DSS_CLASS_NUMBERS = {1: 'Residential', 2: 'Commercial', 3: 'Industrial', 4: 'Other'}
-# A large-load class name appears in tables, a CSV and the map legend.
+# A large-load class name appears in tables, a CSV and the map legend. The map's growth class coloring labels a bus with loads in
+# different classes Mixed, so no class may take that name.
 LARGE_LOAD_CLASS = re.compile(r'\w[\w .&()/-]{0,39}')
+MIXED_CLASS = 'Mixed'
 
 def isPrimary(baseVolts):
 	''' True for a distribution primary bus (1 kV to 35 kV class), given its line-to-neutral base in volts. '''
@@ -286,9 +288,9 @@ def readLoadClasses(text, feederLoads):
 			rate = math.nan
 		if not math.isfinite(rate) or rate < -1:
 			raise ValueError(f'Load {load}: growth must be a number of at least -100 (%/yr).')
-		if label.lower() in standard or not LARGE_LOAD_CLASS.fullmatch(label):
+		if label.lower() in standard or label.lower() == MIXED_CLASS.lower() or not LARGE_LOAD_CLASS.fullmatch(label):
 			raise ValueError(f'Load {load} has its own growth rate, so its class needs a name of its own: up to 40 letters, digits, spaces and '
-				'- _ . & ( ) / characters, other than residential, commercial, industrial, other or unclassified.')
+				'- _ . & ( ) / characters, other than residential, commercial, industrial, other, unclassified or mixed.')
 		label = spelling.setdefault(label.lower(), label)
 		if rates.setdefault(label, rate) != rate:
 			raise ValueError(f'The large-load class {label} has more than one growth rate. Give each rate its own class name.')
@@ -329,7 +331,7 @@ def classColoring(omdTree, loadClasses):
 	for name, cls, rate in loadClasses:
 		if name.lower() in parents:
 			buses[parents[name.lower()]].add((cls, rate))
-	return [list(row) for row in loadClasses] + [[bus, *next(iter(found))] if len(found) == 1 else [bus, 'Mixed', ''] for bus, found in buses.items()]
+	return [list(row) for row in loadClasses] + [[bus, *next(iter(found))] if len(found) == 1 else [bus, MIXED_CLASS, ''] for bus, found in buses.items()]
 
 def violationMap(modelDir, omdName, first, loadClasses=None):
 	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files.
