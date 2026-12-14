@@ -135,6 +135,14 @@ test('a switch-aware trace includes an open device but does not cross it', () =>
     assert.ok(names(graph.trace(f.source, 'downstream', { respectSwitches: true })).has('load'))
 })
 
+test('a switch-aware trace works with the feeder metadata feature in the graph', () => {
+    // Every editor graph holds the "omd" feature, which has no treeProps. A browser run found that the first version of the trace failed on it.
+    const [graph, f] = feeder()
+    graph.insertObservable(new Feature({ type: 'Feature', geometry: { type: 'Point', coordinates: [null, null] },
+        properties: { treeKey: 'omd', attachments: {}, syntax: 'GLM' } }))
+    assert.deepEqual(names(graph.trace(f.source, 'downstream', { respectSwitches: true })), new Set(['source', 'line1', 'mid', 'sw']))
+})
+
 test('a switch-aware trace stops at a line that an OpenDSS command opens', () => {
     const [graph, f] = feeder()
     f.sw.setProperty('status', 'CLOSED')

@@ -71,6 +71,10 @@ function getOpenDssElements(features) {
     const normallyOpen = new Set();
     const target = name => String(name ?? '').trim().toLowerCase();
     for (const feature of features) {
+        // - The feeder's "omd" feature holds metadata and has no treeProps
+        if (!feature.hasProperty('treeProps', 'meta')) {
+            continue;
+        }
         const props = feature.getProperties('treeProps');
         const object = String(props.object ?? '').trim().toLowerCase();
         if (object === '!cmd') {
