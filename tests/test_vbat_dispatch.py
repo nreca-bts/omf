@@ -76,6 +76,11 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(out['minPowerSeries'][:2], [-1, -1])
         self.assertEqual(out['maxPowerSeries'][:2], [4, 4])
 
+    def test_saved_reserved_charge_hours_no_longer_block_charging(self):
+        # Fleet inputs saved by earlier derUtilityCost runs list reservedChargeHours. They still run, without the limit.
+        out, _ = self.dispatch([10] * 8760, [0] * 8760, limits=(4, 1), reservedChargeHours=[0, 1])
+        self.assertEqual(out['minPowerSeries'][:3], [-1, -1, -1])
+
     def test_no_negative_demand_charge_for_net_exports(self):
         load = [-2] * 8760
         load[744] = 3
