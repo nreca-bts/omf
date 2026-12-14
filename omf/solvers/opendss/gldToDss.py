@@ -237,13 +237,16 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 		dssFile.write('\n'.join(out) + '\n')
 	return busOf
 
-def solarPower(solar, inverter):
+def solarPower(solar, inverter, weather=None):
 	''' The complex power (VA) that GridLAB-D 4.0 gives the GridLAB-D solar object solar through inverter, its parent, at its first time step with
 	no climate object, the value gldTreeToDss takes as the inverter's VA_Out. GridLAB-D's static weather is 92.902 W/sf of direct, diffuse and
 	ground-reflected sun at 59 F; shading_factor scales the direct part, and tilt_angle, in degrees, is taken as radians, as GridLAB-D does. The
 	panel's size (its area, or else its rated_power), efficiency, temperature coefficient, derating and soiling, and the inverter's efficiency and
 	power_factor follow, with GridLAB-D's defaults. Only a solar object with the DEFAULT orientation and solar_power_model, under an inverter of a
-	type other than FOUR_QUADRANT in CONSTANT_PF mode, has this output. '''
+	type other than FOUR_QUADRANT in CONSTANT_PF mode, has this output.
+	weather, when given, is a climate object's reading at one moment: {'direct', 'diffuse', 'global': W/sf, 'temperature': F, 'reflectivity':
+	its ground_reflectivity}. With a climate object, GridLAB-D 4.0 takes the panel's insolation as shading_factor * direct normal + diffuse
+	horizontal + global horizontal * (1 - cos(tilt)) * reflectivity / 2, with the tilt in degrees, and the climate's temperature as ambient. '''
 	if (solar.get('orientation', 'DEFAULT').upper() != 'DEFAULT' or solar.get('solar_power_model', 'DEFAULT').upper() not in ('DEFAULT', 'BASEEFFICIENT')
 		or inverter.get('inverter_type', 'PWM').upper() == 'FOUR_QUADRANT' or inverter.get('generator_mode', 'CONSTANT_PF').upper() != 'CONSTANT_PF'):
 		raise ValueError(f"Solar {solar.get('name')} has no static output: that needs the DEFAULT orientation and solar_power_model, and an inverter "
@@ -253,8 +256,14 @@ def solarPower(solar, inverter):
 		'THIN_FILM_GA_AS': 0.3, 'CONCENTRATOR': 0.15}.get(panel, 0.1)
 	perDegree = _num(solar, 'Pmax_temp_coeff') or {'SINGLE_CRYSTAL_SILICON': -0.00437, 'MULTI_CRYSTAL_SILICON': -0.00416,
 		'AMORPHOUS_SILICON': 0.1745}.get(panel, 0.0) / 33.8
-	sun = 92.902 * _num(solar, 'shading_factor', default=1.0) + 92.902 + 92.902 * (1 - math.cos(_num(solar, 'tilt_angle', default=45.0))) * 0.2 / 2
-	module = 59 + (_num(solar, 'NOCT', default=118.4) - 68) / 74.32 * sun # Degrees F.
+	if weather is None:
+		sun = 92.902 * _num(solar, 'shading_factor', default=1.0) + 92.902 + 92.902 * (1 - math.cos(_num(solar, 'tilt_angle', default=45.0))) * 0.2 / 2
+		ambient = 59
+	else:
+		sun = (_num(solar, 'shading_factor', default=1.0) * weather['direct'] + weather['diffuse']
+			+ weather['global'] * (1 - math.cos(math.radians(_num(solar, 'tilt_angle', default=45.0)))) * weather['reflectivity'] / 2)
+		ambient = weather['temperature']
+	module = ambient + (_num(solar, 'NOCT', default=118.4) - 68) / 74.32 * sun # Degrees F.
 	rated = 92.902 * efficiency * _num(solar, 'area', 'sf') or _num(solar, 'rated_power', 'W')
 	dc = rated * sun / 92.902 * (1 + perDegree * (module - 77)) * _num(solar, 'derating', default=0.95) * _num(solar, 'soiling', default=0.95)
 	ac = dc * (_num(inverter, 'inverter_efficiency') or (0.9 if inverter.get('inverter_type', 'PWM').upper() == 'PWM' else 0.8))
