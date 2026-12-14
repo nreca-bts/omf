@@ -4,6 +4,7 @@ analyses.
 """
 
 import sys, os, subprocess, platform, re, datetime, shutil, traceback, math, time, tempfile, json, csv
+import importlib.metadata
 from os.path import join as pJoin
 from pathlib import Path
 from copy import deepcopy
@@ -13,13 +14,61 @@ import omf
 from omf.solvers.gridlabd import feeder
 
 _GRIDLABD_AUTO_INSTALL_ENV = "OMF_GRIDLABD_AUTO_INSTALL"
+_GRIDLABD_ENV = "OMF_GRIDLABD"
+_PACKAGE_RUNNER = pJoin(os.path.dirname(os.path.abspath(__file__)), "packageRunner.py")
 _gridlabd_install_checked = False
+_logged_commands = set()
 
 def _gridlabd_on_path():
 	"""
 	Internal helper for gridlabd on path processing.
 	"""
 	return shutil.which("gridlabd") is not None
+
+def _packageVersion():
+	''' The version of the installed gridlabd Python package, or None. Only versions 6 and later have the library interface that
+	packageRunner uses; PyPI's 1.0 pre-releases do not. This reads the package's metadata and does not import it. '''
+	try:
+		version = importlib.metadata.version("gridlabd")
+	except importlib.metadata.PackageNotFoundError:
+		return None
+	major = version.split(".")[0]
+	return version if major.isdigit() and int(major) >= 6 else None
+
+def gridlabdCommand():
+	''' Return (command, description): the arguments that start GridLAB-D, to which a run adds its own, and a description of that
+	GridLAB-D for logs. The first of these that applies chooses it:
+	1. The OMF_GRIDLABD environment variable: "pip" for the gridlabd Python package, or else a gridlabd executable's path or name.
+	2. A gridlabd executable on PATH, such as the GridLAB-D 4.0 that OMF's bundled installers provide. Every existing install runs
+	   this one, so installing the Python package later, on purpose or as another package's dependency, changes no results.
+	3. The gridlabd Python package (GridLAB-D 6), through packageRunner, for an install with no gridlabd command.
+	4. "gridlabd", which fails with an error that names it. '''
+	choice = os.environ.get(_GRIDLABD_ENV, "").strip()
+	if choice.lower() == "pip":
+		version = _packageVersion()
+		if not version:
+			raise RuntimeError(f"{_GRIDLABD_ENV} is pip, but the gridlabd Python package, version 6 or later, is not installed. "
+				"Install it with: python -m pip install 'gridlabd>=6'")
+		return [sys.executable, _PACKAGE_RUNNER], f"GridLAB-D {version} (gridlabd Python package)"
+	if choice:
+		return [choice], f"{choice} (from {_GRIDLABD_ENV})"
+	found = shutil.which("gridlabd")
+	if found:
+		return ["gridlabd"], found
+	version = _packageVersion()
+	if version:
+		return [sys.executable, _PACKAGE_RUNNER], f"GridLAB-D {version} (gridlabd Python package)"
+	return ["gridlabd"], "gridlabd (not found)"
+
+def gridlabdVersion():
+	''' The first line that the GridLAB-D gridlabdCommand chooses prints for --version, such as "GridLAB-D 4.0.0-0 (:0) 64-bit
+	LINUX RELEASE", or the error. This starts GridLAB-D once. '''
+	try:
+		command, _ = gridlabdCommand()
+		result = subprocess.run(command + ["--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+		return result.stdout.strip().splitlines()[0] if result.stdout.strip() else f"exit status {result.returncode}"
+	except Exception as error:
+		return f"{type(error).__name__}: {error}"
 
 def _run_gridlabd_installer(command):
 	"""
@@ -49,7 +98,8 @@ def _install_gridlabd_if_missing():
 	_gridlabd_install_checked = True
 	if os.environ.get(_GRIDLABD_AUTO_INSTALL_ENV, "1").lower() in ("0", "false", "no"):
 		return
-	if _gridlabd_on_path():
+	# An explicit choice or the Python package needs no system install.
+	if _gridlabd_on_path() or os.environ.get(_GRIDLABD_ENV, "").strip() or _packageVersion():
 		return
 	installers = pJoin(os.path.dirname(__file__), "..", "..", "deployment", "installers")
 	system = platform.system()
@@ -207,12 +257,6 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 	ownedMarker = None
 	pid = ''
 	try:
-		#Runs standard gridlabd binary if binary is not specified, runs gldBinary parameter path if specified. 
-		#gldBinary must be path to binary
-		if gldBinary is None:
-			binaryName = "gridlabd"
-		else:
-			binaryName = str(gldBinary)
 		# Create a running directory and fill it, unless we've specified where we're running.
 		if not workDir:
 			workDir = temporary.name if temporary else tempfile.mkdtemp()
@@ -239,10 +283,18 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"
 		with open(pJoin(workDir, glmName),'w') as glmFile:
 			glmFile.write(glmString)
+		# gldBinary, the path to a gridlabd executable, overrides the GridLAB-D that gridlabdCommand chooses.
+		if gldBinary is None:
+			command, description = gridlabdCommand()
+		else:
+			command, description = [str(gldBinary)], str(gldBinary)
+		if description not in _logged_commands:
+			_logged_commands.add(description)
+			print("GridLAB-D runs use", description)
 		# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!) 
 		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr:
 			# MAYBEFIX: turn standerr WARNINGS back on once we figure out how to supress the 500MB of lines gridlabd wants to write...
-			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
+			proc = subprocess.Popen(command + ['-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
 			pid = str(proc.pid)
 			marker.write_text(pid)
 		returnCode = proc.wait()
@@ -363,7 +415,7 @@ def _tests():
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	print("Full path to Gridlab executable we're using:", _addGldToPath())
+	print("GridLAB-D we're using:", gridlabdCommand()[1], "-", gridlabdVersion())
 	print("Testing string cleaning.")
 	strTestCases = [
 		("+954.877", 954.877),
