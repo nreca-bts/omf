@@ -56,8 +56,12 @@
 				<input type="text" id="baseYear" name="baseYear" value="{{allInputDataDict.baseYear}}" pattern="^\d{4}$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Load Growth (%/yr)<span class="classic">Yearly peak growth from your RUS-approved load forecast (power requirements study). Every load grows by it.</span></label>
+				<label class="tooltip">Load Growth (%/yr)<span class="classic">Yearly growth of the feeder's existing loads. This rate continues after the CWP unless you enter a long-range rate.</span></label>
 				<input type="text" id="loadGrowth" name="loadGrowth" value="{{allInputDataDict.loadGrowth}}" pattern="^-?\d+\.?\d*$" required="required"/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="longRangeGrowth">Long-Range Growth (%/yr)<span class="classic">Annual growth of existing loads after the final CWP year. Enter 0 to hold the CWP peak or leave blank to continue the original rate.</span></label>
+				<input type="number" id="longRangeGrowth" name="longRangeGrowth" value="{{allInputDataDict.get('longRangeGrowth', '')}}" min="-100" step="any" placeholder="Same as Load Growth"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">CWP Years<span class="classic">Years covered by the construction work plan. RUS: typically 4 (7 CFR 1710.251).</span></label>
@@ -109,6 +113,25 @@
 				<label class="tooltip">Regulator ($ each)<span class="classic">Installed cost of a voltage regulator bank.</span></label>
 				<input type="text" id="regulatorCost" name="regulatorCost" value="{{allInputDataDict.regulatorCost}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Construction Schedule and Budget</p>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="constructionYears">Years per Project<span class="classic">Spread each project's base cost evenly over this many years ending in the year needed. Spending begins no earlier than the year after the base year.</span></label>
+				<input type="number" id="constructionYears" name="constructionYears" value="{{allInputDataDict.get('constructionYears', '1')}}" min="1" step="1" required/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="costEscalation">Cost Escalation (%/yr)<span class="classic">Annual change in unit costs from the base year to each payment year. Enter 0 for constant prices.</span></label>
+				<input type="number" id="costEscalation" name="costEscalation" value="{{allInputDataDict.get('costEscalation', '0')}}" step="any" required/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="discountRate">Discount Rate (%/yr)<span class="classic">Nominal annual rate for discounting year-end spending back to the base year.</span></label>
+				<input type="number" id="discountRate" name="discountRate" value="{{allInputDataDict.get('discountRate', '0')}}" step="any" required/>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="annualBudget">Annual Budget ($)<span class="classic">Compare each year's spending with this fixed annual amount. The model reports funding gaps without moving projects. Leave blank to skip the comparison.</span></label>
+				<input type="number" id="annualBudget" name="annualBudget" value="{{allInputDataDict.get('annualBudget', '')}}" min="0" step="1" placeholder="Optional"/>
+			</div>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -121,6 +144,14 @@
 	{{ outputTable('summary') }}
 	<p class="reportTitle">First-Pass Projects</p>
 	{{ outputTable('project', scroll=True) }}
+	{% if allOutputDataDict.get('fundingValues') %}
+	<p class="reportTitle">Funding by Payment Period</p>
+	{{ outputTable('funding') }}
+	{% endif %}
+	{% if 'constructionValues' in allOutputDataDict %}
+	<p class="reportTitle">Annual Construction Spending</p>
+	{{ outputTable('construction', scroll=True) }}
+	{% endif %}
 	<p class="reportTitle">Cost by RUS Construction Code</p>
 	{{ outputTable('code') }}
 	{% if allOutputDataDict['violationMap'] %}

@@ -17,7 +17,7 @@ The feeder must be a GridLAB-D-style circuit with:
 * `meter` or `triplex_meter` objects, and
 * at least one closed switch, connected to the substation.
 
-An individually operated switch remains connected while any of its installed phases is closed. A fully open switch is skipped. It requires a GridLAB-D feeder with a path from the substation to every collector. The analysis uses circuit connectivity and runs no power flow.
+Numbered GridLAB-D equipment such as `meter:42` and references to those objects are supported. The model uses initial device states. A banked switch, recloser or sectionalizer opens when a majority of its phases start open. An individually operated device remains connected while any installed phase is closed. The analysis excludes devices marked open and fuses with every installed phase blown. Each collector needs a path to the substation. The analysis uses circuit connectivity and runs no power flow.
 
 The model generates a communications network as follows:
 Fiber is created between the substation and switches, following the grid (the path with the fewest circuit connections from the substation to each collector).
@@ -104,5 +104,6 @@ The Extend Mesh and Decrease Mesh buttons show or hide mesh-level outlines. The 
 
 * The analysis is a worst case in which every meter transmits at the specified rate at the same time. Latency, protocols, mesh hopping and RF range are not modeled.
 * Fiber cost assumes that lengths without explicit units represent feet.
-* Feeders without a SWING or SWING_PQ node, without a closed switch, or with a switch not reachable from the substation, and OpenDSS-syntax circuits, cause an error.
+* Supply finite geographic coordinates. If any position is outside longitude and latitude bounds, the legacy projection assumes the entire feeder uses NAD83 / Kansas South (EPSG:26978) in meters. Schematic layouts can give misleading RF assignments.
+* Feeders without a meter, without a SWING or SWING_PQ node, without a closed switch, or with a switch not reachable from the substation, and OpenDSS-syntax circuits, cause an error.
 * Changes made in the Communications Map are not reflected in the status and cost results on the model page. Running the model again regenerates the `.omc` file from the feeder and overwrites any saved map edits.

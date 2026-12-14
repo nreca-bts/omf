@@ -8,7 +8,7 @@ the distributed grid, developed by LBNL.
 
 import json
 from pathlib import Path
-from shutil import copy2, copytree, rmtree
+from shutil import copy2, rmtree
 import pandas as pd
 import datetime
 from omf.models import __neoMetaModel__
@@ -19,6 +19,16 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The cyberInverters model shows the impacts of inverter hacks on a feeder including system voltages, regulator actions, and capacitor responses."
 hidden = True
+
+_FEEDER = 'ieee-37-lbl'
+_POLICY = 'ieee-37-imbalance-policy-2023-02'
+_LEGACY_POLICY = 'policy_ieee37_imbalance_sample_feb2023'
+# PyCIGAR requires these exact names inside the selected policy directory.
+_POLICY_FILES = {
+    'ars-normalizer.csv': 'ARS_normalizer.csv',
+    'ars-first-layer-weights.csv': 'ARS_pycigar_theta1.csv',
+    'ars-second-layer-weights.csv': 'ARS_pycigar_theta2.csv',
+}
 
 
 def work(model_dir, input_dict):
@@ -31,7 +41,8 @@ def work(model_dir, input_dict):
     (Path(model_dir) / 'pycigar_outputs').mkdir(parents=True, exist_ok=True)
     # - Could use dssConvert.treeToDss(0) to convert the omd into a dss file (see commit #dce8c7f)
     # - TODO: if we allow the user to upload their own feeder, remove these two lines
-    copy2(Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / 'ieee37busdata' / 'ieee37_LBL.dss', Path(model_dir) / 'pycigar_inputs' / f'{input_dict["feederName1"]}.dss')
+    copy2(Path(omf.omfDir, 'static', 'examples', 'pycigar', 'ieee-37', _FEEDER + '.dss'),
+          Path(model_dir, 'pycigar_inputs', input_dict['circuitFilename']))
 
     # - Adjust the user's input arguments or raise an error due to invalid user arguments
     # - The 'start' argument to pycigar.main() must be >= 50
@@ -44,8 +55,10 @@ def work(model_dir, input_dict):
     duration = int(input_dict['duration'])
     if duration < 0:
         raise ValueError()
-    # - We read the user's uploaded load_solar_data.csv to determine its length
+    # - Determine the duration of the uploaded load and solar profiles.
     df = pd.read_csv(Path(model_dir) / input_dict['loadSolarDataFileName'])
+    if start >= len(df):
+        raise ValueError('The simulation entry point must be before the end of the time-series data.')
     if start + duration > len(df):
         duration = len(df) - start
     run_pycigar(model_dir, input_dict, start, duration, df)
@@ -119,18 +132,19 @@ def run_pycigar(model_dir, input_dict, start, duration, df):
     #percentage_hack = int(input_dict['percentageHack'])
     #if percentage_hack < 0 or percentage_hack > 100:
     #    raise ValueError()
-    # - The 'policy' argument to pycigar.main() should be None or a path to pycigar_inputs/policy_ieee37_imbalance_sample_feb2023
-    #   - Currently, there is only one possible defense policy definition
-    if input_dict['defenseAgent'] == 'None':
+    agent = input_dict['defenseAgent']
+    if agent == 'None':
         policy = None
-    elif input_dict['defenseAgent'] == 'policy_ieee37_imbalance_sample_feb2023':
-        policy = f'{model_dir}/pycigar_inputs/{input_dict["defenseAgent"]}'
-        copytree(
-            Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / input_dict['defenseAgent'],
-            Path(model_dir) / 'pycigar_inputs' / input_dict['defenseAgent'],
-            dirs_exist_ok=True)
+    elif agent in (_POLICY, _LEGACY_POLICY):
+        # Keep the policy identifier stored by an existing study.
+        destination = Path(model_dir, 'pycigar_inputs', agent)
+        destination.mkdir(parents=True, exist_ok=True)
+        source = Path(omf.omfDir, 'static', 'examples', 'pycigar', _POLICY)
+        for filename, runtime_name in _POLICY_FILES.items():
+            copy2(source / filename, destination / runtime_name)
+        policy = str(destination)
     else:
-        raise ValueError()
+        raise ValueError('Unknown PyCIGAR defense policy.')
     # - The attack files are optional: pass None for each one that is not stored
     # TODO: test training functionality
     # TODO: make it possible to re-train a defense when 'TRAIN' is selected and so is one of the pre-trained defenses
@@ -305,21 +319,20 @@ def new(model_dir):
     # - By convention, we use a try-except block to fail model creation instead of raising an internal exception on the server
     try:
         # - omf files
-        omd_prefix = 'ieee37_LBL'
         defaultInputs = {
             'simStartDate': '2019-07-01T00:00:00Z',
             'duration': '2000',                                             # - Max value for the default CSV is 14400
             'durationUnits': 'seconds',
             'start': '50',
-            'feederName1': omd_prefix,
-            'circuitFilename': f'{omd_prefix}.dss',
-            'loadSolarFilename': 'load_solar_data.csv',
+            'feederName1': _FEEDER,
+            'circuitFilename': _FEEDER + '.dss',
+            'loadSolarFilename': 'load-solar-two-batteries.csv',
             'loadSolarDataFileName': 'input_loadSolar.csv',
-            'breakpointsFilename': 'breakpoints.csv',
+            'breakpointsFilename': 'volt-var-breakpoints-two-inverters.csv',
             'breakpointsDataFileName': 'input_breakpoints.csv',
-            'miscInputsFilename': 'misc_inputs.csv',
+            'miscInputsFilename': 'simulation-parameters-ten-percent-solar.csv',
             'miscInputsDataFileName': 'input_miscInputs.csv',
-            'deviceInputsFilename': 'device_inputs.txt',
+            'deviceInputsFilename': 'two-battery-controls.txt',
             'deviceInputsDataFileName': 'input_deviceInputs.txt',
             'batteryStatus': 'True',
             'batteryVVC': 'True',
@@ -331,7 +344,7 @@ def new(model_dir):
             #'hackStart': '100',
             #'hackEnd': '700',
             #'percentageHack': '40',
-            'defenseAgentNames': 'policy_ieee37_imbalance_sample_feb2023',  # - A list of possible defense agents
+            'defenseAgentNames': _POLICY,
             'attackNodeDataFileName': 'input_attackNode.csv',              # - The attack files are optional, with no default
             'attackSwitchDataFileName': 'input_attackSwitch.csv',
             'attackDeviceDataFileName': 'input_attackDevice.csv',
@@ -339,16 +352,36 @@ def new(model_dir):
         }
         # - redteam_addon_parser_V3.py files
         neometamodel_was_created = __neoMetaModel__.new(model_dir, defaultInputs, files={
-            'loadSolarDataFileName': 'pyCIGAR/ieee37busdata/load_solar_data.csv',
-            'breakpointsDataFileName': 'pyCIGAR/ieee37busdata/breakpoints.csv',
-            'miscInputsDataFileName': 'pyCIGAR/ieee37busdata/misc_inputs.csv',
-            'deviceInputsDataFileName': 'pyCIGAR/ieee37busdata/device_inputs.txt'})
+            'loadSolarDataFileName': 'pycigar/ieee-37/load-solar-two-batteries.csv',
+            'breakpointsDataFileName': 'pycigar/ieee-37/volt-var-breakpoints-two-inverters.csv',
+            'miscInputsDataFileName': 'pycigar/ieee-37/simulation-parameters-ten-percent-solar.csv',
+            'deviceInputsDataFileName': 'pycigar/ieee-37/two-battery-controls.txt'})
         # - Could grab <feederName1>.omd from publicFeeders/ instead
         # - Must copy the omd here to use the "Open Editor" button
-        copy2(Path(omf.omfDir) / 'static' / 'testFiles' / 'pyCIGAR' / 'ieee37busdata' / 'ieee37_LBL.omd', Path(model_dir) / f'{omd_prefix}.omd')
+        copy2(Path(omf.omfDir, 'static', 'examples', 'pycigar', 'ieee-37', _FEEDER + '.omd'),
+              Path(model_dir, _FEEDER + '.omd'))
     except:
         return False
     return neometamodel_was_created
+
+
+def _tests():
+    """Clip the simulation and chart windows together without requiring PyCIGAR."""
+    from unittest import TestCase
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / modelName
+        new(folder)
+        inputs = json.loads((folder / 'allInputData.json').read_text())
+        data = folder / inputs['loadSolarDataFileName']
+        data.write_text('load\n' + '1\n' * 53)
+        with patch(f'{__name__}.run_pycigar') as run, patch(f'{__name__}.format_output') as report:
+            work(folder, inputs)
+            assert run.call_args.args[2:4] == (50, 3)
+            report.assert_called_once_with(folder, inputs, 50, 3)
+            with TestCase().assertRaisesRegex(ValueError, 'entry point'):
+                work(folder, dict(inputs, start='53'))
+            run.assert_called_once()
 
 
 @neoMetaModel_test_setup

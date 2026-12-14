@@ -1,9 +1,42 @@
 ## Tests
-Every .py file shall define a _tests() function. Run one module's tests with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name).
+Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name).
 
-To run all the tests in the project, ```python /omf/omf/runAllTests.py```
+Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory.
 
 We run all tests on Linux, and smoke tests on Windows, on every push to master and every pull request using GitHub Actions. The macOS smoke tests run only when someone starts the workflow by hand (Actions, OMF Tests, Run workflow). Only the Linux tests can fail the OMF test summary check; Windows and macOS problems show as warnings. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
+
+## Static files and model inputs
+
+Flask serves the contents of `omf/static/` publicly. Keep private settings outside the repository. The service unit and bundled installers live in `omf/deployment/`.
+
+| Directory under `omf/static/` | What belongs there |
+| --- | --- |
+| `examples/<subject>/` | Model defaults, sample circuits and data that users can try. Use lowercase words separated by hyphens. Name the case, measurements or distinguishing conditions, as in `feeders/ieee-13-triplex.glm`. Reuse a shared input when several models need the same data. |
+| `data/` | Geographic, weather and transportation reference data used by the application. |
+| `publicFeeders/` | Circuits offered in the feeder picker. The file stem is the name users see. |
+| `templates/` | Starter networks, feeders and GridLAB-D schedule files. Keep names used in simulator includes. |
+| `js/`, `css/`, `images/` | OMF scripts, styles and images. The map editor keeps its versioned modules in `geoJsonMap/`. |
+| `vendor/` | Third-party assets, grouped by library and version. Preserve their internal file names and licenses. |
+
+Pass paths relative to `examples/` in the `files` argument to `__neoMetaModel__.new()`. OMF copies each example into the new study under its own input name. A study can therefore keep `input_demandCurve.csv` when the example changes. See the [model tutorial](Dev-~-How-to-Create-Your-First-Model-Type.md).
+
+Put automated Python checks in `tests/test_<subject>.py` and their private fixtures in `tests/fixtures/<subject>/`. Use `tests/fixtures/invalid-inputs/` for deliberate input errors. The feeder editor loads its browser tests only for an administrator on the editor’s `/test` route.
+
+Run `python -m unittest tests.test_static_assets tests.test_model_catalog` to check file names, browser links, templates and study creation.
+
+## Upgrading Plotly.js
+
+Ten model pages load the local `static/vendor/plotly/plotly-1.50.1.min.js` bundle. Keep `plotlyJson` writing ordinary arrays so a rollback can still read new runs. For saved figures, `parsePlotlyFigure` in `static/js/omf.js` decodes Plotly.py 6+ binary x/y vectors in memory. Leave `allOutputData.json` unchanged.
+
+| Model pages | What to compare before switching bundles |
+|---|---|
+| `hostingCapacity`, `hostingExpansion` | Check full figures for histogram counts, grouped bars, bus order, line overlays and hover units. |
+| `smartSwitching`, `outageCost` | Check both distribution subplots, stacked outage timelines, empty results and older trace lists with a separate layout. |
+| `restoration` | Test full figures and separate traces and layouts, including each microgrid's generation stack, outage incidence and histograms. |
+| `anomalyDetector` | Check the bar heights and outlier markers from trace lists without a layout. |
+| `derUtilityCost`, `wteFeasibility`, `microgridDesign`, `solarDisagg` | Pair each trace list with its layout. Check timestamps, stacked generation, secondary axes and optional scenario or meter plots. |
+
+Test a pinned local candidate alongside 1.50.1 using saved and fresh outputs. In Chromium, 4.1.1 dropped plain string chart and axis titles that 1.50.1 displayed. Both versions displayed `{text: "Power (kW)"}`. Normalize legacy titles on read before switching. Run `python -m unittest tests.test_plotly_json` and `node --test tests/plotlyFigure.test.cjs`, then compare rendered values, labels and print views offline on all ten pages. Switch the script paths together and retain the old bundle for rollback.
 
 ## Coding Style Guide
 
@@ -33,15 +66,17 @@ longDict = {
 
 **/omf/** - Packaging and installation files.
 
-**/omf/omf/** - Libraries used across multiple modules. Weather, geospatial, forecasting, transmission network conversion, etc. GridLAB-D's feeder, load modeling, and Milsoft and CYME conversion code is in /omf/omf/solvers/gridlabd/; the old omf.feeder-style imports are deprecated aliases.
+**/omf/omf/** - Shared libraries for geospatial analysis, anonymization and other tasks used by multiple models.
 
 **/omf/web.py** - The web server code. Each function maps a url (e.g. omf.coop/listAnalayses) to python code that generates the result.
 
 **/omf/omf/templates** - HTML templates for shared interfaces e.g. the home screen, the login screen, the circuit editor.
 
-**/omf/omf/static** - Static files served by the web server, test files, CSS, and javascript libraries.
+**/omf/omf/static/** - Flask serves OMF scripts from `js/`, styles from `css/`, images from `images/` and versioned third-party libraries from `vendor/`. The distribution and transmission editors use different jQuery versions. Declare their scripts, styles and images through `templates/viewerAssets.html` so Flask links to the same assets that `_viewer.py` embeds in standalone HTML. Check both exports with `python -m unittest tests.test_solver_packages`.
 
-**/omf/solvers/** - Python libraries to execute different models. As on 7 Mar 2019 includes NREL's SAM, PNNL's Gridlab-D, Cornell's MATPOWER, and 6 other lesser-known solvers. We also keep binaries for the models in here so we know exactly what code we executed to get what results.
+**/omf/omf/solvers/** - Solver packages and the libraries that support them. Import `weather`, `forecast`, `comms` and `transmission` from `omf.solvers`. The transmission solver converts networks, while `omf.models.transmission` runs the study. Use `omf.omfDir` to locate shared templates, static files and reference data.
+
+Import GridLAB-D helpers with `from omf.solvers.gridlabd import feeder`. The same package contains `milToGridlab`, `cymeToGridlab`, `loadModeling`, `loadModelingAmi`, `loadModelingScada`, `cosim` and `cyberAttack`. For the other solver packages, use imports such as `from omf.solvers import weather`. Test discovery runs each package once. Run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting.
 
 **/omf/scratch/** - Prototypes and tests for future development.
 

@@ -46,15 +46,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
 import datetime
-from scipy import stats
 import pandas as pd
-
-def _mode_value(values, **kwargs):
-    """
-    Internal helper for phase ident utils mode value processing.
-    """
-    mode_result = stats.mode(values, **kwargs)
-    return np.asarray(mode_result.mode).reshape(-1)[0]
 
 ###############################################################################
 #
@@ -431,7 +423,7 @@ def CalcPredictedPhaseNoLabels(finalClusterLabels, clusteredPhaseLabelErrors,clu
         -------
             predictedPhases: ndarray of int, shape (1,customers) containing the 
                 predicted phase labels based on the majority vote of the final
-                clusters
+                clusters. Tied votes have no prediction (-99).
         '''
     predictedPhases = np.zeros((1,clusteredIDs.shape[0]),dtype=int)
     # Assign a predicted (actual) phase to each cluster
@@ -441,8 +433,10 @@ def CalcPredictedPhaseNoLabels(finalClusterLabels, clusteredPhaseLabelErrors,clu
         currentCluster = uniqueClusters[clustCtr]
         indices1 = np.where(finalClusterLabels==currentCluster)[0]     
         clusterPhases = clusteredPhaseLabelErrors[0,indices1]
-        pPhase = _mode_value(clusterPhases)
-        predictedPhases[0,indices1] = pPhase        
+        # A tie contains no basis for preferring the lowest numeric phase.
+        phases, counts = np.unique(clusterPhases, return_counts=True)
+        winners = phases[counts == counts.max()]
+        predictedPhases[0, indices1] = winners[0] if len(winners) == 1 else -99
 
     return predictedPhases
 # End of  CalcPredictedPhaseNoLabels
@@ -899,10 +893,15 @@ def Calculate_ModifiedSilhouetteCoefficients(caMatrix,clusteredIDs,finalClusterL
     groups = {label: np.flatnonzero(labels == label) for label in np.unique(labels)}
     allSC = []
     for index, label in enumerate(labels):
+        # Only compare meters that participated together in at least one
+        # clustering. An unobserved pair has no measured distance.
+        observed = np.isfinite(distance[index])
+        observed[index] = False
         own = groups[label]
-        peers = own[own != index]
-        alternatives = [members for members in groups.values()
-                        if predictedPhases[0, members[0]] != predictedPhases[0, index]]
+        peers = own[observed[own]]
+        alternatives = [members[observed[members]] for members in groups.values()
+                        if predictedPhases[0, members[0]] != predictedPhases[0, index]
+                        and observed[members].any()]
         # There is no evidence of separation without both kinds of comparison.
         if not len(peers) or not alternatives:
             allSC.append(0.0)
@@ -948,6 +947,7 @@ def Plot_ModifiedSilhouetteCoefficients(allSC,savePath=-1):
         plt.savefig(Path(savePath,figName))
     else:
         plt.savefig(figName)
+    plt.close()
 # End of Plot_ModifiedSilhouetteCoefficients Function   
 
 

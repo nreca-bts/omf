@@ -58,19 +58,21 @@ def call_api():
 	api_key = get_randomized_api_key()
 	url = 'https://developer.nlr.gov/api/alt-fuel-stations/v1.json'
 	params = {
-		# 'limit': 50,
-        'api_key': api_key,
+		'limit': 'all',
+		'api_key': api_key,
 		'access':'public',
 		'fuel_type':'ELEC',
 		'ev_network': 'all',
 		'ev_charging_level': 'all',
 		'ev_connector_type': 'all'
-    }
+	}
 	response = requests.get(url, params=params, timeout=30)
 	if response.ok:
 		data = response.json()
 		fuel_stations = data.get('fuel_stations', [])
-		# return fuel_stations
+		# A successful HTTP response can still contain only a page of results.
+		if 'total_results' in data and int(data['total_results']) != len(fuel_stations):
+			raise NRELAltFuelStationsAPIError('The station list is incomplete.')
 		return filter_fuel_stations(fuel_stations)
 	else:
 		raise NRELAltFuelStationsAPIError(f'Station request failed with HTTP {response.status_code}.')
@@ -80,13 +82,19 @@ def get_cache_filepath():
     Return the cache filepath needed by this workflow.
     """
     app_root = Path(__neoMetaModel__._omfDir).resolve()
-    return app_root / 'static' / 'ev_fueling_stations.json'
+    return app_root / 'static' / 'data/transportation/ev-charging-stations.json'
 
 def _coordinates(station):
-	"""Return (longitude, latitude) for a station with usable coordinates."""
+	"""Accept only locations usable by both the map and the regional union."""
+	if not isinstance(station, dict) or not isinstance(station.get('state'), (str, type(None))):
+		return None
 	try:
-		lon, lat = float(station['longitude']), float(station['latitude'])
-	except (KeyError, TypeError, ValueError):
+		lon, lat = station['longitude'], station['latitude']
+		# JSON true/false are numbers to Python but invalid Leaflet coordinates.
+		if isinstance(lon, bool) or isinstance(lat, bool):
+			return None
+		lon, lat = float(lon), float(lat)
+	except (KeyError, TypeError, ValueError, OverflowError):
 		return None
 	if -180 <= lon <= 180 and -90 <= lat <= 90:
 		return lon, lat

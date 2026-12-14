@@ -19,7 +19,7 @@ from numpy_financial import npv
 ## OMF imports
 from omf.models import __neoMetaModel__
 from omf.models.derUtilityCost import (construct_monthly_demand_charge_array, _energy_periods, _energy_rates,
-	_minimum_bills, _tariff_charges, _dispatch_tariff)
+	_minimum_bills, _tariff_charges, _dispatch_tariff, _read_curve, _check_dispatch, _dispatch_series)
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import reopt_jl
 
@@ -59,10 +59,9 @@ def work(modelDir, inputDict):
 	########################################################################################################################
 	## Process input demand, temperature, and other input variables
 	########################################################################################################################
-	## Convert user provided demand data from str to float
-	demand = [float(value) for value in inputText(modelDir, inputDict, 'demandCurveDataFileName').split('\n') if value.strip()]
-	if len(demand) != 8760:
-		raise Exception(f'Demand Curve must have exactly 8760 elements, but got {len(demand)}. If this is a leap year, remove December 31 and ensure there are 8760 elements.')
+	demand = _read_curve(modelDir, inputDict, 'demandCurveDataFileName', 'Demand Curve')
+	if (demand < 0).any():
+		raise ValueError('Demand Curve must contain nonnegative hourly loads.')
 
 	## Gather input variables to pass to the omf.solvers.reopt_jl model
 	latitude = float(inputDict['latitude'])
@@ -123,16 +122,10 @@ def work(modelDir, inputDict):
 		energy_rate_array = _energy_rates(energy_periods, demand, monthHours)
 		minimums = _minimum_bills(response_file)
 	else: ## Use the user-provided Wholesale Energy Rate Curve (.csv) and Monthly Demand Charge (.csv) files instead of the Wholesale Energy Rate Structure (.json) file
-		energy_rate_array = np.array([float(value) for value in inputText(modelDir, inputDict, 'wholesaleRateCurveDataFileName').split('\n') if value.strip()])
-		#demand_rate_array = np.fill(12,inputDict['demandChargeCost'])
-		if len(energy_rate_array) != 8760:
-			raise ValueError(f'Energy Rate Curve must have exactly 8760 values, but got {len(energy_rate_array)}.')
-		
-		peakDemandCharge = np.array([float(value) for value in inputText(modelDir, inputDict, 'monthlyDemandChargesDataFileName').split('\n') if value.strip()])
-		if np.sum(peakDemandCharge) == 0.0:
+		energy_rate_array = _read_curve(modelDir, inputDict, 'wholesaleRateCurveDataFileName', 'Energy Rate Curve')
+		peakDemandCharge = _read_curve(modelDir, inputDict, 'monthlyDemandChargesDataFileName', 'Monthly Demand Charges', 12)
+		if not peakDemandCharge.any():
 			warnings.warn('The Monthly Demand Charges CSV file contains all zeros. This will cause the DER demand charge savings to be zero as well.')
-		if len(peakDemandCharge) != 12:
-			raise ValueError(f'The Monthly Demand Charges CSV file must have 12 values, but got {len(peakDemandCharge)} instead.')
 
 	########################################################################################################################
 	## Inputs for REopt.jl solver
@@ -148,7 +141,7 @@ def work(modelDir, inputDict):
 			'add_tou_energy_rates_to_urdb_rate': True
 		},
 		'ElectricLoad': {
-			'loads_kw': demand,
+			'loads_kw': demand.tolist(),
 			'year': year
 		},
 		'Financial': {
@@ -168,9 +161,9 @@ def work(modelDir, inputDict):
 
 	## Calculate Gas production to GEN inputs
 	# TODO: Replace this with a timeseries implementation rather than just summing everything
-	gasProduction = [float(value) for value in inputText(modelDir, inputDict, 'gasProductionCurveDataFileName').split('\n') if value.strip()]
-	if len(gasProduction) != 8760 or not np.isfinite(gasProduction).all() or min(gasProduction) < 0:
-		raise ValueError(f'Gas Production Curve must have 8760 finite, nonnegative hourly values. Received {len(gasProduction)} rows.')
+	gasProduction = _read_curve(modelDir, inputDict, 'gasProductionCurveDataFileName', 'Gas Production Curve')
+	if (gasProduction < 0).any():
+		raise ValueError('Gas Production Curve must contain nonnegative hourly values.')
 	availableFuel = sum(gasProduction)  # Annual cubic feet from hourly ft³/h.
 	gasProductionCost = float(inputDict['gasProductionCost'])
 
@@ -225,18 +218,25 @@ def work(modelDir, inputDict):
 	try: 
 		with open(pJoin(modelDir, 'results.json')) as jsonFile:
 			reoptResults = json.load(jsonFile)
-		outData.update(reoptResults) ## Update output file with reopt results
-		reoptErrorMsgs = reoptResults['Messages']['errors']
-	except FileNotFoundError:
-		raise RuntimeError('REopt failed to produce results.json for this run.')
-
+	except (FileNotFoundError, json.JSONDecodeError) as exc:
+		raise RuntimeError('REopt failed to produce valid results.json for this run.') from exc
+	_check_dispatch(reoptResults)
+	outData.update(reoptResults)
+	grid = _dispatch_series(reoptResults, 'ElectricUtility', 'electric_to_load_series_kw')
 	if 'Generator' in scenario:
-		try:
-			generator = np.array(reoptResults['Generator']['electric_to_load_series_kw'])
-		except KeyError:
-			raise Exception(f'No generator found in REopt results. An error may have occurred, see REopts warning list: {reoptErrorMsgs}.')
+		generator = _dispatch_series(reoptResults, 'Generator', 'electric_to_load_series_kw')
 	else:
 		generator = np.zeros_like(demand)
+
+	# This scenario has exactly two ways to serve demand. REopt rounds
+	# hourly kW series independently to 3 decimals. Allow one watt of
+	# combined rounding, but never bill exports or pay for excess power.
+	tolerance = .001 + 1e-8
+	if (generator < -tolerance).any() or (generator > generatorKW + tolerance).any():
+		raise RuntimeError('REopt generator output is outside the rated power range.')
+	if (grid < -tolerance).any() or (np.abs(grid + generator - demand) > tolerance).any():
+		raise RuntimeError('REopt grid and generator output must balance each hour of demand.')
+	generator = np.clip(generator, 0, np.minimum(generatorKW, demand))
 
 	#########################################################################################################################################################
 	### Calculate the monthly consumption (kWh) costs and savings
@@ -496,10 +496,8 @@ def work(modelDir, inputDict):
 	## Plot variables
 	###################################################################################################################################
 	## Convert all values from kW to Watts for plotting purposes only
-	grid_to_load = reoptResults['ElectricUtility']['electric_to_load_series_kw']
-	grid_to_load_W = np.array(grid_to_load) * 1000.
-	demand_W = np.array(demand) * 1000.
-	grid_serving_new_load_W = grid_to_load_W
+	grid_to_load_W = adjusted_demand * 1000.
+	demand_W = demand * 1000.
 	generator_W = generator * 1000.
 
 	showlegend = True ## either enable or disable the legend toggle in the plot
@@ -509,7 +507,7 @@ def work(modelDir, inputDict):
 	## Impact to Demand plot 
 	###################################################################################################################################
 	fig = go.Figure()
-	new_demand = demand_W - generator_W 
+	new_demand = grid_to_load_W
 
 	## Original load piece
 	fig.add_trace(go.Scatter(x=timestamps,
@@ -559,7 +557,7 @@ def work(modelDir, inputDict):
 	## Put all DER plot variables into a dataFrame for plotting
 	df = pd.DataFrame({
 		'timestamp': timestamps,
-		'Grid Serving Load': grid_to_load_W, #grid_serving_new_load_W,
+		'Grid Serving Load': grid_to_load_W,
 		'Generator Serving Load': generator_W,
 	})
 
@@ -645,16 +643,16 @@ def new(modelDir):
 		'latitude': '39.969753', ## Brighton, CO
 		'longitude': '-104.812599', ## Brighton, CO
 		'year': '2018',
-		'fileName': 'example_load_utility_kW_2018.csv',
+		'fileName': 'utility-hourly-load-2018-kw.csv',
 		'demandCurveDataFileName': 'input_demandCurve.csv',
 		'useWholesaleJSONBool': False,
-		'wholesaleRateCurveFileName': 'example_TODrate66a13566e90ecdb7d40581d2.csv',
+		'wholesaleRateCurveFileName': 'wholesale-time-of-day-prices.csv',
 		'wholesaleRateCurveDataFileName': 'input_wholesaleRateCurve.csv',
-		'wholesaleRateStructureFileName': 'example_TODrate66a13566e90ecdb7d40581d2.json',
+		'wholesaleRateStructureFileName': 'wholesale-time-of-day-tariff.json',
 		'wholesaleRateStructureDataFileName': 'input_wholesaleRateStructure.json',
-		'monthlyDemandChargesFileName': 'example_utility_monthly_demand_charges.csv',
+		'monthlyDemandChargesFileName': 'monthly-demand-charges-50-usd-per-kw.csv',
 		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
-		'gasProductionFileName': 'example_gas_production.csv',
+		'gasProductionFileName': 'hourly-gas-production-cubic-feet.csv',
 		'gasProductionCurveDataFileName': 'input_gasProductionCurve.csv',
 
 		'gasProductionCost': 0.50,
@@ -682,11 +680,11 @@ def new(modelDir):
 	}
 
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'demandCurveDataFileName': 'wteFeasibility/example_load_utility_kW_2018.csv',
-		'wholesaleRateCurveDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv',
-		'wholesaleRateStructureDataFileName': 'wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json',
-		'monthlyDemandChargesDataFileName': 'wteFeasibility/example_utility_monthly_demand_charges.csv',
-		'gasProductionCurveDataFileName': 'wteFeasibility/example_gas_production.csv'})
+		'demandCurveDataFileName': 'waste-to-energy/utility-hourly-load-2018-kw.csv',
+		'wholesaleRateCurveDataFileName': 'shared/wholesale-time-of-day-prices.csv',
+		'wholesaleRateStructureDataFileName': 'shared/wholesale-time-of-day-tariff.json',
+		'monthlyDemandChargesDataFileName': 'shared/monthly-demand-charges-50-usd-per-kw.csv',
+		'gasProductionCurveDataFileName': 'waste-to-energy/hourly-gas-production-cubic-feet.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

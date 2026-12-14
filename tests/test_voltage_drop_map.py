@@ -58,6 +58,23 @@ class VoltageMapTests(unittest.TestCase):
         _, labels = self.draw(edgeCol='PercentOfRating')
         self.assertEqual(labels, ['28.80'])
 
+    def test_saved_study_without_image_resolution(self):
+        self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        self.tree['3'].update(object='switch')
+        self.tree['4'].update(phases='ABCN', constant_power_A='7200')
+        with tempfile.TemporaryDirectory() as folder, plt.rc_context({'savefig.dpi': 10}):
+            Path(folder, 'circuit.omd').write_text(json.dumps({'tree': self.tree}))
+            for settings, area, side in [({}, 400, 200), ({'rezSqIn': ''}, 400, 200),
+                                         ({'rezSqIn': '225'}, 225, 150)]:
+                with self.subTest(settings=settings):
+                    inputs = dict(settings, modelType='voltageDrop', feederName1='circuit')
+                    Path(folder, 'allInputData.json').write_text(json.dumps(inputs))
+                    page = model.__neoMetaModel__.renderTemplate(folder)
+                    self.assertIn(f'name="rezSqIn" value="{area}"', page)
+                    model.work(folder, inputs)
+                    self.assertEqual(plt.imread(Path(folder, 'output.png')).shape[:2], (side, side))
+
     def test_unnamed_switch_matches_solver_currents_and_map(self):
         self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
         self.tree['2'].update(phases='ABCN', nominal_voltage='7200')

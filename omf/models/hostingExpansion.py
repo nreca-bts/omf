@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 # OMF imports
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf import weather
+from omf.solvers import weather
 from omf.solvers import opendss
 from omf.solvers import pysam
 from omf.solvers import decaf_cl
@@ -32,9 +32,7 @@ hidden = False
 def _storageRating(tree):
 	"""Sum explicit power ratings in kW for enabled storage elements."""
 	rating = 0.
-	for element in tree:
-		if str(element.get('enabled', 'yes')).lower() in ('no', 'false', '0'):
-			continue
+	for element in opendss._activeDevices(tree):
 		kind = element.get('object', '').lower().split('.')[0]
 		if kind == 'storage':
 			# OpenDSS kW is a dispatch setting. Only kWrated gives the power rating.
@@ -374,7 +372,7 @@ def work(modelDir, inputDict: dict) -> dict:
 	site_id = inputDict.get("siteID")
 	target_hc_mw = float(inputDict.get("targetHCMW"))
 	optimalUpgradesResults = decaf_cl.ia_toplevel.optimal_upgrades(site_id=site_id, target_hc_mw=target_hc_mw)
-	optiUpgradesFile = Path(modelDir, 'output_optiUpgrResults.json')
+	optiUpgradesFile = Path(modelDir, 'bus-3131-upgrade-plan-1200-kw.json')
 	with open(optiUpgradesFile, 'w') as fp:
 		json.dump(optimalUpgradesResults, fp)
 
@@ -388,10 +386,10 @@ def work(modelDir, inputDict: dict) -> dict:
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	amiFileName = "input_mackelroy.csv"
-	ScadaFileName = "input_ScadaData.csv"
-	derPipelineFileName = "input_derPipelineData.csv"
-	newInterconnFileName = "input_newInterconnData.csv"
+	amiFileName = "mackelroy-hourly-loads-kw.csv"
+	ScadaFileName = "three-phase-scada-template.csv"
+	derPipelineFileName = "der-pipeline-template.csv"
+	newInterconnFileName = "interconnection-requests-template.csv"
 
 	defaultInputs = {
 		"user": "admin",
@@ -399,13 +397,13 @@ def new(modelDir):
 		"created": str(datetime.datetime.now()),
 		"feederName1": 'iowa240.clean.dss',
 		"AmiUIDisplay": amiFileName,
-		"AmiDataFileName": amiFileName,
+		"AmiDataFileName": "input_mackelroy.csv",
 		"ScadaUIDisplay": ScadaFileName,
-		"ScadaDataFileName": ScadaFileName,
+		"ScadaDataFileName": "input_ScadaData.csv",
 		"derPipelineUIDisplay": derPipelineFileName,
-		"derPipelineDataFileName": derPipelineFileName,
+		"derPipelineDataFileName": "input_derPipelineData.csv",
 		"newInterconnUIDisplay": newInterconnFileName,
-		"newInterconnDataFileName": newInterconnFileName,
+		"newInterconnDataFileName": "input_newInterconnData.csv",
 		"longitude": "-94.67",
 		"latitude": "39.10",
 		"year": "2024",
@@ -418,10 +416,10 @@ def new(modelDir):
 	}
 
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'AmiDataFileName': 'hostingExpansion/' + amiFileName,
-		'ScadaDataFileName': 'hostingExpansion/' + ScadaFileName,
-		'derPipelineDataFileName': 'hostingExpansion/' + derPipelineFileName,
-		'newInterconnDataFileName': 'hostingExpansion/' + newInterconnFileName})
+		'AmiDataFileName': 'hosting-expansion/' + amiFileName,
+		'ScadaDataFileName': 'hosting-expansion/' + ScadaFileName,
+		'derPipelineDataFileName': 'hosting-expansion/' + derPipelineFileName,
+		'newInterconnDataFileName': 'hosting-expansion/' + newInterconnFileName})
 	try:
 		shutil.copyfile(
 			Path(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'),

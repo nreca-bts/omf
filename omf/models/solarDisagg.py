@@ -198,9 +198,9 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	meterDataFile = "load_data_three_month.csv"
-	solarDataFile = "solar_proxy_three_month.csv"
-	latLonDataFile = "lat_lon_data_plus.csv"
+	meterDataFile = "meter-loads-90-days.csv"
+	solarDataFile = "solar-proxy-90-days.csv"
+	latLonDataFile = "house-solar-weather-coordinates.csv"
 	defaultInputs = {
 		"user" : "admin",
 		"modelType": modelName,
@@ -214,7 +214,7 @@ def new(modelDir):
 		"year": "2017-01-01",
 		"created":str(datetime.datetime.now())
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={"meterDataFileName": meterDataFile, "solarDataFileName": solarDataFile, "latLonDataFileName": latLonDataFile})
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"meterDataFileName": 'solar-disaggregation/meter-loads-90-days.csv', "solarDataFileName": 'solar-disaggregation/solar-proxy-90-days.csv', "latLonDataFileName": 'solar-disaggregation/house-solar-weather-coordinates.csv'})
 
 #Revised asos pulling function to allow entering specific dates
 def pullAsosRevised(start, station, datatype, end=None):

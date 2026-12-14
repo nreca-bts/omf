@@ -5,6 +5,7 @@ analyses.
 
 import sys, os, subprocess, platform, re, datetime, shutil, traceback, math, time, tempfile, json, csv
 from os.path import join as pJoin
+from pathlib import Path
 from copy import deepcopy
 
 # OMF imports.
@@ -50,17 +51,17 @@ def _install_gridlabd_if_missing():
 		return
 	if _gridlabd_on_path():
 		return
-	source_dir = os.path.abspath(pJoin(os.path.dirname(__file__), "..", "..", ".."))
+	installers = pJoin(os.path.dirname(__file__), "..", "..", "deployment", "installers")
 	system = platform.system()
 	print("GridLAB-D was not found on PATH; attempting bundled GridLAB-D install.")
 	if system == "Windows":
-		installer = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.exe")
+		installer = pJoin(installers, "gridlabd-4.0_RC1.exe")
 		if not os.path.exists(installer):
 			print("Bundled GridLAB-D installer not found:", installer)
 			return
 		_run_gridlabd_installer([installer, "/silent"])
 	elif system == "Darwin":
-		dmg = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.dmg")
+		dmg = pJoin(installers, "gridlabd-4.0_RC1.dmg")
 		if not os.path.exists(dmg):
 			print("Bundled GridLAB-D installer not found:", dmg)
 			return
@@ -71,7 +72,7 @@ def _install_gridlabd_if_missing():
 			finally:
 				_run_gridlabd_installer(["sudo", "hdiutil", "detach", volume])
 	elif system == "Linux":
-		rpm = pJoin(source_dir, "omf", "static", "gridlabd-4.0.0-1.el6.x86_64.rpm")
+		rpm = pJoin(installers, "gridlabd-4.0.0-1.el6.x86_64.rpm")
 		if not os.path.exists(rpm):
 			print("Bundled GridLAB-D installer not found:", rpm)
 			return
@@ -203,6 +204,8 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 	if sys.platform == 'darwin' and not mac_check:
 		return runToCompletionForMacOS(feederTree, attachments=attachments, keepFiles=keepFiles, workDir=workDir, glmName=glmName, gldBinary=gldBinary)
 	temporary = tempfile.TemporaryDirectory() if not workDir and not keepFiles else None
+	ownedMarker = None
+	pid = ''
 	try:
 		#Runs standard gridlabd binary if binary is not specified, runs gldBinary parameter path if specified. 
 		#gldBinary must be path to binary
@@ -222,18 +225,26 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 				del localTree[key]["longitude"]
 			except:
 				pass # No lat lons.
+		# Reserve the directory before writing any input or truncating the previous logs.
+		marker = Path(workDir, 'PID.txt')
+		try:
+			marker.touch(exist_ok=False)
+		except FileExistsError:
+			return {'stderr': 'ERROR: GridLAB-D is already running in this folder.'}
+		ownedMarker = marker
 		# Write attachments and glm.
-		feeder.writeAttachments(workDir, attachments)
+		feeder.writeAttachments(workDir, attachments, localTree)
 		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"
 		with open(pJoin(workDir, glmName),'w') as glmFile:
 			glmFile.write(glmString)
 		# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!) 
-		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr, open(pJoin(workDir,'PID.txt'),'w') as pidFile:
+		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr:
 			# MAYBEFIX: turn standerr WARNINGS back on once we figure out how to supress the 500MB of lines gridlabd wants to write...
 			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
-			pidFile.write(str(proc.pid))
+			pid = str(proc.pid)
+			marker.write_text(pid)
 		returnCode = proc.wait()
 		# Do not report old or partial recorder data after a failed solve.
 		if returnCode:
@@ -253,6 +264,13 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			stderrFile.write(trace)
 		return {"stderr":trace}
 	finally:
+		# Keep a replacement marker if this run was cancelled and another started.
+		if ownedMarker is not None:
+			try:
+				if ownedMarker.read_text() == pid:
+					ownedMarker.unlink()
+			except FileNotFoundError:
+				pass
 		if temporary:
 			temporary.cleanup()
 
@@ -292,6 +310,26 @@ def runToCompletionForMacOS(feederTree, attachments=[], keepFiles=False, workDir
 		if 'error when setting parent' not in gridlabOut.get('stderr','OOPS'):
 			break
 	return gridlabOut
+
+def swingPower(data, part='real'):
+	"""Positive imports at the SWING end of a link, including its losses."""
+	if 'sum(power_out.real)' in data:
+		return [-value for value in data[f'sum(power_out.{part})']]
+	return data[f'sum(power_in.{part})']
+
+
+def inverterWatts(data):
+	"""Split-phase four-quadrant inverters can supply power with all three phase fields zero."""
+	if 'VA_Out.real' in data:
+		return data['VA_Out.real']
+	return list(map(sum, zip(*(data[f'power_{p}.real'] for p in 'ABC'))))
+
+
+def meterVoltageStdDev(data):
+	"""Return the spread on a 120 V base. GridLAB-D writes NaN for a single meter."""
+	return [0.0 if low == high and math.isnan(float(dev)) else dev / 2 for low, high, dev in zip(
+		data['min(voltage_12.mag)'], data['max(voltage_12.mag)'], data['std(voltage_12.mag)'])]
+
 
 def csvToArray(fileName):
 	''' Take a Gridlab-export csv filename, return a list of timeseries vectors.'''

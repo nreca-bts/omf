@@ -5,7 +5,7 @@
 		td {padding:2px; text-align: center;border-top: 1px solid #ccc;}
 		th {padding:2px; text-align: center}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<script>
 	function loadWeatherParameters() {
 		const source = gebi("source").value
@@ -91,7 +91,7 @@
 			<div class="shortInput">
 				<label class="tooltip">Station - USCRN<span class="classic">USCRN: Dropdown menu of stations</span></label>
 				<select id="stationUSCRN" name="stationUSCRN" value="{{allInputDataDict.stationUSCRN}}" required="required">
-					<option value="AK_Utqiagvik_formerly_Barrow_4_ENE" {{ 'selected' if allInputDataDict.VALUE == 'AK_Utqiagvik_formerly_Barrow_4_ENE' }}>AK_Utqiagvik</option>
+					<option value="AK_Utqiagvik_formerly_Barrow_4_ENE" {{ 'selected' if allInputDataDict.stationUSCRN == 'AK_Utqiagvik_formerly_Barrow_4_ENE' }}>AK_Utqiagvik</option>
 					<option value="AK_Cordova_14_ESE" {{ 'selected' if allInputDataDict.stationUSCRN == 'AK_Cordova_14_ESE' }}>AK_Cordova</option>
 					<option value="AK_Deadhorse_3_S" {{ 'selected' if allInputDataDict.stationUSCRN == 'AK_Deadhorse_3_S' }}>AK_Deadhorse</option>
 					<option value="AK_Denali_27_N" {{ 'selected' if allInputDataDict.stationUSCRN == 'AK_Denali_27_N' }}>AK_Denali</option>
@@ -427,7 +427,7 @@
 			<div class="shortInput">
 				<label class="tooltip">Station - GHI/DHI/DNI Estimation<span class="classic">USCRN: Dropdown menu of stations</span></label>
 				<select id="easySolarStation" name="easySolarStation" required="required">
-					<option value="AK_Utqiagvik_formerly_Barrow_4_ENE" {{ 'selected' if allInputDataDict.VALUE == 'AK_Utqiagvik_formerly_Barrow_4_ENE' }}>AK_Utqiagvik</option>
+					<option value="AK_Utqiagvik_formerly_Barrow_4_ENE" {{ 'selected' if allInputDataDict.easySolarStation == 'AK_Utqiagvik_formerly_Barrow_4_ENE' }}>AK_Utqiagvik</option>
 					<option value="AK_Cordova_14_ESE" {{ 'selected' if allInputDataDict.easySolarStation == 'AK_Cordova_14_ESE' }}>AK_Cordova</option>
 					<option value="AK_Deadhorse_3_S" {{ 'selected' if allInputDataDict.easySolarStation == 'AK_Deadhorse_3_S' }}>AK_Deadhorse</option>
 					<option value="AK_Denali_27_N" {{ 'selected' if allInputDataDict.easySolarStation == 'AK_Denali_27_N' }}>AK_Denali</option>
@@ -704,7 +704,7 @@
 						{"name":sourceName,"marker":{"enabled":false},"color":"blue","data":chartData}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"dataChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":{"xDateFormat":"%Y-%m-%d %H:%M" + (["ASOS", "NSRDB", "ndfd"].includes(allInputData.source) ? " UTC" : "")},
+					"tooltip":{"xDateFormat":"%Y-%m-%d %H:%M" + (allOutputData.startDate?.endsWith("Z") ? " UTC" : "")},
 					"legend":{"enabled":false}})
 		</script>
 	</div>

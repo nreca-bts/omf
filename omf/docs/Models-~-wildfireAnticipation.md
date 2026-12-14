@@ -4,7 +4,7 @@ This model is experimental and is hidden from the OMF's New Model menu.
 
 The wildfireAnticipation model answers the question: for a chosen forecast day, what fire-weather risk does the National Weather Service forecast for each of my areas of interest? You mark areas on a map of the United States (by drawing, typing coordinates or uploading GeoJSON). For each area the model reports two forecast risk categories from NOAA's National Digital Forecast Database (NDFD): fire weather from temperature, wind and relative humidity, and fire weather from dry thunderstorms. It also overlays the NOAA Storm Prediction Center (SPC) Fire Weather Outlook for the chosen day on the map. It is meant for utilities watching short-term wildfire weather over a service territory, for example ahead of public-safety power shutoff decisions.
 
-The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.weather.getSubGridData`, downloads the SPC outlook as a KMZ file, and uses shapely in Python and Leaflet in the browser.
+The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.solvers.weather.getSubGridData`, downloads the SPC outlook as a KMZ file, and uses shapely in Python and Leaflet in the browser.
 
 ## Walkthrough
 
@@ -23,7 +23,7 @@ If you run the model with no shapes, it only downloads and displays the SPC outl
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Forecast day (`forecastTimeSelect`, options "Day 1 Fire Weather Outlook" to "Day 7 Fire Weather Outlook") | Day 1 (value `0`) | days ahead | Which day's forecast to read. Day N reads the Nth daily NDFD value. The SPC overlay is the Day 1 outlook for Day 1, the Day 2 outlook for Day 2, and the combined Day 3-8 outlook for Days 3 to 7. |
+| Forecast day (`forecastTimeSelect`, options "Day 1 Fire Weather Outlook" to "Day 7 Fire Weather Outlook") | Day 1 (value `0`) | days ahead | Which day's forecast to read. Day 1 starts on the earliest UTC date in the area's NDFD fire-weather forecasts. Each following day advances one calendar day. The SPC overlay is the Day 1 outlook for Day 1, the Day 2 outlook for Day 2, and the combined Day 3-8 outlook for Days 3 to 7. |
 | Enter coordinates (lat,lon pairs) for areas of interest manually (`manualCoordinateInput`) and the **Add shape from text** button | empty | decimal degrees | Text of the form `(lat,lon), (lat,lon), (lat,lon), ...`. Clicking the button turns three or more pairs into a polygon on the map and clears the box. Pressing Enter in the box does not submit the form. The text itself is not used by the calculation. |
 | Draw areas of interest on the map (stored in the hidden field `geojsonInput`) | no shapes; map centered on the US | - | Draw polygons or rectangles with the Leaflet draw toolbar, and edit or delete them. Every shape on the map, however it was added, is saved as a GeoJSON FeatureCollection in `geojsonInput`, which is what the server processes. Each shape gets a unique ID, such as `shape-1`. |
 | Upload control (file input at the top right of the map, tooltip "Upload GeoJSON file(s)") | none | - | Adds the features of one `.geojson` file to the map each time a file is chosen. If the file is not valid JSON, the page shows "Failed to parse the GeoJSON file." Format below. |
@@ -67,7 +67,7 @@ For each shape:
    - `resolutionSquare` = 0.1;
    - product `time-series`, `Unit=m`, and the elements `critfireo` (fire weather from wind and relative humidity) and `dryfireo` (fire weather from dry thunderstorms);
    - a time window of 10 weeks.
-3. Match each forecast to its grid point by location key. Keep grid points inside the polygon or on its boundary, excluding the interiors of holes. Rank each element for the selected day. No Areas = 0, Elevated Areas = 1, Critical Areas = 2, Extremely Critical Areas = 3 for fire weather; No Areas = 0, Isolated = 1, Scattered = 2 for dry thunderstorms.
+3. Match each forecast to its grid point by location key. Keep grid points inside the polygon or on its boundary, excluding the interiors of holes. Match each hazard to its named time layout and rank observations whose starting UTC date matches the selected day. A gap in one series leaves that day missing. Series without a time layout use the Nth value for Day N. No Areas = 0, Elevated Areas = 1, Critical Areas = 2, Extremely Critical Areas = 3 for fire weather; No Areas = 0, Isolated = 1, Scattered = 2 for dry thunderstorms.
 4. Report the highest recognized category for each hazard separately. A missing day or empty value at one point does not discard other points. Unknown means no point in that shape had a recognized value for that hazard and day.
 
 Then download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.gov/products/fire_wx/` (`day1fireotlk.kmz`, `day2fireotlk.kmz` or `day38fireotlk.kmz`) and pass it to the browser for display.

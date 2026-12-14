@@ -81,3 +81,13 @@ class VoltageCapacityTests(unittest.TestCase):
         self.assertEqual(result['unfit'], 'E03')
         self.assertEqual(result['night'], 'E03')
         self.assertAlmostEqual(result['good'], 126 - good.v_reading[self.day].max())
+
+    def test_unity_pf_meter_with_zero_kvar_can_still_fit_voltage(self):
+        frame = self.meter('unity', 0)
+        self.assertAlmostEqual(self.solve(frame)['unity'], 126 - frame.v_reading[self.day].max())
+
+    def test_first_daytime_sample_can_be_the_limiting_voltage(self):
+        # Voltage differences need two samples, but absolute headroom needs one.
+        frame = self.meter('a', np.nan).iloc[9:].copy()
+        frame.loc[9, ['kw_reading', 'v_reading']] = [0.25, 119.75]
+        self.assertAlmostEqual(self.solve(frame)['a'], 126 - 119.75)

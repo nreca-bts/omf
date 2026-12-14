@@ -1,6 +1,6 @@
-import omf.cosim
+from omf.solvers.gridlabd import cosim
 
-glw = omf.cosim.GridLabWorld('6267', 'localhost', 'GC-solarAdd.glm', '2000-01-01 0:00:00')
+glw = cosim.GridLabWorld('6267', 'localhost', 'GC-solarAdd.glm', '2000-01-01 0:00:00')
 glw.start()
 print (glw.readClock())
 # Changing solar gen status.

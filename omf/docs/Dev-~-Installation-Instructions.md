@@ -6,7 +6,9 @@ Install OMF from GitHub in a Python environment with Git available. CI uses Pyth
 python -m pip install 'git+https://github.com/nreca-bts/omf'
 ```
 
-The admin's OMF Stats page needs the optional `geoip` extra for its visitor map and country chart: `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`.
+For the admin's visitor map and country chart, install the optional GeoIP support with `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`. Set `OMF_GEOIP_DATABASE` in the server environment to the absolute path of a current MaxMind GeoLite2 City or GeoIP2 City `.mmdb` file. Restart the server after changing this setting. To refresh the data, replace the local file and click **Regenerate Stats**. OMF looks up addresses locally and displays the database date on the country chart. With no path set, it uses the bundled 2018 data. If the configured database cannot be read, the other charts still work and the visitor map stays empty.
+
+For [Weather Pull](Models-~-weatherPull.md), set `PIRATE_WEATHER_API_KEY` in the environment of the OMF server or local Python process before running Pirate Weather, DHI Estimation or DNI Estimation. Restart a running server after changing its environment. Keep the key out of model inputs and source files.
 
 Check the installed model and OpenDSS on Linux, macOS, or Windows.
 
@@ -79,3 +81,30 @@ rm "$omf_update_script"
 ```
 
 Subsequent updates can use `sudo python3 -m omf prod_update` normally. The updater preserves the current password; it cannot recover a password an earlier update already overwrote.
+
+### Update solver imports
+
+Scripts that used top-level solver imports need to switch to the solver packages. Use `from omf.solvers import comms, forecast, transmission, weather` and `from omf.solvers.gridlabd import feeder`. The [architecture notes](Dev-~-Architecture-Notes.md#system-architecture) list the other GridLAB-D helpers.
+
+### Release or deploy from GitHub
+
+Choose **Actions → Release or deploy OMF → Run workflow** on `master`. To create a release tag, enter a new version such as `v1.2.3`. To update omf.coop, check **Deploy**. You can do either or both. Both operations require a successful **OMF Tests** run on the selected master commit. The action rejects other branches and existing tags. If deployment fails after tagging, retry with the tag field empty.
+
+Both home pages show the highest matching release tag on the running commit. Untagged checkouts show “Development build” and wheel installs show the package version. After tagging without deploying, fetch the tags in the running checkout with `git -C /omf fetch --tags origin` and restart the service to refresh the displayed version.
+
+Before the first deployment, the operator should complete these steps.
+
+1. Verify that the production checkout at `/omf` tracks `master` from the same GitHub repository as the workflow. The original installer uses `nreca-bts/omf`. A dispatch from a different repository stops before any service changes.
+2. Install the reviewed `omf/__main__.py` as a root-owned, non-writable-by-service file at `/usr/local/lib/omf-update.py`. Allow the dedicated `omf-deploy` SSH account to invoke only the pinned update command with noninteractive sudo. Restrict the repository argument to the production owner and repository. Verify that the same sudo identity can run `git -C /omf fetch --dry-run --tags origin`. If Git reports dubious ownership, check ownership and permissions with the host administrator. Only for a trusted checkout, have the administrator register the exact path with `sudo git config --global --add safe.directory /omf`. Avoid wildcards.
+3. In the protected `omf-production` GitHub environment, restrict deployments to `master` and add `OMF_DEPLOY_KEY` and `OMF_KNOWN_HOSTS`. Use a dedicated SSH key and a known-hosts line for omf.coop verified independently with the host administrator.
+4. Check backups and use a maintenance window. The updater checks the exact master commit and fast-forward history before stopping the service. It uses the same data preservation procedure as the command above. The workflow checks the public login page after startup. A failed health check requires inspection of the service logs.
+
+### Keep the City database current
+
+Use MaxMind's [GeoIP Update](https://dev.maxmind.com/geoip/updating-databases/) with a licensed account on the host. Select `GeoLite2-City` in the protected GeoIP configuration and enable the updater's scheduled refresh. Keep the database and license information outside the checkout. To use the standard Linux location, install `maxminddb` in the service's Python environment and add this line to `/etc/omf/omf.env`:
+
+```ini
+OMF_GEOIP_DATABASE=/var/lib/GeoIP/GeoLite2-City.mmdb
+```
+
+Check read access as the service user with `sudo -u omf python3 -m omf check_geoip /var/lib/GeoIP/GeoLite2-City.mmdb`. The check rejects a missing or invalid City database, a future build or a build more than 45 days old. Restart the service once after configuring the environment. Regenerate the statistics and check the date on the country chart. Later file refreshes need only a statistics regeneration.

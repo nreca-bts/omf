@@ -34,9 +34,14 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	# A failed redirect can leave a smaller circuit that still converges.
 	# Stop at the offending command before using that circuit for any projections.
 	path = Path(dssPath).resolve()
+	# Year 0 disables the feeder's own annual growth factors, including those
+	# applied to fixed loads. Only the projection below should grow the peak.
 	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
-			'set mode=snapshot', 'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+			'set mode=snapshot', 'set year=0'):
 		opendss.runDssCommand(command, strict=True)
+	opendss.fill_voltage_bases(strict=True)
+	opendss.runDssCommand('solve', strict=True)
+	opendss.runDssCommand(f'set loadmult={loadMult}', strict=True)
 	loadNames = {name.lower() for name in dss.Loads.AllNames()}
 	# The study growth rate applies to every existing load. Fixed and exempt
 	# loads would otherwise ignore the global multiplier during a snapshot.
@@ -121,7 +126,7 @@ def checkYear(voltageBuses, lines, equipment, limits):
 		bus = node.split('.')[0].lower()
 		if p > 0.1 and bus in voltageBuses: # skip dead phases
 			low[bus], high[bus] = min(120 * p, low.get(bus, 999)), max(120 * p, high.get(bus, 0))
-	loading = {('Line', k.split('.', 1)[1].lower()): v for k, v in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm()) if k.split('.', 1)[1].lower() in lines and k.lower().startswith('line.')}
+	loading = {('Line', name): percent for name, percent in opendss.line_loading_percent().items() if name in lines}
 	for name, (kind, kva, _) in equipment.items():
 		dss.Circuit.SetActiveElement('transformer.' + name)
 		p = dss.CktElement.Powers()[:2 * dss.CktElement.NumConductors()] # terminal 1
@@ -170,6 +175,39 @@ def _totalCost(amounts):
 		total += amount
 	return total
 
+def _constructionPlan(projects, baseYear, cwpYears, endYear, duration, escalation, discount, budget):
+	"""Spread base-year project costs across construction years and price each year's payments."""
+	# A base-year failure still needs work next year, even if only the base year solved.
+	endYear = max([endYear] + [row[0] for row in projects])
+	payments = {year: [] for year in range(baseYear + 1, endYear + 1)}
+	scheduled = []
+	for project in projects:
+		due, cost = project[0], project[7]
+		start = max(baseYear + 1, due - duration + 1)
+		if cost != '':
+			share, remainder = divmod(cost, due - start + 1)
+		spending, worth = [], []
+		for year in range(start, due + 1):
+			base = nominal = present = ''
+			if cost != '':
+				# Assign leftover dollars to the last installments so base costs reconcile.
+				base = share + int(due - year < remainder)
+				years = year - baseYear
+				nominal = round(base * (1 + escalation) ** years)
+				present = round(nominal / (1 + discount) ** years)
+			payments[year].append((year == start, year == due, base, nominal, present))
+			spending.append(nominal)
+			worth.append(present)
+		scheduled.append(project + [start, _totalCost(spending), _totalCost(worth)])
+	annual = []
+	for year, items in payments.items():
+		base, nominal, present = [_totalCost(p[i] for p in items) for i in (2, 3, 4)]
+		gap = max(0, nominal - budget) if budget != '' and nominal != '' else ''
+		annual.append([year, 'CWP' if year <= baseYear + cwpYears else 'Long-range',
+			sum(p[0] for p in items), len(items), sum(p[1] for p in items),
+			base, nominal, present, budget, gap, sum(p[2] == '' for p in items)])
+	return scheduled, annual
+
 def violationMap(modelDir, omdName, first):
 	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files. '''
 	with open(Path(modelDir, omdName)) as f:
@@ -189,10 +227,26 @@ def work(modelDir, inputDict):
 	modelDir, cwd = os.path.abspath(modelDir), os.getcwd() # runDSS changes the working directory, so every path must be absolute.
 	baseYear, cwpYears, lastYear = int(inputDict['baseYear']), int(inputDict['cwpYears']), int(inputDict['projectionLength'])
 	growth = float(inputDict['loadGrowth']) / 100
+	longGrowth = inputDict.get('longRangeGrowth', '')
+	longGrowth = growth if longGrowth == '' else float(longGrowth) / 100
+	duration = float(inputDict.get('constructionYears', 1))
+	escalation = float(inputDict.get('costEscalation', 0)) / 100
+	discount = float(inputDict.get('discountRate', 0)) / 100
+	budget = inputDict.get('annualBudget', '')
 	if lastYear < 0 or cwpYears < 0:
 		raise ValueError('Planning periods must be nonnegative.')
-	if not math.isfinite(growth) or growth < -1:
+	if any(not math.isfinite(rate) or rate < -1 for rate in (growth, longGrowth)):
 		raise ValueError('Annual load growth must be finite and at least -100%.')
+	if not duration.is_integer() or duration < 1:
+		raise ValueError('Construction years must be a positive whole number.')
+	duration = int(duration)
+	if any(not math.isfinite(rate) or rate <= -1 for rate in (escalation, discount)):
+		raise ValueError('Cost escalation and discount rates must be finite and greater than -100%.')
+	if budget != '':
+		budget = float(budget)
+		if not budget.is_integer() or budget < 0:
+			raise ValueError('Enter an annual budget in nonnegative whole dollars or leave it blank.')
+		budget = int(budget)
 	limits = {'Low voltage': float(inputDict['lowVoltsThreshold']), 'High voltage': float(inputDict['highVoltsThreshold']), 'Line': float(inputDict['lineThreshold']),
 		'Power transformer': float(inputDict['transformerThreshold']), 'Regulator': float(inputDict['regulatorThreshold'])}
 	if any(not math.isfinite(limit) or limit <= 0 for limit in limits.values()):
@@ -239,7 +293,9 @@ def work(modelDir, inputDict):
 		lines, unrated, equipment, distribution, voltageBuses = readCircuit(tree)
 		# Solve each year's peak. Keep the first year and the worst value of every failed check.
 		for year in range(lastYear + 1):
-			mult, due = (1 + growth) ** year, newLoads[newLoads['year'] <= baseYear + year]
+			mult = (1 + growth) ** year if year <= cwpYears or growth == longGrowth else (
+				(1 + growth) ** cwpYears * (1 + longGrowth) ** (year - cwpYears))
+			due = newLoads[newLoads['year'] <= baseYear + year]
 			yearBuses = voltageBuses.copy()
 			if not solveYear(dssPath, mult, due[['bus', 'kw', 'pf']].values.tolist(), yearBuses):
 				if year == 0:
@@ -264,9 +320,15 @@ def work(modelDir, inputDict):
 	for row in projects:
 		row[0] += baseYear
 		row.insert(1, 'CWP' if row[0] <= baseYear + cwpYears else 'Long-range')
+	projects, annual = _constructionPlan(projects, baseYear, cwpYears, yearRows[-1][0], duration, escalation, discount, budget)
+	growthText = f'{growth * 100:g}%/yr'
+	if longGrowth != growth and lastYear > cwpYears:
+		growthText += f' through {baseYear + cwpYears}, then {longGrowth * 100:g}%/yr'
 	notes += [text for test, text in [
-		(True, f'Study basis: {growth * 100:g}%/yr growth from the {baseYear} peak; CWP {baseYear + 1}-{baseYear + cwpYears}; long-range plan to {baseYear + lastYear}. '
+		(True, f'Existing loads grow {growthText} from the {baseYear} peak. The CWP ends in {baseYear + cwpYears}. The last peak studied is {yearRows[-1][0]}. '
 			'Unit costs are placeholders until you enter your historical averages, and a licensed PE must review the study (7 CFR 1710.250(i)).'),
+		(True, f'Summary costs use {baseYear} dollars and the year each project is needed. Annual spending uses the payment year, {escalation * 100:g}% annual escalation and a {discount * 100:g}% discount rate for present worth.'),
+		(any(p[0] - baseYear < duration for p in projects), f'Some projects have fewer than {duration} construction years available. Their costs are spread over the remaining years. Check the proposed start dates.'),
 		(not first, f'No check fails through {yearRows[-1][0]}.'),
 		(unrated, f'{unrated} primary lines state no ampacity in the feeder, so their loading was not checked.'),
 		(distribution, f'{distribution} distribution transformers and the secondaries are not checked: RUS treats that work as non-site-specific (codes 601 and 602), estimated from historical averages.'),
@@ -279,17 +341,31 @@ def work(modelDir, inputDict):
 		if '' in amounts:
 			known = sum(amount for amount in amounts if amount != '')
 			notes.append(f'{plan} includes unpriced work. The priced subtotal is ${known:,}. Affected totals are blank.')
+	gaps = [row for row in annual if row[9]]
+	if gaps:
+		notes.append(f'Among fully priced years, spending first exceeds the budget in {gaps[0][0]}. The schedule assumes no carryover or deferrals.')
+	# Compare funding by payment year. A long-range project can draw on the CWP budget.
+	funding = []
+	if duration > 1 or escalation or discount or budget != '':
+		for period in ('CWP', 'Long-range', 'Total'):
+			rows = [row for row in annual if period == 'Total' or row[1] == period]
+			if rows:
+				funding.append([period] + [_totalCost(row[i] for row in rows) for i in range(5, 10)])
 	# Tables and download files.
 	limitText = {'Low voltage': f'{limits["Low voltage"]:g} V min', 'High voltage': f'{limits["High voltage"]:g} V max', **{k: f'{v:g}%' for k, v in limits.items() if 'voltage' not in k}}
 	codeRows = [[c, RUS_CODES[c]] + [_totalCost(p[7] for p in projects if p[2] == c and p[1] == plan) for plan in ('CWP', 'Long-range')] for c in sorted({p[2] for p in projects})]
 	shown = sorted({0, len(yearRows) - 1} | set(range(1, min(cwpYears, len(yearRows) - 1) + 1))) # loading table: base year, each CWP year and the last year solved
 	outData = {
 		'notes': notes,
-		'summaryHeadings': ['Feeder', 'Base year', 'Circuit kW at base', 'Growth (%/yr)', 'CWP projects', 'CWP cost ($)', 'Long-range projects', 'Long-range cost ($)'],
+		'summaryHeadings': ['Feeder', 'Base year', 'Circuit kW at base', 'CWP growth (%/yr)', 'CWP projects', 'CWP cost ($)', 'Long-range projects', 'Long-range cost ($)', 'Long-range growth (%/yr)'],
 		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], growth * 100, sum(p[1] == 'CWP' for p in projects), _totalCost(r[2] for r in codeRows),
-			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows)]],
-		'projectHeadings': ['Year needed', 'Plan', 'RUS code', 'Element', 'Action', 'Quantity', 'Unit', 'Cost ($)', 'Justification'],
+			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows), longGrowth * 100]],
+		'projectHeadings': ['Year needed', 'Plan', 'RUS code', 'Element', 'Action', 'Quantity', 'Unit', 'Cost ($)', 'Justification', 'Start year', 'Spending ($)', 'Present worth ($)'],
 		'projectValues': projects,
+		'fundingHeadings': ['Payment period', 'Base cost ($)', 'Spending ($)', 'Present worth ($)', 'Budget ($)', 'Sum of annual shortfalls ($)'],
+		'fundingValues': funding,
+		'constructionHeadings': ['Year', 'Period', 'Starts', 'Active', 'Due', 'Base cost ($)', 'Spending ($)', 'Present worth ($)', 'Budget ($)', 'Shortfall ($)', 'Unpriced'],
+		'constructionValues': annual,
 		'codeHeadings': ['RUS code', 'Description', 'CWP cost ($)', 'Long-range cost ($)'],
 		'codeValues': codeRows,
 		'violationHeadings': ['Check', 'Element', 'Limit', 'First year failing', 'Value that year', 'Worst value'],
@@ -300,6 +376,7 @@ def work(modelDir, inputDict):
 		'yearValues': yearRows}
 	for key in ('project', 'violation'):
 		pd.DataFrame(outData[key + 'Values'], columns=outData[key + 'Headings']).to_csv(Path(modelDir, f'output_{key}s.csv'), index=False)
+	pd.DataFrame(annual, columns=outData['constructionHeadings']).to_csv(Path(modelDir, 'output_construction.csv'), index=False)
 	outData['violationMap'] = violationMap(modelDir, omdName, {k: (baseYear + y, v) for k, (y, v) in first.items()}) if first else ''
 	outData['stdout'] = 'Success'
 	outData['stderr'] = ''
@@ -313,9 +390,14 @@ def new(modelDir):
 		'created': str(datetime.datetime.now()),
 		'feederName1': 'iowa240.clean.dss',
 		'newLoadsDataFileName': 'input_newLoads.csv',
-		'newLoadsUIDisplay': 'input_newLoads.csv',
+		'newLoadsUIDisplay': 'planned-load-additions-2027-2034.csv',
 		'baseYear': '2026',
 		'loadGrowth': '2',
+		'longRangeGrowth': '',
+		'constructionYears': '1',
+		'costEscalation': '0',
+		'discountRate': '0',
+		'annualBudget': '',
 		'cwpYears': '4',
 		'projectionLength': '20',
 		'lowVoltsThreshold': '118',
@@ -327,7 +409,7 @@ def new(modelDir):
 		'transformerCost': '50',
 		'regulatorCost': '70000',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'newLoadsDataFileName': 'workPlan/input_newLoads.csv'})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'newLoadsDataFileName': 'work-plan/planned-load-additions-2027-2034.csv'})
 	try:
 		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240.clean.dss.omd'), Path(modelDir, 'iowa240.clean.dss.omd'))
 	except:
@@ -362,7 +444,8 @@ def _tests():
 	assert any(r[:2] == ['Low voltage', 'bus3118'] and r[3] == 2028 for r in out['violationValues']), 'Check the new data center at bus3118 from its first year in service.'
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
-	assert set(out['fileNames']) == {'PPID.txt', 'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv'}, out['fileNames']
+	assert sum(row[6] for row in out['constructionValues'] if row[1] == 'CWP') == 521098
+	assert set(out['fileNames']) == {'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv'}, out['fileNames']
 	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
 	inputsFile = Path(modelLoc, 'allInputData.json')
 	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': ''}, indent=4))

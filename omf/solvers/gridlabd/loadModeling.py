@@ -93,7 +93,7 @@ def _get_house_archetypes():
 	"""
 	Internal helper for load modeling get house archetypes processing.
 	"""
-	return feeder.parse(os.path.join(omf.omfDir, "static/testFiles/houseArchetypes.glm"))
+	return feeder.parse(os.path.join(omf.omfDir, "static/examples/load-modeling/region-1-house-archetypes.glm"))
 
 
 def _get_address_components_from_string(address):
@@ -214,7 +214,7 @@ def addScaledRandomHouses(inFeed):
 
 	# Validate every candidate before changing the caller's feeder in place.
 	houseArchetypes = _get_house_archetypes()
-	childrenPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'houseChildren.glm')
+	childrenPath = os.path.join(omf.omfDir, 'static', 'examples', 'load-modeling', 'residential-end-uses.glm')
 	childrenArchetypes = feeder.parse(childrenPath)
 	maxKey = feeder.getMaxKey(inFeed) + 1
 	inFeed[maxKey] = {'omftype': 'module', 'argument': 'residential'}
@@ -244,33 +244,13 @@ def addScaledRandomHouses(inFeed):
 
 
 def _tests():
-	'''
-	testFeedPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'inTest_R4-25.00-1_CLEAN.glm')
-	testFeed = feeder.parse(testFeedPath)
-	addScaledRandomHouses(testFeed)
-	outFilePath = os.path.join(omf.omfDir, 'static', 'testFiles', 'inTest_R4_modified.glm')
-	with open(outFilePath,'w+') as outFile:
-		outFile.write(feeder.sortedWrite(testFeed))
-	tests = [
-		('Arlington test 1:', (38.883611, -77.088899)), # 916 N Cleveland St
-		('Arlington test 2:', (38.883565, -77.090033)), # 914 N Danville St
-		('Arlington test 3:', (38.88315759, -77.0879)), # 2507 9th St N
-	]
-	for test in tests:
-		components = _get_address_components_from_coordinates(*test[1])
-		print(test[0], _get_zillow_house_specs(components['street_number'], components['zip_code']), '\n')
-	tests = [
-		('Arlington test 1:', (38.883611, -77.088899)), # 916 N Cleveland St
-		('Arlington test 2:', (38.883565, -77.090033)), # 914 N Danville St
-		('Arlington test 3:', (38.88315759, -77.0879)) # 2507 9th St N
-	]
-	for test in tests:
-		print(test[0], get_zillow_configured_new_house(*test[1]), '\n')
-	print(get_random_new_house())
-	print('Apt test:', get_zillow_configured_new_house(address='3444 N Fairfax Dr, Arlington, VA 22201, USA'))
-	print('Error test:', get_zillow_configured_new_house(10000, 10000)) # None
-	'''
-	pass # Zillow API is blocking us.
+	"""Exercise the packaged feeder, house and end-use examples offline."""
+	path = os.path.join(omf.omfDir, 'static', 'examples', 'feeders', 'r4-25-00-1.glm')
+	tree = feeder.parse(path)
+	addScaledRandomHouses(tree)
+	houses = {item['name'] for item in tree.values() if item.get('object') == 'house'}
+	heaters = {item['parent'] for item in tree.values() if item.get('object') == 'waterheater'}
+	assert len(houses) == 140 and heaters == houses
 
 
 if __name__ == '__main__':

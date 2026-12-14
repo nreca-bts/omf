@@ -30,8 +30,9 @@ jobs:
           python-version: "3.11"
       - name: Check production updates preserve user data
         run: python -m unittest discover -s tests -p test_prod_update.py -v
-      - name: Install OMF
-        run: python -m pip install .
+      # Exercise the optional CSSS solver tests with OMF's NumPy 1.x constraint.
+      - name: Install OMF and CVXPY for the Linux tests
+        run: python -m pip install . 'cvxpy>=1.6,<1.8'
       - name: Check installed package and solvers
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke solvers

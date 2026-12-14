@@ -125,14 +125,14 @@ A model that reads a data file, such as a load shape, takes it through the share
 {{ file_chooser('loadShapeFile', 'loadShapeFileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 ```
 
-2. In new(), store the file as `input_` plus the key's stem and extension, keep the original name for display, and pass the default file, which you add to omf/static/testFiles:
+2. In new(), store the file as `input_` plus the key's stem and extension, keep the original name for display, and pass the path relative to `omf/static/examples/`. This example uses the Texas hourly demand curve.
 
 ```
 defaultInputs = {
-	"loadShapeFileName": "loadShape.csv",
+	"loadShapeFileName": "texas-hourly-demand.csv",
 	"loadShapeDataFileName": "input_loadShape.csv",
 }
-return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": "loadShape.csv"})
+return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": "loads/texas-hourly-demand.csv"})
 ```
 
 3. In work(), read the file's text with `inputText`, which gives '' when there is no file, or get its path with `inputPath`, which gives None:
@@ -142,4 +142,4 @@ loadShape = [float(x) for x in inputText(modelDir, inputDict, "loadShapeDataFile
 path = inputPath(modelDir, inputDict, "loadShapeDataFileName")
 ```
 
-Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the chooser's View, Edit and Clear buttons.
+Never write a file under a name the form posted: the chooser and runModel already store each upload under its checked `DataFileName`. [File Inputs](./Other-~-File-Inputs.md) describes the **File** menu.

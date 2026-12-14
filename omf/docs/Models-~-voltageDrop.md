@@ -16,6 +16,8 @@ Click **Run Model**. A run normally takes from a few seconds to a few minutes, d
 
 To study a different circuit, click **Open Editor** next to Feeder. This opens the OMF feeder editor for this model's feeder, where the circuit can be edited or replaced with another feeder in GridLAB-D or OpenDSS format (for example one imported from GridLAB-D, OpenDSS, Milsoft or CYME files). Save the feeder in the editor and then run the model again.
 
+The public feeder **Taxonomic Feeder Rooftop Solar** has all 619 inverters online. **Taxonomic Feeder Rooftop Solar 212 Inverters Online** uses the same circuit with 407 inverters switched off. Neither file specifies inverter output, so voltageDrop omits solar generation from both power flows. Loading either example copies it into your study and keeps your study's feeder filename.
+
 ### Running a fault study
 
 Set Fault Type to a fault, set Fault Location to the name of the overhead line, underground line, fuse or switch to fault, and click **Run Model**. Faults need a GridLAB-D feeder; with an OpenDSS feeder the run stops with a message saying so. The editor is the place to look up the exact name. The default Fault Location, `17720`, is a three-phase overhead line on the example feeder; a Single-Line-Ground A fault there blows 6 fuses and opens 6 switches, which the Protective Device Status table below the map lists in red. The map shows the feeder after they operate: the nodes they cut off are at 0 V, and coloring lines by Current shows the load current that still flows.
@@ -28,7 +30,7 @@ The public feeder **Olin Barre Fault** (`omf/static/publicFeeders/Olin Barre Fau
 
 | Input | Default | Units / options | Description |
 |---|---|---|---|
-| Feeder (`feederName1`, Open Editor button) | Olin Barre Geo | OMF feeder (.omd) in GridLAB-D or OpenDSS format | The circuit to solve. The field itself is hidden; the button opens the feeder editor. At run time the model uses the first `.omd` file it finds in the model folder. |
+| Feeder (`feederName1`, Open Editor button) | Olin Barre Geo | OMF feeder (.omd) in GridLAB-D or OpenDSS format | The circuit selected in the feeder editor. An older study without a selected feeder uses the single `.omd` file in its folder. |
 | Layout Algorithm (`layoutAlgorithm`) | Geospatial | Geospatial, Force Directed | Geospatial places each node at the `latitude` and `longitude` values stored in the feeder. Force Directed computes an automatic layout (networkx Kamada-Kawai) for feeders without location data; it can be slow on very large feeders. |
 | Node Coloring By (`nodeCol`) | 120 V Scaled Per-Unit Voltage (V) | Voltage (V); Voltage Imbalance (%); Per-Unit Voltage (unitless); 120 V Scaled Per-Unit Voltage (V); No Node Coloring | The value used to color nodes. See Methodology for how each is calculated. |
 | Line Coloring By (`edgeCol`) | No Line Coloring | Current (A); Apparent Power (kVA); Line Rating (A); Current vs. Line Rating (%); No Line Coloring | The value used to color lines. See Methodology for the calculation. |
@@ -37,7 +39,7 @@ The public feeder **Olin Barre Fault** (`omf/static/publicFeeders/Olin Barre Fau
 | Color Map (`customColormap`) | Viridis | Viridis or Gray, Red, Blue | Both use the displayed values. Gray, Red, Blue defaults to 0–1.25 for per-unit voltage and 0–150 V on a 120 V base. |
 | Color Scale Min (Optional) (`scaleMin`) | None | same units as the node coloring, or the word None | Lower end of the node color scale (line colors are always scaled automatically). Leave blank or enter None for automatic scaling. |
 | Color Scale Max (Optional) (`scaleMax`) | None | same units as the node coloring, or the word None | Upper end of the node color scale. Leave blank or enter None for automatic scaling. If both limits are set, Max must exceed Min. |
-| Image Resolution (sq. in.) (`rezSqIn`) | 225 | square inches, integer up to 9999 | Size of the output image. The figure is the whole-number part of sqrt(value) inches on each side; at matplotlib's default 100 dots per inch, 225 gives a 15 x 15 inch, 1500 x 1500 pixel image. Larger values help with large feeders and labels. |
+| Image Resolution (sq. in.) (`rezSqIn`) | 225 | square inches, integer up to 9999 | New studies start at 225 (15 × 15 inches). Saved studies with a missing or blank value use 400 (20 × 20 inches). Larger images make labels easier to read on large feeders. |
 
 **Fault**
 

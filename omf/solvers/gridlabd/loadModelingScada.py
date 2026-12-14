@@ -316,7 +316,7 @@ def _tests():
 	try: os.mkdir(pJoin(workDir,"gridlabD"))
 	except: pass	
 	print("Currently working in: ", workDir)
-	scadaPath = pJoin(omf.omfDir, "static","testFiles", "FrankScada.csv")
+	scadaPath = pJoin(omf.omfDir, "static", "examples", "scada", "frank-meter-2011-tab-delimited.csv")
 	feederPath = pJoin(omf.omfDir, "static", "publicFeeders","ABEC Frank pre calib.omd")
 	simDate = dt.datetime.strptime("4/13/2011 09:00:00", "%m/%d/%Y %H:%M:%S") # Spring peak.
 	simStartDate = {"Date":simDate,"timeZone":"PST"}

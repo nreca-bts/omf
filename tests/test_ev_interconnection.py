@@ -9,6 +9,81 @@ from omf.models import evInterconnection as ev
 
 
 class EVInterconnectionTests(unittest.TestCase):
+    def test_numbered_site_replaces_zip_demand_and_its_players_only(self):
+        site = dict(object='load:7', name='office', phases='BCN',
+                    constant_power_B_real=150, constant_power_B='200+90j',
+                    constant_power_CN_real=2000, constant_impedance_B='8+2j',
+                    base_power_C='5000', current_fraction_C='0.2')
+        tree = {
+            '1': site,
+            '2': dict(object='player', parent='load:7', property='base_power_C'),
+            '3': dict(object='player', parent='load:8', property='base_power_C'),
+        }
+        ev._applySitePeak(tree, 'office', 90000)
+        self.assertEqual(set(tree), {'1', '3'})
+        self.assertNotIn('constant_power_A_real', site)
+        self.assertEqual(site['constant_power_B_real'], 45000)
+        self.assertGreater(list(site).index('constant_power_B_real'), list(site).index('constant_power_B'))
+        self.assertEqual(site['constant_power_C_real'], 45000)
+        self.assertEqual(site['constant_power_CN_real'], 0)
+        self.assertNotIn('base_power_C', site)
+        self.assertNotIn('constant_impedance_B', site)
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_meter_sees_one_site_peak_with_fixed_reactive_power(self):
+        from omf.solvers import gridlabd
+
+        # Some classes accept inherited power properties but overwrite them at solve time.
+        for kind, phases, fields, var in [
+            ('triplex_node', 'AS', dict(power_1='900+50j', power_12='500+30j'), 80),
+            ('triplex_load', 'AS', dict(base_power_12=3000, power_fraction_12=1, power_pf_12=1,
+                                        constant_power_1='500+25j'), 25),
+            ('load', 'AN', dict(base_power_A=3000, power_fraction_A=1, power_pf_A=1), 0),
+            ('load', 'AN', dict(constant_power_AN='2000+100j', constant_current_A='1+0j'), 100),
+            ('pqload', 'BCN', dict(Pp=900, Pq=100, Pp_T=10), 200),
+        ]:
+            with self.subTest(kind=kind, fields=fields), tempfile.TemporaryDirectory() as folder:
+                split = kind.startswith('triplex')
+                service = dict(phases=phases, nominal_voltage=120 if split else 7200)
+                tree = {
+                    '0': dict(clock='clock', timezone='EST+5EDT', starttime="'2000-01-01 00:00:00'",
+                              stoptime="'2000-01-01 00:00:05'"),
+                    '1': dict(module='powerflow'), '2': dict(module='tape'),
+                    '3': dict(object='triplex_meter' if split else 'meter', name='source',
+                              bustype='SWING', **service),
+                    '4': dict(object=kind, name='site', parent='source', **service, **fields),
+                    '5': dict(object='recorder', parent='source', interval=1, file='power.csv',
+                              property='measured_real_power,measured_reactive_power'),
+                }
+                ev._applySitePeak(tree, 'site', 12000)
+                result = gridlabd.runInFilesystem(tree, workDir=folder)
+                self.assertIn('power.csv', result, result['stderr'])
+                self.assertAlmostEqual(result['power.csv']['measured_real_power'][-1], 12000)
+                self.assertAlmostEqual(result['power.csv']['measured_reactive_power'][-1], var)
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_pqload_peak_only_draws_on_the_site_phases_of_a_three_phase_meter(self):
+        from omf.solvers import gridlabd
+
+        readings = [f'measured_power_{phase}.real' for phase in 'ABC']
+        for phases, expected in [('AN', [12000, 0, 0]), ('BCN', [0, 6000, 6000]),
+                                 ('ABCD', [4000, 4000, 4000])]:
+            with self.subTest(phases=phases), tempfile.TemporaryDirectory() as folder:
+                tree = {
+                    '0': dict(clock='clock', timezone='EST+5EDT', starttime="'2000-01-01 00:00:00'",
+                              stoptime="'2000-01-01 00:00:05'"),
+                    '1': dict(module='powerflow'), '2': dict(module='tape'),
+                    '3': dict(object='meter', name='source', bustype='SWING', phases='ABCN', nominal_voltage=7200),
+                    '4': dict(object='pqload', name='site', parent='source', phases=phases,
+                              nominal_voltage=7200, Pp=900, constant_power_AN='250+0j'),
+                    '5': dict(object='recorder', parent='source', interval=1, file='power.csv',
+                              property=','.join(readings)),
+                }
+                ev._applySitePeak(tree, 'site', 12000)
+                result = gridlabd.runInFilesystem(tree, workDir=folder)
+                self.assertIn('power.csv', result, result['stderr'])
+                np.testing.assert_allclose([result['power.csv'][key][-1] for key in readings], expected, atol=1e-6)
+
     def test_only_the_site_demand_player_is_replaced_in_the_ev_snapshot(self):
         tree = {
             '1': dict(object='load', phases='AN', name='"office"'),
@@ -46,6 +121,46 @@ class EVInterconnectionTests(unittest.TestCase):
         self.assertAlmostEqual(measure(), 6000)
         ev._applySitePeak(tree, 'site', 12000)
         self.assertAlmostEqual(measure(), 12000)
+
+    def test_saved_sectionalizer_phase_states_with_a_raw_ampersand(self):
+        from pathlib import Path
+        from omf.models import voltageDrop
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'snapshot.xml')
+            path.write_text("""<sectionalizer>
+                <name>east & west</name>
+                <phase_A_state>CLOSED</phase_A_state>
+                <phase_B_state>OPEN</phase_B_state>
+            </sectionalizer>""")
+            states = voltageDrop._solvedDeviceStates(path, {'east & west': 'AB'})
+            self.assertEqual(states, {'east & west': {'A': 'CLOSED', 'B': 'OPEN'}})
+            with self.assertRaisesRegex(RuntimeError, 'final phase states'):
+                voltageDrop._solvedDeviceStates(path, {'east & west': 'ABC'})
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_ev_table_shows_the_fuse_operation_from_the_current_solve(self):
+        import json
+        from pathlib import Path
+        from omf.models import voltageDrop
+
+        tree = {
+            '0': dict(clock='clock', timezone='EST+5EDT'),
+            '1': dict(module='powerflow'),
+            '2': {'#set': 'minimum_timestep=60'},
+            '3': dict(object='meter', name='source', bustype='SWING', phases='AN', nominal_voltage=7200),
+            '4': {'object': 'fuse', 'from': 'source', 'to': 'site', 'name': 'site_fuse',
+                  'phases': 'AN', 'current_limit': 1},
+            '5': dict(object='load', name='site', phases='AN', nominal_voltage=7200),
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.object(voltageDrop, 'drawMap'):
+            path = Path(folder, 'site.omd')
+            # A 1 A fuse at 7.2 kV blows under 12 kW and holds under 6 kW.
+            for watts, expected in [(12000, 'GOOD -> BLOWN'), (6000, 'No Change')]:
+                ev._applySitePeak(tree, 'site', watts)
+                path.write_text(json.dumps({'tree': tree}))
+                _, final = voltageDrop.drawPlot(str(path), workDir=folder, returnDeviceStates=True)
+                self.assertIn(expected, voltageDrop.drawTable(str(path), final))
 
     def test_charge_after_midnight_counts_toward_the_daily_profile(self):
         uncontrolled, controlled = ev._chargingProfiles(1, 7, 10, 23, 23, 5, 0, 0)

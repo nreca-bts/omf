@@ -1,0 +1,86 @@
+{% from 'fileChooser.html' import file_chooser with context %}
+{% from 'planningFields.html' import study_fields, number_fields with context %}
+<head>
+	{{ omfHeaders }}
+	<script src="{{ pathPrefix }}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<style>
+	.quality {overflow:auto}
+	.quality table {border-collapse:collapse; width:100%; font-size:.9em; font-variant-numeric:tabular-nums}
+	.quality td,.quality th {text-align:right; padding:.6em; border-bottom:1px solid #d9e5de}
+	.quality thead {background:#f0f6f3; color:#18362e}
+	.quality .warning {background:#fff1d9}
+	</style>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
+			{{ study_fields() }}
+			<div class="wideInput"><p class="inputSectionHeader">Bus and protection devices</p></div><hr>
+			<div class="shortInput">
+				<label>Circuit</label>
+				<button id="feederButton" type="button" onclick="editFeeder(allInputData.modelName,1)">Open Editor</button>
+				<input type="hidden" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}">
+			</div>
+			<div class="shortInput">
+				<label for="bus">OpenDSS bus name</label>
+				<input type="text" id="bus" name="bus" value="{{allInputDataDict.bus}}" required>
+			</div>
+			<div class="shortInput">
+				<label>Time-current curves (.csv)</label>
+				{{ file_chooser('curveFile','curveUIDisplay',data_file_name_id='curveDataFileName',accept='.csv') }}
+			</div>
+			{{ number_fields(qualityFields, {'thdLimit':'Load harmonics as a percentage of fundamental current'}) }}
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% set out = allOutputDataDict %}
+	<div id="output">
+		<p class="reportTitle">Voltage distortion at {{ out.bus }}</p>
+		<div class="content quality">
+			<p>RMS volts at {{ out.frequency }} Hz and five harmonic orders. A single phase number means phase to ground. Use the phase pairs for delta loads.</p>
+			<table>
+				<thead><tr><th>Phase</th><th>Fundamental</th>{% for n in out.orders %}<th>Order {{ n }}</th>{% endfor %}<th>THD (%)</th><th>Screen</th></tr></thead>
+				<tbody>{% for row in out.voltages %}
+				<tr><th scope="row">{{ row.phase }}</th><td>{{ row.volts|round(2) }}</td>
+					{% for value in row.components %}<td>{{ value|round(3) }}</td>{% endfor %}
+					<td>{{ row.thd|round(3) if row.thd is not none else '—' }}</td>
+					<td {% if row.status != 'Within limit' %}class="warning"{% endif %}>{{ row.status }}</td></tr>
+				{% endfor %}</tbody>
+			</table>
+		</div>
+		<p class="reportTitle">Interrupting duty and fuse saving</p>
+		<div class="content quality">
+			<p>Maximum symmetrical current uses <strong>{{ out.maxDuty|round(2) }}%</strong> of the {{ allInputDataDict.dutyKA }} kA interrupting rating. Both devices are assumed to carry the full bus fault current. The required coordination margin is {{ allInputDataDict.margin }} ms.</p>
+			<table>
+				<thead><tr><th>Fault</th><th>Amps</th><th>Duty (%)</th><th>Fast gap (ms)</th><th>Fuse saving</th><th>Slow gap (ms)</th><th>Backup</th></tr></thead>
+				<tbody>{% for row in out.faults %}
+				<tr><th scope="row">{{ row.fault }}</th><td>{{ row.amps|round(2) }}</td>
+					<td {% if row.duty > 100 %}class="warning"{% endif %}>{{ row.duty|round(2) }}</td>
+					{% for gap,flag in [(row.fastGap,row.saving),(row.slowGap,row.backup)] %}
+					<td>{{ gap|round(2) if gap is not none else '—' }}</td>
+					<td {% if flag != 'Meets margin' %}class="warning"{% endif %}>{{ flag }}</td>
+					{% endfor %}</tr>
+				{% endfor %}</tbody>
+			</table>
+			<div id="deviceCurves"></div>
+			<p>Example curves are illustrative. Confirm actual through-current, device ratings and manufacturer curves before drawing protection conclusions.</p>
+		</div>
+		<script>
+		const points = {{ out.curves|tojson }};
+		new Highcharts.Chart({
+			chart:{renderTo:'deviceCurves', animation:false},
+			title:{text:'Device time-current characteristics'},
+			xAxis:{type:'logarithmic', title:{text:'Current (A)'}},
+			yAxis:{type:'logarithmic', title:{text:'Time (s)'}},
+			series:['Fast clearing','Fuse minimum melt','Fuse total clearing','Delayed trip'].map(
+				(name,i) => ({name:name,data:points.map(row=>[row[0],row[i+1]])}))
+		});
+		</script>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>

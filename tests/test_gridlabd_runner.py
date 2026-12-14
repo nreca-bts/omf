@@ -52,6 +52,21 @@ class GridlabRunnerTests(unittest.TestCase):
         self.assertIn('powerflow stopped', result['stderr'])
         self.assertIn('ERROR: GridLAB-D exited with status 7', result['stderr'])
         self.assertEqual(result['stderr'], (self.run_dir / 'stderr.txt').read_text().strip())
+        self.assertFalse((self.run_dir / 'PID.txt').exists())
+
+    def test_solver_only_clears_its_own_pid_on_exit(self):
+        marker = self.run_dir / 'PID.txt'
+        with patch.object(gridlabd.subprocess, 'Popen') as launch:
+            launch.return_value.pid = 1234
+            def replace_marker():
+                marker.write_text('5678')
+                return 0
+            launch.return_value.wait.side_effect = replace_marker
+            gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
+            self.assertEqual(marker.read_text(), '5678')
+            gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
+            launch.assert_called_once()
+            self.assertEqual(marker.read_text(), '5678')
 
     def test_temporary_runs_are_cleaned_on_success_and_failure(self):
         with patch.object(gridlabd.tempfile, 'tempdir', str(self.root)), \
@@ -67,14 +82,21 @@ class GridlabRunnerTests(unittest.TestCase):
             self.assertFalse(Path(launch.call_args.kwargs['cwd']).exists())
             gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
             self.assertTrue((self.run_dir / 'stderr.txt').exists())
+            self.assertFalse((self.run_dir / 'PID.txt').exists())
 
     def test_collect_recorders_in_pathlib_model_folder(self):
+        marker = self.run_dir / 'PID.txt'
+        observed = []
         def finish():
+            observed.append(marker.read_text())
             (self.run_dir / 'meter.csv').write_text('\n' * 8 + '# timestamp,W\nnoon,125.5\n')
             return 0
 
         with patch.object(gridlabd.subprocess, 'Popen') as launch:
+            launch.return_value.pid = 1234
             launch.return_value.wait.side_effect = finish
             result = gridlabd.runInFilesystem({}, workDir=self.run_dir, mac_check=True)
+        self.assertEqual(observed, ['1234'])
+        self.assertFalse(marker.exists())
         self.assertEqual(result['stderr'], '')
         self.assertEqual(result['meter.csv']['W'], [125.5])

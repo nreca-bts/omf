@@ -7,41 +7,143 @@ import numpy as np
 import pandas as pd
 import os
 import random
+import warnings
+from numbers import Integral
 from pathlib import Path
 
-def _max_voltage_deviation(predicted_squared_voltages):
-    squared = np.asarray(predicted_squared_voltages)
-    if not np.isfinite(squared).all() or (squared < 0).any():
+_STEP_KW = 0.5
+_BATCH_SIZE = 200
+# Count model calls. A year of hourly data costs
+# 44 forward batches per trial, even for a single injection location.
+_BATCHES_PER_BUS = 100_000
+
+
+def _trial_budget(timestamps, buses, selected, max_steps=None):
+    """Reserve equal search work per bus. A subset can request unused shares."""
+    batches = (timestamps + _BATCH_SIZE - 1) // _BATCH_SIZE
+    if max_steps is None:
+        steps = _BATCHES_PER_BUS // batches
+        if not steps:
+            raise ValueError("Iowa State meter panel exceeds the search budget for one trial.")
+        return steps
+
+    # An explicit count must fit the same total work as an all-bus run.
+    limit = _BATCHES_PER_BUS * buses // (batches * selected)
+    if max_steps > limit:
+        raise ValueError(f"max_steps exceeds the search budget of {limit} trials per selected bus.")
+    return int(max_steps)
+
+
+def _checked_squared_voltages(predicted_squared_voltages):
+    squared = np.asarray(predicted_squared_voltages).ravel()
+    if not squared.size or not np.isfinite(squared).all() or (squared < 0).any():
         raise ValueError("Iowa State PINN produced an invalid squared voltage; cannot determine hosting capacity.")
-    return (np.power(squared, 0.5) - 1).max()
+    return squared
 
 
-def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
+def _max_voltage_deviation(predicted_squared_voltages):
+    return np.sqrt(_checked_squared_voltages(predicted_squared_voltages).max()) - 1
 
+
+def _last_safe_kw(predict_squared_voltages, *, max_steps=_BATCHES_PER_BUS):
+    """Scan 0.5 kW steps until any bus at any timestamp reaches 1.05 pu.
+
+    A violating baseline leaves no verified point. The iteration guard also
+    yields an unknown limit if the model never predicts a crossing.
     """
-    Perform pinn hc processing for the wrapped solver workflow.
+    last_safe = np.nan
+    for step in range(max_steps + 1):
+        kw = step * _STEP_KW
+        squared = _checked_squared_voltages(predict_squared_voltages(kw))
+        # Test in the prediction's units. Taking a root and subtracting 1
+        # can round an exact threshold down to a passing deviation.
+        if (squared >= 1.05 ** 2).any():
+            return last_safe
+        last_safe = kw
+    warnings.warn(
+        f"Iowa State found no voltage crossing through {last_safe:.10g} kW. "
+        "Capacity is unknown. The search budget was exhausted.",
+        RuntimeWarning, stacklevel=2,
+    )
+    return np.nan
+
+
+def _meter_panel(input_csv_path):
+    """Align all three measurements on the same exact bus IDs and UTC timestamps."""
+    values = ['kw_reading', 'kvar_reading', 'v_reading']
+    data = pd.read_csv(input_csv_path, usecols=['busname', 'datetime', *values],
+                       converters={'busname': str, 'datetime': str})
+    if data.empty or data['busname'].str.strip().eq('').any():
+        raise ValueError("Iowa State requires a nonempty busname for each reading.")
+    data['datetime'] = pd.to_datetime(data['datetime'], utc=True, errors='coerce')
+    if data['datetime'].isna().any():
+        raise ValueError("Missing or invalid meter timestamp.")
+    if data.duplicated(['busname', 'datetime']).any():
+        raise ValueError("Duplicate meter reading for the same bus and timestamp.")
+
+    input_buses = data['busname'].unique().tolist()
+    if len(data) != len(input_buses) * data['datetime'].nunique():
+        raise ValueError("Incomplete meter data. Every bus must have the same timestamps.")
+    # A fixed column order makes seeded training independent of CSV order. Sorting
+    # by length then literal text preserves bus1 ... bus50 in the published fixture.
+    buses = sorted(input_buses, key=lambda name: (len(name), name))
+    panel = data.pivot(index='datetime', columns='busname', values=values).sort_index()
+    p, q, v = (panel[key][buses].to_numpy(dtype=float) for key in values)
+    if not all(np.isfinite(matrix).all() for matrix in (p, q, v)):
+        raise ValueError("Every bus and timestamp requires finite kW, kvar and voltage.")
+    return input_buses, buses, np.hstack((p, q)), v
+
+
+def _selected_columns(nodes_selected, input_buses, buses):
+    """Translate caller positions or literal bus names to the model's column order."""
+    if isinstance(nodes_selected, Integral) and not isinstance(nodes_selected, bool) and nodes_selected == 0:
+        return range(len(buses))
+    if not isinstance(nodes_selected, (list, tuple, range)) or not nodes_selected:
+        raise ValueError("Select 0 for all buses or provide a nonempty list of bus positions or names.")
+    by_name = {name: i for i, name in enumerate(buses)}
+    selected = []
+    for selector in nodes_selected:
+        if isinstance(selector, Integral) and not isinstance(selector, bool) and 0 <= selector < len(input_buses):
+            selector = input_buses[selector]
+        if not isinstance(selector, str) or selector not in by_name:
+            raise ValueError(f"Unknown Iowa State bus selector: {selector!r}")
+        selected.append(by_name[selector])
+    if len(set(selected)) != len(selected):
+        raise ValueError("Duplicate Iowa State bus selection.")
+    return selected
+
+
+def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0, *, max_steps=None):
+    """Run Iowa State hosting capacity with string or Path input and output paths.
+
+    The default 0 selects all buses. A list selects zero-based positions in
+    first-appearance order in the input CSV, or exact bus names (including
+    numeric-looking strings). Results follow the requested selection order.
+    max_steps counts positive 0.5 kW trials per selected bus, excluding
+    baseline. By default each bus gets 100,000 batches of 200 timestamps.
+    Explicit counts must fit the entire panel's batch budget, even when
+    requesting a subset. kW_hostable is the last step below the
+    first crossing. A failing baseline or exhausted search yields NaN
+    in the dataframe and a blank cell in the CSV.
+    Return the results dataframe and the return value of writing the CSV.
     """
+    # Beyond 2**24 steps the float32 input cannot distinguish consecutive
+    # 0.5 kW injections even at zero load.
+    if max_steps is not None and (
+        isinstance(max_steps, bool) or not isinstance(max_steps, Integral) or not 1 <= max_steps <= 2**24
+    ):
+        raise ValueError("max_steps must be an integer from 1 to 16777216, or None for automatic.")
+    input_buses, buses, PQ_data, V = _meter_panel(input_csv_path)
+    selectednodes = _selected_columns(nodes_selected, input_buses, buses)
+    node_number = len(buses)
+    max_steps = _trial_budget(len(PQ_data), node_number, len(selectednodes), max_steps)
+    output_csv_path = Path(output_csv_path)
+
     import torch
     import torch.nn as nn
     import torch.utils.data as Data
     from torch.autograd import Variable
-    
-    """
 
-    Parameters
-    ----------
-    input_csv_path : str
-        the file path of the input data.
-    output_csv_path : str
-        the file path of the output result data.
-    nodes_selected : list, optional
-        the selected nodes to calculate LHC. The default is 0, whhich means all the nodes are analyzed.
-
-    Returns
-    -------
-    the LHC results.
-
-    """
     def set_device():
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
         # print('Using device:', device)    
@@ -211,15 +313,7 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
     # ********************************************************************************
     #                     Data loading and formating
     # ********************************************************************************
-    batch_size = 200 # batch size for model training
-    node_number = 50 # Customer number
-    data = pd.read_csv(input_csv_path)
-    P = np.array(data['kw_reading']).reshape(node_number,-1).T
-    Q = np.array(data['kvar_reading']).reshape(node_number,-1).T
-    PQ = np.hstack((P, Q))
-    PQ_data = PQ
-    
-    V = np.array(data['v_reading']).reshape(node_number,-1).T
+    batch_size = _BATCH_SIZE
     v_base = 120
     V = V / v_base # convert to Per Unit Value
     V = np.power(V, 2)
@@ -330,70 +424,25 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
     # ********************************************************************************
     #                     Locational Hosting Capacity Analysis
     # ********************************************************************************
-    # 1Day 1Node Hosting Capacity
-    PQ_extreme_all = PQ_data
-    V_extreme_all = V_data
-    PQ_extreme_record = PQ_extreme_all.copy()
-    
-    
-    if nodes_selected == 0:
-        selectednodes = [i for i in range(node_number)]
-    else:
-        selectednodes = nodes_selected
-    
-    
-    PV_capacity_record_all_nodes = pd.DataFrame({'busname':[], 'kW_hostable': []})
-    for node in selectednodes:
-        
-        PV_capacity_record = []
-        select_node = node + 1
-        # print('/========= Calculating Node {0} Results =========/'.format(select_node))
-        for i in range(V_extreme_all.shape[0]):
-            PQ_extreme = PQ_extreme_all[i:i+1,:].copy()
-            V_extreme = V_extreme_all[i,:].copy()
-            # PQ_original = 
-            detlaP = 0.5
-            V_constrain = 0
-        
-            voltage_record = []
-            P_target = PQ_extreme[0,select_node-1]
-            V = 0
-            while V_constrain < 0.05:
-                P_target = P_target - detlaP
-                PQ_extreme[0,select_node-1] = P_target
-                x_data_test_extreme = torch.tensor(PQ_extreme, dtype=torch.float32).to(device)
-                x_data_test_xf_extreme = (x_data_test_extreme - x_reverse_xf_mean.to(device)) / x_reverse_xf_std.to(device)
-                
-                torch_extreme_dataset = Data.TensorDataset(x_data_test_xf_extreme)
-                extreme_dataloader = Data.DataLoader(
-                    dataset=torch_extreme_dataset,  # torch TensorDataset format
-                    batch_size=batch_size,  # mini batch size
-                    shuffle=False,  #
-                    )
-                actual_test_results = []
-                predict_test_results = []
-            
-                with torch.no_grad():
-                    for step, batch_x in enumerate(extreme_dataloader):
-                        batch_x_data = batch_x[0].to(device)
-                        predict,xpqv, total_pqv,v = model(batch_x_data)
-                        predict = predict*y_reverse_xf_std.to(device) + y_reverse_xf_mean.to(device)
-                        predict_test_results = predict_test_results + predict.reshape(-1).tolist()
-                        
-    
-                    V_constrain = _max_voltage_deviation(predict_test_results)
-                    V_location = np.where((np.power(np.array(predict_test_results),0.5)-1) == V_constrain)
-                    V = np.power(np.array(predict.cpu()),0.5)[0,select_node-1]
-            
-            PV_capacity = PQ_extreme_record[i, select_node-1] - P_target
-            PV_capacity_record.append(PV_capacity)            
-            # print('/========= Extreme Case {0} Results at time point {1}=========/'.format(select_node, i ))    
-            # print('|  V_location: {:3d}  | Max PV Capacity for {:3d} is {:5.4f}  |'.format(V_location[0][0]+1, select_node, PV_capacity))
-        node_temp = pd.DataFrame({'busname':['bus'+str(node+1)], 'kW_hostable': min(PV_capacity_record)})
-        PV_capacity_record_all_nodes = pd.concat([PV_capacity_record_all_nodes, node_temp]).reset_index(drop=True)
+    def predict_squared_voltages(node, added_kw):
+        # Inject at one bus with kvar unchanged. Check the same kW at every
+        # timestamp so a step is accepted only if the whole panel passes.
+        trial = PQ_data.copy()
+        trial[:, node] -= added_kw
+        x = torch.tensor(trial, dtype=torch.float32, device=device)
+        x = (x - x_reverse_xf_mean) / x_reverse_xf_std
+        predictions = torch.cat([model(batch)[0] for batch in x.split(batch_size)])
+        squared = predictions * y_reverse_xf_std + y_reverse_xf_mean
+        return squared.cpu().numpy()
 
-    
-    return ( PV_capacity_record_all_nodes, PV_capacity_record_all_nodes.to_csv(output_csv_path, index=None) )
+    results = []
+    with torch.no_grad():
+        for node in selectednodes:
+            limit = _last_safe_kw(lambda kw: predict_squared_voltages(node, kw), max_steps=max_steps)
+            results.append((buses[node], limit))
+
+    frame = pd.DataFrame(results, columns=['busname', 'kW_hostable'])
+    return frame, frame.to_csv(output_csv_path, index=False)
 
 
 def sanity_check():

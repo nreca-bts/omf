@@ -6,7 +6,7 @@
 		td {padding:2px; text-align: center;border-top: 1px solid #ccc;}
 		th {padding:2px; text-align: center}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -306,8 +306,7 @@
 					},
 					"yAxis":{
 						"title":{"text":"kW","style":{"color":"gray"}},
-						"min": 0,
-						"plotLines":[{color: 'green', width: 2, value: allOutputData.transformerThreshold, dashStyle: 'longdashdot'},]
+						"plotLines":allOutputData.transformerThreshold == null ? [] : [{color: 'green', width: 2, value: allOutputData.transformerThreshold, dashStyle: 'longdashdot'},]
 					},
 					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
 					"series":[
@@ -342,17 +341,17 @@
 						"lineColor":"gray"
 					},
 					"yAxis":{
-						"title":{"text":"(kW)","style":{"color":"gray"}},
+						"title":{"text":"Power (kW) and energy (kWh)","style":{"color":"gray"}},
 					},
 					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
 					"series":[
-						{"name":"VBAT energy","marker":{"enabled":false},"color":"purple","data":allOutputData.VBenergy,"pointPlacement": -0.2},
-						{"name":"VB Power upper","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.maxPowerSeries || allOutputData.vbpu,"pointPlacement": -0.2},
-						{"name":"VB Power lower","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.minPowerSeries || allOutputData.vbpl,"pointPlacement": -0.2},
-						{"name":"VB Energy upper","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.maxEnergySeries || allOutputData.vbeu,"pointPlacement": -0.2},
-						{"name":"VB Energy lower","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.minEnergySeries || allOutputData.vbel,"pointPlacement": -0.2},
-						{"name":"Regulation","marker":{"enabled":false},"color":"grey","data":allOutputData.regulation || [],"pointPlacement": -0.2},
-						{"name":"Arbitrage","marker":{"enabled":false},"color":"red","data":allOutputData.VBpower,"pointPlacement": +0.1}
+						{"name":"VBAT energy","marker":{"enabled":false},"color":"purple","data":allOutputData.VBenergy},
+						{"name":"VB Power upper","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.maxPowerSeries || allOutputData.vbpu},
+						{"name":"VB Power lower","visible":false,"marker":{"enabled":false},"color":"blue","data":allOutputData.minPowerSeries || allOutputData.vbpl},
+						{"name":"VB Energy upper","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.maxEnergySeries || allOutputData.vbeu},
+						{"name":"VB Energy lower","visible":false,"marker":{"enabled":false},"color":"orange","data":allOutputData.minEnergySeries || allOutputData.vbel},
+						{"name":"Regulation","marker":{"enabled":false},"color":"grey","data":allOutputData.regulation || []},
+						{"name":"Arbitrage","marker":{"enabled":false},"color":"red","data":allOutputData.VBpower}
 					],
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"vbatLimits","type":"line","marginRight":20, "height":500,"width":1000},
 					"tooltip":{"valueDecimals":1},
@@ -381,8 +380,7 @@
 							"lineColor":"gray"
 						},
 						"yAxis":{
-							"title":{"text":"kW","style":{"color":"gray"}},
-							"min": 0
+							"title":{"text":"kW","style":{"color":"gray"}}
 						},
 						"title":{"text":null},
 						"series":[
@@ -442,8 +440,8 @@
 
 					"title":{"text": allOutputData.dataCheck, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"gray", "fontSize":"36px"}},
 					"series":[
-						{"name":"Optimal dispatch (kW)","marker":{"enabled":false},"color":"black","data":allOutputData.VBpower,"pointPlacement": +0.1},
-						{"name":"VBAT state of charge (kWh)","marker":{"enabled":false},"color":"orange","data":allOutputData.VBenergy,"pointPlacement": -0.2},
+						{"name":"Optimal dispatch (kW)","marker":{"enabled":false},"color":"black","data":allOutputData.VBpower},
+						{"name":"VBAT state of charge (kWh)","marker":{"enabled":false},"color":"orange","data":allOutputData.VBenergy},
 						{"name":"Demand (kW)","marker":{"enabled":false},"color":"gray","data":allOutputData.demand},
 						{"name":"Demand after VBAT (kW)","marker":{"enabled":false},"color":"blue","data":allOutputData.demandAdjusted},
 						{"name":"Temperature (°C)","marker":{"enabled":false},"color":"red","data":allOutputData.temperatureData, yAxis:1},

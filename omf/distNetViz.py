@@ -3,9 +3,9 @@ Prepare OMF feeder data for the distribution-network viewer, including coordinat
 insertion, component extraction, and local visualization launch helpers.
 """
 
-import tempfile, shutil, os, fileinput, json, webbrowser, sys, math
+import tempfile, os, json, webbrowser, sys, math
 import networkx as nx
-from jinja2 import Environment
+from omf._viewer import render_viewer
 import omf
 from omf.solvers.gridlabd import feeder
 from omf.solvers import opendss
@@ -13,7 +13,7 @@ from omf.solvers.opendss import dssConvert
 
 def _tests():
 	'''Render example OMD and GLM feeders with both layout options.'''
-	for example in ('static/publicFeeders/Simple Market System.omd', 'static/testFiles/IEEE13.glm'):
+	for example in ('static/publicFeeders/Simple Market System.omd', 'static/examples/feeders/ieee-13-triplex.glm'):
 		path = os.path.join(omf.omfDir, example)
 		for force_layout in (True, False):
 			viz(path, forceLayout=force_layout, open_file=False)
@@ -69,11 +69,9 @@ def contains_valid_coordinates(tree):
 
 
 # - TODO: move this into geo.py once the old editor is deprecated so that this whole file is easier to deprecate. Some imports will need to be changed
-def get_components():
-	"""
-	Return the components needed by this workflow.
-	"""
-	directory = os.path.join(omf.omfDir, "data/Component")
+def get_components(dss_schema=False):
+	"""Load the Add menu templates for the feeder's solver."""
+	directory = os.path.join(omf.omfDir, "data", "ComponentDss" if dss_schema else "Component")
 	components = {}
 	for dirpath, dirnames, file_names in os.walk(directory):
 		for name in file_names:
@@ -106,6 +104,8 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 			thisTree = dssConvert.dssToTree(pathToOmdOrGlm)
 			thisFeed = {'tree':dssConvert.evilDssTreeToGldTree(thisTree)}
 			dss_schema = True
+		if dss_schema:
+			thisFeed['syntax'] = 'DSS'
 		tree = thisFeed['tree']
 	## Force layout of feeders with no lat/lon information so we can actually see what's there.
 	if forceLayout:
@@ -121,71 +121,11 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 		tempDir = tempfile.mkdtemp()
 	else:
 		tempDir = os.path.abspath(outputPath)
-	#HACK: make sure we get the required files from the right place.
-	# shutil.copy(omf.omfDir + '/templates/distNetViz.html', tempDir + '/' + outputName)
-	# shutil.copy(omf.omfDir + '/static/svg-pan-zoom.js', tempDir + '/svg-pan-zoom.js')
-	# Grab the library we need.
-	with open(omf.omfDir + '/static/svg-pan-zoom.js','r') as pzFile:
-		pzData = pzFile.read()
-	with open(omf.omfDir + '/static/geoJsonMap/v3/lib/chroma.js','r') as chromaFile:
-		chromaData = chromaFile.read()
-	with open(omf.omfDir + '/static/geoJsonMap/v3/lib/papaparse.js','r') as papaFile:
-		papaData = papaFile.read()
-	with open(omf.omfDir + '/static/jquery.js', 'r') as jquery_file:
-		jquery_data = jquery_file.read()
-	with open(omf.omfDir + '/static/jquery-ui.js', 'r') as jquery_ui_file:
-		jquery_ui_data = jquery_ui_file.read()
-	with open(omf.omfDir + '/static/jquery-ui.css', 'r') as jquery_css_file:
-		jquery_css_data = jquery_css_file.read()
-	# TEMPLATE HACKING
-	with open(omf.omfDir + '/templates/distNetViz.html') as f:
-		templateString = f.read()
-	environment = Environment(autoescape=True)
-	environment.policies['json.dumps_kwargs'] = {'sort_keys': False} # Keep feeder key order, as web.py does.
-	template = environment.from_string(templateString)
-	def id():
-		return ""
-	components = get_components()
-	rend = template.render(thisFeederData=thisFeed, thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
-		thisModelName="Local Filesystem", thisOwner="NONE", components=components, jasmine=None, spec=None,
-		publicFeeders=[], userFeeders=[], csrf_token=id, showFileMenu=False, currentUser=None, dssSchema=dss_schema
-	)
-	with open(tempDir + '/' + outputName, 'w') as outFile:
-		outFile.write(rend)
-	# Insert the panZoom library.
-	# Note: you can't juse open the file in r+ mode because, based on the way the file is mapped to memory, you can only overwrite a line with another
-	# of exactly the same length.
-	with fileinput.input(tempDir + '/' + outputName, inplace=1) as f:
-		for line in f:
-			if line.lstrip().startswith('<link rel="stylesheet" href="/static/jquery-ui.css">'):
-				print("")
-			elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery.js"></script>'):
-				# The template uses jQuery in the very next script.
-				print('<script>\n' + jquery_data + '\n</script>')
-			elif line.lstrip().startswith('<script type="text/javascript" src="/static/jquery-ui.js"></script>'):
-				print("")
-			elif line.lstrip().startswith('<script type="text/javascript" src="/static/svg-pan-zoom.js"></script>'):
-				print("")
-			elif line.lstrip().startswith('<script type="text/javascript" src="/static/geoJsonMap/v3/lib/chroma.js"></script>'):
-				print("")
-			elif line.lstrip().startswith('<script type="text/javascript" src="/static/geoJsonMap/v3/lib/papaparse.js"></script>'):
-				print("")
-			elif line.lstrip().startswith('<link rel="shortcut icon" href="/static/favicon.ico"/>'):
-				print('<link rel="shortcut icon" href="data:image/x-icon;base64,AAABAAEAEBAQAAAAAAAoAQAAFgAAACgAAAAQAAAAIAAAAAEABAAAAAAAgAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAioqKAGlpaQDU1NQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIiIiIiIiIAAgACAAIAAgACAzIzMjMyMwIDAgMCAwIDAiIiIiIiIgMCAwEDAgMCAwIDMTMyMzIzAgMBAwIDAgMCIiIiIiIiAwIDAQMCAwIDAgMxMzIzMjMCAwEDAgMCAwIiIiIiIiIDAAMAAwADAAMAAzMzMzMzMwAAAAAAAAAAAABwAAd3cAAEABAABVVQAAAAUAAFVVAABAAQAAVVUAAAAFAABVVQAAQAEAAFVVAAAABQAA3d0AAMABAAD//wAA"/>')
-			elif line.lstrip().startswith('<script id="panZoomInsert">'):
-				print('<script id="panZoomInsert">\n' + pzData) # load up the new feeder.
-			elif line.lstrip().startswith('<script id="chromaInsert">'):
-				print('<script id="chromaInsert">\n' + chromaData)
-			elif line.lstrip().startswith('<script id="papaParseInsert">'):
-				print('<script id="papaParseInsert">\n' + papaData)
-			elif line.lstrip().startswith('<script id="jqueryUiInsert">'):
-				print('<script id="jqueryUiInsert">\n' + jquery_ui_data)
-			elif line.lstrip().startswith('<style id="jqueryCssInsert">'):
-				print('<style id="jqueryCssInsert">\n' + jquery_css_data)
-			else:
-				print(line.rstrip())
-	# os.system('open -a "Google Chrome" ' + '"file://' + tempDir + '/' + outputName"')
-	# webbrowser.open_new("file://" + tempDir + '/' + outputName)
+	html = render_viewer('distNetViz.html', thisFeederData=thisFeed, thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
+		thisModelName='Local Filesystem', thisOwner='NONE', components=get_components(dss_schema), runEditorTests=False,
+		publicFeeders=[], userFeeders=[], showFileMenu=False, currentUser=None, dssSchema=dss_schema)
+	with open(os.path.join(tempDir, outputName), 'w', encoding='utf-8') as outFile:
+		outFile.write(html)
 	if open_file:
 		open_browser(tempDir, outputName)
 

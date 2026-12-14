@@ -53,6 +53,16 @@ def _monthlySavings(timestamps, base, controlled, losses, controlledLosses, rate
 	return peak, loss, energy
 
 
+def _solve(tree, attachments, modelDir, prefix='Z', keepFiles=True):
+	"""Surface solver errors directly if GridLAB-D could not write the expected samples."""
+	output = gridlabd.runInFilesystem(tree, attachments=attachments, keepFiles=keepFiles, workDir=modelDir)
+	if not output.get(prefix + 'regulator.csv', {}).get('power_in.real'):
+		raise RuntimeError('GridLAB-D returned no regulator power samples.\n' + output.get('stderr', ''))
+	if not output.get(prefix + 'voltageJiggle.csv', {}).get('min(voltage_12.mag)'):
+		raise RuntimeError('CVR requires triplex meter voltage samples.\n' + output.get('stderr', ''))
+	return output
+
+
 def work(modelDir,inputDict):
 	'''This reads a glm file, changes the method of powerflow and reruns. The quickEstimate mode runs _quickEstimate instead.'''
 	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
@@ -105,9 +115,7 @@ def work(modelDir,inputDict):
 	HOURS = float(inputDict['simLengthHours'])
 	simStartDate = inputDict['simStart']
 	feeder.adjustTime(localTree,HOURS,'hours',simStartDate)
-	output = gridlabd.runInFilesystem(localTree, attachments, keepFiles=False,workDir=modelDir)
-	try: os.remove(pJoin(modelDir,'PID.txt'))
-	except: pass
+	output = _solve(localTree, attachments, modelDir, keepFiles=False)
 	p = output['Zregulator.csv']['power_in.real']
 	q = output['Zregulator.csv']['power_in.imag']
 	time_delay_reg = next((obj.get('time_delay', '30.0') for obj in localTree.values()
@@ -135,8 +143,7 @@ def work(modelDir,inputDict):
 	}
 	#running powerflow analysis via gridalab after attaching a regulator
 	feeder.adjustTime(localTree,HOURS,'hours',simStartDate)
-	output1 = gridlabd.runInFilesystem(localTree,attachments,keepFiles=True,workDir=modelDir)
-	os.remove(pJoin(modelDir,'PID.txt'))
+	output1 = _solve(localTree, attachments, modelDir, prefix='NewZ')
 	pnew = output1['NewZregulator.csv']['power_in.real']
 	qnew = output1['NewZregulator.csv']['power_in.imag']
 	#total real and imaginary losses as a function of time
@@ -390,6 +397,46 @@ def _scadaWarnings(tree, attachments, timestamps, voltageNode):
 	return warnings
 
 
+def _quickLoads(tree, inputs):
+	"""Return each triplex ZIP load and the VA needed per watt of feeder demand."""
+	fractions = [float(inputs[key + '_percent']) for key in 'zip']
+	if not all(0 <= v <= 1 for v in fractions) or not math.isclose(sum(fractions), 1, abs_tol=1e-6):
+		raise ValueError('Z, I and P must be fractions from 0 to 1 that sum to 1.')
+	pf = float(inputs['power_factor'])
+	if not 0 < abs(pf) <= 1:
+		raise ValueError('Use a nonzero power factor between -1 and 1.')
+	parts = ('impedance', 'current', 'power')
+	loads = []
+	totalWatts = 0
+	for key, node in tree.items():
+		if node.get('object') == 'triplex_node':
+			# A real component can override a complex value, or vice versa.
+			fields = [k for k in node if k in ('power_12', 'power_12_real') and node[k] not in (None, '')]
+			if not fields:
+				continue
+			watts = _num(node, fields[-1], 'W')
+			node = tree[key] = {k: node[k] for k in ('name', 'phases', 'parent', 'latitude', 'longitude') if k in node}
+			node.update(object='triplex_load', nominal_voltage='120')
+			for part, share in zip(parts, fractions):
+				node[part + '_fraction_12'] = str(share)
+				node[part + '_pf_12'] = str(pf)
+			# GridLAB-D takes base_power_12 in VA. The monthly inputs are watts.
+			va = watts / abs(pf)
+		elif node.get('object') == 'triplex_load':
+			if node.get('base_power_12') in (None, ''):
+				raise ValueError('Quick Estimate requires base_power_12 on existing triplex loads.')
+			va = _num(node, 'base_power_12', 'VA')
+			watts = va * sum(float(node.get(part + '_fraction_12', 0)) *
+				abs(float(node.get(part + '_pf_12', 1))) for part in parts)
+		else:
+			continue
+		loads.append((node, va))
+		totalWatts += watts
+	if not 0 < totalWatts < math.inf:
+		raise ValueError('Quick Estimate requires positive, scalable triplex demand.')
+	return [(obj, va / totalWatts) for obj, va in loads]
+
+
 def _quickEstimate(modelDir, inputDict, tree, attachments):
 	''' Estimate monthly CVR savings from monthly average and peak loads (W). Solve the feeder at ten load levels with the
 	substation regulator at the baseline tap and at a lowered tap, interpolate the reductions to each month's loads, and value them. '''
@@ -398,6 +445,13 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 		'peakDemandCostSummerPerKw', 'peakDemandCostFallPerKw', 'peakDemandCostWinterPerKw']}
 	monthData = [{'monthId':i, 'monthName':name, 'histAverage':float(inputDict.get(name[0:3].lower() + 'Avg', 0)),
 		'histPeak':float(inputDict.get(name[0:3].lower() + 'Peak', 0)), 'season':SEASONS[name]} for i, name in enumerate(MONTH_NAMES)]
+	if not all(0 < row['histAverage'] <= row['histPeak'] < math.inf for row in monthData):
+		raise ValueError('Each monthly average must be positive and no larger than the peak.')
+	baselineTap = float(inputDict['baselineTap'])
+	if not baselineTap.is_integer() or not -10 <= baselineTap <= 10:
+		raise ValueError('Baseline Tap must be a whole number between -10 and 10.')
+	baselineTap = int(baselineTap)
+	loads = _quickLoads(tree, inputDict)
 	# Graph the monthly loads in kW.
 	fig = plt.figure(figsize=(10,6))
 	outData['histPeak'] = [row['histPeak']/(10**3) for row in monthData]
@@ -425,61 +479,56 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 	allLoads = [row['histPeak'] for row in monthData] + [row['histAverage'] for row in monthData]
 	minLev, maxLev = roundOne(min(allLoads), math.floor), roundOne(max(allLoads), math.ceil)
 	tenLoadLevels = [minLev] if minLev == maxLev else [minLev + (maxLev - minLev)*i/9 for i in range(10)]
-	# Solve one time step, with the substation regulator (the one fed from the SWING bus) in manual control at the baseline tap.
+	# The substation regulator (fed from the SWING bus) runs in manual control.
 	for key in tree:
 		if tree[key].get('clock','') == 'clock':
-			tree[key] = {'timezone':'PST+8PDT', 'stoptime':"'2013-01-01 00:00:00'", 'starttime':"'2013-01-01 00:00:00'", 'clock':'clock'}
+			tree[key] = {'timezone':'PST+8PDT', 'clock':'clock'}
 	swing = [obj for obj in tree.values() if obj.get('bustype','').lower() == 'swing'][-1]
 	reg = [obj for obj in tree.values() if obj.get('object','') == 'regulator' and obj.get('from','') == swing.get('name')][-1]
 	regConfIndex = [key for key in tree if tree[key].get('name') == reg['configuration']][-1]
-	baselineTap = float(inputDict.get('baselineTap'))
+	# A downstream regulator may share this configuration. Move only the substation taps.
+	if any(obj is not reg and obj.get('configuration') == reg['configuration'] for obj in tree.values()):
+		regConfIndex = feeder.getMaxKey(tree) + 1
+		names = {obj.get('name', '').strip('"') for obj in tree.values()}
+		reg['configuration'] = 'omf_cvr_configuration'
+		while reg['configuration'] in names:
+			reg['configuration'] += '_'
+	# Explicit taps on the regulator take precedence over the configuration in GridLAB-D.
+	for phase in 'ABC':
+		reg.pop('tap_' + phase, None)
 	# Regulation 0.10 with 10 taps each way makes each tap 1% of nominal voltage.
 	tree[regConfIndex] = {'name':reg['configuration'], 'object':'regulator_configuration', 'connect_type':'1', 'raise_taps':'10',
 		'lower_taps':'10', 'CT_phase':'ABC', 'PT_phase':'ABC', 'regulation':'0.10', 'Control':'MANUAL', 'control_level':'INDIVIDUAL',
 		'Type':'A', 'tap_pos_A':str(baselineTap), 'tap_pos_B':str(baselineTap), 'tap_pos_C':str(baselineTap)}
 	substationBase = _substationBase(tree, swing, reg)
 	lossFiles = _attachRecorders(tree, swing, reg)
-	# Replace each triplex_node with a ZIP triplex_load whose base power is the real part of its power_12.
-	for key in tree:
-		node = tree[key]
-		if node.get('object','') == 'triplex_node':
-			power = node.get('power_12')
-			if power in (None, ''):
-				continue
-			watts = complex(str(power).strip().replace('i', 'j')).real
-			tree[key] = {'object':'triplex_load', 'name':node.get('name',''), 'base_power_12':str(watts),
-				'power_fraction_12':str(inputDict.get('p_percent')), 'impedance_fraction_12':str(inputDict.get('z_percent')),
-				'current_fraction_12':str(inputDict.get('i_percent')), 'power_pf_12':str(inputDict.get('power_factor')),
-				'impedance_pf_12':str(inputDict.get('power_factor')), 'current_pf_12':str(inputDict.get('power_factor')),
-				'nominal_voltage':'120', 'phases':node.get('phases',''), 'parent':node.get('parent','')}
+	# At zero duration the regulator can report the initial FBS iterate, and
+	# NR collectors start one interval late. Sample all devices at second 1.
+	feeder.adjustTime(tree, 2, 'seconds', '2013-01-01')
 	# Solve each load level at the baseline tap, then at the CVR tap.
 	powerflows = []
 	for doingCvr in [False, True]:
 		for desiredLoad in tenLoadLevels:
-			# Scale the triplex loads to total the load level.
-			loads = [obj for obj in tree.values() if obj.get('object','') == 'triplex_load']
-			totalLoad = sum([float(obj.get('base_power_12','')) for obj in loads])
-			for obj in loads:
-				obj['base_power_12'] = str(float(obj['base_power_12'])*(desiredLoad/totalLoad))
+			for obj, vaPerWatt in loads:
+				obj['base_power_12'] = str(desiredLoad * vaPerWatt)
 			if doingCvr:
 				# Lower the tap one step per whole percent that the baseline's lowest meter voltage is above 114 V, less one step. Never raise it.
 				lowVoltage = [row for row in powerflows if row['loadLevel'] == desiredLoad][-1]['lowVoltage']
 				lower = int(math.floor((lowVoltage/114.0-1)*100)) - 1
 				for phase in 'ABC':
-					tree[regConfIndex]['tap_pos_' + phase] = str(baselineTap - max(lower, 0))
-			output = gridlabd.runInFilesystem(tree, attachments=attachments, keepFiles=True, workDir=modelDir)
-			os.remove(pJoin(modelDir,'PID.txt'))
-			p = output['Zregulator.csv']['power_in.real'][0]
-			q = output['Zregulator.csv']['power_in.imag'][0]
+					tree[regConfIndex]['tap_pos_' + phase] = str(max(-10, baselineTap - max(lower, 0)))
+			output = _solve(tree, attachments, modelDir)
+			p = output['Zregulator.csv']['power_in.real'][-1]
+			q = output['Zregulator.csv']['power_in.imag'][-1]
 			lossTotal = 0.0
 			for device in lossFiles:
 				for letter in ['A','B','C']:
-					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][0]
+					lossTotal += output[device]['sum(power_losses_' + letter + '.real)'][-1]
 			subVolts = output['ZsubstationBottom.csv']
 			powerflows.append({'doingCvr':doingCvr, 'loadLevel':desiredLoad, 'realPower':p, 'powerFactor':p/math.sqrt(p**2+q**2), 'losses':lossTotal,
-				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][0], substationBase) for phase in 'ABC')/3,
-				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][0]/2,
-				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][0]/2})
+				'subVoltage':sum(returnMag(subVolts['voltage_' + phase][-1], substationBase) for phase in 'ABC')/3,
+				'lowVoltage':output['ZvoltageJiggle.csv']['min(voltage_12.mag)'][-1]/2,
+				'highVoltage':output['ZvoltageJiggle.csv']['max(voltage_12.mag)'][-1]/2})
 	# Interpolate the reductions (baseline minus CVR) between two load levels around each month's peak or average load.
 	flows = {(row['doingCvr'], row['loadLevel']): row for row in powerflows}
 	def reduction(load, prop):

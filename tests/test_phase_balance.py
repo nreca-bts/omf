@@ -10,6 +10,24 @@ from omf.solvers import SteinmetzController as controller
 
 
 class PhaseBalanceTests(unittest.TestCase):
+    def test_first_snapshot_uses_last_solver_iteration_at_that_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'phasors.csv')
+            path.write_text('# metadata\n' * 8 + '# timestamp,meter\n'
+                            '2000-01-01 00:00:00 EST,240+0j\n'
+                            '2000-01-01 00:00:00 EST,235-9j\n'
+                            '2000-01-01 00:00:10 EST,232-8j\n')
+            volts = model._readCSV(path)
+            self.assertEqual(complex(volts.loc['meter', 'real'], volts.loc['meter', 'imag']), 235-9j)
+
+    def test_customer_group_name_containing_pv_is_not_an_inverter(self):
+        customer = dict(object='load', groupid='PVCustomers', constant_power_A='4000+200j')
+        solar = dict(object='load', groupid='deltaPVAB', constant_power_A='-5000+0j')
+        tree = {1: customer.copy(), 2: solar}
+        model._setPVLoads(tree, 'constant', '.8')
+        self.assertEqual(tree[1], customer)
+        self.assertAlmostEqual(complex(solar['constant_power_A']), -4000+3000j)
+
     def test_offline_inverter_cannot_accept_reactive_power(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'fleet.glm')
@@ -23,6 +41,47 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             self.assertEqual(units[indexes['pv']].Q_Out, -3000)
             self.assertNotIn('off', indexes)
             controller.ChangeGlmFileWye(path, Path(folder, 'result.glm'), units, indexes)
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_reversed_supply_with_voltage_dependent_motor(self):
+        motor = dict(object='load', name='motor', parent='site', phases='ABCN', nominal_voltage='7200')
+        for phase in 'ABC':
+            for name, value in [('base_power', 100000), ('power_pf', 1), ('impedance_pf', 1),
+                                ('current_pf', 1), ('power_fraction', .3), ('current_fraction', .2),
+                                ('impedance_fraction', .5)]:
+                motor[name + '_' + phase] = str(value)
+        tree = {
+            1: dict(clock='clock', timezone='PST+8PDT'), 2: dict(module='tape'),
+            3: dict(module='powerflow', solver_method='NR'),
+            4: dict(object='node:4', name='source', phases='ABCN', nominal_voltage='7200', bustype='SWING'),
+            5: dict(object='node', name='site', phases='ABCN', nominal_voltage='7200'),
+            6: dict(object='overhead_line:6', name='supply', phases='ABC', length='5280',
+                    configuration='cfg', **{'from': 'site', 'to': 'node:4'}),
+            7: dict(object='line_configuration', name='cfg', z11='1+0j', z22='1+0j', z33='1+0j'),
+            8: motor,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            self.assertTrue(model.new(str(path)))
+            inputs = json.loads((path / 'allInputData.json').read_text())
+            inputs.update(rezSqIn='12', pvConnection='Wye', criticalNode='site', layoutAlgorithm='forceDirected')
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
+            out = model.work(str(path), inputs)
+            report = out['service_cost']
+            for case in ('base', 'solar', 'controlled'):
+                with self.subTest(case=case):
+                    # Three equal ZIP loads. The drop over each one-ohm line is I volts.
+                    voltage = 7200.
+                    for _ in range(10):
+                        ratio = voltage / 7200
+                        watts = 100000 * (.3 + .2 * ratio + .5 * ratio**2)
+                        voltage = 7200 - watts / voltage
+                    self.assertAlmostEqual(model.floats(report['load'][case]), 3 * watts, delta=1)
+                    self.assertAlmostEqual(model.floats(report['substation_watts'][case]),
+                                           3 * 7200 * (7200 - voltage), delta=1)
+                    self.assertEqual(report['power_factor'][case], '1.0000')
+                    self.assertIn(report['load'][case], out['motor_table_' + case])
+                    self.assertEqual(out['cost_table']['energy_cost'][case], '-$8.98')
 
     @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
     def test_delta_snapshot_with_split_phase_service(self):
@@ -59,7 +118,7 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
             self.assertTrue(model.new(str(path)))
             inputs = json.loads((path / 'allInputData.json').read_text())
             inputs.update(rezSqIn='12', pvConnection='Delta', criticalNode='junction', layoutAlgorithm='forceDirected')
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             for case, generation in [('base', 0), ('solar', 5000), ('controlled', 4500)]:
                 with self.subTest(case=case):
@@ -74,11 +133,27 @@ object inverter { name off; parent meter; phases AN; rated_power 5000; P_Out 300
                     # At zero unbalance, the fitted derating is 0.0179% of 0.036 MW.
                     self.assertEqual(out['cost_table']['motor_inefficiency'][case], '-$0.43')
 
+            # A constant-current leg, a resistive leg, and a 240 V ZIP load.
+            # The upstream meter also sees the voltage-dependent components.
+            tree[14].update(current_1='4+0j', impedance_2='12+0j')
+            tree[15] = dict(object='triplex_load', name='tl', parent='tn', phases='AS', nominal_voltage='120',
+                            base_power_12='10000', power_pf_12='1', current_pf_12='1', impedance_pf_12='1',
+                            power_fraction_12='.2', current_fraction_12='.4', impedance_fraction_12='.4')
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
+            out = model.work(str(path), inputs)
+            for case in ('base', 'solar', 'controlled'):
+                with self.subTest(case=case):
+                    report = out['service_cost']
+                    load = model.floats(report['load'][case])
+                    net = model.floats(report['substation_watts'][case]) - model.floats(report['losses'][case])
+                    self.assertAlmostEqual(load, net + model.floats(report['distributed_gen'][case]), delta=1)
+                    self.assertEqual(out['cost_table']['energy_cost'][case], '-$1.60')
+
             # No active PV or motor. A rerun must ignore earlier Delta CSVs.
             for key in (8, 12, 13, 14, 15, 16):
                 del tree[key]
             tree[10]['generator_status'] = 'OFFLINE'
-            (path / 'phase_balance_test.omd').write_text(json.dumps({'tree': tree}))
+            (path / 'r1-12-47-1-delta.omd').write_text(json.dumps({'tree': tree}))
             out = model.work(str(path), inputs)
             self.assertEqual(out['service_cost']['distributed_gen']['controlled'], '0.00')
             self.assertEqual(out['service_cost']['motor_derating']['solar'], 'N/A')

@@ -17,6 +17,8 @@ Modeling resources used in this model include the National Laboratory of the Roc
 - When [Use URDB Label?](#use-urdb-label) is checked (Member perspective), the model needs internet access: it downloads the tariff from the OpenEI URDB API (`https://api.openei.org/utility_rates`), and passes the retrieved tariff to REopt.jl for dispatch.
 
 ## How the model works
+The demand, temperature and hourly energy price curves each need 8,760 finite values in order. Use 12 values for the monthly demand charges. Fill any missing readings before running the model. A blank row shifts every later hour if removed. Site demand must be nonnegative. The battery and generator supply the site without exports. Their hourly deliveries are rounded separately in REopt. When their sum exceeds the actual load by at most one watt, both are reduced proportionally before billing. Larger discrepancies stop the run. The report stops if REopt returns a solver error, a nonoptimal status or an incomplete hourly series.
+
 1. **Tariff.** With a JSON tariff, the model builds an hourly energy rate array from `energyweekdayschedule`, `energyweekendschedule` and `energyratestructure` (tiers are applied separately to the original and adjusted monthly kWh), and REopt.jl receives the JSON as the tariff. The utility uses its wholesale tariff: the JSON option, or with the CSV option (the default) the 8760 hourly $/kWh values and the 12 monthly $/kW demand charges, used directly and passed to REopt.jl as time-of-use energy rates and monthly demand rates. The member uses its residential tariff, from the uploaded JSON file or from the URDB API.
 2. **Fleet modeling.** All devices of one type are modeled as a single aggregate device. The batteries become one REopt battery whose power and energy are Number of Home Chemical Batteries x Home Battery Power (or Energy) Capacity x Portion of Charge Used by Utility. The generators become one existing REopt generator of Number of Devices x Rated Power Capacity, with Available Fuel x Number of Devices of fuel. Each thermal device type becomes one vbatDispatch run with its Number of Devices. The Member perspective models one device of each type, and its battery is the member's share: (100% - Portion of Charge Used by Utility) of one battery.
 3. **BESS and GEN (REopt.jl).** REopt.jl dispatches the aggregate battery and generator against the demand curve and the tariff. The battery has zero installed cost and may charge from the grid. The generator may run at any time (not only during outages). For the utility the battery has zero replacement cost, and the Fuel Cost is used only by REopt.jl to decide generator dispatch; generator fuel is not counted as a utility cost. For the member, REopt.jl also gets the battery, inverter and generator replacement costs and years, and fuel is a member cost.
@@ -44,7 +46,7 @@ Default values for all settings are automatically loaded and ready to run. The u
 
 Model inputs are organized into sections: General Model Inputs, Financial Inputs, Home Fossil Fuel Generator Device Inputs, Home Chemical Battery Energy Storage Device Inputs, Home Air Conditioner Device Inputs, Home Heat Pump Device Inputs, and Home Water Heater Device Inputs. The following sections describe each input in detail, its default value, and an example file format if applicable. The page shows only the chosen perspective's inputs; the inputs of one perspective say so.
 
-A new model's demand curve, generator and fleet inputs are the utility's. For a member, upload the home's demand curve and set its generator: the member example that the retired derConsumer model ran by default uses `example_load_consumer_10kW.csv`, a 5 kW Rated Power Capacity, 1000 gallons of Available Fuel and a Fuel Cost of $3.80/gal. A saved derConsumer model has no wholesale rate files and a saved Utility model has no residential rate file, so upload them before running a saved model in the other perspective.
+A new model's demand curve, generator and fleet inputs are the utility's. For a member, upload the home's demand curve and set its generator: the member example that the retired derConsumer model ran by default uses `consumer-hourly-load-10-kw.csv`, a 5 kW Rated Power Capacity, 1000 gallons of Available Fuel and a Fuel Cost of $3.80/gal. A saved derConsumer model has no wholesale rate files and a saved Utility model has no residential rate file, so upload them before running a saved model in the other perspective.
 
 ## Perspective
 Utility values the program for the utility; Member values one member's enrollment of one of each enabled device in it.
@@ -56,7 +58,7 @@ Field name: `perspective`. Default: `utility` (utility/member). A saved derConsu
 ### Demand Curve
 The demand curve is the utility's hourly demand (kW) for one year, or the home's for the Member perspective. Any generation from existing utility-owned photovoltaic installations and/or existing chemical battery storage systems should be removed, so that only the remaining (net) demand is given. This must be formatted as a .csv file with a length of 8760 values representing the hourly demand (kW) for one entire year beginning on January 1.
 
-Field name: `demandCurveDataFileName` (stored as `input_demandCurve.csv`; name shown in `fileName`, or in `demandFileName` in a saved derConsumer model). Default: `example_load_utility_kW_2018.csv` (.csv file). The home examples `example_load_consumer_10kW.csv` and `example_load_consumer_1kW.csv` are in `omf/static/testFiles/derUtilityCost`.
+Field name: `demandCurveDataFileName` (stored as `input_demandCurve.csv`; name shown in `fileName`, or in `demandFileName` in a saved derConsumer model). Default: `utility-hourly-load-2018-kw.csv` (.csv file). The home examples `consumer-hourly-load-10-kw.csv` and `consumer-hourly-load-1-kw.csv` are in `omf/static/examples/der-utility-cost`.
 
 >NOTE: All provided input data are assumed to begin on Jan 1. If the data correspond to a leap year, it is recommended to remove December 31 from the dataset. This preserves the extra day in February and allows the REopt model to run correctly (with 8760 total values).
 
@@ -84,7 +86,7 @@ An example of a valid .csv (shortened for brevity):
 ### Temperature Curve
 The temperature curve is the outdoor air temperature in degrees Fahrenheit corresponding to the utility’s service area and time corresponding to the Demand Curve. The format is a .csv file with a length of 8760 values representing the hourly temperature data in degrees Fahrenheit for the entire year. 
 
-Field name: `temperatureCurveDataFileName` (stored as `input_temperatureCurve.csv`; name shown in `temperatureFileName`). Default: `example_temperatures_open-meteo-denverCO-noheaders.csv` (.csv file)
+Field name: `temperatureCurveDataFileName` (stored as `input_temperatureCurve.csv`; name shown in `temperatureFileName`). Default: `denver-open-meteo-hourly-temperature-fahrenheit.csv` (.csv file)
 
 An example of a valid .csv (shortened for brevity):
 ```csv
@@ -182,7 +184,7 @@ Field name: `random_seed_PuLP_hp`. Default: `2147483647` (int)
 ### Random Numbers for Water Heater
 A file with random numbers that will help determine the water heater's water draw in gallons per minute. If the [Use the user-provided random numbers?](#use-the-user-provided-random-numbers) input is set to 'Yes', the model will use the provided file. If 'No', the model will generate and save a water_heater_random_numbers.csv file in the ouput files, which the user can re-upload here.
 
-Field name: `randomNumbersDataFileName` (stored as `input_randomNumbers.csv`; name shown in `randomNumbersFileName`). Default: `example_water_heater_random_numbers.csv` (.csv file)
+Field name: `randomNumbersDataFileName` (stored as `input_randomNumbers.csv`; name shown in `randomNumbersFileName`). Default: `water-heater-random-samples.csv` (.csv file)
 
 Example file:
 ```csv
@@ -259,21 +261,21 @@ The file uses the URDB / REopt custom tariff format:
 - Required: `energyweekdayschedule` and `energyweekendschedule` (12 months x 24 hours of rate period numbers) and `energyratestructure` (a list of rate periods, each a list of tiers with `rate`, optional `max` and `unit`). Without `energyratestructure` the model stops with an error.
 - Optional: `demandratestructure`, `demandweekdayschedule` and `demandweekendschedule`. Demand tiers apply to successive blocks of peak kW. Use `flatdemandstructure` and `flatdemandmonths` for a facility charge.
 
-Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.json` (.json file)  
+Field name: `wholesaleRateStructureDataFileName` (stored as `input_wholesaleRateStructure.json`; name shown in `wholesaleRateStructureFileName`). Default: `wholesale-time-of-day-tariff.json` (.json file)
 
 An example of a valid .json file (this is the default file):
 
 ```json
 {"energyweekdayschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1]],"energyweekendschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1]],"energyratestructure":[[{"rate":0,"unit":"kWh"}],[{"rate":0.06,"unit":"kWh"}],[{"rate":0.1525,"unit":"kWh"}]],"demandratestructure":[[{"rate":0,"unit":"kW"}],[{"rate":4,"unit":"kW"}]],"demandweekdayschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],"demandweekendschedule":[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]]}
 ```
-The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
+The example above was created using the REopt Web Tool custom electric rate tariff generator following their instructions: https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates. The rate structure information was based on a Colorado utility's Time of Day residential rate structure found at https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2#3__Energy.
 
-For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
+For facility demand charges, supply twelve zero-based period indices in `flatdemandmonths` and the corresponding rates in `flatdemandstructure`. Time-of-use demand schedules require twelve rows of 24 zero-based period indices. Incomplete schedules and negative or out-of-range indices stop the run. The model applies any signed `adj` to each energy and demand tier. The service bill includes fixed charges and any amount needed to meet applicable daily, monthly or annual bill minimums.
 
 ### (Optional) Wholesale Energy Rate Curve
 Utility perspective only. A .csv file with one column and no header, containing 8760 rows representing the hourly $\$/\rm{kWh}$ rate that the utility or cooperative pays to the wholesale energy supplier. Used only when [Use Wholesale Energy & Demand Rate Structure (.json) file?](#use-wholesale-energy-demand-rate-structure-json-file) is unchecked. The model stops with an error if the file does not have exactly 8760 values.
 
-Field name: `wholesaleRateCurveDataFileName` (stored as `input_wholesaleRateCurve.csv`; name shown in `wholesaleRateCurveFileName`). Default: `example_TODrate66a13566e90ecdb7d40581d2.csv` (.csv file)
+Field name: `wholesaleRateCurveDataFileName` (stored as `input_wholesaleRateCurve.csv`; name shown in `wholesaleRateCurveFileName`). Default: `wholesale-time-of-day-prices.csv` (.csv file)
 
 Example of a valid .csv (shortened for brevity):
 
@@ -305,7 +307,7 @@ Example of a valid .csv (shortened for brevity):
 ### (Optional) Monthly Demand Charges 
 Utility perspective only. The monthly demand charges ($\$/\rm{kW}$) that the utility pays their G&T provider for the entire Year. The expected format is a .csv file with one column and no header, containing exactly 12 values (January to December). With a JSON tariff, the model supplies a placeholder to the thermal solver and prices the final peak demand using the JSON schedule. For example:
 
-Field name: `monthlyDemandChargesDataFileName` (stored as `input_monthlyDemandCharges.csv`; name shown in `monthlyDemandChargesFileName`). Default: `example_utility_monthly_demand_charges.csv` (.csv)
+Field name: `monthlyDemandChargesDataFileName` (stored as `input_monthlyDemandCharges.csv`; name shown in `monthlyDemandChargesFileName`). Default: `monthly-demand-charges-50-usd-per-kw.csv` (.csv)
 
 ```csv
 50
@@ -364,7 +366,7 @@ The file uses the URDB / REopt custom tariff format:
 - The numbers in the schedules are used directly as positions (starting at 0) in the matching rate structure list. The example below uses periods 1 and 2 in its schedules, so its rate structures start with a placeholder period 0.
 - Energy tiers: the model adds up the `max` values of successive tiers, so each `max` is treated as the kWh size of that tier. In the example below the energy rate is $0.02/kWh for the first 100 kWh of the month, $0.04/kWh for the next 300 kWh, and $0.12/kWh after 400 kWh. An hour crossing a tier boundary is split between the applicable rates.
 
-Field name: `residentialRateStructureDataFileName` (stored as `input_residentialRateStructure.json`; name shown in `residentialRateStructureFileName`). Default: `example_residential_tariff.json` (.json file) 
+Field name: `residentialRateStructureDataFileName` (stored as `input_residentialRateStructure.json`; name shown in `residentialRateStructureFileName`). Default: `residential-tiered-tariff.json` (.json file)
 
 An example of a valid Residential Rate Structure (.json) file is: 
 

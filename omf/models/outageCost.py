@@ -18,11 +18,12 @@ import plotly.graph_objs as go
 import omf
 from omf import geo
 from omf import flisr
+from omf.solvers.opendss import reliability as dssReliability
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
-tooltip = 'outageCost calculates reliability metrics and creates a leaflet graph based on data from an input csv file.'
+tooltip = 'Compare recorded reliability and customer interruption costs with a switching estimate, screen for major-event days and map outages.'
 modelName, template = __neoMetaModel__.metadata(__file__)
 # Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
 feederEngine = 'GridLAB-D'
@@ -45,10 +46,16 @@ def coordsFromString(entry):
 def _nearestSegment(location, lines):
 	"""Return the nearest line, projected point and distance in map coordinates."""
 	x, y, _ = coordsFromString(location)
+	segments = ((line.line_name, coordsFromString(line.coords1)[2], coordsFromString(line.coords2)[2])
+		for line in lines.itertuples(index=False))
+	return _closestLine((x, y), segments)
+
+
+def _closestLine(point, segments):
+	"""Find the nearest point on the named feeder segments, including endpoints."""
+	x, y = point
 	best = None
-	for line in lines.itertuples(index=False):
-		x1, y1, _ = coordsFromString(line.coords1)
-		x2, y2, _ = coordsFromString(line.coords2)
+	for name, (x1, y1), (x2, y2) in segments:
 		dx, dy = x2 - x1, y2 - y1
 		lengthSquared = dx * dx + dy * dy
 		# The projection fraction is bounded by the endpoints of the segment.
@@ -57,7 +64,7 @@ def _nearestSegment(location, lines):
 		px, py = x1 + t * dx, y1 + t * dy
 		distance = math.hypot(x - px, y - py)
 		if best is None or distance < best[2]:
-			best = line.line_name, (px, py), distance
+			best = name, (px, py), distance
 	return best
 
 def locationToName(location, lines):
@@ -121,6 +128,9 @@ def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause
 	"""
 	if (test == 'dependent' and 'Finish' in mc.columns and 'Start' in mc.columns):
 		thisDuration = datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))
+		# A negative mean with zero variance would never yield a nonnegative draw.
+		if thisDuration < 0:
+			raise ValueError('Each outage needs a start and a finish at or after the start.')
 	else:
 		thisDuration = None
 	causefault = (mc.loc[row, 'Cause'], mc.loc[row, 'Fault Type'])
@@ -145,15 +155,11 @@ def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause
 	pairCounts = compType.setdefault(mc.loc[row, 'Component Type'], {}).setdefault('causes', {})
 	pairCounts[causefault] = pairCounts.get(causefault, 0) + 1
 
-	# causes and fault types for the faults
-	if causefault in cause.keys():
-		cause[causefault] += 1
-		if ('Finish' in mc.columns and test == 'dependent'):
-			durCause[str(causefault)] += (' ' + str(thisDuration)) 
-	else:
-		cause[causefault] = 1
-		if ('Finish' in mc.columns and test == 'dependent'):
-			durCause[str(causefault)] = str(thisDuration)
+	# Sample cause and fault type together, but condition duration on cause alone.
+	cause[causefault] = cause.get(causefault, 0) + 1
+	if thisDuration is not None:
+		key = str(causefault[0])
+		durCause[key] = (durCause[key] + ' ' if key in durCause else '') + str(thisDuration)
 	
 	return duration, durTime, compType, durCause, thisDuration, causefault
 
@@ -239,7 +245,7 @@ def dependentDurationDistribution(depDist, durCause, causefault, durTime, start,
 
 	# duration dependence on cause
 	if (depDist == '0' or depDist == '1' or depDist == '2' or depDist == '4'):
-		avgDuration, med1, var1, stdDuration = depDistData(durCause, causefault, avgDuration, stdDuration)
+		avgDuration, med1, var1, stdDuration = depDistData(durCause, causefault[0], avgDuration, stdDuration)
 	else: med1, var1 = 0.0, 0.0
 	# duration dependence on time
 	if (depDist == '0' or depDist == '1' or depDist == '3' or depDist == '5'):
@@ -294,7 +300,7 @@ def heatMap(mc, test):
 			location[locationKey] = location.get(locationKey, 0) + 1
 			if 'Finish' in mc.columns and test == 'dependent':
 				# Location duration statistics span every meter group at this location.
-				key = str(mc.loc[row, 'Location'])
+				key = str(tuple(coordsFromString(mc.loc[row, 'Location'])[2]))
 				durLocation[key] = (durLocation[key] + ' ' if key in durLocation else '') + str(thisDuration)
 		row += 1
 	# create the heatmap
@@ -310,6 +316,10 @@ def heatMap(mc, test):
 
 	return heatMap, durCause, durTime, durLocation
 
+class _NoMatchingOutages(ValueError):
+	"""No outage history is available for the requested fault generation."""
+
+
 def _generationRows(pathToCsv):
 	"""Preserve meter IDs and cause codes through synthetic sampling and duration fitting."""
 	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
@@ -323,7 +333,8 @@ def _generationRows(pathToCsv):
 		mc['Location'].str.strip().ne('') & mc['Component Type'].str.strip().ne(''))
 	mc = mc.loc[usable].reset_index(drop=True)
 	if mc.empty:
-		raise ValueError('Fault generation requires a row with a location, component type and fault type.')
+		raise _NoMatchingOutages('Fault generation requires a row with a location, component type and fault type.')
+	_outageTimes(mc)
 	return mc
 
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
@@ -360,7 +371,8 @@ def randomFault(pathToCsv, faultsGenerated, test, depDist):
 		causefault = random.choices(list(pairCounts), weights=list(pairCounts.values()))[0]
 		# If we want to generate durations assuming dependency of variables		
 		if test == 'dependent':
-			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, location)
+			site = tuple(coordsFromString(location)[2])
+			finish = dependentDurationDistribution(depDist, durCause, causefault, durTime, start, durLocation, site)
 		
 		locations.append(location)
 		component_types.append(compType)
@@ -496,14 +508,14 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	'Function that generates a DataFrame with a set of faults based on an original set of data and which selects the location using the lattice method'
 	# Create heatmaps for location and the other three parameters
 	mc = _generationRows(pathToCsv)
+	# All Components permits any feeder line with matching outage history.
+	observed = set(mc['Component Type'])
+	if component != 'All' and component not in observed:
+		raise _NoMatchingOutages(f'No recorded outages for component type {component}.')
 	# create a DataFrame with the line name and the coordinates of its edges
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
 	outageMap = geo.omdGeoJson(pathToOmd, conversion = False)
-	# All Components permits any feeder line with matching outage history.
-	observed = set(mc['Component Type'])
-	if component != 'All' and component not in observed:
-		raise ValueError(f'No recorded outages for component type {component}.')
 	lineTypes = {}
 	with open(workDir + '/lines.csv', mode='w', newline='') as lines:
 
@@ -521,7 +533,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 	lines.close()
 	if not lineTypes:
-		raise ValueError('No feeder lines match the selected component type and outage history.')
+		raise _NoMatchingOutages('No feeder lines match the selected component type and outage history.')
 	lines = pd.read_csv(workDir + '/lines.csv', dtype=str, keep_default_na=False)
 
 	lines['component_type'] = lines['line_name'].map(lineTypes)
@@ -613,46 +625,153 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	return faults
 
 def _meters(value):
-	"""A blank meter list represents zero customer interruptions."""
-	return [] if pd.isna(value) else str(value).split()
+	"""Count each customer once per event and preserve the original order."""
+	return [] if pd.isna(value) else list(dict.fromkeys(str(value).split()))
+
+
+def _outageTimes(mc):
+	"""Validate event times even in files without meter data."""
+	start = pd.to_datetime(mc['Start'])
+	finish = pd.to_datetime(mc['Finish'])
+	seconds = (finish - start).dt.total_seconds()
+	if seconds.isna().any() or (seconds < 0).any():
+		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	return start, finish, seconds
+
+
+def _threshold(seconds):
+	threshold = float(seconds)
+	if not math.isfinite(threshold) or threshold < 0:
+		raise ValueError('The sustained outage threshold must be nonnegative and finite.')
+	return threshold
+
+
+def _dailyOutages(mc, threshold):
+	"""Assign each interruption and its entire duration to its start date."""
+	start, _, seconds = _outageTimes(mc)
+	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
+	sustained = counts.where(seconds > threshold, 0)
+	# Sum customer-seconds first so equivalent days do not depend on the number of rows.
+	daily = pd.DataFrame({'interruptions': sustained, 'momentary': counts - sustained,
+		'seconds': seconds * sustained}).groupby(start.dt.normalize()).sum()
+	daily['minutes'] = daily.pop('seconds') / 60
+	return daily
+
+
+def _customers(numberOfCustomers):
+	customers = float(numberOfCustomers)
+	if not customers.is_integer() or customers <= 0:
+		raise ValueError('Number of customers must be a positive integer.')
+	return customers
+
+
+def _indices(daily, customers, years):
+	"""Keep the original customer-years even when every interruption is excluded."""
+	customerYears = customers * len(years)
+	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
+	interruptions = daily.interruptions.sum()
+	minutes = daily.minutes.sum()
+	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
+	metrics = (minutes / customerYears, interruptions / customerYears,
+		minutes / interruptions if interruptions else 0, 1 - minutes / customerMinutes,
+		daily.momentary.sum() / customerYears)
+	return tuple(round(float(value), 5) for value in metrics)
 
 
 def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
 	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
-	customers = float(numberOfCustomers)
-	threshold = float(sustainedOutageThresholdSeconds)
-	if not customers.is_integer() or customers <= 0:
-		raise ValueError('Number of customers must be a positive integer.')
-	if not math.isfinite(threshold) or threshold < 0:
-		raise ValueError('The sustained outage threshold must be nonnegative and finite.')
+	customers = _customers(numberOfCustomers)
+	threshold = _threshold(sustainedOutageThresholdSeconds)
 	if mc.empty:
 		return 0, 0, 0, 0, 0
-
-	start = pd.to_datetime(mc['Start'])
-	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
-	if seconds.isna().any() or (seconds < 0).any():
-		raise ValueError('Each outage needs a start and a finish at or after the start.')
-	years = set(start.dt.year)
-	customerYears = customers * len(years)
-	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
-	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
-	sustained = seconds > threshold
-	interruptions = counts[sustained].sum()
-	minutes = (seconds[sustained] * counts[sustained]).sum() / 60
-	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
-	metrics = (minutes / customerYears, interruptions / customerYears,
-		minutes / interruptions if interruptions else 0, 1 - minutes / customerMinutes,
-		counts[~sustained].sum() / customerYears)
-	return tuple(round(float(value), 5) for value in metrics)
+	daily = _dailyOutages(mc, threshold)
+	return _indices(daily, customers, set(daily.index.year))
 
 
-def _afterFlisr(mc, pathToOmd, pathToTieLines):
+def _rate(inputs, key, label):
+	raw = str(inputs.get(key, '')).strip()
+	if not raw:
+		return None
+	try:
+		value = float(raw)
+	except ValueError:
+		value = math.nan
+	if not math.isfinite(value) or value < 0:
+		raise ValueError(f'{label} must be a finite, nonnegative number.')
+	return value
+
+
+def _annualReport(recorded, switched, customers, inputs):
+	"""Screen one year against prior years, using the same dates in both cases."""
+	yearText = str(inputs.get('reportYear', '')).strip()
+	if not yearText:
+		year = int(recorded.index.year.max())
+	elif len(yearText) == 4 and yearText.isdecimal() and int(yearText) in recorded.index.year:
+		year = int(yearText)
+	else:
+		raise ValueError('Report year must be a year with outage starts in the file.')
+	threshold = _rate(inputs, 'majorDayThreshold', 'Major-event threshold')
+	if threshold == 0:
+		raise ValueError('Major-event threshold must be positive or blank.')
+	manual = threshold is not None
+	history = recorded[(recorded.index.year >= year - 5) & (recorded.index.year < year)]
+	positive = history.minutes[history.minutes > 0] / customers
+	if not manual and len(positive) >= 2:
+		# IEEE 1366 2.5 beta method. A constant history needs no log/exp round trip.
+		logs = np.log(positive)
+		threshold = float(positive.iloc[0]) if positive.nunique() == 1 else math.exp(logs.mean() + 2.5 * logs.std(ddof=1))
+	current = recorded[recorded.index.year == year]
+	dailySaidi = current.minutes / customers
+	# A tie after converting seconds to minutes or exponentiating logs is not a major event.
+	major = None
+	if threshold is not None:
+		tied = np.isclose(dailySaidi, threshold, rtol=1e-14, atol=0)
+		major = dailySaidi[(dailySaidi > threshold) & ~tied]
+	rates = [_rate(inputs, key, label) for key, label in (
+		('sustainedCost', 'Sustained interruption cost'), ('hourlyCost', 'Customer-hour cost'),
+		('momentaryCost', 'Momentary interruption cost'))]
+	priced = any(rate is not None for rate in rates)
+	fixed, hourly, momentary = (rate or 0 for rate in rates)
+
+	def case(days):
+		out = dict(zip(_METRIC_UNITS, _indices(days, customers, [year])))
+		out.update(sustained=int(days.interruptions.sum()), customerHours=float(days.minutes.sum() / 60),
+			momentary=int(days.momentary.sum()))
+		if priced:
+			cost = out['sustained'] * fixed + out['customerHours'] * hourly + out['momentary'] * momentary
+			if not math.isfinite(cost):
+				raise ValueError('Reduce the interruption rates. The total cost is too large.')
+			out['cost'] = cost
+		return out
+
+	def compare(days):
+		base, flisr = case(days), case(switched.loc[days.index])
+		result = {'recorded': base, 'flisr': flisr}
+		if priced:
+			result['avoidedCost'] = base['cost'] - flisr['cost']
+		return result
+
+	report = dict(year=year, threshold=threshold, manual=manual, priced=priced,
+		historyYears=sorted(map(int, history.index.year.unique())), positiveDays=len(positive),
+		allDays=compare(current))
+	if major is not None:
+		report['majorDays'] = {date.date().isoformat(): float(value) for date, value in major.items()}
+		report['excludingMajorDays'] = compare(current.drop(major.index))
+	return report
+
+
+def _afterFlisr(mc, pathToOmd, pathToTieLines, checkVoltages=False):
 	"""Retain every event and remove only meters powered after a successful isolation."""
 	with open(pathToOmd) as feeder:
 		tree = json.load(feeder)['tree']
 	ties = flisr._readTies(pathToTieLines)
 	coverage = dict(isolated=0, unmatched=0, notIsolated=0, noMeters=0)
 	cache = {}
+	states = {}
+	if checkVoltages:
+		# The OMD is a GridLAB-D feeder. Only the optional post-switch check
+		# runs a power flow, using the same converter as voltageDrop.
+		normal = dssReliability.energized(tree)
 	remaining = []
 	# Only cache the subset of energized nodes mentioned in this outage file.
 	meterLists = mc['Meters Affected'].map(_meters)
@@ -670,10 +789,22 @@ def _afterFlisr(mc, pathToOmd, pathToTieLines):
 			elif not plan['isolated']:
 				cache[line] = ('notIsolated', set())
 			else:
-				cache[line] = ('isolated', meterNames & plan['powered'])
+				live = plan['powered']
+				if checkVoltages:
+					# Many faults leave exactly the same breakers and ties closed.
+					state = tuple(tuple(sorted(obj['name'] for obj in plan[key]))
+						for key in ('bestReclosers', 'bestTies'))
+					if state not in states:
+						states[state] = normal & dssReliability.energized(plan['tree'])
+					live = live & states[state]
+				powered = meterNames & live
+				powered.update(alias for alias, name in plan['aliases'].items() if name in live)
+				cache[line] = ('isolated', powered)
 		status, powered = cache[line]
 		coverage[status] += 1
 		remaining.append(' '.join(meter for meter in meters if meter not in powered))
+	if checkVoltages:
+		coverage['openDssStates'] = len(states)
 	adjusted = mc.copy()
 	adjusted['Meters Affected'] = remaining
 	return adjusted, coverage
@@ -691,7 +822,7 @@ def _metricsHtml(metrics):
 	return f'<table><thead><tr>{headings}</tr></thead><tbody><tr>{values}</tr></tbody></table>'
 
 
-def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData, numberOfCustomers, sustainedOutageThreshold, causeFilter, componentTypeFilter, faultTypeFilter, timeMinFilter, timeMaxFilter, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter, gridLinesStr, faultsGeneratedStr, test, depDist, pathToTieLines):
+def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData, numberOfCustomers, sustainedOutageThreshold, causeFilter, componentTypeFilter, faultTypeFilter, timeMinFilter, timeMaxFilter, meterMinFilter, meterMaxFilter, durationMinFilter, durationMaxFilter, gridLinesStr, faultsGeneratedStr, test, depDist, pathToTieLines, reportInputs=None):
 	"""Calculate reliability metrics and plot the faults and timeline."""
 	if not workDir:
 		workDir = tempfile.mkdtemp()
@@ -701,18 +832,29 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	reliability = {}
 	metrics = flisrMetrics = 'Reliability metrics require outage rows with Start, Finish and Meters Affected.'
 	if {'Start', 'Finish', 'Meters Affected'}.issubset(mc.columns) and not mc.empty:
-		before = stats(mc, sustainedOutageThreshold, numberOfCustomers)
-		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines)
-		after = stats(adjusted, sustainedOutageThreshold, numberOfCustomers)
+		customers = _customers(numberOfCustomers)
+		threshold = _threshold(sustainedOutageThreshold)
+		recorded = _dailyOutages(mc, threshold)
+		years = set(recorded.index.year)
+		before = _indices(recorded, customers, years)
+		checkVoltages = (reportInputs or {}).get('flisrEngine') == 'OpenDSS'
+		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines, checkVoltages)
+		switched = _dailyOutages(adjusted, threshold)
+		after = _indices(switched, customers, years)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
-			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage}
+			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage,
+			'annual': _annualReport(recorded, switched, customers, reportInputs or {})}
 		metrics = _metricsHtml(reliability['baseline'])
 		flisrMetrics = _metricsHtml(reliability['flisr']) + (
 			f"<p>FLISR isolated {coverage['isolated']} faults. "
 			f"No restoration credit for {coverage['unmatched']} unmatched lines or "
 			f"{coverage['notIsolated']} faults that could not be isolated. "
-			f"{coverage['noMeters']} events listed no meters.</p>"
-			"<p>This estimate assumes immediate switching and uses feeder connectivity only.</p>")
+			f"{coverage['noMeters']} events listed no meters.</p>")
+		if checkVoltages:
+			flisrMetrics += (f"<p>OpenDSS checked the original feeder and {coverage['openDssStates']} distinct switching states. "
+				"Restored meters must have voltage on all required phases. This assumes immediate switching and does not check thermal limits.</p>")
+		else:
+			flisrMetrics += "<p>This estimate assumes immediate switching and uses feeder connectivity only.</p>"
 	for filename, report in [('statsCalc.html', metrics), ('flisrStatsCalc.html', flisrMetrics)]:
 		with open(pJoin(workDir, filename), 'w') as statsFile:
 			statsFile.write(report)
@@ -797,15 +939,20 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 			row += 1
 
 	# generate new fault data if the user requests
+	mc1 = None
+	generationNote = ''
 	if generateRandom == '2':
 		gridLines = int(gridLinesStr)
 		faultsGenerated = int(faultsGeneratedStr)
-		mc1 = randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, componentTypeFilter, depDist)
-	if generateRandom == '1':
+		try:
+			mc1 = randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, componentTypeFilter, depDist)
+		except _NoMatchingOutages as exc:
+			generationNote = f'Skipped the Lattice Method. {exc}'
+	elif generateRandom == '1':
 		faultsGenerated = int(faultsGeneratedStr)
 		mc1 = randomFault(pathToCsv, faultsGenerated, test, depDist)
 	# graph the generated faults if the user requests
-	if ((generateRandom == '2' or generateRandom == '1') and (graphData == '0' or graphData == '2')):
+	if mc1 is not None and graphData in ('0', '2'):
 		row = 0
 		row_count_mc1 = mc1.shape[0]
 		while row < row_count_mc1:
@@ -857,7 +1004,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	with open(pJoin(workDir,'geoDict.js'),'w') as outFile:
 		json.dump(outageMap, outFile, indent=4)
 
-	return {'timeline': _timeline(mc), 'timeline1': timeline1, 'reliability': reliability}
+	return {'timeline': _timeline(mc), 'timeline1': timeline1, 'reliability': reliability, 'generationNote': generationNote}
 
 
 def _timeline(outages):
@@ -866,8 +1013,7 @@ def _timeline(outages):
 
 	if 'Start' not in outages or 'Finish' not in outages:
 		return None
-	finish = pd.to_datetime(outages['Finish'])
-	seconds = (finish - pd.to_datetime(outages['Start'])).dt.total_seconds()
+	_, finish, seconds = _outageTimes(outages)
 	days = range(1, 367 if finish.dt.is_leap_year.any() else 366)
 	durations = [[] for _ in days]
 	for day, duration in zip(finish.dt.dayofyear, seconds):
@@ -910,9 +1056,10 @@ def work(modelDir, inputDict):
 		inputDict['faultsGeneratedStr'],
 		inputDict['test'],
 		inputDict['depDist'],
-		pathToData1)
+		pathToData1, reportInputs=inputDict)
 	
 	outData['reliability'] = plotOuts['reliability']
+	outData['generationNote'] = plotOuts['generationNote']
 	with open(pJoin(modelDir,'statsCalc.html'),'rb') as inFile:
 		outData['statsHtml'] = inFile.read().decode()
 	with open(pJoin(modelDir,'flisrStatsCalc.html'),'rb') as inFile:
@@ -939,10 +1086,16 @@ def new(modelDir):
 	defaultInputs = {
 		'modelType': modelName,
 		'feederName1': 'Olin Barre Fault Test 2',
+		'flisrEngine': 'Connectivity',
 		'generateRandom': '0',
 		'graphData': '1',
 		'numberOfCustomers': '192',
 		'sustainedOutageThreshold': '200',
+		'reportYear': '',
+		'majorDayThreshold': '',
+		'sustainedCost': '',
+		'hourlyCost': '',
+		'momentaryCost': '',
 		'causeFilter': '0',
 		'componentTypeFilter': 'overhead_line',
 		'faultTypeFilter': 'All',
@@ -952,16 +1105,16 @@ def new(modelDir):
 		'meterMaxFilter': '100',
 		'durationMinFilter': '120',
 		'durationMaxFilter': '1000000',
-		'outageFileName': 'smartswitch_outagesNew3.csv',
+		'outageFileName': 'olin-barre-outages-named-meters.csv',
 		'gridLinesStr': '100',
 		'faultsGeneratedStr': '1000',
 		'test': 'dependent',
 		'depDist': '0',
 		'outageDataFileName': 'input_outage.csv',
-		'tieFileName': 'testOlinBarreFault.csv',
+		'tieFileName': 'olin-barre-tie-switches.csv',
 		'tieDataFileName': 'input_tie.csv',
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'smartswitch_outagesNew3.csv', 'tieDataFileName': 'testOlinBarreFault.csv'})
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'reliability/olin-barre-outages-named-meters.csv', 'tieDataFileName': 'reliability/olin-barre-tie-switches.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:
@@ -970,7 +1123,6 @@ def new(modelDir):
 
 @neoMetaModel_test_setup
 def _tests():
-	# outageCostAnalysis(omf.omfDir + '/static/publicFeeders/Olin Barre LatLon.omd', omf.omfDir + '/public/testFiles/smartswitch_Outages.csv', None, '60', '1')
 	# Location
 	"""
 	Run this module's local smoke tests or debugging workflow.

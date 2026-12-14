@@ -1,0 +1,359 @@
+{
+  "links": [],
+  "hiddenLinks": [],
+  "nodes": [],
+  "hiddenNodes": [],
+  "layoutVars": {
+    "theta": "0.8",
+    "gravity": "0.01",
+    "friction": "0.9",
+    "linkStrength": "5",
+    "linkDistance": "5",
+    "charge": "-5"
+  },
+  "tree": {
+    "1": {
+      "object": "circuit",
+      "name": "feeder_p5rdt149-p5rhs0_1247x",
+      "parent": "p5rdt149-p5rhs0_1247x",
+      "!CONNCODE": "",
+      "pu": "1.03",
+      "basekv": "12.47",
+      "r1": "1e-05",
+      "x1": "1e-05",
+      "r0": "1e-05",
+      "x0": "1e-05",
+      "latitude": 36.60102672210813,
+      "longitude": -120.91280875147646
+    },
+    "2": {
+      "object": "linecode",
+      "name": "3p_oh_al_acsr_4/0_penguin_3",
+      "units": "km",
+      "nphases": "3",
+      "faultrate": "0.1",
+      "rmatrix": "(0.3635667 0.09006667 0.09006667 | 0.09006667 0.3635667 0.09006667 | 0.09006667 0.09006667 0.3635667 )",
+      "xmatrix": "(0.6385333 0.2202333 0.2202333 | 0.2202333 0.6385333 0.2202333 | 0.2202333 0.2202333 0.6385333 )",
+      "cmatrix": "(7.448267 -3.1846329999999994 -3.1846329999999994 | -3.1846329999999994 7.448267 -3.1846329999999994 | -3.1846329999999994 -3.1846329999999994 7.448267 )",
+      "normamps": "325.0"
+    },
+    "3": {
+      "object": "linecode",
+      "name": "3p_ug_al_3",
+      "units": "km",
+      "nphases": "3",
+      "faultrate": "0.1",
+      "rmatrix": "(0.445 0.1745 0.1745 | 0.1745 0.445 0.1745 | 0.1745 0.1745 0.445 )",
+      "xmatrix": "(0.5326 0.2912 0.2912 | 0.2912 0.5326 0.2912 | 0.2912 0.2912 0.5326 )",
+      "cmatrix": "(145.291 -72.088 -72.088 | -72.088 145.291 -72.088 | -72.088 -72.088 145.291 )",
+      "normamps": "285.0"
+    },
+    "4": {
+      "object": "line",
+      "name": "l(r:p5rdt149-p5rhs0_1247)",
+      "from": "p5rdt149-p5rhs0_1247x",
+      "to": "p5rdt149-p5rhs0_1247x_b1_1",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "0.561451",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_oh_al_acsr_4/0_penguin_3"
+    },
+    "5": {
+      "object": "line",
+      "name": "l(r:p5rdt149lv-p5rlv265)",
+      "from": "p5rdt149lv",
+      "to": "p5rlv265",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "0.001",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_ug_al_3"
+    },
+    "6": {
+      "object": "line",
+      "name": "l(r:p5rdt22lv-p5rlv40)",
+      "from": "p5rdt22lv",
+      "to": "p5rlv40",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "0.004450080000000001",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_ug_al_3"
+    },
+    "7": {
+      "object": "line",
+      "name": "l(r:p5rdt149-p5rdt22)_s0",
+      "from": "p5rdt149",
+      "to": "p5rdt149-p5rdt22x",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "0.829829",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_oh_al_acsr_4/0_penguin_3"
+    },
+    "8": {
+      "object": "line",
+      "name": "l(r:p5rdt149-p5rdt22)_s1",
+      "from": "p5rdt149-p5rdt22x",
+      "to": "p5rdt22",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "1.87473",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_oh_al_acsr_4/0_penguin_3"
+    },
+    "9": {
+      "object": "line",
+      "name": "l(r:p5rdt149-p5rhs0_1247)_disconnect",
+      "from": "p5rdt149-p5rhs0_1247x_b1_1",
+      "to": "p5rdt149-p5rhs0_1247x_b2_1",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "0.001",
+      "switch": "y",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_oh_al_acsr_4/0_penguin_3"
+    },
+    "10": {
+      "object": "line",
+      "name": "l(r:p5rdt149-p5rhs0_1247)_cont",
+      "from": "p5rdt149-p5rhs0_1247x_b2_1",
+      "to": "p5rdt149",
+      "!FROCODE": ".1.2.3",
+      "!TOCODE": ".1.2.3",
+      "units": "km",
+      "length": "5.0620590000000005",
+      "switch": "n",
+      "enabled": "y",
+      "phases": "3",
+      "linecode": "3p_oh_al_acsr_4/0_penguin_3"
+    },
+    "11": {
+      "object": "transformer",
+      "name": "tr(r:p5rdt149-p5rdt149lv)",
+      "from": "p5rdt149",
+      "to": "p5rdt149lv",
+      "!FROCODE": "",
+      "!TOCODE": "",
+      "phases": "3",
+      "windings": "2",
+      "%loadloss": "1.74408",
+      "%noloadloss": "0.6",
+      "normhkva": "82.5"
+    },
+    "12": {
+      "object": "!CMD",
+      "name": "edit",
+      "!TARGET": "transformer.tr(r:p5rdt149-p5rdt149lv)",
+      "wdg": "1",
+      "conn": "delta",
+      "kv": "12.47",
+      "kva": "75.0",
+      "emerghkva": "112.5",
+      "%r": "0.87204"
+    },
+    "13": {
+      "object": "!CMD",
+      "name": "edit",
+      "!TARGET": "transformer.tr(r:p5rdt149-p5rdt149lv)",
+      "wdg": "2",
+      "conn": "wye",
+      "kv": "0.48",
+      "kva": "75.0",
+      "emerghkva": "112.5",
+      "%r": "0.87204",
+      "xhl": "3.2400000000000007"
+    },
+    "14": {
+      "object": "transformer",
+      "name": "tr(r:p5rdt22-p5rdt22lv)",
+      "from": "p5rdt22",
+      "to": "p5rdt22lv",
+      "!FROCODE": "",
+      "!TOCODE": "",
+      "phases": "3",
+      "windings": "2",
+      "%loadloss": "1.74408",
+      "%noloadloss": "0.6",
+      "normhkva": "82.5"
+    },
+    "15": {
+      "object": "!CMD",
+      "name": "edit",
+      "!TARGET": "transformer.tr(r:p5rdt22-p5rdt22lv)",
+      "wdg": "1",
+      "conn": "delta",
+      "kv": "12.47",
+      "kva": "75.0",
+      "emerghkva": "112.5",
+      "%r": "0.87204"
+    },
+    "16": {
+      "object": "!CMD",
+      "name": "edit",
+      "!TARGET": "transformer.tr(r:p5rdt22-p5rdt22lv)",
+      "wdg": "2",
+      "conn": "wye",
+      "kv": "0.48",
+      "kva": "75.0",
+      "emerghkva": "112.5",
+      "%r": "0.87204",
+      "xhl": "3.2400000000000007"
+    },
+    "17": {
+      "object": "load",
+      "name": "load_p5rlv40",
+      "parent": "p5rlv40",
+      "!CONNCODE": ".1.2.3",
+      "conn": "wye",
+      "kv": "0.48",
+      "vminpu": "0.8",
+      "vmaxpu": "1.2",
+      "model": "1",
+      "kw": "5.133773823597883",
+      "kvar": "1.1902933256444066",
+      "phases": "3",
+      "latitude": 36.589059082358894,
+      "longitude": -120.97489382837908
+    },
+    "18": {
+      "object": "load",
+      "name": "load_p5rlv265",
+      "parent": "p5rlv265",
+      "!CONNCODE": ".1.2.3",
+      "conn": "wye",
+      "kv": "0.48",
+      "vminpu": "0.8",
+      "vmaxpu": "1.2",
+      "model": "1",
+      "kw": "4.218355339458662",
+      "kvar": "1.0973386578430595",
+      "phases": "3",
+      "latitude": 36.568848574989524,
+      "longitude": -120.96162676528358
+    },
+    "19": {
+      "object": "pvsystem",
+      "name": "pv_load_p5rlv40",
+      "parent": "p5rlv40",
+      "!CONNCODE": ".1.2.3",
+      "phases": "3",
+      "kv": "0.48",
+      "kva": "2.5",
+      "pmpp": "3.0",
+      "%cutout": "0.1",
+      "%cutin": "0.1",
+      "model": "1",
+      "irradiance": "1",
+      "latitude": 36.58889710547445,
+      "longitude": -120.97490042521036
+    },
+    "20": {
+      "object": "pvsystem",
+      "name": "pv_load_p5rlv40_1",
+      "parent": "p5rlv40",
+      "!CONNCODE": ".1.2.3",
+      "phases": "3",
+      "kv": "0.48",
+      "kva": "2.5",
+      "pmpp": "5.0",
+      "%cutout": "0.1",
+      "%cutin": "0.1",
+      "model": "1",
+      "irradiance": "1",
+      "latitude": 36.58910156276183,
+      "longitude": -120.97499116746428
+    },
+    "21": {
+      "object": "!CMD",
+      "name": "set",
+      "voltagebases": "[0.48, 12.47]"
+    },
+    "22": {
+      "object": "!CMD",
+      "name": "makebuslist"
+    },
+    "23": {
+      "object": "bus",
+      "name": "p5rdt149-p5rhs0_1247x",
+      "longitude": "-120.91292875147646",
+      "latitude": "36.60102672210813"
+    },
+    "24": {
+      "object": "bus",
+      "name": "p5rdt149-p5rhs0_1247x_b1_1",
+      "longitude": "-120.91984825250762",
+      "latitude": "36.59776619575616"
+    },
+    "25": {
+      "object": "bus",
+      "name": "p5rdt149lv",
+      "longitude": "-120.96155778160369",
+      "latitude": "36.56885399412164"
+    },
+    "26": {
+      "object": "bus",
+      "name": "p5rlv265",
+      "longitude": "-120.96150686468123",
+      "latitude": "36.56884369179864"
+    },
+    "27": {
+      "object": "bus",
+      "name": "p5rdt22lv",
+      "longitude": "-120.97495604893834",
+      "latitude": "36.588975013233814"
+    },
+    "28": {
+      "object": "bus",
+      "name": "p5rlv40",
+      "longitude": "-120.9749855407454",
+      "latitude": "36.58898169475094"
+    },
+    "29": {
+      "object": "bus",
+      "name": "p5rdt149",
+      "longitude": "-120.96160511254412",
+      "latitude": "36.56887241444432"
+    },
+    "30": {
+      "object": "bus",
+      "name": "p5rdt149-p5rdt22x",
+      "longitude": "-120.97076724677004",
+      "latitude": "36.584033672730996"
+    },
+    "31": {
+      "object": "bus",
+      "name": "p5rdt22",
+      "longitude": "-120.97494941278845",
+      "latitude": "36.588933180522076"
+    },
+    "32": {
+      "object": "bus",
+      "name": "p5rdt149-p5rhs0_1247x_b2_1",
+      "longitude": "-120.92580511661268",
+      "latitude": "36.593633797608774"
+    }
+  },
+  "attachments": {
+    "SMART-DS.txt": "SMART-DS Synthetic Electrical Network Data, P5R\nNational Renewable Energy Laboratory (NREL)\nU.S. Department of Energy Open Energy Data Initiative (OEDI)\nhttps://data.openei.org/submissions/2981\nCreative Commons Attribution 3.0 United States\nhttps://creativecommons.org/licenses/by/3.0/us/\nhttps://registry.opendata.aws/oedi-data-lake/\n\nOpenDSS example provided by NREL Distribution Suites\nhttps://github.com/NLR-Distribution-Suite/gdm-standard-input-action/tree/dc24fc41ef996e4231f471a4de8cd93a3eeefbb5/opendss/p5r\n\nOMF converted the feeder to a static snapshot with the declared equipment ratings.\nThe snapshot omits load and irradiance profiles, monitoring, meter and reporting\ncommands. The load ratings can overstate simultaneous demand.\nThe bus coordinates come from Buscoords.dss. OMF places child icons near their buses.\n\nThe source repository includes the following license.\n\nBSD 3-Clause License\n\nCopyright (c) 2024, NREL-Distribution-Suites\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are met:\n\n1. Redistributions of source code must retain the above copyright notice, this\n   list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright notice,\n   this list of conditions and the following disclaimer in the documentation\n   and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its\n   contributors may be used to endorse or promote products derived from\n   this software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\nAND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\nIMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\nDISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE\nFOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\nDAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR\nSERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER\nCAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,\nOR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\nOF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n"
+  },
+  "syntax": "DSS"
+}

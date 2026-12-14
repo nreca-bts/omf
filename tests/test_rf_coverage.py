@@ -2,7 +2,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from PIL import Image
@@ -26,10 +26,20 @@ class RFCoverageTests(unittest.TestCase):
                     rfCoverage.work(self.folder, self.inputs)
 
     def test_fresh_bounds_and_only_scaled_modes_return_a_legend(self):
+        self.folder = self.folder / 'tower.1'
+        self.folder.mkdir()
+        stale = self.folder / 'previous.sdf'
+        stale.write_bytes(b'old terrain')
+
         def solver(args, cwd):
+            self.assertFalse(list(Path(cwd).glob('*.sdf')))
+            # SPLAT looks up the LRP by truncating at the first period.
+            site = args[args.index('-t') + 1]
+            parameters = Path(cwd) / (site.split('.')[0] + '.lrp')
+            self.assertEqual(parameters.read_text().splitlines()[3], '900')
             for file in ['coverageMap.ppm', 'coverageMap-ck.ppm']:
-                Image.new('RGB', (1, 1)).save(self.folder / file)
-            (self.folder / 'coverageMap.kml').write_text(
+                Image.new('RGB', (1, 1)).save(Path(cwd) / file)
+            (Path(cwd) / 'coverageMap.kml').write_text(
                 '<kml xmlns="http://www.opengis.net/kml/2.2"><GroundOverlay><LatLonBox>'
                 '<north>37</north><south>36</south><east>-103</east><west>-104</west>'
                 '</LatLonBox></GroundOverlay><north>99</north></kml>')
@@ -44,6 +54,7 @@ class RFCoverageTests(unittest.TestCase):
             self.assertEqual(sight['north'], 37)
             self.assertFalse((self.folder / 'rfScale.png').exists())
             self.assertFalse(Path(run.call_args.args[0][-1]).exists())
+            self.assertEqual(stale.read_bytes(), b'old terrain')
 
     def test_no_elevation_never_silently_uses_sea_level(self):
         with patch.object(rfCoverage.requests, 'get') as download:
@@ -71,3 +82,29 @@ class RFCoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'nonempty 34:35:100:101.sdf'):
                     rfCoverage.work(self.folder, self.inputs | dict(elevation='digitalElevationModel'))
                 solver.assert_not_called()
+
+    def test_terrain_must_cover_tower_even_when_adjacent_tiles_are_available(self):
+        # SPLAT selects page 36:37:103:104 even at exactly 103 degrees west.
+        def download(url, timeout):
+            stem = url.split('/')[-1].split('.')[0]
+            if stem not in available:
+                return Mock(status_code=404)
+            archive = io.BytesIO()
+            with ZipFile(archive, 'w') as z:
+                z.writestr(stem + '.hgt', b'elevation data')
+            return Mock(status_code=200, content=archive.getvalue())
+
+        def convert(src, cwd):
+            west = int(Path(src).stem[-3:])
+            (Path(cwd) / f'36:37:{west - 1}:{west}.sdf').write_bytes(b'terrain')
+            return 0
+
+        for available in (['N36W103'], ['N36W104']):
+            with self.subTest(available=available), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(rfCoverage.requests, 'get', side_effect=download), \
+                    patch.object(rfCoverage.splat_solver, 'run_srtm2sdf', side_effect=convert):
+                if 'N36W104' in available:
+                    self.assertEqual(rfCoverage._terrain(36.5, 103, directory), (1, 34))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'N36W104'):
+                        rfCoverage._terrain(36.5, 103, directory)

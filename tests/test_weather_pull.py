@@ -1,10 +1,11 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from omf import weather
+from omf.solvers import weather
 from omf.models import weatherPull
 
 
@@ -40,6 +41,19 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
 
+    def test_uscrn_feeder_csv_uses_requested_year_for_partial_records(self):
+        # Stop just after Feb 28 so the record count cannot identify a leap year.
+        hours = 59 * 24 + 1
+        hourly = [[10, 0.5, 20, 10, 30]] * hours
+        wind = [[2]] * (hours * 12)
+        fields = [weather.USCRNDataType(i, -1) for i in range(5)]
+        for year, expected in [(2019, '3:1:0:0:0'), (2020, '2:29:0:0:0')]:
+            with self.subTest(year=year), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(weather, '_get_USCRN_data', side_effect=[hourly, wind]):
+                path = Path(folder) / 'weather.csv'
+                weather._write_USCRN_csv(path, year, 'station', fields, [fields[0]])
+                self.assertEqual(path.read_text().splitlines()[-1].split(',')[0], expected)
+
     def test_uscrn_interpolation_uses_each_instruments_valid_range(self):
         rows = [[-1, 50], [10, -1], [20, 10], [-1, 30], [40, -1]]
         fields = [weather.USCRNDataType(i, -1) for i in (0, 1)]
@@ -64,13 +78,40 @@ ABC,2021-01-01 00:20,123"""
         si = [{'time': 1577836800, 'temperature': 0},
               {'time': 1577840400, 'temperature': 2, 'pressure': 1010}]
         us = [{'time': 1577836800, 'temperature': 32}]
-        with tempfile.TemporaryDirectory() as folder, patch.object(weather, '_pirateHours', side_effect=[si, us]) as fetch:
-            weather.pullPirateWeather(2020, 42, -71, 'temperature', path=folder)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PIRATE_WEATHER_API_KEY=''), \
+                patch.object(weather, '_pirateHours', side_effect=[si, us]) as fetch:
+            weather.pullPirateWeather(2020, 42, -71, 'temperature', api_key='test', path=folder)
             cached = weather.pullPirateWeather('2020', 42, -71, 'pressure', path=folder)
             self.assertEqual(cached[:2], [-9999, 1010])
             self.assertEqual(fetch.call_count, 1)
-            self.assertEqual(weather.pullPirateWeather(2020, 42, -71, 'temperature', units='us', path=folder)[0], 32)
+            self.assertEqual(weather.pullPirateWeather(2020, 42, -71, 'temperature', 'us', 'test', folder)[0], 32)
             self.assertEqual(fetch.call_count, 2)
+
+    def test_pirate_key_is_required_before_live_requests(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PIRATE_WEATHER_API_KEY=' '), \
+                patch.object(weather.requests, 'get') as get:
+            for source in ('PirateWeather', 'easySolarDhi', 'easySolarDni'):
+                inputs = dict(source=source, year='2020', LatInput='42', LonInput='-71',
+                              weatherParameterPirateWeather='temperature', easySolarStation='TX_Austin_33_NW')
+                with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, 'PIRATE_WEATHER_API_KEY'):
+                    weatherPull.work(folder, inputs)
+            with self.assertRaisesRegex(RuntimeError, 'PIRATE_WEATHER_API_KEY'):
+                weather.pirateWeatherForecast(0, 42, -71)
+            get.assert_not_called()
+
+    def test_pirate_key_precedence_and_request_errors(self):
+        response = SimpleNamespace(status_code=200, json=lambda: {'hourly': {'data': []}})
+        with patch.dict(os.environ, PIRATE_WEATHER_API_KEY='from-env'), \
+                patch.object(weather.requests, 'get', return_value=response) as get:
+            self.assertEqual(weather.pirateWeatherForecast(0, 42, -71), [response.json()])
+            self.assertIn('/forecast/from-env/', get.call_args.args[0])
+            weather.pirateWeatherForecast(0, 42, -71, api_key='explicit')
+            self.assertIn('/forecast/explicit/', get.call_args.args[0])
+            get.side_effect = weather.requests.ConnectionError('request URL includes from-env')
+            with self.assertRaisesRegex(RuntimeError, 'Pirate Weather') as error:
+                weather.pullPirateWeather(2020, 42, -71, 'temperature')
+            self.assertIn('/forecast/from-env/', get.call_args.args[0])
+            self.assertNotIn('from-env', str(error.exception))
 
     def test_pirate_weather_local_days_cover_the_utc_year(self):
         def response(url):

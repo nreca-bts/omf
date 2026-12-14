@@ -6,8 +6,10 @@ from functools import wraps
 from multiprocessing import Process
 import matplotlib.pyplot as plt
 from flask import Flask, request, send_from_directory, make_response, json, abort, redirect, url_for, jsonify
-from omf import distNetViz, feeder, milToGridlab, network
-from omf import cymeToGridlab as cymeToGridlab_
+from omf import distNetViz
+from omf.solvers import transmission as network
+from omf.solvers.gridlabd import feeder, milToGridlab
+from omf.solvers.gridlabd import cymeToGridlab as cymeToGridlab_
 from omf.models import transmission
 from omf.solvers import gridlabd, nrelsam2013
 from omf.scratch.GRIP import grip_config
@@ -286,7 +288,7 @@ def oneLineGridlab(temp_dir):
 		with artificial coordinates using Graphviz NEATO.
 
 	Details:
-	:OMF fuction: omf.feeder.latLonNxGraph().
+	:OMF fuction: omf.solvers.gridlabd.feeder.latLonNxGraph().
 	:run-time: about 1 to 30 seconds.
 	''' 
 	glm_path = os.path.join(temp_dir, 'in.glm')
@@ -342,7 +344,7 @@ def milsoftToGridlab(temp_dir):
 	:param seq: an SEQ file.
 
 	Details:
-	:OMF function: omf.milToGridlab.convert().
+	:OMF function: omf.solvers.gridlabd.milToGridlab.convert().
 	:run-time: up to a few minutes
 	'''
 	stdPath = os.path.join(temp_dir, 'in.std')
@@ -395,7 +397,7 @@ def cymeToGridlab(temp_dir):
 	:param mdb: a MDB file.
 
 	Details:
-	:OMF function: omf.cymeToGridlab.convertCymeModel().
+	:OMF function: omf.solvers.gridlabd.cymeToGridlab.convertCymeModel().
 	:run-time: up to a few minutes.
 	'''
 	mdbPath = os.path.join(temp_dir, "in.mdb")
@@ -594,7 +596,7 @@ def transmissionMatToOmt(temp_dir):
 	:param matpower: a MATPOWER .mat file.
 
 	Details:
-	:OMF function: omf.network.parse()
+	:OMF function: omf.solvers.transmission.parse()
 	:run-time: maybe a couple minutes.
 	'''
 	mat_path = os.path.join(temp_dir, "input.mat")
@@ -728,7 +730,7 @@ def transmissionViz(temp_dir):
 	:param omt: an .omt file.
 
 	Details:
-	:OMF function: omf.network.viz().
+	:OMF function: omf.solvers.transmission.viz().
 	:run-time: a couple seconds.
 	'''
 	omt_path = os.path.join(temp_dir, "in.omt")

@@ -22,7 +22,7 @@
 		    background-color: white;
 		}
 		.tab button.active {
-		    background-color: seagreen;
+		    background-color: #216e46;
 		    color: white;
 		}
 		.tabcontent {
@@ -72,7 +72,7 @@
 			}
 		}
 	</style>
-	<script src="/static/sorttable.js"></script>
+	<script src="/static/vendor/sorttable/2/sorttable.js"></script>
 	<script type="text/javascript">
 		function displayAppropriately(){
 			//console.log("der " + $('input[name= "derRadio"]:checked').val());
@@ -189,6 +189,81 @@
 				<input type="text" id="faultVoltsThreshold" name="faultVoltsThreshold" value="{{allInputDataDict.faultVoltsThreshold}}" required="required"/>
 			</div>
 			<div class="shortInput">
+				<label for="inverterControl" class="tooltip">Test Inverter Control
+					<span class="classic">Applies IEEE 1547-2018 Category B steady-state curves to the added inverter only. See Help for the assumed settings.</span>
+				</label>
+				<select id="inverterControl" name="inverterControl">
+					{% for mode, label in [('fixed', 'Fixed power factor'), ('voltVar', 'Volt–VAR'), ('voltWatt', 'Volt–watt'), ('voltVarWatt', 'Volt–VAR and volt–watt')] %}
+					<option value="{{ mode }}" {% if allInputDataDict.get('inverterControl', 'fixed') == mode %}selected{% endif %}>{{ label }}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="inverterKvaRatio" class="tooltip">Inverter kVA / Available kW
+					<span class="classic">For voltage controls only. Enter 1 to 2. Reactive power takes priority within the inverter rating.</span>
+				</label>
+				<input type="number" min="1" max="2" step="any" id="inverterKvaRatio" name="inverterKvaRatio" value="{{ allInputDataDict.get('inverterKvaRatio', '1.1') }}"/>
+			</div>
+			<div class="shortInput">
+				<label for="dispatchPct" class="tooltip">Solar Dispatch Limit (%)
+					<span class="classic">Percentage of available solar kW in DER-on cases. Voltage controls may further reduce output.</span>
+				</label>
+				<input type="number" min="0" max="100" step="any" id="dispatchPct" name="dispatchPct" value="{{ allInputDataDict.get('dispatchPct', '100') }}" required/>
+			</div>
+			<div class="shortInput">
+				<label for="operatingMode">Source</label>
+				<select id="operatingMode" name="operatingMode">
+					<option value="grid" {% if allInputDataDict.get('operatingMode', 'grid') == 'grid' %}selected{% endif %}>Utility grid</option>
+					<option value="island" {% if allInputDataDict.get('operatingMode') == 'island' %}selected{% endif %}>Grid-forming island</option>
+				</select>
+			</div>
+			<div id="islandSettings">
+				<p>Island mode disconnects the utility. A separate grid-forming source supplies or absorbs power even when the tested solar trips. Enter its kVA rating and all four source impedances below.</p>
+				<div class="shortInput">
+					<label for="gridFormingBus" class="tooltip">Grid-forming Bus
+						<span class="classic">Enter a primary node name or leave blank to replace the sole utility swing at its bus.</span>
+					</label>
+					<input type="text" id="gridFormingBus" name="gridFormingBus" value="{{ allInputDataDict.get('gridFormingBus', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandBoundary" class="tooltip">Open Link <i>optional</i>
+						<span class="classic">Name a link separating the island from the utility. Leave blank to use the existing switch states.</span>
+					</label>
+					<input type="text" id="islandBoundary" name="islandBoundary" value="{{ allInputDataDict.get('islandBoundary', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="gridFormingKva">Grid-forming Source (kVA)</label>
+					<input type="number" min="0" step="any" id="gridFormingKva" name="gridFormingKva" value="{{ allInputDataDict.get('gridFormingKva', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandVoltagePu">Source Voltage (pu)</label>
+					<input type="number" step="any" min="0.90" max="1.10" id="islandVoltagePu" name="islandVoltagePu" value="{{ allInputDataDict.get('islandVoltagePu', '1') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandFrequencyHz">Island Frequency (Hz)</label>
+					<input type="number" step="any" min="59" max="61" id="islandFrequencyHz" name="islandFrequencyHz" value="{{ allInputDataDict.get('islandFrequencyHz', '60') }}"/>
+				</div>
+			</div>
+			{% for key, description in [('R1', 'Positive-sequence resistance'), ('X1', 'Positive-sequence reactance'), ('R0', 'Zero-sequence resistance'), ('X0', 'Zero-sequence reactance')] %}
+			<div class="shortInput">
+				<label class="tooltip" for="source{{key}}">Source {{key}} (Ω)
+					<span class="classic">{{description}} at the source bus. Enter all four values in ohms. Leave all four blank for an ideal utility source in grid mode.</span>
+				</label>
+				<input type="number" step="any" min="0" id="source{{key}}" name="source{{key}}" value="{{ allInputDataDict.get('source' + key, '') | e }}"/>
+			</div>
+			{% endfor %}
+			<script>
+				function updateIslandSettings() {
+					const active = document.getElementById('operatingMode').value === 'island'
+					document.getElementById('islandSettings').hidden = !active
+					for (const id of ['gridFormingKva', 'islandVoltagePu', 'islandFrequencyHz', 'sourceR1', 'sourceX1', 'sourceR0', 'sourceX0']) {
+						document.getElementById(id).required = active
+					}
+				}
+				document.getElementById('operatingMode').addEventListener('change', updateIslandSettings)
+				updateIslandSettings()
+			</script>
+			<div class="shortInput">
 				<label class="tooltip">Peak Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
@@ -216,6 +291,40 @@
 		{% for note in allOutputDataDict.notes %}
 		<div class="tightContent"><p style="padding:8px;"><span style="color:cadetblue; font-weight:bold;">NOTE: </span>{{ note }}</p></div>
 		{% endfor %}
+		{% if allOutputDataDict.island %}
+		{% set island = allOutputDataDict.island %}
+		<p class="reportTitle">Grid-forming Island</p>
+		<div class="content tableContainer">
+			<p>The utility is disconnected. The source at {{ island.bus }} holds {{ island.voltagePu }} pu behind impedance at {{ island.frequencyHz }} Hz. {% if island.boundary %}The study opens {{ island.boundary }}. {% endif %}The island includes {{ island.nodeCount }} nodes and excludes {{ island.excludedCount }}.</p>
+			<table>
+				<thead><tr><th>Load</th><th>Solar</th><th>Terminal pu</th><th>Source kW</th><th>Source kvar</th><th>Required kVA</th><th>Rating check</th></tr></thead>
+				{% for row in allOutputDataDict.islandSnapshots %}
+				<tr {% if row.overloaded %}style="color:#a21b12"{% endif %}>
+					<td>{{ row.load }}</td><td>{{ row.der }}</td><td>{{ row.terminalPu | round(5) }}</td>
+					<td>{{ row.kw | round(3) }}</td><td>{{ row.kvar | round(3) }}</td><td>{{ row.requiredKva | round(3) }}</td>
+					<td>{{ 'Overload' if row.overloaded else 'Within rating' }}</td>
+				</tr>
+				{% endfor %}
+			</table>
+			<p>Negative kW requires absorption. The {{ island.ratingKva }} kVA rating is shared equally among phases. Overloaded cases show the supply required to hold the setpoint. Verify source capability before relying on these results. The steady-state equivalent omits energy limits, dynamic stability and grid-forming current limiting.</p>
+		</div>
+		{% endif %}
+		{% if allOutputDataDict.inverterSnapshots %}
+		<p class="reportTitle">Solar Dispatch · {{ allOutputDataDict.inverterControl.label }}</p>
+		<div class="content tableContainer">
+			<table>
+				<thead><tr><th>Load</th><th>Available kW</th><th>Output kW</th><th>Output kvar</th><th>Curtailed kW</th>
+				{% if allOutputDataDict.inverterControl.mode %}<th>Rating kVA</th><th>Terminal pu</th><th>Iterations</th>{% endif %}</tr></thead>
+				{% for row in allOutputDataDict.inverterSnapshots %}
+				<tr><td>{{ row.load }}</td><td>{{ row.availableKw | round(3) }}</td><td>{{ row.kw | round(3) }}</td>
+					<td>{{ row.kvar | round(3) }}</td><td>{{ row.curtailed_kw | round(3) }}</td>
+					{% if row.pu is defined %}<td>{{ row.kva | round(3) }}</td><td>{{ row.pu | round(5) }}</td><td>{{ row.iterations }}</td>{% endif %}
+				</tr>
+				{% endfor %}
+			</table>
+			<p>Negative kvar indicates absorption. The added inverter is offline in the DER-off cases. {% if allOutputDataDict.inverterControl.mode %}The curves approximate steady-state IEEE 1547-2018 behavior. They do not test compliance or ride-through.{% endif %}</p>
+		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Load Flow Analysis</p>
 		<!-- Radio Buttons -->
 		<div class="content">
@@ -526,6 +635,9 @@
 
 		<p class="reportTitle" style="page-break-before:always">Tap Changes</p>
 		<div class="content tableContainer">
+			{% if allOutputDataDict.fixedTaps %}
+			<p>DER Off shows the tap positions the regulator would select independently. For each load, the power flow, flicker and fault calculations keep the DER On taps fixed to represent the instant the DER trips.</p>
+			{% endif %}
 			<table class="sortable" id="tapChanges">
 			<thead><tr> <th>Load Condition</th> <th>Location</th> <th>Tap Position DER On</th> <th>Tap Position DER Off</th> <th>Difference</th> </tr></thead>
 			</table>
@@ -539,7 +651,17 @@
 
 		<p class="reportTitle" style="page-break-before:always">Short Circuit Analysis</p>
 		<div class="content tableContainer">
-			<p>The highest phase current, in amps, during a fault to ground at the POI: on one phase (SLG) or on all of its phases (TLG). The DER gives the fault at most 1.2 times its current at nominal voltage, as a current-limited inverter. The substation is an ideal source, as in GridLAB-D, so all fault currents are upper bounds.</p>
+			{% if allOutputDataDict.omittedFaults %}
+			<p><strong>Unavailable fault and grounding results</strong> &mdash; {{ allOutputDataDict.omittedFaults | join(' / ') }}. OpenDSS could not solve both DER states for these faults.</p>
+			{% endif %}
+			<p>The tables show the highest phase current in amps during a fault to ground on one phase (SLG) or all phases (TLG) at the POI. The inverter limits the DER contribution to 1.2 times its current at nominal voltage.
+			{% if allOutputDataDict.sourceImpedance %}
+			{% set z = allOutputDataDict.sourceImpedance %}
+			The {{ 'grid-forming' if allOutputDataDict.island else 'substation' }} source uses R1 = {{ z[0] }} Ω, X1 = {{ z[1] }} Ω, R0 = {{ z[2] }} Ω and X0 = {{ z[3] }} Ω.
+			{% else %}
+			The ideal substation source can overstate fault currents.
+			{% endif %}
+			</p>
 			<p>DER Breaker Fault Current</p>
 			<table class="sortable" id="faultBreaker">
 			<thead><tr>
@@ -590,13 +712,13 @@
 
 		<p class="reportTitle" style="page-break-before:always">Effective Grounding Screening</p>
 		<div class="content tableContainer">
-			<p>Faults to ground at the POI: the post-fault voltage is the highest phase voltage at the POI during the fault. The substation stays connected, so the screen shows how well the feeder is grounded, not the voltage the DER could raise in an island once the substation breaker opens. At a single-phase POI the only phase is the faulted one, so the screen cannot flag there.</p>
+			<p>{% if allOutputDataDict.island %}The grid-forming equivalent remains connected throughout each fault. Its impedance and grounding assumptions determine the island results.{% else %}The substation stays connected throughout the fault.{% endif %} A single-phase POI has no unfaulted phase to screen. When all phases are faulted, the residual voltage cannot establish effective grounding.</p>
 			<table class="sortable" id="faultPOIVolts">
 			<thead><tr> <th>DER Status</th> <th>Fault Location</th> <th>Fault Type</th> <th>Pre-fault Voltage</th> <th>Post-fault Voltage</th> <th>Post-fault Percent</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
 				allOutputData['faultPOIVolts'].forEach(function(v) {
-					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5].toFixed(2)], v[6])
+					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5] === null ? 'N/A' : v[5].toFixed(2)], v[6])
 				})
 			</script> 
 			<span style="color: red">Post-fault voltage  values as a percent of the pre-fault voltage that are greater than or equal to the input threshold are displayed in red</span>

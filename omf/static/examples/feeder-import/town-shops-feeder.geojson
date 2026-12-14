@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"object": "source", "name": "supply", "kv": 12.47},
+      "geometry": {"type": "Point", "coordinates": [4.31, 50.81]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "town"},
+      "geometry": {"type": "Point", "coordinates": [4.32, 50.82]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "line", "name": "main", "from": "supply", "to": "town", "r_ohm": 0.3, "x_ohm": 0.5},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.81], [4.32, 50.82]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "load", "name": "shops", "bus": "town", "kw": 150, "kvar": 30},
+      "geometry": {"type": "Point", "coordinates": [4.3205, 50.8205]}
+    }
+  ]
+}

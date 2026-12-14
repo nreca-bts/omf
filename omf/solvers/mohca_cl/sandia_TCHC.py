@@ -298,6 +298,11 @@ def get_est_xfmr_measurements(input_data, Final_results):
     # position. Require each mapped meter to supply the same instants once.
     input_data = input_data[input_data['busname'].isin(Final_results['busname'])].copy()
     input_data['datetime'] = pd.to_datetime(input_data['datetime'], utc=True)
+    # Invalid measurements cannot participate in impedance fits. Retain
+    # their rows so neighboring transformers still line up by timestamp.
+    for column in ('v_reading', 'kw_reading', 'kvar_reading'):
+        input_data.loc[~np.isfinite(input_data[column]), column] = np.nan
+    input_data.loc[input_data['v_reading'] <= 0, 'v_reading'] = np.nan
     input_data.sort_values('datetime', inplace=True)
     timeline = pd.DatetimeIndex(input_data['datetime'].unique())
     by_meter = {name: rows for name, rows in input_data.groupby('busname', observed=True)}
@@ -356,6 +361,19 @@ def get_est_xfmr_measurements(input_data, Final_results):
 
             # only consider time points with forward power flow
             filter_keep = (xfmr_p_kw_sum > 0) & (xfmr_q_kvar_sum > 0)
+            for name in bus_list:
+                filter_keep &= by_meter[name]['v_reading'].notna().to_numpy()
+
+            if not filter_keep.any():
+                # Retain the common timeline and aggregate powers, but do
+                # not fit an impedance or infer a rating from an empty set.
+                temp_df = temp_df.rename(columns={'busname': 'Transformer Index'})
+                temp_df['Transformer Index'] = xfmr_idx
+                temp_df['kw_reading'] = xfmr_p_kw_sum
+                temp_df['kvar_reading'] = xfmr_q_kvar_sum
+                temp_df['v_reading'] = np.nan
+                df_xfmr_estimated = pd.concat([df_xfmr_estimated, temp_df], ignore_index=True)
+                continue
 
             # create list of all combinations of customer buses
             idx_array = np.arange(0, len(bus_list), 1)
@@ -527,7 +545,8 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
             # filter for only forward power flow time points
             filter_target_has_forward_power = (p1_w > 0) & (q1_var > 0)
             filter_nearby_has_forward_power = (p2_w > 0) & (q2_var > 0)
-            filter_final = (filter_target_has_forward_power & filter_nearby_has_forward_power)
+            filter_final = (filter_target_has_forward_power & filter_nearby_has_forward_power
+                            & np.isfinite(v1_v) & np.isfinite(v2_v))
             if not filter_final.any():
                 continue
 
@@ -632,6 +651,11 @@ def get_customer_tchc(
     """
     calculates the thermal-constrained hosting capacity for each customer
     """
+    if not np.isfinite(der_pf) or abs(der_pf) > 1:
+        raise ValueError("Inverter power factor must be finite and between -1 and 1.")
+    if not np.isfinite(overload_constraint) or overload_constraint <= 0:
+        raise ValueError("Transformer overload multiplier must be positive and finite.")
+
     # initialize the dataframe for the final tchc results
     tchc_results = pd.DataFrame()
     tchc_results['busname'] = Final_results['busname'].copy()
@@ -675,74 +699,31 @@ def get_customer_tchc(
 
         xfmr_now_kva = df_target_xfmr_info['kVA_estimated'].values
         xfmr_now_kva = xfmr_now_kva[0]
-        if not np.isfinite(xfmr_now_kva) or df_target_xfmr_pqv.empty:
+        if not np.isfinite(xfmr_now_kva):
             continue
-        kva_limit_val = -1 * overload_constraint * xfmr_now_kva
-
-        p1_kw = df_target_xfmr_pqv['kw_reading'].values
-        p1_kw = np.reshape(p1_kw, (len(p1_kw), 1))
-        q1_kvar = df_target_xfmr_pqv['kvar_reading'].values
-        q1_kvar = np.reshape(q1_kvar, (len(q1_kvar), 1))
-
-        # calculate the existing total kVA loading on this xfmr
-        s1_kva = np.sqrt(p1_kw**2 + q1_kvar**2)
-
-        # convert the thermal limit to a time-series
-        kva_limit_ts = kva_limit_val * np.ones(np.shape(s1_kva))
-
-        # calculate the thermal headroom for reverse power flow, using der_pf
-        if der_pf == 1:
-            # Check for negative values and handle them
-            q1_temp = np.copy(q1_kvar)
-            filter_neg_sqrt = np.abs(q1_temp) > np.abs(kva_limit_ts)
-            q1_temp[filter_neg_sqrt] = np.nan
-
-            p_pv_max_ts = np.sqrt((kva_limit_ts**2) - (q1_temp**2)) + p1_kw
-            p_pv_max_ts[np.isnan(p_pv_max_ts)] = 0
-            s_pv_max_ts = p_pv_max_ts
-        else:
-            k_pf = der_pf/np.sin(np.arccos(der_pf))
-            coef_a = np.tile((1+(1/(k_pf**2))), len(p1_kw))
-            coef_a = np.reshape(coef_a, (len(coef_a), 1))
-            coef_b = (2*q1_kvar/k_pf) + (2*p1_kw)
-            coef_c = (p1_kw**2)+(q1_kvar**2)-(kva_limit_ts**2)
-
-            p_pv_max_ts = np.full((len(p1_kw), 1), np.nan)
-            coef_all = np.concatenate([coef_a, coef_b, coef_c], axis=1)
-
-            discriminant = coef_b[:, 0]**2 - (4*coef_a[:, 0]*coef_c[:, 0])
-            complex_only_mask = discriminant < 0
-            roots = [np.roots(coeff) for coeff in coef_all]
-
-            roots_zero = np.concatenate(
-                (roots, np.zeros(np.shape(roots))),
-                axis=1)
-
-            p_pv_max_ts = np.min(roots_zero, axis=1)
-            p_pv_max_ts[complex_only_mask] = 0
-
-            p_pv_max_ts = np.abs(p_pv_max_ts)
-            p_pv_max_ts = p_pv_max_ts.reshape(-1, 1)
-
-            s_pv_max_ts = np.abs(p_pv_max_ts / der_pf)
-            s_pv_max_ts = s_pv_max_ts.reshape(-1, 1)
-
-        # Ensures negative HC set to zero
-        s_pv_max_ts = np.concatenate(
-            (s_pv_max_ts, np.zeros(np.shape(s_pv_max_ts))),
-            axis=1)
-        s_pv_max_ts = np.max(s_pv_max_ts, axis=1)
-        s_pv_max_ts_daytime = np.reshape(s_pv_max_ts, (len(s_pv_max_ts), 1))
-
-        # take the daytime minimum as the hosting capacity limit
-        s_pv_tchc_scen2 = np.min(s_pv_max_ts_daytime)
-        p_pv_tchc_scen2 = np.abs(s_pv_tchc_scen2*der_pf)
-
-        # store the values in the output dataframe
         filter_xfmr_now = tchc_results['Transformer Index'] == xfmr_now_idx
-
         tchc_results.loc[filter_xfmr_now, 'Transformer kVA'] = xfmr_now_kva
         tchc_results.loc[filter_xfmr_now, 'kVA Weighted Voting Score'] = xfmr_now_conf
+        if df_target_xfmr_pqv.empty:
+            continue
+        p = df_target_xfmr_pqv['kw_reading'].to_numpy(dtype=float)
+        q = df_target_xfmr_pqv['kvar_reading'].to_numpy(dtype=float)
+        if not np.isfinite(p).all() or not np.isfinite(q).all():
+            # A missing daytime load is not evidence of zero headroom.
+            continue
+
+        # Resolve (P, Q) along and across the inverter's unit power vector.
+        # Maximize s >= 0 subject to (P - s*uP)^2 + (Q - s*uQ)^2 <= limit^2.
+        # Negative PF means inductive VARs, not negative real generation.
+        u_p = abs(der_pf)
+        u_q = np.copysign(np.sqrt(1 - u_p**2), der_pf)
+        along = p * u_p + q * u_q
+        across = q * u_p - p * u_q
+        margin = (overload_constraint * xfmr_now_kva)**2 - across**2
+        feasible_max = np.where(margin >= 0, along + np.sqrt(np.maximum(margin, 0)), 0)
+        s_pv_tchc_scen2 = max(0., feasible_max.min())
+        p_pv_tchc_scen2 = s_pv_tchc_scen2 * u_p
+
         tchc_results.loc[filter_xfmr_now, 'TCHC (kVA)'] = s_pv_tchc_scen2
         tchc_results.loc[filter_xfmr_now, 'TCHC (kW)'] = p_pv_tchc_scen2
 

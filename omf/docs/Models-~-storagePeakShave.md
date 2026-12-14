@@ -8,7 +8,7 @@ The storagePeakShave model estimates the value of a battery fleet owned by a dis
 
 Arbitrage replaces the former storageArbitrage model, and Upgrade Deferral the former storageDeferral model: saved storageArbitrage and storageDeferral models open as storagePeakShave models in Arbitrage or Upgrade Deferral mode, with their inputs and results.
 
-Peak Shaving offers four dispatch strategies. Optimal uses the HiGHS linear solver in SciPy to set monthly targets for the whole year. Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations. All three run offline. Prediction forecasts the load with a neural network (TensorFlow/Keras, through the OMF `forecast.py` library) and schedules the battery each day with a small linear program solved by PuLP. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
+Peak Shaving offers four dispatch strategies. Optimal uses the HiGHS linear solver in SciPy to set monthly targets for the whole year. Daily and Custom Dispatch are rule-based, hour-by-hour Python simulations. All three run offline. Prediction forecasts the load with a neural network (TensorFlow/Keras, through `omf.solvers.forecast`) and schedules the battery each day with a small linear program solved by PuLP. Arbitrage is also a rule-based, hour-by-hour simulation, and Upgrade Deferral uses a binary search to find the smallest feasible fleet. Neither uses a solver or grid model; both are meant for quick screening, a run usually takes a few seconds, and neither needs an internet connection. Peak Shaving and Arbitrage compute NPV with the `numpy_financial` package; Upgrade Deferral compares undiscounted costs.
 
 ## Walkthrough
 
@@ -18,22 +18,22 @@ Create a new storagePeakShave model from the OMF home page and give it a name. T
 
 - 100 battery units of 7 kWh and 5 kW each (700 kWh and 500 kW in total) at $7,140 per unit installed.
 - A demand charge of $20/kW per month.
-- The hourly load in `omf/static/testFiles/Texas_1yr_Load.csv`: 8760 values from about 7,846 kW to 26,499 kW. The file name box shows Texas_1yr_Load.csv.
+- The hourly load in `omf/static/examples/loads/texas-hourly-demand.csv`: 8760 values from about 7,846 kW to 26,499 kW. The file name box shows texas-hourly-demand.csv.
 - The Optimal dispatch strategy.
 
-The default inputs also hold example files for the other strategies, `omf/static/testFiles/dispatchStrategy.csv` (Custom Dispatch), `omf/static/testFiles/Texas_17yr_TempAndLoad.csv` (Prediction history) and the pre-trained network `omf/static/testFiles/NCENT.h5` (Prediction model), and the price curve `omf/static/testFiles/priceCurve_Copy.csv` for Arbitrage mode. Each file name box shows the name of its example file. Click **Run Model** to see the results.
+The default inputs also hold example files for the other strategies, `omf/static/examples/storage/hourly-dispatch-schedule.csv` (Custom Dispatch), `omf/static/examples/forecasting/texas-hourly-load-temperature-2002-2018.csv` (Prediction history) and the pre-trained network `omf/static/examples/forecasting/north-central-load-model.h5` (Prediction model), and the price curve `omf/static/examples/storage/hourly-prices.csv` for Arbitrage mode. Each file name box shows the name of its example file. Click **Run Model** to see the results.
 
 ### Running an arbitrage analysis
 
-1. Set **Mode** to Arbitrage. The form then shows the "Time Of Use Price Information" inputs in place of Demand Charge Cost, Electricity Cost and the "Dispatch Strategy" inputs. The default price curve, `omf/static/testFiles/priceCurve_Copy.csv`, holds 8760 hourly prices: $0.06/kWh in most hours and $0.20 to $0.22/kWh for four hours each evening (1,460 hours a year). With the default thresholds (discharge at $0.15/kWh or more, charge at $0.07/kWh or less), the battery empties during the evening high-price hours and refills in the low-price hours after them, about one cycle per day.
-2. The inputs that the modes share keep their values when you switch. The former storageArbitrage example has a Unit Quantity of 10, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` (8760 hourly substation loads from about 802 kW to 6,746 kW). Enter these to reproduce it. The demand curve changes only the Demand Before and After Storage chart, not the dollar results.
+1. Set **Mode** to Arbitrage. The form then shows the "Time Of Use Price Information" inputs in place of Demand Charge Cost, Electricity Cost and the "Dispatch Strategy" inputs. The default price curve, `omf/static/examples/storage/hourly-prices.csv`, holds 8760 hourly prices: $0.06/kWh in most hours and $0.20 to $0.22/kWh for four hours each evening (1,460 hours a year). With the default thresholds (discharge at $0.15/kWh or more, charge at $0.07/kWh or less), the battery empties during the evening high-price hours and refills in the low-price hours after them, about one cycle per day.
+2. The inputs that the modes share keep their values when you switch. The former storageArbitrage example has a Unit Quantity of 10, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/examples/scada/frank-demand-2011-hourly.csv` (8760 hourly substation loads from about 802 kW to 6,746 kW). Enter these to reproduce it. The demand curve changes only the Demand Before and After Storage chart, not the dollar results.
 3. Click **Run Model**.
 
 ### Running an upgrade deferral analysis
 
 1. Set **Mode** to Upgrade Deferral. The form then shows the "Transformer Deferral" inputs and hides Unit Quantity (this mode finds the number of units), Demand Charge Cost, Financial Projection Length, Discount Rate and the "Dispatch Strategy" inputs. The defaults describe a loading limit of 26 MVA (treated as 26,000 kW) and a $2,000,000 upgrade that would otherwise be needed in 2 years, with a 7% per year carrying cost.
-2. Choose a demand curve that exceeds the limit in at least one hour in either direction. A new model's default, Texas_1yr_Load.csv, is over the limit in 5 hours, and the run finds 184 units.
-3. The former storageDeferral example has a Capacity Threshold of 6.3 MVA, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/testFiles/negativeDemand.csv`. That file holds 8760 hourly loadings from -6,746 kW to 5,348 kW. Negative values mean reverse power flow; 5,818 hours are negative. The magnitude exceeds 6,300 kW in 15 hours, all of them reverse-flow hours, so the example sizes storage to reduce backfeed. Enter these to reproduce it. The run finds 195 units. Installation costs $1,392,300 and two years of recharge energy cost about $405. Subtracting both from the $280,000 avoided carrying cost gives a net avoided cost of −$1,112,705.
+2. Choose a demand curve that exceeds the limit in at least one hour in either direction. A new model's default, texas-hourly-demand.csv, is over the limit in 5 hours, and the run finds 184 units.
+3. The former storageDeferral example has a Capacity Threshold of 6.3 MVA, a Battery Round Trip Efficiency of 92% and an Inverter & Transformer Efficiency of 97.5%, with the demand curve `omf/static/examples/storage/negative-demand-deferral.csv`. That file holds 8760 hourly loadings from -6,746 kW to 5,348 kW. Negative values mean reverse power flow; 5,818 hours are negative. The magnitude exceeds 6,300 kW in 15 hours, all of them reverse-flow hours, so the example sizes storage to reduce backfeed. Enter these to reproduce it. The run finds 195 units. Installation costs $1,392,300 and two years of recharge energy cost about $405. Subtracting both from the $280,000 avoided carrying cost gives a net avoided cost of −$1,112,705.
 4. Click **Run Model**. The model reports the number of units it found, the state of charge over the year, and the avoided-cost comparison.
 
 ### Inputs
@@ -61,7 +61,7 @@ Under the "Economic Variables" header (battery specifications, costs, rates and 
 | Electricity Cost ($/kWh) (`retailCost`) | 0.06 | $/kWh | Peak Shaving and Upgrade Deferral only. Cost of recharge energy. Peak Shaving uses it only in the LCOE. Upgrade Deferral uses it for both the LCOE and total battery cost. |
 | Financial Projection Length (years) (`projYears`) | 15 | years (whole number) | Peak Shaving and Arbitrage only. Length of the cash flow. |
 | Discount Rate (%) (`discountRate`) | 2.5 | % per year | Peak Shaving and Arbitrage only. Rate used for NPV. |
-| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | Texas_1yr_Load.csv | kW | Hourly load for one year. In Peak Shaving it is used by Optimal, Daily and Custom Dispatch; Prediction uses the historical curve instead. In Arbitrage it is used only to draw the Demand Before and After Storage chart. In Upgrade Deferral it is the hourly loading of the transformer or line; negative values are reverse flow. |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | texas-hourly-demand.csv | kW | Hourly load for one year. In Peak Shaving it is used by Optimal, Daily and Custom Dispatch; Prediction uses the historical curve instead. In Arbitrage it is used only to draw the Demand Before and After Storage chart. In Upgrade Deferral it is the hourly loading of the transformer or line; negative values are reverse flow. |
 
 Under the "Dispatch Strategy" header, shown in Peak Shaving mode only. All of these inputs are shown whatever the strategy; each one is used only by the strategy named in its label.
 
@@ -70,17 +70,17 @@ Under the "Dispatch Strategy" header, shown in Peak Shaving mode only. All of th
 | Dispatch Strategy (`dispatchStrategy`) | Optimal | - | Prediction, Optimal, Daily or Custom Dispatch. See Methodology. |
 | Daily Dispatch - Starting Peak Hour (`startPeakHour`) | 18 | hour of day, 0-23 | Daily only. First hour of the daily discharge window. |
 | Daily Dispatch - Ending Peak Hour (`endPeakHour`) | 22 | hour of day, 0-23 | Daily only. Last hour of the discharge window (inclusive). An earlier ending hour crosses midnight. |
-| Custom Dispatch Strategy (.csv file) (stored as `input_customDispatchStrategy.csv`; name shown in `fileNameOther`) | dispatchStrategy.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
-| Prediction - Historical Curve (.csv file) (stored as `input_histCurve.csv`; name shown in `histFileName`) | Texas_17yr_TempAndLoad.csv | kW and degrees C | Prediction only. Multi-year hourly load and temperature history (format below). |
+| Custom Dispatch Strategy (.csv file) (stored as `input_customDispatchStrategy.csv`; name shown in `fileNameOther`) | hourly-dispatch-schedule.csv | 0 or 1 per hour | Custom Dispatch only. Hourly schedule (format below). |
+| Prediction - Historical Curve (.csv file) (stored as `input_histCurve.csv`; name shown in `histFileName`) | texas-hourly-load-temperature-2002-2018.csv | kW and degrees C | Prediction only. Multi-year hourly load and temperature history (format below). |
 | Prediction - Epochs (`epochs`) | 1 | training passes | Prediction only, when New Model is True. Number of training passes for the neural network; the form tip estimates about 1 minute per 10 epochs. |
 | Prediction - New Model (`newModel`) | False | True / False | Prediction only. True trains a new network on the history; False uses the network in Model upload. |
-| Model upload (stored as `input_model.h5`; name shown in `modelFileName`) | NCENT.h5 | Keras .h5 file | Prediction only, when New Model is False. Pre-trained neural network. |
+| Model upload (stored as `input_model.h5`; name shown in `modelFileName`) | north-central-load-model.h5 | Keras .h5 file | Prediction only, when New Model is False. Pre-trained neural network. |
 
 Under the "Time Of Use Price Information" header, shown in Arbitrage mode only:
 
 | Input (field) | Default | Units | Description |
 |---|---|---|---|
-| Price Curve (.csv file) (stored as `input_priceCurve.csv`, named in `priceCurveDataFileName`; name shown in `priceFileName`) | priceCurve_Copy.csv | $/kWh | Hourly energy price for one year. Drives dispatch and all dollar results. |
+| Price Curve (.csv file) (stored as `input_priceCurve.csv`, named in `priceCurveDataFileName`; name shown in `priceFileName`) | hourly-prices.csv | $/kWh | Hourly energy price for one year. Drives dispatch and all dollar results. |
 | Price Threshold for Discharge ($/kWh) (`dischargePriceThreshold`) | 0.15 | $/kWh | The battery discharges in every hour where the price is greater than or equal to this value. |
 | Price Threshold for Charge ($/kWh) (`chargePriceThreshold`) | 0.07 | $/kWh | The battery charges in every hour where the price is less than or equal to this value (and the discharge test did not apply). |
 
@@ -98,9 +98,9 @@ Models saved before the modes were merged have no inputs for the other modes. Wh
 
 ### Input file formats
 
-**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Every mode needs exactly one column and exactly 8760 numeric rows. A file with the wrong number of rows or columns stops the run with an "Incorrect CSV size" message; a header row counts as an extra row, and blank lines are skipped when the file is read, so they change the row count. A value read as missing (for example `NaN`) stops the run with a "NaNs detected" message, and any other non-numeric value also stops the run with an error. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
+**Demand curve** (kW), one value per hour of a non-leap year, starting 1 January 00:00, with no header row. Decimals are accepted. Demand, price and custom dispatch files must have exactly 8760 rows with one finite number per row. A header, empty row or nonnumeric value stops the run so the remaining hours stay aligned. Upgrade Deferral accepts negative values, which mean reverse power flow; it compares the magnitude of the load with the limit.
 
-First rows of `omf/static/testFiles/Texas_1yr_Load.csv`:
+First rows of `omf/static/examples/loads/texas-hourly-demand.csv`:
 
 ```csv
 18584.343617
@@ -110,7 +110,7 @@ First rows of `omf/static/testFiles/Texas_1yr_Load.csv`:
 ...
 ```
 
-First rows of `omf/static/testFiles/negativeDemand.csv`, the former storageDeferral example, which starts in reverse flow:
+First rows of `omf/static/examples/storage/negative-demand-deferral.csv`, the former storageDeferral example, which starts in reverse flow:
 
 ```csv
 -2409.12
@@ -121,9 +121,9 @@ First rows of `omf/static/testFiles/negativeDemand.csv`, the former storageDefer
 ...
 ```
 
-Other valid demand files are `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` and [demandExampleWinterPeak.csv](./images/demandExampleWinterPeak.csv).
+Other valid demand files are `omf/static/examples/scada/frank-demand-2011-hourly.csv` and [demandExampleWinterPeak.csv](./images/demandExampleWinterPeak.csv).
 
-**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 (or any value other than 1) means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/testFiles/dispatchStrategy.csv` (discharge from 18:00 through 22:00):
+**Custom dispatch strategy** (Peak Shaving). A CSV file with one column, no header row, and exactly 8760 rows, each 1 or 0, aligned hour by hour with the demand curve. 1 means discharge at full fleet power (until empty); 0 means charge at full fleet power (until full). There is no "idle" value. Rows 17 to 24 (16:00 to 23:00 on 1 January) of `omf/static/examples/storage/hourly-dispatch-schedule.csv` (discharge from 18:00 through 22:00):
 
 ```csv
 0
@@ -139,7 +139,7 @@ Other valid demand files are `omf/static/testFiles/FrankScadaValidCSV_Copy.csv` 
 
 The example file has 48 hours set to 1. Because a 0 always means charge, set 1 for every hour in which charging could raise the peak.
 
-**Prediction historical curve** (Peak Shaving). A CSV file with the header `dates,load,tempc`: a date-time, the load (kW) and the temperature (degrees C), one row per hour, at least 26,280 rows (three years). The last 8760 rows are the study year; the earlier rows are used to train the network. First rows of `omf/static/testFiles/Texas_17yr_TempAndLoad.csv` (148,920 hourly rows, 2002-01-01 to 2018-12-31):
+**Prediction historical curve** (Peak Shaving). A CSV file with the header `dates,load,tempc`: a date-time, the load (kW) and the temperature (degrees C), one row per hour, at least 26,280 rows (three years). The last 8760 rows are the study year; the earlier rows are used to train the network. First rows of `omf/static/examples/forecasting/texas-hourly-load-temperature-2002-2018.csv` (148,920 hourly rows, 2002-01-01 to 2018-12-31):
 
 ```csv
 "dates","load","tempc"
@@ -151,7 +151,7 @@ The example file has 48 hours set to 1. Because a 0 always means charge, set 1 f
 
 The six-column format (`load,tempc,year,month,day,hour`) also works. Start at midnight and provide complete 24-hour days. For leap years, the model accepts histories that omit February 29 or December 31, as well as complete years.
 
-**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). Prices and thresholds may be negative. Use one column, no header and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/testFiles/priceCurve_Copy.csv`:
+**Price curve** (Arbitrage; $/kWh, so 15 cents per kWh is written 0.15). Prices and thresholds may be negative. Use one column, no header and exactly 8760 numeric rows. Rows 13 to 22 (12:00 to 21:00 on 1 January) of `omf/static/examples/storage/hourly-prices.csv`:
 
 ```csv
 0.06
@@ -181,9 +181,9 @@ The page shows these results, in this order; some appear in some modes only.
 In Arbitrage mode its rows are:
 
 - Energy Offset (kWh) shows the energy discharged by the battery in each month.
-- Energy to Recharge (kWh): energy charged in the month divided by the AC round-trip efficiency.
+- Energy to Recharge (kWh) measures the energy drawn from the grid to charge the battery, including losses.
 - Energy Offset Savings ($): value of the discharged energy, the sum of hourly discharged kWh x hourly price.
-- Cost to Recharge Battery ($): cost of the charging energy, the sum of hourly charged kWh x hourly price, divided by the AC round-trip efficiency.
+- Cost to Recharge Battery ($) sums each hour’s grid energy used for charging times its price. Each grid kWh already includes charging losses.
 - Net Benefit ($): Energy Offset Savings minus Cost to Recharge Battery.
 
 **Demand Before and After Storage** is an hourly line chart labeled in watts. "Historical" is the load, "After Storage" is the load with the battery operating, and "Storage Discharge" is the difference (positive when discharging, negative when charging). Prediction adds a "Day-ahead Prediction" series showing forecast load in watts. In Upgrade Deferral mode, negative load indicates backfeed. The blue and green lines mark the positive and negative loading limits. A dashed line labeled "Max Power" marks the largest hourly discharge, given in kW.
@@ -223,7 +223,7 @@ Fleet size: usable energy = number of units x Unit Capacity x DoD (kWh); fleet c
 
 **Prediction**
 
-1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). It predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
+1. The history file is split into a training period (all but the last 8760 hours) and a study year (the last 8760 hours). A neural network either is trained on the training period (New Model = True) or is loaded from Model upload (New Model = False). New networks use only training rows for feature scaling. The exported `neural_net_model.h5` records this setting for reuse. Older networks, including the bundled example, use their original full-history scaling. The network predicts the load of the study year from calendar (year, hour, day of week, month), holiday, temperature (with random noise added, and its square) and previous-day load features.
 2. Each day, PuLP uses CBC to minimize the peak of the forecast net load subject to hourly power and energy limits. The fleet starts the study year full and carries stored energy across midnight. When forecast demand is below the target, the battery recharges within the remaining headroom. Grid energy for charging counts toward demand and only the AC round-trip efficiency fraction enters storage.
 3. The daily schedules are applied to the actual load of the study year to compute the monthly peaks.
 
@@ -264,7 +264,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - Peak Shaving starts with a full battery at no initial cost. Arbitrage uses a repeating annual state of charge. Upgrade Deferral reserves room for backfeed when necessary.
 - If the battery never discharges, the charts show N/A for battery life and LCOE. Zero or negative annual benefits give no payback period.
 - Battery Cycles in Lifetime must be a whole number. The form accepts decimals, but a decimal value stops the run with an error.
-- Prediction groups actual loads by month using the history timestamps. Its chart starts at the first study date and assumes consecutive hours, so omitted dates can shift chart labels. Other runs use a 2011 calendar.
+- Prediction bills each calendar month represented in the last 365 days separately. A study starting in the middle of a month can include 13 billing periods, including two partial months. Charts retain actual timestamps across omitted leap days. Other runs use a 2011 calendar.
 - Every new model stores the 7.2 MB historical curve and the network file in its folder, whatever the mode and strategy.
 - Saved storageArbitrage and storageDeferral runs keep their original results until rerun. A rerun uses the current storagePeakShave calculations in the corresponding mode.
 
@@ -292,7 +292,7 @@ The model estimates annual recharge energy as discharged kWh divided by AC round
 - MVA is treated as MW (unity power factor).
 - The hourly simulation covers one year with no required final state of charge. Repeating that dispatch may require time to restore the initial charge. For example, continuous backfeed above the limit can fill an initially empty fleet over the year. The model does not check whether that fleet can absorb a second year of backfeed.
 - Deferral Type has no effect on the results.
-- A saved storageDeferral model made with the former defaults shows "FrankScadaValidCSV_Copy.csv" in its file name box, although its demand curve holds the data of negativeDemand.csv, as the former form did.
+- A saved storageDeferral model made with the former defaults shows "frank-demand-2011-hourly.csv" in its file name box, although its demand curve holds the data of negative-demand-deferral.csv, as the former form did.
 
 ## Related Models
 

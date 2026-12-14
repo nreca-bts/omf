@@ -65,7 +65,7 @@ def checkFeederEngine(modelDir, modelType, selected=None):
 	''' Raise a clear error when a feeder in modelDir is in a format the model does not take.
 	Models declare their engine with a module-level feederEngine, and a model that converts feeders from other engines lists the formats
 	it takes in feederFormats; feeders of unclear format are allowed. '''
-	model = getattr(omf.models, modelType, None)
+	model = omf.models.get_model(modelType)
 	engine = getattr(model, 'feederEngine', None)
 	# A comparison validates each feeder inside its own run so one failure leaves the others usable.
 	if engine is None or getattr(model, 'checksFeedersIndividually', False):
@@ -115,22 +115,23 @@ def heavyProcessing(modelDir, test_mode=False):
 		inputDict.pop('runTime', None)
 		# Place run start time.
 		inputDict['runStartTime'] = startTime.isoformat()
+		model = omf.models.get_model(inputDict.get('modelType'))
+		if model is None:
+			raise ValueError('Unknown model type.')
 		# Estimate runtime if possible.
 		try:
-			inputDict['runtimeEst_min'] = getattr(omf.models, inputDict['modelType']).runtimeEstimate(modelDir)
+			inputDict['runtimeEst_min'] = model.runtimeEstimate(modelDir)
 		except:
 			pass
 		_saveRunInputs(inputPath, inputDict)
 		# Stop early with a clear message if a feeder here was built for the other simulation engine.
 		checkFeederEngine(modelDir, inputDict['modelType'], inputDict.get('feederName1'))
-		# Get the function and run it.
-		work = getattr(omf.models, inputDict['modelType']).work
-		outData = work(modelDir, inputDict)
+		outData = model.work(modelDir, inputDict)
 		# No errors, so update the runTime in the input file.
 		endTime = datetime.datetime.now()
 		inputDict["runTime"] = str(datetime.timedelta(seconds=int((endTime - startTime).total_seconds())))
-		# Write output. A merged model type is an alias of its host, so use the host's file names.
-		modelType = getattr(omf.models, inputDict["modelType"]).modelName
+		# Always hash the module and template that produced the results.
+		modelType = model.modelName
 		# Record the model version with the results.
 		with open(pJoin(_myDir, modelType+".html")) as f:
 			htmlFile = f.read()
@@ -142,7 +143,7 @@ def heavyProcessing(modelDir, test_mode=False):
 		outData['pythonHash'] = currentPythonHash
 		outData['oldVersion'] = False
 		# Raw input/output file names.
-		outData['fileNames'] = os.listdir(modelDir)
+		outData['fileNames'] = [name for name in os.listdir(modelDir) if name not in ('PPID.txt', 'PID.txt')]
 		outData['fileNames'].append('allOutputData.json')
 		# The output file is also the finished flag. Publish it only after both files are complete.
 		temp = tempfile.NamedTemporaryFile('w', dir=modelDir, delete=False)
@@ -169,27 +170,52 @@ def heavyProcessing(modelDir, test_mode=False):
 	finally:
 		(modelPath / 'PPID.txt').unlink(missing_ok=True)
 
-def _runBackground(modelDir, ready):
+def _runBackground(modelDir, ready, target, kwargs):
 	"""Let the parent close the PID file before the worker can remove it."""
-	if ready.wait(timeout=180):
-		heavyProcessing(modelDir)
+	with ready:
+		if not ready.poll(180):
+			return
+		ready.recv_bytes()
+	target(modelDir, **kwargs)
+
+
+def _workerContext():
+	"""Start fresh on Flask's development server to avoid forking OpenDSS from a request thread."""
+	if web.has_request_context() and 'werkzeug.socket' in web.request.environ:
+		return multiprocessing.get_context('spawn')
+	return multiprocessing.get_context()
 
 
 def run(modelDir):
 	''' Run the model in a separate process. web.py calls this to run the model.
 	This function will return fast, but results take a while to hit the file system.'''
-	ready = multiprocessing.Event()
-	backProc = multiprocessing.Process(target=_runBackground, args=(modelDir, ready))
-	backProc.start()
-	try:
-		with web.locked_open(pJoin(modelDir, "PPID.txt"), "w") as pPidFile:
-			pPidFile.write(str(backProc.pid))
-	except BaseException:
-		backProc.terminate()
-		backProc.join()
-		raise
-	ready.set()
+	return _startBackground(modelDir, heavyProcessing)
+
+
+def _startBackground(modelDir, target, **kwargs):
+	"""Publish the worker marker before allowing any model to start or finish."""
+	ctx = _workerContext()
+	# A spawned worker can start after run() returns and the parent has released
+	# an Event's named semaphore. A pipe keeps the start signal queued for it.
+	ready, signal = ctx.Pipe(duplex=False)
+	with ready, signal:
+		backProc = ctx.Process(target=_runBackground, args=(modelDir, ready, target, kwargs))
+		backProc.start()
+		marker = pathlib.Path(modelDir, 'PPID.txt')
+		owned = False
+		try:
+			with web.locked_open(marker, "x") as pPidFile:
+				owned = True
+				pPidFile.write(str(backProc.pid))
+			signal.send_bytes(b'')
+		except BaseException:
+			backProc.terminate()
+			backProc.join()
+			if owned:
+				marker.unlink(missing_ok=True)
+			raise
 	print("SENT TO BACKGROUND", modelDir)
+	return backProc
 
 def runForeground(modelDir):
 	''' Run all model work immediately in the same thread. '''
@@ -215,9 +241,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		deepPath, modelOwner = pSplit(modelPath)
 		inJson["modelName"] = modelName
 		inJson["user"] = modelOwner
-		# A merged model type is an alias of its host, so render with the host's template and files.
-		modelType = getattr(omf.models, inJson["modelType"]).modelName
-		template = getattr(omf.models, modelType).template
+		model = omf.models.get_model(inJson.get("modelType"))
+		if model is None:
+			raise ValueError('Unknown model type.')
+		modelType, template = model.modelName, model.template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
 		with open(pJoin(_myDir, modelType+".html")) as f:
@@ -229,29 +256,27 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	except IOError:
 		allInputData = None
 		inJson = None
-	try:
-		with web.locked_open(pJoin(modelDir,"allOutputData.json")) as f:
-			allOutputData = f.read()
-		with web.locked_open(pJoin(modelDir, "allOutputData.json")) as f:
-			outJson = json.load(f)
+	# Read the output once. During worker startup the old result can still
+	# exist alongside a new set of inputs. Never put that result on the page.
+	modelStatus = getStatus(modelDir)
+	allOutputData = outJson = None
+	runError = inJson.get('stderr', '')
+	if modelStatus == 'finished':
 		try:
-			#Needed? Should this be handled a different way? Add hashes to the output if they are not yet present
-			if ('pythonHash' not in outJson) or ('htmlHash' not in outJson):
-				outJson['htmlHash'] = currentHtmlHash
-				outJson['pythonHash'] = currentPythonHash
-				outJson['oldVersion'] = False
-			#If the hashes do not match, mark the model as an old version
-			elif outJson['htmlHash'] != currentHtmlHash or outJson['pythonHash'] != currentPythonHash:
-				outJson['oldVersion'] = True
-			#If the hashes match, mark the model as up to date
-			else:	
-				outJson['oldVersion'] = False
-		except (UnboundLocalError, KeyError) as e:
-			print((traceback.print_exc()))
-			print(('error:' + str(e)))
-	except IOError:
-		allOutputData = None
-		outJson = None
+			with web.locked_open(pJoin(modelDir, 'allOutputData.json')) as f:
+				allOutputData = f.read()
+			outJson = json.loads(allOutputData)
+			if not isinstance(outJson, dict):
+				raise ValueError('Expected a result object.')
+		except (OSError, ValueError):
+			# Preserve the old file for inspection and let the owner rerun the study.
+			allOutputData = outJson = None
+			modelStatus = 'stopped'
+			runError = 'Saved results could not be read. Check the saved inputs and run the model again.'
+		else:
+			outJson.setdefault('htmlHash', currentHtmlHash)
+			outJson.setdefault('pythonHash', currentPythonHash)
+			outJson['oldVersion'] = (outJson['htmlHash'] != currentHtmlHash or outJson['pythonHash'] != currentPythonHash)
 	if absolutePaths:
 		# Parent of current folder.
 		pathPrefix = _omfDir
@@ -261,7 +286,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	rawFilesTemplate = '''
 		<p class="reportTitle">Raw Input and Output Files</p>
 		<div id="rawOutput" class="content" style="margin-top:0px">
-			{% for name in allOutputDataDict['fileNames'] %}
+			{% for name in allOutputDataDict['fileNames'] if name not in ('PPID.txt', 'PID.txt') %}
 				{% if loop.index > 1 %}&mdash; {% endif %}<a href="/downloadModelData/{{allInputDataDict['user']|urlencode}}/{{allInputDataDict['modelName']|urlencode}}/{{name|urlencode}}">{{name}}</a>
 			{% endfor %}
 		</div>
@@ -286,16 +311,15 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 	</div>
 	'''
 	# Generate standard OMF headers.
-	modelStatus = getStatus(modelDir)
 	loggedInUser = datastoreNames.get('currentUser', 'test')
 	omfHeadersTemplate = '''
 		<title>Open Modeling Framework - {{allInputDataDict.modelType}} - {{allInputDataDict.modelName}}</title>
 		<meta charset="utf-8">
-		<link href="{{pathPrefix}}/static/omf.css" type="text/css" rel="stylesheet"/>
-		<link rel="shortcut icon" href="{{pathPrefix}}/static/favicon.ico">
+		<link href="{{pathPrefix}}/static/css/omf.css" type="text/css" rel="stylesheet"/>
+		<link rel="shortcut icon" href="{{pathPrefix}}/static/images/favicon.ico">
 		{% if modelStatus == "running" %}<meta http-equiv="refresh" content="5"/>{% endif %}
-		<script type="text/javascript" src="{{pathPrefix}}/static/omf.js"></script>
-		<script type="text/javascript" src="{{pathPrefix}}/static/jquery-1.9.1.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/js/omf.js"></script>
+		<script type="text/javascript" src="{{pathPrefix}}/static/vendor/jquery/jquery-1.9.1.js"></script>
 		<script>allInputData={% if allInputDataDict %}{{allInputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>allOutputData={% if allOutputDataDict %}{{allOutputDataDict | tojson}}{% else %}null{% endif %}</script>
 		<script>currentUser={{loggedInUser | tojson}}</script>
@@ -322,19 +346,20 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		allInputDataDict=inJson, showVersionWarning=bool(outJson and outJson.get("oldVersion")))
 	# Generate standard status content.
 	omfModelButtons = _renderBlock(omfModelButtonsTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)
-	now = datetime.datetime.now()
 	try:
 		mod_start = datetime.datetime.fromisoformat(inJson.get('runStartTime'))
-	except:
-		mod_start = now
-	elapsed_dt = now - mod_start
-	elapsed_min = elapsed_dt.total_seconds() / 60.0
-	model_estimate_min = float(inJson.get('runtimeEst_min', '2.0'))
-	remain_min = model_estimate_min - elapsed_min 
+		elapsed_min = max(0, (datetime.datetime.now(mod_start.tzinfo) - mod_start).total_seconds() / 60)
+	except (TypeError, ValueError):
+		elapsed_min = 0
+	try:
+		estimate = float(inJson.get('runtimeEst_min', 2))
+	except (TypeError, ValueError):
+		estimate = 2
+	remain_min = max(0, estimate - elapsed_min) if math.isfinite(estimate) else 0
 	runDebugTemplate = '''
 		{% if modelStatus == 'running' %}
 		<div id ="runIndicator" class="content">
-			Model has run for {{elapsed_min}} minutes. {{remain_min}} minutes estimated until completion. Results updated every 5 seconds.
+			Model has run for {{elapsed_min}} minutes. {% if remain_min > 0 %}{{remain_min}} minutes estimated until completion. {% endif %}Results updated every 5 seconds.
 		</div>
 		{% endif %}
 		{% if modelStatus == 'stopped' and stderr != '' %}
@@ -343,7 +368,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		</div>
 		{% endif %}
 		'''
-	omfRunDebugBlock = _renderBlock(runDebugTemplate, modelStatus=modelStatus, stderr=inJson.get('stderr', ''), elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
+	omfRunDebugBlock = _renderBlock(runDebugTemplate, modelStatus=modelStatus, stderr=runError, elapsed_min=round(elapsed_min,2), remain_min=round(remain_min,2))
 	# Raw input output include.
 	return template.render(allInputData=allInputData, allOutputData=allOutputData, modelStatus=modelStatus, pathPrefix=pathPrefix,
 		datastoreNames=datastoreNames, modelName=modelType, allInputDataDict=inJson, allOutputDataDict=outJson, rawOutputFiles=rawOutputFiles, omfModelButtons=omfModelButtons, omfRunDebugBlock=omfRunDebugBlock, omfHeaders=omfHeaders, omfModelTitle=omfModelTitle)
@@ -398,7 +423,7 @@ def getStatus(modelDir):
 
 def new(modelDir, defaultInputs, files=None):
 	''' Create a new instance of a model. Returns true on success, false on failure. files maps an input's
-	<x>DataFileName key to its default file under omf/static/testFiles, which is copied into modelDir under
+	<x>DataFileName key to its default file under omf/static/examples, which is copied into modelDir under
 	the name defaultInputs gives that key; a missing file or key raises. '''
 	alreadyThere = os.path.isdir(modelDir) or os.path.isfile(modelDir)
 	try:
@@ -410,7 +435,7 @@ def new(modelDir, defaultInputs, files=None):
 	except:
 		return False
 	for key, source in (files or {}).items():
-		shutil.copyfile(pJoin(_omfDir, 'static', 'testFiles', source), pJoin(modelDir, defaultInputs[key]))
+		shutil.copyfile(pJoin(_omfDir, 'static', 'examples', source), pJoin(modelDir, defaultInputs[key]))
 	return not alreadyThere
 
 def inputPath(modelDir, inputDict, key):

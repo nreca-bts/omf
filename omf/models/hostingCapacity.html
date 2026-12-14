@@ -17,11 +17,11 @@
 		}
 	</style>
 	<!-- Library Imports -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
 		}
 	</script>
 </head>
@@ -203,6 +203,22 @@
 				</label>
 				<input type="text" id="modelBasedHCMaxTestKw" name="modelBasedHCMaxTestKw" value="{{allInputDataDict.modelBasedHCMaxTestKw}}" pattern="^[0-9]*$"/>
 			</div>
+			<div class="shortInput">
+				<label for="inverterControl" class="tooltip">Test Inverter Control
+					<span class="classic">Applies IEEE 1547-2018 Category B steady-state curves to the added inverter only. See Help for the assumed settings.</span>
+				</label>
+				<select id="inverterControl" name="inverterControl">
+					{% for mode, label in [('fixed', 'Unity power factor'), ('voltVar', 'Volt–VAR'), ('voltWatt', 'Volt–watt'), ('voltVarWatt', 'Volt–VAR and volt–watt')] %}
+					<option value="{{ mode }}" {% if allInputDataDict.get('inverterControl', 'fixed') == mode %}selected{% endif %}>{{ label }}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="inverterKvaRatio" class="tooltip">Inverter kVA / Available kW
+					<span class="classic">For voltage controls only. Enter 1 to 2. Reactive power takes priority within the inverter rating.</span>
+				</label>
+				<input type="number" min="1" max="2" step="any" id="inverterKvaRatio" name="inverterKvaRatio" value="{{ allInputDataDict.get('inverterKvaRatio', '1.1') }}"/>
+			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Downline Load Hosting Capacity</p>
 			</div>
@@ -317,6 +333,12 @@
 				<p style="padding: 4px; align-items: center;"> {{ allOutputDataDict['modelBasedRuntime'] }} </p>
 			</div>
 			<p class="reportTitle">Model-Based Hosting Capacity By Bus</p>
+			{% if allOutputDataDict.get('modelBasedControl') %}
+				<div class="tightContent">
+					<p>{{ allOutputDataDict.modelBasedControl.label }} uses {{ allOutputDataDict.modelBasedControl.ratio }} kVA per available kW on the added inverter. The chart shows available kW. The table gives the settled kW, kvar and terminal pu at the last feasible size. Negative kvar indicates absorption.</p>
+					<p>These IEEE 1547-2018 curves approximate steady-state behavior. Volt–watt starts at 1.06 pu, above the 1.05 pu hosting limit. A zero result with no positive feasible trial has no terminal voltage.</p>
+				</div>
+			{% endif %}
 			{% if allOutputDataDict.get('modelBasedFailedBuses') %}
 				<p>OpenDSS could not determine capacity at these buses. The chart and table omit them.</p>
 				<p>{{ allOutputDataDict['modelBasedFailedBuses'] | join(', ') | e }}</p>
@@ -338,7 +360,7 @@
 					{% for values in allOutputDataDict["modelBasedHCTableValues"] %}
 					<tr>
 							{% for val in values %}
-							<td>{{ val }}</td>
+							<td>{{ '—' if val is none else (val | round(5) if val is float else val) }}</td>
 							{% endfor %}
 					</tr>
 					{% endfor %}

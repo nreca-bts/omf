@@ -21,7 +21,12 @@ hidden = False
 def _terrain(lat, lon, directory):
 	"""Convert available SRTM tiles to SPLAT terrain inside the run's scratch space."""
 	tiles = 0
+	towerLoaded = False
 	missing = 0
+	# SPLAT labels the transmitter page by its southern and eastern
+	# boundaries, truncating positive degrees west even at integer sites.
+	# SRTM filenames use the *western* boundary one degree farther west.
+	towerTile = f'N{math.floor(lat):02d}W{math.floor(lon) + 1:03d}'
 	latitude, longitude = round(lat), round(lon)
 	for north in range(max(latitude - 2, 10), min(latitude + 3, 61)):
 		for west in range(max(longitude - 3, 43), min(longitude + 4, 181)):
@@ -49,8 +54,11 @@ def _terrain(lat, lon, directory):
 				raise RuntimeError(f'Conversion of {tile.name} did not produce a nonempty {sdf.name}.')
 			tile.unlink()
 			tiles += 1
-	if not tiles:
-		raise RuntimeError('No digital elevation tiles were available. Check tower coordinates or select Sea Level.')
+			if stem == towerTile:
+				towerLoaded = True
+	# A neighboring tile alone can yield a successful map at sea level.
+	if not towerLoaded:
+		raise RuntimeError(f'No digital elevation data for tower tile {towerTile}. Check coordinates or select Sea Level.')
 	return tiles, missing
 
 
@@ -128,7 +136,10 @@ def work(modelDir, inputDict):
 	scale = modelDir / 'coverageMap-ck.ppm'
 	kml = modelDir / 'coverageMap.kml'
 	scaled = analysis != 'lineOfSight'
-	args = ['-t', str(site), '-o', str(image), '-kml', '-ngs', '-metric', '-L' if scaled else '-c', '10']
+	# SPLAT derives the .lrp filename by truncating the site argument at
+	# the first dot. An absolute path through a dotted model or user name
+	# silently selects its default propagation parameters.
+	args = ['-t', site.name, '-o', image.name, '-kml', '-ngs', '-metric', '-L' if scaled else '-c', '10']
 	if analysis in ('fieldStrength', 'receivedPower'):
 		erp = float(inputDict.get('erp') or 0)
 		if not 0 < erp < math.inf:
@@ -145,12 +156,24 @@ def work(modelDir, inputDict):
 		if inputDict['elevation'] == 'digitalElevationModel':
 			loaded, missing = _terrain(lat, lon, directory)
 			outData.update(terrainTiles=loaded, missingTiles=missing)
-		status = splat_solver.run(args + ['-d', directory], cwd=str(modelDir))
+		# SPLAT reads terrain in its working directory before searching -d.
+		# A leftover tile in the model folder can override even Sea Level.
+		scratch = Path(directory)
+		for ext in ('.qth', '.lrp', '.lcf', '.scf', '.dcf', '.az', '.el'):
+			path = site.with_suffix(ext)
+			if path.is_file():
+				shutil.copyfile(path, scratch / path.name)
+		status = splat_solver.run(args + ['-d', directory], cwd=directory)
 		if status != 0:
 			raise RuntimeError(f'SPLAT failed with exit code {status}.')
-	for output in ([image, kml, scale] if scaled else [image, kml]):
-		if not output.is_file() or output.stat().st_size == 0:
-			raise RuntimeError(f'SPLAT did not produce {output.name}.')
+		for output in ([image, kml, scale] if scaled else [image, kml]):
+			fresh = scratch / output.name
+			if not fresh.is_file() or fresh.stat().st_size == 0:
+				raise RuntimeError(f'SPLAT did not produce {output.name}.')
+			shutil.move(fresh, output)
+		for filename in ('Source_Name-site_report.txt', 'siteLocation.lcf', 'siteLocation.scf', 'siteLocation.dcf'):
+			if (scratch / filename).is_file() and (filename.endswith('.txt') or not (modelDir / filename).exists()):
+				shutil.move(scratch / filename, modelDir / filename)
 
 	outData.update(_bounds(kml))
 	with Image.open(image) as source:

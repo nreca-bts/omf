@@ -2,19 +2,19 @@
 
 The phaseBalance model asks how much a feeder's phase unbalance changes when rooftop solar is added, and how much of that unbalance can be removed by having the solar inverters supply or absorb reactive power. It is intended for distribution engineers and co-op planners who want to compare three cases on one feeder: no solar (Base), solar with no reactive-power control (Solar), and solar under control (Controlled). For each case it reports feeder power totals, substation power factor, voltage unbalance and estimated motor derating at three-phase buses, and a simple set of cost figures.
 
-The model uses GridLAB-D. Each of the three cases is a short snapshot power flow run through the [voltageDrop](Models-~-voltageDrop.md) model's GridLAB-D code, which also draws the feeder maps. With decentralized control, the Controlled case comes from an iterative controller (`omf/solvers/SteinmetzController.py`) that applies the Steinmetz method: it computes the per-phase reactive power that would cancel the unbalance at one chosen "critical node" and divides it among the inverters downstream of that node.
+GridLAB-D is the default power flow engine. Select **OpenDSS (snapshot)** to convert the same GridLAB-D feeder and solve all three cases in OpenDSS. Both engines use the [voltageDrop](Models-~-voltageDrop.md) map. With decentralized control, the Controlled case comes from an iterative controller (`omf/solvers/SteinmetzController.py`) that applies the Steinmetz method: it computes the per-phase reactive power that would cancel the unbalance at one chosen "critical node" and divides it among the inverters downstream of that node.
 
 ## Walkthrough
 
 ### Running the example
 
-Choose **phaseBalance** from the New Model menu on the OMF home page, give the model a name, and create it. The new model is loaded with the test feeder `omf/static/testFiles/phase_balance_test.omd`. This feeder has a SWING bus named `R1-12-47-1_node_617`, 20 load objects, 598 triplex meters, and 598 solar panels with GridLAB-D inverters on split phases AS, BS and CS. Every inverter has `rated_power` 10000 VA; the 415 on phases AS and BS have `P_Out` 5000 W and the 183 on phase CS have `P_Out` 10000 W. The default critical node is `R1-12-47-1_node_17`, a three-phase (ABCN) node.
+Choose **phaseBalance** from the New Model menu on the OMF home page, give the model a name, and create it. The new model is loaded with the test feeder `omf/static/examples/phase-balance/r1-12-47-1-delta.omd`. This feeder has a SWING bus named `R1-12-47-1_node_617`, 20 load objects, 598 triplex meters, and 598 solar panels with GridLAB-D inverters on split phases AS, BS and CS. Every inverter has `rated_power` 10000 VA; the 415 on phases AS and BS have `P_Out` 5000 W and the 183 on phase CS have `P_Out` 10000 W. The default critical node is `R1-12-47-1_node_17`, a three-phase (ABCN) node.
 
 The defaults run with PV Connection = Delta, Objective Function = Phase to Ground (VUF), Strategy = constant and Constant Power Factor = 1.10.
 
-The feeder can be viewed or edited with the **Open Editor** button next to **Feeder**. A second test feeder, `omf/static/testFiles/phase_balance_test_2.omd`, is in the repository. It was used with critical node `R1-12-47-2_node_28`, Wye connection and Force Directed layout, but it is not loaded by default.
+The feeder can be viewed or edited with the **Open Editor** button next to **Feeder**. A second test feeder, `omf/static/examples/phase-balance/r1-12-47-2-wye.omd`, is in the repository. It was used with critical node `R1-12-47-2_node_28`, Wye connection and Force Directed layout, but it is not loaded by default.
 
-GridLAB-D solves the Base, Solar and Controlled cases. Decentralized control also solves the controller’s starting point and each iteration.
+The selected engine solves the Base, Solar and Controlled cases. Decentralized control also solves the controller’s starting point and each iteration.
 
 ### Inputs
 
@@ -22,7 +22,8 @@ GridLAB-D solves the Base, Solar and Controlled cases. Decentralized control als
 
 | Input | Default | Description |
 |---|---|---|
-| Feeder (`feederName1`, Open Editor button) | phase_balance_test | The feeder to study. It must have a SWING bus, PV modeled as GridLAB-D `inverter` objects with numeric `P_Out` (W) and `rated_power` (VA), and a three-phase critical node with an upstream measurement link. |
+| Feeder (`feederName1`, Open Editor button) | r1-12-47-1-delta | The feeder to study. It must have a SWING bus, PV modeled as GridLAB-D `inverter` objects with numeric `P_Out` (W) and `rated_power` (VA), and a three-phase critical node with an upstream measurement link. |
+| Power Flow Engine (`powerFlowEngine`) | GridLAB-D | GridLAB-D or OpenDSS for both the controller and the case reports. Saved studies without this setting retain GridLAB-D. |
 
 **Financial Variables**
 
@@ -70,14 +71,14 @@ There are no file uploads.
 
 ![Base, Solar and Controlled feeder maps](images/phaseBalance_1.png)
 
-**Feeder Power Summary.** A table with columns Base Case, With Solar and Controlled Solar. All values come from the first recorded time step of a snapshot run.
+**Feeder Power Summary.** A table with columns Base Case, With Solar and Controlled Solar. All values come from the first recorded time step of a snapshot run. When GridLAB-D records several solver iterations for that instant, the report uses the final iteration.
 
-- Load (W): total real power drawn by load objects, triplex nodes and triplex loads. The split-phase total includes both 120 V legs and the 240 V connection. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
+- Load (W): total real power drawn by load objects, triplex nodes and triplex loads. For three-phase and split-phase ZIP loads the model adds the real power of the constant-current and impedance components at the simulated terminal voltage. This correction also applies to the motor and cost tables. The split-phase total includes both 120 V legs and the 240 V connection. With Delta connection, the PV loads' generation is added back so that this row shows customer load only.
 - Distributed Generation (W): total real power from the PV.
 - Losses (W): total real-power losses in transformers and overhead, underground and triplex lines.
 - Substation Power (W): total real power measured at the SWING bus. Negative values indicate export.
 - Substation VARs: total measured reactive power at the SWING bus. This includes the effects of capacitor banks and inverter dispatch.
-- Substation Power Factor: P / sqrt(P² + Q²), where P and Q are the first recorded sample of `measured_power_A`, `_B` and `_C` at the SWING bus, summed over the three phases. The sign follows P, so the value is negative if power flows back toward the substation, and a negative value always triggers the PF Penalty. It does not say whether the power factor is leading or lagging. At zero apparent power the factor is unavailable and no penalty applies.
+- Substation Power Factor: P / sqrt(P² + Q²), where P and Q are the first recorded sample of `measured_power_A`, `_B` and `_C` at the SWING bus, summed over the three phases. When a link ends at the SWING bus, the meter can miss its flow. In that case the model sums signed real and reactive power at the SWING ends of all attached links. The sign follows P, so the value is negative if power flows back toward the substation, and a negative value always triggers the PF Penalty. It does not say whether the power factor is leading or lagging. At zero apparent power the factor is unavailable and no penalty applies.
 - Max Derating: the largest motor derating (%) over the motors in the table below.
 - Average Motor Lifetime Reduction (Years): the mean of the life-reduction value over the motors in the table below.
 
@@ -105,6 +106,16 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 **Raw Input and Output Files.** Links to the model's input and output files, including the GLM files and CSVs from each run.
 
 ## Methodology
+
+### OpenDSS snapshots
+
+OpenDSS converts the feeder separately for each case and controller iteration. It keeps the saved taps, capacitor switches and protective states fixed. Supply fixed inverter setpoints and static loads. Choose GridLAB-D for players, schedules, weather-dependent demand or house end uses. The controller measures complex voltages and incoming currents at the critical end of the upstream link. It uses the same inverter ratings, reactive limits and stopping rule in both engines.
+
+The report uses solved terminal power for loads and inverters, including ZIP load components and negative Delta loads. Explicit constant-current load phasors retain their original angles. Supply power comes from the voltage sources. Each case saves its converted circuit and a voltage CSV. Line and transformer losses are net input minus output power in both engines. This avoids counting transfers between mutually coupled phases as real energy dissipation.
+
+The offline test `tests/test_interconnection_engines.py` compares all three reports and every energized phase voltage against GridLAB-D on the loaded IEEE 13, IEEE 37 and Olin Barre co-op feeders. It adds a three-inverter fleet and runs two decentralized control iterations with a 1% tolerance. These fixed-control cases do not validate dynamic protection, automatic regulation or time-series behavior.
+
+### GridLAB-D snapshots
 
 1. **Base case.** The model reads the feeder and sets every `solar` and `inverter` object to OFFLINE. It tags each load or node object that has phases A, B and C as a three-phase bus to check for motor load. It then adds collectors for load, split-phase power, losses and inverter output, and a recorder for measured power at the SWING bus. The case is solved with the voltageDrop model's `drawPlot` function: a 20-second GridLAB-D run starting 2000-01-01 00:00:00, with schedules and climate removed and a voltage dump at the end.
 2. **Controller.** `SteinmetzController` writes the feeder to GLM and finds the SWING bus, the feeder's topology, the line feeding the critical node and the PV downstream of it. Each PV's maximum reactive power is Q_max = sqrt(rated_power² − P_Out²). An inverter already running at its rating, as with the 10000 W units in the test feeder, has Q_max = 0. For decentralized control, the controller then repeats the following steps:
@@ -140,7 +151,7 @@ When Strategy is `decentralized`, the critical node's row is highlighted in yell
 - With the default motor lifetime of 20 years, the life-reduction formula gives 0.2 years at zero unbalance. It is zero at zero unbalance only when Avg motor lifetime is 19.8.
 - The model uses the selected feeder or the sole input feeder after a rename. It excludes the generated `_solar.omd` and `_controlled.omd` files on reruns.
 - The results tables load the DataTables library from cdn.datatables.net for sorting and searching. Without internet access the tables still display but cannot be sorted or searched.
-- GridLAB-D must be installed and on the system path.
+- The default engine needs GridLAB-D on the system path. The OpenDSS option uses OpenDSSDirect.py.
 
 ## Related Models
 

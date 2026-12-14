@@ -223,7 +223,6 @@ def CAEnsemble(voltage,kVector,kFinal,custID,windowSize,numPhases=-1,lowWindowsT
     ensPredictedPhases = np.zeros((1,len(custID)),dtype=int)
     aggWM = PIUtils.CreateAggWeightMatrix(custID) # This is the co-assocation matrix
     windowCtr = PIUtils.CreateAggWeightMatrix(custID) # This tracks the number of windows where each pair of customers was included together
-    allClusterCounts = []
     custWindowCounts = np.zeros((len(custID)),dtype=int) # This tracks the number of windows used for each customer
 
     # Loop through each window in the available data
@@ -236,11 +235,10 @@ def CAEnsemble(voltage,kVector,kFinal,custID,windowSize,numPhases=-1,lowWindowsT
         changing = np.any(currentDistances != 0, axis=0)
         currentDistances = currentDistances[:, changing]
         currentIDs = currentIDs[changing]
-        custWindowCounts = PIUtils.UpdateCustWindowCounts(custWindowCounts,currentIDs,custID)
-       
-        # Check for the case where the entire distance matrix is nans
-        if ((currentDistances.shape[0] == 1) and (currentDistances.shape[1] == 1)):
+        # Count only windows that contribute at least one clustering.
+        if currentDistances.shape[1] <= min(kVector):
             continue
+        custWindowCounts = PIUtils.UpdateCustWindowCounts(custWindowCounts,currentIDs,custID)
         currentDistances = currentDistances.transpose()
         
         # Loop through each value of k (number of clusters) to use multiple numbers of clusters in each available window
@@ -253,10 +251,6 @@ def CAEnsemble(voltage,kVector,kFinal,custID,windowSize,numPhases=-1,lowWindowsT
             clusterLabels = SPClustering(currentDistances,k)
             #Update the weight matrix
             aggWM, windowCtr = PIUtils.UpdateAggWM(clusterLabels,custID,currentIDs,aggWM,windowCtr)  
-            #Update Cluster Sizes List
-            clusterCounts=np.squeeze(PIUtils.CountClusterSizes(clusterLabels))
-            for kCtr2 in range(0,k):
-                allClusterCounts.append(clusterCounts[kCtr2])
         #End of kCtr for loop
     # End of ensCtr for loop
 
@@ -299,13 +293,15 @@ def CAEnsemble(voltage,kVector,kFinal,custID,windowSize,numPhases=-1,lowWindowsT
     if aggWM.shape == (0,0):
         print('Error!  All customers were eliminated from all windows, and the algorithm could not continue.  This is due to missing data in the customers datastreams.  The distribution of missing data was such that there were instances of missing data in every window for every customer.  You could try reducing the window size, but beware that there still may not be many viable windows ')
         return (-1,-1,-1,-1,-1,-1)
-    #Normalize aggWM - This is done because each customer would have had different numbers of windows due to missing data, the normalization is done by dividing each cell by the number of windows that pair of customers was both present
-    windowCtr[windowCtr==0]=0.0001 #This prevents divide by zero, the aggWM should already be zero in the locations where windowCtr is 0, so 0 will be the end result in that case anway
-    aggWM_Norm = np.divide(aggWM,windowCtr)
-    aggWM_Norm[np.isnan(aggWM_Norm)] = 0
-    aggWM_Norm[aggWM_Norm==0]=0.00001 # The spectral clustering function does not allow zeros (the precomputed matrix must be fully-connected), so any zeros are set to a very small value
-    finalClusterLabels = SPClustering_Precomp(aggWM_Norm,kFinal)
-    
+    if kFinal > len(clusteredIDs):
+        raise ValueError(f"Only {len(clusteredIDs)} meters have usable windows. Reduce the number of clusters.")
+
+    # A missing comparison is not a vote for separation. Only the spectral
+    # clustering step needs a fully connected, finite affinity matrix.
+    aggWM_Norm = np.divide(aggWM, windowCtr, out=np.full_like(aggWM, np.nan), where=windowCtr > 0)
+    affinity = np.where(aggWM_Norm > 0, aggWM_Norm, 0.00001)
+    finalClusterLabels = SPClustering_Precomp(affinity, kFinal)
+
     # Few windows warning
     numLowWindows = np.where(custWindowCounts <= lowWindowsThresh)[0]
     if printLowWinWarningFlag:

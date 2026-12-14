@@ -91,7 +91,11 @@ def work(modelDir, inputDict):
 	outData['BenefittoCostRatio'] = outData['TotalBenefit'] / totalCost if totalCost > 0 else None
 	outData['npv'] = npv(float(inputDict['DiscountRate']) / 100, net)
 	outData['cumulativeNetBenefit'] = list(accumulate(net))
-	outData['SimplePaybackPeriod'] = startup / net[1] if net[1] > 0 else None
+	# Annual sales, energy, demand and O&M can cancel to within a few units
+	# of floating-point precision. Such a residual is not a positive return.
+	bills = outData['BaseCase'][1:4] + outData['DRCase'][1:4]
+	roundoff = 4 * math.ulp(max(*bills, upkeep, rebates))
+	outData['SimplePaybackPeriod'] = startup / net[1] if net[1] > roundoff else None
 	outData['stdout'] = 'Success'
 	outData['stderr'] = ''
 	return outData
@@ -114,18 +118,27 @@ def _readDemand(path):
 	return demand
 
 
-def _multipliers(on, off, peakRate, offRate, flat, substitution, daily):
-	"""PRISM's peak and off-peak usage ratios, expressed using group energy totals."""
-	total = on + off
-	if not total or peakRate == offRate == flat:
-		return 1, 1
-	# The substitution elasticity scales the ratio of peak to off-peak usage.
-	# Normalize that split to the daily response without dividing by an empty group.
-	ratio = (peakRate / offRate) ** substitution
-	averageRate = (on * peakRate + off * offRate) / total
-	newTotal = total * (averageRate / flat) ** daily
-	offFactor = newTotal / (on * ratio + off)
-	return ratio * offFactor, offFactor
+def _dailyResponse(p, days, prices, billed, suffix):
+	"""Distribute each day's energy over its own hours at the given marginal prices."""
+	flat = p['rateFlat']
+	if all(price == flat for price in prices):
+		return  # Load and billing rates already match the baseline.
+	daily = p['elasticityDaily' + suffix]
+	weights = [(price / flat) ** p['elasticitySub' + suffix] for price in prices]
+	for start in days:
+		end = start + 24
+		p['billingRates'][start:end] = billed
+		usage = p['origLoad'][start:end]
+		total = math.fsum(usage)
+		if not total:
+			continue
+		average = math.fsum(kwh * price for kwh, price in zip(usage, prices)) / total
+		target = total * (average / flat) ** daily
+		# Keep the ratio of peak to off-peak use proportional to the ratio
+		# of their price weights. This also works with 24 distinct prices.
+		weighted = [kwh * weight for kwh, weight in zip(usage, weights)]
+		scale = target / math.fsum(weighted)
+		p['modLoad'][start:end] = [kwh * scale for kwh in weighted]
 
 
 def prism(prismDRDict):
@@ -159,26 +172,13 @@ def prism(prismDRDict):
 		rates = p['rate24hourly']
 		if len(rates) != 24 or not all(0 < r < math.inf for r in rates):
 			raise ValueError("TOU requires 24 positive hourly rates.")
-		# Allocate one daily energy response among all 24 prices. For two prices this
-		# reduces to the on/off ratios used by the two-tier model.
 		p['numHoursOn'], p['numHoursOff'] = 1, 23
 		p['hrsOn'], p['hrsOff'] = len(days), len(days) * 23
+		_dailyResponse(p, days, rates, rates, 'WOCPP')
 		energy = [math.fsum(load[day + hour] for day in days) for hour in range(24)]
+		adjusted = [math.fsum(p['modLoad'][day + hour] for day in days) for hour in range(24)]
 		p['hourlyMonAvgkWh'] = [e / p['numMonths'] for e in energy]
-		total = math.fsum(energy)
-		factors = [1.0] * 24
-		if total and any(rate != flat for rate in rates):
-			average = math.fsum(e * rate for e, rate in zip(energy, rates)) / total
-			target = total * (average / flat) ** p['elasticityDailyWOCPP']
-			weights = [(rate / flat) ** p['elasticitySubWOCPP'] for rate in rates]
-			scale = target / math.fsum(e * weight for e, weight in zip(energy, weights))
-			factors = [weight * scale for weight in weights]
-		p['impactFactor24hourly'] = [factor - 1 for factor in factors]
-		for hour, (rate, factor) in enumerate(zip(rates, factors)):
-			for day in days:
-				i = day + hour
-				p['modLoad'][i] = load[i] * factor
-				p['billingRates'][i] = rate
+		p['impactFactor24hourly'] = [new / old - 1 if old else 0 for old, new in zip(energy, adjusted)]
 		return p
 
 	start, stop = p['startHour'], p['stopHour']
@@ -207,27 +207,27 @@ def prism(prismDRDict):
 		offRate = p['rateOffPeak']
 		if not (0 < peakRate < math.inf and 0 < offRate < math.inf):
 			raise ValueError("Peak and off-peak energy rates must be positive.")
-		on = math.fsum(sum(load[d + start:d + stop + 1]) for d in group)
-		off = math.fsum(sum(load[d:d + start]) + sum(load[d + stop + 1:d + 24]) for d in group)
-		for label, hours, energy in [('On', p['numHoursOn'], on), ('Off', p['numHoursOff'], off)]:
-			p[f'hrs{label}Peak{suffix}'] = hours * len(group)
-			p[f'hrs{label}PeakPerMonth{suffix}'] = hours * len(group) / p['numMonths']
+		peak = range(start, stop + 1)
+		off = [hour for hour in range(24) if hour not in peak]
+		if group:
+			prices = [peakRate if hour in peak else offRate for hour in range(24)]
+			billed = prices
+			if program == 'PTR' and suffix == 'WCPP':
+				billed = [flat if hour in peak else offRate for hour in range(24)]
+			_dailyResponse(p, group, prices, billed, suffix)
+
+		# Summarize the realized energy changes over the program season.
+		for label, hours in [('On', peak), ('Off', off)]:
+			energy = math.fsum(load[d + h] for d in group for h in hours)
+			count = len(hours) * len(group)
+			p[f'hrs{label}Peak{suffix}'] = count
+			p[f'hrs{label}PeakPerMonth{suffix}'] = count / p['numMonths']
 			key = label.lower() + 'Peak' + suffix
 			p[key + 'Energy'] = energy
 			p[key + 'MonAvgkWh'] = energy / p['numMonths']
-		if not group:
-			continue
-		onFactor, offFactor = _multipliers(on, off, peakRate, offRate, flat,
-			p['elasticitySub' + suffix], p['elasticityDaily' + suffix])
-		p['impactFactorOnPeak' + suffix] = onFactor - 1
-		p['impactFactorOffPeak' + suffix] = offFactor - 1
-		billedPeak = flat if program == 'PTR' and suffix == 'WCPP' else peakRate
-		for day in group:
-			for hour in range(24):
-				i = day + hour
-				isPeak = start <= hour <= stop
-				p['modLoad'][i] = load[i] * (onFactor if isPeak else offFactor)
-				p['billingRates'][i] = billedPeak if isPeak else offRate
+			if group:
+				adjusted = math.fsum(p['modLoad'][d + h] for d in group for h in hours)
+				p[f'impactFactor{label}Peak{suffix}'] = adjusted / energy - 1 if energy else 0
 	return p
 
 
@@ -290,13 +290,13 @@ def _prismTests():
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	demandCurveFileName = "FrankScadaValidCSV_Copy.csv"
+	demandCurveFileName = "frank-demand-2011-hourly.csv"
 	defaultInputs = {
 		"modelType": modelName,
 		"retailCost": "0.1",
 		"WholesaleEnergyCost": "0.07",
 		"demandCurveUserDisplayName": demandCurveFileName,
-		"demandCurveDataFileName": demandCurveFileName,
+		"demandCurveDataFileName": "input_demandCurve.csv",
 		"DrPurchInstallCost": "100000",
 		"runTime": "0:00:03",
 		"SubstitutionPriceElasticity": "-0.09522",
@@ -318,7 +318,7 @@ def new(modelDir):
 		"ratePTR":"2.65",
 		"rate24hourly": "0.074, 0.041, 0.020, 0.035, 0.100, 0.230, 0.391, 0.550, 0.688, 0.788, 0.859, 0.904, 0.941, 0.962, 0.980, 1.000, 0.999, 0.948, 0.904, 0.880, 0.772, 0.552, 0.341, 0.169"
 	}
-	return __neoMetaModel__.new(modelDir, defaultInputs, files={"demandCurveDataFileName": demandCurveFileName})
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"demandCurveDataFileName": 'scada/frank-demand-2011-hourly.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

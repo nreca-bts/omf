@@ -1,3 +1,5 @@
+<!doctype html>
+<html lang="en">
 <head>
 	<title>Open Modeling Framework</title>
 	<meta charset='utf-8'>
@@ -5,31 +7,33 @@
 	<meta name='description' content='The Open Modeling Framework (OMF), a web application for simulating power systems behavior with an emphasis on cost-benefit analysis of emerging technologies: distributed generation, storage, networked controls, etc.'>
 	<style type='text/css'>
 		body {margin:0; padding:0 1rem; color:#222; font:16px/1.5 Helvetica,Arial,sans-serif}
-		a {color:seagreen; text-decoration:none}
-		a:hover, a:focus-visible {color:mediumseagreen; text-decoration:underline}
-		div#container {clear:both; position:relative; margin:0 auto; max-width:1024px; height:500px}
-		div#pusherRobot {float:left; height:50%; margin-bottom:-250px;}
-		div.subContainer {width:50%; height:100%; text-align:center}
-		div#advertisingFrame {float:left; background:url('/static/gridAbstract.png') center/contain no-repeat}
-		div#login {float:right}
-		p#loginTitle {margin:0 0 24px; padding-top:110px; font-size:32px; font-weight:bold; line-height:1.25}
+		a {color:#216e46; text-decoration:none}
+		a:hover, a:focus-visible {color:#155333; text-decoration:underline}
+		header, main, #model-catalog {max-width:1080px; margin:auto}
+		header, nav, #brand {display:flex; align-items:center; gap:1rem}
+		header {justify-content:space-between; padding:1.25rem 0; border-bottom:1px solid #d3dfda}
+		#brand {font-size:1.25rem; font-weight:bold; line-height:1.15; color:#18362e}
+		main {display:grid; grid-template-columns:minmax(0,1fr) 360px; align-items:start; gap:5%; margin-top:3rem}
+		#login {grid-column:2; grid-row:1; background:#f0f6f3; padding:1.75rem; border-radius:10px}
+		#loginTitle {color:#18362e; margin:0 0 1rem; font-size:1.5rem}
+		#loginLinks {display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; margin-top:1.25rem; font-size:.95rem}
+		#loginLinks button {background:none; color:#216e46; padding:0; border:0; font-weight:normal}
+		#loginLinks button:hover {text-decoration:underline}
+		#browseModels {display:inline-block; font-weight:bold; margin-top:1rem}
 		form#loginForm {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px 0; max-width:320px; margin:0 auto}
 		input[type='text'], input[type='password'], button {box-sizing:border-box; padding:10px 12px; border:1px solid #8796a3; border-radius:6px; font:inherit}
 		input[type='text'], input[type='password'] {width:100%}
-		button {padding:10px 24px; border-color:seagreen; background:seagreen; color:white; font-weight:bold; cursor:pointer}
-		button:hover {border-color:mediumseagreen; background:mediumseagreen}
-		input:focus-visible, button:focus-visible {outline:2px solid seagreen; outline-offset:2px}
+		button {padding:10px 24px; border-color:#216e46; background:#216e46; color:white; font-weight:bold; cursor:pointer}
+		button:hover {border-color:#155333; background:#155333}
+		input:focus-visible, button:focus-visible {outline:2px solid #216e46; outline-offset:2px}
 		label#remember {display:flex; align-items:center; gap:8px; color:#555; cursor:pointer}
-		label#remember input {width:18px; height:18px; margin:0; accent-color:seagreen}
-		a.forgotPWD, a.quickNew {display:inline-block; margin:8px 8px 0; padding:8px 0}
-		div#subLinks {position:absolute; left:0; bottom:-48px}
-		a.menuEntry {display:inline-block; margin-right:24px; padding:8px 0; font-size:18px}
-		#model-catalog {max-width:1024px; margin:7rem auto 4rem; font-size:1rem; overflow-wrap:break-word}
+		label#remember input {width:18px; height:18px; margin:0; accent-color:#216e46}
+		#model-catalog {margin:2rem auto 4rem; font-size:1rem; overflow-wrap:anywhere}
 		#model-catalog h2 {margin:3rem 0 1rem; font-size:1.5rem; line-height:1.25}
 		#model-catalog h4 {margin:1.5rem 0 .25rem; font-size:1.125rem; line-height:1.25}
 		#model-catalog p {margin:0 0 .75rem}
 		#model-catalog img {display:block; box-sizing:border-box; width:100%; height:auto; aspect-ratio:4/3; padding:.5rem; border:1px solid #d7e0e5; border-radius:6px; background:#eef4f7; object-fit:contain}
-		#model-catalog a:hover img {border-color:mediumseagreen}
+		#model-catalog a:hover img {border-color:#155333}
 		#model-catalog table {width:100%; table-layout:fixed; border-collapse:collapse; font:inherit}
 		#model-catalog th, #model-catalog td {padding:.6rem .75rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
 		#model-catalog th {background:#eef4f7}
@@ -44,14 +48,11 @@
 			#model-catalog > h4:nth-of-type(even) + p + p {grid-column:2}
 		}
 		@media (max-width:760px) {
-			div#pusherRobot {display:none}
-			div#container {display:flex; flex-direction:column; height:auto}
-			div.subContainer {width:auto; height:auto}
-			div#advertisingFrame {background:none}
-			div#subLinks {position:static; margin-top:16px}
-			a.menuEntry {margin:0 12px}
-			p#loginTitle {padding-top:32px}
-			#model-catalog {margin-top:3rem}
+			header {flex-direction:column; gap:.75rem}
+			nav {flex-wrap:wrap; justify-content:center; font-size:.9rem}
+			main {display:flex; flex-direction:column; align-items:stretch; gap:2rem; margin-top:1.5rem}
+			#login {align-self:center; width:100%; max-width:380px; padding:1.25rem; box-sizing:border-box}
+			h1 {font-size:1.65rem}
 			#model-catalog table, #model-catalog tbody, #model-catalog tr, #model-catalog td {display:block}
 			#model-catalog thead {display:none}
 			#model-catalog tr {padding:.75rem 0; border-bottom:1px solid #d7e0e5}
@@ -60,8 +61,9 @@
 			#model-catalog td:nth-child(4)::before {content:'Outputs: '; font-weight:bold}
 		}
 	</style>
-	<link rel='shortcut icon' href='/static/favicon.ico'>
-	<script type='text/javascript' src='/static/omf.js'></script>
+	<link rel='stylesheet' href='/static/css/featuredModels.css'>
+	<link rel='shortcut icon' href='/static/images/favicon.ico'>
+	<script type='text/javascript' src='/static/js/omf.js'></script>
 	<script type='text/javascript'>
 		function validateEmail(email) {
 			var re = /^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
@@ -103,32 +105,39 @@
 	</script>
 </head>
 <body>
-	<div id='pusherRobot'></div>
-	<div id='container'>
-		<div class='subContainer' id='login'>
-			<p id='loginTitle'>Open Modeling Framework</p>
+	<header>
+		<div id="brand"><img src="/static/images/gridAbstract.png" width="58" height="58" alt="">Open Modeling Framework</div>
+		<nav aria-label="Resources">
+			<a id="docsEntry" href="/docs/">Documentation</a>
+			<a id="discussionEntry" href="https://groups.google.com/forum/#!forum/open-modeling-framework-forum">Discussion</a>
+			<a id="developerEntry" href="https://github.com/dpinney/omf">Development</a>
+		</nav>
+	</header>
+	<main>
+		<section id="login" aria-labelledby="loginTitle">
+			<h2 id="loginTitle">Sign in to OMF</h2>
 			<form id='loginForm' name='loginForm' method='POST' action='login'>
 				<input type='hidden' name='_csrf_token' value='{{ csrf_token() }}' />
 				<input type='hidden' id='next' name='next' value='{{ next }}' />
-				<input type='text' placeholder='Email' name='username' id='username' required autofocus>
-				<input type='password' placeholder='Password' name='password' id='password'>
-				<button type='submit'>Login</button>
-				<label id='remember'>Remember Me <input name="remember" type='checkbox' checked></label>
+				<input type='text' aria-label='Email' autocomplete='username' placeholder='Email' name='username' id='username' required autofocus>
+				<input type='password' aria-label='Password' autocomplete='current-password' placeholder='Password' name='password' id='password'>
+				<button type='submit'>Sign in</button>
+				<label id='remember'>Remember me <input name="remember" type='checkbox' checked></label>
 			</form>
-			<a class='forgotPWD' href="#" id="forgotpwd" onclick="forgotPassword()">Forgot Password?</a>
-			<a class='quickNew' href="#" id="requestAccess" onclick="newAccount()">Create Account?</a>
-		</div>
-		<div class='subContainer' id='advertisingFrame'>
-			<div id='subLinks'>
-				<a class='menuEntry' id='docsEntry' href='/docs/'>✑ Documentation</a>
-				<a class='menuEntry' id='discussionEntry' href='https://groups.google.com/forum/#!forum/open-modeling-framework-forum'>✉ Discussion</a>
-				<a class='menuEntry' id='developerEntry' href='https://github.com/dpinney/omf'>∯ Development</a>
+			<div id="loginLinks">
+				<button type="button" id="forgotpwd" onclick="forgotPassword()">Forgot password?</button>
+				<button type="button" id="requestAccess" onclick="newAccount()">Create account</button>
 			</div>
+		</section>
+		<div>
+			{% include 'featuredModels.html' %}
+			{% if model_catalog %}<a id="browseModels" href="#model-catalog">Browse the full catalog &darr;</a>{% endif %}
 		</div>
-	</div>
+	</main>
 	{% if model_catalog %}
 		<section id='model-catalog' aria-label='OMF model catalog'>
 			{{ model_catalog | safe }}
 		</section>
 	{% endif %}
 </body>
+</html>

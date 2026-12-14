@@ -12,7 +12,7 @@ import calendar, datetime, math, shutil
 from os.path import join as pJoin
 
 # OMF imports
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import pysam
@@ -46,8 +46,14 @@ def work(modelDir, inputDict):
 	monthlyResidentialRevenue = outData["monthlyResidentialRevenue"] = monthly("Rev")
 	monthlyTotalkWhLoad = outData["monthlyTotalkWhLoad"] = monthly("KWhT")
 	monthlyTotalRevenue = outData["monthlyTotalRevenue"] = monthly("RevT")
-	customerMonths = sum(count for _, count in monthlyConsumers)
-	totalkWhLoad = sum(load for _, load in monthlyTotalkWhLoad)
+	for (month, count), (_, residential), (_, total) in zip(
+			monthlyConsumers, monthlyResidentialkWhLoad, monthlyTotalkWhLoad):
+		if not math.isfinite(count) or count < 0:
+			raise ValueError(f"{month} residential customer count must be finite and nonnegative.")
+		if not 0 <= residential <= total < math.inf:
+			raise ValueError(f"{month} residential kWh must be between zero and total kWh sold.")
+	customerMonths = math.fsum(count for _, count in monthlyConsumers)
+	totalkWhLoad = math.fsum(load for _, load in monthlyTotalkWhLoad)
 	purchased = float(inputDict["totalKWhPurchased"])
 	for label, value in [("Residential customer-months", customerMonths),
 			("Annual kWh sold", totalkWhLoad), ("Annual kWh purchased", purchased)]:
@@ -134,9 +140,11 @@ def work(modelDir, inputDict):
 	# Solar case
 	outData["Solar"] = {}
 	# F27 = SUM(E15:P15)
-	outData["Solar"]["annualSolarGen"] = sum([outData["monthlySolarkWhGenerated"][i][1] for i in range(12)])
-	# F24 = E24-F27
-	outData["Solar"]["totalKWhSales"] = totalkWhLoad - outData["Solar"]["annualSolarGen"]
+	annualSolar = outData["Solar"]["annualSolarGen"] = math.fsum(kwh for _, kwh in outData["monthlySolarkWhGenerated"])
+	# F24 = E24-F27. Roundoff in equal annual totals must not create
+	# a tiny positive divisor for the cost of service.
+	outData["Solar"]["totalKWhSales"] = (0 if math.isclose(totalkWhLoad, annualSolar, rel_tol=1e-15)
+		else totalkWhLoad - annualSolar)
 	# Line losses occur in the direction of flow. Import enough to meet demand,
 	# or deliver only the surplus that reaches the bulk supplier after losses.
 	deliveryFraction = totalkWhLoad / purchased

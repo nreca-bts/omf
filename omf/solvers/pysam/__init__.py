@@ -14,7 +14,7 @@ import requests
 
 # OMF Imports
 from omf import omfDir
-from omf import weather
+from omf.solvers import weather
 
 NLR_KEY = "rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56"
 
@@ -202,13 +202,30 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			'hour': wind_data['Hour'],
 			'minute': wind_data['Minute'],
 		}
+	if hourly_tmy:
+		# PySAM silently substitutes sea level for a missing elevation.
+		if not np.isfinite(sys_design["Other"]["elev"]):
+			raise ValueError("Expected a finite Elevation for the weather site.")
+		# pandas can normalize invalid fields or replace the source year, while
+		# PVWatts receives the original date and time fields as integers.
+		for field, first, last in [('Year', 1, 9999), ('Month', 1, 12), ('Day', 1, 31),
+				('Hour', 0, 23), ('Minute', 0, 59)]:
+			values = wind_data[field].to_numpy(dtype=float)
+			if not ((values >= first) & (values <= last) & (values == np.floor(values))).all():
+				raise ValueError(f"Expected whole {field.lower()} values from {first} through {last}.")
 	wind_data['datetime'] = pd.to_datetime(datetime_components_dict)
 	wind_data = wind_data.set_index(wind_data["datetime"])
 	if hourly_tmy:
 		_check_tmy(wind_data.index)
 		for column in required_columns:
-			if not np.isfinite(wind_data[column].to_numpy(dtype=float)).all():
+			values = wind_data[column].to_numpy(dtype=float)
+			if not np.isfinite(values).all():
 				raise ValueError(f"Expected finite {column} values throughout the typical year.")
+			# Negative missing-data codes are finite. PVWatts can accept them
+			# as irradiance or wind speed and silently change the output.
+			minimum = -273.15 if column == 'Temperature' else 0
+			if (values < minimum).any():
+				raise ValueError(f"Invalid {column} in the typical year. Check for missing weather data.")
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
@@ -255,9 +272,12 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 		available = np.array(pvwatts_model.Outputs.dc) * pvwatts_model.Outputs.inverter_efficiency / 100
 		results_df['ac_unclipped'] = np.where(np.isclose(ac, rating), np.maximum(ac, available), ac)
 	if hourly_tmy and len(results_df) > 8760:
-		# Integrate equal-duration samples after conversion and clipping. Each
-		# hourly mean in W then contributes the same number of Wh to the bill.
-		results_df = results_df.groupby(results_df.index.floor('h'), sort=False).mean()
+		# _check_tmy guarantees complete, ordered hours. Group by position so a
+		# change of source year within a UTC hour cannot bill that hour twice.
+		per_hour = len(results_df) // 8760
+		hours = results_df.index[::per_hour].floor('h')
+		results_df = results_df.groupby(np.arange(len(results_df)) // per_hour).mean()
+		results_df.index = hours
 	return pvwatts_model, results_df
 
 def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output_aggregated_clearsky_data.csv") -> tuple:
@@ -344,9 +364,9 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 	import PySAM.Windpower as wp
 
 	wind_turbine_model = wp.new()
-	testFileDir = Path(omfDir, "static", "testFiles", "weatherPulling", "nrel_windTurbineDefaults")
+	testFileDir = Path(omfDir, "static", "examples", "weather-pulling", "nrel-wind")
 	# Add try here
-	with open( Path(testFileDir, 'input_windpower.json'), 'r') as json_file:
+	with open( Path(testFileDir, 'pysam-wind-farm-defaults.json'), 'r') as json_file:
 		windpower_data = json.load(json_file)
 		
 		for k, v in windpower_data.items():
@@ -363,7 +383,7 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 		raise Exception(f"nlr_pysam_getWind: API Request Failed")
 	wind_turbine_model.value('wind_resource_shear', 0.14)
 	# load wind turbine parameters from JSON
-	with open( Path(testFileDir, 'input_windTurbines.json'), 'r') as file:
+	with open( Path(testFileDir, 'nordex-s77-turbine-power-curve.json'), 'r') as file:
 		turbine_data = json.load(file)
 	# set up wind farm for one turbine
 	wind_turbine_model.value('wind_farm_xCoordinates', [ -71.25 ])

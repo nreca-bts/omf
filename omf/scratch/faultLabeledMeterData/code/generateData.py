@@ -3,7 +3,8 @@
 import json, csv, datetime, time, copy
 import numpy as np
 from datetime import datetime, timedelta
-from omf import omfDir, feeder, loadModeling
+from omf import omfDir
+from omf.solvers.gridlabd import feeder, loadModeling
 from omf.solvers import gridlabd
 
 # user inputs ----------------------------------------------------------------------

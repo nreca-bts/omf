@@ -54,3 +54,41 @@ class ThermalCapacityTests(unittest.TestCase):
             estimates = thermal.get_xfmr_sizes(info, pd.concat([data, peer]), thermal.init_xf_lookup())
             result = thermal.get_customer_tchc(self.mapping, data, info.join(estimates), 1.2, False, .9)
             self.assertTrue(result[['Transformer kVA', 'TCHC (kW)']].isna().all().all())
+
+    def test_no_forward_flow_marks_the_group_unknown_but_keeps_its_neighbors(self):
+        a, b = self.readings
+        reverse = pd.concat([a, b]).assign(kw_reading=-1)
+        other = a.assign(busname='c')
+        mapping = pd.DataFrame({'busname': ['a', 'b', 'c'], 'Transformer Index': [1, 1, 2]})
+        data = thermal.get_est_xfmr_measurements(pd.concat([reverse, other]), mapping)
+        self.assertTrue(data.loc[data['Transformer Index'] == 1, 'v_reading'].isna().all())
+        np.testing.assert_allclose(data.loc[data['Transformer Index'] == 2, 'v_reading'], a.v_reading)
+        info = pd.DataFrame({'Transformer Index': [1, 2], 'nearby_idx': [[2], [1]]})
+        ratings = thermal.get_xfmr_sizes(info, data, thermal.init_xf_lookup())
+        self.assertTrue(ratings.kVA_estimated.isna().all())
+
+    def test_thermal_limit_distinguishes_missing_readings_from_actual_overloads(self):
+        info = pd.DataFrame({'Transformer Index': [1], 'kVA_estimated': [10], 'conf_score': [1]})
+        for pf in (1, .8, -.8):
+            data = self.readings[0].assign(**{'Transformer Index': 1, 'kw_reading': 2., 'kvar_reading': 3.})
+            output = thermal.get_customer_tchc(self.mapping, data, info, 1, False, pf)
+            kw = output['TCHC (kW)'].iloc[0]
+            kvar = kw * np.tan(np.arccos(pf))
+            self.assertAlmostEqual(np.hypot(2 - kw, 3 - kvar), 10)
+            data.loc[10, 'kvar_reading'] = np.nan
+            output = thermal.get_customer_tchc(self.mapping, data, info, 1, False, pf)
+            self.assertTrue(output['TCHC (kW)'].isna().all())
+            data.loc[10, 'kvar_reading'] = 30
+            output = thermal.get_customer_tchc(self.mapping, data, info, 1, False, pf)
+            self.assertTrue(output['TCHC (kW)'].eq(0).all())
+
+    def test_voltage_dropouts_are_excluded_from_both_impedance_fits(self):
+        a, b = self.readings
+        a.loc[3, 'v_reading'] = 0
+        b.loc[4, 'v_reading'] = np.nan
+        data = thermal.get_est_xfmr_measurements(pd.concat([a, b]), self.mapping)
+        self.assertEqual(data.index[data.v_reading.isna()].tolist(), [3, 4])
+        data = pd.concat([data, b.assign(**{'Transformer Index': 2})])
+        info = pd.DataFrame({'Transformer Index': [1, 2], 'nearby_idx': [[2], [1]]})
+        ratings = thermal.get_xfmr_sizes(info, data, thermal.init_xf_lookup())
+        self.assertTrue(ratings.kVA_estimated.notna().all())

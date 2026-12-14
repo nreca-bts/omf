@@ -30,7 +30,7 @@ from omf.solvers.opendss.dssConvert import _treeToDss_toBeTested as treeToDss
 from omf.solvers.opendss.dssConvert import _dss_to_clean_via_save_toBeTested as dss_to_clean_via_save
 from omf.solvers.opendss.__init__ import reduceCircuit
 from omf.solvers import PowerModelsONM
-from omf.comms import createGraph
+from omf.solvers.comms import createGraph
 
 # Model metadata:
 tooltip = 'Calculate load, generator and switching controls to maximize power restoration for a circuit with multiple networked microgrids.'
@@ -333,19 +333,16 @@ def utilityOutageTable(lostKWh, simulationDuration, inputDict):
 		+ ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr></tbody></table>')
 
 def customerCost1(duration, season, averagekWperhr, businessType):
-	''' Function to determine customer outage cost based on season, annual kWh usage, and business type.
-		Only works for outages with duration of up to 25 hrs. 
-	'''
+	"""Interpolate a single interruption by average kW and duration, capped at 25 hours."""
 	duration = float(duration)
 	averagekW = float(averagekWperhr)
-	# load the customer outage cost data (compared with average kW/hr usage) from the 2009 survey
+	if not math.isfinite(duration) or duration < 0 or not math.isfinite(averagekW) or averagekW < 0:
+		raise ValueError('Outage duration and average kW must be finite and nonnegative.')
 	kWTemplate = {}
-
-	# NOTE: We set a maximum average kW/hr set of values so the model doesn't crash for very large averagekWperhr inputs. However, the
-	# model would still likely be very inaccurate for any value above 2500
-	
 	if businessType != 'residential':
-		kWTemplate[5000.0] = np.array([50000,70000,120000,16000,200000,260000,300000,320000,350000,378072,410955,445306,483282,524087,568559,616684,668947,725604,787078,853750,926075,1004524,1089620,1181923,1282046,1390650])
+		# The 5 MW extrapolation had a drop to $16,000 at hour 3, below
+		# even the 2.5 MW curve. Interpolate between hours 2 and 4.
+		kWTemplate[5000.0] = np.array([50000,70000,120000,160000,200000,260000,300000,320000,350000,378072,410955,445306,483282,524087,568559,616684,668947,725604,787078,853750,926075,1004524,1089620,1181923,1282046,1390650])
 		kWTemplate[2500.0] = np.array([20000,35000,58000,75000,95000,117000,133000,142000,145000,151437,156398,162431,168224,174468,180817,187462,194317,201440,208815,216464,224391,232609,241127,249957,259110,268598])
 		kWTemplate[500.0] = np.array([10000,18000,23000,38000,48000,60000,68000,77000,78000,83668,87251,92289,96929,102164,107491,113196,119151,125447,132061,139031,146365,154087,162215,170772,179780,189263])
 		kWTemplate[100.0] = np.array([4000,7000,13000,19000,23000,31000,37000,40000,41000,43174,44858,46922,48916,51080,53295,55629,58053,60588,63230,65989,68867,71871,75005,78276,81689,85251])
@@ -364,41 +361,14 @@ def customerCost1(duration, season, averagekWperhr, businessType):
 	# NOTE: We set a minimum average kWperhr value so the model doesn't crash for low values.
 	kWTemplate[0] = np.array([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])
 
-	def kWhApprox(kWDict, averagekWperhr, iterations):
-		'''
-		Helper function for approximating the customer outage cost for an averageKWperhr based on annual kWh by iteratively averaging the curves. 
-		Each iteration, averages the curves for the kWperhr values directly above and below the averagekWperhr input, adding a new entry to the kWDict.
-		With successive iterations, the kWDict becomes more granular, allowing for a more accurate estimate of the customer outage cost for the given averagekWperhr.
-		'''
-		step = 0
-		# iterate the process a set number of times
-		while step < iterations:
-			#sort the current kWh values for which we have customer outage costs
-			keys = list(kWDict.keys())
-			keys.sort()
-			# find the current kWh values estimated that are closest to the average kW/hr input...
-			# ...then, estimate the outage costs for the kW/hr value directly between these
-			keyCounter = 0
-			newEntry = 0
-			while keyCounter < len(keys)-1:
-				if keyCounter == len(keys)-2:
-					newEntry = (keys[keyCounter] + keys[keyCounter+1])/2
-					averageCost = (kWDict[keys[keyCounter]] + kWDict[keys[keyCounter+1]])/2
-					kWDict[newEntry] = averageCost
-					break
-				if float(averagekWperhr) > keys[keyCounter+1]:
-					keyCounter+=1
-				else:
-					newEntry = (keys[keyCounter] + keys[keyCounter+1])/2
-					averageCost = (kWDict[keys[keyCounter]] + kWDict[keys[keyCounter+1]])/2
-					kWDict[newEntry] = averageCost
-					break
-			step+=1
-			if step == iterations:
-				return(kWDict[newEntry])
-
-	# estimate customer outage cost based on annualkWh
-	kWperhrEstimate = kWhApprox(kWTemplate, averagekWperhr, 20)
+	# Interpolate between the two bracketing curves. Return exact table
+	# values at the knots, including zero, and hold the last curve above it.
+	lower = max(kw for kw in kWTemplate if kw <= averagekW)
+	upper = min((kw for kw in kWTemplate if kw >= averagekW), default=lower)
+	kWperhrEstimate = kWTemplate[lower]
+	if upper > lower:
+		fraction = (averagekW - lower) / (upper - lower)
+		kWperhrEstimate = kWperhrEstimate + fraction * (kWTemplate[upper] - kWperhrEstimate)
 
 	# based on the annualkWh usage, import the average relationship between season/business type and outage cost
 	# NOTE: This data is also taken from the Lawton survey
@@ -478,16 +448,7 @@ def customerCost1(duration, season, averagekWperhr, businessType):
 	# adjust for inflation from 2008 to 2020 using the CPI
 	# TODO: update to grab inflation rate dynamically for most recent year. As an intermediate, updated with value for Oct 2025 (from 2003 since that's when the lawton survey was published) from https://www.bls.gov/data/inflation_calculator.htm
 	kWperhrEstimate = 1.78 * kWperhrEstimate
-	# find the estimated customer outage cost for the customer in question, given the duration of the outage
-	wholeHours = int(math.floor(duration))
-	partialHour = duration - wholeHours
-	try:
-		outageCost = (kWperhrEstimate[wholeHours] + (kWperhrEstimate[wholeHours+1] - kWperhrEstimate[wholeHours])*partialHour) * (duration>0)
-	except IndexError as e:
-		if wholeHours == 25:
-			outageCost = kWperhrEstimate[25]
-		else:
-			raise e
+	outageCost = np.interp(duration, np.arange(len(kWperhrEstimate)), kWperhrEstimate) if duration else 0.
 	return outageCost, kWperhrEstimate
 
 def makeLoadOutTimelnAndStatusMap(outputTimeline, loadList, timeList):
@@ -1159,6 +1120,10 @@ def getResComInfo(modelDir, pathToOmd, useLci, rescomOutputFilePath):
 					lciDict[loadName] = loadData['locational crit index']
 					lcsDict[loadName] = loadData['locational crit score']
 					bcsDict[loadName] = loadData['base crit score']
+					for key in ('base crit score', 'locational crit score'):
+						score = loadData[key]
+						if type(score) not in (int, float) or not math.isfinite(score) or score < 0:
+							raise ValueError(f'{key} for {loadName} must be finite and nonnegative.')
 				except KeyError as e:
 					errorString = f'ERROR: Missing expected key {e} in Load LCI Data (.json file) for load {loadName}. Data found: {loadData}'
 					raise KeyError(errorString)	
@@ -1181,6 +1146,8 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 	# 	R&D Manager at Los Alamos National Laboratory (LANL)
 	
 	lciImpact = float(lciImpact)
+	if not 0 <= lciImpact <= 1:
+		raise ValueError('LCI impact must be between 0 and 1.')
 	# A model without a Load Priorities file, such as a saved microgridControl model, runs as with a file containing {}.
 	loadWeights = {}
 	if loadPriorityFilePath:
@@ -1201,7 +1168,7 @@ def combineLoadPriorityWithLCI(modelDir, loadList, loadPriorityFilePath, loadLci
 		loadWeight = loadWeights.get(loadName,1)
 		if loadName in loadLciDict:
 			lci = loadLciDict[loadName]
-			if not isinstance(lci, (int, float)) or not 0 <= lci <= 1:
+			if type(lci) not in (int, float) or not 0 <= lci <= 1:
 				raise ValueError(f'LCI for {loadName} must be a number between 0 and 1.')
 			# Map LCI 0, 0.5 and 1 exactly to ONM priorities 1, 10 and 100.
 			loadWeightsMerged[loadName] = mergeLciAndWeights(100.0**lci, loadWeight)
@@ -1441,13 +1408,32 @@ def genProfilesByMicrogrid(mgIDs, obMgDict, powerflow, simTimeSteps, startTime, 
 
 	return gensFigure, mgGensFigures
 
+def _controlActions(previous, current, timestep):
+	"""Compare per-device setpoints, including resources absent from one step."""
+	actions = []
+	for kind, label in (('generator', 'Generator Control'), ('storage', 'Battery Control')):
+		def powers(step):
+			return {name.lower(): (name, math.fsum(values['real power setpoint (kW)']))
+				for name, values in step.get(kind, {}).items()}
+		before, after = powers(previous), powers(current)
+		# Match the zero contribution used by the generation plots when a
+		# resource disappears. Use the latest spelling for the displayed name.
+		for key, (name, _) in (before | after).items():
+			old = before.get(key, (None, 0.0))[1]
+			new = after.get(key, (None, 0.0))[1]
+			if abs(new - old) > max(1e-7, 0.5 * abs(old)):
+				actions.append({'device': name, 'time': str(timestep), 'action': label,
+					'loadBefore': str(old), 'loadAfter': str(new)})
+	return actions
+
+
 def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile, loadMgDict, obMgDict, busMgDict, mgIDs, loadLciDict, loadLcsDict, loadBcsDict, useLci):
 	''' Run full microgrid control process. '''
 	# Gather output data.
 	with open(pJoin(modelDir,'output.json')) as inFile:
 		data = json.load(inFile)
 		genProfiles = data['Generator profiles']
-		# Some ONM outputs, such as output.json in omf/static/testFiles, store the time steps as text.
+		# Some older ONM outputs store the time steps as text.
 		try:
 			simTimeStepsRaw = [float(t) for t in data['Simulation time steps']]
 		except ValueError:
@@ -1477,27 +1463,22 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 	outageDurations = {}
 	prevLoadsShed = []
 	powerflowOld = {}
-	switchConfigsOld = {switch:'closed' for switch in deviceActionTimeline[0]['Switch configurations'].keys()}
-
+	switchStates = {}
 	for deviceActions in deviceActionTimeline:
-		# TODO: replace the stuff with incrementing timestep in the loop to just use the following:
-		#		for i, deviceActions in enumerate(deviceActionTimeline):
-		#			timestep = i+startTime
-		# Switch timeline actions
 		switchActions = []
-		switchConfigsNew = deviceActions['Switch configurations']
-		for switch in switchConfigsNew:
-			if switchConfigsNew[switch] != switchConfigsOld[switch]:
+		# ONM can omit a switch in an intermediate sample. Retain its
+		# last known state and use the initial closed state on first sight.
+		for switch, state in deviceActions['Switch configurations'].items():
+			old = switchStates.get(switch.lower(), 'closed')
+			if state != old:
 				switchActions.append({
-					'device':		switch,
-					'time':			str(timestep),
-					'action':		'Switch Opening' if switchConfigsNew[switch] == 'open' else 'Switch Closing',
-					'loadBefore':	switchConfigsOld[switch],
-					'loadAfter':	switchConfigsNew[switch]
+					'device': switch,
+					'time': str(timestep),
+					'action': 'Switch Opening' if state == 'open' else 'Switch Closing',
+					'loadBefore': old,
+					'loadAfter': state
 				})
-		switchConfigsOld = deviceActions['Switch configurations']
-		
-		# Load timeline actions
+			switchStates[switch.lower()] = state
 		loadActions = []
 		# Resolve each enabled OpenDSS load once per hour, including cached
 		# actions recorded with different capitalization.
@@ -1529,47 +1510,11 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		prevLoadsShed = allShed
 
 		# Generator timeline actions
-		genActions = []
-		if not powerflow:
-			raise Exception('PowerModelsONM returned output without powerflow information')
 		powerflowNew = powerflow[timestep-startTime]
-		for generator in list(powerflowNew.get('generator',{}).keys()):
-			entryNew = math.fsum(powerflowNew['generator'][generator]['real power setpoint (kW)'])
-			if generator in list(powerflowOld.get('generator',{}).keys()):
-				entryOld = math.fsum(powerflowOld['generator'][generator]['real power setpoint (kW)'])
-			else:
-				entryOld = 0.0
-			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
-				genActions.append({
-				'device':		generator,
-				'time':			str(timestep),
-				'action':		'Generator Control',
-				'loadBefore':	f'{entryOld}',
-				'loadAfter':	f'{entryNew}'
-				})
-
-		# Battery timeline actions
-		batActions = []		
-		for battery in list(powerflowNew.get('storage',{}).keys()):
-			entryNew = math.fsum(powerflowNew['storage'][battery]['real power setpoint (kW)'])
-			if battery in list(powerflowOld.get('storage',{}).keys()):
-				entryOld = math.fsum(powerflowOld['storage'][battery]['real power setpoint (kW)'])
-			else:
-				entryOld = 0.0
-			if abs(entryNew - entryOld) > max(1e-7, 0.5 * abs(entryOld)):
-				batActions.append({
-				'device':		battery,
-				'time':			str(timestep),
-				'action':		'Battery Control',
-				'loadBefore':	f'{entryOld}',
-				'loadAfter':	f'{entryNew}'
-				})
+		timelineActions += switchActions + _controlActions(powerflowOld, powerflowNew, timestep) + loadActions
 		powerflowOld = powerflowNew
-
-		# The order of addition is the order that actions will appear in each timestep on a table
-		timelineActions += switchActions + genActions + batActions + loadActions
 		timestep += 1
-	outputTimeline = pd.DataFrame(timelineActions, columns=['time','device','action','loadBefore','loadAfter']).sort_values('time')
+	outputTimeline = pd.DataFrame(timelineActions, columns=['time','device','action','loadBefore','loadAfter'])
 
 	# Create traces
 	# generation profiles code moved to bottom of this file to use data gathered later
@@ -1580,6 +1525,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		('Max voltage (p.u.)','Maximum Voltage'),
 		('Mean voltage (p.u.)','Mean Voltage')]
 	for deviceActions, name in voltsKeysAndNames:
+		if len(voltages[deviceActions]) != numTimeSteps:
+			raise ValueError(f'ONM must provide one {deviceActions} per simulation hour.')
 		volts.add_trace(go.Scatter(
 			x=simTimeSteps,
 			y=voltages[deviceActions],
@@ -1610,6 +1557,8 @@ def graphMicrogrid(modelDir, pathToOmd, pathToJson, pathToCsv, loadPriorityFile,
 		# Some ONM outputs, such as the 2021 one that microgridControl's example caches, have no total.
 		if deviceActions not in loadServed:
 			continue
+		if len(loadServed[deviceActions]) != numTimeSteps:
+			raise ValueError(f'ONM must provide one {deviceActions} per simulation hour.')
 		loads.add_trace(go.Scatter(
 			x=simTimeSteps,
 			y=loadServed[deviceActions],
@@ -2143,6 +2092,11 @@ def work(modelDir, inputDict):
 
 	# Output a .dss file, which will be needed for ONM.
 	niceDss = evilGldTreeToDssTree(tree)
+	# Some older maps add a bus marker for an energy meter's monitored element.
+	# A qualified name such as transformer.sub_xfmr is not a bus in OpenDSS.
+	meterElements = {ob['parent'].lower() for ob in tree.values()
+		if ob.get('object') == 'energymeter' and '.' in ob.get('parent', '')}
+	niceDss = [row for row in niceDss if not (row['!CMD'] == 'setbusxy' and row['bus'].lower() in meterElements)]
 	treeToDss(niceDss, pJoin(modelDir,'circuit.dss'))
 	simplifyFeeder(pJoin(modelDir,'circuit.dss'),pJoin(modelDir,'circuit_simplified.dss'), maxBessCharge=False)
 
@@ -2292,21 +2246,21 @@ def work(modelDir, inputDict):
 def new(modelDir, files=None, **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default
 	inputs, and files replaces default input files: it maps an input's <x>DataFileName key to a file under
-	omf/static/testFiles, or to '' for none. '''
+	omf/static/examples, or to '' for none. '''
 	defaultInputs = {
 		'modelType': modelName,
-		'feederName1': 'iowa240_in_Florida_copy2_no_show_voltage.dss',
+		'feederName1': 'iowa-240-florida-six-switches.dss',
 		'outageDuration': '5',
-		'customerFileName': 'customerInfoExample.csv',
+		'customerFileName': 'iowa-240-customer-classes.csv',
 		'customerDataFileName': 'input_customer.csv',
-		'eventFileName': 'iowa240_dwp_22.events.json',
+		'eventFileName': 'iowa-240-repeated-outages.json',
 		'eventDataFileName': 'input_event.json',
 		'solFidelity': '0.05',
-		'loadPriorityFileName': 'iowa240_dwp_22.loadPriority.basic.json',
+		'loadPriorityFileName': 'iowa-240-three-priority-loads.json',
 		'loadPriorityDataFileName': 'input_loadPriority.json',
-		'microgridTaggingFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
+		'microgridTaggingFileName': 'iowa-240-three-microgrid-tags.json',
 		'microgridTaggingDataFileName': 'input_microgridTagging.json',
-		'rescomOutputFileName': 'rescomOutputForIowa240.json',
+		'rescomOutputFileName': 'iowa-240-load-criticality.json',
 		'rescomOutputDataFileName': 'input_rescomOutput.json',
 		'useLci': 'Yes',
 		'lciImpact': '1.0',
@@ -2323,28 +2277,39 @@ def new(modelDir, files=None, **inputs):
 		'profit_on_energy_sales': '0.03',
 		**inputs}
 	files = {
-		'customerDataFileName': 'restoration/customerInfoExample.csv',
-		'eventDataFileName': 'iowa240_dwp_22.events.json',
-		'loadPriorityDataFileName': 'iowa240_dwp_22.loadPriority.basic.json',
-		'microgridTaggingDataFileName': 'iowa240_dwp_22.microgridTagging.basic.json',
-		'rescomOutputDataFileName': 'restoration/rescomOutputForIowa240.json',
+		'customerDataFileName': 'restoration/iowa-240/iowa-240-customer-classes.csv',
+		'eventDataFileName': 'restoration/iowa-240/events/iowa-240-repeated-outages.json',
+		'loadPriorityDataFileName': 'restoration/iowa-240/priorities/iowa-240-three-priority-loads.json',
+		'microgridTaggingDataFileName': 'restoration/iowa-240/microgrids/iowa-240-three-microgrid-tags.json',
+		'rescomOutputDataFileName': 'restoration/iowa-240/iowa-240-load-criticality.json',
 		**(files or {})}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={key: source for key, source in files.items() if source})
 	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', defaultInputs['feederName1'] + '.omd'), pJoin(modelDir, defaultInputs['feederName1'] + '.omd'))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'restoration', 'iowa-240', defaultInputs['feederName1'] + '.omd'), pJoin(modelDir, defaultInputs['feederName1'] + '.omd'))
 	except Exception as e:
 		print(e)
 		return False
 	return creationCode
 
+def _replayInputs():
+	"""Example from the retired microgridControl model, with saved ONM settings and results."""
+	return {'feederName1': 'iowa-240-nine-switches.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
+		'genSettings': 'False', 'settingsFileName': 'iowa-240-restoration-settings.json', 'useCache': 'True', 'outputFileName': 'iowa-240-restoration-2021-09-17.json',
+		'files': {'customerDataFileName': '', 'settingsDataFileName': 'restoration/iowa-240/iowa-240-restoration-settings.json', 'outputDataFileName': 'restoration/iowa-240/results/iowa-240-restoration-2021-09-17.json'}}
+
+def _tests():
+	"""Simplify the Iowa feeder and replay a day of results without installing Julia or ONM."""
+	with tempfile.TemporaryDirectory() as tmp:
+		modelDir = pJoin(tmp, modelName)
+		new(modelDir, **_replayInputs())
+		with open(pJoin(modelDir, 'allInputData.json')) as f:
+			result = work(modelDir, json.load(f))
+		assert (result['startTime'], result['endTime'], result['stepSize']) == (1, 24, 1)
+		assert '$3,153.20' in result['utilityOutageHtml'], 'Lost sales plus 24 hours of labor and hardware'
+
 def _debugging():
-	''' Run the default model, then the example that the retired microgridControl model ran by default: its feeder, settings
-	file and saved ONM output, customers made from the feeder, no LCI, and the Utility Outage Cost table. runAllTests does not
-	run it: a run needs the opendsscmd binary and PowerModelsONM, which a run tries to install. '''
-	microgridControl = {'feederName1': 'iowa240_dwp_22.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
-		'genSettings': 'False', 'settingsFileName': 'iowa240_dwp_22.settings.json', 'useCache': 'True', 'outputFileName': 'iowa240_dwp_22.output.json',
-		'files': {'customerDataFileName': '', 'settingsDataFileName': 'iowa240_dwp_22.settings.json', 'outputDataFileName': 'iowa240_dwp_22.output.json'}}
-	for suffix, inputs in [('', {}), (' microgridControl', microgridControl)]:
+	"""Run the live model with PowerModelsONM, then the cached example."""
+	for suffix, inputs in [('', {}), (' microgridControl', _replayInputs())]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)

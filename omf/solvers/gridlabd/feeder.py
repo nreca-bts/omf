@@ -92,8 +92,33 @@ def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 		json.dump(omd, outFile, indent=4)
 
 
-def writeAttachments(directory, attachments):
+AMI_PLAYER_FILE = re.compile(r'player_[^/\\]+_[ABCS]\.csv(?:\.player)?')
+
+
+def resolveAmiAttachments(tree, attachments):
+	"""Return a copy matching older AMI attachments to their players' CSV filenames."""
+	resolved = dict(attachments or {})
+	legacy = [key for key in resolved if key.endswith('.player') and AMI_PLAYER_FILE.fullmatch(key)]
+	if not legacy:
+		return resolved
+	files = {obj.get('file') for obj in tree.values() if obj.get('object') == 'player'}
+	for key in legacy:
+		# Older imports inserted '+' even for a signed var and appended
+		# .player to the attachment key but not the player's file property.
+		if isinstance(resolved[key], str):
+			resolved[key] = resolved[key].replace('+-', '-').replace('++', '+')
+		filename = key.removesuffix('.player')
+		if filename in files and filename not in resolved:
+			resolved[filename] = resolved[key]
+			if key not in files:
+				del resolved[key]
+	return resolved
+
+
+def writeAttachments(directory, attachments, tree=None):
 	"""Write simulator text files. Saved map layers are structured data inside the OMD."""
+	if tree is not None:
+		attachments = resolveAmiAttachments(tree, attachments)
 	root = Path(directory).resolve()
 	paths = {}
 	for name in attachments or ():
@@ -114,7 +139,7 @@ def omdToGlm(omdPath, outDir):
 	with open(omdPath) as f:
 		omd = json.load(f)
 	# Write attachments and glm.
-	writeAttachments(outDir, omd.get('attachments'))
+	writeAttachments(outDir, omd.get('attachments'), omd['tree'])
 	# Write the glm.
 	glmString = sortedWrite(omd['tree'])
 	glmName = os.path.basename(omdPath)[0:-4] + '.glm'
@@ -193,8 +218,11 @@ def adjustTime(tree, simLength, simLengthUnits, simStartDate):
 			# Also, set the file since we're already inside this data structure.
 			if leaf.get('file') == 'meterRecorder_XXX.csv':
 				leaf['file'] = 'meterRecorder_' + leaf['name'] + '.csv'
-		elif 'argument' in leaf and leaf['argument'].startswith('minimum_timestep'):
-			leaf['argument'] = 'minimum_timestep=' + str(interval)
+		else:
+			# GLM directives may use the parsed argument or the direct #set form.
+			for field in ('argument', '#set'):
+				if str(leaf.get(field, '')).partition('=')[0].strip() == 'minimum_timestep':
+					leaf[field] = 'minimum_timestep=' + str(interval)
 
 
 def fullyDeEmbed(glmTree):
@@ -277,7 +305,7 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 					'Voltage':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'Voltage_Y.csv', 'property':'voltage_1.real,voltage_1.imag,voltage_2.real,voltage_2.imag,voltage_12.real,voltage_12.imag'},
 					'Capacitor':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'Capacitor_Y.csv', 'property':'switchA,switchB,switchC,phases'},
 					'Climate':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'climate.csv', 'property':'temperature,solar_direct,wind_speed,rainfall,snowdepth,solar_global'},
-					'Inverter':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'inverter_Y.csv', 'property':'power_A.real,power_A.imag,power_B.real,power_B.imag,power_C.real,power_C.imag'},
+					'Inverter':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'inverter_Y.csv', 'property':'power_A.real,power_A.imag,power_B.real,power_B.imag,power_C.real,power_C.imag,VA_Out.real'},
 					'Windmill':{'interval':'1', 'parent':'X', 'object':'recorder', 'limit':'0', 'file':'windmill_Y.csv', 'property':'voltage_A.real,voltage_A.imag,voltage_B.real,voltage_B.imag,voltage_C.real,voltage_C.imag,current_A.real,current_A.imag,current_B.real,current_B.imag,current_C.real,current_C.imag'},
 					'CollectorVoltage':{'interval':'1', 'object':'collector', 'limit':'0', 'file':'VoltageJiggle.csv', 'group':'class=triplex_meter', 'property':'min(voltage_12.mag),mean(voltage_12.mag),max(voltage_12.mag),std(voltage_12.mag)'},
 					'OverheadLosses':{'group':'class=overhead_line', 'interval':'1', 'object':'collector', 'limit':'0', 'file':'OverheadLosses.csv', 'property':'sum(power_losses_A.real),sum(power_losses_A.imag),sum(power_losses_B.real),sum(power_losses_B.imag),sum(power_losses_C.real),sum(power_losses_C.imag)'},
@@ -311,23 +339,28 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 
 
 def groupSwingKids(tree):
-	''' Apply group properties to all links attached to swing nodes.'''
-	swings = {ob['name'] for ob in tree.values() if ob.get('bustype') == 'SWING'}
-	swingTypes = {}
+	"""Group SWING links by class and by which terminal is at the substation."""
+	swings = {ob['name'].strip("'\"") for ob in tree.values() if ob.get('bustype') == 'SWING'}
+	groups = {}
 	for ob in tree.values():
-		if 'from' in ob and 'to' in ob and (ob['from'] in swings or ob['to'] in swings):
-			ob['groupid'] = 'swingKids'
-			swingTypes[ob['object']] = None
+		if 'from' not in ob or 'to' not in ob:
+			continue
+		start = ob['from'].strip("'\"") in swings
+		end = ob['to'].strip("'\"") in swings
+		if not start and not end:
+			continue
+		ob['groupid'] = 'swingKids' if start else 'swingKidsReverse'
+		groups[ob['object'], ob['groupid']] = 'power_in' if start else 'power_out'
 
-	# A collector sums every link of its class. Extra collectors would write to the same CSV.
 	existing = {(ob.get('group'), ob.get('file')) for ob in tree.values() if ob.get('object') == 'collector'}
-	for kind in swingTypes:
-		group = f'class={kind} AND groupid=swingKids'
-		filename = f'SwingKids_{kind}.csv'
+	for (kind, groupid), power in groups.items():
+		group = f'class={kind} AND groupid={groupid}'
+		prefix = 'SwingKids_' if power == 'power_in' else 'SwingKids_reverse_'
+		filename = prefix + kind + '.csv'
 		if (group, filename) not in existing:
 			tree[getMaxKey(tree) + 1] = {
 				'interval': '1', 'object': 'collector', 'limit': '0', 'group': group,
-				'file': filename, 'property': 'sum(power_in.real),sum(power_in.imag)'
+				'file': filename, 'property': f'sum({power}.real),sum({power}.imag)'
 			}
 
 
@@ -579,7 +612,7 @@ def _tokenizeGlm(inputStr, filePath=True):
 	# A delimiter or comment marker inside a quoted GLM value is literal.
 	# Keep quoted values intact, including whitespace and escaped quotes.
 	pattern = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/(?!/)|[^\s;{}"'/])+|//[^\r\n]*|[;{}]'''
-	# Directives can end at a newline without a semicolon, as in IEEE-13.glm.
+	# Directives can end at a newline without a semicolon, as in ieee-13-loaded.glm.
 	tokens = []
 	for line in data.splitlines():
 		parts = [t for t in re.findall(pattern, line) if not t.startswith('//')]
@@ -610,6 +643,8 @@ def _parseTokenList(tokenList):
 		# Pop, then keep going until we have a full token (i.e. 'object house', not just 'object')
 		fullToken = []
 		while fullToken == [] or fullToken[-1] not in ['{',';','}']:
+			if not tokens:
+				raise ValueError(f'Incomplete GLM statement starting with {fullToken[0]!r}.')
 			fullToken.append(tokens.popleft())
 		# Work with what we've collected.
 		if fullToken[-1] == ';':
@@ -629,9 +664,17 @@ def _parseTokenList(tokenList):
 			except:
 				pass
 		elif fullToken[0] == 'schedule':
-			# Special code for those ugly schedule objects:
-			while fullToken[-1] not in ['}']:
-				fullToken.append(tokens.popleft())
+			# A schedule can group its seasonal and weekday rules in inner blocks.
+			depth = 1
+			while depth:
+				if not tokens:
+					raise ValueError(f'Unclosed GLM schedule {fullToken[1]!r}.')
+				token = tokens.popleft()
+				fullToken.append(token)
+				if token == '{':
+					depth += 1
+				elif token == '}':
+					depth -= 1
 			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':
@@ -783,7 +826,7 @@ def _tests():
 	print('Parsed tokens into object of type:', obType)
 	assert obType is dict
 	# GLM parsing test.
-	smsTree = parse(os.path.join(omf.omfDir, 'static/testFiles/sms.glm'), filePath=True)
+	smsTree = parse(os.path.join(omf.omfDir, 'static/examples/feeders/simple-market-system.glm'), filePath=True)
 	keyLen = len(smsTree.keys())
 	print('Parsed a test glm file with', keyLen, 'keys.')
 	assert keyLen == 41
@@ -794,7 +837,7 @@ def _tests():
 	attachRecorders(tree, 'Voltage', 'object', 'node')
 	print('All the objects after recorder attach: ', set([ob.get('object','') for ob in tree.values()]))
 	# Testing The De-Embedding
-	with open(os.path.join(omf.omfDir, 'static/publicFeeders/13 Node Embedded DO NOT SAVE.omd')) as inFile:
+	with open(os.path.join(omf.omfDir, 'static/examples/feeders/ieee-13-embedded-residential-loads.omd')) as inFile:
 		tree = json.load(inFile)['tree']
 	fullyDeEmbed(tree)
 	embeddedDicts = 0

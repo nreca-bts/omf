@@ -439,6 +439,35 @@ function _getSaveFeature() {
     });
 }
 
+function _downloadMapFile(blob, filename) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+}
+
+async function _fetchFeederArchive(controller) {
+    // Use the same live snapshot as Save, without modifying the stored feeder.
+    const body = new FormData();
+    body.set('feederObjectJson', JSON.stringify(controller.observableGraph.getObservableExportData()));
+    const path = [gThisOwner, gThisModelName, gThisFeederName].map(encodeURIComponent).join('/');
+    const response = await fetch('/exportFeeder/' + path, {
+        method: 'POST',
+        headers: {'X-CSRFToken': document.cookie.match(/(?:^|;\s*)_csrf_token=([^;]+)/)?.[1] || ''},
+        body
+    });
+    const type = response.headers.get('Content-Type')?.split(';')[0];
+    if (response.redirected || response.status === 403) {
+        throw new Error('Check that you are signed in and have permission to edit this feeder.');
+    }
+    if (!response.ok || type !== 'application/zip') {
+        const reason = type === 'text/plain' ? await response.text() : '';
+        throw new Error(reason || 'The server could not export the feeder. Please try again.');
+    }
+    return response.blob();
+}
+
 /**
  * @param {FeatureController} controller - a ControllerInterface instance
  * @param {ColorModal} colorModal - a ColorModal instance
@@ -452,19 +481,20 @@ function _getRawDataTable(controller, colorModal) {
         throw TypeError('The "colorModal" argument must be instanceof ColorModal.');
     }
     const propTable = new PropTable();
+    propTable.div.id = 'downloadDataTable';
     // - Don't close the modal when it is clicked on
     propTable.div.addEventListener('click', function(e) {
         e.stopPropagation();
     });
-    propTable.insertTHeadRow({elements: ['Download GeoJSON file'], colspans: [2]});
+    propTable.insertTHeadRow({elements: ['Download data'], colspans: [2]});
     const label = document.createElement('label');
     label.htmlFor = 'addColoringProperties';
-    label.innerText = 'Add coloring CSVs properties to GeoJSON file';
+    label.innerText = 'Include color CSV values in GeoJSON';
     const colorCheckbox = document.createElement('input');
     colorCheckbox.type = 'checkbox';
     colorCheckbox.id = 'addColoringProperties'
     propTable.insertTBodyRow({elements: [label, colorCheckbox]});
-    const button = new IconLabelButton({text: 'Download'});
+    const button = new IconLabelButton({text: 'Download GeoJSON'});
     button.button.classList.add('-blue');
     button.button.getElementsByClassName('label')[0].classList.add('-white');
     button.button.addEventListener('click', function() {
@@ -492,15 +522,34 @@ function _getRawDataTable(controller, colorModal) {
                 }
             }
         }
-        const a = document.createElement('a');
-        const blob = new Blob([JSON.stringify(exportData)], {type: 'application/json'});
-        const url = URL.createObjectURL(blob);
-        a.setAttribute('href', url);
-        a.setAttribute('download', 'geojson.json');
-        a.click();
-        URL.revokeObjectURL(url);
+        _downloadMapFile(new Blob([JSON.stringify(exportData)], {type: 'application/json'}), 'geojson.json');
     });
     propTable.insertTBodyRow({elements: [button.button], colspans: [2]});
+    if (gIsOnline && gShowFileMenu && gThisOwner && gThisModelName && gThisFeederName) {
+        const format = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
+        const fileType = format === 'OpenDSS' ? 'DSS' : format === 'GridLAB-D' ? 'GLM' : 'feeder';
+        const archive = new IconLabelButton({text: `Download ${fileType} ZIP`});
+        archive.button.classList.add('-blue');
+        archive.button.querySelector('.label').classList.add('-white');
+        const status = new LoadingSpan();
+        status.span.setAttribute('role', 'status');
+        status.update({show: false});
+        archive.button.addEventListener('click', async () => {
+            archive.button.disabled = true;
+            status.update({text: 'Preparing feeder and attachments...'});
+            try {
+                _downloadMapFile(await _fetchFeederArchive(controller), 'feeder.zip');
+                status.update({show: false});
+            } catch (error) {
+                const text = error instanceof TypeError ? 'Could not download the feeder. Check your connection and try again.' : error.message;
+                status.update({text, showGif: false});
+            } finally {
+                archive.button.disabled = false;
+            }
+        });
+        propTable.insertTBodyRow({elements: [archive.button], colspans: [2]});
+        propTable.insertTHeadRow({elements: [status.span], colspans: [2]});
+    }
     return propTable;
 }
 
@@ -1188,7 +1237,7 @@ function getCymdistButton(controller) {
  * @param {FeatureController} controller - a ControllerInterface instance
  * @returns {PropTable}
  */
-function _getOpendssTable(observable, controller) {
+function _getOpendssTable(observable, controller, snapshot) {
     if (!(observable instanceof Feature)) {
         throw TypeError('The "observable" argument must be instanceof Feature.');
     }
@@ -1208,25 +1257,53 @@ function _getOpendssTable(observable, controller) {
     const nameLabel = document.createElement('label');
     nameLabel.htmlFor = 'opendssNameInput';
     nameLabel.innerText = 'Name';
-    // - .dss file input
+    if (snapshot) {
+        nameInput.maxLength = 120;
+        nameInput.pattern = '[a-zA-Z0-9][a-zA-Z0-9_ \\-]*';
+        nameInput.title = 'Begin with a letter or digit. Use letters, digits, underscores, hyphens and spaces.';
+    }
     const dssInput = document.createElement('input');
     dssInput.type = 'file';
-    dssInput.accept = '.dss';
+    dssInput.accept = snapshot ? '.zip,.geojson,.xml,.rdf' : '.dss';
     dssInput.required = true;
     dssInput.id = 'dssInput';
     dssInput.addEventListener('change', function() {
         const dssFile = this.files[0];
+        this.setCustomValidity('');
+        if (snapshot && dssFile) {
+            if (!/\.(zip|geojson|xml|rdf)$/i.test(dssFile.name)) {
+                this.setCustomValidity('Choose a SMART-DS ZIP, GeoJSON or CIM XML file.');
+            } else if (dssFile.size > 16 * 1024 * 1024) {
+                this.setCustomValidity('Choose a file up to 16 MiB.');
+            }
+        }
         observable.setProperty('dssFile', dssFile, 'formProps');
     });
     const dssLabel = document.createElement('label');
     dssLabel.htmlFor = 'dssInput';
-    dssLabel.innerHTML = 'Data File (.dss)';
+    dssLabel.textContent = snapshot ? 'Feeder file (up to 16 MiB)' : 'Data File (.dss)';
     const propTable = new PropTable();
     // - Don't close the modal when it is clicked on
     propTable.div.addEventListener('click', function(e) {
         e.stopPropagation();
     });
-    propTable.insertTHeadRow({elements: ['OpenDSS Conversion'], colspans: [2]});
+    propTable.insertTHeadRow({elements: [snapshot ? 'SMART-DS, GeoJSON or CIM' : 'OpenDSS Conversion'], colspans: [2]});
+    if (snapshot) {
+        const note = document.createElement('p');
+        note.style.maxWidth = '28rem';
+        note.textContent = 'Import one SMART-DS feeder ZIP with Master.dss, or a single-voltage three-phase GeoJSON or CIM XML feeder. '
+            + 'This replaces the current feeder with an OpenDSS snapshot. Time profiles are omitted. See Help for required fields.';
+        for (const [label, file] of [['GeoJSON example', 'town-shops-feeder.geojson'], ['CIM example', 'town-shops-feeder-cim.xml']]) {
+            const link = document.createElement('a');
+            link.href = '/static/examples/feeder-import/' + file;
+            link.download = file;
+            link.style.color = '#155c37';
+            link.style.textDecoration = 'underline';
+            link.textContent = label;
+            note.append(' ', link);
+        }
+        propTable.insertTBodyRow({elements: [note], colspans: [2]});
+    }
     propTable.insertTBodyRow({elements: [nameLabel, nameInput]});
     propTable.insertTBodyRow({elements: [dssLabel, dssInput]});
     const button = new IconLabelButton({text: 'Import'});
@@ -1253,7 +1330,7 @@ function _getOpendssTable(observable, controller) {
  * @param {FeatureController} controller - a ControllerInterface instance
  * @returns {HTMLButtonElement}
  */
-function getOpendssButton(controller) {
+function getOpendssButton(controller, snapshot=false) {
     if (!(controller instanceof FeatureController)) {
         throw TypeError('The "controller" argument must be instanceof FeatureController.');
     }
@@ -1284,9 +1361,9 @@ function getOpendssButton(controller) {
         },
         type: 'Feature'
     });
-    const propTable = _getOpendssTable(feature, controller);
+    const propTable = _getOpendssTable(feature, controller, snapshot);
 
-    const button = new IconLabelButton({text: 'OpenDSS conversion...'});
+    const button = new IconLabelButton({text: snapshot ? 'SMART-DS, GeoJSON or CIM...' : 'OpenDSS conversion...'});
     button.button.classList.add('-white');
     const modalInsert = document.getElementById('modalInsert');
     button.button.addEventListener('click', function() {

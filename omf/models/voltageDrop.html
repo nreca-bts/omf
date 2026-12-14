@@ -101,7 +101,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Image Resolution (sq. in.)<span class="classic">Please select a value lower than 10,000</span></label>
-				<input type="text" id="rezSqIn" name="rezSqIn" value="{{allInputDataDict.rezSqIn}}" pattern="^\d{1,4}$"/>
+				<input type="text" id="rezSqIn" name="rezSqIn" value="{{allInputDataDict.rezSqIn|default(400, true)}}" pattern="^\d{1,4}$"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Fault Type<span class="classic">Select the type of fault to simulate. The fuses, reclosers, switches and sectionalizers respond to it as they did in GridLAB-D 4.0, OpenDSS solves the circuit they leave, and the results also show the protective device status. Faults need a GridLAB-D feeder. A random fault takes the phases GridLAB-D 4.0 picked.</span></label>

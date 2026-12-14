@@ -80,3 +80,65 @@ solve
                             workPlan.solveYear(circuit, 1, [('customer', 90, 1)])
             finally:
                 os.chdir(cwd)
+
+    def circuit(self, name):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        return Path(folder.name, name)
+
+    def test_embedded_growth_cannot_scale_existing_or_new_loads_twice(self):
+        circuit = self.circuit("growth.dss")
+        circuit.write_text("""clear
+new circuit.test bus1=source basekv=12.47
+new growthshape.annual npts=2 year=(1 10) mult=(1.06 1.08)
+new load.existing bus1=source kv=12.47 kw=300 pf=1 growth=annual
+set year=9
+solve
+""")
+        self.assertTrue(workPlan.solveYear(circuit, 1.5, [('source', 50, 1)]))
+        self.assertAlmostEqual(-workPlan.opendss.dss.Circuit.TotalPower()[0], 500, delta=.1)
+
+    def test_preserve_explicit_bus_voltage_while_calculating_others(self):
+        circuit = self.circuit("bases.dss")
+        circuit.write_text("""clear
+new circuit.test bus1=source basekv=4.16
+new line.a bus1=source bus2="new site" phases=3 length=0.1 units=mi normamps=200
+makebuslist
+setkvbase bus="new site" kvll=4.16
+solve
+""")
+        # 4.16 kV is not in the OpenDSS default list. Recalculating this
+        # service as 12.47 kV drops the actual new load to about 10 kW.
+        buses = set()
+        self.assertTrue(workPlan.solveYear(circuit, 1, [('new site', 90, 1)], buses))
+        dss = workPlan.opendss.dss
+        self.assertAlmostEqual(-dss.Circuit.TotalPower()[0], 90, delta=.1)
+        found, low, _, _ = workPlan.checkYear(buses, {}, {}, {'Low voltage': 118, 'High voltage': 126})
+        self.assertFalse(found)
+        self.assertAlmostEqual(low['new site'], 120, delta=.1)
+        dss.Circuit.SetActiveBus('source')
+        self.assertGreater(dss.Bus.kVBase(), 0)
+
+    def test_reversing_a_cable_does_not_hide_a_receiving_end_overload(self):
+        circuit = self.circuit("cable.dss")
+        for first, second in [('source', 'site'), ('site', 'source')]:
+            with self.subTest(first=first):
+                circuit.write_text(f"""clear
+new circuit.test bus1=source basekv=12.47
+new line.cable bus1={first} bus2={second} phases=3 length=5 units=mi normamps=100 c1=400 c0=180
+new load.site bus1=site kv=12.47 kw=1350 pf=0.75
+solve
+""")
+                self.assertTrue(workPlan.solveYear(circuit, 1, []))
+                tree = workPlan.opendss.dssConvert.dssToTree(circuit)
+                lines, _, equipment, _, buses = workPlan.readCircuit(tree)
+                limits = {'Line': 82, 'Low voltage': 118, 'High voltage': 126}
+                found = workPlan.checkYear(buses, lines, equipment, limits)[0]
+                dss = workPlan.opendss.dss
+                dss.Circuit.SetActiveElement('line.cable')
+                amps = dss.CktElement.CurrentsMagAng()[::2]
+                # Charging current partially offsets the load at the source.
+                self.assertLess(min(amps), 82)
+                self.assertGreater(max(amps), 82)
+                self.assertAlmostEqual(found['Line', 'cable'], max(amps))

@@ -98,7 +98,7 @@ def CreateStreamInfo(glmFileName, sourceNode):
 			links = info.LineDic if kind.endswith('_line') else info.GeneralLineDic
 			links[name] = (first, second)
 		elif kind in ('node', 'load', 'meter', 'triplex_meter', 'triplex_node', 'substation'):
-			info.NodePhaseDic[name] = obj.get('phases', '')
+			info.NodePhaseDic[name] = obj.get('phases', '').strip('\'"')
 			if 'parent' not in obj:
 				continue
 			first, second = obj['parent'], name
@@ -527,7 +527,7 @@ def _measure(model, directory, reverse=False):
 	                   f'(exit {run.returncode}). {run.stderr.strip()}')
 
 
-def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, objective, destDir, recordStartingPower=True):
+def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, objective, destDir, recordStartingPower=True, measure=None):
 	"""Write the starting and controlled feeders and keep each solve in its model directory."""
 	if connectionPV not in ('Wye', 'Delta') or objective not in ('VUF', 'I0') or (connectionPV, objective) == ('Delta', 'I0'):
 		raise ValueError(f'Unsupported PV connection and objective: {connectionPV}, {objective}.')
@@ -547,7 +547,14 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 	addIdtoThreephaseload(sourceFileName, model)
 	ends = streams.LineDic.get(line) or streams.GeneralLineDic[line]
 	reverse = ends[0] == criticalNode
-	AddRecorder(model, criticalNode, line, reverse)
+	if measure is None:
+		AddRecorder(model, criticalNode, line, reverse)
+
+	def sample(path):
+		# Both engines return ABC voltage and incoming current at the critical end.
+		if measure is not None:
+			return measure(path, criticalNode, line, reverse)
+		return _measure(path, directory, reverse)
 
 	if connectionPV == 'Wye':
 		units, indexes = GetWyePVdata(model)
@@ -582,7 +589,7 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 		return 100 * abs(a + rotation**2*b + rotation*c) / abs(a + rotation*b + rotation**2*c)
 
 	if iterNum:
-		voltage, current = _measure(model, directory, reverse)
+		voltage, current = sample(model)
 		previous = imbalance(voltage, current)
 		for iteration in range(1, iterNum + 1):
 			request = correction(voltage, current, delivered)
@@ -590,7 +597,7 @@ def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, obj
 			nextModel = Path(f'{stem}_Step_{iteration}.glm')
 			update(model, nextModel, units, indexes)
 			model = nextModel
-			voltage, current = _measure(model, directory, reverse)
+			voltage, current = sample(model)
 			value = imbalance(voltage, current)
 			if abs(value - previous) <= 1e-5:
 				break
@@ -603,7 +610,7 @@ def testing():
 	"""
 	Perform testing processing for the wrapped solver workflow.
 	"""
-	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/testFiles/R1-12.47-1-AddSolar-Wye.glm'))
+	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/examples/feeders/r1-12-47-1-wye-solar.glm'))
 	criticalNode = 'R1-12-47-1_node_17'
 
 	#example 2

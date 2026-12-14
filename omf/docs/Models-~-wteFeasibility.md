@@ -12,13 +12,13 @@ Generator dispatch comes from NREL's REopt optimization, run locally through REo
 
 Because the model is hidden it does not appear in the New Model menu. A logged-in user can create it with a POST request to `/newModel/wteFeasibility/<name>`; the simplest way to send one with the session's CSRF token is to run `post_to_url('/newModel/wteFeasibility/<name>')` in the browser console on the OMF home page.
 
-The default inputs are built from the files in `omf/static/testFiles/wteFeasibility/`:
+The default inputs are built from the files in `omf/static/examples/`:
 
-- Demand curve: `example_load_utility_kW_2018.csv`, 8760 hourly utility-level demand values in kW for 2018 (minimum about 190,000 kW, peak about 477,000 kW).
-- Wholesale energy rate curve: `example_TODrate66a13566e90ecdb7d40581d2.csv`, 8760 hourly prices in $/kWh: $0.1525/kWh from 14:00 to 21:59 every day and $0.06/kWh at all other hours.
-- Monthly demand charges: `example_utility_monthly_demand_charges.csv`, 12 values of $50/kW.
-- Wholesale rate structure: `example_TODrate66a13566e90ecdb7d40581d2.json`, a REopt custom-tariff JSON with the same time-of-day energy rates and a flat $4/kW demand rate. It is used only when the JSON checkbox is ticked (unticked by default).
-- Gas production curve: `example_gas_production.csv`, 8760 hourly values in cubic feet per hour (4.17 ft³/h in every hour).
+- Demand curve: `waste-to-energy/utility-hourly-load-2018-kw.csv`, 8760 hourly utility-level demand values in kW for 2018 (minimum about 190,000 kW, peak about 477,000 kW).
+- Wholesale energy rate curve: `shared/wholesale-time-of-day-prices.csv`, 8760 hourly prices in $/kWh: $0.1525/kWh from 14:00 to 21:59 every day and $0.06/kWh at all other hours.
+- Monthly demand charges: `shared/monthly-demand-charges-50-usd-per-kw.csv`, 12 values of $50/kW.
+- Wholesale rate structure: `shared/wholesale-time-of-day-tariff.json`, a REopt custom-tariff JSON with the same time-of-day energy rates and a flat $4/kW demand rate. It is used only when the JSON checkbox is ticked (unticked by default).
+- Gas production curve: `waste-to-energy/hourly-gas-production-cubic-feet.csv`, 8760 hourly values in cubic feet per hour (4.17 ft³/h in every hour).
 - Site location: latitude 39.969753, longitude -104.812599 (Brighton, Colorado).
 - One existing 20 kW generator, $0.50 per cubic foot gas cost, $200,000 program startup cost, $20,000 one-time and $1,000/month ongoing operational costs, a 25-year projection and a 1% discount rate.
 
@@ -32,7 +32,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `example_load_utility_kW_2018.csv` | kW | Hourly utility demand for one year. Must have exactly 8760 values. See [Input file formats](#input-file-formats). |
+| Demand Curve (.csv file) (stored as `input_demandCurve.csv`, named in `demandCurveDataFileName`; name shown in `fileName`) | `utility-hourly-load-2018-kw.csv` | kW | Hourly utility demand for one year. Must have exactly 8760 values. See [Input file formats](#input-file-formats). |
 | Year (`year`) | 2018 | year | Calendar year of the demand curve. Used to build hourly timestamps (weekday/weekend and month boundaries) and passed to REopt. |
 | Random Seed - GEN (`random_seed_HiGHS_REopt`) | 2147483647 | integer, 0 to 2147483647 | Random seed for the HiGHS solver. Used only when the next input is Yes. |
 | Latitude (`latitude`) | 39.969753 | degrees | Site latitude passed to REopt. |
@@ -44,9 +44,9 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Use Wholesale Energy & Demand Rate Structure (.json) file? (`useWholesaleJSONBool`) | unchecked | checkbox | Checked: use the JSON rate structure instead of the two CSV files below. Unchecked: use the energy rate curve and monthly demand charge CSVs. |
-| Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
-| (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `example_TODrate66a13566e90ecdb7d40581d2.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
-| (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `example_utility_monthly_demand_charges.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
+| Wholesale Energy & Demand Rate Structure (.json file) (stored as `input_wholesaleRateStructure.json`, named in `wholesaleRateStructureDataFileName`; name shown in `wholesaleRateStructureFileName`) | `wholesale-time-of-day-tariff.json` | URDB-style JSON | Time-of-use energy and demand rate structure. Used only when the checkbox is ticked. |
+| (Optional) Wholesale Energy Rate Curve (.csv file) (stored as `input_wholesaleRateCurve.csv`, named in `wholesaleRateCurveDataFileName`; name shown in `wholesaleRateCurveFileName`) | `wholesale-time-of-day-prices.csv` | $/kWh | Hourly wholesale energy price, 8760 values. Used when the checkbox is unticked. |
+| (Optional) Monthly Demand Charges (.csv file) (stored as `input_monthlyDemandCharges.csv`, named in `monthlyDemandChargesDataFileName`; name shown in `monthlyDemandChargesFileName`) | `monthly-demand-charges-50-usd-per-kw.csv` | $/kW | Twelve monthly demand charge rates, January to December. Used when the checkbox is unticked. |
 | Financial Projection Length (years) (`projectionLength`) | 25 | years | Number of years in the cash-flow projection. Also passed to REopt as the analysis period. Accepts 1 to 75 whole years. |
 | Discount Rate (%) (`discountRate`) | 1 | percent | Nonnegative annual discount rate for the NPV and the REopt offtaker. Fractional rates and zero are supported. |
 
@@ -65,7 +65,7 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Gas Production Curve (cubic ft/hr) (.csv file) (stored as `input_gasProductionCurve.csv`, named in `gasProductionCurveDataFileName`; name shown in `gasProductionFileName`) | `example_gas_production.csv` | ft³/h | Hourly gas production, 8760 values. The sum supplies the annual fuel budget. |
+| Gas Production Curve (cubic ft/hr) (.csv file) (stored as `input_gasProductionCurve.csv`, named in `gasProductionCurveDataFileName`; name shown in `gasProductionFileName`) | `hourly-gas-production-cubic-feet.csv` | ft³/h | Hourly gas production, 8760 values. The sum supplies the annual fuel budget. |
 
 #### Conversion Inputs
 
@@ -77,9 +77,9 @@ Note that the default example pairs a 20 kW generator with a utility load whose 
 
 ### Input file formats
 
-All CSV inputs are a single column of numbers, one value per line, with no header row and no timestamps. The model reads every non-blank line as a number.
+All CSV inputs are a single column of numbers, one value per line, with no header row and no timestamps. Each row needs one finite number. A blank row interrupts the timeline and stops the run. The demand and gas curves must be nonnegative.
 
-**Demand Curve** (`input_demandCurve.csv`): 8760 hourly values in kW, starting at 00:00 on January 1 of the Year input. For a leap year, remove December 31 so that there are 8760 values (the model keeps February 29 and drops December 31). Example file `omf/static/testFiles/wteFeasibility/example_load_utility_kW_2018.csv`:
+**Demand Curve** (`input_demandCurve.csv`): 8760 hourly values in kW, starting at 00:00 on January 1 of the Year input. For a leap year, remove December 31 so that there are 8760 values (the model keeps February 29 and drops December 31). Example file `omf/static/examples/waste-to-energy/utility-hourly-load-2018-kw.csv`:
 
 ```
 283416
@@ -88,7 +88,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 263793
 ```
 
-**Wholesale Energy Rate Curve** (`input_wholesaleRateCurve.csv`): 8760 hourly energy prices in $/kWh, on the same hourly grid as the demand curve. Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.csv`:
+**Wholesale Energy Rate Curve** (`input_wholesaleRateCurve.csv`): 8760 hourly energy prices in $/kWh, on the same hourly grid as the demand curve. Example file `omf/static/examples/shared/wholesale-time-of-day-prices.csv`:
 
 ```
 0.0600
@@ -97,7 +97,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 0.0600
 ```
 
-**Monthly Demand Charges** (`input_monthlyDemandCharges.csv`): exactly 12 values in $/kW, January through December. The model warns if all values are zero, since demand savings will then be zero. Example file `omf/static/testFiles/wteFeasibility/example_utility_monthly_demand_charges.csv`:
+**Monthly Demand Charges** (`input_monthlyDemandCharges.csv`): exactly 12 values in $/kW, January through December. The model warns if all values are zero, since demand savings will then be zero. Example file `omf/static/examples/shared/monthly-demand-charges-50-usd-per-kw.csv`:
 
 ```
 50
@@ -106,7 +106,7 @@ All CSV inputs are a single column of numbers, one value per line, with no heade
 50
 ```
 
-**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. A year with no production runs the grid-only case. Example file `omf/static/testFiles/wteFeasibility/example_gas_production.csv`:
+**Gas Production Curve** (`input_gasProductionCurve.csv`): 8760 hourly values in cubic feet per hour. The model checks for exactly 8760 finite, nonnegative values. A year with no production runs the grid-only case. Example file `omf/static/examples/waste-to-energy/hourly-gas-production-cubic-feet.csv`:
 
 ```
 4.17
@@ -125,7 +125,7 @@ Each energy or demand tier may also supply an `adj` amount that adds to its rate
 - `demandweekdayschedule`, `demandweekendschedule`: 12 x 24 demand period numbers.
 - Optional `flatdemandmonths` selects a period from `flatdemandstructure` for each month. The facility demand charge applies to the monthly peak.
 
-Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb7d40581d2.json` (abridged):
+Example file `omf/static/examples/shared/wholesale-time-of-day-tariff.json` (abridged):
 
 ```
 {"energyratestructure": [[{"rate": 0, "unit": "kWh"}], [{"rate": 0.06, "unit": "kWh"}], [{"rate": 0.1525, "unit": "kWh"}]],
@@ -134,7 +134,7 @@ Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb
  ...}
 ```
 
-The example was built from a Colorado utility's time-of-day rate in the U.S. Utility Rate Database ([https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2](https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2)). Instructions for building such a file with the REopt tool are at [https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates](https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates).
+The example was built from a Colorado utility's time-of-day rate in the U.S. Utility Rate Database ([https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2](https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2)). Instructions for building such a file with the REopt tool are at [https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates](https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates).
 
 ### Outputs
 
@@ -142,7 +142,7 @@ The output sections appear in this order.
 
 **Impact to Demand.** An hourly area chart of the year. *Original Demand* is the input demand curve; *New Demand* is the demand minus the generator's output. The y-axis is in watts (the model multiplies kW by 1000 for plotting).
 
-**DER Serving Load Overview.** A stacked hourly area chart, in watts, of *Grid Serving Load* (REopt's grid-to-load series) and *Generator Serving Load* (REopt's generator-to-load series). Together they make up the demand.
+**DER Serving Load Overview.** A stacked hourly area chart, in watts, of *Grid Serving Load* and *Generator Serving Load*. Together they make up the demand.
 
 **Monthly Cost Comparison.** A table with one column per month (Jan to Dec) of year 1 and these rows:
 
@@ -169,7 +169,7 @@ The output sections appear in this order.
 
 **Cash Flow Projection.** A column chart by year after installation: *Utility Savings* (positive), *Utility Costs* (negative) and a *Cumulative Return* line (running sum of net savings). The chart title shows the NPV in dollars and the SPP in years. It shows “No payback” if annual savings do not exceed recurring costs.
 
-**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). A separate series shows the change in minimum bill charges when the minimum limits savings. If the generator never runs, the chart is replaced by the message "No DER technologies were specified or built by the model."
+**Savings Breakdown.** A stacked column chart by year: *Generator Demand Savings*, *Generator Consumption Savings* and *PPA Compensation* (the compensation cost, shown as negative). A separate series shows the change in minimum bill charges when the minimum limits savings. If the generator never runs, the chart is replaced by the message "The generator supplied no energy to the load."
 
 The raw output files include the REopt input scenario (`reopt_input_scenario.json`), REopt's results (`results.json`), the saved input files, `random_seeds.csv`, and standalone Plotly copies of the two demand charts (`Plot_NewDemand.html`, `Plot_DerServingLoadOverview.html`).
 
@@ -187,7 +187,7 @@ The raw output files include the REopt input scenario (`reopt_input_scenario.jso
 
    For example, 1,000 ft³ at 600 Btu/ft³ supplies about 175.85 kWh of heat, or 56.62 kWh of electricity at REopt’s default 32.2% efficiency. At $0.02/ft³, burning all of it costs $20. The price affects dispatch. The utility pays the participant according to the compensation inputs.
 
-   REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`.
+   REopt.jl is run with a relative optimality gap of 0.0001 and the HiGHS random seed described above. The generator output is REopt's `electric_to_load_series_kw`. The model rejects solver errors, explicit nonoptimal results, and incomplete or nonfinite series. Grid and generator output must balance each hour of load. The model allows 1 W of rounding error in the hourly kW outputs. For billing and charts, the generator can supply at most its rating or the load, whichever is smaller. The grid serves the remainder.
 4. **Adjusted demand.** Adjusted demand = demand - generator output, hour by hour.
 5. **Energy cost.** For each month, energy cost = sum of hourly kWh x hourly $/kWh, for both the original and adjusted demand. Tiered tariffs use each curve’s own cumulative monthly kWh. Energy savings are the difference.
 6. **Demand cost.**

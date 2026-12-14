@@ -12,6 +12,7 @@ Each node sits at the `latitude` and `longitude` stored in the feeder. A feeder 
 
 - Drag the map to pan. Scroll, double-click or use the **+** and **−** buttons to zoom.
 - The layers box switches the background between **Satellite**, **Streets**, **Topo** and **Blank**. Its **Display full circuit** and **Highlight search results** buttons turn search highlighting off and on, and it lists the GeoJSON layers you add, each with a check box.
+- When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**.
 - The crosshair button zooms to the whole circuit.
 - The ruler button measures distances in meters: click points on the map, then double-click or press Escape to end the path. Click the button again to turn the ruler off.
 - The magnifier button finds a place or address with OpenStreetMap and zooms to it.
@@ -34,6 +35,16 @@ The table shows the object's ID (its key in the feeder) and type, then a node's 
 To move a node, drag it or type a new latitude or longitude. Its lines follow it.
 
 Edits stay in the browser until you click **File > Save**.
+
+## Tracing and editing several objects
+
+Click a node or line and choose **Upstream** or **Downstream**. The map traces the connections in cyan, including the starting object. Downstream follows `from` to `to` and parent to child. Upstream goes the other way. Both follow the recorded connections through open switches, so a trace cannot tell you whether equipment is energized. The selection panel counts each object once, even in a loop. **Zoom** fits the selection on the map and **Clear** removes the highlight.
+
+Use **± Select** in an object's properties to add it to the selection or remove it. In **Edit > Search objects...**, **Select results** replaces the selection with the matching nodes and lines. Configuration objects and the dotted links between parents and children are excluded from bulk edits.
+
+For example, search for `overhead_line`, select the results, choose `length`, enter a number and check the count on **Apply** before clicking it. The editor offers supported numeric fields only when every selected object has the same type and units and the field already holds a plain number on every object. It skips formulas and values with unit suffixes.
+
+**Undo** and **Redo** apply to the latest bulk change. Changing the selection or editing another property ends that history. Moving, renaming, rewiring, adding or deleting equipment clears the selection. Use **File > Save** to keep the edits.
 
 ## Searching
 
@@ -65,7 +76,10 @@ The new object takes the component's name, with `_` and its ID added when anothe
 
 **File > Save** writes the feeder to the model. To use your changes, go back to the model's page and run the model again.
 
-**Edit > Download data...** downloads the feeder as you see it, unsaved edits included, as a GeoJSON file named `geojson.json`. Check **Add coloring CSVs properties to GeoJSON file** to add the values from your Color circuit files to the objects' properties.
+**Edit > Download data...** includes unsaved edits and leaves the saved feeder unchanged.
+
+- **Download GeoJSON** saves `geojson.json`. Check **Include color CSV values in GeoJSON** to add values from your Color circuit files to the objects' properties.
+- If you can edit the feeder online, choose **Download GLM ZIP** for a GridLAB-D feeder or **Download DSS ZIP** for an OpenDSS feeder. Extract `feeder.zip` before opening the circuit so its simulation files stay together. The export uses the feeder's own format, even when the model runs a different solver.
 
 ## Edit menu
 
@@ -79,7 +93,7 @@ Besides **Search objects...**, **Add new objects** and **Download data...**, the
     - **Locations**: **Randomize** gives every object random coordinates; **Force layout** lays the circuit out again, with a scale factor from 0.001 (street density) to 1 (state density); **Translate** moves the circuit's center to a new latitude and longitude, shifts it right and up by a number of meters, and rotates it counterclockwise by a number of degrees.
     - **Electrical properties**:
         - **Modify conductor length and cable size** sets the length of each overhead, underground and triplex line, and the size of its conductors, to random values of up to twice the original, then recomputes the conductors' resistance, so line impedances change.
-        - **Smooth AMI Loadshapes** keeps only the on-the-hour readings of the `subScadaCalibrated1.player` attachment, a substation load player that some calibrated feeders have. On a feeder without such readings, anonymization fails; see [Known problems](#known-problems).
+        - **Smooth AMI Loadshapes** replaces evenly spaced readings in each AMI or substation SCADA player with their hourly averages. It averages real and reactive power separately and keeps repeated hours with different time zones distinct. The feeder needs at least one such player with valid readings. If a player cannot be read, the feeder stays unchanged.
         - **Shuffle loads and generators** swaps the parents of about the given percentage of houses and of ZIP loads, and the `from` ends of triplex lines, among objects of the same type. It moves no `load` objects or generators, so a feeder without houses, ZIP loads or triplex lines does not change.
         - **Add Noise** applies **Modify conductor length and cable size**, then changes each object's `latitude` and `longitude`, and any `climate` or `ambient_temperature` value, by a random amount of up to the given percentage of the value. Even 1% moves objects tens of kilometers.
 - **Attachments...** shows each file stored with the feeder, such as `schedules.glm`, weather files, players and color files, in a box you can edit. **Save** applies your edits, which **File > Save** then stores; **Reset to last save** puts back the text as it was at the last **Save**.
@@ -98,9 +112,38 @@ Color files and GeoJSON layers are stored with the feeder when you save it. Anon
 - **Rename...** saves your edits and gives the feeder a new name.
 - **Load from model...** replaces the feeder's contents with a copy of a public feeder or of a feeder from one of your models. The feeder keeps its name.
 - **New blank feeder...** replaces the feeder with a small GridLAB-D starter circuit, with a regulator, two transformers and one house, under a new name.
+- **SMART-DS, GeoJSON or CIM...** imports [an OpenDSS snapshot](#importing-distribution-feeders) from a ZIP, GeoJSON or RDF/XML file. The dialog includes example files for GeoJSON and CIM.
 - **Windmil conversion...**, **GridLAB-D conversion...**, **CYMDIST conversion...** and **OpenDSS conversion...** convert a Milsoft WindMil export (a `.std` data file and a `.seq` equipment file), a GridLAB-D `.glm` file, a CYME `.mdb` database or an OpenDSS `.dss` file into a feeder with the name you give, which replaces the model's feeder. A circuit without coordinates is laid out automatically. See [WindMil data import](Other-~-Windmil-Data-Import.md) and [OpenDSS syntax requirements](Other-~-OpenDSS-Syntax-Requirements.md).
 
 Load from model, New blank feeder and the conversions delete or overwrite the current feeder, and unsaved edits are lost. They run on the server and reload the page with the new feeder when they finish. A new feeder name may hold letters, digits, underscores and single hyphens and spaces; spaces become underscores. Rename and the conversions refuse a name the model already uses.
+
+## Importing distribution feeders
+
+Try a public feeder in **voltageDrop** with **Open Editor > File > Load from model...**. Choose **SMART-DS P5R 10 Bus** for a small rural network or **SMART-DS P1U 84 Bus** for an urban feeder. The examples include transformers, customer loads and solar generation. Both are static snapshots. Each feeder's `SMART-DS.txt` attachment includes the original data source, changes and license.
+
+To use your own file, open **File > SMART-DS, GeoJSON or CIM...**, give the feeder a new name beginning with a letter or digit and choose **Import**. **A successful import replaces the current feeder.** Duplicate the model first if you need both versions. The map reloads after conversion. Run the model to calculate results. The importer reads UTF-8 data up to 16 MiB and never runs uploaded commands.
+
+### SMART-DS ZIP
+
+Download one feeder from the [OEDI SMART-DS dataset](https://data.openei.org/submissions/2981). Prefer a peak planning scenario. In the [OpenDSS directory](https://github.com/openEDI/documentation/blob/891a5081942955e5426d0548ef2e87acf7072ace/SMART-DS/Readme.md#opendss), find the individual feeder under its substation. Zip that feeder directory with its one `Master.dss`, all redirected equipment files and the `Buscoords` file. Preserve the relative paths. Omit separate annual profile CSVs. The ZIP must contain at most 1,024 entries and 64 MiB of uncompressed data.
+
+The importer reads equipment declarations, winding settings, switch operations, voltage bases and bus coordinates. It uses the declared kW or kVA ratings and drops time profiles, monitors, energy meters, solve settings and reports. In a time-series scenario, individual load maxima can overstate simultaneous demand. Use static equipment with named properties and inline values. External files referenced by an equipment property, custom libraries, scripts and unsupported commands are rejected. Lines and transformer windings need explicit terminal buses.
+
+### GeoJSON and distribution CIM
+
+These formats describe a balanced, single-voltage, three-phase feeder. Use one source, distinct bus names, and equipment names made of letters, digits, underscores and hyphens. Names are case-insensitive. Coordinates are WGS84 longitude and latitude in decimal degrees. The map draws straight links between terminal buses.
+
+For a GeoJSON `.geojson` FeatureCollection, give each feature a `name` and `object` in its properties. The dialog's GeoJSON example supplies 150 kW and 30 kvar through one line.
+
+| Object | Geometry | Other properties |
+| --- | --- | --- |
+| `source` | Point | `kv` is the line-to-line source voltage in kV. The point also defines the supply bus. |
+| `bus` | Point | The name identifies the bus. |
+| `line` | LineString | `r_ohm` and `x_ohm` are total positive-sequence ohms. Supply `from` and `to` bus names or match the endpoints to unique bus points. |
+| `switch` | LineString | Use the same terminal rules as a line and a boolean `open`. |
+| `load` | Point | `bus`, `kw` and `kvar` specify the connection and total demand. |
+
+For CIM, supply a single RDF/XML document (`.xml` or `.rdf`) with the equipment and its terminals. Each `Terminal` links a conducting equipment ID to a `ConnectivityNode` or `TopologicalNode`. Use terminal sequence numbers to specify line direction. Optional `Location` and `PositionPoint` records place the endpoints on the map. Use `EnergySource` or `ExternalNetworkInjection` with a nominal voltage or `BaseVoltage` in kV, `ACLineSegment` with total `r` and `x` in ohms, and `EnergyConsumer` with `p` and `q` in MW and MVAr. A switch, breaker, load-break switch or disconnector needs `open` or `normalOpen`. For multi-profile CGMES transmission networks, use the [transmission model](Models-~-transmission.md).
 
 ## AMI load modeling
 
@@ -121,7 +164,7 @@ The file has a header row and these columns, separated by commas:
 | `wh` | Real energy in the interval, in watt-hours |
 | `var` | Reactive energy in the interval, in var-hours |
 
-Each timestamp marks the start of an interval. The importer divides watt-hours and var-hours by the hours until the next reading for the same meter and phase. For example, 250 Wh and 75 varh over 15 minutes give 1,000 W and 300 var. The final reading uses the preceding interval length. A meter phase with a single reading uses one hour. If two rows have the same meter, phase and instant, the last entry supplies that interval. An example, with rows from the test file `Input - AMI measurements 13 node.csv` in `omf/static/testFiles`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
+Each timestamp marks the start of an interval. The importer divides watt-hours and var-hours by the hours until the next reading for the same meter and phase. For example, 250 Wh and 75 varh over 15 minutes give 1,000 W and 300 var. The final reading uses the preceding interval length. A meter phase with a single reading uses one hour. If two rows have the same meter, phase and instant, the last entry supplies that interval. An example, with rows from the test file `omf/static/examples/ami/ieee-13-meter-readings-2001.csv`, a day of hourly readings for ten meters on the IEEE 13 node feeder:
 
 ```
 meterName,phase,readDateTime,wh,var
@@ -139,7 +182,7 @@ trip,S,2001-01-01 01:00:00 EST,1169,83
 2. runs GridLAB-D over the period of the file and compares the substation power with the readings, then scales the loads and runs again, up to five runs in all, until the total energy is within 5%;
 3. on convergence, replaces the feeder with the calibrated one and keeps a copy in the model's folder as `<feeder name>.omd.backup`. If the energy error remains above 5%, the editor reports it and retains the original feeder.
 
-Supply a comma- or tab-separated file with a header row, one `timestamp` in `MM/DD/YYYY HH:MM:SS` format per minute or per hour, and a `power` column with substation real power in kW. Use the local time of the feeder clock. The first five readings allow the simulation to settle. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `FrankScadaValidCSV.csv` in `omf/static/testFiles`, a year of hourly readings:
+Supply a comma- or tab-separated file with a header row, one `timestamp` in `MM/DD/YYYY HH:MM:SS` format per minute or per hour, and a `power` column with substation real power in kW. Use the local time of the feeder clock. The first five readings allow the simulation to settle. Other columns are ignored. The model's simulation start date should fall within the file's dates. The first rows of the test file `omf/static/examples/scada/frank-power-2011.csv`, a year of hourly readings:
 
 ```
 timestamp,power
@@ -147,7 +190,3 @@ timestamp,power
 01/01/2011 01:00:00,2409.12
 01/01/2011 02:00:00,2397.6
 ```
-
-## Known problems
-
-- **Anonymization** fails with "The anonymization process failed" when **Smooth AMI Loadshapes** is checked, unless the feeder has a `subScadaCalibrated1.player` attachment with readings on the hour. None of the chosen options are then applied.

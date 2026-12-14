@@ -12,7 +12,17 @@ The Restoration model seeks to answer the following questions:
 * For a given set of microgrid hardware and (optionally) specified load priorities, what is the optimal series of control actions to keep critical loads available?
 * How does the incorporation of outage impact potential affect the availability of loads, the costs to the utility and consumer-members, and the ability to recover in the case of outage?
 
-> Software requirements: the model runs PowerModelsONM in Julia. If ONM is not yet set up, the first run tries to install it automatically (Julia 1.7.0, PowerModelsDistribution 0.14.1 and PowerModelsONM 3.5.0; on Linux and macOS it also downloads Gurobi 9.1.2), which needs internet access and can take a long time. The installer is marked work-in-progress in the code; on Linux it unpacks Julia into `/usr/local`, so it needs write access there. ONM itself is run with its Gurobi option turned off. After ONM finishes, the model waits up to 15 minutes for its `output.json` result file before stopping with an error.
+### Live solver setup
+
+OMF uses PowerModelsONM 4.0, PowerModelsDistribution 0.16 and the open-source HiGHS solver for switching and dispatch. A study with both saved settings and cached output runs without Julia.
+
+1. Install Julia 1.9 or newer (1.10 recommended). Put `julia` on `PATH` or set `OMF_JULIA_BINDIR` to its binary directory.
+2. The first live run installs the Julia packages. To prepare the environment in advance, run `python -c "from omf.solvers import PowerModelsONM as onm; onm.install_onm()"` as the account running OMF. Allow time for package downloads and compilation.
+3. The solver project defaults to `~/.cache/omf/onm-4.0`. Set `OMF_ONM_PROJECT` to a dedicated writable directory to change it. The Julia package depot must also be writable during installation. OMF uses its own project and leaves the default Julia environment unchanged.
+
+After installation, run `python -m unittest discover -s tests -p live_onm.py` from the repository root for a live two-hour switching study. The check opens and then closes a breaker, confirming that the interrupted load returns to service.
+
+OMF passes Solution Fidelity to HiGHS as the relative MIP gap. It runs full-lookahead switching and linearized dispatch. The adapter reads existing settings through ONM's compatibility parser and applies run options in memory. It does not require a commercial solver license.
 
 > The feeder is converted to OpenDSS (`circuit.dss`) and simplified (`circuit_simplified.dss`) before it is sent to ONM. Simplification converts the file to lowercase, removes fuses and `show` commands, re-saves the circuit through OpenDSS to clean its format, and then removes TCC curves, spectra, growth shapes, the unused default loadshape, voltage base commands and power flow commands. Device names such as `showroom` and shape names such as `default.day` are preserved. With generated settings, ONM is run with at most 1 switch action per time step and voltage limits of 0.9 to 1.1 p.u. The MIP optimality gap is set by Solution Fidelity (5.). A settings file or a cached ONM output can be used instead (see PowerModelsONM Settings and Cached Output).
 
@@ -28,7 +38,7 @@ The Restoration model requires the following user inputs:
 
 _Model Specifications_
 
-2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`). Default: `iowa240_in_Florida_copy2_no_show_voltage.dss`, a 24-hour Iowa 240-bus test case with coordinates in Florida.
+2. A distribution feeder (in OMD format), edited with the "Open Editor" button next to **Feeder** (`feederName1`). Default: `iowa-240-florida-six-switches.dss`, a 24-hour Iowa 240-bus test case with coordinates in Florida.
     * Simulation time steps are defined in the OMD file by `npts` and the dimensions of `mult` and `qmult` variables in loadshapes, which must all match. Due to restrictions from PowerModelsONM, `interval` must be set to `1`, indicating that each point represents one hour. These definitions will be utilized by the model according to the OpenDSS usage. For example: in a 24-hour simulation window, each loadshape should have `"npts": "24"`, `"interval": "1"`,  and each `mult` and `qmult` should contain 24 values.
     * PV scaling can be defined as a loadshape used by PV systems in the OMD file. [PVWatts](https://pvwatts.nrel.gov/) and [PySoda](https://github.com/Ignacio-Losada/SoDa) are available tools to use for generating PV profiles. 
     * Loadshapes must be assigned to other circuit objects through the `daily` property due to the timescale of interest for this model and PowerModelsONM. The report uses each load's daily profile to estimate average kW and lost kWh. A load without a daily shape uses its fixed kW.
@@ -56,14 +66,14 @@ _Model Specifications_
     * A feeder can be converted from DSS format in the feeder editor by clicking "File" &rarr; "OpenDSS conversion" 
     
     > To reduce simulation runtimes, users can process their feeder file through this [model reduction code](Other-~-modelReduction.md) before uploading. The larger the feeder, the more drastic the improvement is likely to be since feeder complexity increases simulation runtime non-linearly. 
-3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `customerInfoExample.csv`.
+3. A **Customer Information (.csv file)** (stored as `input_customer.csv`, named in `customerDataFileName`; name shown in `customerFileName`), specifying the class of each load on the feeder, the name of the customer, and the peaking season for each load. Default: `ieee-37-customer-classes.csv`.
     * This is a CSV with the header: \
       `Customer Name,Season,Business Type,Load Name`
     * `Season` is `summer` or `winter`. `Business Type` is one of `residential`, `manufacturing`, `construction`, `finance`, `retail`, `services`, `utilities`, `agriculture`, `mining` or `public`. Both fields ignore case and surrounding spaces. Unsupported values stop the run with an error.
     * `Load Name`, load priorities and Load LCI Data match feeder names case-insensitively. A row whose load name does not match gets no outage cost.
     * When supplied, this file limits customer outage cost estimates to listed loads. Lost kWh and Demand Not Served cover all enabled loads.
     * If the file is omitted, the model creates summer customer entries for loads above 0.1 kW shed at any time during the simulation. It estimates business type from kW. A supplied file must be readable as CSV.
-4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `iowa240_dwp_22.events.json`. Unless Cached Output? uses a stored output, a run without this file stops with an error before PowerModelsONM starts. Example entry: \
+4. An **Event Information (.json file)** (stored as `input_event.json`, named in `eventDataFileName`; name shown in `eventFileName`), which specifies the outage being simulated. The schema for this file is available [here](https://lanl-ansi.github.io/PowerModelsONM.jl/stable/schemas/input-events.schema.html). Outages are modeled by switches set to open and non-dispatchable, representing actions taken to isolate a fault down the line. A fault being cleared is then represented by the switch being set to dispatchable (but not explicitly open - when to open it is determined by the simulation). Default: `staged-restoration-hours-6-12-18.json`. Unless Cached Output? uses a stored output, a run without this file stops with an error before PowerModelsONM starts. Example entry: \
     `{"timestep": 1, "event_type": "switch", "affected_asset": "line.cb_101", "event_data": {"type": "breaker", "state": "open", "dispatchable": false, "status": 1}}`
 <!--- COMMENT NOTE: uncomment the below block (and delete repetitive text above) when the quirks of fault duration are better understood.
 Outages can be modeled in one of two ways: 
@@ -71,7 +81,7 @@ Outages can be modeled in one of two ways:
     * `"event_type": "fault"`, for which faults are defined for pieces of equipment with durations in ms, and switch actions will be taken by the simulation to isolate the faults when it runs. The variable `duration_ms` can only accept values in multiples of `3.6e6`, the amount of ms in an hour, and does not accept `-1` to indicate a permanent fault. 
 --->
 5. **Solution Fidelity** (`solFidelity`, default Medium), which trades off model runtime for precision in the results. It sets the MIP solver optimality gap passed to PowerModelsONM: Low = 0.10 (10%), Medium = 0.05 (5%), High = 0.02 (2%).
-6. A **Load Priorities (.json file)** (stored as `input_loadPriority.json`, named in `loadPriorityDataFileName`; name shown in `loadPriorityFileName`; default `iowa240_dwp_22.loadPriority.basic.json`), which permits the user to specify the relative importance of loads on the system.
+6. A **Load Priorities (.json file)** (stored as `input_loadPriority.json`, named in `loadPriorityDataFileName`; name shown in `loadPriorityFileName`; default `iowa-240-three-priority-loads.json`), which permits the user to specify the relative importance of loads on the system.
     * Loads should be given the following priority values according to their importance:\
         `1.0` for typical loads\
         `10.0` for essential loads \
@@ -81,7 +91,7 @@ Outages can be modeled in one of two ways:
     <!--- COMMENT NOTE: The above is done explicitly in our code, though it's not 100% clear if that is true within PowerModelsONM. If the restoration code changes, adjust this appropriately -->
     * Example load priorities file contents: \
       `{"load_1002": 1.0, "load_1003": 10.0, "load_3004": 100.0}`
-7. A **Microgrid Tagging (.json file)** (stored as `input_microgridTagging.json`, named in `microgridTaggingDataFileName`; name shown in `microgridTaggingFileName`; default `iowa240_dwp_22.microgridTagging.basic.json`), which labels various microgrids for easier analysis of results. 
+7. A **Microgrid Tagging (.json file)** (stored as `input_microgridTagging.json`, named in `microgridTaggingDataFileName`; name shown in `microgridTaggingFileName`; default `iowa-240-three-microgrid-tags.json`), which labels various microgrids for easier analysis of results.
     * Any buses not explicitly assigned a microgrid label are labeled automatically based on the layout of the circuit, agnostic to the microgrid labels assigned to other buses in this file. Loads are assigned microgrid labels based on the microgrid of the bus to which they most closely connect. To have all microgrid labels assigned automatically, the user can upload a .JSON file containing only the contents `{}`.
     * Microgrid labels should only be assigned in such a way that there are switches on the circuit at the boundary of two microgrids, and all buses labeled as belonging to the same microgrid should be reachable from each other without passing through a different microgrid. Labeling infeasible microgrids (such as a microgrid consisting of two buses at opposite ends of the circuit, separated by a different microgrid) may result in erroneous simulation output. 
     * Note: the microgrid of every bus on the feeder, both those labeled explicitly and automatically, can be found in the file microgridAssignmentOutputs.csv generated when the model is run.
@@ -91,10 +101,10 @@ Outages can be modeled in one of two ways:
 
 _Include Locational Data in Analysis_
 
-8. A **Load LCI Data (.json file)** (stored as `input_rescomOutput.json`, named in `rescomOutputDataFileName`; name shown in `rescomOutputFileName`; default `rescomOutputForIowa240.json`) which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity documentation page](Models-~-resilientCommunity.md).
+8. A **Load LCI Data (.json file)** (stored as `input_rescomOutput.json`, named in `rescomOutputDataFileName`; name shown in `rescomOutputFileName`; default `iowa-240-load-criticality.json`) which contains metrics summarizing locational data like weather hazard risks and customer statistics for loads on the feeder. More information about Locational Criticality Index (LCI) can be found at the [resilientCommunity documentation page](Models-~-resilientCommunity.md).
     * This file can be generated by running the resilientCommunity model with the same feeder and customer information file as used in restoration.
     * The version of this file generated by a successful run of resilientCommunity will be called loadData4RestorationModel.json and will be located in the "Raw Input and Output Files" output at the bottom of the model. 
-    * Keys are `load.<load name>`; each entry must contain `locational crit index`, `locational crit score` and `base crit score`. Loads without an entry are simulated with their plain load priority and left out of LCI-based outputs.
+    * Keys are `load.<load name>`; each entry must contain `locational crit index`, `locational crit score` and `base crit score`. Scores must be finite and nonnegative, and the index must be between 0 and 1. Loads without an entry are simulated with their plain load priority and left out of LCI-based outputs.
 9. **Use LCI** (`useLci`, default Yes), a selection for whether the information in the file upload described by 8. should be considered in the restoration analysis.
     * If you don't want to include locational data or you don't have a file to upload, selecting "No" will cause whatever file, including the default file in the field described by 8, to be disregarded. 
 10. **Impact of LCI** (`lciImpact`, default High), which determines the level of impact LCI should have on the results of the simulation compared to user-selected load priorities as described by 6. 
@@ -110,9 +120,9 @@ These inputs come from the retired microgridControl model. With the defaults, ON
 | Input | Default | Description |
 |---|---|---|
 | **Generate Default Settings?** (`genSettings`) | Yes | Yes generates the ONM settings (`settings.json`) from the simplified circuit, the merged priorities (6. and 10.) and the Microgrid Tagging file (7.). No uses the Settings file instead; if none is stored, the settings are generated anyway. |
-| **Settings (.json file)** (stored as `input_settings.json`, named in `settingsDataFileName`; name shown in `settingsFileName`) | none | A settings file in the PowerModelsONM [input-settings schema](https://github.com/lanl-ansi/PowerModelsONM.jl/blob/main/schemas/input-settings.schema.json), used as it is: the merged priorities and Microgrid Tagging file are not applied to it, though the priorities still weight the results (23. and 25.). The `microgrid_id` of each of its buses sets the microgrids in the results. Example: `iowa240_dwp_22.settings.json` in `omf/static/testFiles`. |
+| **Settings (.json file)** (stored as `input_settings.json`, named in `settingsDataFileName`; name shown in `settingsFileName`) | none | A settings file in the PowerModelsONM [input-settings schema](https://github.com/lanl-ansi/PowerModelsONM.jl/blob/main/schemas/input-settings.schema.json), with the solver options described above. The merged priorities and Microgrid Tagging file are not applied to it, though the priorities still weight the results (23. and 25.). The `microgrid_id` of each of its buses sets the microgrids in the results. Example: `omf/static/examples/restoration/iowa-240/iowa-240-restoration-settings.json`. |
 | **Cached Output?** (`useCache`) | No | Yes uses the Cached Output file as ONM's result and does not run ONM, so the Event Information file (4.) and Solution Fidelity (5.) are not used and an Event Information file is not needed. If no Cached Output file is stored, ONM runs. |
-| **Cached Output (.json file)** (stored as `input_output.json`, named in `outputDataFileName`; name shown in `outputFileName`) | none | A PowerModelsONM output file for this feeder and settings, copied to `output.json`. The model reads its "Simulation time steps" (at least two consecutive hourly samples, with one device action record and one power flow record per sample), "Generator profiles", "Voltages", "Load served", "Storage SOC (%)", "Device action timeline" and "Powerflow output". An output without "Total load (%)" in "Load served", such as the example, gives a Demand Served graph (14.) without the % Total Demand Served line. Example: `iowa240_dwp_22.output.json` in `omf/static/testFiles`, a 2021 ONM output for the feeder `iowa240_dwp_22.dss.omd` with the example settings. |
+| **Cached Output (.json file)** (stored as `input_output.json`, named in `outputDataFileName`; name shown in `outputFileName`) | none | A PowerModelsONM output file for this feeder and settings, copied to `output.json`. The model reads its "Simulation time steps" (at least two consecutive hourly samples, with one device action record and one power flow record per sample), "Generator profiles", "Voltages", "Load served", "Storage SOC (%)", "Device action timeline" and "Powerflow output". Each displayed voltage or load-served series must have one reading per simulation hour. An output without "Total load (%)" in "Load served", such as the example, gives a Demand Served graph (14.) without the % Total Demand Served line. Example: `omf/static/examples/restoration/iowa-240/results/iowa-240-restoration-2021-09-17.json`, a 2021 ONM output for the feeder `iowa-240-nine-switches.dss.omd` with the example settings. |
 
 _Utility Outage Cost_
 
@@ -149,6 +159,7 @@ _Utility Outage Cost_
 15. A graph of customer outage plots, illustrating estimated outage costs for each load with respect to total outage duration.
 
     * Outage cost curves for each load are estimated by interpolating data from [this analysis](https://eta-publications.lbl.gov/sites/default/files/lbnl-54365.pdf) by Lawton et al. to match the curve associated with the average kW of that load during the simulation. 
+    * Interpolation is linear between average kW levels. Above the highest available level the report uses the last curve (100 kW residential, 5,000 kW commercial). The 5,000 kW three-hour value is an estimate halfway between the two- and four-hour values, or $160,000 before adjustments.
     * That estimated outage cost curve is then scaled based on business type and season using data from that same analysis and subsequently adjusted for inflation from the time that data was collected (a fixed factor of 1.78).
     * Outage duration for a load is the number of hours it is shed during the simulation.
     * Each interruption is priced separately. Costs accumulate across restorations and subsequent interruptions, with each individual interruption capped at 25 hours of survey data.
@@ -220,7 +231,7 @@ With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, wi
 
 27. A timeline of device actions taken during the simulation period for loads, switches, batteries, and generators. Actions include load shed, load pickup, switch opening, switch closing, battery control, and generator control.
     * Columns: Device, Time, Action, Before, After. Before and After are open/closed for switches, online/offline for loads, and the real power setpoint in kW for generators and batteries.
-    * A Generator Control or Battery Control action is recorded when the device's real power setpoint changes by more than 50% from the previous time step.
+    * A Generator Control or Battery Control action is recorded when the device's real power setpoint changes by more than 50% from the previous time step. As on the generation plots, an absent generator or battery contributes zero kW. A switch omitted from a step retains its last state, with switches assumed closed before their first observation.
 
 28. An outage map and time slider that allow users to visualize the device actions taken during the simulation that are detailed in the table in 27. 
     * <u>Map Key:</u> A base feeder map is drawn with black lines and grey nodes. As device actions are taken, those lines and nodes are drawn over in color to indicate the action taken. 
@@ -249,7 +260,7 @@ With **Utility Outage Cost** set to Yes, a Utility Outage Cost table follows, wi
 
 ### Saved microgridControl models
 
-microgridControl is now an alias of restoration. A saved microgridControl model opens as a restoration model with its feeder, file names and options, Use LCI set to No and Utility Outage Cost set to Yes. Its next run stores the file text it saved as `input_event.json`, `input_settings.json`, `input_output.json`, `input_loadPriority.json` and `input_microgridTagging.json` (and `input_customer.csv` if it had a customer file), and makes it a restoration model. Its results come from restoration's code: microgridControl's voltages, demand served, generator kW, customers, outage durations and Utility Outage Cost table, with these differences:
+A saved microgridControl model opens in restoration with its feeder, file names and options, Use LCI set to No and Utility Outage Cost set to Yes. Its next run stores the file text it saved as `input_event.json`, `input_settings.json`, `input_output.json`, `input_loadPriority.json` and `input_microgridTagging.json` (and `input_customer.csv` if it had a customer file), and makes it a restoration model. Its results come from restoration's code: microgridControl's voltages, demand served, generator kW, customers, outage durations and Utility Outage Cost table, with these differences:
 * Customer outage costs are in restoration's dollars (x 1.78 instead of x 1.21), and each customer's cost curve runs to its outage duration instead of 8 hours.
 * The Timeline counts time steps from 1 instead of 0, records the first time step's switch, generator and battery actions, and records Load Shed and Load Pickup without microgridControl's alternation between them while a load stays shed.
 * The graphs start at hour 1, as the Timeline does. microgridControl's started at ONM's first time step, which is 1 in the example cached output but 0 in later ONM outputs.
@@ -262,6 +273,7 @@ microgridControl is now an alias of restoration. A saved microgridControl model 
 * Customer outage costs are capped at 25 hours per interruption. The Customer Outage Plots title flags longer interruptions.
 * Daily profiles must supply one point per hour. The report rejects other intervals.
 * Loads without a daily loadshape use their fixed kW.
+* ONM can only apply switch events to switches present in the feeder. The example event file also covers the older Iowa feeder. The Florida example omits three tie switches (`cb_102`, `cb_204` and `cb_303`), so ONM skips their six event records.
 * Generating settings or running the optimization requires PowerModelsONM. A study with both stored settings and cached output can be replayed without Julia or ONM.
 * Labor is charged for the full simulation. Lost sales use each load’s actual outage hours.
 * LCI values are relative to the feeder analyzed in resilientCommunity.

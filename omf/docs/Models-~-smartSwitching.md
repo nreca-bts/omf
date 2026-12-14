@@ -1,8 +1,8 @@
 ## Introduction
 
-The smartSwitching model estimates how much a feeder's reliability changes when one existing line segment is replaced by a recloser. It simulates about a year of faults on the feeder twice in GridLAB-D, once without and once with the new recloser, and compares SAIDI, SAIFI and MAIFI along with a simple outage-cost roll-up.
+The smartSwitching model estimates how much a feeder's reliability changes when one existing line segment is replaced by a recloser. It evaluates a year of faults on the feeder twice, once without and once with the new recloser, and compares SAIDI, SAIFI and MAIFI along with a simple outage-cost roll-up.
 
-It is meant for planners screening a candidate recloser location. Faults can be generated randomly from probability distributions, or replayed from a CSV of outage records. The simulation uses the GridLAB-D powerflow and reliability modules (`eventgen`, `fault_check`, `metrics` and `power_metrics` objects). Post-processing is done in Python, and the charts are drawn with Plotly and matplotlib.
+It is meant for planners screening a candidate recloser location. Faults can be generated randomly from probability distributions, or replayed from a CSV of outage records. The default simulation uses the GridLAB-D powerflow and reliability modules (`eventgen`, `fault_check`, `metrics` and `power_metrics` objects). Alternatively, **OpenDSS snapshots** evaluates the same events independently using a converted GridLAB-D feeder. Post-processing is done in Python, and the charts are drawn with Plotly and matplotlib.
 
 ## Walkthrough
 
@@ -13,7 +13,7 @@ Choose smartSwitching from the New Model menu and give the model a name. The def
 - **Feeder:** the IEEE 37-node fault test feeder, `omf/static/publicFeeders/ieee37nodeFaultTester.omd`. It has 35 underground lines, one transformer and 26 loads. It has no meters, so the model adds one meter to each of the 25 loads that have no parent, and GridLAB-D reports 25 customers.
 - **Candidate recloser:** the line `node709-708`.
 - **Faults:** random three-phase-to-ground (`TLG`) faults on the underground lines over one simulated year starting 2000-01-01.
-- **Outage file:** `omf/static/testFiles/smartswitch_outagesNew5.csv`, stored in the model as `input_outage.csv`. It is used only when Generate Random Faults? is set to No.
+- **Outage file:** `omf/static/examples/reliability/ieee-37-outages.csv`, stored in the model as `input_outage.csv`. It is used only when Generate Random Faults? is set to No.
 
 Click **Run Model**. On the default feeder the run takes a few seconds. Each run draws a new random seed, so results change from run to run.
 
@@ -24,7 +24,8 @@ All inputs are under **Model Specifications**.
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `ieee37nodeFaultTester` | - | The feeder, edited in the OMF feeder editor. The model converts it to GridLAB-D format. It must contain meters, triplex meters or parent-less loads, which become the customers. |
-| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; name shown in `outageFileName`) | `smartswitch_outagesNew5.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
+| Outage simulation (`reliabilityEngine`) | GridLAB-D | - | Choose GridLAB-D for a chronological study or OpenDSS for independent power flows with the same reliability and cost formulas. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; name shown in `outageFileName`) | `ieee-37-outages.csv` | - | Outage records to replay when Generate Random Faults? is No. Ignored otherwise. See Input file formats. |
 | Generate Random Faults? (`generateRandomFaults`) | Yes (`True`) | - | Yes: generate random faults from the distributions below. No: replay the outages in the CSV file. In that case the distribution inputs, Line for Faults and Maximum Fault Length are not used for the simulation. |
 | Line for Faults (`lineTypeForFaults`) | Underground Lines (`underground_line`) | - | The class of line that random faults can hit: Underground Lines, Overhead Lines or Triplex Lines. Random mode only. |
 | Recloser Location (`recloserLocation`) | `node709-708` | - | Exact name of an existing line in the feeder. In the with-recloser run, that line is removed and replaced by a recloser with the same from node, to node and phases. |
@@ -39,7 +40,7 @@ All inputs are under **Model Specifications**.
 | Energy Price (`kwh_cost`) | 1 | $/kWh | Revenue per kWh of interrupted sales. |
 | Restoration Cost (`restoration_cost`) | 1 | $ per second of outage | Multiplied by the total outage duration in seconds. |
 | Average Hardware Cost (`average_hardware_cost`) | 1 | $ per outage event | Multiplied by the number of outage events. |
-| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The study covers one year. The simulation continues for one extra week so late faults can finish. In random mode, a longer Maximum Fault Length extends this extra time to that limit. |
+| Simulation Start Time (`simTime`) | `2000-01-01 0:00:00` | date and time | Start of the simulation. The study covers one year. The simulation continues for one extra week so late faults can finish. A longer Maximum Fault Length in random mode or a later restoration in CSV mode extends the simulation to cover those events. |
 | Fault type (`faultType`) | `TLG` | - | GridLAB-D fault type applied to every event, for example `SLG-A`, `DLG-AB`, `LL-BC`, `TLG` or `OC-A`. This is a free-text field. The same codes are listed in the Fault Type Filter of the [outageCost](Models-~-outageCost.md) model. |
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 60 | seconds | Events longer than this count as sustained interruptions (SAIDI, SAIFI). Events at or below it count as momentary interruptions (MAIFI). |
 
@@ -53,9 +54,9 @@ Enter nonnegative values for the prices, customer load and sustained outage thre
 - `Finish`: outage end, `YYYY-MM-DD HH:MM:SS`.
 - `Location`: the point where the fault occurred, written as `longitude latitude` separated by a space. The coordinates must be in the same coordinate system that OMF uses to display the feeder. The point must lie on the straight segment between a line's two end nodes, within a tolerance of 1e-9.
 
-Each row is matched to the line it lies on, then replayed as a manual GridLAB-D outage on that line. Events must fall inside the simulated period that starts at Simulation Start Time.
+If the feeder has no coordinates, omit the `Location` column and use `Object Name` with the exact line name, including any leading zeros. When `Location` is present, each row is matched to the line it lies on. Only outages starting at or after Simulation Start Time and before the first anniversary are replayed. Their full durations count, including time after the anniversary. Enter timestamps on a uniform clock without daylight saving changes. GridLAB-D uses UTC0 to preserve the supplied times and elapsed seconds in the reports.
 
-Example (first rows of `omf/static/testFiles/smartswitch_outagesNew5.csv`, which has 477 events in 2000; the long `Meters Affected` column is shortened here):
+Example (first rows of `omf/static/examples/reliability/ieee-37-outages.csv`, which has 477 events in 2000; the long `Meters Affected` column is shortened here):
 
 ```
 Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Name,Inducing Object,Protective Device,Desired Fault type,Implemented Fault Type,Number customers affected,Secondary number of customers affected,Location,Meters Affected,Cause
@@ -88,14 +89,28 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 **Outage Timeline.** The stacked bars group events in the with-recloser run by the day of year they end. January 1 is day 1. In a leap year December 31 is day 366. Each segment gives the event duration in seconds.
 
-**Raw output files.** These include the GridLAB-D reliability report `Metrics_Output.csv` (the event log of the last run), `costStatsCalc.html`, `feeder_chart.png`, the generated `.glm` files, and voltage, current and device-state recorder files.
+**Raw output files.** OpenDSS writes `noRecl_events.csv` and `recl_events.csv` with start and finish times, affected customer counts and protective devices. Both modes save `costStatsCalc.html` and `feeder_chart.png`. GridLAB-D outputs also include the reliability report `Metrics_Output.csv` (the event log of the last run), the generated `.glm` files, and voltage, current and device-state recorder files.
 
 ## Methodology
+
+### OpenDSS snapshots
+
+The input remains a GridLAB-D feeder. The OpenDSS option uses OMF’s voltageDrop converter and radial protection logic. Each scenario starts from an intact network. The modified feeder replaces the selected line with a recloser. The same events are evaluated on both feeders and faults on the replaced line are excluded.
+
+- Supply one swing bus and radial lines directed away from it. OpenDSS handles faults on overhead and underground lines. Use GridLAB-D for triplex faults. Protective devices are selected by topology. A fuse’s specified replacement time extends the interruption.
+- Each distinct fault location is solved once per scenario. A complete source trip leaves no energized buses. Other cases use the remaining live phases in OpenDSS. A customer counts as interrupted if service drops from above 1 volt to at most 1 volt on at least one required phase or split-phase leg.
+- Random mode samples the input distributions per line using a new random generator each run. Waiting and restoration times round to whole seconds with a minimum of one second. The maximum length applies to generated restorations before any fuse replacement. A study with more than 100,000 generated events stops with a message.
+- The recorded IEEE 37 example has 472 eligible events. For these events both engines return SAIDI of 0.30667 hours without the recloser and 0.28498 with it, SAIFI of 8 and 7.36, and MAIFI of 464 and 367.36 respectively.
+- Snapshots reset service between events. Overlapping faults, protection state carried between events and random sequences can differ from GridLAB-D. The original chronological method remains the default.
+
+### GridLAB-D reliability and shared reporting
+
+On a two-wire delta load, the model connects its synthetic meter to the two supply conductors on an unloaded sensing branch. This allows GridLAB-D to register restoration when the conductors regain voltage. For example, a three-phase fault on IEEE 13 line `overhead_line6` followed the next day by a one-minute fault on `overhead_line11` interrupts nine customers each time. Replacing `overhead_line4` with a recloser reduces the first count to six. Both engines give these counts.
 
 1. **Feeder preparation.** The model converts the feeder `.omd` to a GridLAB-D `.glm`. It adds a meter (group `METERTEST`) to every load with no parent, and puts every meter and triplex meter in that group, which defines the customers. Weather and schedule objects are removed. It adds the GridLAB-D reliability module (`maximum_event_length` 18000 s or the selected maximum in random mode, whichever is longer), a `metrics` object (SAIFI, SAIDI, CAIDI, ASAI, MAIFI; `report_interval` 1 yr), a `power_metrics` object (1 h base) and a `fault_check` object (`strictly_radial` true). Only faults starting in the study year count toward the comparison.
 2. **Random-fault mode, Run A (no recloser).** An `eventgen` object targets every object of the chosen line class with the chosen fault type, distributions, parameters and Maximum Fault Length. A random seed between 1 and 999 is set for each model run.
 3. **Random-fault mode, Run B (with recloser).** The line named in Recloser Location is replaced by a `recloser` object with `retry_time` 1 s and `max_number_of_tries` 3. Every Run A event that was not on that line is replayed as a manual `eventgen` outage with the same line, start and finish. If there are no eligible faults, the model skips the replay and reports zero interruptions in both scenarios.
-4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row is required. Run A is simulated without the recloser and Run B with it.
+4. **CSV mode.** Each CSV row is mapped to a line by its Location. Each row outside the recloser line becomes a manual `eventgen` outage. At least one such row in the study year is required. Run A is simulated without the recloser and Run B with it. Both runs use the same event order and random seed so faults such as SLG-X select the same phases.
 5. **Indices.** For each run, the model reads events starting in the study year across all report blocks of `Metrics_Output.csv`. N is the "Number of customers" reported by GridLAB-D. Events on the recloser line are excluded. Duration is finish minus start, in seconds.
    - SAIDI = sum over sustained events of (duration in hours x customers affected) / N
    - SAIFI = sum over sustained events of customers affected / N

@@ -183,17 +183,23 @@ def _dss_to_clean_via_save_toBeTested(dss_file, clean_out_path, add_pf_syntax=Tr
 	Updated function for OpenDSS v1.7.4 which does everything differently from earlier versions...
 	Converts raw OpenDSS circuit definition files to the *.clean.dss syntax required by OMF.
 	This version uses the opendss save functionality to better preserve dss syntax.'''
-	# Execute opendss's save command reliably on a circuit. opendssdirect fails at this.
-	import os, re, shutil, subprocess
-	dirname = os.path.dirname(dss_file)
+	import shutil, subprocess, sys
+	dirname = os.path.dirname(os.path.abspath(dss_file))
 	shutil.rmtree(f'{dirname}/SAVED_DSS', ignore_errors=True)
-	# Make a dss file that can reliably save a dang circuit.
-	contents = open(dss_file,'r').read()
-	contents += '\nsave circuit dir=SAVED_DSS'
+	with open(dss_file) as source:
+		contents = source.read()
 	with open(f'{dirname}/saver.dss','w') as saver_file:
-		saver_file.write(contents)
-	# Run that saver file.
-	subprocess.run(['opendsscmd', 'saver.dss'], cwd=dirname)
+		saver_file.write(contents + '\nsave circuit dir=SAVED_DSS\n')
+	# Keep the active circuit and working directory isolated from the rest of OMF.
+	# OpenDSSDirect is installed with OMF, whereas opendsscmd requires a separate install.
+	# Import the solver outside the study directory, which can contain uploaded files.
+	subprocess.run([sys.executable, '-c',
+		'import os, sys, opendssdirect as dss\n'
+		'os.chdir(sys.argv[1])\n'
+		'dss.Basic.AllowDOScmd(False)\n'
+		'dss.Basic.AllowEditor(False)\n'
+		'dss.Text.Command("redirect saver.dss")', dirname],
+		cwd=os.path.dirname(__file__), check=True)
 	dss_folder_path = f'{dirname}/SAVED_DSS'
 	# Get the object file paths
 	ob_files = os.listdir(f'{dss_folder_path}')
@@ -375,19 +381,24 @@ def dssToTree(pathToDssOrString, is_path=True):
 	return tree
 
 
+def dssLines(treeObject):
+	"""Yield circuit commands in execution order, quoting object names that contain spaces."""
+	for ob in treeObject:
+		fields = [ob['!CMD']]
+		for key, value in ob.items():
+			if key == '!TEST':
+				fields.append(value)
+			elif not key.startswith('!'):
+				if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+					value = _dss_name(value)
+				fields.append(f'{key}={value}')
+		yield ' '.join(fields) + '\n'
+
+
 def treeToDss(treeObject, outputPath):
-	"""Write circuit commands in execution order, quoting object names that contain spaces."""
+	"""Write a circuit to a native OpenDSS file."""
 	with open(outputPath, 'w') as outFile:
-		for ob in treeObject:
-			fields = [ob['!CMD']]
-			for key, value in ob.items():
-				if key == '!TEST':
-					fields.append(value)
-				elif not key.startswith('!'):
-					if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
-						value = _dss_name(value)
-					fields.append(f'{key}={value}')
-			outFile.write(' '.join(fields) + '\n')
+		outFile.writelines(dssLines(treeObject))
 
 
 def _treeToDss_toBeTested(treeObject, outputPath):
@@ -417,6 +428,11 @@ def _extend_with_exc(from_d, to_d, exclude_list):
 	''' Add all items in from_d to to_d that aren't in exclude_list. '''
 	good_items = {k: from_d[k] for k in from_d if k not in exclude_list}
 	to_d.update(good_items)
+
+def _busConnections(value):
+	"""Read a DSS bus array without splitting quoted bus names at spaces or commas."""
+	return re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", value.strip('[]() '))
+
 
 def _splitBus(connection):
 	"""Keep the optional node suffix intact, including an explicit grounded neutral."""
@@ -462,8 +478,7 @@ def evilDssTreeToGldTree(dssTree):
 					_extend_with_exc(ob, stuff, ['object','bus1','bus2','!CMD'])
 				elif 'buses' in ob:
 					#transformer-like object.
-					bb = ob['buses']
-					bb = re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", bb.strip('[]() '))
+					bb = _busConnections(ob['buses'])
 					b1 = bb[0]
 					fro, froCode = _splitBus(b1)
 					b2 = bb[1]

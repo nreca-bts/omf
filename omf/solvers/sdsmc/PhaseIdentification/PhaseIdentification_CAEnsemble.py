@@ -158,6 +158,8 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
         raise ValueError("Each recorded phase in row 2 must be 1, 2 or 3.")
     phaseLabelsErrors = labels.to_numpy(dtype=int).reshape(1, -1)
     voltageInputCust = raw_data.iloc[1:].to_numpy(dtype=float)
+    # Outage zeros skew the nominal voltage estimate before bad-data filtering.
+    voltageInputCust = np.where(voltageInputCust == 0, np.nan, voltageInputCust)
     windowSize = 384 if windowSize == 'default' else int(windowSize)
     if not 1 <= windowSize < len(voltageInputCust):
         raise ValueError("Window size must be positive and less than the number of voltage readings per meter.")
@@ -234,6 +236,19 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     # In the case where phase labels are unavailable or believed to be highly innacurate, some other method of final phase prediction must be used.
     predictedPhases = PIUtils.CalcPredictedPhaseNoLabels(finalClusterLabels, clusteredPhaseLabels,clusteredIDs)
 
+    # Report tied clusters as unavailable. Keep them out of changes, the
+    # accuracy denominator and the comparison groups for confidence scores.
+    assigned = predictedPhases[0] != -99
+    if not assigned.all():
+        noVotesIDs.extend(clusteredIDs[~assigned])
+        clusteredIDs = clusteredIDs[assigned]
+        finalClusterLabels = finalClusterLabels[assigned]
+        caMatrix = caMatrix[np.ix_(assigned, assigned)]
+        predictedPhases = predictedPhases[:, assigned]
+        clusteredPhaseLabels = clusteredPhaseLabels[:, assigned]
+        if useTrueLabelsFlag:
+            clusteredTruePhaseLabels = clusteredTruePhaseLabels[:, assigned]
+
     # This shows how many of the predicted phase labels are different from the original phase labels
     diffIndices = np.where(predictedPhases!=clusteredPhaseLabels)[1]
 
@@ -243,8 +258,9 @@ def run( mainInputData_AMI: str, phaseLabelsTrue_csv: str, numPhases_csv: str, s
     print('There are ' + str(len(noVotesIndex)) + ' customers without a usable clustering window')
     print('')
 
+    print(f'{np.count_nonzero(~assigned)} customers were in clusters with tied phase votes.')
     # If the ground-truth labels are available, this will calculate a true accuracy
-    if useTrueLabelsFlag:
+    if useTrueLabelsFlag and len(clusteredIDs):
         accuracy, incorrectCustCount = PIUtils.CalcAccuracyPredwGroundTruth(predictedPhases, clusteredTruePhaseLabels,clusteredIDs)
         accuracy = accuracy*100
 

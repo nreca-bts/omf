@@ -1,7 +1,7 @@
 """Download an hourly weather history or forecast and export it as a one-column CSV."""
 import csv, json, math, shutil
 from os.path import isdir, join as pJoin
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from datetime import timedelta, datetime, timezone

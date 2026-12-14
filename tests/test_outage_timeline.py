@@ -29,3 +29,8 @@ class OutageTimelineTests(unittest.TestCase):
         self.assertEqual(sum(chart['data'][0]['y']), 300)
         self.assertEqual(self.timeline([])['data'], [])
         self.assertIsNone(outageCost._timeline(pd.DataFrame()))
+
+    def test_bad_times_without_meter_data_cannot_make_negative_bars(self):
+        for finish in ('', '2024-12-01 00:00:00'):
+            with self.subTest(finish=finish), self.assertRaisesRegex(ValueError, 'finish at or after'):
+                self.timeline([('2024-12-01 01:00:00', finish)])

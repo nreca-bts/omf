@@ -6,7 +6,7 @@
 		td {padding:2px; text-align: center;border-top: 1px solid #ccc;}
 		th {padding:2px; text-align: center}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 </script>
 </head>
 <body>
@@ -94,7 +94,7 @@
 		<div id="predictedPhases" class="tightContent">
 			{% if allOutputDataDict.classifiedCount is defined %}
 			<p>{{ allOutputDataDict.classifiedCount }} classified meters, {{ allOutputDataDict.changedCount }} proposed changes.
-				{{ allOutputDataDict.unclassifiedCount }} meters lacked enough data for a prediction (N/A).</p>
+				{{ allOutputDataDict.unclassifiedCount }} meters lacked a usable window or had tied phase votes (N/A).</p>
 			{% endif %}
 			<table style="width:100%">
 				<tr>

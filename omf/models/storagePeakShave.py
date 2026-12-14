@@ -14,7 +14,7 @@ replaces the storageDeferral model, calculates the amount of energy storage capa
 needed to keep the load on a substation transformer or line under a user-defined limit.
 """
 
-import json, shutil
+import json, os, shutil, tempfile
 from math import ceil, fsum, inf, isfinite
 from datetime import datetime as dt, timedelta
 import pulp
@@ -25,7 +25,7 @@ import numpy as np
 from scipy import sparse
 from scipy.optimize import linprog
 
-from omf import forecast as fc
+from omf.solvers import forecast as fc
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -64,16 +64,19 @@ def heat(l, alpha=.10):
 def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=None):
 	"""Limit forecast peaks using the energy carried in and actual grid recharge."""
 	initial = CAPACITY if initial is None else initial
-	model = pulp.LpProblem("Daily_peak", pulp.LpMinimize)
-	peak = pulp.LpVariable("Peak", lowBound=0)
-	model += peak
+	# CBC writes eight significant digits. Reporting an absolute peak can
+	# round away a small reduction or exhaust the battery before the last hour.
+	baseline = max(0, max(day_load))
+	model = pulp.LpProblem("Daily_peak", pulp.LpMaximize)
+	reduction = pulp.LpVariable("Reduction", lowBound=0, upBound=baseline)
+	model += reduction
 	stored = initial
 	for i, load in enumerate(day_load):
 		charge = pulp.LpVariable(f"Charge_{i}", 0, chargeRate)
 		discharge = pulp.LpVariable(f"Discharge_{i}", 0, RATING)
 		end = pulp.LpVariable(f"Energy_{i}", 0, CAPACITY)
 		model += end == stored + battEff * charge - discharge
-		model += peak >= load + charge - discharge
+		model += reduction <= (baseline - load) - charge + discharge
 		stored = end
 	if model.solve(pulp.PULP_CBC_CMD(msg=False)) != pulp.LpStatusOptimal:
 		raise ValueError('Could not solve the daily storage dispatch.')
@@ -83,12 +86,24 @@ def pulp24hrBattery(day_load, RATING, CAPACITY, battEff, chargeRate=0, initial=N
 	power, energy = [], []
 	stored = initial
 	for load in day_load:
-		headroom = peak.varValue - load
+		headroom = (baseline - load) - reduction.varValue
 		change = min(headroom, chargeRate, (CAPACITY - stored) / battEff) if headroom > 0 else max(headroom, -RATING, -stored)
 		stored += change * battEff if change > 0 else change
 		power.append(change)
 		energy.append(stored)
 	return power, energy
+
+def _hourlyCurve(path, label):
+	"""Read aligned values without dropping an hour or coercing every command to text."""
+	message = f'{label} requires 8760 rows with one finite number per row.'
+	try:
+		data = pd.read_csv(path, header=None, skip_blank_lines=False, dtype=float).to_numpy()
+	except ValueError as exc:
+		raise ValueError(message) from exc
+	if data.shape != (8760, 1) or not np.isfinite(data).all():
+		raise ValueError(message)
+	return data[:, 0].tolist()
+
 
 def work(modelDir, inputDict):
 	''' Model processing done here. '''
@@ -106,7 +121,10 @@ def work(modelDir, inputDict):
 	# Prediction applies AC round-trip losses on charge. Saved storageDeferral models that lack them used 92%.
 	inverterEfficiency = float(inputDict.get('inverterEfficiency', 92)) / 100.0
 	# Note: inverterEfficiency is squared to get round trip efficiency.
-	battEff = float(inputDict.get('batteryEfficiency', 92)) / 100.0 * (inverterEfficiency ** 2)
+	batteryEfficiency = float(inputDict.get('batteryEfficiency', 92)) / 100.0
+	if not (0 < batteryEfficiency <= 1 and 0 < inverterEfficiency <= 1):
+		raise ValueError('Both battery and inverter efficiencies must be above 0% and at most 100%.')
+	battEff = batteryEfficiency * (inverterEfficiency ** 2)
 	if batteryCycleLife <= 0 or not 0 < dodFactor <= 1 or not 0 < cellCapacity < inf:
 		raise ValueError('Use positive unit capacity and cycle life, and a depth of discharge above 0% and at most 100%.')
 	if not (0 <= chargeRate < inf and 0 <= dischargeRate < inf):
@@ -118,14 +136,19 @@ def work(modelDir, inputDict):
 		demand, predictions, dates = _prediction(modelDir, inputDict, out)
 	else:
 		dates = [dt(2011, 1, 1) + timedelta(hours=x) for x in range(8760)]
-		demand = csvValidateAndLoad(pJoin(modelDir, inputDict['demandCurveDataFileName']), header=None, ignore_nans=False)[0]
+		demand = _hourlyCurve(pJoin(modelDir, inputDict['demandCurveDataFileName']), 'Demand Curve')
 	if mode == 'arbitrage':
-		prices = csvValidateAndLoad(pJoin(modelDir, inputDict['priceCurveDataFileName']), header=None, ignore_nans=False)[0]
+		prices = _hourlyCurve(pJoin(modelDir, inputDict['priceCurveDataFileName']), 'Price Curve')
 
-	dc = [{'power': load, 'month': date.month -1, 'hour': date.hour} for load, date in zip(demand, dates)]
+	# A rolling forecast can include parts of the same calendar month a year apart.
+	periods = list(dict.fromkeys((d.year, d.month) for d in dates))
+	if dispatch == 'prediction':
+		out['billingMonths'] = [dt(year, month, 1).strftime('%b %Y') for year, month in periods]
+	monthIndex = {period: i for i, period in enumerate(periods)}
+	dc = [{'power': load, 'month': monthIndex[date.year, date.month], 'hour': date.hour}
+		for load, date in zip(demand, dates)]
 
-	# list of 12 lists of monthly demands
-	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(12)]
+	demandByMonth = [[t['power'] for t in dc if t['month']==x] for x in range(len(periods))]
 	monthlyPeakDemand = [max(0, max(loads)) for loads in demandByMonth]
 	if mode == 'deferral':
 		# Assume unity power factor when converting the MVA limit to kW.
@@ -178,7 +201,9 @@ def work(modelDir, inputDict):
 		window = (end - start) % 24
 		_dispatch(dc, [-inf if (r['hour'] - start) % 24 <= window else inf for r in dc], battCapacity, battCharge, battDischarge, battEff)
 	elif dispatch == 'customDispatch':
-		customDispatch = csvValidateAndLoad(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), header=None, ignore_nans=False)[0]
+		customDispatch = _hourlyCurve(pJoin(modelDir, inputDict['customDispatchStrategyDataFileName']), 'Custom Dispatch')
+		if any(c not in (0, 1) for c in customDispatch):
+			raise ValueError('Custom Dispatch must have a 0 or 1 for each hour.')
 		# Discharge if there is a 1 in the dispatch strategy csv, otherwise charge the battery.
 		_dispatch(dc, [-inf if c == 1 else inf for c in customDispatch], battCapacity, battCharge, battDischarge, battEff)
 
@@ -209,7 +234,7 @@ def work(modelDir, inputDict):
 		out['LCOE'] = sum(out['costToRecharge']) / discharged + capitalPerKwh if discharged else None
 	else:
 		demandCharge, retailCost = [float(inputDict[x]) for x in ('demandCharge', 'retailCost')]
-		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(12)]
+		netByMonth = [[t['netpower'] for t in dc if t['month']==x] for x in range(len(periods))]
 		monthlyPeakNet = [max(0, max(net)) for net in netByMonth]
 		ps = [h-s for h, s in zip(monthlyPeakDemand, monthlyPeakNet)]
 
@@ -357,6 +382,14 @@ def _cashFlow(out, yearlyBenefit, capitalCost, projYears, discountRate):
 	out['NPV'] = npv(discountRate, cashFlowCurve)
 	out['SPP'] = capitalCost/yearlyBenefit if yearlyBenefit > 0 else None
 
+def _publishNetwork(path, target):
+	"""Record the input scaling used for training before replacing an earlier export."""
+	import h5py
+	with h5py.File(path, 'r+') as archive:
+		archive.attrs['omf_training_only_scaling'] = True
+	os.replace(path, target)
+
+
 def _prediction(modelDir, ind, out):
 	"""Forecast the last 365 days and keep actual loads for billing and reporting."""
 	df = pd.read_csv(pJoin(modelDir, ind['histCurveDataFileName']), skipinitialspace=True)
@@ -379,14 +412,33 @@ def _prediction(modelDir, ind, out):
 		if not all(map(isfinite, df[key])):
 			raise ValueError('Use finite loads and temperatures for Prediction.')
 
-	features, load = fc.makeUsefulDf(df)
-	model = None
-	if ind['newModel'] != 'True':
+	def validate(predictions, error):
+		if len(predictions) != 8760 or not all(map(isfinite, predictions)):
+			raise ValueError('Prediction must produce 8,760 finite hourly loads.')
+		if not all(isfinite(error[part]) for part in ('train', 'test')):
+			raise ValueError('Prediction needs nonzero readings in both training and test data to measure accuracy.')
+
+	if ind['newModel'] == 'True':
+		epochs = int(str(ind['epochs']))
+		if epochs < 1:
+			raise ValueError('Use at least one epoch to train the storage forecast.')
+		features, load = fc.backtest_features(df)
+		with tempfile.TemporaryDirectory(dir=modelDir) as folder:
+			path = pJoin(folder, 'neural_net_model.h5')
+			predictions, error = fc.neural_net_predictions(features, load, epochs=epochs, save_file=path)
+			validate(predictions, error)
+			_publishNetwork(path, pJoin(modelDir, 'neural_net_model.h5'))
+	else:
+		import h5py
 		from tensorflow import keras
 		from filecmp import cmp
 		path = pJoin(modelDir, ind['modelDataFileName'])
+		# Unmarked networks (including NCENT) expect their legacy full-history scaling.
+		with h5py.File(path, 'r') as archive:
+			training_only = archive.attrs.get('omf_training_only_scaling', False)
+		features, load = fc.backtest_features(df) if training_only else fc.makeUsefulDf(df)
 		# Modern Keras cannot deserialize the legacy initializers in the packaged network.
-		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'testFiles', 'NCENT.h5'), shallow=False):
+		if cmp(path, pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'forecasting/north-central-load-model.h5'), shallow=False):
 			model = keras.Sequential([
 				keras.Input(shape=(77,)),
 				*[keras.layers.Dense(77, activation='relu') for _ in range(5)],
@@ -395,17 +447,18 @@ def _prediction(modelDir, ind, out):
 			model.load_weights(path)
 		else:
 			model = keras.models.load_model(path, compile=False)
-	predictions, error = fc.neural_net_predictions(features, load, epochs=int(ind['epochs']), model=model,
-		save_file=pJoin(modelDir, 'neural_net_model.h5') if model is None else None)
-	if len(predictions) != 8760 or not all(map(isfinite, predictions)):
-		raise ValueError('Prediction must produce 8,760 finite hourly loads.')
+		predictions, error = fc.neural_net_predictions(features, load, model=model)
+		validate(predictions, error)
 	out['predictedLoad'] = [p * 1000.0 for p in predictions]
 	out['trainAccuracy'] = round(100 - error['train'], 1)
 	out['testAccuracy'] = round(100 - error['test'], 1)
-	out['startDate'] = dates.iloc[-8760].date().isoformat()
-	return load.iloc[-8760:].tolist(), predictions, dates.iloc[-8760:]
+	study = dates.iloc[-8760:]
+	out['startDate'] = study.iloc[0].date().isoformat()
+	if study.diff().iloc[1:].ne(pd.Timedelta(hours=1)).any():
+		out['timestamps'] = ((study - pd.Timestamp('1970-01-01', tz=study.dt.tz)) // pd.Timedelta(milliseconds=1)).tolist()
+	return load.iloc[-8760:].tolist(), predictions, study
 
-def new(modelDir, **inputs):
+def new(modelDir, demandExample='loads/texas-hourly-demand.csv', **inputs):
 	''' Create a new instance of this model. Returns true on success, false on failure. Keyword arguments replace default inputs. '''
 	defaultInputs = {
 		'mode': 'peakShave',
@@ -418,7 +471,7 @@ def new(modelDir, **inputs):
 		'modelType': modelName,
 		'chargeRate': '5',
 		'demandCurveDataFileName': 'input_demandCurve.csv',
-		'fileName': 'Texas_1yr_Load.csv',
+		'fileName': os.path.basename(demandExample),
 		# 'dispatchStrategy': 'prediction', 
 		'dispatchStrategy': 'optimal', 
 		'cellCost': '7140',
@@ -433,17 +486,17 @@ def new(modelDir, **inputs):
 		'batteryCycleLife': '5000',
 		# required if dispatch strategy is custom
 		'customDispatchStrategyDataFileName': 'input_customDispatchStrategy.csv',
-		'fileNameOther': 'dispatchStrategy.csv',
+		'fileNameOther': 'hourly-dispatch-schedule.csv',
 		# forecast
 		'epochs': '1',
 		'newModel': "False",
 		'modelDataFileName': 'input_model.h5',
-		'modelFileName': 'NCENT.h5',
-		'histFileName': 'Texas_17yr_TempAndLoad.csv',
+		'modelFileName': 'north-central-load-model.h5',
+		'histFileName': 'texas-hourly-load-temperature-2002-2018.csv',
 		'histCurveDataFileName': 'input_histCurve.csv',
 		# arbitrage
 		'priceCurveDataFileName': 'input_priceCurve.csv',
-		'priceFileName': 'priceCurve_Copy.csv',
+		'priceFileName': 'hourly-prices.csv',
 		'chargePriceThreshold': '0.07',
 		'dischargePriceThreshold': '0.15',
 		# deferral
@@ -453,20 +506,19 @@ def new(modelDir, **inputs):
 		'carryingCost': '7',
 		'yearsToReplace': '2',
 		**inputs}
-	# The demand curve is the test file that fileName names, so a test can choose another.
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'demandCurveDataFileName': defaultInputs['fileName'],
-		'customDispatchStrategyDataFileName': 'dispatchStrategy.csv',
-		'modelDataFileName': 'NCENT.h5',
-		'histCurveDataFileName': 'Texas_17yr_TempAndLoad.csv',
-		'priceCurveDataFileName': 'priceCurve_Copy.csv'})
+		'demandCurveDataFileName': demandExample,
+		'customDispatchStrategyDataFileName': 'storage/hourly-dispatch-schedule.csv',
+		'modelDataFileName': 'forecasting/north-central-load-model.h5',
+		'histCurveDataFileName': 'forecasting/texas-hourly-load-temperature-2002-2018.csv',
+		'priceCurveDataFileName': 'storage/hourly-prices.csv'})
 
 @neoMetaModel_test_setup
 def _tests():
 	''' Run the default peak shaving, then the examples that the retired storageArbitrage and storageDeferral models ran by default. '''
 	examples = [('', {}, 'benefitMonthly'),
-		(' Arbitrage', {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'FrankScadaValidCSV_Copy.csv'}, 'benefitNet'),
-		(' Deferral', {'mode': 'deferral', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'fileName': 'negativeDemand.csv', 'transformerThreshold': '6.3'}, 'numOfBatteries')]
+		(' Arbitrage', {'mode': 'arbitrage', 'cellQuantity': '10', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'demandExample': 'scada/frank-demand-2011-hourly.csv'}, 'benefitNet'),
+		(' Deferral', {'mode': 'deferral', 'batteryEfficiency': '92', 'inverterEfficiency': '97.5', 'demandExample': 'storage/negative-demand-deferral.csv', 'transformerThreshold': '6.3'}, 'numOfBatteries')]
 	for suffix, inputs, result in examples:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.

@@ -1,0 +1,28 @@
+{# The public page opens guides. The dashboard offers the same studies through the usual creation flow. #}
+{% from 'studyQuestions.html' import studies %}
+<section class="featuredStudies" aria-labelledby="studiesTitle">
+	{% if modelNames is defined %}
+		<div class="studyHeading">
+			<h1 id="studiesTitle">Start a study</h1>
+			<a href="#savedModels">Saved models &darr;</a>
+		</div>
+		<p>Choose a question to create a model, or open <strong>New Model</strong> for the full list.</p>
+	{% else %}
+		<h1 id="studiesTitle">What is your co-op planning?</h1>
+		<p>Explore an example and see what data you need for each study.</p>
+	{% endif %}
+	<ul>
+		{% for model, question in studies if modelNames is undefined or model in modelNames %}
+			{% set guide = url_for('docs', doc_path='Models-~-' ~ model ~ '.md') %}
+			<li>
+				{% if modelNames is defined %}
+					<button type="button" onclick='createModelName({{ model | tojson }})'>{{ question }}</button>
+					<a href="{{ guide }}">{{ model }} guide</a>
+				{% else %}
+					<a href="{{ guide }}"><span>{{ question }}</span><span>{{ model }} &rarr;</span></a>
+				{% endif %}
+			</li>
+		{% endfor %}
+	</ul>
+	{% if releaseLabel %}<small class="releaseLabel">{{ releaseLabel|e }}</small>{% endif %}
+</section>

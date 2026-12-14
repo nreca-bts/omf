@@ -6,7 +6,7 @@ list of training data as a .csv file and train a machine learning model to deter
 connectivity using support vector machines.
 """
 import json, os, shutil, base64
-from itertools import combinations
+from itertools import combinations, takewhile
 from pathlib import Path
 from os.path import join as pJoin
 import pandas as pd
@@ -29,7 +29,8 @@ hidden = True
 	
 def _coordinates(tree, names):
 	"""Read measured positions by exact ID. Map rendering can invent missing positions."""
-	objects = {str(obj['name']): obj for obj in tree.values() if 'name' in obj}
+	objects = {str(obj.get('name', obj.get('object'))): obj for obj in tree.values()
+		if 'name' in obj or ':' in obj.get('object', '')}
 	rows = []
 	for name in names:
 		try:
@@ -43,10 +44,16 @@ def _coordinates(tree, names):
 	return pd.DataFrame(rows, columns=['node_name', 'coord1', 'coord2'])
 
 
-def _voltages(path, names):
+def _voltages(path, names, aliases=None):
 	"""Align voltage rows to the same node IDs used for the feeder graph."""
 	cols = [f'volt{phase}_{part}' for phase in 'ABC' for part in ('real', 'imag')]
-	data = pd.read_csv(path, dtype=str, keep_default_na=False, usecols=['node_name'] + cols)
+	# A raw GridLAB-D voltdump starts with a timestamp line. Skipping only
+	# leading metadata keeps '#' intact in node identifiers.
+	with open(path, encoding='utf-8-sig') as source:
+		skip = sum(1 for _ in takewhile(lambda line: line.startswith('#'), source))
+	data = pd.read_csv(path, dtype=str, keep_default_na=False, usecols=['node_name'] + cols, skiprows=skip)
+	if aliases:
+		data['node_name'] = data['node_name'].replace(aliases)
 	data = data[data.node_name.isin(names)].set_index('node_name')
 	if data.index.has_duplicates:
 		raise ValueError('Provide one voltage snapshot per feeder node. Duplicate node names found.')
@@ -65,17 +72,25 @@ def _network(pathToOmd, pathToCsv, workDir, useDist, useVolt):
 		raise ValueError('Either voltage or distance data must be used.')
 	with open(pathToOmd) as f:
 		tree = json.load(f)['tree']
-	links = ('underground_line', 'overhead_line', 'triplex_line', 'switch', 'recloser', 'transformer', 'fuse', 'regulator')
-	pairs = [(str(obj['from']), str(obj['to'])) for obj in tree.values()
-		if obj.get('object', '').startswith(links) and 'from' in obj and 'to' in obj
-		and str(obj['from']) != str(obj['to'])]
+	# A numbered terminal can be referenced by either its class:id or its
+	# explicit name. A single endpoint must keep one identity across links.
+	aliases = {obj['object']: str(obj['name']) for obj in tree.values()
+		if ':' in obj.get('object', '') and 'name' in obj}
+	links = {'underground_line', 'overhead_line', 'triplex_line', 'switch', 'recloser',
+		'sectionalizer', 'transformer', 'fuse', 'regulator', 'series_reactor'}
+	pairs = set()
+	for obj in tree.values():
+		if obj.get('object', '').partition(':')[0] in links and 'from' in obj and 'to' in obj:
+			a, b = (aliases.get(str(obj[key]), str(obj[key])) for key in ('from', 'to'))
+			if a != b:
+				pairs.add(tuple(sorted((a, b))))
 	if not pairs:
 		raise ValueError('The feeder must have at least one connection between distinct nodes.')
 	names = sorted({node for edge in pairs for node in edge})
 	index = {name: i for i, name in enumerate(names)}
 	actual = {tuple(sorted((index[a], index[b]))) for a, b in pairs}
 	if workDir:
-		pd.DataFrame(pairs, columns=['first_node', 'second_node']).to_csv(pJoin(workDir, 'connectivity.csv'), index=False)
+		pd.DataFrame(sorted(pairs), columns=['first_node', 'second_node']).to_csv(pJoin(workDir, 'connectivity.csv'), index=False)
 
 	inferred = {}
 	if useDist == 'True':
@@ -85,7 +100,7 @@ def _network(pathToOmd, pathToCsv, workDir, useDist, useVolt):
 			nodes.to_csv(pJoin(workDir, 'nodes1.csv'), index=False)
 		inferred['distance'] = prim(cdist(nodes[['coord1', 'coord2']], nodes[['coord1', 'coord2']]))
 	if useVolt == 'True':
-		volt = _voltages(pathToCsv, names)
+		volt = _voltages(pathToCsv, names, aliases)
 		if workDir:
 			volt.to_csv(pJoin(workDir, 'volt2.csv'), index=False)
 		values = volt.drop(columns='node_name').to_numpy()
@@ -197,6 +212,9 @@ def testingSimple(testPath, pathToCsv, workDir, useDist, useVolt, useSVM=True):
 def _trainingFile(value, suffix):
 	"""Training CSV paths are relative to the OMF package directory."""
 	root = Path(omf.omfDir).resolve()
+	# Older studies copied the bundled training CSV with this literal voltage path.
+	if value == '/static/testFiles/smartswitch_volt1.csv':
+		value = '/static/examples/network-structure/ieee-37-node-voltages.csv'
 	path = (root / value.lstrip('/')).resolve()
 	if not path.is_relative_to(root) or path.suffix.lower() != suffix:
 		raise ValueError(f'Expected a {suffix} training file inside the OMF directory.')
@@ -267,14 +285,14 @@ def new(modelDir):
 		'useDist': 'True',
 		'useVolt': 'True',
 		'useSVM': 'True',
-		'voltageFileName': 'smartswitch_volt1.csv',
+		'voltageFileName': 'ieee-37-node-voltages.csv',
 		'voltageDataFileName': 'input_voltage.csv',
-		'trainingFileName': 'smartswitch_training.csv',
+		'trainingFileName': 'ieee-37-training-pairs.csv',
 		'trainingDataFileName': 'input_training.csv',
 	}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'voltageDataFileName': 'smartswitch_volt1.csv',
-		'trainingDataFileName': 'smartswitch_training.csv'})
+		'voltageDataFileName': 'network-structure/ieee-37-node-voltages.csv',
+		'trainingDataFileName': 'network-structure/ieee-37-training-pairs.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, 'static', 'publicFeeders', defaultInputs['feederName1']+'.omd'), pJoin(modelDir, defaultInputs['feederName1']+'.omd'))
 	except:

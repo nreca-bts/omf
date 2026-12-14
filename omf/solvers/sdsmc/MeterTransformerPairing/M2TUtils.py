@@ -139,7 +139,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
         the final cc.  This is done because are some cases where there
         is odd behavior in the cc in some  individual windows.  Customers who 
         were removed from all windows still have a row/col in the final 
-        returned matrix but the correlation coefficient will be marked as 0.
+        returned matrix. Pairs without a shared window are marked as NaN.
             
             Parameters
             ---------
@@ -196,7 +196,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
             ccRow = ccMatrixAll[custCtr1,custCtr2,:]
             ccRow = ccRow[np.isfinite(ccRow)]
             if len(ccRow) == 0:
-                med = 0
+                med = np.nan
             else:
                 med = np.median(ccRow)
             ccMatrix[custCtr1,custCtr2] = med
@@ -205,7 +205,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
     # Search for customers which received no cc -> ie were removed in all windows
     # I've chosen to leave those entries in the full CC Matrix instead of removing them
     for custCtr in range(0,voltage.shape[1]):
-        if ccMatrix[custCtr, custCtr] == 0:
+        if not np.isfinite(ccMatrix[custCtr, custCtr]):
             noVotesIndex.append(custCtr)
             noVotesIDs.append(custID[custCtr])           
     return ccMatrix,noVotesIndex,noVotesIDs
@@ -419,7 +419,9 @@ def ParamEst_LinearRegression(voltage,pAvg,qAvg,saveFlag=True,savePath=-1):
             ix2 = np.divide(q2,v2)
             
             #Check for all timesteps being eliminated due to NaNs
-            if v1.shape[0] == 0:
+            # Four currents and an intercept need at least six observations
+            # to leave even one residual degree of freedom.
+            if v1.shape[0] < 6:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
                 mseMatrix[custCtr,ctr] = np.inf
@@ -433,6 +435,13 @@ def ParamEst_LinearRegression(voltage,pAvg,qAvg,saveFlag=True,savePath=-1):
                 x[:,2] = ir2 
                 x[:,3] = ix2
                 model = LinearRegression().fit(x,y)
+                # A least-squares solution exists even when the individual
+                # reactances are unidentifiable (e.g. a zero kvar column).
+                if model.rank_ < x.shape[1]:
+                    r2Affinity[custCtr,ctr] = r2Affinity[ctr,custCtr] = -1
+                    mseMatrix[custCtr,ctr] = mseMatrix[ctr,custCtr] = np.inf
+                    ctr += 1
+                    continue
                 #model = Ridge().fit(x,y)
                 #model = HuberRegressor().fit(x,y)
                 #slope, intercept, r_value, p_value, std_err = stats.linregress(x,y)            
@@ -552,7 +561,8 @@ def ParamEst_LinearRegression_NoQ(voltage,p,savePath=-1):
             ir2 = np.divide(p2,v2)
             
             #Check for all timesteps being eliminated due to NaNs
-            if v1.shape[0] == 0:
+            # Two currents and an intercept need at least four observations.
+            if v1.shape[0] < 4:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
                 mseMatrix[custCtr,ctr] = np.inf
@@ -649,7 +659,8 @@ def PlotNumFlaggedTrans_ThresholdSweep(thresholdValues,allNumFlagged,transLabels
         filePath = Path(savePath, filename)
     else:
         filePath = Path(filename)
-    fig.savefig(filePath)         
+    fig.savefig(filePath)
+    plt.close(fig)
 # End of PlotNumFlaggedTrans_ThresholdSweep
 
 

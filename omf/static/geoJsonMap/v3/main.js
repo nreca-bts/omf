@@ -10,7 +10,7 @@ import { Nav } from './nav.js';
 import { SearchModal } from './searchModal.js';
 import { TopTab } from './topTab.js';
 import { ClusterControlClass } from './clusterControl.js';
-import { MultiselectControlClass } from './multiselectControl.js';
+import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
 import { ColorModal } from './colorModal.js';
 
@@ -263,10 +263,6 @@ function createSearchModal(controller, nav, topTab) {
     const legendInsert = document.createElement('div');
     legendInsert.id = 'legendInsert';
     document.getElementsByTagName('main')[0].appendChild(legendInsert);
-    // - Add multiselect insert
-    const multiselectInsert = document.createElement('div');
-    multiselectInsert.id = 'multiselectInsert';
-    document.getElementsByTagName('main')[0].appendChild(multiselectInsert);
 }
 
 /**
@@ -278,8 +274,7 @@ function setupControls(controller) {
     }
     addCustomRadioControl(controller);
     addZoomControl(controller);
-    // - 2024-09-03: disabled the multiselection control
-    //addMultiselectControl(controller);
+    controller.selection = new MultiselectControl(controller, LeafletLayer.map);
     addRuler();
     addGeocoding();
     // - Prevent mouse events from propagating from controls to the map
@@ -352,14 +347,6 @@ function addZoomControl(controller) {
     }
     const zoomControl = new ZoomControlClass(controller);
     LeafletLayer.map.addControl(zoomControl);
-}
-
-function addMultiselectControl(controller) {
-    if (!(controller instanceof FeatureController)) {
-        throw Error('The "controller" argument must be instanceof controller.');
-    }
-    const multiselectControl = new MultiselectControlClass(controller);
-    LeafletLayer.map.addControl(multiselectControl);
 }
 
 function addRuler() {
@@ -530,6 +517,7 @@ function createFileMenu(controller) {
     dropdownDiv.insertElement({element: getGridlabdButton(controller)});
     dropdownDiv.insertElement({element: getCymdistButton(controller)});
     dropdownDiv.insertElement({element: getOpendssButton(controller)});
+    dropdownDiv.insertElement({element: getOpendssButton(controller, true)});
     document.getElementById('menuInsert').append(dropdownDiv.div);
 }
 

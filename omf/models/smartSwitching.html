@@ -19,11 +19,11 @@
 			background-color: #e6e6e6;
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
 		}
 	</script>
 </head>
@@ -60,6 +60,13 @@
 				<label>Feeder</label>
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="reliabilityEngine">Outage simulation<span class="classic">OpenDSS solves independent overhead and underground line outages on a radial feeder. Use GridLAB-D for triplex faults and time-dependent behavior.</span></label>
+				<select id="reliabilityEngine" name="reliabilityEngine">
+					<option value="GridLAB-D">GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.reliabilityEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS snapshots</option>
+				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
@@ -167,6 +174,13 @@
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
+	{% if allOutputDataDict.reliability %}
+	{% set report = allOutputDataDict.reliability %}
+	<div class="tightContent">
+		<p>{{ report.engine }} compared {{ report.events }} events for {{ report.customers | int }} customers.
+		{% if report.engine == 'OpenDSS' %}Each event starts on the intact radial feeder. Download noRecl_events.csv and recl_events.csv below for the customer counts and protective devices.{% endif %}</p>
+	</div>
+	{% endif %}
 	<div id="output">
 		<p class="reportTitle">Feeder Diagram (Added Recloser Shown in Pink, Other Reclosers Shown as Black Dashed Lines)</p>
 		<div id="feederChart" class="content" style="margin-top:0px">

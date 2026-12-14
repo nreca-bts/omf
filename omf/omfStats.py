@@ -7,7 +7,7 @@ import os, csv, json, collections, zipfile, io, tempfile, re
 from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import matplotlib
 from matplotlib import pyplot as plt
 from omf.solvers import iso3166
@@ -22,7 +22,7 @@ template = Template(
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>OMF Visitor Locations</title>
-	<link rel="shortcut icon" href="/static/favicon.ico">
+	<link rel="shortcut icon" href="/static/images/favicon.ico">
 	<link rel="stylesheet" href="https://unpkg.com/leaflet@1.5.1/dist/leaflet.css" integrity="sha512-xwE/Az9zrjBIphAcBb3F6JVqxf46+CDLwfLMHloNu6KEQCAWi6HcDUbeOfBIptF7tcCzusKFjFw2yuvEpDL9wQ==" crossorigin="">
 	<script src="https://unpkg.com/leaflet@1.5.1/dist/leaflet.js" integrity="sha512-GffPMF3RvMeYyc1LWMHtK8EbPv0iNZ8/oTtHPx9/cc2ILxQ+u905qIwdpULaqDkyBKgOaB57QTMg7ztg8Jm2Og==" crossorigin=""></script>
 	<script src="https://unpkg.com/esri-leaflet@2.5.0/dist/esri-leaflet.js" integrity="sha512-ucw7Grpc+iEQZa711gcjgMBnmd9qju1CICsRaryvX7HJklK0pGl/prxKvtHwpgm5ZHdvAil7YPxI1oWPOWK3UQ==" crossorigin=""></script>
@@ -152,14 +152,61 @@ def _browser(agent):
 	return 'Other'
 
 
+def _visitorLocations(reader, userCount):
+	"""Look up each address once, regardless of the number of hits."""
+	IPCount = collections.Counter()
+	locs = set()
+	for ipStr, hits in userCount.items():
+		try:
+			ipInfo = reader.get(ipStr) or {}
+		except ValueError:
+			ipInfo = {} # Not an IP address.
+		location = ipInfo.get('location', {})
+		if location.get('latitude') is not None and location.get('longitude') is not None:
+			locs.add((location['latitude'], location['longitude']))
+		country = ipInfo.get('country', {}).get('iso_code')
+		if country == 'XK':
+			IPCount["Kosovo"] += hits
+		elif country:
+			nation = iso3166.countries.get(country, None)
+			IPCount[nation.name if nation else country] += hits
+	return IPCount, locs
+
+
+def _geoipStats(userCount):
+	"""Open the operator's local database afresh for each stats regeneration."""
+	path = os.getenv('OMF_GEOIP_DATABASE')
+	try:
+		if path:
+			import maxminddb
+		else:
+			from geolite2 import geolite2
+	except ImportError:
+		return collections.Counter(), set(), 'Hits by Country: GeoIP database not installed\n(install the omf[geoip] extra)'
+	if path:
+		try:
+			with maxminddb.open_database(path) as reader:
+				metadata = reader.metadata()
+				if metadata.database_type not in ('GeoLite2-City', 'GeoIP2-City'):
+					raise ValueError('A City database is required.')
+				date = datetime.fromtimestamp(metadata.build_epoch, timezone.utc).date()
+				source = f'{metadata.database_type} ({date})'
+				countries, locations = _visitorLocations(reader, userCount)
+		except (OSError, ValueError, OverflowError, maxminddb.InvalidDatabaseError):
+			# Keep the other charts available without silently substituting stale data.
+			return collections.Counter(), set(), 'City database unavailable\nCheck OMF_GEOIP_DATABASE'
+	else:
+		source = 'Legacy GeoLite2 data (2018)'
+		countries, locations = _visitorLocations(geolite2.reader(), userCount)
+	return countries, locations, f'Hits by Country. Total Countries: {len(countries)}\n{source}'
+
+
 def trafficLogStats(logsPath, outFilePath):
 	"""Plot hits and monthly distinct addresses from Gunicorn logs, plus a location map."""
 	monthCount = collections.Counter()
 	monthlyIPs = collections.defaultdict(set)
 	browserCount = collections.Counter()
-	IPCount = collections.Counter()
 	userCount = collections.Counter()
-	locs = set()
 	skipped = 0
 	for line in _logLines(logsPath):
 		if not line.strip():
@@ -179,27 +226,7 @@ def trafficLogStats(logsPath, outFilePath):
 				continue  # Still a hit, but no usable address for the visitor charts.
 		monthlyIPs[month].add(ipStr)
 		userCount[ipStr] += 1
-	try:
-		from geolite2 import geolite2
-	except ImportError:
-		geolite2 = None # The optional geoip extra. Without it there are no country stats or IP locations.
-	# Look up the country and location of each IP once, not on every hit.
-	if geolite2:
-		reader = geolite2.reader()
-		for ipStr, hits in userCount.items():
-			try:
-				ipInfo = reader.get(ipStr) or {}
-			except ValueError:
-				ipInfo = {} # Not an IP address.
-			location = ipInfo.get('location', {})
-			if location.get('latitude') is not None and location.get('longitude') is not None:
-				locs.add((location['latitude'], location['longitude']))
-			country = ipInfo.get('country', {}).get('iso_code')
-			if country == 'XK':
-				IPCount["Kosovo"] += hits
-			elif country:
-				nation = iso3166.countries.get(country, None)
-				IPCount[nation.name if nation else country] += hits
+	IPCount, locs, countryTitle = _geoipStats(userCount)
 	# Render the HTML map of IP locations
 	with open(os.path.join(os.path.dirname(outFilePath), 'ipLoc.html'), 'w') as f2:
 		f2.write(template.render(locations=sorted(locs)))
@@ -228,13 +255,11 @@ def trafficLogStats(logsPath, outFilePath):
 	ax.set_title('Hits per IP address')
 	ax.set_ylabel('Addresses')
 	# Country hit counts:
-	countryTotal = str(len(IPCount))
 	# Just look at top 10 countries:
 	log = collections.OrderedDict(IPCount.most_common(10))
 	plt.subplot(3, 3, 8)
 	ax = plt.gca()
-	title = 'Hits by Country. Total Countries: ' + countryTotal if geolite2 else 'Hits by Country: GeoIP database not installed\n(install the omf[geoip] extra)'
-	ax.set_title(title)
+	ax.set_title(countryTitle)
 	people = [x[0:14] for x in log.keys()]
 	y_pos = list(range(len(people)))
 	performance = [x for x in log.values()]

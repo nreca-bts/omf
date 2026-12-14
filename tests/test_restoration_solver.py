@@ -11,6 +11,23 @@ from omf.solvers import PowerModelsONM as onm
 
 
 class RestorationSolverTests(unittest.TestCase):
+    def test_default_feeder_simplifies_and_solves_without_opendsscmd(self):
+        with tempfile.TemporaryDirectory(prefix='omf restore ') as tmp:
+            folder = Path(tmp, 'model')
+            self.assertTrue(restoration.new(folder))
+            inputs = json.loads((folder / 'allInputData.json').read_text())
+            # Stop immediately before calling the external optimization solver.
+            with patch.object(restoration, 'runMicrogridControlSim', side_effect=StopIteration):
+                with self.assertRaises(StopIteration):
+                    restoration.work(str(folder), inputs)
+            circuit = folder / 'circuit_simplified.dss'
+            context = restoration.dss.NewContext()
+            context.Text.Command(f'redirect "{circuit}"')
+            context.Solution.Solve()
+            self.assertTrue(context.Solution.Converged())
+            self.assertEqual(context.Loads.Count(), 192)
+            self.assertEqual(context.Storages.Count(), 3)
+
     @unittest.skipIf(os.name == 'nt', 'uses a POSIX test executable')
     def test_failed_julia_process_aborts_both_wrappers(self):
         with tempfile.TemporaryDirectory() as tmp:

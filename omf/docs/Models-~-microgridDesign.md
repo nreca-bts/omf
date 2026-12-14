@@ -2,7 +2,7 @@
 
 The microgridDesign model answers the question: for a site with a known hourly load, what mix and size of solar PV, wind, battery storage and fossil (diesel or natural gas) generation gives the lowest life-cycle cost, and how well would that system carry the site's critical load through a grid outage? It is intended for utility planners, engineers and member services staff screening microgrid or behind-the-meter DER projects at one or more sites.
 
-The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.2, in Julia 1.9.4) with the HiGHS mixed-integer solver. For each site it solves a business-as-usual case (grid only, plus any existing PV or generator) and an optimal case. If an outage is specified, it also runs REopt's outage simulation to estimate how long the designed system can serve the critical load. REopt downloads solar resource (PVWatts) and wind resource (Wind Toolkit) data from NREL web services and, if selected, a utility tariff from the OpenEI Utility Rate Database (URDB), so the server needs internet access. More information on REopt.jl is at [https://github.com/NREL/REopt.jl](https://github.com/NREL/REopt.jl).
+The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.2, in Julia 1.9.4) with the HiGHS mixed-integer solver. For each site it solves a business-as-usual case (grid only, plus any existing PV or generator) and an optimal case. If an outage is specified, it also runs REopt's outage simulation to estimate how long the designed system can serve the critical load. REopt downloads solar resource (PVWatts) and wind resource (Wind Toolkit) data from NREL web services and, if selected, a utility tariff from the OpenEI Utility Rate Database (URDB), so the server needs internet access. More information on REopt.jl is at [https://github.com/NatLabRockies/REopt.jl](https://github.com/NatLabRockies/REopt.jl).
 
 ## Walkthrough
 
@@ -10,14 +10,14 @@ The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.
 
 Choose **microgridDesign** from the New Model menu and give the model a name. The default inputs describe a single site:
 
-- Hourly load: `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`, one column of 8760 hourly values for a 200-employee office (mean about 97 kW, peak about 197 kW).
-- Critical load: `omf/static/testFiles/critical_load_test.csv`, one column of 8760 hourly values (mean about 45 kW, peak about 76 kW).
+- Hourly load: `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv`, one column of 8760 hourly values for a 200-employee office (mean about 97 kW, peak about 197 kW).
+- Critical load: `omf/static/examples/loads/critical-hourly-kw.csv`, one column of 8760 hourly values (mean about 45 kW, peak about 76 kW).
 - Location: latitude 39.7817, longitude -89.6501 (Springfield, Illinois), load year 2017.
 - Blended rates of $0.10/kWh and $20/kW, a 25-year analysis period, and a 24-hour outage starting at hour 500.
 
 Click **Run Model**. A run takes at least several minutes. The first REopt run on a server also installs Julia and builds the REopt system image, which can take much longer.
 
-To study several sites at once, upload a load file with one column per site (for example `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`, which has two columns) and either supply a matching critical load file or choose No for User-supplied Critical Load Shape and enter a Critical Load Factor.
+To study several sites at once, upload a load file with one column per site (for example `omf/static/examples/loads/commercial-residential-hourly.csv`, which has two columns) and either supply a matching critical load file or choose No for User-supplied Critical Load Shape and enter a Critical Load Factor.
 
 ### Inputs
 
@@ -27,7 +27,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Hourly Load Shape (.csv file) (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | `input - 200 Employee Office, Springfield Illinois, 2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
+| Hourly Load Shape (.csv file) (stored as `input_loadShape.csv`, named in `loadShapeDataFileName`; name shown in `fileName`) | `springfield-il-200-employee-office-2001.csv` | kW | Hourly site load, one column per site. See Input file formats. |
 | Latitude (`latitude`) | 39.7817 | decimal degrees | Site latitude, used to fetch solar and wind resource data. |
 | Longitude (`longitude`) | -89.6501 | decimal degrees | Site longitude. |
 | Year (`year`) | 2017 | year | Calendar year of the load data. Sets the dates on the hourly charts. |
@@ -69,7 +69,7 @@ Inputs are grouped as on the page. Fields marked Yes/No are drop-down selects.
 | Battery Capacity Cost ($/kWh) (`batteryCapacityCost`) | 420 | $/kWh | Installed cost of battery energy capacity. |
 | Battery Minimum Capacity (kWh) (`batteryCapacityMin`) | 0 | kWh | Smallest battery energy capacity. |
 | Battery Maximum Capacity (kWh) (`batteryCapacityMax`) | 1000000 | kWh | Largest battery energy capacity. |
-| Battery Min State of Charge (0–1) (`batterySocMinFraction`) | 0.2 | fraction | Minimum state of charge REopt keeps in the battery. |
+| Battery Min State of Charge (0–1) (`batterySocMinFraction`) | 0.2 | fraction | Minimum charge the annual optimization maintains, including during the specified outage. The separate resilience simulation can use this reserve. |
 | Battery MACRS Years (`batteryMacrsOptionYears`) | 7 | 0, 5 or 7 years | Depreciation schedule for storage. |
 | Battery ITC (%) (`batteryItcPercent`) | 0 | fraction (0-1) | Investment tax credit for storage. |
 | Battery Replacement Power Cost ($/kW) (`batteryPowerCostReplace`) | 410 | $/kW | Cost to replace the inverter in the replacement year. |
@@ -86,7 +86,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 | Outage Start Hour (`outage_start_hour`) | 500 | hour of year (0-8760) | A value above 0 adds one grid outage starting at this hour to the optimization and turns on the outage simulation and resilience outputs. 0 means no outage. |
 | Outage Duration (hours) (`outageDuration`) | 24 | hours (1-8760) | Length of the outage. The outage ends at start + duration - 1, capped at hour 8760. |
 | User-supplied Critical Load Shape (.csv)? (`userCriticalLoadShape`) | Yes | Yes/No | Choose Yes to use the critical load file. Choose No to scale hourly site loads by the Critical Load Factor. |
-| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical_load_test.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
+| Optional Critical Load Shape (.csv) (stored as `input_criticalLoadShape.csv`, named in `criticalLoadShapeDataFileName`; name shown in `criticalFileName`) | `critical-hourly-kw.csv` | kW | Hourly load that must be served during the outage. Required only when using the file. |
 | Critical Load Factor (`criticalLoadFactor`) | 0.5 | fraction | Fraction of each site's hourly load to serve during outages when User-supplied Critical Load Shape is No. Enter 0 to 1. |
 | Pre-existing Fossil Generator Size (kW) (`genExisting`) | 0 | kW | Existing generator capacity, included in the business-as-usual case. |
 | Available Generator Fuel (gallons) (`fuelAvailable`) | 20000 | gallons | Fuel available to all new and existing generators. |
@@ -105,7 +105,7 @@ The section header reads "To optimize for resilience, specify an Outage Start Ho
 
 The load file and optional critical load file are CSV with no header row and exactly 8760 rows (one per hour of the year, starting January 1). Values are gross site demand in kW for each hour, before onsite generation. Use the same load series when comparing scenarios with and without new PV. Each column is one site. The model stops with an error if a selected file does not have 8760 rows.
 
-Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Office, Springfield Illinois, 2001.csv`:
+Hourly Load Shape, first rows of `omf/static/examples/loads/springfield-il-200-employee-office-2001.csv`:
 
 ```
 76.6992804
@@ -113,7 +113,7 @@ Hourly Load Shape, first rows of `omf/static/testFiles/input - 200 Employee Offi
 81.65211788
 ```
 
-Two-site example, first rows of `omf/static/testFiles/input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv`:
+Two-site example, first rows of `omf/static/examples/loads/commercial-residential-hourly.csv`:
 
 ```
 3.065168954,0.851511454
@@ -121,7 +121,7 @@ Two-site example, first rows of `omf/static/testFiles/input - col 1 commercial 1
 3.028126538,0.823626712
 ```
 
-Critical Load Shape, first rows of `omf/static/testFiles/critical_load_test.csv`:
+Critical Load Shape, first rows of `omf/static/examples/loads/critical-hourly-kw.csv`:
 
 ```
 20.70056064
@@ -159,11 +159,13 @@ The rest of the page is repeated in each tab.
 
 **Battery Charge Source.** Stacked hourly battery charging power (kW) from Grid, Solar, Wind and Fossil Gen.
 
-**Battery Charge Percentage.** Hourly battery state of charge on a 0–100% scale.
+**Battery Charge Percentage.** Battery state of charge at the end of each hour of the annual schedule, on a 0–100% scale.
 
 ![battery](images/multiSiteMicrogridDesign_battery.png)
 
-**Resilience Overview.** For each start hour of the year (x axis), the longest outage in hours that the designed system can carry the critical load (y axis).
+**Resilience Overview.** For each start hour from 1 through 8760, matching Outage Start Hour (x axis), the longest outage in hours that the designed system can carry the critical load (y axis).
+
+Each simulation starts with the charge available at the beginning of that hour, before any scheduled grid charging or discharge. Hour 1 uses the initial charge. Later hours use the previous hour's ending charge. The simulation can draw on the operating reserve and accounts for inverter power limits and energy losses. For example, a battery holding 50 kWh at 95% discharge efficiency can supply 47.5 kWh to the load. With a constant 1 kW load, sufficient inverter power and no other generation, it covers 47 complete hours.
 
 **Outage Survival Probability.** For each outage length in hours (x axis), the fraction of start hours from which the system serves the critical load for at least that long (y axis).
 
@@ -175,7 +177,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 - RESULTS: Business as usual LCC, Optimal LCC, NPV, IRR in percent and simple payback in years. The workbook subtracts business-as-usual cash flow from optimal site cash flow each year, including year zero. Payback is the point where the cumulative difference reaches zero and stays nonnegative, interpolated within the recovery year. An unrecovered investment shows “No payback”. A zero returned when the solver could not determine IRR shows “N/A”.
 - OPTIMAL SYSTEM DESIGN (with existing): purchased and existing PV, PV degradation rate, PV LCOE, purchased wind and wind LCOE, purchased and existing generator capacity, battery kW and kWh.
-- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent of load served by on-site and grid renewables, year-one bill reduction after subtracting export credits from both bills (N/A for a zero or negative net baseline), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
+- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, average annual total generation including PV degradation, percent of load served by on-site and grid renewables, year-one bill reduction after subtracting export credits from both bills (N/A for a zero or negative net baseline), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
 - SYSTEM COSTS and O&M: installed cost in total and by technology, fixed PV, wind and generator O&M, variable generator O&M, fuel cost (optimal and business as usual) and battery replacement costs and years.
 - ANALYSIS PARAMETERS: analysis period, O&M escalation, electricity cost escalation (REopt default) and discount rate, in % per year.
 - TAX AND INSURANCE PARAMETERS: federal income tax rate (REopt default).
@@ -184,7 +186,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 ## Methodology
 
-1. The model checks each selected CSV for 8760 rows. If the critical load file is disabled, it multiplies each hourly site load by the Critical Load Factor.
+1. The model checks each selected CSV for 8760 rows of finite values, with no skipped hours. If the critical load file is disabled, it multiplies each hourly site load by the Critical Load Factor.
 2. For each load column, and then for the summed load when there is more than one column, the model builds a REopt scenario with these sections:
    - Site: latitude and longitude.
    - ElectricLoad: the hourly load, the year and the hourly critical load.
@@ -206,6 +208,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - The curtail and export settings for solar also apply to wind.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
 - In a multi-site run, `ProForma.xlsx` stores the combined scenario on Results Summary and Inputs and each site on a separate Building sheet. The raw REopt files, including `results.json`, belong to the final combined scenario.
+- MicrogridUP may provide existing wind and storage capacity. The itemized installation estimates count only additions beyond that capacity, separately for battery kW and kWh. Unused capacity earns no resale credit. REopt does not model existing wind and storage like existing PV, so its overall financial totals can differ from those itemized estimates.
 - The Fossil Generator Cost tooltip says $/kWh; the input is in $/kW. The Wind, Battery and Fossil MACRS tooltips say "for solar"; each applies to its own technology.
 
 ## Related Models

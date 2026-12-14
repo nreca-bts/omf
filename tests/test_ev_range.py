@@ -30,6 +30,29 @@ class EVRangeTests(unittest.TestCase):
         self.assertFalse(coverage.contains(Point(0, 52)))
         self.assertEqual(evRange.compute_union_polygon_by_region(stations, 0)['features'], [])
 
+    def test_partial_download_cannot_replace_the_national_station_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'stations.json'
+            stations = [dict(state='AK', latitude=61, longitude=-150),
+                        dict(state='HI', latitude=21, longitude=-158)]
+            cache.write_text(json.dumps(stations))
+            with patch.object(evRange, 'get_cache_filepath', return_value=cache), \
+                    patch.object(evRange.requests, 'get') as request:
+                response = request.return_value
+                response.ok = True
+                response.json.return_value = dict(total_results=2, fuel_stations=stations[:1])
+                result = evRange.work(folder, {'refreshCachedResults': 'true'})
+                self.assertEqual(result['fuel_stations'], stations)
+                self.assertEqual(json.loads(cache.read_text()), stations)
+                self.assertIn('Refresh failed', result['cache_message'])
+                self.assertEqual(len(result['coverage_polygon']['features']), 2)
+
+                # A complete, smaller dataset is a legitimate refresh.
+                response.json.return_value = dict(total_results=1, fuel_stations=stations[:1])
+                result = evRange.work(folder, {'refreshCachedResults': 'true'})
+                self.assertEqual([s['state'] for s in result['fuel_stations']], ['AK'])
+                self.assertEqual(json.loads(cache.read_text()), result['fuel_stations'])
+
     def test_refresh_preserves_good_cache_on_empty_response(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder) / 'stations.json'
@@ -42,3 +65,19 @@ class EVRangeTests(unittest.TestCase):
                 result = evRange.work(folder, {'refreshCachedResults': 'true'})
                 self.assertEqual(result['fuel_stations'], stations)
                 self.assertEqual(json.loads(cache.read_text()), stations)
+
+    def test_invalid_station_fields_cannot_replace_the_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'stations.json'
+            stations = [dict(state='AK', latitude=61, longitude=-150)]
+            cache.write_text(json.dumps(stations))
+            with patch.object(evRange, 'get_cache_filepath', return_value=cache), \
+                    patch.object(evRange, 'call_api') as request:
+                for bad in [dict(latitude=False, longitude=False), dict(latitude=10**400, longitude=0),
+                            dict(state=['HI'], latitude=21, longitude=-158)]:
+                    with self.subTest(station=bad):
+                        request.return_value = [bad]
+                        result = evRange.work(folder, {'refreshCachedResults': 'true'})
+                        self.assertEqual(result['fuel_stations'], stations)
+                        self.assertEqual(json.loads(cache.read_text()), stations)
+                        self.assertIn('Refresh failed', result['cache_message'])

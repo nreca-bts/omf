@@ -55,6 +55,57 @@ class TransmissionSettingsTests(unittest.TestCase):
             self.assertAlmostEqual(power[names.index('bus1')], 0, places=5)
             self.assertIsNone(result['tableData']['volts'][1][names.index('bus9')])
 
+    def test_near_zero_voltage_root_does_not_win_on_a_stale_start(self):
+        path = Path(self.model, 'case9.omt')
+        case = json.loads(path.read_text())
+        case['bus'] = {'1': case['bus']['1'], '2': dict(case['bus']['2'], type='1', Pd='10', Qd='5')}
+        case['gen'] = {'1': case['gen']['1']}
+        case['branch'] = {'1': dict(case['branch']['1'], tbus='2', r='.01', x='.03', b='0')}
+        # For a constant PQ load on one impedance, the two voltage roots
+        # have the same imaginary component and real parts summing to 1.
+        import cmath
+        drop = complex(.01, .03) * complex(.1, -.05)
+        voltage = .5 + (.25 - drop.real - drop.imag**2)**.5 - 1j * drop.imag
+        source = 100 * ((1 - voltage) / complex(.01, .03)).conjugate()
+        for angle, magnitude in [(180, 1), (70, 1), (0, .2)]:
+            with self.subTest(angle=angle, magnitude=magnitude):
+                case['bus']['2'].update(Va=angle, Vm=magnitude)
+                path.write_text(json.dumps(case))
+                table = transmission.work(self.model, {'iteration': 25})['tableData']
+                self.assertAlmostEqual(table['volts'][1][1], abs(voltage), places=6)
+                self.assertAlmostEqual(table['angles'][1][1], cmath.phase(voltage) * 180 / cmath.pi, places=5)
+                self.assertAlmostEqual(-table['powerReal'][1][0], source.real, places=5)
+                self.assertAlmostEqual(-table['powerReact'][1][0], source.imag, places=5)
+
+    def test_shunt_compensated_network_preserves_valid_initial_values(self):
+        from pypower.api import case118
+        import numpy as np
+
+        case = case118()
+        original = case118()
+        transmission._startVoltages(case)
+        # The no-load circuit is for initialization only. Retain line
+        # charging and shunts in the solve and preserve credible guesses.
+        np.testing.assert_array_equal(case['bus'], original['bus'])
+        np.testing.assert_array_equal(case['branch'], original['branch'])
+
+    def test_fixed_source_voltages_do_not_hide_invalid_power(self):
+        path = Path(self.model, 'case9.omt')
+        case = json.loads(path.read_text())
+        case['bus'] = {'1': case['bus']['1'], '2': dict(case['bus']['2'], type='3')}
+        case['gen'] = {'1': case['gen']['1'], '2': case['gen']['2']}
+        case['branch'] = {'1': dict(case['branch']['1'], tbus='2', r='0', x='0')}
+        for mode in ['AC', 'DC']:
+            with self.subTest(mode=mode):
+                path.write_text(json.dumps(case))
+                with self.assertRaisesRegex(ValueError, 'impedance|reactance'):
+                    transmission.work(self.model, {'model': mode})
+                case['branch']['1']['status'] = '0'
+                path.write_text(json.dumps(case))
+                table = transmission.work(self.model, {'model': mode})['tableData']
+                self.assertEqual(table['powerReal'][1], [0, 0])
+                case['branch']['1']['status'] = '1'
+
     def test_iteration_limit_is_applied(self):
         for algorithm, code in [('NR', 1), ('FDXB', 2), ('FDBX', 3), ('GS', 4)]:
             options, _ = transmission._solverOptions(dict(algorithm=algorithm, tolerance='0.00001', iteration='4'))
@@ -67,7 +118,7 @@ class TransmissionSettingsTests(unittest.TestCase):
 
     def test_large_transformer_shift_rotates_voltage_without_changing_power(self):
         import pandapower as pp
-        from omf import transmission as network
+        from omf.solvers import transmission as network
 
         grid = pp.create_empty_network(sn_mva=100)
         high = pp.create_bus(grid, 110, geodata=(1, 1))

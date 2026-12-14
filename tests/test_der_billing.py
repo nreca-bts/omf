@@ -34,6 +34,25 @@ class BillingTests(unittest.TestCase):
                     patch.object(model.go.Figure, 'write_html'):
                 return model.work(path, inputs)
 
+    def test_rounded_generator_output_cannot_create_a_bill_credit_for_export(self):
+        # REopt rounds series separately to 3 decimals. Covering a 1.0006 kW
+        # load with a generator can result in a reported 1.001 kW to load.
+        load = np.full(8760, 1.0006)
+        bill = self.bill(der, load, np.full(8760, 1.001), None)
+        self.assertEqual(bill['monthlyAdjustedPeakDemand'], [0] * 12)
+        self.assertEqual(bill['monthlyAdjustedEnergyConsumptionCost'], [0] * 12)
+        for plot in ('derOverviewData', 'ThermalDEROverviewData'):
+            trace = next(t for t in json.loads(bill[plot]) if t['name'] == 'Grid Serving Load')
+            self.assertEqual(trace['y'], [0.] * 8760)
+        self.assertAlmostEqual(sum(bill['monthlyEnergyConsumptionCost']),
+                               bill['savings_consumption_GEN_allyears'][0])
+
+    def test_excess_discharge_and_negative_grid_charge_rejected(self):
+        load = np.full(8760, 1.)
+        for output, charge in [(2., 0.), (0., -1.)]:
+            with self.subTest(output=output), self.assertRaisesRegex(RuntimeError, 'REopt'):
+                self.bill(der, load, np.full(8760, output), None, charge=np.full(8760, charge))
+
     def test_hour_crossing_a_tier_boundary_is_split_and_february_resets(self):
         load = np.zeros(8760)
         load[[0, 1, 744]] = [9, 6, 9]
@@ -286,3 +305,54 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(bill['cumulativeCashflow_total'], [-12, 12, 36])
         self.assertAlmostEqual(bill['NPV'], 36)
         self.assertAlmostEqual(bill['SPP'], 1.5)
+
+
+class DispatchValidationTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)
+        der.new(self.path, enableBESS='No', fossilGenerator='Yes', load_type_ac='0', load_type_wh='0',
+                load_type_hp='0', projectionLength='2')
+        self.inputs = json.loads((self.path / 'allInputData.json').read_text())
+        self.result = {'status': 'optimal', 'Messages': {'errors': []},
+                       'Generator': {'electric_to_load_series_kw': [0] * 8760},
+                       'ElectricUtility': {'electric_to_load_series_kw': [1] * 8760}}
+
+    def run_case(self, **changes):
+        def solve(*args, **kwargs):
+            (self.path / 'results.json').write_text(json.dumps(self.result))
+
+        with patch.object(der.reopt_jl, 'run_reopt_jl', side_effect=solve), patch.object(der.go.Figure, 'write_html'):
+            return der.work(self.path, dict(self.inputs, **changes))
+
+    def test_failed_solve_cannot_publish_a_bill_from_partial_results(self):
+        for status, errors in [('timed-out', []), ('optimal', ['infeasible'])]:
+            with self.subTest(status=status), self.assertRaisesRegex(RuntimeError, 'REopt'):
+                self.result.update(status=status, Messages={'errors': errors})
+                self.run_case()
+
+    def test_generator_series_cannot_broadcast_one_sample_across_the_year(self):
+        for invalid in [[1], [0.] * 8759 + [float('nan')]]:
+            self.result['Generator']['electric_to_load_series_kw'] = invalid
+            with self.assertRaisesRegex(RuntimeError, 'Generator.electric_to_load_series_kw'):
+                self.run_case()
+
+    def test_invalid_battery_state_is_not_silently_reported(self):
+        self.result['ElectricStorage'] = {'storage_to_load_series_kw': [0] * 8760, 'soc_series_fraction': [1]}
+        self.result['ElectricUtility']['electric_to_storage_series_kw'] = [0] * 8760
+        with self.assertRaisesRegex(RuntimeError, 'soc_series_fraction'):
+            self.run_case(enableBESS='Yes')
+
+    def test_missing_hour_and_nonfinite_values_stop_before_dispatch(self):
+        for key, label in [('demandCurveDataFileName', 'Demand Curve'), ('temperatureCurveDataFileName', 'Temperature Curve'),
+                           ('wholesaleRateCurveDataFileName', 'Energy Rate Curve'), ('monthlyDemandChargesDataFileName', 'Monthly Demand')]:
+            curve = self.path / self.inputs[key]
+            original = curve.read_text()
+            for bad in ['1\n\n' + original.split('\n', 1)[1], 'inf\n' + original.split('\n', 1)[1]]:
+                curve.write_text(bad)
+                with self.subTest(key=key, first=bad[:4]), patch.object(der.reopt_jl, 'run_reopt_jl') as solve:
+                    with self.assertRaisesRegex(ValueError, label):
+                        der.work(self.path, self.inputs)
+                    solve.assert_not_called()
+            curve.write_text(original)

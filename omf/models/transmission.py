@@ -11,7 +11,7 @@ import matplotlib.cm as cm
 import networkx as nx
 import numpy as np
 from scipy.sparse.linalg import splu, spsolve
-from pypower.api import ppoption, runpf
+from pypower.api import case9, ppoption, runpf, rundcopf
 from pypower.bustypes import bustypes
 from pypower.ext2int import ext2int
 from pypower.int2ext import int2ext
@@ -19,10 +19,10 @@ from pypower.makeB import makeB
 from pypower.makeSbus import makeSbus
 from pypower.makeYbus import makeYbus
 from pypower.pfsoln import pfsoln
-from pypower.idx_brch import F_BUS, T_BUS, BR_STATUS, SHIFT, QT
-from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, VM, VA
-from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG
-from omf import transmission as network
+from pypower.idx_brch import F_BUS, T_BUS, BR_R, BR_X, BR_B, BR_STATUS, SHIFT, QT, TAP, PF, RATE_A, ANGMIN, ANGMAX
+from pypower.idx_bus import BUS_I, BUS_TYPE, PQ, PV, REF, NONE, PD, QD, GS, BS, VM, VA
+from pypower.idx_gen import GEN_BUS, GEN_STATUS, PG, QG, QMAX, QMIN, VG, PMIN, PMAX
+from omf.solvers import transmission as network
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -37,7 +37,7 @@ def _solverOptions(inputs):
 	algorithm = inputs.get('algorithm', 'NR')
 	mode = inputs.get('model', 'AC')
 	limits = str(inputs.get('genLimits', 0))
-	if algorithm not in algorithms or mode not in ('AC', 'DC') or limits not in ('0', '1', '2'):
+	if algorithm not in algorithms or mode not in ('AC', 'DC', 'DC-N1', 'DC-OPF', 'DC-OPF-N1') or limits not in ('0', '1', '2'):
 		raise ValueError('Choose an available algorithm, AC or DC model and reactive limit mode.')
 	tolerance = float(inputs.get('tolerance', 1e-8))
 	iterations = float(inputs.get('iteration', 10))
@@ -46,7 +46,7 @@ def _solverOptions(inputs):
 	if not iterations.is_integer() or iterations < 1:
 		raise ValueError('Iteration limit must be a positive integer.')
 	n = int(iterations)
-	options = ppoption(VERBOSE=0, OUT_ALL=0, PF_DC=mode == 'DC', PF_ALG=algorithms[algorithm],
+	options = ppoption(VERBOSE=0, OUT_ALL=0, PF_DC=mode != 'AC', PF_ALG=algorithms[algorithm],
 		PF_TOL=tolerance, PF_MAX_IT=n, PF_MAX_IT_FD=n, PF_MAX_IT_GS=n)
 	return options, int(limits) if mode == 'AC' else 0
 
@@ -84,10 +84,10 @@ def _fixedVoltageSolution(case, options):
 	return results, True
 
 
-def _startAngles(case):
-	"""Initialize AC angles across transformer phase shifts and nonzero slack angles."""
+def _startVoltages(case):
+	"""Use the no-load solution for stale starts and transformer shifts."""
 	bus, branch = case['bus'], case['branch']
-	if not (branch[branch[:, BR_STATUS] > 0, SHIFT].any() or bus[bus[:, BUS_TYPE] == REF, VA].any()):
+	if not (branch[branch[:, BR_STATUS] > 0, SHIFT].any() or bus[:, VA].any() or (bus[:, VM] != 1).any()):
 		return
 	internal = ext2int(case)
 	buses, gen = internal['bus'], internal['gen']
@@ -96,17 +96,27 @@ def _startAngles(case):
 	if not len(unknown):
 		return
 	# With just the slack sources connected, Y_uu V_u = -Y_ur V_ref.
-	# A flat start can converge to the low-voltage root. Keep stored
-	# nonzero angles already within 90 degrees of the no-load voltage.
+	# For a two-bus PQ load, the two roots normalized by the no-load
+	# voltage have real parts summing to 1. A stale low magnitude or a
+	# large angle can converge to the low root even at a very light load.
+	# Apply the same half-plane check as an initialization heuristic here.
+	# With no load or PV control, charging and fixed shunts can drive
+	# this estimate far from nominal (over 3 pu on case118). Omit them
+	# from the initial guess only. The solver still uses every shunt.
+	buses[:, [GS, BS]] = 0
+	internal['branch'][:, BR_B] = 0
 	y, _, _ = makeYbus(case['baseMVA'], buses, internal['branch'])
 	buses[gen[:, GEN_BUS].astype(int), VM] = gen[:, VG]
 	source = buses[ref, VM] * np.exp(1j * np.deg2rad(buses[ref, VA]))
 	v = spsolve(y[unknown][:, unknown], -y[unknown][:, ref] @ source)
 	angles = buses[unknown, VA]
-	alignment = np.cos(np.angle(v) - np.deg2rad(angles))
-	update = np.isfinite(v) & ((angles == 0) | (alignment < 0))
+	start = buses[unknown, VM] * np.exp(1j * np.deg2rad(angles))
+	usable = np.isfinite(v) & (abs(v) > 0)
+	reset = usable & ((start * v.conj()).real <= .5 * abs(v)**2)
 	rows = internal['order']['bus']['status']['on'][unknown]
+	update = reset | (usable & (angles == 0))
 	bus[rows[update], VA] = np.angle(v[update], deg=True)
+	bus[rows[reset], VM] = abs(v[reset])
 
 
 def _solve(case, graph, options, limits):
@@ -125,8 +135,15 @@ def _solve(case, graph, options, limits):
 	limited = []
 	controlled = [REF, PV] if options['PF_ALG'] in (2, 3) else [REF]
 	online = gen[gen[:, GEN_STATUS] > 0, GEN_BUS]
-	if not options['PF_DC']:
-		_startAngles(case)
+	branch = case['branch']
+	live = (branch[:, BR_STATUS] > 0) & np.isin(branch[:, F_BUS], list(graph)) & np.isin(branch[:, T_BUS], list(graph))
+	if options['PF_DC']:
+		if (branch[live, BR_X] == 0).any():
+			raise ValueError('Each energized branch needs nonzero reactance for DC power flow.')
+	else:
+		if ((branch[live, BR_X] == 0) & (branch[live, BR_R] == 0)).any():
+			raise ValueError('Each energized branch needs nonzero impedance for AC power flow.')
+		_startVoltages(case)
 	while True:
 		active = bus[bus[:, BUS_TYPE] != NONE]
 		solver = runpf
@@ -137,10 +154,15 @@ def _solve(case, graph, options, limits):
 		if not success and not options['PF_DC']:
 			bus[:, VM] = 1
 			bus[bus[:, BUS_TYPE] != REF, VA] = 0
-			_startAngles(case)
+			_startVoltages(case)
 			results, success = solver(case, options)
 		if not success or not np.isfinite(results['bus'][:, [VM, VA]]).all():
 			raise ValueError('Power flow did not converge. Check the network and solver settings.')
+		# Fixed-voltage islands can have no mismatch equations. Check
+		# injections too, even when every voltage is finite.
+		power_columns = [PG] if options['PF_DC'] else [PG, QG]
+		if not np.isfinite(results['gen'][:, power_columns]).all():
+			raise ValueError('Power flow returned nonfinite generation. Check the network parameters.')
 		if not limits:
 			return results, limited
 
@@ -175,6 +197,146 @@ def _solve(case, graph, options, limits):
 				bus[active[0], BUS_TYPE] = REF
 
 
+def _planningNetwork(case):
+	"""Require one connected study area and retain each parallel branch separately."""
+	bus, gen, branch = case['bus'], case['gen'], case['branch']
+	if not np.isfinite(case['baseMVA']) or case['baseMVA'] <= 0:
+		raise ValueError('DC planning requires a positive, finite base MVA.')
+	ids = bus[:, BUS_I]
+	if (not np.isfinite(bus[:, [BUS_I, BUS_TYPE, VA, PD, GS]]).all() or
+			len(set(ids)) != len(ids) or (ids < 0).any() or (ids != np.floor(ids)).any() or
+			not np.isin(bus[:, BUS_TYPE], [REF, PV, PQ, NONE]).all() or
+			not np.isin(branch[:, [F_BUS, T_BUS]], ids).all() or not np.isin(gen[:, GEN_BUS], ids).all()):
+		raise ValueError('Check bus numbers, types, loads, angles and equipment connections before DC planning.')
+	active = bus[bus[:, BUS_TYPE] != NONE, BUS_I]
+	lines = (branch[:, BR_STATUS] > 0) & np.isin(branch[:, [F_BUS, T_BUS]], active).all(axis=1)
+	units = (gen[:, GEN_STATUS] > 0) & np.isin(gen[:, GEN_BUS], active)
+	if not np.isfinite(gen[:, GEN_STATUS]).all() or not np.isfinite(gen[units, PG]).all():
+		raise ValueError('DC planning requires finite generator status and active power.')
+	if (not np.isin(branch[:, BR_STATUS], [0, 1]).all() or
+			not np.isfinite(branch[lines][:, [BR_X, TAP, SHIFT, RATE_A, ANGMIN, ANGMAX]]).all() or
+			(branch[lines, BR_X] == 0).any() or (branch[lines, TAP] < 0).any() or (branch[lines, RATE_A] < 0).any()):
+		raise ValueError('Check branch status, nonzero reactance, transformer taps, angles and nonnegative rateA ratings.')
+	graph = nx.MultiGraph()
+	graph.add_nodes_from(active)
+	for i in np.flatnonzero(lines):
+		graph.add_edge(branch[i, F_BUS], branch[i, T_BUS], key=i)
+	if not lines.any() or not nx.is_connected(graph) or np.count_nonzero(bus[:, BUS_TYPE] == REF) != 1:
+		raise ValueError('DC planning requires one connected network with one slack bus. Check islands and offline buses.')
+	return graph, np.flatnonzero(lines), np.flatnonzero(units)
+
+
+def _optimalFlow(case, generators, units, options):
+	"""Minimize active generator costs, keeping imported records in their original order."""
+	gen, bus = case['gen'], case['bus']
+	online = gen[units]
+	if not np.isfinite(online[:, [PMIN, PMAX]]).all() or (online[:, PMIN] > online[:, PMAX]).any():
+		raise ValueError('DC OPF requires finite generator limits with Pmin at most Pmax.')
+	demand = bus[bus[:, BUS_TYPE] != NONE][:, [PD, GS]].sum()
+	if not online[:, PMIN].sum() - 1e-6 <= demand <= online[:, PMAX].sum() + 1e-6:
+		raise ValueError('DC OPF is infeasible. Demand including shunts is outside the total generation limits.')
+	costs = np.tile([2., 0, 0, 3, 0, 0, 0], (len(gen), 1))
+	keys = list(generators)
+	for i in units:
+		key = keys[i]
+		try:
+			row = [float(x) for x in str(generators[key].get('gencost', '')).split()]
+			if (len(row) < 6 or not np.isfinite(row).all() or row[0] != 2 or row[3] not in (2, 3)
+					or len(row) < 4 + row[3] or (row[3] == 3 and row[4] < 0)):
+				raise ValueError
+		except ValueError:
+			raise ValueError(f'Generator {key} needs a finite linear or convex quadratic MATPOWER gencost row.') from None
+		n = int(row[3])
+		costs[i, -n:] = row[4:4+n]
+	# MATPOWER uses (0, 0) for an unconstrained branch. PYPOWER drops either
+	# endpoint independently if zero. Keep a single zero within machine epsilon
+	# in the solver copy, then check the actual limits against the solved angles.
+	branches = case['branch'].copy()
+	for bound, other in ((ANGMIN, ANGMAX), (ANGMAX, ANGMIN)):
+		singleZero = (branches[:, bound] == 0) & (branches[:, other] != 0)
+		branches[singleZero, bound] = np.finfo(float).eps
+	# Use PYPOWER's built-in interior point solver even when commercial solvers are present.
+	result = rundcopf(dict(case, branch=branches, gencost=costs), ppoption(options, OPF_ALG_DC=200))
+	dispatch = result['gen'][units, PG]
+	branch = result['branch']
+	rated = branch[:, RATE_A] > 0
+	if (not result['success'] or not np.isfinite(result['f']) or not np.isfinite(dispatch).all()
+			or not np.isfinite(result['bus'][:, VA]).all() or not np.isfinite(result['branch'][:, PF]).all()
+			or abs(dispatch.sum() - demand) > 1e-4 or (dispatch < online[:, PMIN] - 1e-4).any()
+			or (dispatch > online[:, PMAX] + 1e-4).any() or
+			(np.abs(branch[rated, PF]) > branch[rated, RATE_A] + 1e-4).any()):
+		raise ValueError('DC OPF found no feasible solution or did not converge. Check generation, branch and angle limits.')
+	angles = {row[BUS_I]: row[VA] for row in result['bus'] if row[BUS_TYPE] != NONE}
+	for row in case['branch']:
+		start, end, lower, upper = row[[F_BUS, T_BUS, ANGMIN, ANGMAX]]
+		if not row[BR_STATUS] or start not in angles or end not in angles or lower == upper == 0:
+			continue
+		delta = angles[start] - angles[end]
+		if (lower > -360 and delta < lower - 1e-5) or (upper < 360 and delta > upper + 1e-5):
+			raise ValueError('DC OPF did not satisfy the branch angle limits.')
+	result['bus'][:, VM] = 1
+	return result, dict(cost=float(result['f']), generators=[
+		dict(id=keys[i], bus=int(gen[i, GEN_BUS]), mw=float(result['gen'][i, PG]),
+			minimum=float(gen[i, PMIN]), maximum=float(gen[i, PMAX])) for i in units])
+
+
+def _screenOutages(networkJson, results, graph, lines, options):
+	"""Trip one in-service branch at a time at the base dispatch, with no corrective redispatch."""
+	branches = networkJson['branch']
+	keys = list(branches)
+	bridges = {frozenset(edge) for edge in nx.bridges(graph)}
+	rows = []
+	for i in lines:
+		key = keys[i]
+		start, end = results['branch'][i, [F_BUS, T_BUS]]
+		row = dict(id=key, start=int(start), end=int(end), status='Islanded')
+		rows.append(row)
+		if frozenset((start, end)) in bridges:
+			continue
+		# Rebuild the equivalent bus shunts so an opened CIM branch takes its leakage with it.
+		opened = dict(branches)
+		opened[key] = dict(branches[key], status='0')
+		trial = network.netToPpc(dict(networkJson, branch=opened))
+		trial['gen'][:, PG] = results['gen'][:, PG]
+		solved, success = runpf(trial, options)
+		if not success or not np.isfinite(solved['bus'][:, VA]).all() or not np.isfinite(solved['branch'][:, PF]).all():
+			row['status'] = 'Did not converge'
+			continue
+		branch = solved['branch']
+		remaining = lines[lines != i]
+		rated = remaining[branch[remaining, RATE_A] > 0]
+		row['unrated'] = len(remaining) - len(rated)
+		if not len(rated):
+			row['status'] = 'No ratings'
+			continue
+		loading = 100 * np.abs(branch[rated, PF]) / branch[rated, RATE_A]
+		row.update(worst=keys[rated[loading.argmax()]], loading=float(loading.max()),
+			overloaded=[keys[j] for j in rated[loading > 100 + 1e-6]])
+		row['status'] = 'Overload' if row['overloaded'] else 'Within rated limits'
+	return rows
+
+
+def _projectLoad(inputs, mode, graph):
+	"""Return a validated MATPOWER bus and incremental MW, or no study."""
+	try:
+		mw = float(inputs.get('projectMW') or 0)
+	except (ValueError, TypeError):
+		raise ValueError('Additional load must be a number in MW.') from None
+	if not np.isfinite(mw) or mw < 0:
+		raise ValueError('Additional load must be finite and nonnegative.')
+	if not mw:
+		return None
+	if not mode.startswith('DC-'):
+		raise ValueError('Choose a DC planning option to screen an additional load.')
+	try:
+		bus = float(inputs.get('projectBus'))
+	except (ValueError, TypeError):
+		raise ValueError('Enter the MATPOWER bus number for the additional load.') from None
+	if bus not in graph:
+		raise ValueError('The additional load must connect to an in-service MATPOWER bus.')
+	return dict(bus=int(bus), mw=mw, binding=[], overloaded=[])
+
+
 def work(modelDir, inputDict):
 	"""Solve the selected network and render the bus results."""
 	options, limits = _solverOptions(inputDict)
@@ -190,6 +352,9 @@ def work(modelDir, inputDict):
 	outData = {'model': 'DC' if options['PF_DC'] else 'AC'}
 	case = network.netToPpc(networkJson)
 	bus, gen, branch = case['bus'], case['gen'], case['branch']
+	mode = inputDict.get('model', 'AC')
+	if mode.startswith('DC-'):
+		planningGraph, lines, units = _planningNetwork(case)
 	# As pandapower did, take out of service the buses that in-service branches do not connect to a slack bus with an in-service generator.
 	# PYPOWER, like MATPOWER, then leaves out the branches and generators of every bus out of service (type 4).
 	slackBuses = set(bus[bus[:, BUS_TYPE] == REF, BUS_I]) & set(gen[gen[:, GEN_STATUS] > 0, GEN_BUS])
@@ -202,7 +367,52 @@ def work(modelDir, inputDict):
 	bus[[b not in connected for b in bus[:, BUS_I]], BUS_TYPE] = NONE
 	activeGraph = graph.subgraph(connected)
 	referenceAngles = {row[BUS_I]: row[VA] for row in bus if row[BUS_I] in slackBuses}
-	results, outData['limitedBuses'] = _solve(case, activeGraph, options, limits)
+	def solve():
+		if 'OPF' in mode:
+			result, outData['opf'] = _optimalFlow(case, networkJson['gen'], units, options)
+			outData['limitedBuses'] = []
+		else:
+			result, outData['limitedBuses'] = _solve(case, activeGraph, options, limits)
+		return result
+
+	project = _projectLoad(inputDict, mode, activeGraph)
+	results = solve()
+	if project:
+		before = results['branch'][:, PF].copy()
+		baseCost = outData.get('opf', {}).get('cost')
+		# Update only this run's in-memory network, including the cases rebuilt for each outage.
+		index = np.flatnonzero(bus[:, BUS_I] == project['bus'])[0]
+		bus[index, PD] += project['mw']
+		list(networkJson['bus'].values())[index]['Pd'] = float(bus[index, PD])
+		try:
+			results = solve()
+		except ValueError as error:
+			raise ValueError(f"With {project['mw']:g} MW added at bus {project['bus']}, {error}") from error
+		if baseCost is not None:
+			project.update(baseCost=baseCost, costChange=outData['opf']['cost'] - baseCost)
+		keys = list(networkJson['gen'])
+		project['generationViolations'] = [keys[i] for i in units
+			if not gen[i, PMIN] - 1e-4 <= results['gen'][i, PG] <= gen[i, PMAX] + 1e-4]
+		outData['project'] = project
+	if mode.startswith('DC-'):
+		keys = list(networkJson['branch'])
+		outData['branchFlows'] = []
+		for i in lines:
+			row = results['branch'][i]
+			if not np.isfinite(row[PF]):
+				raise ValueError('The DC base case did not produce finite branch flows.')
+			flow = dict(id=keys[i], start=int(row[F_BUS]), end=int(row[T_BUS]),
+				mw=float(row[PF]), rating=float(row[RATE_A]),
+				loading=float(100 * abs(row[PF]) / row[RATE_A]) if row[RATE_A] else None)
+			if project and row[RATE_A]:
+				flow.update(beforeMW=float(row[RATE_A] - abs(before[i])), afterMW=float(row[RATE_A] - abs(row[PF])))
+				if flow['afterMW'] < -1e-4:
+					project['overloaded'].append(keys[i])
+				elif flow['afterMW'] <= 1e-4:
+					project['binding'].append(keys[i])
+			outData['branchFlows'].append(flow)
+	if mode.endswith('N1'):
+		outData['contingencies'] = _screenOutages(networkJson, results, planningGraph, lines, options)
 	# Report the net power each bus draws (load plus shunt minus generation), and no voltage or power for a bus out of service.
 	# Label the buses as pandapower did: bus0 is bus 1.
 	bus, gen = results['bus'], results['gen']
@@ -226,6 +436,7 @@ def work(modelDir, inputDict):
 	react_amounts = np.where(off, 0, bus[:, QD] - bs * bus[:, VM]**2 - gen[:, QG] @ genAtBus).tolist()
 	if options['PF_DC']:
 		react_amounts = [None] * len(bus)
+	outData['busNumbers'] = [int(b) for b in bus[:, BUS_I]]
 	outData['tableData'] = {
 		'angles': [bus_labels, [None if offline else float(a) for offline, a in zip(off, bus[:, VA])]],
 		"volts":[
@@ -305,7 +516,14 @@ def new(modelDir):
 		"modelType":modelName}
 	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
 	try:
-		shutil.copy(pJoin(__neoMetaModel__._omfDir,"static","SimpleNetwork.json"),pJoin(modelDir,"case9.omt"))
+		with open(pJoin(__neoMetaModel__._omfDir, "static", "templates/default-network.json")) as source:
+			example = json.load(source)
+		# The bundled network and PYPOWER's case9 list generators in different orders.
+		reference = case9()
+		costs = {int(unit[GEN_BUS]): row for unit, row in zip(reference['gen'], reference['gencost'])}
+		for unit in example['gen'].values():
+			unit['gencost'] = ' '.join(map(str, costs[int(unit['bus'])]))
+		network.save(example, pJoin(modelDir, 'case9.omt'))
 	except:
 		return False
 	return creationCode

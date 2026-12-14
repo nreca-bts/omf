@@ -190,7 +190,7 @@ it is dragged */
 /* Give the menu dropdown buttons special hover styling */
 
 #menuInsert > .menu > .contentdiv > .iconlabel-button:hover {
-    background-color: seagreen;
+    background-color: #216e46;
 }
 
 /* Give the menu dropdown buttons special hover styling */

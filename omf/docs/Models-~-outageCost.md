@@ -2,7 +2,7 @@
 
 The outageCost model compares recorded feeder reliability with a switching estimate for fault location, isolation and service restoration (FLISR). It reports interruption indices, a timeline and a filterable outage map. It can also generate synthetic faults from the historical records.
 
-The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. It calculates no dollar costs.
+The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. The annual report uses your interruption rates to estimate costs before and after switching. It also compares reliability with and without major-event days.
 
 ## Walkthrough
 
@@ -11,34 +11,40 @@ The model uses the feeder and normally open ties to estimate which affected mete
 Choose **outageCost** from the New Model menu and give the model a name. The example uses these files.
 
 - **Feeder:** `omf/static/publicFeeders/Olin Barre Fault Test 2.omd`. It has 192 triplex meters, 330 overhead lines, 93 underground lines, 16 reclosers and one swing bus.
-- **Outage data:** `omf/static/testFiles/smartswitch_outagesNew3.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
-- **Tie lines:** `omf/static/testFiles/testOlinBarreFault.csv`, with 16 normally-open ties.
+- **Outage data:** `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
+- **Tie lines:** `omf/static/examples/reliability/olin-barre-tie-switches.csv`, with 16 normally-open ties.
 
 Click **Run Model**. With the default 200-second threshold, the example has 363 sustained customer interruptions totaling 24,175 customer-minutes and 20,440 momentary customer interruptions.
 
 | Index | Units | Recorded | Estimated with FLISR |
 |---|---|---:|---:|
-| SAIDI | Minutes of sustained interruption per customer per year | 125.91146 | 103.20833 |
-| SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.21875 |
-| CAIDI | Minutes per sustained customer interruption | 66.59780 | 84.68376 |
-| ASAI | Fraction of customer service time available | 0.99976 | 0.99980 |
-| MAIFI | Momentary interruptions per customer per year | 106.45833 | 38.64583 |
+| SAIDI | Minutes of sustained interruption per customer per year | 125.91146 | 109.36458 |
+| SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.32292 |
+| CAIDI | Minutes per sustained customer interruption | 66.59780 | 82.66929 |
+| ASAI | Fraction of customer service time available | 0.99976 | 0.99979 |
+| MAIFI | Momentary interruptions per customer per year | 106.45833 | 51.18229 |
 
-FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
+With **OpenDSS power flow** selected, the model also checks 28 distinct switching states on the example and obtains the same five indices. FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
 ### Inputs
 
-All inputs are under **Model Specifications**.
+The **Annual reliability and interruption costs** fields are optional. Leaving them blank preserves the all-years reliability tables and adds a screen for the latest year.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Feeder (Open Editor button; `feederName1`) | `Olin Barre Fault Test 2` | - | The feeder. It is used for the map background and for the FLISR switching topology. |
-| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `smartswitch_outagesNew3.csv` | - | One row per outage. See Input file formats. |
-| Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `testOlinBarreFault.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
+| FLISR service check (`flisrEngine`) | Connectivity | - | Choose **OpenDSS power flow** to require voltage on each restored meter’s supply phases. |
+| Outage Data (.csv file) (stored as `input_outage.csv`, named in `outageDataFileName`; your file name in `outageFileName`) | `olin-barre-outages-named-meters.csv` | - | One row per outage. See Input file formats. |
+| Tie Line Data (.csv file) (stored as `input_tie.csv`, named in `tieDataFileName`; your file name in `tieFileName`) | `olin-barre-tie-switches.csv` | - | Normally-open tie lines that FLISR may close. See Input file formats. |
 | Generate Faults? (`generateRandom`) | No New Faults (`0`) | - | `1` Simple Method or `2` Lattice Method generates synthetic faults from the input data. See Methodology. |
 | Data to be Graphed (`graphData`) | Graph Original Faults (`1`) | - | Which faults appear on the map: Graph All Faults (`0`), Graph Original Faults (`1`) or Graph Generated Faults (`2`). Generated faults get their timeline only with `0` or `2`. |
 | Number of Customers (`numberOfCustomers`) | 192 | customers | Enter the feeder customer count as a positive integer. The model uses this count for SAIDI, SAIFI, MAIFI and ASAI. |
 | Sustained Threshold (s) (`sustainedOutageThreshold`) | 200 | seconds | Enter a nonnegative value. Decimals are allowed. Longer outages count as sustained. Outages at or below the threshold count as momentary. |
+| Report year (`reportYear`) | Latest start year | year | A year with recorded outage starts. The annual comparison uses only that year. |
+| Major-event threshold (`majorDayThreshold`) | Estimate from prior years | min/customer | Supply a positive utility threshold or leave blank for the IEEE 1366 2.5 beta method. |
+| Sustained interruption (`sustainedCost`) | Blank | $/customer interruption | One fixed charge for each affected customer in a sustained outage. |
+| Sustained time (`hourlyCost`) | Blank | $/customer-hour | Additional cost for the full duration of sustained interruptions. |
+| Momentary interruption (`momentaryCost`) | Blank | $/customer interruption | One charge for each affected customer in a momentary outage. |
 | Cause Filter (`causeFilter`) | 0 | - | Map only. `0` shows all causes. Any other value shows only outages whose Cause matches it exactly, for example `bird`. |
 | Component Type Filter (`componentTypeFilter`) | Overhead Line (`overhead_line`) | - | All Components (`All`), Overhead Line, Underground Line or Triplex Line. Filters the map: the default hides underground-line outages. The Lattice Method also limits fault placement to feeder lines of the selected types with outage history. |
 | Fault Type Filter (`faultTypeFilter`) | All Faults (`All`) | - | Map only. Shows only outages with this GridLAB-D fault code, for example `SLG-A`, `DLG-BC`, `LL-AB`, `TLG`, `OC-A`, `OC2-AB` or `OC3`. |
@@ -70,14 +76,14 @@ Apart from the Lattice Method's use of the Component Type Filter, the filters af
 | `Component Type` | no | `overhead_line`, `underground_line` or `triplex_line` | Map popup and Component Type Filter. |
 | `Fault Type` | no | GridLAB-D fault code | Map popup and Fault Type Filter. |
 
-Other columns are ignored. Example (first row of `omf/static/testFiles/smartswitch_outagesNew3.csv`; the `Meters Affected` list of 16 meter names is shortened here):
+Other columns are ignored. Example (first row of `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`; the `Meters Affected` list of 16 meter names is shortened here):
 
 ```
 Index,Annual Event #,Metric Interval Event #,Start,Finish,Component Type,Object Name,Inducing Object,Protective Device,Desired Fault type,Fault Type,Number customers affected,Secondary number of customers affected,Location,Meters Affected,Cause
 0,1,1,2000-01-01 02:00:00,2000-01-01 02:02:00,overhead_line,20549,RandEvent,F7508,TLG,SLG-A,16,0,-102.763875791 32.9940978669,node62473239131T62473239069 node62462231529T62462231545 ...,squirrel
 ```
 
-**Tie Line Data (.csv file).** Use the header `name,phases,from,to,object`, then one row per normally open tie. The model reads `name`, `from` and `to` as text. Both endpoints must match feeder node names. The `object` column gives the GridLAB-D link type. Example from `omf/static/testFiles/testOlinBarreFault.csv`:
+**Tie Line Data (.csv file).** Use the header `name,phases,from,to,object`, then one row per normally open tie. The model reads `name`, `from` and `to` as text. Both endpoints must match feeder node names. The `object` column gives the GridLAB-D link type. Example from `omf/static/examples/reliability/olin-barre-tie-switches.csv`:
 
 ```
 name,phases,from,to,object
@@ -106,7 +112,7 @@ The second chart shows generated faults when **Generate Faults?** is `1` or `2` 
 
 ### Reliability indices
 
-Each name in `Meters Affected` counts as one customer interruption. List each meter only once per row. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
+Each name in `Meters Affected` counts as one customer interruption. Repeated names count once within an event. The same customer can have an interruption in each of several events. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
 
 Let *N* be the customer count and *Y* the number of distinct calendar years in the `Start` column. Each represented year counts as a full year, even if the file covers only part of it. A year with no recorded starts contributes nothing to the denominator.
 
@@ -120,14 +126,27 @@ Let *N* be the customer count and *Y* the number of distinct calendar years in t
 
 A 10-minute sustained outage affecting 20 meters contributes 200 customer-minutes and 20 sustained customer interruptions. ASAI counts 525,600 minutes for each ordinary year and 527,040 for each leap year. The model rounds each final index to five decimal places.
 
+### Annual cost and major-event comparison
+
+The report year is the year an interruption **starts**. Assign all of its minutes to that date, even if service returns after midnight. The daily SAIDI is the sustained customer-minutes for that day divided by the number of customers.
+
+For an automatic threshold, take the natural logarithms of the **positive** daily SAIDI values in the five calendar years immediately before the report year. The IEEE 1366 2.5 beta threshold is exp(mean + 2.5 × sample standard deviation) of those logs. The report shows which years contributed data. An estimate with fewer than five years represented is provisional. With fewer than two positive days the report omits the adjusted comparison. Enter a utility threshold to analyze a single year such as the example.
+
+A major-event day has a recorded daily SAIDI **strictly above** the threshold. Expand the list to see the dates and values. The adjusted rows remove the same dates from both cases and keep the full customer count. The timeline still groups outages by finish date. The all-years tables keep every day.
+
+The annual cost is the sum of the three rates multiplied by sustained customer interruptions, sustained customer-hours and momentary customer interruptions, respectively. All rates must be nonnegative. Unspecified rates count as zero once a rate is entered. With all rates blank, dollar amounts are hidden. Avoided cost is the recorded estimate minus the FLISR estimate.
+
+For example, at $5 per sustained interruption and $8 per customer-hour, an hour-long outage affecting two customers costs $26. Restoring one of the two immediately avoids $13. These are estimated customer costs. They exclude switching expenses and capital costs.
+
 ### FLISR comparison
 
 The model estimates restoration independently for each fault. It reuses the result for repeated faults on the same line within a run.
 
-1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Exclude links marked open or with all modeled phases open.
+1. Match `Object Name` to a feeder line. Start with the original feeder topology, including electrical parent connections. Resolve numbered GridLAB-D objects and their references. Include closed sectionalizers. Exclude links marked open and devices with no conducting phases. For banked switches, reclosers and sectionalizers, a majority of open phases opens the entire bank. Fuses and individually operated devices retain per-phase states.
 2. In radial mode, open the nearest available switching device on the path from each source to the fault. Consider ties between powered and unpowered sections. Reject any tie that would reconnect either fault endpoint and undo the trial cuts for that tie.
-3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. Keep any meter the model cannot match to a powered node.
-4. Recalculate all five indices using the remaining interruptions and the original reporting years.
+3. If both ends of the faulted line are isolated from all sources, exclude affected meters that still have a path to a source after switching. Keep every recorded interruption for an unknown line or an unsuccessful isolation. A meter needs a conducting path on every phase specified for it. A split-phase meter needs the primary phase of its service transformer. If a link omits its phases, assume it carries all three. Keep any meter the model cannot match to a powered node.
+4. With OpenDSS selected, convert the GridLAB-D feeder using the voltageDrop solver. Solve the original feeder and each distinct combination of opened devices and closed ties. A restored meter must have more than 1 volt on every required phase or both split-phase legs before the event and after switching. Unknown meter names receive no credit. The model stops if a power flow fails.
+5. Recalculate all five indices using the remaining interruptions and the original reporting years. Recorded interruption counts and costs always come from the CSV.
 
 ### Synthetic fault generation
 
@@ -140,27 +159,27 @@ Durations are drawn in one of these ways, depending on Duration Distribution Gen
 
 - resampled from the input (Input Durations);
 - from one of ten SciPy distributions fitted to durations in seconds. The model selects the smallest chi-squared statistic across equal-probability bins or the smallest Kolmogorov-Smirnov distance. It samples the nonnegative portion of that fit. When all durations are equal, it uses the observed duration.
-- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
+- from a normal distribution whose mean is the average of the median durations conditioned on the selected combination of cause, time and location (Dependent Normal Distributions). Equivalent numeric coordinates share their location history even when the CSV uses different decimal precision. For the Lattice Method, location conditioning uses all durations observed at the nearest historical location. Its standard deviation is divided by 100, so the generated durations stay close to that mean.
 
 The generated faults are drawn on the map and on their own timeline as set by Data to be Graphed, and their indices are computed with the base formulas.
 
 ## Assumptions and Limitations
 
-- No cost is calculated, despite the model name.
+- The dollar comparison depends on the supplied rates. It excludes synthetic faults.
 - Number of Customers is entered by hand. It is not counted from the feeder.
-- No major-event-day exclusion or other IEEE 1366 adjustments are applied.
+- The major-event screen assumes complete reporting and one constant customer count. Check for missing years or partial history before using it for regulatory reporting.
 - The map filters change only the map, apart from the Lattice Method's use of the Component Type Filter.
-- FLISR estimates connectivity only. It assumes immediate switching, with no power flow, voltage checks or thermal limits. Interpret the comparison as a screening estimate.
+- Both checks assume immediate switching. The OpenDSS option tests energization at a single operating point. It does not establish acceptable service voltage, thermal capacity or protection coordination. The tie CSV supplies no impedance, so an added tie acts as a closed switch.
 - The example includes numeric meter lists that do not match feeder meter names and two rows listing `earthquake` in the meter column. The model retains those entries as interruptions in both tables. Check meter identifiers before interpreting the results.
 - Synthetic fault generation:
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Their indices are only printed to the server log.
   - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. If no line of the projected type has a matching outage, the generated meter list is empty.
-  - The Lattice Method requires a component type present in both the feeder and the outage file. All Components includes each such line type.
+  - The Lattice Method uses line types present in both the feeder and the outage file. Choose **All Components** to include every matching type. If no selected type matches, the model skips fault generation and explains why in place of the generated timeline. The recorded outage metrics and timeline remain available.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 
 ## Related Models
 
-- [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
+- [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D or OpenDSS to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

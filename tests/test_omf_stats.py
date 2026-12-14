@@ -9,7 +9,7 @@ import threading
 import types
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import omf
 from omf import omfStats, web
@@ -77,6 +77,7 @@ class TailLogTests(unittest.TestCase):
                 self.assertEqual(web._tail_log_file('omf.error.log', 250)['error'], 'Log file not found.')
 
 
+@patch.dict(os.environ, OMF_GEOIP_DATABASE='')
 class OmfStatsTests(unittest.TestCase):
     def test_new_users_are_counted_in_every_year(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,7 +109,7 @@ class OmfStatsTests(unittest.TestCase):
                     hits_by_month, countries, browsers = axes[1], axes[3], axes[4]
                     self.assertEqual([t.get_text() for t in hits_by_month.get_xticklabels()], ['24-03'])
                     self.assertEqual([bar.get_height() for bar in hits_by_month.patches], [122])
-                    self.assertEqual(countries.get_title(), 'Hits by Country. Total Countries: 15')
+                    self.assertEqual(countries.get_title(), 'Hits by Country. Total Countries: 15\nLegacy GeoLite2 data (2018)')
                     self.assertEqual([t.get_text() for t in countries.get_yticklabels()][:3], ['Kosovo', 'Kenya', 'Nigeria'])
                     self.assertEqual([bar.get_width() for bar in countries.patches], list(range(15, 5, -1)))
                     self.assertEqual([t.get_text() for t in browsers.get_legend().get_texts()], ['Firefox: 120', 'Chrome: 1'])
@@ -119,6 +120,50 @@ class OmfStatsTests(unittest.TestCase):
                     self.assertNotIn('mapbox', page)
                     locations = json.loads(re.search(r'(\[.*\])\.forEach', page).group(1))
                     self.assertEqual(locations, [[i, -i] for i in range(1, 16)])
+
+    def test_local_city_database_reopens_for_each_regeneration(self):
+        path = '/example/GeoLite2-City.mmdb'
+        database = MagicMock()
+        reader = database.__enter__.return_value
+        reader.metadata.return_value = types.SimpleNamespace(database_type='GeoLite2-City', build_epoch=1704067200)
+        reader.get.side_effect = [FakeGeolite2().get('2.0.0.1'), FakeGeolite2().get('3.0.0.1')]
+        module = types.SimpleNamespace(open_database=MagicMock(return_value=database), InvalidDatabaseError=RuntimeError)
+        with patch.dict(os.environ, OMF_GEOIP_DATABASE=path), patch.dict(sys.modules, maxminddb=module, geolite2=None):
+            for index, country in ((2, 'Canada'), (3, 'Mexico')):
+                counts, locations, title = omfStats._geoipStats({'192.0.2.1': 5})
+                self.assertEqual(counts, {country: 5})
+                self.assertEqual(locations, {(index, -index)})
+                self.assertIn('GeoLite2-City (2024-01-01)', title)
+        module.open_database.assert_called_with(path)
+        self.assertEqual(module.open_database.call_count, 2)
+        self.assertEqual(database.__exit__.call_count, 2)
+        self.assertEqual(reader.get.call_count, 2)
+
+    def test_wrong_database_is_closed_before_use(self):
+        database = MagicMock()
+        reader = database.__enter__.return_value
+        reader.metadata.return_value.database_type = 'GeoLite2-ASN'
+        module = types.SimpleNamespace(open_database=MagicMock(return_value=database), InvalidDatabaseError=RuntimeError)
+        with patch.dict(os.environ, OMF_GEOIP_DATABASE='asn.mmdb'), patch.dict(sys.modules, maxminddb=module):
+            counts, locations, title = omfStats._geoipStats({'192.0.2.1': 1})
+        self.assertFalse(counts or locations)
+        self.assertIn('Check OMF_GEOIP_DATABASE', title)
+        reader.get.assert_not_called()
+        database.__exit__.assert_called_once()
+
+    def test_bad_database_keeps_traffic_counts_and_clears_old_map(self):
+        legacy = types.SimpleNamespace(geolite2=FakeGeolite2())
+        module = types.SimpleNamespace(open_database=MagicMock(side_effect=OSError()), InvalidDatabaseError=RuntimeError)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, OMF_GEOIP_DATABASE='missing.mmdb'), \
+                patch.dict(sys.modules, maxminddb=module, geolite2=legacy):
+            path = os.path.join(tmp, 'access.log')
+            with open(path, 'w') as f:
+                f.write(log_line('1.0.0.1', 'Firefox/120'))
+            axes = plotted_axes(omfStats.trafficLogStats, path, os.path.join(tmp, 'traffic.png'))
+            self.assertEqual(axes[1].patches[0].get_height(), 1)
+            self.assertIn('Check OMF_GEOIP_DATABASE', axes[3].get_title())
+            with open(os.path.join(tmp, 'ipLoc.html')) as f:
+                self.assertIn('[].forEach', f.read())
 
     def test_returning_addresses_and_rotated_logs(self):
         january = log_line('192.0.2.1', 'Chrome/124 Safari/537 Edg/124').replace('Mar/', 'Jan/')

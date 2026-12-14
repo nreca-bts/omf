@@ -37,3 +37,17 @@ class HostingExpansionTests(unittest.TestCase):
             {"object": "battery.d", "kw": "5"},
         ]
         self.assertEqual(model._storageRating(tree), 17)
+
+    def test_storage_uses_the_final_connected_ratings_once(self):
+        from omf.solvers.opendss import dssConvert
+
+        tree = dssConvert.dssToTree("""new storage.a bus1=b kwrated=5
+edit storage.a kwrated=12
+new storage.b bus1=b kwrated=30
+disable storage.b
+new storage.c bus1=b kwrated=8 enabled=no
+enable storage.c
+new storage.d bus1=b kwrated=45
+open storage.d 1
+""", is_path=False)
+        self.assertEqual(model._storageRating(tree), 20)

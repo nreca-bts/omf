@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from omf.forecast import nextDayPeakKatrinaForecast
+from omf.solvers.forecast import nextDayPeakKatrinaForecast
 
 
 class DailyPeakAlignmentTests(unittest.TestCase):

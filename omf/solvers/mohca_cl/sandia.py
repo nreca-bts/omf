@@ -242,7 +242,13 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             has_pv = True
             logger.info('found %d injections', n_kw_injections.sum())
 
-        # Calcualte deltas
+        # Absolute voltage headroom needs no preceding sample. Save the
+        # valid daytime levels before the difference and power-factor
+        # filters remove first readings and zero-demand intervals.
+        daytime = fixed_data.loc[~remaining_bad_data_mask &
+                                 fixed_data['datetime'].dt.hour.between(9, 14), ['V', 'v_base']]
+
+        # Calculate deltas
         fixed_data['p_diff'] = fixed_data['P'].diff()
         fixed_data['v_diff'] = fixed_data['V'].diff()
 
@@ -284,8 +290,7 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
         hours = clean_df['datetime'].dt.hour
         if has_pv:
             fit &= (hours <= 5) | (hours >= 20)
-        daytime = (hours >= 9) & (hours < 15)
-        if fit.sum() < (2 if use_q else 1) or not daytime.any():
+        if fit.sum() < (2 if use_q else 1) or daytime.empty:
             logger.warning("Skipped busname %r: insufficient fit or daytime samples", bus_name)
             data_all.append([bus_name, 'E03'])
             n_skipped += 1
@@ -336,9 +341,8 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             sigma_q = xr_est * sigma_p
 
         rise_per_kw = sigma_p + sigma_q * np.tan(np.arccos(der_pf))
-        clean_df['kw_max'] = (vpu_upperbound * clean_df['v_base'] - clean_df['V']) / rise_per_kw
-
-        hc_kw = min(clean_df.kw_max[daytime])
+        headroom = vpu_upperbound * daytime['v_base'] - daytime['V']
+        hc_kw = (headroom / rise_per_kw).min()
         hc_kw = max(hc_kw, 0)  # Ensures negative HC set to zero
 
         # collect individual HC result
@@ -475,6 +479,11 @@ def get_held_value_mask(
         column_data = df[column_name]
         # drop nans from nan check
         column_data = column_data[~column_data.isna()]
+
+        # A unity power factor meter can legitimately report no reactive
+        # load throughout a study. Still check its active power and voltage.
+        if column_name == 'Q' and column_data.eq(0).all():
+            continue
 
         # Identify where absolute value changes by diffs and value_threshold
         value_changes = abs(column_data.diff()).gt(held_value_threshold)

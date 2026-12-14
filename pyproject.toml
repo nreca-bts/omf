@@ -29,6 +29,7 @@ dependencies = [
   "numpy>=1.20,<2",
   "numpy-financial",
   "Flask>=2.0.0",
+  "Werkzeug>=2.3",  # Enforce MAX_CONTENT_LENGTH while reading chunked requests.
   "Markdown>=3.3",
   "boto3",
   "networkx",
@@ -43,7 +44,7 @@ dependencies = [
   "scikit-learn>=0.23.0",
   "pyproj",
   "gunicorn",
-  "OpenDSSDirect.py[extras]",
+  "OpenDSSDirect.py[extras]==0.9.4",
   "seaborn",
   "pandapower>=3.1.2,<3.2",
   "PYPOWER>=5.1.18",

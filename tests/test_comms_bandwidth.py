@@ -5,7 +5,7 @@ from pathlib import Path
 
 import networkx as nx
 
-from omf import comms
+from omf.solvers import comms
 from omf.models import commsBandwidth
 
 
@@ -135,3 +135,59 @@ class CommsBandwidthTests(unittest.TestCase):
             self.assertEqual(graph.nodes['a']['bandwidthUse'], 20)
             self.assertEqual(graph.nodes['a']['meterUse'], 10)
             self.assertEqual(graph.nodes['s']['substationUse'], 20)
+
+    def test_numbered_devices_and_parent_references_count_once_without_mutating_tree(self):
+        tree = {
+            '1': dict(object='node:1', name='source', bustype='SWING', latitude=40, longitude=-98),
+            '2': dict(object='node:2', name='bus', latitude=40, longitude=-98.01),
+            '3': dict(object='meter:3', name='primary', latitude=40, longitude=-98.02),
+            '4': dict(object='triplex_meter:4', parent='meter:3'),
+            '5': {'object': 'overhead_line:5', 'from': 'node:1', 'to': 'node:2', 'length': '0.25 mi'},
+            '6': {'object': 'switch:6', 'from': 'bus', 'to': 'meter:3'},
+        }
+        inputs = dict(meterPacket=10, rfCapacity=15, fiberCapacity=15, fiber_cost=2,
+                      smart_meter_cost=1000, rf_collector_cost=30000)
+        with tempfile.TemporaryDirectory() as directory:
+            omd = Path(directory) / 'numbered.omd'
+            omd.write_text(json.dumps({'tree': tree}))
+            result = commsBandwidth.work(directory, inputs)
+            self.assertEqual(result['totalBandwidth'], 20)
+            self.assertEqual(result['total_cost'], 34640)
+            self.assertEqual(result['overloadedFiber'], [('source', 'bus')])
+            self.assertEqual(result['overloadedCollectors'], ['bus'])
+            self.assertEqual(json.loads(omd.read_text())['tree'], tree)
+
+    def test_banked_switch_majority_and_fully_open_protective_devices(self):
+        link = {'from': 's', 'to': 'm', 'phases': 'ABCN', 'phase_A_state': 'OPEN'}
+        for kind in ('switch', 'recloser', 'sectionalizer'):
+            with self.subTest(kind=kind):
+                device = link | {'object': kind}
+                self.assertTrue(comms.treeToCommsDiNxGraph({'1': device}).has_edge('s', 'm'))
+                for states in ({'phase_B_state': 'OPEN'}, {'status': 'OPEN'}):
+                    self.assertFalse(comms.treeToCommsDiNxGraph({'1': device | states}).has_edge('s', 'm'))
+        fuse = {'object': 'fuse', 'from': 's', 'to': 'm', 'phases': 'AN', 'phase_A_status': 'BLOWN'}
+        self.assertFalse(comms.treeToCommsDiNxGraph({'1': fuse}).has_edge('s', 'm'))
+
+    def test_no_meters_or_invalid_positions_cannot_return_a_passing_report(self):
+        tree = {
+            '1': dict(object='node', name='source', bustype='SWING', latitude=40, longitude=-98),
+            '2': dict(object='node', name='bus', latitude=40, longitude=-98.01),
+            '3': {'object': 'switch', 'from': 'source', 'to': 'bus'},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'feeder.omd'
+            for node, message in [({}, 'meter'), ({'object': 'meter', 'latitude': 'NaN'}, 'coordinates')]:
+                path.write_text(json.dumps({'tree': tree | {'2': tree['2'] | node}}))
+                with self.assertRaisesRegex(ValueError, message):
+                    commsBandwidth.work(directory, dict(meterPacket=1, fiberCapacity=1, rfCapacity=1))
+
+    def test_projected_feeder_uses_easting_as_longitude_and_northing_as_latitude(self):
+        graph = nx.DiGraph()
+        # EPSG:26978 false origin is 36 degrees 40 minutes N, 98 degrees 30 minutes W.
+        graph.add_node('origin', pos=(400000, 400000))
+        graph.add_node('east', pos=(400000, 400100))
+        comms.latLonValidation(graph)
+        lat, lon = graph.nodes['origin']['pos']
+        self.assertAlmostEqual(lat, 36 + 40 / 60)
+        self.assertAlmostEqual(lon, -98.5)
+        self.assertGreater(graph.nodes['east']['pos'][1], lon)

@@ -51,7 +51,7 @@ def pyVbat(ambient, modelDir, i):
 		ambient = np.array([[i]*60 for i in list(variables[0])]).reshape(365*24*60, 1)
 		variables[0] = ambient
 		variables.append(ambient)
-		file = pJoin(__neoMetaModel__._omfDir,'static','testFiles',"Flow_raw_1minute_BPA.csv") ## 19 columns, 525600 rows
+		file = pJoin(__neoMetaModel__._omfDir,'static','examples',"loads/bpa-water-heater-draw-one-minute.csv") ## 19 columns, 525600 rows
 		water = np.genfromtxt(file, delimiter=',')
 		variables.append(water)
 
@@ -68,10 +68,7 @@ def pyVbat(ambient, modelDir, i):
 		return VB.WH(*variables, year=int(i.get('year', 2001))).generate() # water heater
 
 def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
-	### Di's Modified dispatch code	
-	"""
-	Perform pulp func processing for the vbat dispatch model.
-	"""
+	"""Minimize monthly peaks, breaking ties by the amount of thermal load shifted."""
 	# Use the same positive hourly thermal retention as stacked dispatch.
 	timeConstant = float(inputDict["capacitance"]) * float(inputDict["resistance"])
 	alpha = np.exp(-1 / timeConstant)
@@ -94,7 +91,6 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	model = pulp.LpProblem("Demand charge minimization problem", pulp.LpMinimize)
 	VBpower = pulp.LpVariable.dicts("ChargingPower", range(8760)) # decision variable of VB charging power; dim: 8760 by 1
 	VBenergy = pulp.LpVariable.dicts("EnergyState", range(8760)) # decision variable of VB energy state; dim: 8760 by 1
-	VBdispatch = pulp.LpVariable.dicts("NumberTimesDispatched", range(8760), lowBound=0) #upBound=1.5)
 
 	for i in range(8760):
 		VBpower[i].lowBound = -min(P_lower[i], max(0, demand[i]))
@@ -104,7 +100,8 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	pDemand = pulp.LpVariable.dicts("MonthlyDemand", range(12), lowBound=0)
 	
 	# Objective function: Minimize sum of peak demands
-	model += pulp.lpSum(pDemand) 
+	peakSum = pulp.lpSum(pDemand)
+	model += peakSum
 
 	# VB energy state as a function of VB power
 	model += VBenergy[0] == VBpower[0]
@@ -121,6 +118,10 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	status = model.solve(cbc_solver)
 	if status != pulp.LpStatusOptimal:
 		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
+
+	# A tied schedule can change the bill and unnecessarily block charging
+	# by lower-priority fleets. Minimize activity at the same peak sum.
+	VB.minimize_activity(model, VBpower, peakSum, meterDemand, [range(s, f) for s, f in monthHours], solver=cbc_solver)
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
@@ -389,29 +390,29 @@ def new(modelDir, **inputs):
 		"unitUpkeepCost":"5",
 		"demandCurveDataFileName": "input_demandCurve.csv",
 		"temperatureCurveDataFileName": "input_temperatureCurve.csv",
-		"fileName": "Texas_1yr_Load.csv",
-		"temperatureFileName": "Texas_1yr_Temp.csv",
+		"fileName": "texas-hourly-load-kw.csv",
+		"temperatureFileName": "texas-hourly-temperature-celsius.csv",
 		"modelType": modelName,
-		'energyRateFileName': 'TOU_rate_schedule.csv',
+		'energyRateFileName': 'hourly-time-of-use-prices.csv',
 		'energyRateCurveDataFileName': 'input_energyRateCurve.csv',
-		'monthlyDemandChargesFileName': 'utility_monthly_demand_charges.csv',
+		'monthlyDemandChargesFileName': 'monthly-demand-charges-25-usd-per-kw.csv',
 		'monthlyDemandChargesDataFileName': 'input_monthlyDemandCharges.csv',
 		'set_random_numbers': 'No',
 		'random_seed_PuLP': '2147483647',
-		'randomNumbersFileName': 'water_heater_random_numbers.csv',
+		'randomNumbersFileName': 'water-heater-random-samples.csv',
 		'randomNumbersDataFileName': 'input_randomNumbers.csv',
 		# Stacked services inputs
 		"use_deferral": "on",
 		"use_arbitrage": "on",
 		"use_regulation": "on",
 		"userHourLimit": "2400",
-		"inputCsvFileName": "fhec_knievel_demand_reduction_input.csv",
+		"inputCsvFileName": "fhec-knievel-load-regulation-prices-2017.csv",
 		"inputCsvDataFileName": "input_inputCsv.csv",
-		"tempCurveFileName": "Texas_1yr_Temp.csv",
+		"tempCurveFileName": "texas-hourly-temperature.csv",
 		"tempCurveDataFileName": "input_tempCurve.csv",
 		"payment_structure": "ppm",
 		# gt
-		"gt_demandCurveFileName": "fhec_2017_gt.csv",
+		"gt_demandCurveFileName": "fhec-gt-load-2017.csv",
 		"gt_demandCurveDataFileName": "input_gt_demandCurve.csv",
 		"peakMultiplier": "5",
 		"peakPercentile": "0.99",
@@ -427,14 +428,14 @@ def new(modelDir, **inputs):
 		"carryingCost": "7",
 		**inputs}
 	return __neoMetaModel__.new(modelDir, defaultInputs, files={
-		'demandCurveDataFileName': 'vbatDispatch/Texas_1yr_Load.csv',
-		'temperatureCurveDataFileName': 'vbatDispatch/Texas_1yr_Temp.csv',
-		'energyRateCurveDataFileName': 'vbatDispatch/TOU_rate_schedule.csv',
-		'monthlyDemandChargesDataFileName': 'vbatDispatch/utility_monthly_demand_charges.csv',
-		'randomNumbersDataFileName': 'vbatDispatch/water_heater_random_numbers.csv',
-		'inputCsvDataFileName': 'fhec_knievel_demand_reduction_input.csv',
-		'tempCurveDataFileName': 'Texas_1yr_Temp.csv',
-		'gt_demandCurveDataFileName': 'fhec_2017_gt.csv'})
+		'demandCurveDataFileName': 'loads/texas-hourly-demand.csv',
+		'temperatureCurveDataFileName': 'weather/texas-hourly-temperature.csv',
+		'energyRateCurveDataFileName': 'virtual-battery-dispatch/hourly-time-of-use-prices.csv',
+		'monthlyDemandChargesDataFileName': 'virtual-battery-dispatch/monthly-demand-charges-25-usd-per-kw.csv',
+		'randomNumbersDataFileName': 'shared/water-heater-random-samples.csv',
+		'inputCsvDataFileName': 'storage/fhec-knievel-load-regulation-prices-2017.csv',
+		'tempCurveDataFileName': 'weather/texas-hourly-temperature.csv',
+		'gt_demandCurveDataFileName': 'loads/fhec-gt-load-2017.csv'})
 
 @neoMetaModel_test_setup
 def _tests():

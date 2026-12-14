@@ -6,8 +6,8 @@ import os
 from os.path import join as pJoin
 import numpy as np
 import pandas as pd
-import omf
-from omf.forecast import suppress_stdout_stderr
+from omf.solvers import forecast
+from omf.solvers.forecast import suppress_stdout_stderr
 
 def train_prophet(df, modelDir, confidence=0.99):
 	# train and cache into modelDir
@@ -74,12 +74,12 @@ def _forecast_errors(df, modelDir, start_date, model):
 		history = df.copy()
 		history["dates"] = pd.date_range(start_date, freq="h", periods=len(history))
 		history.columns = ["load", "tempc", "dates"]
-		features, load = omf.forecast.makeUsefulDf(history)
-		predictions, _ = omf.forecast.neural_net_predictions(features, load)
+		features, load = forecast.backtest_features(history)
+		predictions, _ = forecast.neural_net_predictions(features, load)
 		actual = load.iloc[-len(predictions):].to_numpy(dtype=float)
 		times = None
 	elif model == "nextDayPeakKatrina":
-		_, predictions, times, actual = omf.forecast.nextDayPeakKatrinaForecast(
+		_, predictions, times, actual = forecast.nextDayPeakKatrinaForecast(
 			df.values, start_date, modelDir, {}, returnActuals=True
 		)
 	else:

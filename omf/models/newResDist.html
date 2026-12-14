@@ -14,19 +14,19 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
 			<div class="shortInput">
 				<label>User</label>
-				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}"readonly/>
+				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Created</label>
-				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}"readonly/>
+				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}"readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			<!-- Model Specific Inputs -->
 			<div class="wideInput">
@@ -39,12 +39,12 @@
 				<input type="hidden" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}"> <!--HACK:pass feeder name back and forth to backend.-->
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Outage Data Input File <span class="classic">Upload a .csv file of outage data. Format can be found in the wiki page</span></label>
+				<label class="tooltip">Outage history (.csv) <span class="classic">One event per row. Include component_name, component_type and cause_of_outage.</span></label>
 				{{ file_chooser('outageDataFile', 'outageUIDisplay', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			 <div class="shortInput">
-				<label class="tooltip">Critical Loads<span class="classic">Reserved for future critical load analysis.</span></label>
-				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads}}" pattern="^(|([\w\d_\-]+)(,[\w\d_\-]+)*)$">
+				<label class="tooltip">Critical Loads<span class="classic">Comma-separated load names to flag when a line outage interrupts them.</span></label>
+				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads | e}}">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Specs</p>
@@ -52,50 +52,56 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Undergrounding Line Unit Cost ($/ft)<span class="classic">The cost of moving a line underground in units $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$">
+				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Recloser Cost ($)<span class="classic">The cost of adding a recloser.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="recloserCost" name="recloserCost" value="{{allInputDataDict.recloserCost}}" pattern="^\d+\.?\d*?$">
+				<input type="text" id="recloserCost" name="recloserCost" value="{{allInputDataDict.recloserCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Vegetation Clearance Cost ($/ft)<span class="classic">The cost of vegetation clearance in $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$">
+				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
-			<div class="shortInput">
-				<label class="tooltip">DG Unit Cost ($/MW)<span class="classic">Reserved for future backup generation analysis.</span></label>
-				<input type="text" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost}}" pattern="^\d+\.?\d*?$">
-			</div>
-			<div class="shortInput">
-				<label class="tooltip">Max DG Per Generator (MW)<span class="classic">Reserved for future backup generation analysis.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="maxDGPerGenerator" name="maxDGPerGenerator" value="{{allInputDataDict.maxDGPerGenerator}}" pattern="^\d+\.?\d*?$">
-			</div>
+			<!-- Retain saved prototype inputs without offering unused controls. -->
+			<input type="hidden" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost | e}}">
+			<input type="hidden" id="maxDGPerGenerator" name="maxDGPerGenerator" value="{{allInputDataDict.maxDGPerGenerator | e}}">
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
-	<p class="reportTitle">First Outage</p>
-	<div class="tightContent">
-		{% if allOutputDataDict.outageSolved %}
-		<p>OpenDSS solved the feeder with {{ allOutputDataDict.component }} out of service. Download voltages.csv below.</p>
+	<p class="reportTitle">Outage screening</p>
+	<div class="tightContent" style="overflow-x:auto">
+		{% set report = allOutputDataDict %}
+		{% if report.outages is defined %}
+		<p>OpenDSS solved {{ report.solvedEvents }} of {{ report.outages | length }} events on {{ report.solvedLines }} distinct lines.
+			{% if report.solvedLines %}Download <b>outage_cases.zip</b> below for the circuit and voltages for each case.{% endif %}</p>
+		<p>Each line outage starts from the original feeder. Costs are alternatives for the recorded cause. Repeated faults on a line share one power flow.</p>
 		{% else %}
-		<p>{{ allOutputDataDict.component }} did not match a feeder line. No outage power flow or cost estimate is available.</p>
+		<p>This saved result covers only the first outage. Run again to screen the complete file.</p>
 		{% endif %}
-		{% set costs = allOutputDataDict.mitigation_costs %}
-		{% if costs['items'] %}
-		<p>These alternatives match the recorded cause and component type. The model has not simulated any mitigation.</p>
-		{% if costs.length_ft is not none %}<p>Line length {{ "{:,.2f}".format(costs.length_ft) }} ft</p>{% endif %}
 		<table class="clean">
-			<tr><th>Alternative</th><th>Estimated cost</th></tr>
-			{% for item in costs['items'] %}
-			<tr><td>{{ item.mitigation_id | replace('_', ' ') | capitalize }}</td>
-				<td>{{ "${:,.2f}".format(item.cost) if item.cost is not none else 'Unavailable' }}</td></tr>
+			<thead><tr><th>Event</th><th>Component</th><th>Cause</th><th>Case</th><th>Interrupted loads</th>
+				<th>Critical loads interrupted</th><th>Length (ft)</th><th>Mitigation estimates</th></tr></thead>
+			<tbody>
+			{% for outage in report.outages | default([report]) %}
+			{% set costs = outage.mitigation_costs %}
+			<tr>
+				<td>{{ (outage.outageId or loop.index) | e }}</td>
+				<td>{{ outage.component | e }}<br>{{ outage.componentType | e }}</td>
+				<td>{{ outage.cause | e }}</td>
+				<td>{{ outage.case | default('Solved') if outage.outageSolved else 'No matching line' }}</td>
+				<td>{{ outage.interruptedLoads | default('—') }}</td>
+				<td>{{ (outage.interruptedCritical | join(', ') or 'None') | e if outage.interruptedCritical is defined else '—' }}</td>
+				<td>{{ "{:,.2f}".format(costs.length_ft) if costs.length_ft is not none else '—' }}</td>
+				<td>{% for item in costs['items'] %}
+					{{ item.mitigation_id | replace('_', ' ') | capitalize }}
+					{{ "${:,.2f}".format(item.cost) if item.cost is not none else 'Unavailable' }}<br>
+				{% else %}No matching rule{% endfor %}</td>
+			</tr>
 			{% endfor %}
+			</tbody>
 		</table>
-		{% else %}
-		<p>No mitigation rule matched this outage.</p>
-		{% endif %}
 	</div>
 	<div>
 		{{ rawOutputFiles }}

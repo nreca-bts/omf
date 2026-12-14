@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omf import weather
+from omf.solvers import weather
 from omf.models import pvWatts, solarFinancial
 
 
@@ -93,6 +93,63 @@ class PVWattsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         pvWatts.work(self.model, self.settings)
 
+    def test_missing_value_codes_cannot_drive_solar_generation(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        for column, field, value in [(7, 'GHI', '-999'), (8, 'Wind Speed', '-99'),
+                                     (9, 'Temperature', '-9999')]:
+            with self.subTest(field=field):
+                fields = rows[21].strip().split(',')
+                fields[column] = value
+                data.write_text(''.join(rows[:21] + [','.join(fields) + '\n'] + rows[22:]))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, field):
+                        pvWatts.work(self.model, self.settings)
+
+    def test_solver_and_tmy_validation_must_see_the_same_sample_times(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        # pandas normalizes these to 18:30 or 18:30:30. The solver receives
+        # the original fields after integer conversion.
+        for hour, minute in [(17, 90), (18, 30.5)]:
+            with self.subTest(hour=hour, minute=minute):
+                fields = rows[21].strip().split(',')
+                fields[3:5] = str(hour), str(minute)
+                data.write_text(''.join(rows[:21] + [','.join(fields) + '\n'] + rows[22:]))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, 'hour|minute'):
+                        pvWatts.work(self.model, self.settings)
+
+    def test_invalid_source_dates_cannot_be_hidden_by_relabeling(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        noon = 3 + 31 * 24 + 18  # February 1
+        # pandas assembles Y*10000 + M*100 + D. 1.99 * 100 + 2
+        # looks like Feb 1, but integer truncation gives the solver Jan 2.
+        for date in [('2019', '1.99', '2'), ('2019.5', '2', '1'), ('0', '2', '1')]:
+            with self.subTest(date=date):
+                fields = rows[noon].split(',')
+                fields[:3] = date
+                data.write_text(''.join(rows[:noon] + [','.join(fields)] + rows[noon + 1:]))
+                with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+                    with self.assertRaisesRegex(ValueError, 'month|year'):
+                        pvWatts.work(self.model, self.settings)
+
+    def test_missing_elevation_does_not_fall_back_to_sea_level(self):
+        self.simulate()
+        data = self.model / 'output_tmy_data.csv'
+        rows = data.read_text().splitlines(keepends=True)
+        fields = rows[1].split(',')
+        fields[8] = ''
+        rows[1] = ','.join(fields)
+        data.write_text(''.join(rows))
+        with patch.object(weather, 'nlr_get_nsrdb_data', **{'return_value.status_code': 200}):
+            with self.assertRaisesRegex(ValueError, 'Elevation'):
+                pvWatts.work(self.model, self.settings)
+
     def test_half_hour_output_matches_solver_energy_and_hourly_receipts(self):
         self.simulate()
         data = self.model / 'output_tmy_data.csv'
@@ -105,6 +162,9 @@ class PVWattsTests(unittest.TestCase):
                 if fields[1] == '2':
                     fields[0] = '2016'
                 for minute in ('0', '30'):
+                    # A UTC hour straddling a source-year boundary is still one hour.
+                    if fields[1:4] == ['2', '1', '18'] and minute == '30':
+                        fields[0] = '2019'
                     fields[4] = minute
                     stream.write(','.join(fields))
         inputs = dict(self.settings, modelType='solarFinancial', simStartDate='2023-01-01',

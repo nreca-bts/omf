@@ -1,10 +1,10 @@
 ## Introduction
 
-Models that read a data file, such as a load curve or meter data, show a file chooser: a **Choose File** button, the file's name, and **View**, **Edit** and **Clear** buttons. Changes you make with these buttons take effect when you click **Run Model**, which saves the file in the model's folder.
+Open the **File** menu next to a filename to choose, view, edit or clear that input. Changes take effect in the model’s folder when you click **Run Model**.
 
 ## Choosing a file
 
-Click **Choose File** and pick a file from your computer. Its name appears next to the button. If you run the model without choosing a new file, it uses the file stored with the model, which for a new model is the example file the model starts with, if that input has one; an optional input with no example runs without a file.
+Select **File → Choose File** and pick a file from your computer. Its name appears next to the menu. If you skip this step, the model uses its stored copy. New models use an example file when available. Optional inputs without an example stay empty.
 
 ## Viewing a file
 

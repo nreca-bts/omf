@@ -85,3 +85,25 @@ class SolarCashFlowTests(unittest.TestCase):
         self.assertEqual(result['netCashFlow'], [-100, 220, -121])
         self.assertEqual(len(result['irrRates']), 1)
         self.assertAlmostEqual(result['IRR'], .1)
+
+    def test_irregular_credits_with_a_single_break_even_rate(self):
+        # NPV = -100 * (1 - 1/(1+r))**4 touches zero only at r = 0.
+        result = self.simulate(lifeSpan='4', retailCost='0', installCost='100', omCost='600',
+                               srecCashFlow='1000,0,1000,500')
+        self.assertEqual(result['netCashFlow'], [-100, 400, -600, 400, -100])
+        self.assertEqual(result['irrRates'], [0])
+        self.assertEqual(result['IRR'], 0)
+
+    def test_tiny_final_revenues_do_not_overflow_negative_irr(self):
+        # First year pays half the purchase and remaining sales decay geometrically.
+        result = self.simulate(lifeSpan='99', installCost='730', omCost='0',
+                               degradation='99.99', srecCashFlow='')
+        self.assertEqual(len(result['irrRates']), 1)
+        self.assertAlmostEqual(result['IRR'], -.4999)
+
+    def test_negative_and_positive_returns_are_both_reported(self):
+        result = self.simulate(retailCost='0', installCost='100', omCost='60', srecCashFlow='230')
+        self.assertEqual(result['netCashFlow'], [-100, 170, -60])
+        self.assertEqual(len(result['irrRates']), 2)
+        self.assertAlmostEqual(result['irrRates'][0], -.5)
+        self.assertAlmostEqual(result['IRR'], .2)

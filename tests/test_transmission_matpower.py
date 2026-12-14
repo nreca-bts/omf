@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from omf import transmission
+from omf.solvers import transmission
 
 
 CASE = """function mpc = sample
@@ -47,6 +47,28 @@ class MatpowerTests(unittest.TestCase):
                      CASE.replace('7.0 1', '1 1'), CASE.replace("='2'", "='1'")]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 transmission.parse(text, filePath=False)
+
+    def test_edited_network_has_the_same_bus_identity_checks_as_import(self):
+        # A saved OMT can bypass the .m parser. PYPOWER converts fractional
+        # bus references to integers when it builds its internal lookup.
+        for field, key, value in [('bus', 'bus_i', '7.5'), ('bus', 'bus_i', '1.0'),
+                                  ('gen', 'bus', '1.5'), ('branch', 'tbus', '18')]:
+            with self.subTest(field=field, key=key, value=value):
+                net = transmission.parse(CASE, filePath=False)
+                net[field]['2' if field == 'bus' else '1'][key] = value
+                with self.assertRaisesRegex(ValueError, 'bus'):
+                    transmission.netToPpc(net)
+
+    def test_branch_status_cannot_change_the_series_impedance(self):
+        # PYPOWER multiplies the branch admittance by the status value.
+        for field, column, value in [('branch', 'status', '2'), ('bus', 'type', '0')]:
+            with self.subTest(field=field):
+                net = transmission.parse(CASE, filePath=False)
+                net[field]['1'][column] = value
+                with self.assertRaisesRegex(ValueError, column):
+                    transmission.netToPpc(net)
+        with self.assertRaisesRegex(ValueError, 'status'):
+            transmission.parse(CASE.replace('1 -360', '2 -360'), filePath=False)
 
     def test_pandapower_coordinates_follow_the_exported_bus_numbers(self):
         import pandapower as pp

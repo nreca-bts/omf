@@ -26,7 +26,7 @@
 		}
 
 		.tab button.active {
-			background-color: seagreen;
+			background-color: #216e46;
 			color: white;
 		}
 
@@ -64,7 +64,7 @@
 			background-color: #8c8c8c; /* ensure header covers content when sticking */
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<script type="text/javascript">
 		function openTab(evt, tabName, tabSet) {
 			var i, tabLinks;
@@ -119,6 +119,13 @@
 				<label>Feeder</label>
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
+			</div>
+			<div class="shortInput">
+				<label for="powerFlowEngine" class="tooltip">Power Flow Engine<span class="classic">OpenDSS converts a GridLAB-D feeder for a single snapshot with fixed taps and capacitor states. Use GridLAB-D for players and dynamic loads.</span></label>
+				<select id="powerFlowEngine" name="powerFlowEngine">
+					<option value="GridLAB-D" {% if allInputDataDict.powerFlowEngine != 'OpenDSS' %}selected{% endif %}>GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.powerFlowEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS (snapshot)</option>
+				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Layout Algorithm<span class="classic">Geospatial shows the circuit the same way it was defined in the feeder editor. Force Directed uses an algorithm to show the circuit elements evenly spaced (useful for circuits without location data).</span></label>
@@ -227,6 +234,9 @@
 		</div>
 		<!-- Voltage Drop Diagram Images -->
 		<p class="reportTitle" style="page-break-before:always">Voltage Drop Diagram</p>
+		{% if allOutputDataDict.get('powerFlowEngine') == 'OpenDSS' %}
+		<p>OpenDSS holds taps and capacitor states fixed. The tables show fuses opened above their current limit. Switches, reclosers and sectionalizers keep their starting positions. This screening does not model trip timing or coordination.</p>
+		{% endif %}
 		{% if allOutputDataDict.get('feederPeakKW') is not none %}
 		<p>Peak site demand with EV charging is <b>{{ "{:,.2f}".format(allOutputDataDict.feederPeakKW) }} kW</b> over one minute.</p>
 		{% endif %}

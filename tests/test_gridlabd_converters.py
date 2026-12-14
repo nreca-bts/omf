@@ -10,6 +10,8 @@ from unittest.mock import patch
 from omf.solvers.gridlabd import cymeToGridlab as cyme
 from omf.solvers.gridlabd import milToGridlab as mil
 
+FEEDERS = Path(__file__).resolve().parents[1] / 'omf/static/examples/feeders'
+
 
 class WindMilTests(unittest.TestCase):
     def test_only_reassign_single_phase_ratings(self):
@@ -32,14 +34,14 @@ class WindMilTests(unittest.TestCase):
         self.assertNotIn('powerA_rating', tree['6'])
 
     def ieee13(self, edit):
-        folder = Path(__file__).resolve().parents[1] / 'omf/static/testFiles'
-        rows = list(csv.reader((folder / 'IEEE13.std').read_text().splitlines()))
+        folder = FEEDERS / 'windmil'
+        rows = list(csv.reader((folder / 'ieee-13.std').read_text().splitlines()))
         edit(rows)
         std = io.StringIO()
         csv.writer(std).writerows(rows)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', UserWarning)
-            tree = mil.convert(std.getvalue(), (folder / 'IEEE13.seq').read_text())
+            tree = mil.convert(std.getvalue(), (folder / 'ieee-13.seq').read_text())
         return {obj['name']: obj for obj in tree.values() if 'name' in obj}
 
     def test_demand_on_junction_keeps_all_downstream_lines(self):
@@ -93,9 +95,9 @@ class CymeTests(unittest.TestCase):
                 self.assertEqual(float(nodes['B']['longitude']), 0)
                 self.assertEqual(float(nodes['B']['latitude']), 1200 if x == 2 else 0)
 
-    def convert_sections(self, devices, **tables):
+    def convert_sections(self, devices, *, database_name="ieee-13.mdb", **tables):
         """Exercise the importer on IEEE13 with selected section devices replaced."""
-        db = Path(__file__).resolve().parents[1] / 'omf/static/testFiles/IEEE13.mdb'
+        db = FEEDERS / 'cyme/ieee-13.mdb'
         with tempfile.TemporaryDirectory() as tmp:
             cyme._csvDump(str(db), tmp)
             folder = Path(tmp) / 'cymeCsvDump'
@@ -113,8 +115,18 @@ class CymeTests(unittest.TestCase):
                 (folder / (table + '.csv')).write_text(text)
             with patch.object(cyme, '_csvDump'), warnings.catch_warnings():
                 warnings.simplefilter('ignore', RuntimeWarning)
-                tree = cyme.convertCymeModel(str(db), tmp)
+                tree = cyme.convertCymeModel(str(db.with_name(database_name)), tmp)
             return {obj['name']: obj for obj in tree.values() if 'name' in obj}
+
+    def test_oak_pass_uses_average_spacing_under_both_example_names(self):
+        # Reuse the IEEE 13 section data so the test works without mdbtools.
+        average = 'EquipmentId,GMDPhaseToPhase,GMDPhaseToNeutral\n500,1.8,2.4\n'
+        for name in ('OakPass.mdb', 'oak-pass.mdb'):
+            with self.subTest(name=name):
+                objects = self.convert_sections({}, database_name=name, CYMEQAVERAGEGEOARRANGEMENT=average)
+                spacing = objects['x500']
+                self.assertAlmostEqual(float(spacing['distance_AB']) * 0.3048, 1.8, places=5)
+                self.assertAlmostEqual(float(spacing['distance_AN']) * 0.3048, 2.4, places=5)
 
     def test_series_reactor_uses_equipment_reactance(self):
         objects = self.convert_sections(

@@ -1,18 +1,20 @@
+{% set comparing = allInputDataDict.get('mode', 'comparison' if allInputDataDict.modelType == 'gridlabMulti' else 'detail') == 'comparison' %}
 <head>
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
-	<!-- Global Functions -->
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
+		{% if comparing %}<script src="{{pathPrefix}}/static/js/gridlabMultiCosts.js"></script>{% endif %}
 	<script type="text/javascript">
 		// Global setting of Highcharts
 		Highcharts.setOptions({global: {useUTC: true}})
 		// Clean up the non-ISO date strings we get.
 		function dateOb(inStr) {
 			// Preserve GridLAB-D's wall clock in every browser timezone.
-			return Date.parse(inStr.slice(0, 19).replace(" ", "T") + "Z")
+			return Date.parse(inStr.slice(0, 19).replace(" ", "T") + (inStr.length <= 10 ? "T00:00:00Z" : "Z"))
 		}
 		pointStart = allOutputData && dateOb(allOutputData.timeStamps[0])
-		pointInterval = allInputData.simLengthUnits === "minutes" ? 60000 : 3600000
+		const hoursPerSample = {minutes: 1/60, hours: 1, days: 24}[allInputData.simLengthUnits]
+		pointInterval = hoursPerSample * 3600000
 		highChartsTemplate = {
 			"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x"},
 			"title":{"text":null},
@@ -23,6 +25,13 @@
 			"plotOptions":{"line":{"marker":{"enabled":false}}, "series":{"shadow":false, "pointInterval":pointInterval, "pointStart":pointStart}},
 			"tooltip":{"valueDecimals":1},
 			"series":[]}
+		function studyChart(study) {
+			const chart = JSON.parse(JSON.stringify(highChartsTemplate))
+			const start = allOutputData[study].chartStart
+			if (start) chart.plotOptions.series.pointStart = dateOb(start)
+			return chart
+		}
+
 		// Code to make the toggles work:
 		$(document).ready(function(){
 			$(".toggle").click(function(){
@@ -38,19 +47,18 @@
 		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-solarEngineering" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" required="required" pattern="^[\w\s]+$"/></td>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" required="required" readonly/></td>
 			</div>
 			<div class="shortInput">
-				<label>Feeder</label>
-				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
-			</div>
-			<div class="shortInput" style="display:none"><!--HACK:pass feeder name back and forth to backend.-->
-				<label>feederName1</label>
-				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}">
+				<label for="mode">Analysis</label>
+				<select id="mode" name="mode">
+					<option value="detail" {% if not comparing %}selected{% endif %}>Detailed feeder</option>
+					<option value="comparison" {% if comparing %}selected{% endif %}>Compare feeders</option>
+				</select>
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -65,12 +73,21 @@
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/></td>
 			</div>
 			<hr>
+			<div id="feederContainer"></div>
+			<div id="compareSettings">
+				{% if modelStatus != 'running' and datastoreNames.get('currentUser') in (allInputDataDict.user, 'admin') %}
+				<button id="copyBaseline" type="button">Copy baseline</button>
+				{% endif %}
+				<span id="copyStatus" role="status">Edit each design separately. Save changes in the map and refresh this page before running.</span>
+				<label><input name="emailStatus" id="emailStatus" type="checkbox" {% if allInputDataDict.get('emailStatus') == 'on' %}checked{% endif %}>Email me when the comparison finishes</label>
+			</div>
+			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Zip Code<span class="classic">Zip code of the planned array's geographical location. Use 5-digit Zip Code format</span></label>
 				<input type="text" id="zipCode" name="zipCode" value="{{allInputDataDict.zipCode}}" pattern="[0-9]{5}" required="required">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Simulation Length<span class="classic">Number of time steps in the installation. The current range of acceptable values is 3 - 9999.</span></label>
+				<label class="tooltip">Simulation Length<span class="classic">Number of time steps. Detailed studies accept 3 to 9999.</span></label>
 				<input type="number" id="simLength" name="simLength" value="{{allInputDataDict.simLength}}" required="required" min ="3" max = "9999"/>
 			</div>
 			<div class="shortInput">
@@ -78,6 +95,7 @@
 				<select id="simLengthUnits" name="simLengthUnits" value="{{allInputDataDict.simLengthUnits}}">
 					<option value="hours" {% if allInputDataDict.simLengthUnits == 'hours' %}selected{% endif %}>Hours</option>
 					<option value="minutes" {% if allInputDataDict.simLengthUnits == 'minutes' %}selected{% endif %}>Minutes</option>
+					<option value="days" {% if allInputDataDict.simLengthUnits == 'days' %}selected{% endif %}>Days</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -87,7 +105,608 @@
 			{{omfModelButtons}}
 		</form>
 	</div>
+	<script>
+		(function () {
+			const mode = gebi("mode")
+			const units = gebi("simLengthUnits")
+			const copy = gebi("copyBaseline")
+			function addDesign(number, name) {
+				const row = document.createElement("div")
+				row.className = "shortInput"
+				const field = document.createElement("input")
+				field.type = "hidden"
+				field.id = field.name = "feederName" + number
+				field.value = name
+				const caption = document.createElement("label")
+				caption.textContent = name
+				const button = document.createElement("button")
+				button.type = "button"
+				button.textContent = "Open Editor"
+				button.onclick = () => editFeeder(allInputData.modelName, number)
+				row.append(field, caption, button)
+				if (number !== 1) row.classList.add("comparisonDesign")
+				gebi("feederContainer").appendChild(row)
+			}
+			Object.keys(allInputData).filter(k => /^feederName\d+$/.test(k))
+				.sort((a, b) => +a.slice(10) - +b.slice(10))
+				.forEach(k => addDesign(+k.slice(10), allInputData[k]))
+			function updateMode() {
+				const compare = mode.value === "comparison"
+				gebi("compareSettings").hidden = !compare
+				gebi("emailStatus").disabled = !compare
+				document.querySelectorAll(".comparisonDesign").forEach(row => row.style.display = compare ? "" : "none")
+				units.querySelector('[value="days"]').disabled = !compare
+				if (!compare && units.value === "days") units.value = "hours"
+				gebi("simLength").min = compare ? 1 : 3
+				if (compare) gebi("simLength").removeAttribute("max")
+				else gebi("simLength").max = 9999
+			}
+			mode.onchange = updateMode
+			updateMode()
+			if (copy) copy.onclick = async () => {
+				const status = gebi("copyStatus")
+				copy.disabled = true
+				status.textContent = "Copying the saved baseline…"
+				try {
+					const path = [allInputData.user, allInputData.modelName].map(encodeURIComponent).join("/")
+					const response = await fetch("/copyBaselineFeeder/" + path, {
+						method: "POST", headers: {"X-CSRFToken": getCsrfToken()}
+					})
+					if (!response.ok || response.redirected) throw new Error()
+					const design = await response.json()
+					addDesign(design.number, design.name)
+					status.textContent = "Edit the new design, then save it in the map."
+				} catch {
+					status.textContent = "Could not copy the baseline. Refresh the study and check that no job is running."
+				} finally {
+					copy.disabled = false
+				}
+			}
+		})()
+	</script>
 	{{ omfRunDebugBlock }}
+	{% if comparing %}
+	{% if allOutputDataDict and allOutputDataDict.get("failures") %}
+	<div id="failedFeeders" class="content">
+		<p>These feeders failed and are excluded from the comparison.</p>
+		{% for name, failure in allOutputDataDict.failures.items() %}
+		<details><summary>{{ name[7:] }}</summary><pre>{{ failure.stderr }}</pre></details>
+		{% endfor %}
+	</div>
+	{% endif %}
+	{% if modelStatus == "finished" %}
+	<script>
+		const studyList = Object.keys(allOutputData || {})
+			.filter(key => /^feederName\d+$/.test(key))
+			.sort((a, b) => Number(a.substring(10)) - Number(b.substring(10)))
+			.map(key => "feeder_" + allOutputData[key])
+			.filter(study => allOutputData[study])
+	</script>
+	<div id="output">
+		<p class="reportTitle" style="page-break-before:always">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="powerConsumptionReport" class="tightContent">
+			<script type="text/javascript">
+				/*
+				 * This is a HighChart display for power consumption
+				 */
+				for (index in studyList) {
+					study = studyList[index]
+					$("<div/>").appendTo("#powerConsumptionReport")
+						.attr("class", "studyContainer")
+						.attr("id", study)
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
+					// Create div of power timeseries appending to powerConsumption
+					$("<div/>").appendTo("#powerConsumptionReport .studyContainer:last")
+						.attr("id", "powerTimeSeries_" + study)
+					// power series data
+					var powerSeries = {
+						"marker":{
+							"enabled":false
+						},
+						"color":"red",
+						"data":allOutputData[study].Consumption.Power,
+						"name":"Substation Powerflow"
+					}
+					var lossesSeries = {
+						"marker":{
+							"enabled":false
+						},
+						"color":"orangered",
+						"data":allOutputData[study].Consumption.Losses,
+						"name":"Technical Losses",
+						"visible": false
+					}
+					var DGSeries = {
+						"marker":{
+							"enabled":false
+						},
+						"color":"seagreen",
+						"data":allOutputData[study].Consumption.DG,
+						"name":"DG Power",
+						"visible": false
+					}
+					var localHighChart = studyChart(study)
+					localHighChart["chart"]["renderTo"] = "powerTimeSeries_" + study
+					localHighChart["chart"]["type"] = "line"
+					localHighChart["chart"]["width"] = 1000
+					localHighChart["chart"]["height"] = 150
+					localHighChart["series"] = [powerSeries, lossesSeries, DGSeries]
+					localHighChart["yAxis"]["title"] = {"text": "Power (W)", "style": {"color": "gray"}}
+					new Highcharts.Chart(localHighChart);
+				}
+			</script>
+		</div>
+
+		<p class="reportTitle">Energy Balance <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="energyBalanceReport" class="tightContent">
+			<script type="text/javascript">
+				/*
+				 * This is a HighChart display for energy balance
+				 */
+				var tLossesSeries = {
+					"pointWidth": 40,
+					"color":"orangered",
+					"data":[],
+					"type":"column",
+					"name":"Losses"
+				}
+				var tLoadsSeries = {
+					"pointWidth": 40,
+					"color":"darkorange",
+					"data":[],
+					"type":"column",
+					"name":"Loads"
+				}
+				var tDGSeries = {
+					"color":"seagreen",
+					"data":[],
+					"type":"spline",
+					"name":"DG"
+				}
+				var cateList = []
+				for (index in studyList) {
+					study = studyList[index]
+					// Daily averages may cover only part of the first or last day.
+					const durations = allOutputData[study].Consumption.sampleHours
+					const wattHours = (sum, watts, i) => sum + watts * (durations ? durations[i] : hoursPerSample)
+					var tPower = allOutputData[study].Consumption.Power.reduce(wattHours, 0);
+					var tLosses = allOutputData[study].Consumption.Losses.reduce(wattHours, 0);
+					var tDG = allOutputData[study].Consumption.DG.reduce(wattHours, 0);
+					var tLoads = tPower + tDG - tLosses;
+					tLossesSeries["data"].push(tLosses)
+					tLoadsSeries["data"].push(tLoads)
+					tDGSeries["data"].push(tDG)
+					cateList.push(study.substring(7))
+				}
+					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+					localHighChart["chart"]["renderTo"] = "energyBalanceReport"
+					localHighChart["chart"]["inverted"] = false
+					localHighChart["chart"]["height"] = 250
+					localHighChart["chart"]["width"] = 1000
+					localHighChart["series"] = [tLossesSeries, tLoadsSeries, tDGSeries]
+					localHighChart["xAxis"] = {
+						"tickColor":"gray",
+						"lineColor":"gray",
+						"categories":cateList
+					}
+					localHighChart["yAxis"] = {
+						"title":{
+							"text":"Energy (Wh)",
+							"style":{
+								"color":"gray"
+							}
+						}
+					}
+					localHighChart["plotOptions"] = {
+						"column":{"stacking":"normal", "shadow":false},
+						"spline":{"marker":{"radius":8}, "shadow":false, "lineWidth":0 }
+						}
+					new Highcharts.Chart(localHighChart);
+			</script>
+		</div>
+
+		<p class="reportTitle" style="page-break-before:always">Triplex Meter Voltages <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="triplexMeterVoltageReport" class="tightContent">
+			<script type="text/javascript">
+				/*
+				 * This is a HighChart for triplex meter voltages
+				 */
+				for (index in studyList) {
+					study = studyList[index]
+					// Create div for triplex meter voltage chart appending to powerConsumption
+					$("<div/>").appendTo("#triplexMeterVoltageReport")
+						.attr("class", "studyContainer")
+						.attr("id", study)
+						.append($("<div class='studyTitleBox'>").append($("<p class='studyTitle'>").text(study.substring(7))))
+					$("<div/>").appendTo("#triplexMeterVoltageReport .studyContainer:last")
+						.attr("id", "triplexMeterVoltageChart_"+study)
+					if (!allOutputData[study].allMeterVoltages.Mean) {
+						gebi("triplexMeterVoltageChart_" + study).textContent = "No triplex meter voltage readings."
+						continue
+					}
+					triplexSeriesData = [{
+						"marker":{
+							"enabled":false
+						},
+						"color":"LightBlue",
+						"data":allOutputData[study].allMeterVoltages.Min,
+						"name":"Min"
+					},{
+						"marker":{
+							"enabled":false
+						},
+						"color":"blue",
+						"data":allOutputData[study].allMeterVoltages.Mean,
+						"name":"Mean"
+					},{
+						"marker":{
+							"enabled":false
+						},
+						"color":"gray",
+						"data":allOutputData[study].allMeterVoltages.stdDevPos,
+						"name":"StdDev",
+					},{
+						"marker":{
+							"enabled":false
+						},
+						"color":"gray",
+						"data":allOutputData[study].allMeterVoltages.stdDevNeg,
+						"name":"-StdDev",
+					},{
+						"marker":{
+							"enabled":false
+						},
+						"color":"LightBlue",
+						"data":allOutputData[study].allMeterVoltages.Max,
+						"name":"Max"
+					}]
+					var localHighChart = studyChart(study)
+					localHighChart["chart"]["renderTo"] = "triplexMeterVoltageChart_" + study
+					localHighChart["chart"]["width"] = 1000
+					localHighChart["chart"]["height"] = 200
+					localHighChart["chart"]["type"] = "line"
+					localHighChart["series"] = triplexSeriesData
+					localHighChart["yAxis"] = {
+						"maxRange":20,
+						"plotLines": [{
+							"color": 'gray',
+							"dashStyle": 'ShortDash',
+							"width": 2,
+							"value": 114, // voltage lower bound
+							"zIndex": 0,
+							"label":{"text":"Number of Meters:" + allOutputData[study].allMeterVoltages.triplexMeterCount, "align":"right","y":-115,"x":-10, "style":{"color":"gray", "fontsize":"12px"}}
+						}, {
+							"color": 'gray',
+							"dashStyle": 'ShortDash',
+							"width": 2,
+							"value": 126, // voltage upper bound
+							"zIndex": 0
+						}],
+						"title":{
+							"text":"Volts (V)",
+							"style":{
+								"color":"gray"
+							}
+						}
+					}
+					new Highcharts.Chart(localHighChart);
+				}
+			</script>
+		</div>
+
+		<p class="reportTitle" style="page-break-before:always">Cost Benefit Analysis <a target="_self" class="toggle">Hide / Show</a></p>
+		{% if allOutputDataDict and allOutputDataDict.values() | selectattr('Consumption', 'defined') | rejectattr('billing', 'defined') | list %}
+		<p>These saved results estimate charges from apparent power. Run the model again to bill measured real power.</p>
+		{% endif %}
+		<div id="monetizationReport" class="tightContent">
+			<div class="studyContainer" style="position:relative; height: 200px">
+				<div id="monetizedPowerTimeSeries" style="position:absolute;top:0px;left:0px;width:500px;height:200px">
+					<script type="text/javascript">
+						/*
+						 * HighChart template for power time series, data renders at recalculateCostBenefit func.
+						 */
+						var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+						localHighChart["chart"]["height"] = 200
+						localHighChart["chart"]["width"] = 500
+						localHighChart["chart"]["type"] = "line"
+						localHighChart["chart"]["renderTo"] = "monetizedPowerTimeSeries"
+						localHighChart['yAxis']['min'] = 0
+						localHighChart["yAxis"]["title"]["text"] = "Capacity Cost ($)"
+						for (key in allOutputData){
+							if ((key.substring(0, 6) == "feeder") && (key.substring(0,10) != "feederName")){
+								localHighChart["series"].push({"name": key, data: []})
+							}
+						}
+						monCapCostGraph = new Highcharts.Chart(localHighChart)
+					</script>
+				</div>
+				<div id="monetizedEnergyBalance" style="position:absolute;top:0px;left:500px;width:500px;height:200px">
+					<script type="text/javascript">
+						/*
+						 * HighChart template for energy balance, data renders at recalculateCostBenefit func.
+						 */
+						var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+						localHighChart["chart"]["height"] = 200
+						localHighChart["chart"]["width"] = 500
+						localHighChart["chart"]["type"] = "line"
+						localHighChart["chart"]["renderTo"] = "monetizedEnergyBalance"
+						localHighChart["yAxis"]["title"]["text"] = "Energy Cost ($)"
+						localHighChart['yAxis']['min'] = 0
+						for (key in allOutputData){
+							if ((key.substring(0, 6) == "feeder") && (key.substring(0,10) != "feederName")){
+								localHighChart["series"].push({"name": key, data: []})
+							}
+						}
+						monEnergyCostGraph = new Highcharts.Chart(localHighChart)
+					</script>
+				</div>
+			</div>
+			<div id="costGrowthContainer" class="studyContainer" style="height: 200px">
+				<script type="text/javascript">
+					/*
+					 * HighChart template for culumative savings, data renders at recalculateCostBenefit func.
+					 */
+					const firstStudy = allOutputData[studyList[0]]
+					const hoursRecorded = firstStudy && firstStudy.billing ? firstStudy.billing.watts.length * firstStudy.billing.hours : hoursPerSample * allOutputData.timeStamps.length
+					const yearPercentage = hoursRecorded / (365 * 24)
+					var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
+					localHighChart["chart"]["height"] = 200
+					localHighChart["chart"]["width"] = 1000
+					localHighChart["chart"]["marginBottom"] = 45
+					localHighChart["chart"]["renderTo"] = "costGrowthContainer"
+					localHighChart["yAxis"]["title"]["text"] = "Cumulative Savings ($)"
+					localHighChart["xAxis"] = {"labels": {enabled: true}, "type": "linear", "tickColor": "gray", "lineColor": "gray", "title": {"text": "Years After Install"}, "tickInterval":1, "minorTickColor":"gray", "minorTickInterval":5}
+					localHighChart["xAxis"]["plotLines"] = [{"color": "silver", "width": 1, "value": yearPercentage}]
+					localHighChart["plotOptions"]["series"]["pointInterval"] = 1
+					localHighChart["plotOptions"]["series"]["pointStart"] = 0
+					for (key in allOutputData){
+							if ((key.substring(0, 6) == "feeder") && (key.substring(0,10) != "feederName")){
+								localHighChart["series"].push({"name": key, data: []})
+							}
+						}
+					costGrowthGraph = new Highcharts.Chart(localHighChart)
+				</script>
+			</div>
+			<div id="additionalMetrics" class="studyContainer">
+				<div style="width: 1000px; padding: 5px 5px 5px 5px">
+					Co-op Energy Rate ($/kWh) <input id="distrEnergyRate" value>
+					Capacity Rate ($/kW) <input id="distrCapacityRate" value>
+					<button style="width: 100px" onclick="recalculateCostBenefit()">Recalculate</button>
+				</div>
+				<table style="width:980px;padding-bottom:10px">
+					<thead>
+						<tr>
+							<th>Study</th>
+							<th>Baseline</th>
+							<th>Capacity</th>
+							<th>O&amp;M Cost</th>
+							<th>Cap. Cost</th>
+							<th>En. Cost</th>
+							<th>Y1 Save</th>
+							<th>Annual Save</th>
+							<th>Payback (Y)</th>
+						</tr>
+					</thead>
+					<tbody id="additionalMetricsTable">
+						<script type="text/javascript">
+							gebi('distrEnergyRate').value = (allInputData.distrEnergyRate || 0.08)
+							gebi('distrCapacityRate').value = (allInputData.distrCapacityRate || 15)
+							firstTime = true
+							for (index in studyList) {
+								study = studyList[index]
+								if (undefined != study) {
+									// Add table row:
+									table = gebi('additionalMetricsTable')
+									newRow = table.insertRow()
+									newRow.id = 'row' + study
+									if (firstTime) {
+										checked = 'checked';
+										cap = '0';
+										om = '0';
+										firstTime = false
+									} else {
+										checked = '';
+										cap = (allInputData['equipAndInstallCost'] || 30000);
+										om = (allInputData['opAndMaintCost'] || 1000)
+									}
+									newRow.innerHTML = '<td class="studyName"></td>' +
+									'<td><input type="radio" name="baseline" class="baseline" ' + checked + '/></td>' +
+									'<td><input class="capCost"/></td>' +
+									'<td><input class="omCost"/></td>' +
+									'<td class="capacityCost">calcMe</td>' +
+									'<td class="energyCost">calcMe</td>' +
+									'<td class="y1save">calcMe</td>' +
+									'<td class="annualSave">calcMe</td>' +
+									'<td class="payback">calcMe</td>'
+									// The study name is text, and the cost cells hold saved input values, so set them after the markup.
+									newRow.querySelector('.studyName').textContent = study
+									newRow.querySelector('.capCost').value = cap
+									newRow.querySelector('.omCost').value = om
+								}
+							}
+						</script>
+					</tbody>
+				</table>
+			</div>
+			<script type="text/javascript">
+				// render data for monetization charts
+				recalculateCostBenefit()
+				// A browser that brings the page back can restore the baseline and costs chosen before, after the line above ran.
+				window.addEventListener('pageshow', recalculateCostBenefit)
+				function recalculateCostBenefit() {
+					/*
+					 * Calculate the cost of power and energy
+					 */
+					// As before, but a box whose text is a number equal to 0 gives 0, not the default.
+					function rate(box, dflt) { return box.value.trim() && Number(box.value) === 0 ? 0 : parseFloat(box.value) || dflt }
+					const energyRate = rate(gebi('distrEnergyRate'), 0.08)
+					const capacityRate = rate(gebi('distrCapacityRate'), 15)
+					const table = gebi('additionalMetricsTable')
+					const baseline = table.querySelector('.baseline:checked') || table.querySelector('.baseline')
+					if (!baseline) return
+					baseline.checked = true
+					const costs = new Map()
+					function setSeries(chart, study, values) {
+						chart.series.find(series => series.name === study).setData(values)
+					}
+					for (const study of studyList) {
+						const row = gebi('row' + study)
+						const feeder = allOutputData[study]
+						// Older results kept only the plotted signed apparent power.
+						const billing = feeder.billing || {stamps: allOutputData.timeStamps, watts: feeder.Consumption.Power, hours: hoursPerSample}
+						const bill = gridlabMultiBill(billing.stamps, billing.watts, billing.hours, energyRate, capacityRate)
+						const points = values => values.map((cost, i) => [dateOb(billing.stamps[i]), cost])
+						setSeries(monCapCostGraph, study, points(bill.capacitySeries))
+						setSeries(monEnergyCostGraph, study, points(bill.energySeries))
+						row.querySelector('.capacityCost').textContent = round(bill.capacity, 4)
+						row.querySelector('.energyCost').textContent = round(bill.energy, 4)
+						costs.set(row, {
+							capital: parseFloat(row.querySelector('.capCost').value),
+							annual: bill.annual + parseFloat(row.querySelector('.omCost').value)
+						})
+					}
+					const base = costs.get(baseline.closest('tr'))
+					for (const study of studyList) {
+						const row = gebi('row' + study)
+						const savings = gridlabMultiSavings(base, costs.get(row))
+						row.querySelector('.y1save').textContent = round(savings.firstYear, 4)
+						row.querySelector('.annualSave').textContent = round(savings.annual, 4)
+						row.querySelector('.payback').textContent = savings.payback === null ? 'No payback' : round(savings.payback, 2)
+						setSeries(costGrowthGraph, study, savings.cumulative)
+					}
+				}
+			</script>
+		</div>
+
+		<p class="reportTitle">Study Details <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="studyDetails" class="tightContent detailsContainer" style="position: relative">
+
+			<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
+			<table id="detailsTable">
+				<tr>
+					<th id="SL">Simulation Location</th>
+					<th>Grid Components</th>
+				</tr>
+				<tr>
+					<td rowspan="7" style = "width:100%">
+						<div id="mapHere">
+							<script type="text/javascript">
+								var width = 500,
+									height = 350;
+								var projection = d3.geo.albersUsa().scale(600).translate([width/2, height/2]);
+								var path = d3.geo.path()
+									.projection(projection);
+								var svg = d3.select("#mapHere").append("svg")
+									.attr("width", width)
+									.attr("height", height);
+								var group = svg.append("g");
+								group.attr("transorm", "scale(.2, .2)");
+								d3.json('{{pathPrefix}}/static/data/geography/us-state-boundaries.json', function(collection) {
+									group.selectAll('path')
+										.data(collection.features)
+										.enter().append('path')
+										.attr('d', d3.geo.path().projection(projection))
+										.attr('id', function(d){return d.properties.name.replace(/\s+/g, '')})
+										.style('fill', 'gray')
+										.style('stroke', 'white')
+										.style('stroke-width', 1);
+								});
+								d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
+									climate = allInputData.climateName
+									var ST_NAME = climate.split("-");
+									ST = ST_NAME[0]
+									NAME = ST_NAME[1].replace("_"," ")
+									var my_coords = projection(new_us_places[ST][NAME]);
+									var r = 5;
+									circle = svg.append("circle")
+										.attr("cx", my_coords[0])
+										.attr("cy", my_coords[1])
+										.attr("r", 5)
+										.attr("class", "HighlightCircle");
+									circle.append("svg:title").text(climate);
+								})
+							</script>
+						</div>
+					</td>
+				</tr>
+				<tr>
+					<td id="GC">
+						<div id="comparisonPieChart" style="min-width: 400px; height: 300px; margin: 0 auto">
+							<script type="text/javascript">
+								pieData = []
+								for (index in studyList){
+									const line = (allOutputData[studyList[index]].stdout || "").split("\n")[3]
+									const size = line && parseInt(line.split(/[ ]+/)[2], 10)
+									if (Number.isFinite(size)) pieData.push([studyList[index], size])
+								}
+								$(function(){
+									$("#comparisonPieChart").highcharts({
+										credits:{
+											enabled:false
+										},
+										title: {
+											text: ''
+										},
+										series: [{
+											type: "pie",
+											data: pieData
+										}],
+										plotOptions: {
+											pie: {
+												dataLabels: {
+													enabled: false,
+												}
+											}
+										}
+									});
+								});
+							</script>
+						</div>
+					</td>
+				</tr>
+			</table>
+		</div>
+
+		<p class="reportTitle" style="page-break-before:always">Climate <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="climateReport" class="tightContent">
+			<script type="text/javascript">
+				/*
+				 * HighChart for climate data.
+				 */
+				if (Object.keys(allOutputData.climate || {}).length) {
+					const climateStart = allOutputData.climateStart ? dateOb(allOutputData.climateStart) : pointStart
+					$("<div/>").appendTo("#climateReport")
+						.attr("id", "climateChartDiv")
+					climateSeriesData = [
+						{"name":"Wind Speed (m/s)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Wind Speed (m/s)"]},
+						{"name":"Direct Insolation (W/ft^2)","marker":{"enabled":false},"color":"darkgray","data":allOutputData.climate["Direct Insolation (W/ft^2)"] || allOutputData.climate["Direct Insolation (W/m^2)"]},
+						{"name":"Temperature (F)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Temperature (F)"]},
+						{"name":"Snow Depth (in)","marker":{"enabled":false},"color":"gainsboro","data":allOutputData.climate["Snow Depth (in)"]}]
+					new Highcharts.Chart({"credits":{"enabled":false},"plotOptions":{"series":{"pointStart":climateStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":false}}},"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray"},"title":{"text":null},"series":climateSeriesData,"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},"tooltip":{"valueDecimals":1},"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+				}
+			</script>
+		</div>
+
+		<p class="reportTitle">Model Runtime Statistics <a target="_self" class="toggle">Hide / Show</a></p>
+		<div id="runtimeStatsReport" class="tightContent stdouts" style="height:630px">
+			<script type="text/javascript">
+				/*
+				 * display stdout
+				 */
+				for (index in studyList) {
+					study = studyList[index]
+					$("<pre/>").appendTo("#runtimeStatsReport")
+						.attr("id", "stdout_" + study)
+						.attr("class", "stdoutBlock")
+						.attr("style", "margin:5 0 5 0")
+					gebi("stdout_"+study).textContent = study + "\n"+allOutputData[study].stdout
+				}
+			</script>
+		</div>
+	</div>
+	{{ rawOutputFiles }}
+	{% endif %}
+	{% else %}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<p class="reportTitle ">Power Consumption From Transmission System <a target="_self" class="toggle">Hide / Show</a></p>
@@ -528,7 +1147,7 @@
 					.attr("height", height)
 				group = svg.append("g")
 				group.attr("transorm", "scale(.2, .2)")
-				d3.json("{{pathPrefix}}/static/state_boundaries.json", function(collection) {
+				d3.json("{{pathPrefix}}/static/data/geography/us-state-boundaries.json", function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
 						.enter().append('path')
@@ -537,7 +1156,7 @@
 						.style('fill', 'gray')
 						.style('stroke', 'white')
 						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+				d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 					climate = allInputData.climateName
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]
@@ -563,5 +1182,6 @@
 		</div>
 		{{ rawOutputFiles }}
 	</div>
+	{% endif %}
 	{% endif %}
 </body>

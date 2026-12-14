@@ -5,7 +5,7 @@
 		<option value="false" {{ 'selected' if value|string|lower == 'false' }}>No</option>
 	{%- endmacro %}
 	{{ omfHeaders }}
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script type="text/javascript">
 
 		function populateTables() {
@@ -14,6 +14,15 @@
 				let id = list[i].id;
 				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
 				let data = id in allOutputData ? allOutputData[id] : '';
+				// Older runs added first-year PV to annual averages for wind and diesel.
+				if (id.startsWith("totalElectricityProduced")) {
+					const site = id.slice("totalElectricityProduced".length);
+					const pv = allOutputData["pvAnnualEnergyProduced" + site];
+					if (Number.isFinite(pv)) {
+						data = pv + (allOutputData["windAnnualEnergyProduced" + site] ?? 0)
+							+ (allOutputData["dieselAnnualEnergyProduced" + site] ?? 0);
+					}
+				}
 				if (id.startsWith("paybackYears") && data === null) data = "No payback";
 				if (id.startsWith("irr") && typeof data === "number") data *= 100;
 				if (data === null) data = "N/A";
@@ -119,8 +128,6 @@
 
 				if (i==0) {
 					content += '<div class="building' + indexString + ' firstTab tabContent ">';
-				} else if (i == numCols-1) {
-					content += '<div class="building' + indexString + ' tabContent ">';
 				} else {
 					content += '<div class="building' + indexString + ' tabContent ">';
 				}
@@ -313,7 +320,7 @@
 							'</tr>'+
 							//skipping CHP, steam turbine
 							'<tr>'+
-								'<th>Total optimal electricity produced (kWh/year)</th>'+
+								'<th>Average annual optimal electricity produced (kWh/year)</th>'+
 								'<td id="totalElectricityProduced' + indexString + '"></td>'+ 
 							'</tr>'+
 							//skipping boiler, CHP, steam turbine
@@ -327,27 +334,27 @@
 							'</tr>'+
 							//skipping fuels bill (summation of boiler & chp bills)
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions BAU (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 						'</table>'+
@@ -547,11 +554,11 @@
 		}
 
 		.tab button.active {
-			background-color: seagreen;
+			background-color: #216e46;
 			color: white;
 		}
 
-		.tabcontent {
+		.tabContent {
 			display: none;
 		}
 	</style>
@@ -760,7 +767,7 @@
 				<input type="text" id="batteryCapacityMax" name="batteryCapacityMax" value="{{allInputDataDict.batteryCapacityMax}}" required="required"/>
 			</div>
 			<div class="shortInput BatteryDisplayInput">
-				<label class="tooltip">Battery Min State of Charge (0–1)<span class="classic">Minimum state of charge (SOC) that REopt maintains in the battery at all times during an outage, expressed as a fraction (0–1). The default of 0.2 reflects real-world depth-of-discharge limits for lithium-ion batteries, which degrade faster with deep cycling. Set to 0.0 for storage technologies that support full discharge, such as pumped hydro, compressed air energy storage (CAES), or iron-air batteries.</span></label>
+				<label class="tooltip">Battery Min State of Charge (0–1)<span class="classic">The annual optimization keeps at least this fraction of battery capacity in reserve, including during the specified outage. For example, 0.2 reserves 20%. The resilience charts simulate outages starting each hour and allow the battery to use that reserve.</span></label>
 				<input type="number" id="batterySocMinFraction" name="batterySocMinFraction" value="{{allInputDataDict.batterySocMinFraction}}" step="0.01" min="0.0" max="1.0" required="required"/>
 			</div>
 			<div class="shortInput">

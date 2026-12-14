@@ -44,6 +44,23 @@ class DeleteUserTests(unittest.TestCase):
         self.assertEqual(self.files(), self.before)
         self.assertEqual(self.delete(username='alice@example.com').data, b'Success')
 
+    def test_failed_account_removal_can_be_retried(self):
+        with patch.object(web.os, 'remove', side_effect=PermissionError('read only')), \
+                self.assertLogs(web.app.logger, 'ERROR'):
+            response = self.delete(username='alice@example.com')
+        self.assertEqual(response.status_code, 500)
+        self.assertIn(b'account could not be deleted', response.data)
+        self.assertTrue((self.data / 'User/alice@example.com.json').is_file())
+        self.assertFalse((self.data / 'Model/alice@example.com').exists())
+        self.assertEqual(self.delete(username='alice@example.com').data, b'Success')
+
+    def test_trailing_dot_is_invalid_even_for_an_existing_user_file(self):
+        (self.data / 'User/alice@example.com..json').write_text('{}')
+        before = self.files()
+        self.assertEqual(self.delete(username='alice@example.com.').status_code, 400)
+        self.assertIsNone(web._account_name('alice@example.com.'))
+        self.assertEqual(self.files(), before)
+
     def test_refuses_a_name_stored_as_another_account(self):
         # The file layer drops characters it cannot store and trims whitespace, so each name would reach another account.
         for name in (' admin', 'admin\n', 'adm|in', 'admin\x00', 'adminé', 'alice@example.com '):
@@ -72,5 +89,6 @@ class DeleteUserTests(unittest.TestCase):
 
     def test_only_the_admin_may_delete_users(self):
         response = self.delete(caller='alice@example.com', username='bob@example.com')
+        self.assertEqual(response.status_code, 403)
         self.assertNotEqual(response.data, b'Success')
         self.assertEqual(self.files(), self.before)

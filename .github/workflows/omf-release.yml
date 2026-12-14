@@ -1,0 +1,78 @@
+name: Release or deploy OMF
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional new release tag (vMAJOR.MINOR.PATCH)
+        type: string
+        required: false
+      deploy:
+        description: Deploy this tested master revision to omf.coop
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: omf-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the tested master revision and a valid request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DEPLOY: ${{ inputs.deploy }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/master ]]
+          [[ "$DEPLOY" == true || -n "$TAG" ]]
+          [[ -z "$TAG" || "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" == "$GITHUB_SHA" ]]
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/omf-tests.yml/runs?branch=master&head_sha=$GITHUB_SHA&per_page=50" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].conclusion')
+          [[ "$result" == success ]] || { echo "Run OMF Tests successfully on this master commit first."; exit 1; }
+
+  tag:
+    needs: verify
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create a new tag without changing existing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"
+
+  deploy:
+    needs: [verify, tag]
+    if: ${{ !cancelled() && inputs.deploy && needs.verify.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
+    environment: omf-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Update the existing checkout and check the public login page
+        env:
+          DEPLOY_KEY: ${{ secrets.OMF_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.OMF_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -f "$keydir/key" "$keydir/known_hosts" "$keydir/login"; rmdir "$keydir"' EXIT
+          printf '%s\n' "${DEPLOY_KEY:?Missing production SSH key}" > "$keydir/key"
+          printf '%s\n' "${HOST_KEY:?Missing pinned omf.coop host key}" > "$keydir/known_hosts"
+          unset DEPLOY_KEY HOST_KEY
+          ssh -i "$keydir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$keydir/known_hosts" -o ConnectTimeout=20 omf-deploy@omf.coop \
+            "sudo -n /usr/bin/python3 -I /usr/local/lib/omf-update.py prod_update --repository $GITHUB_REPOSITORY --revision $GITHUB_SHA"
+          curl --fail --silent --show-error --max-time 15 --retry 8 --retry-connrefused \
+            --retry-delay 4 https://omf.coop/login_page > "$keydir/login"
+          grep -Fq "<form id='loginForm'" "$keydir/login"

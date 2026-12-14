@@ -6,6 +6,8 @@ assignments, and equipment details while preserving useful model structure.
 import json, math, random, datetime, os
 from os.path import join as pJoin
 
+from omf.solvers.gridlabd import feeder, loadModelingAmi
+
 # DISTRIBUTION FEEDER FUNCTIONS
 def _updateEquipmentReferences(obj, newNameKey):
 	"""Follow renamed conductors, sensing nodes and calibrated load players."""
@@ -24,7 +26,7 @@ def _updateEquipmentReferences(obj, newNameKey):
 
 def _renameAmiPlayers(inFeeder, mapping):
 	"""Keep generated AMI player files in sync with anonymized meter names."""
-	attachments = inFeeder.get('attachments', {})
+	attachments = feeder.resolveAmiAttachments(inFeeder['tree'], inFeeder.get('attachments'))
 	if not attachments:
 		return
 	renames = {}
@@ -34,8 +36,10 @@ def _renameAmiPlayers(inFeeder, mapping):
 			continue
 		for phase in 'ABCS':
 			old = f'player_{parent}_{phase}.csv'
-			if obj.get('file') == old and old in attachments:
-				renames[old] = f'player_{mapping[parent]}_{phase}.csv'
+			if obj.get('file') in (old, old + '.player'):
+				for suffix in ('', '.player'):
+					if old + suffix in attachments:
+						renames[old + suffix] = f'player_{mapping[parent]}_{phase}.csv{suffix}'
 	if not renames:
 		return
 	# Renamed numeric IDs can exchange filenames. Rebuild the mapping in
@@ -368,9 +372,10 @@ def distModifyConductorLengths(inFeeder):
 
 def distSmoothLoads(inFeeder):
 	"""Average evenly spaced AMI and substation load readings within each local hour."""
+	attachments = feeder.resolveAmiAttachments(inFeeder.get('tree', {}), inFeeder.get('attachments'))
 	updates = {}
-	for name, text in inFeeder['attachments'].items():
-		ami = name.startswith('player_') and name.endswith(('_A.csv', '_B.csv', '_C.csv', '_S.csv'))
+	for name, text in attachments.items():
+		ami = feeder.AMI_PLAYER_FILE.fullmatch(name)
 		scada = name.startswith('subScada') and name.endswith('.player')
 		if not (ami or scada):
 			continue
@@ -386,15 +391,19 @@ def distSmoothLoads(inFeeder):
 			if not math.isfinite(value.real) or not math.isfinite(value.imag):
 				raise ValueError(f'Invalid reading in {name} at {stamp}.')
 			hours.setdefault(hour, []).append(value)
+		if not hours:
+			raise ValueError(f'No readings in {name}.')
 		rows = []
-		for hour, readings in hours.items():
+		for hour in sorted(hours, key=loadModelingAmi._readingTime):
+			readings = hours[hour]
 			mean = sum(readings) / len(readings)
 			power = f'{mean.real:.15g}{mean.imag:+.15g}j' if ami else str(mean)
 			rows.append(f'{hour},{power}')
 		updates[name] = '\n'.join(rows)
 	if not updates:
 		raise ValueError('No AMI or substation load players to smooth.')
-	inFeeder['attachments'].update(updates)
+	attachments.update(updates)
+	inFeeder['attachments'] = attachments
 
 # TRANSMISSION NETWORK FUNCTIONS 
 def tranPseudomizeNames(inNetwork):
@@ -543,12 +552,12 @@ def _tests():
 		('Simple Market System AnonTest.omd', 'simpleMarket_distModifyTriplexLengths.omd', distModifyTriplexLengths), # Changes lengths of triplex_lines
 		('Olin Barre GH.omd', 'olinBarreGH_distModifyConductorLengths.omd', distModifyConductorLengths), # Changes resistance and geometric_mean_radius of line_conductor objects
 		#('Simple Market System AnonTest.omd', 'simpleMarket_distSmoothLoads.omd', distSmoothLoads), # Not working. Requires a calibrated feeder (see omf.calibrate)
-		('SimpleNetwork.json', '118_tranPseudomizeNames.omt', tranPseudomizeNames), # Works
-		('case9.omt', '118_tranRandomizeNames.omt', tranRandomizeNames), # Works
-		('SimpleNetwork.json', '118_tranRandomizeLocations.omt', tranRandomizeLocations), # Works
-		('case9.omt', 'case9_transTranslate.omt', lambda inNetwork: tranTranslateLocations(inNetwork, translationRight=100, translationUp=100, rotation=45)), # Works
-		('SimpleNetwork.json', 'case9_transAddNoise.omt', lambda inNetwork: tranAddNoise(inNetwork, noisePerc=100)), # Works. Changes almost every property
-		('SimpleNetwork.json', '118_tranShuffleLoadsAndGens.omt', lambda inNetwork: tranShuffleLoadsAndGens(inNetwork, shufPerc=100)) # Only changes the 'Pd' property of some objects
+		('templates/default-network.json', '118_tranPseudomizeNames.omt', tranPseudomizeNames), # Works
+		('examples/transmission/case9-anonymization.omt', '118_tranRandomizeNames.omt', tranRandomizeNames), # Works
+		('templates/default-network.json', '118_tranRandomizeLocations.omt', tranRandomizeLocations), # Works
+		('examples/transmission/case9-anonymization.omt', 'case9_transTranslate.omt', lambda inNetwork: tranTranslateLocations(inNetwork, translationRight=100, translationUp=100, rotation=45)), # Works
+		('templates/default-network.json', 'case9_transAddNoise.omt', lambda inNetwork: tranAddNoise(inNetwork, noisePerc=100)), # Works. Changes almost every property
+		('templates/default-network.json', '118_tranShuffleLoadsAndGens.omt', lambda inNetwork: tranShuffleLoadsAndGens(inNetwork, shufPerc=100)) # Only changes the 'Pd' property of some objects
 	]
 	omfDir = os.path.abspath(os.path.dirname(__file__))
 	for o in operations:

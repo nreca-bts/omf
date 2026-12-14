@@ -10,6 +10,7 @@ import networkx as nx
 # OMF imports
 from omf import geo
 from omf.solvers.gridlabd import feeder
+from omf.solvers.opendss import gldToDss
 import omf
 import omf.geo
 import omf.distNetViz
@@ -42,39 +43,67 @@ def findPathToFault(graph, start, finish):
 			else:
 				stack.append((next, path + [next]))
 
+_ELECTRICAL_NODES = {'node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load', 'substation'}
+_LINK_TYPES = ('underground_line', 'overhead_line', 'triplex_line', 'switch', 'recloser',
+	'transformer', 'fuse', 'regulator', 'relay', 'link', 'fromTo', 'line', 'sectionalizer')
+
+
 def _openLink(obj):
-	"""Treat a switch as disconnected only when no modeled phase conducts."""
+	"""Include the GridLAB-D banked switch and blown fuse startup states."""
 	if str(obj.get('status', '')).upper() == 'OPEN':
 		return True
-	phases = set(obj.get('phases', 'ABC')) & set('ABC')
-	return bool(phases) and all(str(obj.get(f'phase_{phase}_state', '')).upper() == 'OPEN'
-		for phase in phases)
+	if not any(key.startswith('phase_') for key in obj):
+		return False
+	device = obj if obj.get('phases') else dict(obj, phases='ABC')
+	phases = gldToDss._phases(device)
+	return bool(phases) and all(gldToDss._isOpen(device, p) for p in phases)
+
+
+def _connections(tree):
+	"""Include electrical parent connections as well as explicit links."""
+	for obj in tree.values():
+		kind = obj.get('object', '')
+		if kind in _ELECTRICAL_NODES and 'parent' in obj and 'name' in obj:
+			yield obj['parent'], obj['name'], obj
+		elif 'from' in obj and 'to' in obj and kind.startswith(_LINK_TYPES) and not _openLink(obj):
+			yield obj['from'], obj['to'], obj
 
 
 def adjacencyList(tree):
 	"""Return the conducting links, available switches and vertices of the feeder."""
 	adjacency = {}
 	reclosers = []
-	linkTypes = ('underground_line', 'overhead_line', 'triplex_line', 'switch', 'recloser',
-		'transformer', 'fuse', 'regulator', 'relay', 'link', 'fromTo', 'line')
-	for obj in tree.values():
-		kind = obj.get('object', '')
-		# GridLAB-D also connects electrical nodes to their parent without a line.
-		if (kind in ('node', 'meter', 'load', 'triplex_node', 'triplex_meter', 'triplex_load')
-				and 'parent' in obj and 'name' in obj):
-			start, end = obj['parent'], obj['name']
-			adjacency.setdefault(start, set()).add(end)
-			adjacency.setdefault(end, set()).add(start)
-		if 'from' not in obj or 'to' not in obj or not kind.startswith(linkTypes):
-			continue
-		if _openLink(obj):
-			continue
-		if kind.startswith(('recloser', 'switch')) or str(obj.get('switch', '')).lower().startswith('y'):
+	for start, end, obj in _connections(tree):
+		if obj['object'].startswith(('recloser', 'switch')) or str(obj.get('switch', '')).lower().startswith('y'):
 			reclosers.append(obj)
-		start, end = obj['from'], obj['to']
 		adjacency.setdefault(start, set()).add(end)
 		adjacency.setdefault(end, set()).add(start)
 	return adjacency, reclosers, set(adjacency)
+
+
+def _checkMeterPhases(tree, powered):
+	"""A connected section can still lack a phase needed by a meter."""
+	meters = {ob['name']: set(gldToDss._phases(ob)) for ob in tree.values()
+		if ob.get('object') in ('meter', 'triplex_meter') and ob.get('name') in powered}
+	if not meters:
+		return powered
+	paths = {}
+	for start, end, obj in _connections(tree):
+		device = obj if obj.get('phases') else dict(obj, phases='ABC')
+		phases = {p for p in gldToDss._phases(device) if not gldToDss._isOpen(device, p)}
+		paths.setdefault(start, []).append((end, phases))
+		paths.setdefault(end, []).append((start, phases))
+	live = {ob['name']: set(gldToDss._phases(ob) or 'ABC') for ob in tree.values() if _isSource(ob)}
+	stack = list(live)
+	while stack:
+		bus = stack.pop()
+		for other, phases in paths.get(bus, []):
+			incoming = live[bus] & phases
+			if not incoming <= live.setdefault(other, set()):
+				live[other] |= incoming
+				stack.append(other)
+	return powered - {name for name, required in meters.items()
+		if not live.get(name) or not required <= live[name]}
 
 
 def removeRecloser(tree, treeCopy, recloser, bestReclosers, found):
@@ -249,6 +278,15 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 	"""Run the switching topology calculation without I/O or a power flow.
 	The caller can reuse the original feeder and ties for independent faults.
 	"""
+	# Resolve class:id references on private copies before finding sources or
+	# endpoints. Tie CSVs can use either a device's declared name or its ID.
+	aliases = {obj['object']: obj.get('name', obj['object'].replace(':', '_'))
+		for obj in tree.values() if ':' in obj.get('object', '')}
+	if aliases:
+		tree = {key: obj.copy() for key, obj in tree.items()}
+		feeder.removeNumberRefs({k: obj for k, obj in tree.items() if 'object' in obj})
+		faultedLine = aliases.get(faultedLine, faultedLine)
+		tieLines = tieLines.replace({'from': aliases, 'to': aliases})
 	line = next((obj for obj in tree.values() if 'from' in obj and 'to' in obj
 		and obj.get('name') is not None and str(obj['name']) == str(faultedLine)), None)
 	if line is None:
@@ -276,7 +314,8 @@ def switchingPlan(tree, tieLines, faultedLine, radial='True'):
 			break
 	# A missing cut or a remaining path from a source cannot justify restoration credit.
 	isolated = bool(opened) and not badBuses and fault not in powered and line['to'] not in powered
-	return {'tree': tree, 'tieLines': tieLines, 'line': line, 'bestReclosers': opened,
+	powered = _checkMeterPhases(tree, powered)
+	return {'tree': tree, 'tieLines': tieLines, 'line': line, 'bestReclosers': opened, 'aliases': aliases,
 		'bestTies': closed, 'powered': powered, 'isolated': isolated}
 
 def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
@@ -472,7 +511,7 @@ def _tests():
 	with tempfile.TemporaryDirectory(prefix='omf-flisr-') as workDir:
 		result = flisr(
 			pJoin(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault Test 2.omd'),
-			pJoin(omf.omfDir, 'static', 'testFiles', 'testOlinBarreFault.csv'),
+			pJoin(omf.omfDir, 'static', 'examples', 'reliability', 'olin-barre-tie-switches.csv'),
 			'19186', workDir, 'True', 'True')
 		assert result['bestReclosers'], 'FLISR opened no switching device to isolate the fault.'
 		assert result['bestTies'], 'FLISR closed no tie switch.'

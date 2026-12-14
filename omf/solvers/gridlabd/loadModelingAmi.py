@@ -59,6 +59,7 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 		omdObj = json.load(jsonFile)
 	omdName = basename(omdPath)
 	feederObj = omdObj['tree']
+	omdObj['attachments'] = feeder.resolveAmiAttachments(feederObj, omdObj.get('attachments'))
 	amiData = amiImport(amiPath)
 	# Make the output directory.
 	if not os.path.isdir(outputDir):
@@ -105,7 +106,7 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 			path = pJoin(outputDir, filename)
 			createPlayerFile(readings, name, phase, path)
 			with open(path) as player:
-				omdObj.setdefault('attachments', {})[filename] = player.read()
+				omdObj['attachments'][filename] = player.read()
 			keys = existing.get((name, prop, filename), [])
 			if kind == 'triplex_load':
 				# SCADA can convert a previously metered triplex_node to a triplex_load.
@@ -128,8 +129,9 @@ def _tests():
 	"""
 	outFolder = os.path.join(tempfile.mkdtemp(), 'amiOutput')
 	# Generate new output:
-	omdPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - IEEE 13 Node.omd')
-	amiPath = os.path.join(omf.omfDir, 'static', 'testFiles', 'Input - AMI measurements 13 node.csv')
+	examples = pJoin(omf.omfDir, 'static', 'examples')
+	omdPath = pJoin(examples, 'feeders', 'ieee-13-ami-secondary.omd')
+	amiPath = pJoin(examples, 'ami', 'ieee-13-meter-readings-2001.csv')
 	writeNewGlmAndPlayers(omdPath, amiPath, outFolder)
 
 if __name__ == '__main__':

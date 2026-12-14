@@ -14,8 +14,8 @@ The model has two independent parts:
 Choose **hostingExpansion** from the New Model menu and give the model a name. `new()` sets up the example as follows:
 
 - **Circuit:** `omf/static/publicFeeders/iowa240.clean.dss.omd` (the Iowa 240-bus test feeder), stored as `feederName1` = `iowa240.clean.dss`.
-- **AMI data:** `omf/static/testFiles/hostingExpansion/input_mackelroy.csv`. It holds 8,760 hourly rows for 194 loads. Their sum ranges from about 0.68 MW to 3.53 MW, with a mean of about 1.5 MW.
-- **SCADA, DER pipeline and new interconnection files:** `input_ScadaData.csv`, `input_derPipelineData.csv` and `input_newInterconnData.csv` from the same folder. These are header-only placeholders, and the model does not read them.
+- **AMI data:** `omf/static/examples/hosting-expansion/mackelroy-hourly-loads-kw.csv`. It holds 8,760 hourly rows for 194 loads. Their sum ranges from about 0.68 MW to 3.53 MW, with a mean of about 1.5 MW.
+- **SCADA, DER pipeline and new interconnection files:** `three-phase-scada-template.csv`, `der-pipeline-template.csv` and `interconnection-requests-template.csv` from the same folder. These are header-only placeholders, and the model does not read them.
 - **PV system:** an 800 kWp-DC system at latitude 39.10, longitude -94.67 (the Kansas City area), using 2024 weather.
 - **Optimal upgrades:** site `bus3131` with a target of 1.20 MW.
 
@@ -32,10 +32,10 @@ This screenshot comes from an older version of the form. It does not show the **
 | Input | Default | Units | Description |
 |---|---|---|---|
 | Circuit (`feederName1`) | `iowa240.clean.dss` | - | Circuit opened with the **Open Editor** button. Use **File > OpenDSS Conversion** in the editor to import an OpenDSS circuit. The chart uses the circuit to total the enabled storage ratings. |
-| AMI Data Input File (`AmiDataFileName`) | `input_mackelroy.csv` | kW | Hourly load per meter or load. The columns are summed into the total load. See Input file formats. |
-| SCADA Data Input File (`ScadaDataFileName`) | `input_ScadaData.csv` | - | Placeholder. The model does not read it. |
-| DER Pipeline Input File (`derPipelineDataFileName`) | `input_derPipelineData.csv` | - | Placeholder. The model does not read it. |
-| New Interconnection Input File (`newInterconnDataFileName`) | `input_newInterconnData.csv` | - | Placeholder. The model does not read it. |
+| AMI Data Input File (`AmiDataFileName`) | `mackelroy-hourly-loads-kw.csv` | kW | Hourly load per meter or load. The columns are summed into the total load. See Input file formats. |
+| SCADA Data Input File (`ScadaDataFileName`) | `three-phase-scada-template.csv` | - | Placeholder. The model does not read it. |
+| DER Pipeline Input File (`derPipelineDataFileName`) | `der-pipeline-template.csv` | - | Placeholder. The model does not read it. |
+| New Interconnection Input File (`newInterconnDataFileName`) | `interconnection-requests-template.csv` | - | Placeholder. The model does not read it. |
 
 **PV Specifications**
 
@@ -64,7 +64,7 @@ This screenshot comes from an older version of the form. It does not show the **
 - Each remaining column gives the hourly average kW of one meter. Supply a numeric reading for every meter in each row.
 - Use one row per distinct hour in the weather year. Partial years are supported. The model sorts by UTC hour and matches solar output to each supplied hour. Omit February 29 to match the NSRDB calendar.
 
-Example from `omf/static/testFiles/hostingExpansion/input_mackelroy.csv` (first columns only):
+Example from `omf/static/examples/hosting-expansion/mackelroy-hourly-loads-kw.csv` (first columns only):
 
 ```text
 hour,load_1003,load_1004,load_1005,load_1006,load_1007,load_1008,...
@@ -134,7 +134,7 @@ The raw output files are listed below the outputs. They include `output_LoadvsPy
     - rotation limit of 45 degrees
 3. A second PVWatts run uses clear-sky irradiance with wind speed and temperature set to 0 and tilt set to the absolute site latitude. This reference run leaves the entered tilt unchanged.
 4. The model averages each hour’s PVWatts AC power samples in watts. It matches both hourly series to the summed meter readings converted to watts by UTC timestamp.
-5. The storage trace sums explicit `kwrated` values on enabled OpenDSS `storage.` elements and ratings from legacy `battery.` elements (`kwrated` or `kw`). OpenDSS storage `kw` controls dispatch and does not count as a rating.
+5. The storage trace applies edits, enable and disable commands, and whole-terminal switch operations before summing explicit `kwrated` values on enabled OpenDSS `storage.` elements and ratings from legacy `battery.` elements (`kwrated` or `kw`). OpenDSS storage `kw` controls dispatch and does not count as a rating.
 
 **Optimal upgrades (decaf_cl)**
 
@@ -171,7 +171,7 @@ The steps are:
 - **Circuit not used for upgrades.** The upgrade planner always uses the frozen Iowa 240-bus data set. The circuit loaded in the model has no effect on the upgrade results. The model writes `circuit.dss`, but nothing reads it.
 - **Invalid Site ID or target stops the whole run.** A Site ID that is not in the frozen data set, or a target of 0, raises an error. The whole run then fails, and the load vs. solar chart is not produced either.
 - **Partial plans are hidden.** When the target is not achieved, only the warning is shown. The partial plan and the fallback hosting capacity are saved only in `output_optiUpgrResults.json`.
-- **Stored input files are reused.** A file chosen with **Choose File** is saved in the model folder when you run the model. With no new file, the run reuses the stored copy, which for a new model is the default `input_mackelroy.csv`.
+- **Stored input files are reused.** A file chosen with **Choose File** is saved in the model folder when you run the model. With no new file, the run reuses the stored copy, which for a new model is the default `mackelroy-hourly-loads-kw.csv`.
 - **Placeholder files.** The SCADA, DER pipeline and new interconnection files are not used.
 - **Fixed PV settings.** The PV system is always modeled as a 1-axis tracker with thin-film modules and 96% inverter efficiency.
 

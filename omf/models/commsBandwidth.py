@@ -6,7 +6,7 @@ each meter sending a packet simultaneously.
 
 import os, datetime, shutil, math, json, re
 from os.path import join as pJoin
-from omf import comms
+from omf.solvers import comms
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
@@ -14,6 +14,7 @@ from omf.models.__neoMetaModel__ import *
 # Model metadata:
 tooltip = "Calculate the bandwidth requirements for a communications system on a feeder"
 modelName, template = __neoMetaModel__.metadata(__file__)
+feederEngine = 'GridLAB-D'
 hidden = False
 
 def _nonnegative(value, name):
@@ -68,6 +69,8 @@ def work(modelDir, inputDict):
 
 	#set the omc objects
 	comms.setSmartMeters(feeder)
+	if not any(data.get('smartMeter') for _, data in feeder.nodes(data=True)):
+		raise ValueError('The communications analysis requires at least one meter or triplex_meter.')
 	comms.setRFCollectors(feeder)
 	comms.setFiber(feeder)
 	comms.setRF(feeder)

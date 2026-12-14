@@ -1,9 +1,13 @@
+<!doctype html>
+<html lang="en">
 <head>
 	<title>Open Modeling Framework</title>
 	<meta charset='utf-8'>
+	<meta name='viewport' content='width=device-width, initial-scale=1'>
 	<meta name='Description' content='The Open Modeling Framework for smart grid cost-benefit analysis.'>
-	<link rel='stylesheet' href='/static/omf.css'/>
-	<link rel='shortcut icon' href='/static/favicon.ico'>
+	<link rel='stylesheet' href='/static/css/omf.css'/>
+	<link rel='stylesheet' href='/static/css/featuredModels.css'>
+	<link rel='shortcut icon' href='/static/images/favicon.ico'>
 	<style>
 		ul.menu.left {right: auto; left:-3.5%;padding:0 0 0 0;}
 		button.pill:hover{background:transparent;}
@@ -11,7 +15,24 @@
 		div#newModelDiv{width:110px;float:right;display:inline-block;}
 		div#menuText{color:darkgray;margin-left:5px;}
 		div#placeholder{height:5px;} /*Crazy float behavior for titlebar means we need this. */
-		div.content {width:980px}
+		body, div#header, div.content {min-width:0}
+		div#headInnerBlock, div.content {box-sizing:border-box; width:calc(100% - 2rem); max-width:1040px}
+		div.content {padding:1.5rem}
+		#newModelDiv small {float:right; font-size:.72rem; margin-left:.6rem}
+		#newModelDiv ul {width:14rem; max-height:75vh; overflow-y:auto}
+		#newModelDiv li button {padding:.5rem .65rem; margin:0}
+		#savedTitle {font-size:1.5rem; color:#18362e; margin-bottom:1rem}
+		#savedModels {overflow-x:auto}
+		#savedModels th {white-space:nowrap; padding:.5rem; background:#f0f6f3}
+		#savedModels td {padding:.65rem .5rem}
+		@media (max-width:520px) {
+			div#header {height:auto}
+			div#headInnerBlock {height:auto; display:flex; flex-direction:column; align-items:center}
+			div#menuLeft {height:2rem}
+			div#menuRight {height:2.25rem}
+			div#newModelDiv ul.menu.right {left:0; right:auto}
+			div.content {padding:1rem}
+		}
 		select, input[type='text'], input[type='email'], input[type='file'], button {
 			margin: -2px 0 -2px 0;font-size:small;}
 		input[type='text'], input[type='file']{margin: -2px auto -2px auto;text-align:left;}
@@ -32,10 +53,11 @@
 	</style>
 	<script type='text/javascript'>var tabName = 'Models';</script>
 	<script type='text/javascript'>sessionStorage.setItem('user', {{ current_user|tojson }});</script>
-	<script type='text/javascript' src='/static/omf.js'></script>
-	<script type='text/javascript' src='/static/jquery-1.9.1.js'></script>
-	<script src="/static/sorttable.js"></script>
+	<script type='text/javascript' src='/static/js/omf.js'></script>
+	<script type='text/javascript' src='/static/vendor/jquery/jquery-1.9.1.js'></script>
+	<script src="/static/vendor/sorttable/2/sorttable.js"></script>
 </head>
+{% from 'studyQuestions.html' import studies %}
 <body>
 	<div id="header">
 		<div id="headInnerBlock" style="margin-top:0px;">
@@ -59,9 +81,9 @@
 				<div id="newModelDiv">
 					<div class="buttonGroup">
 						<button name="newModelButton" id="newModelButton" class='pill' onclick='dropPill(this, "New Model")'>New Model ▾</button>
-						<ul class='menu right' style="width:150%">
+						<ul class='menu right'>
 							{% for name in modelNames %}
-								<label class="tooltip"><li><a href="javascript:createModelName('{{name}}');">{{ name }}</a></li><span class="classic">{{ modelTips[name] }}</span></label>
+								<li><button type="button" title="{{ modelTips[name] }}" onclick='createModelName({{ name | tojson }})'>{{ name }}{% if name not in dict(studies) %} <small>Beta</small>{% endif %}</button></li>
 							{% endfor %}
 						</ul>
 					</div>
@@ -74,7 +96,11 @@
 	<script>clickCloseEvent("New Model","newModelButton");</script>
 	<div id="placeholder"></div>
 	<div id='analyses'>
-		<div class='content' style="margin-top:15px; overflow-x:scroll">
+		<div class="content">
+			{% include 'featuredModels.html' %}
+		</div>
+		<div class="content" id="savedModels" role="region" aria-labelledby="savedTitle" tabindex="0">
+			<h2 id="savedTitle">Saved models</h2>
 			<table class="sortable">
 				<thead>
 					<tr>
@@ -102,3 +128,4 @@
 		</div>
 	</div>
 </body>
+</html>

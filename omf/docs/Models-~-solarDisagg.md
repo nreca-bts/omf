@@ -14,13 +14,13 @@ The model does not run on the OMF's current Python environment, and it is exclud
 
 Because the model is hidden, it does not appear in the New Model menu. A model of type `solarDisagg` can still be created by a logged-in user through the same `/newModel/solarDisagg/<model name>` request the menu sends for other models, or from Python with `omf.models.solarDisagg.new(<model folder>)`.
 
-The default inputs use example files from `omf/static/testFiles/`:
+The default inputs use example files from `omf/static/examples/solar-disaggregation/`:
 
-- `load_data_three_month.csv`: 90 days of 15-minute net load for three homes (House 1, House 2, House 3).
-- `solar_proxy_three_month.csv`: a matching 15-minute solar proxy signal.
-- `lat_lon_data_plus.csv`: map locations for three houses, a solar proxy site and an ASOS station.
+- `meter-loads-90-days.csv`: 90 days of 15-minute net load for three homes (House 1, House 2, House 3).
+- `solar-proxy-90-days.csv`: a matching 15-minute solar proxy signal.
+- `house-solar-weather-coordinates.csv`: map locations for three houses, a solar proxy site and an ASOS station.
 
-The start date is 2017-01-01 and the weather station is CHO (Charlottesville, Virginia). The example locations in `lat_lon_data_plus.csv` are in Arizona, so they do not correspond to the CHO station; they only affect the map. Click **Run Model** to run it.
+The start date is 2017-01-01 and the weather station is CHO (Charlottesville, Virginia). The example locations in `house-solar-weather-coordinates.csv` are in Arizona, so they do not correspond to the CHO station; they only affect the map. Click **Run Model** to run it.
 
 ### Inputs
 
@@ -28,17 +28,17 @@ All inputs are in the **Model Parameters** section.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Aggregate Net Loads (.csv file) (stored as `input_meter.csv`, named in `meterDataFileName`; name shown in `meterFileName`) | `load_data_three_month.csv` | as in the file (charts label W) | Net load of each home at 15-minute intervals. See the file formats below. |
-| Solar Load (.csv file) (stored as `input_solar.csv`, named in `solarDataFileName`; name shown in `solarFileName`) | `solar_proxy_three_month.csv` | as in the file | Solar proxy signal: a time series whose shape follows local solar production, for example a nearby metered PV system. It is used as the regressor for every home's solar. |
-| LatLon Coordinates Dynamic (.csv file) (stored as `input_latLon.csv`, named in `latLonDataFileName`; name shown in `latLonFileName`) | `lat_lon_data_plus.csv` | decimal degrees | Points to show on the Meter Locations map. Not used in the calculation. |
+| Aggregate Net Loads (.csv file) (stored as `input_meter.csv`, named in `meterDataFileName`; name shown in `meterFileName`) | `meter-loads-90-days.csv` | as in the file (charts label W) | Net load of each home at 15-minute intervals. See the file formats below. |
+| Solar Load (.csv file) (stored as `input_solar.csv`, named in `solarDataFileName`; name shown in `solarFileName`) | `solar-proxy-90-days.csv` | as in the file | Solar proxy signal: a time series whose shape follows local solar production, for example a nearby metered PV system. It is used as the regressor for every home's solar. |
+| LatLon Coordinates Dynamic (.csv file) (stored as `input_latLon.csv`, named in `latLonDataFileName`; name shown in `latLonFileName`) | `house-solar-weather-coordinates.csv` | decimal degrees | Points to show on the Meter Locations map. Not used in the calculation. |
 | Start Date (`year`) | 2017-01-01 | YYYY-MM-DD | First day of the uploaded data. The model always analyzes the 90 days starting at this date. |
-| ASOS Weather Station (`asosStation`) | CHO | station ID | Station whose air temperature is downloaded. The drop-down lists stations from `omf/static/asosStationTable.csv` as State-County-Station Name-Station Id, for example VA-Albemarle-CHARLOTTESVILLE-CHO. Choose the station closest to the homes. |
+| ASOS Weather Station (`asosStation`) | CHO | station ID | Station whose air temperature is downloaded. The drop-down lists stations from `omf/static/data/weather/asos-stations.csv` as State-County-Station Name-Station Id, for example VA-Albemarle-CHARLOTTESVILLE-CHO. Choose the station closest to the homes. |
 
 ### Input file formats
 
 All three files are plain CSV with comma separators and numeric values unquoted.
 
-**Aggregate Net Loads.** The first row holds one unique name per home. Leave no names blank and avoid the reserved names `all` and `AggregateLoad`. Each later row is one 15-minute interval, with one numeric column per home. The file must cover exactly 90 days from the Start Date, which is 8,640 data rows. Positive values are consumption; solar export appears as negative net load. The example file is `omf/static/testFiles/load_data_three_month.csv`:
+**Aggregate Net Loads.** The first row holds one unique name per home. Leave no names blank and avoid the reserved names `all` and `AggregateLoad`. Each later row is one 15-minute interval, with one numeric column per home. The file must cover exactly 90 days from the Start Date, which is 8,640 data rows. Positive values are consumption; solar export appears as negative net load. The example file is `omf/static/examples/solar-disaggregation/meter-loads-90-days.csv`:
 
 ```
 House 1,House 2,House 3
@@ -47,7 +47,7 @@ House 1,House 2,House 3
 0.8161412010933814,0.9879801250847373,1.1376411837588576
 ```
 
-**Solar Load.** A single numeric column with no header row and the same number of rows as the net-load data (8,640). The example file is `omf/static/testFiles/solar_proxy_three_month.csv`. It is 0.0 at night and rises during daylight; rows 23 to 29 are:
+**Solar Load.** A single numeric column with no header row and the same number of rows as the net-load data (8,640). The example file is `omf/static/examples/solar-disaggregation/solar-proxy-90-days.csv`. It is 0.0 at night and rises during daylight; rows 23 to 29 are:
 
 ```
 0.0
@@ -59,7 +59,7 @@ House 1,House 2,House 3
 4.3478260869565215
 ```
 
-**LatLon Coordinates Dynamic.** No header row. Each row is `name,latitude,longitude`. On the map, names containing "Solar" are drawn yellow, names containing "ASOS" orange, and all others grey. The names do not need to match the meter names. The example file is `omf/static/testFiles/lat_lon_data_plus.csv`:
+**LatLon Coordinates Dynamic.** No header row. Each row is `name,latitude,longitude`. On the map, names containing "Solar" are drawn yellow, names containing "ASOS" orange, and all others grey. The names do not need to match the meter names. The example file is `omf/static/examples/solar-disaggregation/house-solar-weather-coordinates.csv`:
 
 ```
 House 0,33.7295124574421,-111.992924991775

@@ -10,17 +10,17 @@ lease buyback, a tax equity flip and a PPA.
 """
 
 import json, shutil, math
-from itertools import accumulate
+from itertools import accumulate, groupby
 import pandas as pd
 from os.path import join as pJoin
-from numpy import roots
 from numpy_financial import npv, pmt
+from scipy.optimize import brentq
 from openpyxl import Workbook
 from pathlib import Path
 from math import prod
 
 # OMF imports
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import pysam
@@ -37,22 +37,45 @@ def _fraction(inputs, key, default):
 		raise ValueError(f"{key} must be between 0% and 100%.")
 	return value / 100
 
+def _discount_roots(coeffs):
+	"""Find distinct real roots of a cash flow polynomial in (0, 1]."""
+	changes = sum(1 for _ in groupby(c > 0 for c in coeffs if c)) - 1
+	if changes < 1:
+		return []
+	# Ignore zero roots. One sign change guarantees a single positive root.
+	coeffs = coeffs[next(i for i, c in enumerate(coeffs) if c):]
+	points = []
+	if changes > 1:
+		# Turning points separate monotone intervals and let us find repeated
+		# roots, where NPV touches zero without changing sign.
+		derivative = [i * c for i, c in enumerate(coeffs[1:], 1)]
+		scale = max(map(abs, derivative))
+		points = [x for x in _discount_roots([c / scale for c in derivative]) if x < 1]
+
+	def value(x):
+		return math.fsum(c * x**i for i, c in enumerate(coeffs))
+
+	roots = []
+	left, low = 0, coeffs[0]
+	for right in points + [1.0]:
+		high = value(right)
+		magnitude = math.fsum(abs(c) * right**i for i, c in enumerate(coeffs))
+		if abs(high) <= 1e-15 * magnitude:
+			roots.append(right)
+			high = 0
+		elif low and (low > 0) != (high > 0):
+			# A fixed absolute tolerance can turn a tiny positive factor into zero.
+			roots.append(brentq(value, left, right, xtol=math.ulp(0.0)))
+		left, low = right, high
+	return roots
+
 def _irr_rates(flows):
 	"""Return distinct real discount rates above -100% that give zero NPV."""
-	if not min(flows) < 0 < max(flows):
-		return []
-	# In x = 1 / (1 + r), NPV is a polynomial with cash flows as coefficients.
-	# High early SREC income followed by net expenses can yield several roots.
-	factors = roots(flows[::-1])
-	# A repeated root can split into a nearby pair in floating point.
-	rates = sorted(1 / x.real - 1 for x in factors if x.real > 0 and abs(x.imag) <= 1e-7 * x.real)
-	distinct = []
-	for rate in rates:
-		if not math.isfinite(rate) or rate <= -1:
-			continue
-		if not distinct or not math.isclose(rate, distinct[-1], abs_tol=1e-7, rel_tol=1e-7):
-			distinct.append(rate)
-	return distinct
+	# Use x = 1/(1+r) for nonnegative rates. Reverse the polynomial to
+	# solve in 1+r for negative rates, keeping both searches bounded.
+	rates = [1 / x - 1 for x in _discount_roots(flows)]
+	rates.extend(x - 1 for x in _discount_roots(flows[::-1]) if x < 1)
+	return sorted(rate for rate in rates if -1 < rate < math.inf)
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. The sunda mode runs _sunda instead. '''

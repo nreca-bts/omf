@@ -2,9 +2,9 @@
 	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Include Highcharts -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<!-- Include Plotly -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script> 
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
 			Plotly.newPlot(graphTitle, JSON.parse(graphData), JSON.parse(graphLayout) || {} )
@@ -342,7 +342,7 @@
 						newRow.insertCell().innerHTML = "<div id=\"metric\">" + name + "</div>"
 						for (i=0; i<vector.length; i++) {
 							cell = newRow.insertCell()
-							cell.innerHTML = delimitNumbers(vector[i].toFixed(0))
+							cell.innerHTML = delimitNumbers(vector[i].toFixed(2))
 						}
 					}
 				</script>
@@ -398,7 +398,7 @@
 			<div id="cashFlowChartDiv2"></div>
 			{% if allOutputDataDict.techCheck == 0 %}
 			<script type="text/javascript">	
-				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;No DER technologies were specified or built by the model.</p>")
+				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;The generator supplied no energy to the load.</p>")
 			</script>
 			{% else %}
 			<script>

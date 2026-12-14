@@ -59,10 +59,10 @@ class StorageResultsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, 'load.csv').write_text('\n'.join(map(str, loads)))
             if options.get("dispatchStrategy") == "customDispatch":
-                Path(folder, "dispatch.csv").write_text(("1\n" + "0\n" * 23) * 365)
+                Path(folder, "dispatch.csv").write_text(options.get("commands", ("1\n" + "0\n" * 23) * 365))
                 options.update(customDispatchStrategyDataFileName="dispatch.csv")
             if options['mode'] == 'arbitrage':
-                Path(folder, 'price.csv').write_text('0.10\n' * 8760)
+                Path(folder, 'price.csv').write_text(options.get('prices', '0.10\n' * 8760))
                 options.update(priceCurveDataFileName='price.csv', chargePriceThreshold='0.07',
                                dischargePriceThreshold='0.15')
             result = storage.work(folder, options)
@@ -145,6 +145,24 @@ class StorageResultsTests(unittest.TestCase):
         self.assertEqual(out['monthlyDemandRed'][0], 100)
         self.assertEqual(out['batterySoc'][1], 0)
         self.assertAlmostEqual(out['LCOE'], 0.12)
+
+    def test_each_efficiency_must_be_physical_even_when_the_product_looks_valid(self):
+        for battery, inverter in [(120, 90), (80, 110), (100, -90)]:
+            with self.subTest(battery=battery, inverter=inverter), self.assertRaisesRegex(ValueError, 'efficien'):
+                self.run_storage([100] * 8760, mode='arbitrage',
+                                 batteryEfficiency=battery, inverterEfficiency=inverter)
+
+    def test_a_missing_hour_cannot_shift_demand_or_price_to_another_hour(self):
+        missing = [100, ''] + [100] * 8759
+        with self.assertRaisesRegex(ValueError, 'Demand'):
+            self.run_storage(missing, mode='arbitrage')
+        with self.assertRaisesRegex(ValueError, 'Price'):
+            self.run_storage([100] * 8760, mode='arbitrage', prices='.10\n\n' + '.20\n' * 8759)
+
+    def test_invalid_command_does_not_turn_all_ones_into_charging_hours(self):
+        with self.assertRaisesRegex(ValueError, 'Dispatch'):
+            self.run_storage([100] * 8760, mode='peakShave', dispatchStrategy='customDispatch',
+                             commands='1\nbad\n' + '0\n' * 8758)
 
     def test_invalid_charge_rate_is_rejected_before_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'ratings'):
