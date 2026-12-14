@@ -2,7 +2,8 @@
 Check a feeder against a cooperative's design criteria at projected peak load for every year of its
 Construction Work Plan (CWP) and long-range plan, and list first-pass projects with RUS codes and costs.
 '''
-import shutil, datetime, math, tempfile
+import shutil, datetime, math, tempfile, csv, io, re
+from collections import Counter, defaultdict
 from pathlib import Path
 import networkx as nx
 
@@ -22,13 +23,25 @@ hidden = False
 MILES_PER_UNIT = {1: 1.0, 2: 1000 / 5280, 3: 0.621371, 4: 0.000621371, 5: 1 / 5280, 6: 1 / 63360, 7: 6.21371e-6, 8: 6.21371e-7}
 # Suggested RUS construction codes: 300 and 500 from Bulletin 1724D-101B Exhibit B, 604 as co-op CWPs filed with the Kentucky PSC use it.
 RUS_CODES = {300: 'Conversions and line changes', 500: 'Substation changes', 604: 'Voltage regulators'}
+# Growth classes of existing loads, each with its own rate on the page. A load with no class is in the default class,
+# which grows at Load Growth. A large load with its own rate in the load classes file is a class of its own.
+LOAD_CLASSES = {'residential': 'Residential', 'commercial': 'Commercial', 'industrial': 'Industrial', 'other': 'Other'}
+DEFAULT_CLASS = 'Unclassified'
+# OpenDSS does not use a load's class= number itself (its default is 1). The model reads a class= the feeder states
+# with the load_class numbering of GridLAB-D's powerflow loads, {U=0, R=1, C=2, I=3, A=4}
+# (omf/scratch/gridlabClassReference.py), counting A (agricultural) as other. EPRI's ckt5
+# test circuit numbers its loads this way: class=1 loads use its residential load shape, class=2 its commercial ones.
+DSS_CLASS_NUMBERS = {1: 'Residential', 2: 'Commercial', 3: 'Industrial', 4: 'Other'}
+# A large-load class name appears in tables, a CSV and the map legend.
+LARGE_LOAD_CLASS = re.compile(r'\w[\w .&()/-]{0,39}')
 
 def isPrimary(baseVolts):
 	''' True for a distribution primary bus (1 kV to 35 kV class), given its line-to-neutral base in volts. '''
 	return 600 <= baseVolts <= 21000
 
-def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
-	''' Compile the circuit fresh, so regulator taps never carry over from another year, then scale every load, add the new loads in service, and solve. '''
+def solveYear(dssPath, loadMult, newLoads, voltageBuses=None, loadMults=None):
+	''' Compile the circuit fresh, so regulator taps never carry over from another year, then scale every load, add the new loads in service, and solve.
+	loadMults maps an existing load's lowercase name to a multiplier of its own, applied on top of loadMult, for growth by class. '''
 	dss = opendss.dss
 	# A failed redirect can leave a smaller circuit that still converges.
 	# Stop at the offending command before using that circuit for any projections.
@@ -48,6 +61,14 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 		for name in loadNames:
 			dss.Loads.Name(name)
 			dss.Loads.Status(0)  # Variable
+	if loadMults:
+		# Scale the base kW, then the base kvar, so each load keeps its power factor. This also scales fixed loads.
+		for load in dss.Loads:
+			factor = loadMults.get(load.Name().lower(), 1)
+			if factor != 1:
+				kvar = load.kvar()
+				load.kW(load.kW() * factor)
+				load.kvar(kvar * factor)
 	serviceBuses = set()
 	for i, (bus, kw, pf) in enumerate(newLoads):
 		if dss.Circuit.SetActiveBus(str(bus)) < 0:
@@ -207,14 +228,112 @@ def _constructionPlan(projects, baseYear, cwpYears, endYear, duration, escalatio
 			base, nominal, present, budget, gap, sum(p[2] == '' for p in items)])
 	return scheduled, annual
 
-def violationMap(modelDir, omdName, first):
-	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files. '''
+def _listNames(names, limit=10):
+	''' Names for a message: at most limit of them, each cut to 40 characters. '''
+	names = [name if len(name) <= 40 else name[:39] + '…' for name in names]
+	return ', '.join(names[:limit]) + (f' and {len(names) - limit} more' if len(names) > limit else '')
+
+def feederLoadClasses(tree):
+	''' {lowercase load name: (the name as the circuit writes it, the class= number it states or None)} for every load in the circuit. '''
+	loads = {}
+	for ob in tree:
+		kind, _, name = str(ob.get('object', '')).partition('.')
+		if kind.lower() != 'load' or not name:
+			continue
+		name = name.strip('"\'')
+		number = next((str(v).strip() for k, v in ob.items() if k.lower() == 'class'), None)
+		first, stated = loads.get(name.lower(), (name, None))
+		loads[name.lower()] = (first, stated if number is None else number) # an edit command can set the class later
+	return loads
+
+def readLoadClasses(text, feederLoads):
+	''' Check a load classes file, a CSV with the columns load and class and an optional growth column in %/yr. Return
+	{lowercase load name: class} and the rate of each large-load class, one with its own growth rate. '''
+	try:
+		rows = list(csv.reader(io.StringIO(text)))
+	except csv.Error as e:
+		raise ValueError(f'The load classes file is not a readable CSV file ({e}).')
+	header = [cell.strip().lower() for cell in rows[0]] if rows else []
+	if not {'load', 'class'} <= set(header):
+		raise ValueError('The load classes file needs a header row with the columns load and class. A growth column is optional.')
+	width = max(map(len, rows))
+	columns = [header.index(name) if name in header else width for name in ('load', 'class', 'growth')]
+	table = [[row[i].strip() if i < len(row) else '' for i in columns] for row in rows[1:] if any(cell.strip() for cell in row)]
+	names = [name for name, _, _ in table]
+	if '' in names:
+		raise ValueError('Every row of the load classes file needs a load name.')
+	unknown = [name for name in names if name.lower() not in feederLoads]
+	if unknown:
+		raise ValueError(f'The load classes file names loads that are not in the circuit: {_listNames(unknown)}. Use the load names the circuit editor shows.')
+	repeated = [feederLoads[key][0] for key, count in Counter(name.lower() for name in names).items() if count > 1]
+	if repeated:
+		raise ValueError(f'The load classes file lists these loads more than once: {_listNames(repeated)}.')
+	standard = {**LOAD_CLASSES, DEFAULT_CLASS.lower(): DEFAULT_CLASS}
+	classes, rates, spelling = {}, {}, {}
+	for name, label, growth in table:
+		load = _listNames([name])
+		if not label:
+			raise ValueError(f'Load {load} needs a class in the load classes file.')
+		if growth == '':
+			if label.lower() not in standard:
+				raise ValueError(f'Load {load} has the class {_listNames([label])}. Use residential, commercial, industrial, other or unclassified, '
+					'or give a large load its own rate in the growth column.')
+			classes[name.lower()] = standard[label.lower()]
+			continue
+		try:
+			rate = float(growth) / 100
+		except ValueError:
+			rate = math.nan
+		if not math.isfinite(rate) or rate < -1:
+			raise ValueError(f'Load {load}: growth must be a number of at least -100 (%/yr).')
+		if label.lower() in standard or not LARGE_LOAD_CLASS.fullmatch(label):
+			raise ValueError(f'Load {load} has its own growth rate, so its class needs a name of its own: up to 40 letters, digits, spaces and '
+				'- _ . & ( ) / characters, other than residential, commercial, industrial, other or unclassified.')
+		label = spelling.setdefault(label.lower(), label)
+		if rates.setdefault(label, rate) != rate:
+			raise ValueError(f'The large-load class {label} has more than one growth rate. Give each rate its own class name.')
+		classes[name.lower()] = label
+	return classes, rates
+
+def assignLoadClasses(tree, text=None):
+	''' Give every load in the circuit a growth class: the one the load classes file (text) gives it, else the one its
+	OpenDSS class= number names, else the default class. Return {lowercase load name: class}, the large-load rates,
+	{lowercase load name: 'file', 'feeder', 'unmapped' (a class= number the model does not read) or None} and the loads
+	as feederLoadClasses gives them. '''
+	loads = feederLoadClasses(tree)
+	classes, sources = {}, {}
+	for key, (_, number) in loads.items():
+		try:
+			value = float(number) if number is not None else math.nan
+		except ValueError:
+			value = math.nan
+		classes[key] = DSS_CLASS_NUMBERS.get(int(value)) if value.is_integer() else None
+		sources[key] = None if number is None else 'feeder' if classes[key] else 'unmapped'
+		classes[key] = classes[key] or DEFAULT_CLASS
+	rates = {}
+	if text is not None:
+		fromFile, rates = readLoadClasses(text, loads)
+		classes.update(fromFile)
+		sources.update(dict.fromkeys(fromFile, 'file'))
+	return classes, rates, sources, loads
+
+def _classMultiplier(rate, longRate, year, cwpYears):
+	''' Compound growth through the CWP at rate, then at longRate. '''
+	return (1 + rate) ** year if year <= cwpYears or rate == longRate else (1 + rate) ** cwpYears * (1 + longRate) ** (year - cwpYears)
+
+def violationMap(modelDir, omdName, first, loadClasses=None):
+	''' Feeder map colored by the year each bus, line or transformer first fails. Built in a temporary folder so the model folder gets no extra files.
+	loadClasses, rows of load name, class and CWP growth, adds a coloring by growth class that the map's color menu offers. '''
 	with open(Path(modelDir, omdName)) as f:
 		omd = json.load(f)
 	years = {}
 	for (_, name), (year, _) in first.items():
 		years[name] = min(year, years.get(name, year))
 	omd['attachments'] = {'coloringFiles': {'firstYearFailing.csv': {'csv': 'name,first year failing\n' + ''.join(f'{k},{v}\n' for k, v in years.items()), 'colorOnLoadColumnIndex': '1'}}}
+	if loadClasses:
+		table = io.StringIO()
+		csv.writer(table, lineterminator='\n').writerows([['name', 'growth class', 'CWP growth (%/yr)']] + loadClasses)
+		omd['attachments']['coloringFiles']['loadGrowthClass.csv'] = {'csv': table.getvalue()}
 	with tempfile.TemporaryDirectory() as tempDir:
 		with open(Path(tempDir, 'color.omd'), 'w') as f:
 			json.dump(omd, f)
@@ -227,14 +346,19 @@ def work(modelDir, inputDict):
 	baseYear, cwpYears, lastYear = int(inputDict['baseYear']), int(inputDict['cwpYears']), int(inputDict['projectionLength'])
 	growth = float(inputDict['loadGrowth']) / 100
 	longGrowth = inputDict.get('longRangeGrowth', '')
-	longGrowth = growth if longGrowth == '' else float(longGrowth) / 100
+	longRate = None if longGrowth == '' else float(longGrowth) / 100 # blank: each class keeps its own rate after the CWP
+	longGrowth = growth if longRate is None else longRate
+	# A blank class rate, and every class in a study saved before growth by class, uses Load Growth.
+	enteredRates = {label: str(inputDict.get(key + 'Growth', '')).strip() for key, label in LOAD_CLASSES.items()}
+	rates = {label: growth if value == '' else float(value) / 100 for label, value in enteredRates.items()}
+	rates[DEFAULT_CLASS] = growth
 	duration = float(inputDict.get('constructionYears', 1))
 	escalation = float(inputDict.get('costEscalation', 0)) / 100
 	discount = float(inputDict.get('discountRate', 0)) / 100
 	budget = inputDict.get('annualBudget', '')
 	if lastYear < 0 or cwpYears < 0:
 		raise ValueError('Planning periods must be nonnegative.')
-	if any(not math.isfinite(rate) or rate < -1 for rate in (growth, longGrowth)):
+	if any(not math.isfinite(rate) or rate < -1 for rate in (growth, longGrowth, *rates.values())):
 		raise ValueError('Annual load growth must be finite and at least -100%.')
 	if not duration.is_integer() or duration < 1:
 		raise ValueError('Construction years must be a positive whole number.')
@@ -285,18 +409,33 @@ def work(modelDir, inputDict):
 		raise ValueError('New load years must be whole calendar years.')
 	if ((newLoads['pf'].abs() > 1) | (newLoads['pf'] == 0)).any():
 		raise ValueError('New load power factors must have a magnitude greater than zero and at most one.')
-	first, worst, yearRows, equipmentLoading, notes = {}, {}, [], [], []
+	# Growth class of each existing load, from the optional load classes file, then the circuit's class= numbers. Clearing the file deletes it.
+	classText = inputText(modelDir, inputDict, 'loadClassesDataFileName') if inputPath(modelDir, inputDict, 'loadClassesDataFileName') else None
+	loadClass, largeRates, classSource, feederLoads = assignLoadClasses(tree, classText)
+	rates.update(largeRates)
+	laterRates = {cls: rate if longRate is None else longRate for cls, rate in rates.items()}
+	first, worst, yearRows, equipmentLoading, notes, classMults, classRows = {}, {}, [], [], [], [], []
 	try:
 		if not solveYear(dssPath, 1.0, []):
 			raise Exception('The feeder did not solve in OpenDSS. Open it in the circuit editor and check it.')
 		lines, unrated, equipment, distribution, voltageBuses = readCircuit(tree)
+		# Base-year kW of each class. Disabled loads are not in the study.
+		baseKw, classKw = {}, defaultdict(float)
+		for load in opendss.dss.Loads:
+			baseKw[load.Name().lower()] = load.kW()
+			classKw[loadClass.get(load.Name().lower(), DEFAULT_CLASS)] += load.kW()
+		order = [*LOAD_CLASSES.values(), *sorted(largeRates, key=str.lower), DEFAULT_CLASS]
+		classes = [cls for cls in order if cls in classKw] or [DEFAULT_CLASS]
 		# Solve each year's peak. Keep the first year and the worst value of every failed check.
 		for year in range(lastYear + 1):
-			mult = (1 + growth) ** year if year <= cwpYears or growth == longGrowth else (
-				(1 + growth) ** cwpYears * (1 + longGrowth) ** (year - cwpYears))
+			mults = {cls: _classMultiplier(rates[cls], laterRates[cls], year, cwpYears) for cls in classes}
+			# When every class has the same multiplier, OpenDSS's loadmult scales the circuit as it did before classes.
+			uniform = len(set(mults.values())) == 1
+			mult = mults[classes[0]] if uniform else 1.0
+			perLoad = None if uniform else {name: mults[loadClass.get(name, DEFAULT_CLASS)] for name in baseKw}
 			due = newLoads[newLoads['year'] <= baseYear + year]
 			yearBuses = voltageBuses.copy()
-			if not solveYear(dssPath, mult, due[['bus', 'kw', 'pf']].values.tolist(), yearBuses):
+			if not solveYear(dssPath, mult, due[['bus', 'kw', 'pf']].values.tolist(), yearBuses, perLoad):
 				if year == 0:
 					raise Exception('The feeder did not solve with the base-year new loads.')
 				notes.append(f'The power flow did not converge in {baseYear + year}, so the study stops at {baseYear + year - 1}.')
@@ -308,6 +447,14 @@ def work(modelDir, inputDict):
 			kw, kvar = [-x for x in opendss.dss.Circuit.TotalPower()] # negative kW means the circuit exports
 			lowBus, highBus = min(low, key=low.get, default=''), max(high, key=high.get, default='')
 			mostLine = max((k for k in loading if k[0] == 'Line'), key=loading.get, default=('', ''))
+			# The load multiplier is the existing load's forecast over its base-year kW.
+			existingKw = sum(classKw[cls] * mults[cls] for cls in classes)
+			if not uniform:
+				mult = existingKw / sum(classKw.values()) if sum(classKw.values()) else 1.0
+			classMults.append(mults)
+			newKw = float(due['kw'].sum())
+			classRows.append([baseYear + year, 'Base' if year == 0 else 'CWP' if year <= cwpYears else 'Long-range'] + [round(classKw[cls] * mults[cls], 1) for cls in classes]
+				+ [round(newKw, 1), round(existingKw + newKw, 1)])
 			yearRows.append([baseYear + year, 'Base' if year == 0 else 'CWP' if year <= cwpYears else 'Long-range', round(mult, 3), round(due['kw'].sum()), round(kw),
 				round(abs(kw) / (math.hypot(kw, kvar) or 1), 3), round(opendss.dss.Circuit.Losses()[0] / 1000, 1), round(low.get(lowBus, 0), 1), lowBus,
 				round(high.get(highBus, 0), 1), round(loading.get(mostLine, 0)), mostLine[1], len(found)])
@@ -320,12 +467,23 @@ def work(modelDir, inputDict):
 		row[0] += baseYear
 		row.insert(1, 'CWP' if row[0] <= baseYear + cwpYears else 'Long-range')
 	projects, annual = _constructionPlan(projects, baseYear, cwpYears, yearRows[-1][0], duration, escalation, discount, budget)
-	growthText = f'{growth * 100:g}%/yr'
-	if longGrowth != growth and lastYear > cwpYears:
-		growthText += f' through {baseYear + cwpYears}, then {longGrowth * 100:g}%/yr'
+	# One pair of rates describes the forecast when every class in the study grows alike.
+	pairs = {(rates[cls], laterRates[cls]) for cls in classes}
+	byClass = len(pairs) > 1
+	cwpRate, laterRate = (None, longRate) if byClass else pairs.pop()
+	growthText = 'at their class rates (see Load Growth by Class)' if byClass else f'{cwpRate * 100:g}%/yr'
+	if laterRate is not None and laterRate != cwpRate and lastYear > cwpYears:
+		growthText += f' through {baseYear + cwpYears}, then {laterRate * 100:g}%/yr'
+	sources = Counter(classSource.get(name) for name in baseKw)
+	classCounts = Counter(loadClass.get(name, DEFAULT_CLASS) for name in baseKw)
+	unused = [key for key, label in LOAD_CLASSES.items() if enteredRates[label] != '' and label not in classCounts]
 	notes += [text for test, text in [
 		(True, f'Existing loads grow {growthText} from the {baseYear} peak. The CWP ends in {baseYear + cwpYears}. The last peak studied is {yearRows[-1][0]}. '
 			'Unit costs are placeholders until you enter your historical averages, and a licensed PE must review the study (7 CFR 1710.250(i)).'),
+		(sources['file'] or sources['feeder'] or sources['unmapped'], f"{sources['file']} loads take their class from the load classes file and {sources['feeder']} from the "
+			f"circuit's OpenDSS class numbers. {classCounts[DEFAULT_CLASS]} loads are in the default class, {DEFAULT_CLASS}, which grows at Load Growth."
+			+ (f" {sources['unmapped']} of the default-class loads state an OpenDSS class number other than 1 to 4." if sources['unmapped'] else '')),
+		(unused, f"No load in the study is in the {' or '.join(unused)} class, so {'that rate is' if len(unused) == 1 else 'those rates are'} not used."),
 		(True, f'Summary costs use {baseYear} dollars and the year each project is needed. Annual spending uses the payment year, {escalation * 100:g}% annual escalation and a {discount * 100:g}% discount rate for present worth.'),
 		(any(p[0] - baseYear < duration for p in projects), f'Some projects have fewer than {duration} construction years available. Their costs are spread over the remaining years. Check the proposed start dates.'),
 		(not first, f'No check fails through {yearRows[-1][0]}.'),
@@ -357,8 +515,13 @@ def work(modelDir, inputDict):
 	outData = {
 		'notes': notes,
 		'summaryHeadings': ['Feeder', 'Base year', 'Circuit kW at base', 'CWP growth (%/yr)', 'CWP projects', 'CWP cost ($)', 'Long-range projects', 'Long-range cost ($)', 'Long-range growth (%/yr)'],
-		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], growth * 100, sum(p[1] == 'CWP' for p in projects), _totalCost(r[2] for r in codeRows),
-			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows), longGrowth * 100]],
+		'summaryValues': [[omdName[:-4], baseYear, yearRows[0][4], 'By class' if byClass else cwpRate * 100, sum(p[1] == 'CWP' for p in projects), _totalCost(r[2] for r in codeRows),
+			sum(p[1] == 'Long-range' for p in projects), _totalCost(r[3] for r in codeRows), 'By class' if byClass else laterRate * 100]],
+		'classHeadings': ['Class', 'Loads', f'{baseYear} kW', 'CWP growth (%/yr)', 'Long-range growth (%/yr)', f'{yearRows[-1][0]} kW', f'Change by {yearRows[-1][0]} (kW)'],
+		'classValues': [[cls, classCounts[cls], round(classKw[cls], 1), round(rates[cls] * 100, 6), round(laterRates[cls] * 100, 6),
+			round(classKw[cls] * classMults[-1][cls], 1), round(classKw[cls] * classMults[-1][cls] - classKw[cls], 1)] for cls in classes],
+		'classForecastHeadings': ['Year', 'Period'] + [f'{cls} (kW)' for cls in classes] + ['New loads (kW)', 'Total load (kW)'],
+		'classForecastValues': classRows,
 		'projectHeadings': ['Year needed', 'Plan', 'RUS code', 'Element', 'Action', 'Quantity', 'Unit', 'Cost ($)', 'Justification', 'Start year', 'Spending ($)', 'Present worth ($)'],
 		'projectValues': projects,
 		'fundingHeadings': ['Payment period', 'Base cost ($)', 'Spending ($)', 'Present worth ($)', 'Budget ($)', 'Sum of annual shortfalls ($)'],
@@ -376,7 +539,12 @@ def work(modelDir, inputDict):
 	for key in ('project', 'violation'):
 		pd.DataFrame(outData[key + 'Values'], columns=outData[key + 'Headings']).to_csv(Path(modelDir, f'output_{key}s.csv'), index=False)
 	pd.DataFrame(annual, columns=outData['constructionHeadings']).to_csv(Path(modelDir, 'output_construction.csv'), index=False)
-	outData['violationMap'] = violationMap(modelDir, omdName, {k: (baseYear + y, v) for k, (y, v) in first.items()}) if first else ''
+	pd.DataFrame(classRows, columns=outData['classForecastHeadings']).to_csv(Path(modelDir, 'output_load_forecast.csv'), index=False)
+	# The map's color menu also offers each load's growth class when any load has one.
+	mapClasses = [[feederLoads.get(name, (name,))[0], loadClass.get(name, DEFAULT_CLASS), round(rates[loadClass.get(name, DEFAULT_CLASS)] * 100, 6)]
+		for name in baseKw] if classes != [DEFAULT_CLASS] else None
+	outData['violationMap'] = violationMap(modelDir, omdName, {k: (baseYear + y, v) for k, (y, v) in first.items()}, mapClasses) if first else ''
+	outData['mapClassColoring'] = bool(first and mapClasses)
 	outData['stdout'] = 'Success'
 	outData['stderr'] = ''
 	return outData
@@ -393,6 +561,12 @@ def new(modelDir):
 		'baseYear': '2026',
 		'loadGrowth': '2',
 		'longRangeGrowth': '',
+		'residentialGrowth': '',
+		'commercialGrowth': '',
+		'industrialGrowth': '',
+		'otherGrowth': '',
+		'loadClassesDataFileName': 'input_loadClasses.csv',
+		'loadClassesUIDisplay': '',
 		'constructionYears': '1',
 		'costEscalation': '0',
 		'discountRate': '0',
@@ -417,7 +591,7 @@ def new(modelDir):
 
 @neoMetaModel_test_setup
 def _tests():
-	''' Run the example, check the projects its new loads and 2%/yr growth call for, then run it again with the new loads cleared. '''
+	''' Run the example, check the projects its new loads and 2%/yr growth call for, run it with growth by class, then run it again with the new loads cleared. '''
 	# Both overloaded circuits between the same buses need work.
 	lines = {'a': (100, 1, 'source', 'end'), 'b': (200, 2, 'source', 'end')}
 	rows = planProjects({('Line', n): (1, 90) for n in lines}, {('Line', 'a'): 96, ('Line', 'b'): 120},
@@ -444,11 +618,24 @@ def _tests():
 	assert out['yearValues'][1][8] == 'bus3131', 'The 250 kW single-phase load on bus3131 (node 2 only) should set the 2027 lowest voltage.'
 	assert out['yearValues'][-1][4] < 13000, 'New loads are status=fixed, so load growth must not scale them.'
 	assert sum(row[6] for row in out['constructionValues'] if row[1] == 'CWP') == 521098
-	assert set(out['fileNames']) == {'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv'}, out['fileNames']
-	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
+	assert set(out['fileNames']) == {'allInputData.json', 'allOutputData.json', 'circuit.dss', 'input_newLoads.csv', 'iowa240.clean.dss.omd', 'output_projects.csv', 'output_violations.csv', 'output_construction.csv', 'output_load_forecast.csv'}, out['fileNames']
+	assert out['classValues'] == [['Unclassified', 194, 1176.5, 2.0, 2.0, 1748.2, 571.7]] and not out['mapClassColoring'], 'With no classes every load grows at Load Growth.'
+	# Growth by class: the illustrative classes file puts 8 large loads in faster-growing classes, which enlarges the substation transformer.
 	inputsFile = Path(modelLoc, 'allInputData.json')
-	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': ''}, indent=4))
+	shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'examples', 'work-plan', 'load-classes-illustrative.csv'), Path(modelLoc, 'input_loadClasses.csv'))
+	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'loadClassesUIDisplay': 'load-classes-illustrative.csv', 'commercialGrowth': '3', 'industrialGrowth': '4'}, indent=4))
+	__neoMetaModel__.runForeground(modelLoc)
+	__neoMetaModel__.renderAndShow(modelLoc)
+	with open(Path(modelLoc, 'allOutputData.json')) as f:
+		out = json.load(f)
+	assert [row[:2] for row in out['classValues']] == [['Commercial', 6], ['Industrial', 1], ['Grain dryer', 1], ['Unclassified', 186]], out['classValues']
+	assert out['classForecastValues'][-1][2:] == [312.2, 43.0, 262.2, 1340.7, 9250.0, 11208.2], out['classForecastValues'][-1]
+	assert [p[5] for p in out['projectValues'] if p[3] == 'sub_xfmr'] == [12740], 'At least 12,740 kVA, up from 12,503 kVA with uniform growth.'
+	assert out['mapClassColoring'] and 'loadGrowthClass.csv' in out['violationMap']
+	# The file chooser's Clear blanks the file's name and deletes the stored copy; the model then runs with no new loads.
+	inputsFile.write_text(json.dumps(json.loads(inputsFile.read_text()) | {'newLoadsUIDisplay': '', 'loadClassesUIDisplay': '', 'commercialGrowth': '', 'industrialGrowth': ''}, indent=4))
 	os.remove(Path(modelLoc, 'input_newLoads.csv'))
+	os.remove(Path(modelLoc, 'input_loadClasses.csv'))
 	__neoMetaModel__.runForeground(modelLoc)
 	with open(Path(modelLoc, 'allOutputData.json')) as f:
 		out = json.load(f)

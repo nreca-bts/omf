@@ -56,11 +56,11 @@
 				<input type="text" id="baseYear" name="baseYear" value="{{allInputDataDict.baseYear}}" pattern="^\d{4}$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Load Growth (%/yr)<span class="classic">Yearly growth of the feeder's existing loads. This rate continues after the CWP unless you enter a long-range rate.</span></label>
+				<label class="tooltip">Load Growth (%/yr)<span class="classic">Yearly growth of the feeder's existing loads that have no class, and of every class whose rate is blank. This rate continues after the CWP unless you enter a long-range rate.</span></label>
 				<input type="text" id="loadGrowth" name="loadGrowth" value="{{allInputDataDict.loadGrowth}}" pattern="^-?\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip" for="longRangeGrowth">Long-Range Growth (%/yr)<span class="classic">Annual growth of existing loads after the final CWP year. Enter 0 to hold the CWP peak or leave blank to continue the original rate.</span></label>
+				<label class="tooltip" for="longRangeGrowth">Long-Range Growth (%/yr)<span class="classic">Annual growth of every existing load, in every class, after the final CWP year. Enter 0 to hold the CWP peak or leave blank for each class to continue its own rate.</span></label>
 				<input type="number" id="longRangeGrowth" name="longRangeGrowth" value="{{allInputDataDict.get('longRangeGrowth', '')}}" min="-100" step="any" placeholder="Same as Load Growth"/>
 			</div>
 			<div class="shortInput">
@@ -74,6 +74,19 @@
 			<div class="shortInput">
 				<label class="tooltip">New Loads File<span class="classic">Optional .csv of known new loads with columns year, bus, kw, pf. Each load is added at its stated kW from that year on and does not grow. Clear it for none.</span></label>
 				{{ file_chooser('newLoadsDataFile', 'newLoadsUIDisplay', data_file_name_id='newLoadsDataFileName', accept='.csv') }}
+			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Load Growth by Customer Class (blank rates use Load Growth)</p>
+			</div>
+			{% for key, label in [('residential', 'Residential'), ('commercial', 'Commercial'), ('industrial', 'Industrial'), ('other', 'Other')] %}
+			<div class="shortInput">
+				<label class="tooltip" for="{{ key }}Growth">{{ label }} Growth (%/yr)<span class="classic">Yearly growth through the CWP of existing loads in the {{ key }} class. Leave blank to use Load Growth.</span></label>
+				<input type="number" id="{{ key }}Growth" name="{{ key }}Growth" value="{{ allInputDataDict.get(key ~ 'Growth', '') }}" min="-100" step="any" placeholder="Same as Load Growth"/>
+			</div>
+			{% endfor %}
+			<div class="shortInput">
+				<label class="tooltip">Load Classes File<span class="classic">Optional .csv with columns load and class (residential, commercial, industrial, other or unclassified), and an optional growth column (%/yr) that gives a large load a named class and rate of its own. It overrides class numbers in the circuit. Loads with no class grow at Load Growth.</span></label>
+				{{ file_chooser('loadClassesDataFile', 'loadClassesUIDisplay', data_file_name_id='loadClassesDataFileName', accept='.csv') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Design Criteria (RUS Bulletin 1724D-101B defaults; agree them with your GFR)</p>
@@ -142,6 +155,10 @@
 	{% endfor %}
 	<p class="reportTitle" style="page-break-before:always">Summary</p>
 	{{ outputTable('summary') }}
+	{% if allOutputDataDict.get('classValues') %}
+	<p class="reportTitle">Load Growth by Class</p>
+	{{ outputTable('class') }}
+	{% endif %}
 	<p class="reportTitle">First-Pass Projects</p>
 	{{ outputTable('project', scroll=True) }}
 	{% if allOutputDataDict.get('fundingValues') %}
@@ -156,6 +173,9 @@
 	{{ outputTable('code') }}
 	{% if allOutputDataDict['violationMap'] %}
 	<p class="reportTitle">Map: Year Each Element First Fails (gray never fails)</p>
+	{% if allOutputDataDict.get('mapClassColoring') %}
+	<div class="tightContent"><p style="padding:8px;">To color loads by growth class instead, open the map's Color circuit... menu and choose loadGrowthClass.csv.</p></div>
+	{% endif %}
 	<div id="violationMap" class="tightContent"></div>
 	<script>
 		var iframe = document.createElement('iframe')
@@ -170,6 +190,10 @@
 	{{ outputTable('equipment') }}
 	<p class="reportTitle">Failed Checks</p>
 	{{ outputTable('violation', scroll=True) }}
+	{% if allOutputDataDict.get('classForecastValues') %}
+	<p class="reportTitle">Load Forecast by Class (kW as the circuit states them, before losses and voltage effects)</p>
+	{{ outputTable('classForecast', scroll=True) }}
+	{% endif %}
 	<p class="reportTitle">Peak Study by Year</p>
 	{{ outputTable('year', scroll=True) }}
 	<div id="output">
