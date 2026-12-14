@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from omf.models import outageCost as model
+from omf.solvers import geo
 
 
 def daily(events):
@@ -92,7 +93,7 @@ class AnnualOutageTests(unittest.TestCase):
             (folder / inputs['outageDataFileName']).write_text(
                 'Start,Finish,Meters Affected\n2024-04-01 00:00:00,2024-04-01 01:00:00,001 002\n')
             inputs['numberOfCustomers'] = '2'
-            with patch.object(model.geo, 'omdGeoJson', return_value={'features': []}):
+            with patch.object(geo, 'omdGeoJson', return_value={'features': []}):
                 result = model.work(str(folder), inputs)
         def render():
             return model.template.render(allInputDataDict=inputs, allOutputDataDict=result, modelStatus='finished')

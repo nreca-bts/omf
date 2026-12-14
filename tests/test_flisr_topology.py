@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from omf import flisr
+from omf.solvers import flisr
 
 
 def link(name, start, end, kind='switch', **attributes):

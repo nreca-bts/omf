@@ -84,7 +84,15 @@ Subsequent updates can use `sudo python3 -m omf prod_update` normally. The updat
 
 ### Update solver imports
 
-Scripts that used top-level solver imports need to switch to the solver packages. Use `from omf.solvers import comms, forecast, transmission, weather` and `from omf.solvers.gridlabd import feeder`. The [architecture notes](Dev-~-Architecture-Notes.md#system-architecture) list the other GridLAB-D helpers.
+Update scripts that imported shared tools directly from `omf`. Import the modules you use from their solver packages.
+
+```python
+from omf.solvers import anomalyDetection, anonymization, distNetViz, flisr, geo
+from omf.solvers import comms, forecast, transmission, weather
+from omf.solvers.gridlabd import feeder
+```
+
+The [architecture notes](Dev-~-Architecture-Notes.md#system-architecture) describe the shared modules and list the other GridLAB-D helpers.
 
 ### Release or deploy from GitHub
 

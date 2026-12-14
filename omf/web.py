@@ -31,8 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 import omf
-from omf import models, anonymization, distNetViz, omfStats, geo
-from omf.solvers import comms, transmission, weather
+from omf import models, omfStats
+from omf.solvers import anonymization, comms, distNetViz, geo, transmission, weather
 from omf.solvers.gridlabd import feeder, milToGridlab, cymeToGridlab, loadModelingScada, loadModeling
 from omf.solvers.gridlabd.loadModelingAmi import writeNewGlmAndPlayers
 from omf.solvers.opendss import dssConvert
@@ -1935,11 +1935,8 @@ def distribution_get(owner, modelName, feeder_num):
 		dictionary['name'] = str(dictionary['name'])
 	public_feeders = all_data['publicFeeders']
 	show_file_menu = User.cu() == owner or User.cu() == 'admin'
-	dssSchema = True if data.get('syntax','') == 'DSS' else False
-	if dssSchema:
-		components = get_components(schema='dss')
-	else:
-		components = get_components()
+	dssSchema = data.get('syntax') == 'DSS'
+	components = get_components('dss' if dssSchema else 'gld')
 	return render_template(
 		'distNetViz.html', thisFeederData=data, thisFeederName=feeder_name, thisFeederNum=feeder_num,
 		thisModelName=modelName, thisOwner=owner, components=components, runEditorTests=_run_editor_tests(),
@@ -1970,21 +1967,8 @@ def distribution_text_get(owner, modelName, fileName):
 
 
 def get_components(schema='gld'):
-	"""
-	Return the components needed by this workflow.
-	"""
-	if schema == 'dss':
-		directory = path_manager.join('data', 'ComponentDss')
-	else: #schema == 'gld'
-		directory = path_manager.join('data', 'Component')
-	components = {}
-	for dirpath, dirnames, file_names in os.walk(directory):
-		for name in file_names:
-			if name.endswith(".json"):
-				path = os.path.join(dirpath, name)
-				with locked_open(path) as f:
-					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
-	return components
+	"""Load the same component templates as the standalone viewer, with locked reads."""
+	return distNetViz.get_components(schema == 'dss', resolve=path_manager.join, opener=locked_open)
 
 
 @app.route("/checkConversion/<modelName>/<owner>", methods=["GET"])
@@ -2871,7 +2855,7 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 	if _get_model_metadata(owner, modelName).get('feederName' + str(feederNum)) not in (None, feederName):
 		return 'The selected feeder has changed. Reopen the editor.', 409
 	if payload.get('type') == 'FeatureCollection':
-		payload = omf.geo.convert_featurecollection_to_omd(payload)
+		payload = geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
 	if not _cancel_pid_processes(model_dir):
 		return 'Wait for the input conversion to finish before saving changes.', 423
@@ -3394,15 +3378,15 @@ def displayOmdMap(owner, modelName, feederNum):
 	model_engine = getattr(model, 'feederEngine', None)
 	model_formats = getattr(model, 'feederFormats', None)
 	feeder_format = models.__neoMetaModel__.feederFormat(omd)
-	omf.geo.insert_missing_nodes(omd)
-	omf.geo.insert_wgs84_coordinates(omd) # Place coordinate-less OMDs in Lousiana
+	geo.insert_missing_nodes(omd)
+	geo.insert_wgs84_coordinates(omd)
 	# - The csrf token is automatically passed to all template
 	all_data = _get_data_names()
 	# - The template writes each value into its script with tojson, which escapes quotes and HTML.
 	return render_template(
 		'geoJson.html',
-		featureCollection=omf.geo.convert_omd_to_featurecollection(omd),
-		componentsCollection=omf.geo.get_component_featurecollection(),
+		featureCollection=geo.convert_omd_to_featurecollection(omd),
+		componentsCollection=geo.get_component_featurecollection(),
 		thisOwner=owner,
 		thisModelName=modelName,
 		thisFeederName=feeder_name,

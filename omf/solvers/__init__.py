@@ -1,6 +1,5 @@
 """
-Collect solver wrapper modules that let OMF models call third-party simulation,
-optimization, and analysis engines.
+Provide shared analysis tools and interfaces to simulation and optimization engines.
 """
 
 from omf.solvers import CSSS

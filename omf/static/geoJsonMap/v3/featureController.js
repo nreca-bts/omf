@@ -33,7 +33,7 @@ class FeatureController { // implements ControllerInterface
             observable.setProperty('treeKey', treeKey, 'meta');
             // - When a component is added, the easiest way to ensure a unique, descriptive name is to use its treeKey. Since the treeKey must be set
             //   here, it also makes sense to set the name here, even, potentially, for mass add
-            // - All components have a name due to line 1327 of geo.py
+            // - All components have a name because get_component_featurecollection() supplies missing names
             if (observable.hasProperty('name')) {
                 let name = observable.getProperty('name');
                 let key = treeKey;

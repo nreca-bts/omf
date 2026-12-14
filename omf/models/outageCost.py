@@ -16,8 +16,7 @@ import plotly.graph_objs as go
 
 # OMF imports
 import omf
-from omf import geo
-from omf import flisr
+from omf.solvers import flisr, geo
 from omf.solvers.opendss import reliability as dssReliability
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

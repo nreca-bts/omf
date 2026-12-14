@@ -24,7 +24,7 @@ FNAME = 'test_base_R4-25.00-1.glm_CLEAN.glm'
 # plt.savefig('blah.png')
 
 # Viz it interactively.
-# omf.distNetViz.viz(FNAME, forceLayout=True, outputPath=None)
+# omf.solvers.distNetViz.viz(FNAME, forceLayout=True, outputPath=None)
 
 # Test code for parsing/modifying feeders.
 # tree = omf.solvers.gridlabd.feeder.parse('smsSingle.glm')

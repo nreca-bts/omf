@@ -5,15 +5,18 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import omf
 from omf import web
-from omf.solvers import transmission, weather
+from omf.solvers import distNetViz, transmission, weather
+from omf.solvers.gridlabd import feeder
 
 
 GRIDLABD = ('feeder', 'milToGridlab', 'cymeToGridlab', 'loadModeling',
             'loadModelingAmi', 'loadModelingScada', 'cosim', 'cyberAttack')
-SOLVERS = ('comms', 'forecast', 'transmission', 'weather')
+SOLVERS = ('anomalyDetection', 'anonymization', 'comms', 'distNetViz', 'flisr',
+           'forecast', 'geo', 'transmission', 'weather')
 
 
 class SolverPackageTests(unittest.TestCase):
@@ -33,7 +36,9 @@ class SolverPackageTests(unittest.TestCase):
         root = Path(omf.__file__).parent
         moved = set(GRIDLABD + SOLVERS)
         legacy = {'omf.' + name for name in moved}
-        sources = [*root.glob('*.py'), *(root / 'models').glob('*.py'), *(root / 'solvers').glob('*/*.py')]
+        sources = [*root.glob('*.py'), *(root / 'models').glob('*.py'),
+                   *(root / 'solvers').glob('*.py'), *(root / 'solvers').glob('*/*.py'),
+                   *Path(__file__).parent.glob('*.py')]
         for path in sources:
             for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
                 if isinstance(node, ast.ImportFrom):
@@ -42,11 +47,16 @@ class SolverPackageTests(unittest.TestCase):
                         self.assertFalse(moved.intersection(item.name for item in node.names), path)
                 elif isinstance(node, ast.Import):
                     self.assertFalse(legacy.intersection(item.name for item in node.names), path)
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'omf':
+                    self.assertNotIn(node.attr, moved, f'{path}:{node.lineno}')
 
     def test_discovery_lists_each_solver_once(self):
         modules, _, _ = omf.runAllTests.get_all_testable_modules()
         for name in SOLVERS:
-            self.assertEqual(modules.count(f'omf.solvers.{name}'), 1)
+            canonical = f'omf.solvers.{name}'
+            # anomalyDetection has no _tests entrypoint. Some platforms skip selected solvers.
+            expected = 0 if name == 'anomalyDetection' or canonical in omf.runAllTests.IGNORE_FILES else 1
+            self.assertEqual(modules.count(canonical), expected, canonical)
             self.assertNotIn(f'omf.{name}', modules)
 
     def test_weather_reads_shared_climate_data(self):
@@ -64,11 +74,34 @@ class SolverPackageTests(unittest.TestCase):
         self.assertNotIn('javascript:saveNetwork()', html)
         self.assert_inlined_assets(html, '1.9.1')
 
+    def test_schematic_layout_keeps_isolated_nodes_in_both_viewers(self):
+        tree = {name: dict(object='node', name=name) for name in ('a', 'b', 'island')}
+        tree['link'] = {'name': 'link', 'object': 'overhead_line', 'from': 'a', 'to': 'b'}
+        graph = feeder.treeToNxGraph(tree)
+        network = {'bus': {name: {'bus_i': name} for name in graph}}
+        distNetViz.insert_coordinates(tree)
+        transmission.latlonToNet(graph, network)
+        self.assertNotEqual((tree['a']['longitude'], tree['a']['latitude']),
+                            (tree['b']['longitude'], tree['b']['latitude']))
+        for name in ('a', 'b', 'island'):
+            for coordinate in ('longitude', 'latitude'):
+                self.assertAlmostEqual(tree[name][coordinate], network['bus'][name][coordinate])
+
+    def test_web_components_use_the_host_directory_and_locked_reads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            component = Path(folder, 'data', 'ComponentDss', 'load.json')
+            component.parent.mkdir(parents=True)
+            component.write_text('{"kw": 12}')
+            with patch.object(web, 'path_manager', web.PathManager(folder)), \
+                    patch.object(web, 'locked_open', wraps=web.locked_open) as read:
+                self.assertEqual(web.get_components('dss'), {'load': {'kw': 12}})
+                read.assert_called_once_with(str(component))
+
     def test_distribution_viewer_embeds_scripts_before_using_jquery(self):
         with tempfile.TemporaryDirectory() as folder:
             feeder = Path(folder, 'sample.omd')
             feeder.write_text('{"tree":{"1":{"object":"node","name":"N","longitude":1,"latitude":2}}}')
-            omf.distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
+            distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
             html = Path(folder, 'viewer.html').read_text(encoding='utf-8')
         self.assert_inlined_assets(html, '1.12.4')
         self.assertLess(html.index('jQuery JavaScript Library'), html.index('$.ajaxSetup('))
@@ -89,7 +122,7 @@ class SolverPackageTests(unittest.TestCase):
                 (static / 'examples/feeders/ieee-13-triplex.glm', 'gld'),
             ]:
                 with self.subTest(feeder=feeder.name):
-                    omf.distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
+                    distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
                     html = Path(folder, 'viewer.html').read_text(encoding='utf-8')
                     components, _ = json.JSONDecoder().raw_decode(html.split('const components = ', 1)[1])
                     # Both menus offer a load, but Add copies different properties into the feeder.
@@ -100,7 +133,7 @@ class SolverPackageTests(unittest.TestCase):
                     data, _ = json.JSONDecoder().raw_decode(html.split('let gReadFeeder = ', 1)[1])
                     saved = Path(folder, 'saved.omd')
                     saved.write_text(json.dumps(data))
-                    omf.distNetViz.viz(str(saved), outputPath=folder, open_file=False)
+                    distNetViz.viz(str(saved), outputPath=folder, open_file=False)
                     reopened = Path(folder, 'viewer.html').read_text(encoding='utf-8')
                     menu, _ = json.JSONDecoder().raw_decode(reopened.split('const components = ', 1)[1])
                     self.assertEqual(menu['load'], components['load'])

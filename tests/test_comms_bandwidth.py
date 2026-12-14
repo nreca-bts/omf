@@ -5,7 +5,7 @@ from pathlib import Path
 
 import networkx as nx
 
-from omf.solvers import comms
+from omf.solvers import comms, geo
 from omf.models import commsBandwidth
 
 
@@ -181,6 +181,13 @@ class CommsBandwidthTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     commsBandwidth.work(directory, dict(meterPacket=1, fiberCapacity=1, rfCapacity=1))
 
+    def test_communications_require_coordinates_at_both_ends_of_a_link(self):
+        graph = nx.DiGraph()
+        graph.add_edge('source', 'meter')
+        graph.nodes['source']['pos'] = (39, -99)
+        with self.assertRaisesRegex(Exception, 'Network coordinates'):
+            comms.graphValidator(None, graph)
+
     def test_projected_feeder_uses_easting_as_longitude_and_northing_as_latitude(self):
         graph = nx.DiGraph()
         # EPSG:26978 false origin is 36 degrees 40 minutes N, 98 degrees 30 minutes W.
@@ -191,3 +198,4 @@ class CommsBandwidthTests(unittest.TestCase):
         self.assertAlmostEqual(lat, 36 + 40 / 60)
         self.assertAlmostEqual(lon, -98.5)
         self.assertGreater(graph.nodes['east']['pos'][1], lon)
+        self.assertEqual(graph.nodes['east']['pos'], geo.statePlaneToLatLon(400100, 400000, '26978'))

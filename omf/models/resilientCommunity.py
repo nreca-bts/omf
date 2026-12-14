@@ -22,7 +22,7 @@ import time
 from collections import OrderedDict
 
 # OMF imports
-from omf import geo
+from omf.solvers import geo
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 

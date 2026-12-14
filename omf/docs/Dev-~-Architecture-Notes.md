@@ -66,7 +66,7 @@ longDict = {
 
 **/omf/** - Packaging and installation files.
 
-**/omf/omf/** - Shared libraries for geospatial analysis, anonymization and other tasks used by multiple models.
+**/omf/omf/** - The Python package contains the web application, model registry and test runner. Shared analysis tools live in `omf.solvers`.
 
 **/omf/web.py** - The web server code. Each function maps a url (e.g. omf.coop/listAnalayses) to python code that generates the result.
 
@@ -75,6 +75,8 @@ longDict = {
 **/omf/omf/static/** - Flask serves OMF scripts from `js/`, styles from `css/`, images from `images/` and versioned third-party libraries from `vendor/`. The distribution and transmission editors use different jQuery versions. Declare their scripts, styles and images through `templates/viewerAssets.html` so Flask links to the same assets that `_viewer.py` embeds in standalone HTML. Check both exports with `python -m unittest tests.test_solver_packages`.
 
 **/omf/omf/solvers/** - Solver packages and the libraries that support them. Import `weather`, `forecast`, `comms` and `transmission` from `omf.solvers`. The transmission solver converts networks, while `omf.models.transmission` runs the study. Use `omf.omfDir` to locate shared templates, static files and reference data.
+
+Import mapping and feeder tools with `from omf.solvers import geo, distNetViz, anonymization`. Use `geo` for coordinates and GeoJSON, `distNetViz` for standalone feeder diagrams and `anonymization` to remove identifying details from circuit data. The `anomalyDetector` model uses `omf.solvers.anomalyDetection` to flag unusual readings. The `outageCost` model uses `omf.solvers.flisr` to plan switching for fault isolation and service restoration.
 
 Import GridLAB-D helpers with `from omf.solvers.gridlabd import feeder`. The same package contains `milToGridlab`, `cymeToGridlab`, `loadModeling`, `loadModelingAmi`, `loadModelingScada`, `cosim` and `cyberAttack`. For the other solver packages, use imports such as `from omf.solvers import weather`. Test discovery runs each package once. Run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting.
 

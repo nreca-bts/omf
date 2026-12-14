@@ -19,12 +19,8 @@ with _warnings.catch_warnings():
 	import matplotlib.projections as _projections
 
 # OMF module imports
-from omf import anomalyDetection
-from omf import distNetViz
 from omf import runAllTests
 from omf import omfStats
-from omf import geo
-from omf import anonymization
 
 # OMF package imports
 from omf import solvers

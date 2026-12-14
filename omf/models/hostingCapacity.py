@@ -11,12 +11,10 @@ import time
 import networkx as nx
 
 # OMF imports
-import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf.solvers import opendss
+from omf.solvers import geo, mohca_cl, opendss
 from omf.solvers.opendss import inverterControls
-from omf.solvers import mohca_cl
 
 # Model metadata:
 tooltip = "Calculate hosting capacity using AMI-based or model-based methods."
@@ -96,7 +94,7 @@ def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 	with TemporaryDirectory(dir=modelDir) as temp:
 		mapPath = Path(temp, 'color.omd') if reserved else color
 		mapPath.write_text(json.dumps(feeder, indent=4))
-		omf.geo.map_omd(mapPath, modelDir, open_browser=False)
+		geo.map_omd(mapPath, modelDir, open_browser=False)
 	outData['hostingCapacityMap'] = Path(modelDir, 'geoJson_offline.html').read_text()
 
 

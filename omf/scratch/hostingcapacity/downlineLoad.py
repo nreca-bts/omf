@@ -11,7 +11,7 @@ import json
 import os
 
 import omf
-from omf.solvers import opendss
+from omf.solvers import geo, opendss
 from omf.solvers.gridlabd import feeder
 from omf.models import hostingCapacity
 
@@ -54,7 +54,7 @@ def myConvertOMD(pathToOmdFile):
 		#								+ nxG.node[nodeToChange]['pos'][0]/longitude_max)
 		#print(nxG.node[nodeToChange]['pos'][1], nxG.node[nodeToChange]['pos'][0])
 		#print(statePlaneToLatLon(nxG.node[nodeToChange]['pos'][1], nxG.node[nodeToChange]['pos'][0]))
-		nxG.nodes[nodeToChange]['pos'] = omf.geo.statePlaneToLatLon(nxG.nodes[nodeToChange]['pos'][1], nxG.nodes[nodeToChange]['pos'][0])
+		nxG.nodes[nodeToChange]['pos'] = geo.statePlaneToLatLon(nxG.nodes[nodeToChange]['pos'][1], nxG.nodes[nodeToChange]['pos'][0])
 	return nxG
 
 def my_GetCoords(dssFilePath):
@@ -317,12 +317,12 @@ if __name__ == '__main__':
 
 	''' Going through old functions
 	#################################################### 
-	Func 1: convertOmd(pathToOmdFile) in geo.py
+	Func 1: convertOmd(pathToOmdFile) in omf/solvers/geo.py
 	Issue 1: Not directed.
 	Issue 2: Function gets tree from "links" key. for iowa240.clean.dss.omd, there's nothing in links -> FAILS
 
 	Test:
-		coGraph = omf.geo.convertOmd ( starting_omd_test_file )
+		coGraph = geo.convertOmd ( starting_omd_test_file )
 	Output:
 		Graph with 0 nodes and 0 edges
 	

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from omf.models import anomalyDetector as model
+from omf.solvers import anomalyDetection
 
 
 class MeterInputTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class MeterInputTests(unittest.TestCase):
 
         self.path.write_text('y,custom\n1,20\n2,30\n3,40\n')
         with patch.object(model, 'importlib') as packages, \
-                patch.object(model.anomalyDetection, 'train_prophet', side_effect=fit) as train:
+                patch.object(anomalyDetection, 'train_prophet', side_effect=fit) as train:
             packages.util.find_spec.return_value = True
             model.workProphet(self.folder, self.options)
             model.workProphet(self.folder, self.options)

@@ -386,7 +386,7 @@ function addGeocoding() {
 
 function createHelpMenu() {
     const anchor = document.createElement('a');
-    // - A standalone map from omf.geo.map_omd opens from disk, where the app's /docs pages do not exist
+    // - A standalone map from omf.solvers.geo.map_omd opens from disk, where the app's /docs pages do not exist
     if (location.protocol.startsWith('http')) {
         anchor.href = '/docs/Other-~-gridEdit';
     } else {

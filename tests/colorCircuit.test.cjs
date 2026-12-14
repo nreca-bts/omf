@@ -6,7 +6,7 @@ const vm = require('node:vm')
 const Papa = require('../omf/static/geoJsonMap/v3/lib/papaparse.js')
 const chroma = require('../omf/static/geoJsonMap/v3/lib/chroma.js')
 
-// Use the standalone editor's script format (omf.geo.map_omd).
+// Use the standalone editor's script format (omf.solvers.geo.map_omd).
 const source = fs.readFileSync(path.join(__dirname, '../omf/static/geoJsonMap/v3/colorModal.js'), 'utf8')
 const ColorFile = vm.runInNewContext(source.replace(/^(import|export) .*$/gm, '') + '\nColorFile', { Papa, chroma })
 

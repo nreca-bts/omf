@@ -4,8 +4,8 @@ assignments, and equipment details while preserving useful model structure.
 """
 
 import json, math, random, datetime, os
-from os.path import join as pJoin
 
+from omf import omfDir
 from omf.solvers.gridlabd import feeder, loadModelingAmi
 
 # DISTRIBUTION FEEDER FUNCTIONS
@@ -559,7 +559,6 @@ def _tests():
 		('templates/default-network.json', 'case9_transAddNoise.omt', lambda inNetwork: tranAddNoise(inNetwork, noisePerc=100)), # Works. Changes almost every property
 		('templates/default-network.json', '118_tranShuffleLoadsAndGens.omt', lambda inNetwork: tranShuffleLoadsAndGens(inNetwork, shufPerc=100)) # Only changes the 'Pd' property of some objects
 	]
-	omfDir = os.path.abspath(os.path.dirname(__file__))
 	for o in operations:
 		input_filename = o[0]
 		if input_filename.split('.')[-1] == 'omd':

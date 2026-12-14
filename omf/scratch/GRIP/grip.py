@@ -6,7 +6,7 @@ from functools import wraps
 from multiprocessing import Process
 import matplotlib.pyplot as plt
 from flask import Flask, request, send_from_directory, make_response, json, abort, redirect, url_for, jsonify
-from omf import distNetViz
+from omf.solvers import distNetViz
 from omf.solvers import transmission as network
 from omf.solvers.gridlabd import feeder, milToGridlab
 from omf.solvers.gridlabd import cymeToGridlab as cymeToGridlab_
@@ -778,7 +778,7 @@ def distributionViz(temp_dir):
 	:param omd: a .omd file.
 
 	Details:
-	:OMF function: omf.distNetViz.viz().
+	:OMF function: omf.solvers.distNetViz.viz().
 	:run-time: a few seconds.
 	'''
 	omd_path = os.path.join(temp_dir, "in.omd")
@@ -826,7 +826,7 @@ def glmForceLayout(temp_dir):
 	:param glm: a GLM file
 
 	Details:
-	:OMF function: omf.distNetViz.insert_coordinates()
+	:OMF function: omf.solvers.distNetViz.insert_coordinates()
 	:run-time: a few seconds
 	'''
 	glm_path = os.path.join(temp_dir, 'in.glm')
