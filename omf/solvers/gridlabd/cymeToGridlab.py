@@ -3512,6 +3512,7 @@ def _tests(keepFiles=True):
 		except:
 			print("THE DARK LORD'S BEHAVIOR IS OUTRAGEOUS")
 			traceback.print_exc()
+			exceptionCount += 1
 		try:
 			# Draw the GLM.
 			myGraph = feeder.treeToNxGraph(cyme_base)
@@ -3537,6 +3538,9 @@ def _tests(keepFiles=True):
 				gridlabdStderr = output["stderr"]
 			with open(outputDir + testFilename + ".JSON", "w") as outFile:
 				json.dump(output, outFile, indent=4)
+			# runInFilesystem returns GridLAB-D's errors, or a Python traceback, instead of raising.
+			if "ERROR" in gridlabdStderr or gridlabdStderr.startswith("Traceback"):
+				raise RuntimeError(gridlabdStderr)
 			with open(pJoin(outputDir, "convResults.txt"), "a") as resultsFile:
 				resultsFile.write("RAN GRIDLAB ON " + testFilename + "\n")
 				resultsFile.write("STDERR: " + gridlabdStderr + "\n\n")
@@ -3548,6 +3552,8 @@ def _tests(keepFiles=True):
 			print("POWERFLOW FAILED")
 	if not keepFiles:
 		shutil.rmtree(outputDir)
+	# Each failed conversion counts 3, and each failed fix, drawing or powerflow 1.
+	assert exceptionCount == 0, f"{exceptionCount} CYME test steps failed. See the messages above."
 	return exceptionCount
 
 

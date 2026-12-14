@@ -1924,8 +1924,8 @@ def _tests(
 			if voltageFile in output:
 				del output[voltageFile]
 			print(output)
-			if output['stderr'].startswith('ERROR'):
-				# Catch GridLAB-D's errors:
+			if output['stderr'].startswith(('ERROR', 'Traceback')):
+				# Catch GridLAB-D's errors, and the traceback runInFilesystem returns when it cannot run GridLAB-D:
 				currentResults['gridlabd_error_code'] = output['stderr'].replace('\n',' ')
 				raise Exception
 			# Dump powerflow results.
@@ -1952,7 +1952,7 @@ def _tests(
 						vpu,
 						outFilePrefix + '_voltage_hist.txt'
 				)
-				print('COMPLETED VOLT DUMP ANALYSIS ON', stdString)
+				print('COMPLETED VOLT DUMP ANALYSIS ON', stdString, '- fraction of voltages within 0.8-1.2 pu:', currentResults['perc_voltage_in_range'])
 			except Exception as e:
 				currentResults['perc_voltage_in_range'] = "NaN"
 				currentResults['missing_nominal_voltage_cnt'] = "NaN"
@@ -1964,6 +1964,10 @@ def _tests(
 		allResults.append(currentResults)
 	if not keepFiles:
 		shutil.rmtree(outPrefix)
+	# Every circuit must convert, draw, solve and give a voltage dump. The share of voltages in range is reported, not checked.
+	failed = [result['circuit_name'] for result in allResults if not (result['glm_size_as_perc_of_std'] and result['drawing_success']
+		and result['powerflow_success'] and (not voltdumpCsvName or result['perc_voltage_in_range'] != 'NaN'))]
+	assert not failed, f'WindMil test steps failed for {failed}: {allResults}'
 	return allResults
 
 if __name__ == "__main__":

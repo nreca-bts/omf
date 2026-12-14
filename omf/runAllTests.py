@@ -10,8 +10,10 @@ from time import perf_counter
 
 PY_BIN_NAME = 'python3'
 
-# GitHub-hosted runners do not have the system solvers, GUI support, optional ml packages (TensorFlow), or stable external API access needed by these older integration-style tests.
-IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg', 'omf.solvers.gridlabd.cymeToGridlab', 'omf.solvers.gridlabd.milToGridlab', 'omf.solvers.gridlabd.loadModelingAmi']
+# Modules whose _tests() the full suite leaves out on every platform, each with its reason:
+# - forecastLoad: its backtest and Peak Likelihood tests need TensorFlow, from the optional ml extra, which CI does not install.
+# - solarDisagg: its test downloads ASOS weather from the Iowa Environmental Mesonet, which is not reliably reachable from CI.
+IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg']
 
 if platform.system()=='Windows':
 	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.solvers.distNetViz', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows

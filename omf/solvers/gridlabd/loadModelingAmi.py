@@ -133,6 +133,20 @@ def _tests():
 	omdPath = pJoin(examples, 'feeders', 'ieee-13-ami-secondary.omd')
 	amiPath = pJoin(examples, 'ami', 'ieee-13-meter-readings-2001.csv')
 	writeNewGlmAndPlayers(omdPath, amiPath, outFolder)
+	# Each meter and phase in the readings drives its load through one player, written out and attached to the new feeder.
+	readings = {}
+	for row in amiImport(amiPath):
+		readings.setdefault(f"player_{row['meterName']}_{row['phase']}.csv", set()).add(row['readDateTime'])
+	tree = feeder.parse(pJoin(outFolder, 'out.glm'))
+	players = sorted(ob['file'] for ob in tree.values() if ob.get('object') == 'player')
+	assert players == sorted(readings), f'Expected one player per meter and phase, got {players}.'
+	with open(pJoin(outFolder, '..', basename(omdPath))) as f:
+		attachments = json.load(f)['attachments']
+	for name, times in readings.items():
+		with open(pJoin(outFolder, name)) as f:
+			rows = f.read().splitlines()
+		assert len(rows) == len(times), f'{name} needs one row per reading time.'
+		assert attachments[name] == '\n'.join(rows) + '\n', f'The feeder must carry {name}.'
 
 if __name__ == '__main__':
 	_tests()
