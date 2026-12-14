@@ -1,11 +1,13 @@
 """Check solver imports, discovery and installed package resources."""
 import ast
 import importlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import omf
+from omf import web
 from omf.solvers import transmission, weather
 
 
@@ -73,6 +75,35 @@ class SolverPackageTests(unittest.TestCase):
         self.assertIn('Papa Parse', html)
         self.assertIn('chroma.js - JavaScript library', html)
         self.assertNotIn('feeder-editor.spec.js', html)
+
+    def test_distribution_viewer_matches_web_components_by_schema(self):
+        static = Path(omf.omfDir, 'static')
+        with tempfile.TemporaryDirectory() as folder:
+            dss = Path(folder, 'sample.dss')
+            dss.write_text('setbusxy bus=source x=1 y=2\n')
+            for feeder, schema in [
+                (static / 'examples/hosting-capacity/nreca-secondary-feeder.omd', 'dss'),
+                (static / 'publicFeeders/ieee37.dss.omd', 'dss'),
+                (dss, 'dss'),
+                (static / 'publicFeeders/ieee37nodeFaultTester.omd', 'gld'),
+                (static / 'examples/feeders/ieee-13-triplex.glm', 'gld'),
+            ]:
+                with self.subTest(feeder=feeder.name):
+                    omf.distNetViz.viz(str(feeder), outputPath=folder, open_file=False)
+                    html = Path(folder, 'viewer.html').read_text(encoding='utf-8')
+                    components, _ = json.JSONDecoder().raw_decode(html.split('const components = ', 1)[1])
+                    # Both menus offer a load, but Add copies different properties into the feeder.
+                    self.assertIn('kw' if schema == 'dss' else 'constant_power_A', components['load'])
+                    self.assertEqual(components, web.get_components(schema))
+                    # View raw data serializes a working copy of this feeder. Reopening it as
+                    # an OMD must keep the same solver's Add menu.
+                    data, _ = json.JSONDecoder().raw_decode(html.split('let gReadFeeder = ', 1)[1])
+                    saved = Path(folder, 'saved.omd')
+                    saved.write_text(json.dumps(data))
+                    omf.distNetViz.viz(str(saved), outputPath=folder, open_file=False)
+                    reopened = Path(folder, 'viewer.html').read_text(encoding='utf-8')
+                    menu, _ = json.JSONDecoder().raw_decode(reopened.split('const components = ', 1)[1])
+                    self.assertEqual(menu['load'], components['load'])
 
     def assert_inlined_assets(self, html, jquery_version):
         self.assertIn('jQuery JavaScript Library v' + jquery_version, html)

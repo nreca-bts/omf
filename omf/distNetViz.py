@@ -69,11 +69,9 @@ def contains_valid_coordinates(tree):
 
 
 # - TODO: move this into geo.py once the old editor is deprecated so that this whole file is easier to deprecate. Some imports will need to be changed
-def get_components():
-	"""
-	Return the components needed by this workflow.
-	"""
-	directory = os.path.join(omf.omfDir, "data/Component")
+def get_components(dss_schema=False):
+	"""Load the Add menu templates for the feeder's solver."""
+	directory = os.path.join(omf.omfDir, "data", "ComponentDss" if dss_schema else "Component")
 	components = {}
 	for dirpath, dirnames, file_names in os.walk(directory):
 		for name in file_names:
@@ -106,6 +104,8 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 			thisTree = dssConvert.dssToTree(pathToOmdOrGlm)
 			thisFeed = {'tree':dssConvert.evilDssTreeToGldTree(thisTree)}
 			dss_schema = True
+		if dss_schema:
+			thisFeed['syntax'] = 'DSS'
 		tree = thisFeed['tree']
 	## Force layout of feeders with no lat/lon information so we can actually see what's there.
 	if forceLayout:
@@ -122,7 +122,7 @@ def viz(pathToOmdOrGlm, forceLayout=False, outputPath=None, outputName='viewer.h
 	else:
 		tempDir = os.path.abspath(outputPath)
 	html = render_viewer('distNetViz.html', thisFeederData=thisFeed, thisFeederName=pathToOmdOrGlm, thisFeederNum=1,
-		thisModelName='Local Filesystem', thisOwner='NONE', components=get_components(), runEditorTests=False,
+		thisModelName='Local Filesystem', thisOwner='NONE', components=get_components(dss_schema), runEditorTests=False,
 		publicFeeders=[], userFeeders=[], showFileMenu=False, currentUser=None, dssSchema=dss_schema)
 	with open(os.path.join(tempDir, outputName), 'w', encoding='utf-8') as outFile:
 		outFile.write(html)
