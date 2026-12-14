@@ -163,6 +163,21 @@ test('editing a line connection does not leave the line behind when its node is 
     assert.equal(graph.hasObservable('8'), false)
 })
 
+test('redo puts back a child of a line moved to another line, when that line moves its dotted line again', () => {
+    // The recorder hangs from line l1. Moving it to line l2 draws its dotted line from the middle of l2, and l2 then redraws itself between its
+    // nodes, because its stored coordinates do not match them. Redo used to set the dotted line before l2, and l2 then moved it.
+    const controller = circuit()
+    const recorder = controller.observableGraph.getObservable('5')
+    const before = state(controller)
+    controller.setProperty(list(recorder), 'parent', 'l2')
+    const after = state(controller)
+    controller.history.undo()
+    assert.equal(state(controller), before)
+    assert.equal(controller.history.redo(), true)
+    assert.equal(state(controller), after)
+    assert.equal(controller.history.canUndo, true, 'the history is kept')
+})
+
 test('a new edit clears redo, and the history keeps the newest 100 steps', () => {
     const controller = circuit()
     const history = controller.history

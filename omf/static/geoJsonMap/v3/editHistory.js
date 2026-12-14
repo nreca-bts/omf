@@ -298,12 +298,18 @@ class EditHistory {
             }
             feature.orderProperties(Object.keys(target.properties), 'meta');
         }
-        // - Nodes move their lines, so set node coordinates before line coordinates
-        for (const lines of [false, true]) {
-            for (const [feature, target] of updates) {
-                if (feature.isLine() === lines && feature.hasCoordinates() && !same(feature.getCoordinates(), target.geometry.coordinates)) {
-                    feature.setCoordinates(structuredClone(target.geometry.coordinates));
-                    graph.markNodesAsUnvisited();
+        // - Nodes move their lines, so set node coordinates before line coordinates. A line also moves the lines attached to it, such as the
+        //   dotted line to a child of the line, which may already be in place. Repeat until nothing moves, so that every feature ends up where
+        //   the step left it
+        for (let pass = 0, moved = true; moved && pass < 3; pass++) {
+            moved = false;
+            for (const lines of [false, true]) {
+                for (const [feature, target] of updates) {
+                    if (feature.isLine() === lines && feature.hasCoordinates() && !same(feature.getCoordinates(), target.geometry.coordinates)) {
+                        feature.setCoordinates(structuredClone(target.geometry.coordinates));
+                        graph.markNodesAsUnvisited();
+                        moved = true;
+                    }
                 }
             }
         }
