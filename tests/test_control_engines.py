@@ -81,6 +81,14 @@ class ControlMappingTests(unittest.TestCase):
         self.assertEqual({key: control.get(key) for key in ('vreg', 'band', 'ptratio', 'bus', 'ctprim')},
                          {'vreg': '2450', 'band': '20', 'ptratio': '1', 'bus': None, 'ctprim': None})
 
+    def test_regulator_delays(self):
+        # GridLAB-D (regulator.cpp) waits dwell_time + time_delay before a phase's first tap change, and until both its
+        # dwell and mechanical timers expire, the longer of the two, between later ones.
+        tree = load_controlled_ieee13('REMOTE_NODE')['tree']
+        next(obj for obj in tree.values() if obj.get('object') == 'regulator_configuration').update(dwell_time='60', time_delay='30')
+        control = _line(_convert(tree, controls=True), 'new object=regcontrol.Reg1_A_control')
+        self.assertEqual((control['delay'], control['tapdelay']), ('90', '60'))
+
     def test_type_a_taps_on_winding_two(self):
         tree = load_controlled_ieee13('OUTPUT_VOLTAGE')['tree']
         for obj in tree.values():

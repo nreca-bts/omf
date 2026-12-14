@@ -504,10 +504,11 @@ def _regControls(config, ob, windings, busOf, names):
 	RegControl reads winding 2 with ptratio 1; REMOTE_NODE reads sense_node, as RegControl's bus (node = phase) with
 	ptratio 1; LINE_DROP_COMP takes V / power_transducer_ratio - I / current_transducer_ratio * (R + jX) with
 	compensator_r_setting_X and compensator_x_setting_X in volts, which is RegControl's V / ptratio + (R + jX) * I / ctprim
-	with I into winding 2, so ptratio, ctprim, R and X take those four values. GridLAB-D waits dwell_time and then
-	time_delay before a phase's first tap change and time_delay between later ones; RegControl's delay and tapdelay take
-	those times. GridLAB-D's automatic control works only for WYE_WYE, so other connections, BANK control_level and
-	reverse_flow_control other than LOCK_NONE raise ValueError. '''
+	with I into winding 2, so ptratio, ctprim, R and X take those four values.
+	GridLAB-D waits dwell_time and then time_delay before a phase's first tap change, and both its timers must expire
+	between later ones; RegControl's delay takes the sum and tapdelay the longer of the two. GridLAB-D's automatic control
+	works only for WYE_WYE, so other connections, BANK control_level and reverse_flow_control other than LOCK_NONE raise
+	ValueError. '''
 	control, regulator = _regulatorControl(config), ob['name']
 	if control not in ('OUTPUT_VOLTAGE', 'REMOTE_NODE', 'LINE_DROP_COMP'):
 		raise ValueError(f'Regulator {regulator} has Control {control}, which has no OpenDSS RegControl mapping.')
@@ -529,7 +530,7 @@ def _regControls(config, ob, windings, busOf, names):
 				f'r={_num(config, "compensator_r_setting_" + phase):.9g} x={_num(config, "compensator_x_setting_" + phase):.9g}'}[control]
 		out.append(f'new object=regcontrol.{_dssName(f"{regulator}_{phase}_control", names)} transformer={element.split(".", 1)[1]} '
 			f'winding=2 tapwinding={tapWinding} vreg={_num(config, "band_center", "V"):.9g} band={_num(config, "band_width", "V"):.9g}'
-			f'{sense} delay={dwell + delay:.9g} tapdelay={delay:.9g}')
+			f'{sense} delay={dwell + delay:.9g} tapdelay={max(dwell, delay):.9g}')
 	return out
 
 def _capacitors(ob, root, bus, names, controlLines=None):
