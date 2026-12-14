@@ -71,6 +71,22 @@ def run_engines(omd, start, length, folder, units='hours'):
     return outputs, real
 
 
+def record_pv_meter(omd):
+    """Add a GridLAB-D recorder of the power the PV inverter's parent meter takes into the network. OpenDSS leaves recorders out."""
+    meter = next(ob['parent'] for ob in omd['tree'].values() if ob.get('object') == 'inverter')
+    feeder.insert(omd['tree'], {'object': 'recorder', 'parent': meter, 'property': 'measured_real_power', 'file': 'pvMeter.csv',
+        'interval': '60'})
+    return omd
+
+
+def pv_meter_gap(folder, stamps, realDg):
+    """At each GridLAB-D time step, the inverters' recorded real power minus the real power their meter put into the network
+    (measured_real_power is negative for export). OpenDSS puts the inverters' power into the network as it is."""
+    meter = gridlabd.anaDataTree(str(Path(folder, 'GridLAB-D')), lambda name: name == 'pvMeter.csv')['pvMeter.csv']
+    injected = dict(zip(meter['# timestamp'], meter['measured_real_power']))
+    return [real + injected[stamp] for stamp, real in zip(stamps, realDg)]
+
+
 def differences(outputs, realDg):
     """{quantity: (largest absolute GridLAB-D minus OpenDSS difference, its share of the GridLAB-D series' largest magnitude)}."""
     gld, dss = outputs['GridLAB-D'], outputs['OpenDSS']
@@ -268,11 +284,23 @@ class EngineComparisonTests(unittest.TestCase):
                 self.assertAlmostEqual(a, b, delta=0.01, msg=key)
         return found
 
+    def check_pv_meter_gap(self, outputs, gaps):
+        """Require the head-end difference at every step to be GridLAB-D's PV meter gap, within 30% of the gap plus 0.2% of the
+        head-end peak: the gap also changes the losses and the voltage-dependent loads, which the 30% allows for."""
+        gld, dss = (outputs[engine]['Consumption']['Power'] for engine in ('GridLAB-D', 'OpenDSS'))
+        peak = max(abs(x) for x in gld)
+        for stamp, a, b, gap in zip(outputs['GridLAB-D']['timeStamps'], gld, dss, gaps):
+            self.assertLessEqual(abs(a - b - gap), 0.3 * abs(gap) + 0.002 * peak, f'{stamp}: {a - b} W apart, PV meter gap {gap} W')
+
     def test_default_example_minute_steps(self):
+        """The largest differences are at the hours, when the players step, and they follow GridLAB-D's PV meter gap (see
+        test_default_example_hourly_steps)."""
         with tempfile.TemporaryDirectory() as folder:
             # Midnight to noon covers the morning PV ramp to net export.
-            outputs, realDg = run_engines(default_variant(controls=False), '2012-04-02', 720, folder, 'minutes')
+            outputs, realDg = run_engines(record_pv_meter(default_variant(controls=False)), '2012-04-02', 720, folder, 'minutes')
+            gaps = pv_meter_gap(folder, outputs['GridLAB-D']['timeStamps'], realDg)
         found = self.check(outputs, realDg)
+        self.check_pv_meter_gap(outputs, gaps)
         self.assertLess(min(outputs['OpenDSS']['Consumption']['Power']), -5e6)
         # The page's GridLAB-D PV series is apparent power: real power over the inverter's 0.9899 power factor.
         self.assertAlmostEqual(found['PV series on the page (W)'][1], 1 - 0.9899, delta=0.002)
@@ -280,14 +308,18 @@ class EngineComparisonTests(unittest.TestCase):
             self.assertEqual(outputs['GridLAB-D'][key], outputs['OpenDSS'][key])
 
     def test_default_example_hourly_steps(self):
-        """At hourly steps GridLAB-D's network lags its inverter: the injection it solves with follows the PV meter's voltage at the
-        previous step, so while the PV ramps the head-end power parts by up to about 5% of its peak. The PV itself, and the head-end
-        power before sunrise, still agree."""
+        """At hourly steps, while the PV ramps, GridLAB-D's PV meter puts up to 5.5% more or less power into the network than
+        its inverter records; the large gaps go the same way as the PV meter's voltage change since the previous step. Why is not
+        established; at 09:00 the gap was 319 kW here and 6.6 kW in the 1-minute run. OpenDSS puts in the inverter's power, so the head-end power
+        parts by up to about 5% of its peak. The test records the PV meter and requires the head-end difference to follow that gap.
+        The PV itself, and the head-end power before sunrise, still agree."""
         with tempfile.TemporaryDirectory() as folder:
-            outputs, realDg = run_engines(default_variant(controls=False), '2012-04-02', 24, folder)
+            outputs, realDg = run_engines(record_pv_meter(default_variant(controls=False)), '2012-04-02', 24, folder)
+            gaps = pv_meter_gap(folder, outputs['GridLAB-D']['timeStamps'], realDg)
         # At 07:00 the net power is near zero, where the power factor moves most for the same difference in power.
         self.check(outputs, realDg, {'Head-end real power (W)': 0.06, 'Losses (W)': 0.1, 'Max meter voltage (V)': 0.01}, powerFactor=0.2,
             spread=0.5)
+        self.check_pv_meter_gap(outputs, gaps)
         gld, dss = (outputs[engine]['Consumption']['Power'] for engine in ('GridLAB-D', 'OpenDSS'))
         for hour in range(5):
             self.assertAlmostEqual(gld[hour], dss[hour], delta=0.001 * abs(gld[hour]))

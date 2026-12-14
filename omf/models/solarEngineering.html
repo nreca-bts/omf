@@ -728,7 +728,7 @@
 			<ul>
 				{% for note in allOutputDataDict.get('openDssNotes', []) %}<li>{{ note }}</li>{% endfor %}
 				<li>The DG series is the PV's real power. A GridLAB-D run of this page plots its inverters' VA_Out, which is apparent power for a PWM inverter.</li>
-				<li>Each time step is its own converged OpenDSS solution. At hourly steps a GridLAB-D run's network can lag its inverters by one step, so while PV ramps the two engines' head-end power parts by a few percent.</li>
+				<li>Each time step is its own converged OpenDSS solution, with the PV at its inverters' output. In a GridLAB-D run at hourly steps, while the PV ramps, the PV meter can put a few percent more or less power into the network than its inverter records, so the two engines' head-end power can part by a few percent. The gap is much smaller at minute steps. Why GridLAB-D's meter and inverter disagree is not established.</li>
 			</ul>
 		</div>
 		{% endif %}

@@ -180,12 +180,12 @@ On the example, peak PV is about 7 MW and peak export about 5.4 MW. Climate read
 
 Systematic differences:
 
-- **Time steps.** At hourly steps, GridLAB-D's network lags its inverter while PV ramps. A GridLAB-D rerun of the same study at 60-second steps cut the 09:00 head-end difference from 254 kW to 32 kW. In Minutes mode the remaining differences are largest when the hourly players step. Before sunrise both engines agree within 0.1%.
+- **Time steps.** At hourly steps, while the PV ramps, GridLAB-D's PV meter put up to 5.5% more or less power into the network than its inverter recorded: 6,074 kW against 5,755 kW at 09:00. The large gaps went the same way as the meter's voltage change since the previous step. OpenDSS puts the inverter's power into the network, so the head-end power parts by most of that gap (254 kW at 09:00). In the 1-minute run the gap at 09:00 was 6.6 kW. There the remaining differences are largest on the hour, when the players step, and they also follow the PV meter gap. Why GridLAB-D's meter and inverter disagree at a step is not established. Before sunrise both engines agree within 0.1%.
 - **Controls.** OpenDSS holds the regulator taps and capacitor switches where the feeder saves them. GridLAB-D's volt-var controller moved the example's regulator up to four steps of 0.83%, so meter voltages differ by up to 2.8%. Losses and head-end power follow the voltages.
 - **DG series.** See Outputs: GridLAB-D's page series is apparent power for PWM inverters.
 - **Not explained.** On the example, night-time losses differ by about 0.3 kW of 3 kW (10%). Most of the gap is in overhead lines. Head-end power still agrees within 0.3 kW. On Orville Tree Pond, losses agree within 0.04%.
 
-The tests require: head-end power within 1% of peak, losses 2%, PV 0.5%, meter and measured node voltages 0.5%, power factor 0.05 and voltage spread 0.25 V. The hourly example allows 6% on head-end power and 10% on losses for the step lag. Its PV and pre-dawn head-end power must still agree.
+The tests require: head-end power within 1% of peak, losses 2%, PV 0.5%, meter and measured node voltages 0.5%, power factor 0.05 and voltage spread 0.25 V. The hourly example allows 6% on head-end power and 10% on losses for the PV meter gap. Its PV and pre-dawn head-end power must still agree. Both held example runs record GridLAB-D's PV meter and require the head-end difference at every step to equal the PV meter gap within 30% of the gap plus 0.2% of peak; the 30% allows for the losses and voltage-dependent loads the gap also moves.
 
 ## Assumptions and Limitations
 
