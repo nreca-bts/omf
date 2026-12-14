@@ -2,15 +2,15 @@
 Build, analyze, and visualize communications networks overlaid on electric distribution
 feeders, including smart-meter bandwidth and RF planning helpers.
 """
-import json, os, shutil, math, tempfile, random, webbrowser
+import json, os, shutil, math, tempfile, webbrowser
 from os.path import join as pJoin
 from collections import defaultdict
-from functools import lru_cache
-from pyproj import Transformer, Geod
+from pyproj import Geod
 from scipy.spatial import ConvexHull, Delaunay
 import networkx as nx
 import numpy as np
 import omf
+from omf.solvers import geo
 
 def treeToNxGraph(inTree):
 	''' Convert feeder tree to networkx graph. '''
@@ -605,81 +605,12 @@ def saveOmc(geoJson, outputPath, fileName=None):
 
 
 def graphValidator(pathToOmdFile, inGraph):
-	'''If the nodes/edges positions are not in the tree, the spurces and targets in the links key of the omd.json are used. '''
-	try:
-		node_positions = {nodewithPosition: inGraph.nodes[nodewithPosition]['pos'] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')}
-		for edge in nx.edges(inGraph):
-			validator = (node_positions[edge[0]], node_positions[edge[1]])
-	except KeyError:
-		raise Exception('Network coordinates are not in the .omd tree. Use the anonymize menu in the circuit editor to generate a circuit with valid coordinates.')
-		'''
-		This code creates random positional information
-		try:
-			nxG = latLonValidation(convertOmd(pathToOmdFile))
-		except ValueError:
-			#No nodes have positions, so create random ones
-			nxG = inGraph
-			for nodeToChange in nxG.nodes:
-				nxG.nodes[nodeToChange]['pos'] = (random.uniform(36.9900, 38.8700), random.uniform(-102.0500,-94.5900))
-		return nxG'''
-	#should invalid lat/lons be included
-	nxG = latLonValidation(inGraph)
-	return nxG
-
-
-'''
-def convertOmd(pathToOmdFile):
-	with open(pathToOmdFile) as inFile:
-		omdFile = json.load(inFile)
-		links = omdFile['links']
-		tree = omdFile['tree']
-	nxG = nx.DiGraph()
-	objectNodes = set()
-	for key in links:
-		objectNodes.add(key['objectType'])
-		#Account for nodes that are missing names when creating edges
-		try:
-			sourceEdge = key['source']['name']
-		except KeyError:
-			try:
-				sourceEdge = str(key['target']['name']) + ' Source'
-			except KeyError:
-				sourceEdge = str(key['source']) + ' Missing Name'
-		try:
-			targetEdge = key['target']['name']
-		except KeyError:
-			try:
-				targetEdge = key['target']['name'] + ' Target'
-			except KeyError:
-				targetEdge = str(key['target']) + ' Missing Name'
-
-		#nxG.add_edge(key['source']['name'], key['target']['name'])
-		nxG.add_edge(sourceEdge, targetEdge)
-		nxG.nodes[sourceEdge]['pos'] = (float(key['source']['y']), float(key['source']['x']))
-		nxG.nodes[targetEdge]['pos'] = (float(key['target']['y']), float(key['target']['x']))
-		sourceTreeIndex = str(key['source']['treeIndex'])
-		targetTreeIndex = str(key['target']['treeIndex'])
-		try:
-			nxG.nodes[sourceEdge]['type'] = tree[sourceTreeIndex]['object']
-			nxG.nodes[sourceEdge]['name'] = key['source']['name']
-			#Get substation - fix later because this seems a little hacky
-			if tree[sourceTreeIndex]['bustype'] == 'SWING':
-				nxG.nodes[sourceEdge]['substation'] = True
-		except KeyError:
-			nxG.nodes[sourceEdge]['type'] = 'Undefined'
-		try:
-			nxG.nodes[targetEdge]['type'] = tree[targetTreeIndex]['object']
-			nxG.nodes[targetEdge]['name'] = key['target']['name']
-		except KeyError:
-			nxG.nodes[targetEdge]['type'] = 'Undefined'
-	for nodeToChange in nx.get_node_attributes(nxG, 'pos'):
-		#nxG.nodes[nodeToChange]['pos'] = (latitudeCenter + nxG.nodes[nodeToChange]['pos'][1]/latitude_max, longitudeCenter 
-		#								+ nxG.nodes[nodeToChange]['pos'][0]/longitude_max)
-		#print(nxG.nodes[nodeToChange]['pos'][1], nxG.nodes[nodeToChange]['pos'][0])
-		#print(statePlaneToLatLon(nxG.nodes[nodeToChange]['pos'][1], nxG.nodes[nodeToChange]['pos'][0]))
-		nxG.nodes[nodeToChange]['pos'] = statePlaneToLatLon(nxG.nodes[nodeToChange]['pos'][1], nxG.nodes[nodeToChange]['pos'][0])
-	#print(nxG.nodes)
-	return nxG'''
+	"""Communications links need coordinates at both ends."""
+	positions = nx.get_node_attributes(inGraph, 'pos')
+	for start, end in inGraph.edges():
+		if start not in positions or end not in positions:
+			raise Exception('Network coordinates are not in the .omd tree. Use the anonymize menu in the circuit editor to generate a circuit with valid coordinates.')
+	return latLonValidation(inGraph)
 
 
 def latLonValidation(inGraph):
@@ -694,16 +625,9 @@ def latLonValidation(inGraph):
 	return inGraph
 
 
-@lru_cache(maxsize=8)
-def _toWgs84(epsg):
-	# Reuse the projection for every point on the same feeder.
-	return Transformer.from_crs(epsg, 4326, always_xy=True)
-
-
 def statePlaneToLatLon(easting, northing, epsg=None):
-	"""Convert projected coordinates, defaulting to NAD83 / Kansas South."""
-	lon, lat = _toWgs84(epsg or 26978).transform(easting, northing, errcheck=True)
-	return (lat, lon)
+	"""Communications studies require a valid position for every node."""
+	return geo.statePlaneToLatLon(easting, northing, epsg, errcheck=True)
 
 
 def alpha_shape(points, alpha, only_outer=True):

@@ -8,12 +8,10 @@ from os.path import join as pJoin
 import pandas as pd
 import networkx as nx
 # OMF imports
-from omf import geo
+import omf
+from omf.solvers import distNetViz, geo, gridlabd
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import gldToDss
-import omf
-import omf.geo
-import omf.distNetViz
 
 def safeInt(x):
 	"""
@@ -341,7 +339,7 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 	biggestKey = max([safeInt(x) for x in tree.keys()])
 	tree[str(biggestKey*10 + index + 1)] = {'module':'powerflow','solver_method':'FBS'}
 	attachments = []
-	gridlabOut = omf.solvers.gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
+	gridlabOut = gridlabd.runInFilesystem(tree, attachments=attachments, workDir=workDir)
 
 	def switchStats(tieLines, bestTies):
 		new_html_str = """
@@ -387,30 +385,8 @@ def flisr(pathToOmd, pathToTieLines, faultedLine, workDir, radial, drawMap):
 			print(key)
 			index += 1
 			tree[str(max(map(safeInt, tree)) + 1)] = key.copy()
-		# type: (dict) -> None
-		"""Insert additional latitude and longitude data into the dictionary."""
-		print("Force laying out the graph...")
-		# Use graphviz to lay out the graph.
-		inGraph = feeder.treeToNxGraph(tree)
-		# HACK: work on a new graph without attributes because graphViz tries to read attrs.
-		cleanG = nx.Graph(inGraph.edges())
-		# HACK2: might miss nodes without edges without the following.
-		cleanG.add_nodes_from(inGraph)
-		# pos = nx.nx_agraph.graphviz_layout(cleanG, prog='neato')
-		pos = nx.kamada_kawai_layout(cleanG)
-		pos = {k:(1000 * pos[k][0],1000 * pos[k][1]) for k in pos} # get out of array notation
-		# # Charting the feeder in matplotlib:
-		# feeder.latLonNxGraph(inGraph, labels=False, neatoLayout=True, showPlot=True)
-		# Insert the latlons.
-		for key in tree:
-			obName = tree[key].get('name','')
-			thisPos = pos.get(obName, None)
-			if thisPos != None:
-				# lon, lat = latlon2relativeXY(thisPos[0],thisPos[1])
-				tree[key]['longitude'] = thisPos[0]
-				tree[key]['latitude'] = thisPos[1]
-
-		'''Create a geojson standards compliant file (https://tools.ietf.org/html/rfc7946) from an omd.'''
+		# Lay out the switched feeder before drawing its restoration overlay.
+		distNetViz.insert_coordinates(tree)
 		nxG = feeder.treeToNxGraph(tree)
 		#use conversion for testing other feeders
 		nxG = geo.graphValidator(pathToOmd, nxG)

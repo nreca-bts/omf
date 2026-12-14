@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omf import omfDir, web
-from omf.solvers import weather
+from omf.solvers import anonymization, weather
 from omf.solvers.gridlabd import loadModelingAmi
 
 
@@ -67,7 +67,7 @@ class BackgroundJobTests(unittest.TestCase):
                                  (lambda data: data.update(value=float('nan')), original),
                                  (lambda data: data.update(value=set()), original)]:
             feeder.write_text(original)
-            with self.subTest(change=change), patch.object(web.anonymization, 'distPseudomizeNames', side_effect=change):
+            with self.subTest(change=change), patch.object(anonymization, 'distPseudomizeNames', side_effect=change):
                 response = self.post('/anonymize/owner/line', {'modelName': 'tx', 'anonymizeNameOption': 'pseudonymize'})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(feeder.read_text(), expected)
@@ -99,7 +99,7 @@ class BackgroundJobTests(unittest.TestCase):
         marker = self.model / 'NPID.txt'
         feeder = self.model / 'line.omd'
         feeder.write_text('{"tree":{}}')
-        with patch.object(web.anonymization, 'distPseudomizeNames', side_effect=lambda _: marker.write_text('1234567')):
+        with patch.object(anonymization, 'distPseudomizeNames', side_effect=lambda _: marker.write_text('1234567')):
             response = self.post('/anonymize/owner/line', {'modelName': 'tx', 'anonymizeNameOption': 'pseudonymize'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(marker.read_text(), '1234567')
@@ -118,21 +118,21 @@ class BackgroundJobTests(unittest.TestCase):
         path = self.model / 'case9.omt'
         changed = json.loads(self.original)
         changed['name'] = 'edited while running'
-        with patch.object(web.anonymization, 'tranPseudomizeNames',
+        with patch.object(anonymization, 'tranPseudomizeNames',
                           side_effect=lambda network: path.write_text(json.dumps(changed))), self.assertLogs(web.app.logger, 'ERROR'):
             status = self.anonymize(anonymizeNameOption='pseudonymize')
         self.assertEqual(status, {'error': 'anonymizeError'})
         self.assertEqual(json.loads(path.read_text()), changed)
 
     def test_anonymization_serialization_failure_preserves_the_original(self):
-        with patch.object(web.anonymization, 'tranPseudomizeNames',
+        with patch.object(anonymization, 'tranPseudomizeNames',
                           side_effect=lambda network: network.update(extra=set())), self.assertLogs(web.app.logger, 'ERROR'):
             status = self.anonymize(anonymizeNameOption='pseudonymize')
         self.assertEqual(status, {'error': 'anonymizeError'})
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
     def test_anonymization_does_not_change_inputs_after_simulation_starts(self):
-        with patch.object(web.anonymization, 'tranPseudomizeNames',
+        with patch.object(anonymization, 'tranPseudomizeNames',
                           side_effect=lambda network: (self.model / 'PPID.txt').write_text('123')), self.assertLogs(web.app.logger, 'ERROR'):
             status = self.anonymize(anonymizeNameOption='pseudonymize')
         self.assertEqual(status, {'error': 'anonymizeError'})
@@ -147,7 +147,7 @@ class BackgroundJobTests(unittest.TestCase):
 
     def test_anonymization_clears_an_earlier_failure(self):
         (self.model / 'gridError.txt').write_text('anonymizeError')
-        with patch.object(web.anonymization.random, 'randint', return_value=50):
+        with patch.object(anonymization.random, 'randint', return_value=50):
             status = self.anonymize(anonymizeNameOption='pseudonymize')
         self.assertEqual(status, {'exists': False})
         network = json.loads((self.model / 'case9.omt').read_text())

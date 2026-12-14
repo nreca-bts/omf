@@ -50,7 +50,7 @@ def convert(suffix, payload):
 
 def _populate_map(omd, commands):
     """Create real bus records, including terminals without explicit coordinates."""
-    from omf import geo
+    from omf.solvers import geo
     coords = {row['bus']: row for row in commands if row['!CMD'] == 'setbusxy'}
     commands = [row for row in commands if row['!CMD'] != 'setbusxy']
     commands.append({'!CMD': 'makebuslist'})

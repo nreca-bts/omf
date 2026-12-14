@@ -4,7 +4,7 @@ import networkx as nx
 from geopy import distance
 
 # OMF imports
-from omf import distNetViz
+from omf.solvers import distNetViz
 from omf.solvers.gridlabd import feeder
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *

@@ -7,10 +7,9 @@ from pathlib import Path
 import networkx as nx
 
 # OMF imports
-import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf.solvers import opendss
+from omf.solvers import geo, opendss
 
 # Model metadata:
 tooltip = 'Check a feeder against RUS design criteria at projected peak load for each work plan year, and list coded, costed projects.'
@@ -219,7 +218,7 @@ def violationMap(modelDir, omdName, first):
 	with tempfile.TemporaryDirectory() as tempDir:
 		with open(Path(tempDir, 'color.omd'), 'w') as f:
 			json.dump(omd, f)
-		omf.geo.map_omd(Path(tempDir, 'color.omd'), tempDir, open_browser=False)
+		geo.map_omd(Path(tempDir, 'color.omd'), tempDir, open_browser=False)
 		return Path(tempDir, 'geoJson_offline.html').read_text()
 
 def work(modelDir, inputDict):

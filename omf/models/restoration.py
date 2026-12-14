@@ -20,7 +20,7 @@ import opendssdirect as dss
 
 # OMF imports
 import omf
-from omf import geo
+from omf.solvers import geo
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers.opendss.dssConvert import *

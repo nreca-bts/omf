@@ -24,7 +24,7 @@ from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf import geo
+from omf.solvers import geo
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import reliability as dssReliability
 from omf.models import __neoMetaModel__

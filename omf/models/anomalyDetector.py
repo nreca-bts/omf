@@ -12,7 +12,7 @@ import pandas as pd
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.ensemble import IsolationForest
 import plotly.graph_objs as go
-from omf import anomalyDetection
+from omf.solvers import anomalyDetection
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 # Model metadata:

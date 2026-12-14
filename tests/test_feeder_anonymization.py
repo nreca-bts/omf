@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from omf import anonymization
+from omf.solvers import anonymization
 
 
 class FeederAnonymizationTests(unittest.TestCase):

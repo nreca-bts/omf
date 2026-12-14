@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from omf.models import smartSwitching as model
+from omf.solvers import geo
 
 
 class SmartSwitchingTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class SmartSwitchingTests(unittest.TestCase):
         features = [dict(properties=dict(name=name), geometry=dict(type='Point', coordinates=[x, y]))
                     for name, x, y in [('a', 0, 0), ('b', .01, 0), ('c', 0, 1e-6), ('d', .01, 1e-6)]]
         with TemporaryDirectory() as directory, \
-                patch.object(model.geo, 'omdGeoJson', return_value={'features': features}):
+                patch.object(geo, 'omdGeoJson', return_value={'features': features}):
             feeder = Path(directory, 'feeder.omd')
             feeder.write_text(json.dumps({'tree': tree}))
             csv = Path(directory, 'faults.csv')

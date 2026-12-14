@@ -4,11 +4,11 @@ insertion, component extraction, and local visualization launch helpers.
 """
 
 import tempfile, os, json, webbrowser, sys, math
-import networkx as nx
-from omf._viewer import render_viewer
+
 import omf
+from omf._viewer import render_viewer
+from omf.solvers._layout import schematic_layout
 from omf.solvers.gridlabd import feeder
-from omf.solvers import opendss
 from omf.solvers.opendss import dssConvert
 
 def _tests():
@@ -23,24 +23,12 @@ def insert_coordinates(tree):
 	"""Insert additional latitude and longitude data into the dictionary."""
 	_prepare_coordinates(tree)
 	print("Force laying out the graph...")
-	# Use graphviz to lay out the graph.
-	inGraph = feeder.treeToNxGraph(tree)
-	# HACK: work on a new graph without attributes because graphViz tries to read attrs.
-	cleanG = nx.Graph(inGraph.edges())
-	# HACK2: might miss nodes without edges without the following.
-	cleanG.add_nodes_from(inGraph)
-	# pos = nx.nx_agraph.graphviz_layout(cleanG, prog='neato')
-	pos = nx.kamada_kawai_layout(cleanG)
-	pos = {k:(1000 * pos[k][0],1000 * pos[k][1]) for k in pos} # get out of array notation
-	# # Charting the feeder in matplotlib:
-	# feeder.latLonNxGraph(inGraph, labels=False, neatoLayout=True, showPlot=True)
-	# Insert the latlons.
-	for key in tree:
-		obName = tree[key].get('name','')
-		thisPos = pos.get(obName, None)
-		if thisPos != None:
-			tree[key]['longitude'] = thisPos[0]
-			tree[key]['latitude'] = thisPos[1]
+	positions = schematic_layout(feeder.treeToNxGraph(tree))
+	for item in tree.values():
+		name = item.get('name', '')
+		if name in positions:
+			item['longitude'], item['latitude'] = positions[name]
+
 
 def _valid_coordinates(item):
 	"""A usable point needs two finite values on the same object."""
@@ -68,18 +56,18 @@ def contains_valid_coordinates(tree):
 	return any(_valid_coordinates(item) for item in tree.values())
 
 
-# - TODO: move this into geo.py once the old editor is deprecated so that this whole file is easier to deprecate. Some imports will need to be changed
-def get_components(dss_schema=False):
-	"""Load the Add menu templates for the feeder's solver."""
-	directory = os.path.join(omf.omfDir, "data", "ComponentDss" if dss_schema else "Component")
+def get_components(dss_schema=False, *, resolve=None, opener=open):
+	"""Read the editor's Add menu with the host's path resolver and file opener."""
+	folder = "ComponentDss" if dss_schema else "Component"
+	directory = resolve('data', folder) if resolve else os.path.join(omf.omfDir, 'data', folder)
 	components = {}
-	for dirpath, dirnames, file_names in os.walk(directory):
-		for name in file_names:
+	for dirpath, _, filenames in os.walk(directory):
+		for name in filenames:
 			if name.endswith(".json"):
-				path = os.path.join(dirpath, name)
-				with open(path) as f:
-					components[name[0:-5]] = json.load(f) # Load the file as a regular object into the dictionary
+				with opener(os.path.join(dirpath, name)) as f:
+					components[name[:-5]] = json.load(f)
 	return components
+
 
 def viz_mem(feederTreeObj, forceLayout=False, outputPath=None, outputName='viewer.html', open_file=True):
 	''' Visualize a distribution system that's already in memory. '''

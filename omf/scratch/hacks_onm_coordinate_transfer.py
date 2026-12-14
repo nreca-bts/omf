@@ -36,6 +36,6 @@ with open(good_coords,'r') as good_file:
 		with open('FIXED_THING.omd','w') as out_file:
 			json.dump(data_work_omd, out_file)
 
-from omf.distNetViz import viz
+from omf.solvers.distNetViz import viz
 
 viz('FIXED_THING.omd')

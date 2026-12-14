@@ -8,8 +8,8 @@ import unittest
 
 import pandas as pd
 
-from omf import flisr
 from omf.models import outageCost, smartSwitching
+from omf.solvers import flisr
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import reliability
 if __package__:
