@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -103,3 +104,9 @@ class ResilientCommunityPowerTests(unittest.TestCase):
         equipment = resilientCommunity.makeEquipmentDict(None, omd, sections, {}, ['bus', 'transformer'])
         for name in ('bus.source', 'transformer.bank'):
             self.assertEqual(equipment[name]['downlineLoads'], {'load.one', 'load.two'})
+
+    def test_offline_smoke_test_is_the_only_entrypoint(self):
+        # runAllTests calls _tests(). The online tests() that needed census services was never called.
+        self.assertFalse(hasattr(resilientCommunity, 'tests'))
+        with patch.object(resilientCommunity.requests, 'get', side_effect=AssertionError('online')):
+            resilientCommunity._tests()

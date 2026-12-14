@@ -1527,33 +1527,11 @@ def _tests():
 	assert count == 2 and sections['source'] != sections['tap']
 	assert sections['tap'] == sections['house'] and distances['house'] == 2641
 
-@neoMetaModel_test_setup
-def tests():
-	# Location
-	"""
-	Perform tests processing for the resilient community model.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		pass # No previous test results.
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	__neoMetaModel__.renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
-
 if __name__ == '__main__':
 	print("test")
 	#stripDownCensusNRI(['AVLN_AFREQ', 'CFLD_AFREQ', 'CWAV_AFREQ', 'DRGT_AFREQ', 'ERQK_AFREQ', 'HAIL_AFREQ', 'HWAV_AFREQ', 'HRCN_AFREQ', 'ISTM_AFREQ', 
 	#		'LNDS_AFREQ', 'LTNG_AFREQ', 'RFLD_AFREQ', 'SWND_AFREQ', 'TRND_AFREQ', 'TSUN_AFREQ', 'VLCN_AFREQ', 'WFIR_AFREQ', 'WNTW_AFREQ', 'AREA'])
 	#print("done")
-	# tests()
 	#getDistributionSection(
 	#getDistribution()
 	#testRunCalculations()
