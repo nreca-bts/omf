@@ -991,21 +991,33 @@ class _CimReader:
         numbers = [int(_number(self.fields(end).get('endNumber'), 'endNumber')) for end in ends]
         if any(number not in infos for number in numbers):
             raise ImportProblem(f'{label} needs a TransformerTankInfo with a TransformerEndInfo for each end.')
-        windings = []
+        windings, clocks = [], set()
         for end, number in zip(ends, numbers):
             data, info = self.fields(end), self.fields(infos[number])
+            conn = _enum(info.get('connectionKind'))
+            if conn not in ('', 'D', 'Y', 'Yn', 'I'):
+                raise ImportProblem(f'{label} has an unsupported winding connection{_shown(conn)}. Use D, Y or Yn.')
             kv = _number(info.get('ratedU'), 'transformer ratedU', positive=True) * self.kv_unit
             kva = _number(info.get('ratedS'), 'transformer ratedS', positive=True) * self.kw_unit
             windings.append({'bus': self.end_bus(end, label), 'nodes': _phase_code(data.get('orderedPhases'), label),
-                             'conn': 'delta' if _enum(info.get('connectionKind')) == 'D' else 'wye', 'kv': kv, 'kva': kva,
+                             'conn': 'delta' if conn == 'D' else 'wye', 'kv': kv, 'kva': kva,
                              'r_pct': _number(info.get('r', 0), 'transformer r') / (kv * kv * 1000 / kva) * 100,
                              'kv_bus': self.base_kv(data), 'r': _number(info.get('r', 0), 'transformer r')})
+            clocks.add(int(_number(info.get('phaseAngleClock', 0) or 0, 'phaseAngleClock')))
         # A single-phase tank with two secondary ends on one bus is a center-tapped (split-phase) transformer.
         if len(windings) == 3 and windings[1]['bus'] == windings[2]['bus']:
             windings[1]['leg'] = windings[2]['leg'] = True
         first = windings[0]
         item = {'kind': 'transformer', 'name': name, 'label': label, 'windings': windings,
                 'phases': 3 if len(_phases(first['nodes'])) == 3 else 1}
+        # A three-phase tank's clock numbers give its phase shift, as for PowerTransformerEnd. A single-phase
+        # tank's clock numbers only give winding polarity (6 on the second half of a center tap), which the
+        # node order of each end already carries.
+        if item['phases'] == 3:
+            if clocks - {0, 1, 11}:
+                raise ImportProblem(f'{label} has a phase displacement OpenDSS cannot represent. Use clock numbers 0, 1 or 11.')
+            if 11 in clocks:
+                item['leadlag'] = 'lead'
         index = {infos[number]: position for position, number in enumerate(numbers)}
         for info in infos.values():
             for test in self.kids('ShortCircuitTest', info):

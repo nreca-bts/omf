@@ -192,6 +192,17 @@ new load.h120 bus1=m.1 phases=1 kv=0.12 kw=2 kvar=0.5
 new load.ab bus1=p.2.3 phases=1 kv=12.47 kw=20 kvar=5 conn=delta
 set voltagebases=[12.47, 0.24]
 '''
+# A 12.47 kV : 480 V delta-wye transformer built from a catalog entry (xfmrcode), which the OpenDSS CIM100
+# export writes as a TransformerTank with TransformerEndInfo, ShortCircuitTest and NoLoadTest records.
+TANK = '''new circuit.tank basekv=12.47 bus1=src phases=3
+new linecode.ohl nphases=3 r1=0.3 x1=0.6 r0=0.6 x0=1.8 c1=0 c0=0 units=km
+new line.l1 bus1=src bus2=p phases=3 linecode=ohl length=1 units=km
+new xfmrcode.dy phases=3 windings=2 conns=[delta, wye] kvs=[12.47, 0.48] kvas=[500, 500] %rs=[0.5, 0.5] xhl=5
+~ %noloadloss=0.2 %imag=0.8
+new transformer.t3 xfmrcode=dy buses=[p, s] leadlag=lead
+new load.s bus1=s phases=3 kv=0.48 kw=300 kvar=80
+set voltagebases=[12.47, 0.48]
+'''
 
 
 def native(text):
@@ -417,6 +428,25 @@ set voltagebases=[12.47]''')
         self.assertTrue(imported.Solution.Converged())
         self.assertEqual(winding_taps(imported), winding_taps(reference))
         self.compare(imported, reference, 5e-4)
+
+    def test_transformer_tanks_keep_their_phase_shift(self):
+        # The export writes the catalog's clock number (Dy1) and drops the transformer's leadlag=lead, so the
+        # exported tank is given the leading clock number 11 to match the reference.
+        reference = native(TANK)
+        xml = edit_record(export_cim100(reference).decode(), 'TransformerEndInfo', 'dy_2',
+                          'phaseAngleClock>1<', 'phaseAngleClock>11<')
+        omd = feederImport.convert('.xml', xml.encode())
+        transformer = next(row for row in omd['tree'].values() if row.get('name') == 't3')
+        self.assertEqual(transformer['leadlag'], 'lead')
+        imported = solve(omd)
+        self.compare(imported, reference, 5e-4)
+        for engine in (imported, reference):
+            engine.Circuit.SetActiveBus('s')
+        self.assertTrue(all(abs(a - b) < .05 for a, b in zip(imported.Bus.puVmagAngle()[1::2], reference.Bus.puVmagAngle()[1::2])))
+        shifted = xml.replace('phaseAngleClock>11<', 'phaseAngleClock>5<')
+        with self.assertRaises(feederImport.ImportProblem) as raised:
+            feederImport.convert('.xml', shifted.encode())
+        self.assertIn('Transformer "t3" has a phase displacement OpenDSS cannot represent', str(raised.exception))
 
     def test_center_tapped_transformer_round_trip(self):
         reference = native(CENTER_TAP)
