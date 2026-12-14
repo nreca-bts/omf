@@ -28,7 +28,7 @@ The available sources are:
 
 **Pirate Weather access.** PirateWeather, DHI Estimation and DNI Estimation require a [Pirate Weather API key](https://pirateweather.net/). Ask the server administrator to set `PIRATE_WEATHER_API_KEY` in the OMF service environment. GHI Measurement uses NOAA data directly and needs no Pirate Weather key.
 
-**NSRDB typical-year access.** Typical Year (NSRDB TMY) requires an [NLR developer API key](https://developer.nlr.gov/signup/). Ask the server administrator to set `NSRDB_API_KEY` in the OMF service environment. Without it the run stops with a message before any request. The NSRDB source does not use this setting; it still uses the key built into `omf.solvers.pysam`.
+**NSRDB typical-year access.** Typical Year (NSRDB TMY) requires an [NLR developer API key](https://developer.nlr.gov/signup/). Ask the server administrator to set `NSRDB_API_KEY` in the OMF service environment. Without it the run stops with a message before any request. The NSRDB source does not use this setting; it still uses the key built into `omf.solvers.pysam`. To check a configured key, run `python -m unittest discover -s tests -p live_weather_pull.py` from the repository root; it sends one typical-year request.
 
 Under **Simulation Specs**, select a source to enable its inputs. Turning on Copernicus also enables Year, Latitude and Longitude, even when the primary source uses a station code or a live forecast.
 

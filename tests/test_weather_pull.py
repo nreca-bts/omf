@@ -276,12 +276,3 @@ Year,Month,Day,Hour,Minute,Temperature
             page = __neoMetaModel__.renderTemplate(str(modelDir))
             self.assertIn('id="tmyParameterWarning"', page)
             self.assertIn('TMY3 column "ETR (W/m^2)"', page)
-
-    @unittest.skipUnless(os.environ.get('NSRDB_API_KEY', '').strip(), 'Set NSRDB_API_KEY to request the NSRDB typical year.')
-    def test_live_typical_year(self):
-        with tempfile.TemporaryDirectory() as folder:
-            out = weatherPull.work(folder, dict(source='tmy3', year='2019', LatInput='39.10', LonInput='-94.67',
-                                                pullCDSCoperData='off', weatherParameterTmy3='Temperature'))
-        self.assertEqual(len(out['rawData']), 8760)
-        self.assertEqual(out['errorCount'], 0)
-        self.assertTrue(all(-40 < value < 50 for value in out['rawData']))
