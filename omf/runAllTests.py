@@ -10,9 +10,10 @@ from time import perf_counter
 
 PY_BIN_NAME = 'python3'
 
-# Modules whose _tests() the full suite leaves out on every platform, each with its reason:
-# - forecastLoad: its backtest and Peak Likelihood tests need TensorFlow, from the optional ml extra, which CI does not install.
-IGNORE_FILES = ['omf.models.forecastLoad']
+# Modules whose _tests() the full suite leaves out on every platform. Give each entry its own reason. None are left out now.
+# Tests that need an optional package, such as forecastLoad's networks (TensorFlow) or solarDisagg's solver (CVXPY),
+# run the parts they can and print what they skipped.
+IGNORE_FILES = []
 
 if platform.system()=='Windows':
 	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.solvers.distNetViz', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
