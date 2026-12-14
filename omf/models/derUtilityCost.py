@@ -835,7 +835,9 @@ def work(modelDir, inputDict):
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
 	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if useJSON else energy_rate_array
-	adjustedConsumptionCost = adjusted_demand * adjusted_rates
+	# Sum Python floats, as for the base cost. Python 3.12's sum() rounds floats differently from NumPy scalars,
+	# and an unchanged load must give exactly the same bill.
+	adjustedConsumptionCost = (adjusted_demand * adjusted_rates).tolist()
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
 	## Energy consumption savings ($) = Base Demand Cost - Adjusted Demand Cost
