@@ -6,7 +6,7 @@ The solarDisagg model estimates how much of each home's metered net load is behi
 
 It uses Contextually Supervised Source Separation (CSSS), implemented in `omf/solvers/CSSS` (class `SolarDisagg_IndvHome`), which solves a convex optimization with the `cvxpy` library. The solar part of each home's load is modeled as a scaled copy of an uploaded solar proxy signal. The combined underlying load of the homes is modeled as a piecewise-linear function of outdoor temperature, which the model downloads from the Iowa Environmental Mesonet ASOS archive for a chosen weather station.
 
-The model does not run on the OMF's current Python environment, and it is excluded from the OMF automated tests. See [Assumptions and Limitations](#assumptions-and-limitations).
+The model needs the optional `cvxpy` package, which is not installed with the OMF. Its automated test uses a stored weather download instead of the live one. See [Assumptions and Limitations](#assumptions-and-limitations).
 
 ## Walkthrough
 
@@ -97,9 +97,9 @@ ASOS Station,34,-111.33
 
 ## Assumptions and Limitations
 
-- **Does not run on a standard OMF install.**
-  - The CSSS solver needs `cvxpy`, which is not installed with the OMF. With `pip install cvxpy` the model runs.
-  - The model is listed in `IGNORE_FILES` in `omf/runAllTests.py`, so its test is never run.
+- **Needs `cvxpy`.** The CSSS solver needs `cvxpy`, which is not installed with the OMF. With `pip install cvxpy` the model runs. Without it, the model's automated test prints that it was skipped.
+- **Automated test.** The test runs the example offline. In place of the live download it reads `omf/static/examples/weather/asos-cho-2017-temperature.csv`, an earlier download of station CHO's 2017 readings, in tenths of a degree F where the service now gives whole degrees. It checks that each home has a chart, that each home's estimated solar is at most 0 and at most its net load, and that estimated consumption plus estimated solar equals the net load. It does not test the live download or how accurate the split is.
+- **Solar at night.** The estimated solar is not forced to 0 when the solar proxy is 0. In the example, the proxy is 0 in 4,500 of the 8,640 intervals, and in those intervals each home's estimated solar has a median of about -3.7. The solar estimates take up load variation that the temperature-only load model leaves out.
 - The analysis window is fixed at 90 days from the Start Date, at 15-minute resolution (8,640 rows). Uploaded net-load or solar files of any other length cause an error.
 - Weather is always downloaded live from the Iowa Environmental Mesonet. An internet connection is required, and the ASOS archive may have gaps for some stations and dates.
 - The map uses Leaflet and marker-cluster libraries from unpkg.com and cdnjs.cloudflare.com and OpenStreetMap tiles, so it also needs internet access.

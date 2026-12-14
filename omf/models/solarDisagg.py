@@ -245,27 +245,47 @@ def pullAsosRevised(start, station, datatype, end=None):
 	data = r.text
 	return data
 
+def _storedAsos(start, station, datatype, end=None):
+	""" Answer pullAsosRevised from a stored Iowa Environmental Mesonet download of station CHO's 2017 air temperatures. """
+	if (station, datatype) != ('CHO', 'tmpf') or not start.startswith('2017-') or not (end or '').startswith('2017-'):
+		raise ValueError('The stored ASOS download has only CHO air temperatures (tmpf) for 2017.')
+	with open(pJoin(__neoMetaModel__._omfDir, 'static', 'examples', 'weather', 'asos-cho-2017-temperature.csv'), newline='') as f:
+		# Like the live service, include readings from the start day up to, but not including, the end day.
+		rows = [row for row in csv.reader(f) if start <= row[1] < end]
+	return 'station,valid,tmpf\n' + ''.join(','.join(row) + '\n' for row in rows)
+
 @neoMetaModel_test_setup
 def _tests():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
+	""" Run the example with a stored ASOS download in place of the live one, so the test runs offline. The live download is not tested.
+	The CSSS solver needs the optional cvxpy package. Without it the test prints that it was skipped. """
+	try:
+		import cvxpy
+	except ImportError:
+		print('SKIPPED solarDisagg test: the CSSS solver needs the optional cvxpy package, which is not installed.')
+		return
+	from unittest.mock import patch
+	from omf.models import solarDisagg as model
 	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
 	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass
+	shutil.rmtree(modelLoc, ignore_errors=True)
 	# Create New.
 	new(modelLoc)
 	# Pre-run.
 	__neoMetaModel__.renderAndShow(modelLoc)
-	# # Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# # Show the output.
+	# Run the model.
+	with patch.object(model, 'pullAsosRevised', side_effect=_storedAsos):
+		__neoMetaModel__.runForeground(modelLoc)
+	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		outData = json.load(f)
+	assert outData['meterNames'] == ['House 1', 'House 2', 'House 3'] and len(outData['meterJSON']) == 3, 'Each home has its own chart.'
+	assert len(json.loads(outData['graphWeatherJSON'])[0]['y']) == 90 * 24 * 4, 'The weather covers every 15-minute interval.'
+	for chart in outData['meterJSON']:
+		net, consumption, solar = [np.array(trace['y'], dtype=float) for trace in json.loads(chart['data'])]
+		# The solver's constraints: solar is generation (at most 0) and at most the home's net load.
+		assert len(solar) == 90 * 24 * 4 and np.isfinite(solar).all() and solar.max() <= 1e-6 and (solar - net).max() <= 1e-6
+		np.testing.assert_allclose(consumption + solar, net, atol=1e-9)
 
 if __name__ == '__main__':
 	_tests()

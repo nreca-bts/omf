@@ -12,8 +12,7 @@ PY_BIN_NAME = 'python3'
 
 # Modules whose _tests() the full suite leaves out on every platform, each with its reason:
 # - forecastLoad: its backtest and Peak Likelihood tests need TensorFlow, from the optional ml extra, which CI does not install.
-# - solarDisagg: its test downloads ASOS weather from the Iowa Environmental Mesonet, which is not reliably reachable from CI.
-IGNORE_FILES = ['omf.models.forecastLoad', 'omf.models.solarDisagg']
+IGNORE_FILES = ['omf.models.forecastLoad']
 
 if platform.system()=='Windows':
 	NO_WINDOWS_SUPPORT = ['omf.solvers.gridlabd.cymeToGridlab', 'omf.models.rfCoverage', 'omf.models.solarEngineering', 'omf.models.phaseBalance', 'omf.solvers.distNetViz', 'omf.models.networkStructure', 'omf.models.smartSwitching'] # some tests are very finicky on windows
