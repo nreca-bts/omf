@@ -9,17 +9,17 @@
 		body {margin:0; padding:0 1rem; color:#222; font:16px/1.5 Helvetica,Arial,sans-serif}
 		a {color:#216e46; text-decoration:none}
 		a:hover, a:focus-visible {color:#155333; text-decoration:underline}
-		header, main, #model-catalog {max-width:1080px; margin:auto}
-		header, nav, #brand {display:flex; align-items:center; gap:1rem}
-		header {justify-content:space-between; padding:1.25rem 0; border-bottom:1px solid #d3dfda}
-		#brand {font-size:1.25rem; font-weight:bold; line-height:1.15; color:#18362e}
-		main {display:grid; grid-template-columns:minmax(0,1fr) 360px; align-items:start; gap:5%; margin-top:3rem}
-		#login {grid-column:2; grid-row:1; background:#f0f6f3; padding:1.75rem; border-radius:10px}
-		#loginTitle {color:#18362e; margin:0 0 1rem; font-size:1.5rem}
-		#loginLinks {display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; margin-top:1.25rem; font-size:.95rem}
-		#loginLinks button {background:none; color:#216e46; padding:0; border:0; font-weight:normal}
+		main, #model-catalog, footer {max-width:1024px; margin:auto}
+		main {display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:center; text-align:center}
+		#gridIllustration {width:100%; max-width:clamp(380px, 52vh, 500px); height:auto; justify-self:center}
+		#loginTitle {margin:0 0 1.5rem; font-size:clamp(1.65rem, 3.1vw, 2rem); line-height:1.25}
+		#loginLinks, nav {display:flex; justify-content:center; flex-wrap:wrap; gap:0 1.25rem}
+		#loginLinks {margin-top:.5rem}
+		#loginLinks button {background:none; color:#216e46; padding:.5rem 0; border:0; font-weight:normal}
 		#loginLinks button:hover {text-decoration:underline}
-		#browseModels {display:inline-block; font-weight:bold; margin-top:1rem}
+		nav {font-size:clamp(.875rem, 1.7vw, 1.125rem); column-gap:clamp(.65rem, 2vw, 1.5rem)}
+		nav a {padding:.5rem 0}
+		nav a span {font-family:"DejaVu Sans", "Segoe UI Symbol", sans-serif}
 		form#loginForm {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px 0; max-width:320px; margin:0 auto}
 		input[type='text'], input[type='password'], button {box-sizing:border-box; padding:10px 12px; border:1px solid #8796a3; border-radius:6px; font:inherit}
 		input[type='text'], input[type='password'] {width:100%}
@@ -28,37 +28,40 @@
 		input:focus-visible, button:focus-visible {outline:2px solid #216e46; outline-offset:2px}
 		label#remember {display:flex; align-items:center; gap:8px; color:#555; cursor:pointer}
 		label#remember input {width:18px; height:18px; margin:0; accent-color:#216e46}
-		#model-catalog {margin:2rem auto 4rem; font-size:1rem; overflow-wrap:anywhere}
+		#model-catalog {margin:0 auto 3rem; font-size:1rem; overflow-wrap:anywhere}
 		#model-catalog h2 {margin:3rem 0 1rem; font-size:1.5rem; line-height:1.25}
-		#model-catalog h4 {margin:1.5rem 0 .25rem; font-size:1.125rem; line-height:1.25}
+		#model-catalog h2:first-child {margin:2rem 0 0}
+		#model-catalog h4 {margin:1.25rem 0 .25rem; font-size:1.125rem; line-height:1.25}
 		#model-catalog p {margin:0 0 .75rem}
-		#model-catalog img {display:block; box-sizing:border-box; width:100%; height:auto; aspect-ratio:4/3; padding:.5rem; border:1px solid #d7e0e5; border-radius:6px; background:#eef4f7; object-fit:contain}
-		#model-catalog a:hover img {border-color:#155333}
+		#model-catalog img {display:block; box-sizing:border-box; width:100%; height:auto; aspect-ratio:4/3; border:1px solid #d7e0e5; border-radius:6px; object-fit:contain}
+		#model-catalog a:is(:hover, :focus-visible) img {border-color:#216e46}
+		#model-catalog hr {width:100%; margin:2rem 0 1rem; border:0; border-top:1px solid #d7e0e5}
 		#model-catalog table {width:100%; table-layout:fixed; border-collapse:collapse; font:inherit}
 		#model-catalog th, #model-catalog td {padding:.6rem .75rem; border-bottom:1px solid #d7e0e5; text-align:left; vertical-align:top}
 		#model-catalog th {background:#eef4f7}
 		#model-catalog th:first-child {width:10rem}
 		@media (width > 760px) {
 			/* Each README example renders as a heading, description and linked screenshot. */
-			#model-catalog {display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:1rem; grid-auto-flow:dense}
-			#model-catalog > :is(h2, table) {grid-column:1 / -1}
-			#model-catalog > :is(h4, p) {grid-column:1}
+			#model-catalog {display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:1.5rem; grid-auto-flow:dense}
+			#model-catalog > * {grid-column:1 / -1}
+			#model-catalog > :is(h4, h4 + p, h4 + p + p) {grid-column:1}
 			#model-catalog > h4:nth-of-type(even),
 			#model-catalog > h4:nth-of-type(even) + p,
 			#model-catalog > h4:nth-of-type(even) + p + p {grid-column:2}
 		}
 		@media (max-width:760px) {
-			header {flex-direction:column; gap:.75rem}
-			nav {flex-wrap:wrap; justify-content:center; font-size:.9rem}
-			main {display:flex; flex-direction:column; align-items:stretch; gap:2rem; margin-top:1.5rem}
-			#login {align-self:center; width:100%; max-width:380px; padding:1.25rem; box-sizing:border-box}
-			h1 {font-size:1.65rem}
+			main {display:block; padding-top:2rem}
+			#gridIllustration {display:none}
+			nav {margin-top:1rem}
 			#model-catalog table, #model-catalog tbody, #model-catalog tr, #model-catalog td {display:block}
 			#model-catalog thead {display:none}
 			#model-catalog tr {padding:.75rem 0; border-bottom:1px solid #d7e0e5}
 			#model-catalog td {padding:0; border:0}
 			#model-catalog td:nth-child(3)::before {content:'Inputs: '; font-weight:bold}
 			#model-catalog td:nth-child(4)::before {content:'Outputs: '; font-weight:bold}
+		}
+		@media (max-width:380px) {
+			nav a span {display:none}
 		}
 	</style>
 	<link rel='stylesheet' href='/static/css/featuredModels.css'>
@@ -105,39 +108,36 @@
 	</script>
 </head>
 <body>
-	<header>
-		<div id="brand"><img src="/static/images/gridAbstract.png" width="58" height="58" alt="">Open Modeling Framework</div>
-		<nav aria-label="Resources">
-			<a id="docsEntry" href="/docs/">Documentation</a>
-			<a id="discussionEntry" href="https://groups.google.com/forum/#!forum/open-modeling-framework-forum">Discussion</a>
-			<a id="developerEntry" href="https://github.com/dpinney/omf">Development</a>
-		</nav>
-	</header>
 	<main>
+		<img id="gridIllustration" src="/static/images/gridAbstract.png" width="860" height="860" alt="">
 		<section id="login" aria-labelledby="loginTitle">
-			<h2 id="loginTitle">Sign in to OMF</h2>
+			<h1 id="loginTitle">Open Modeling Framework</h1>
 			<form id='loginForm' name='loginForm' method='POST' action='login'>
 				<input type='hidden' name='_csrf_token' value='{{ csrf_token() }}' />
 				<input type='hidden' id='next' name='next' value='{{ next }}' />
 				<input type='text' aria-label='Email' autocomplete='username' placeholder='Email' name='username' id='username' required autofocus>
 				<input type='password' aria-label='Password' autocomplete='current-password' placeholder='Password' name='password' id='password'>
-				<button type='submit'>Sign in</button>
-				<label id='remember'>Remember me <input name="remember" type='checkbox' checked></label>
+				<button type='submit'>Login</button>
+				<label id='remember'>Remember Me <input name="remember" type='checkbox' checked></label>
 			</form>
 			<div id="loginLinks">
-				<button type="button" id="forgotpwd" onclick="forgotPassword()">Forgot password?</button>
-				<button type="button" id="requestAccess" onclick="newAccount()">Create account</button>
+				<button type="button" id="forgotpwd" onclick="forgotPassword()">Forgot Password?</button>
+				<button type="button" id="requestAccess" onclick="newAccount()">Create Account?</button>
 			</div>
 		</section>
-		<div>
-			{% include 'featuredModels.html' %}
-			{% if model_catalog %}<a id="browseModels" href="#model-catalog">Browse the full catalog &darr;</a>{% endif %}
-		</div>
+		<nav aria-label="Resources">
+			<a id="docsEntry" href="/docs/"><span aria-hidden="true">✑</span> Documentation</a>
+			<a id="discussionEntry" href="https://groups.google.com/forum/#!forum/open-modeling-framework-forum"><span aria-hidden="true">✉</span> Discussion</a>
+			<a id="developerEntry" href="https://github.com/dpinney/omf"><span aria-hidden="true">∯</span> Development</a>
+		</nav>
 	</main>
 	{% if model_catalog %}
 		<section id='model-catalog' aria-label='OMF model catalog'>
 			{{ model_catalog | safe }}
 		</section>
 	{% endif %}
+	<footer>
+		{% include 'featuredModels.html' %}
+	</footer>
 </body>
 </html>
