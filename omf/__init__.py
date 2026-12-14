@@ -18,6 +18,10 @@ with _warnings.catch_warnings():
 	_warnings.filterwarnings('ignore', 'Unable to import Axes3D', UserWarning)
 	import matplotlib.projections as _projections
 
+# Old module names, such as omf.feeder, give the current module with a DeprecationWarning. See omf/_aliases.py.
+from omf import _aliases
+__getattr__ = _aliases.packageGetattr(__name__)
+
 # OMF module imports
 from omf import runAllTests
 from omf import omfStats

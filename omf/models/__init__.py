@@ -3,6 +3,12 @@ Register OMF grid-technology analysis models for the web application and command
 tooling.
 """
 
+from omf._aliases import packageGetattr as _packageGetattr
+
+# Old model module names, such as omf.models.faultAnalysis, give the host model with a DeprecationWarning.
+# They are not model types: MODELS lists only the modules imported below.
+__getattr__ = _packageGetattr(__name__)
+
 from omf.models import rfCoverage
 from omf.models import phaseBalance
 from omf.models import networkStructure

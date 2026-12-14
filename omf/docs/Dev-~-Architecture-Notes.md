@@ -80,6 +80,8 @@ Import mapping and feeder tools with `from omf.solvers import geo, distNetViz, a
 
 Import GridLAB-D helpers with `from omf.solvers.gridlabd import feeder`. The same package contains `milToGridlab`, `cymeToGridlab`, `loadModeling`, `loadModelingAmi`, `loadModelingScada`, `cosim` and `cyberAttack`. For the other solver packages, use imports such as `from omf.solvers import weather`. Test discovery runs each package once. Run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting.
 
+Old import paths still work until they are removed after the first tagged OMF release. `import omf.feeder`, `from omf import weather`, `omf.geo` and the other modules that moved into `omf.solvers` give the module at its new path, with a `DeprecationWarning` that names it. The same applies to the module names of merged model types, such as `omf.models.faultAnalysis` (now `omf.models.voltageDrop`) and `omf.models.gridlabMulti` (now `omf.models.solarEngineering`, whose `newComparison()` creates the two-feeder comparison). `omf/_aliases.py` lists every old name. The aliases are not files, so test discovery, `omf.models.MODELS` and the New Model menu do not list them. Update scripts to the new paths.
+
 **/omf/scratch/** - Prototypes and tests for future development.
 
 **/omf/data/** - The main OMF data store. Feeders, users, weather, saved model results, etc., etc. Each data objects is typically a .json file.
