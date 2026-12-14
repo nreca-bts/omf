@@ -1760,8 +1760,9 @@ def _marker_state(path):
 		fresh = time.time() - info.st_mtime < _MARKER_GRACE_SECONDS
 		return _Marker('starting' if fresh else 'stale', None, identity)
 	pid = abs(number)
-	# 0 and 1 (init) never name a job.
-	if pid > 1:
+	# 0 and 1 (init) never name a job, and process IDs are 32-bit signed numbers: os.kill and psutil raise
+	# OverflowError for a larger one.
+	if 1 < pid < 2 ** 31:
 		alive, started = _process_start(pid)
 		if alive and (started is None or started <= info.st_mtime + _MARKER_START_TOLERANCE_SECONDS):
 			return _Marker('foreground' if number < 0 else 'live', pid, identity)

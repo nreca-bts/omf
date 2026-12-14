@@ -233,6 +233,14 @@ class MarkerStateTests(unittest.TestCase):
                 self.marker.write_text(token)
                 self.assertEqual(self.state(), 'stale')
 
+    def test_a_number_beyond_the_pid_range_is_stale_without_proc(self):
+        self.marker.write_text('9999999999')
+        # Elsewhere than Linux the check falls back to os.kill(pid, 0), which cannot take this number.
+        for platform in (sys.platform, 'darwin'):
+            with self.subTest(platform=platform), patch.object(web.sys, 'platform', platform), \
+                    patch.object(web, 'psutil', None):
+                self.assertEqual(self.state(), 'stale')
+
     @unittest.skipUnless(PROC or web.psutil, 'Process start times need /proc or psutil.')
     def test_a_pid_reused_by_a_later_process_is_stale(self):
         worker = sleeping_process(self)
