@@ -47,8 +47,9 @@ class ControlMappingTests(unittest.TestCase):
     def test_default_conversion_has_no_controls(self):
         lines = _convert(load_controlled_ieee13('REMOTE_NODE')['tree'])
         self.assertFalse([line for line in lines if 'regcontrol' in line or 'capcontrol' in line or 'maxcontroliter' in line])
-        # The 675 bank starts open, so the default snapshot leaves it out, and the closed 611 capacitor stays in.
-        self.assertEqual([line.split()[1] for line in lines if 'object=capacitor.' in line], ['object=capacitor.Cap611_C'])
+        # The 675 bank starts open, so the default snapshot leaves it out, and the closed 611 and 652 capacitors stay in.
+        self.assertEqual([line.split()[1] for line in lines if 'object=capacitor.' in line],
+                         ['object=capacitor.Cap611_C', 'object=capacitor.Cap652_A'])
 
     def test_remote_node_regulator_and_volt_capacitors(self):
         lines = _convert(load_controlled_ieee13('REMOTE_NODE')['tree'], controls=True)
@@ -159,9 +160,10 @@ class ControlEngineTests(unittest.TestCase):
                 apart = max(abs(gld['taps'][p] - dss['taps'][p]) for p in 'ABC')
                 self.assertLessEqual(apart, 1, (gld['taps'], dss['taps']))
                 self.assertEqual(gld['switches'], dss['switches'])
-                # Both capacitors must have switched, so the case exercises each set point.
+                # Cap675 and Cap611 must have switched, so the case exercises each set point.
                 self.assertEqual({p: gld['switches']['Cap675', p] for p in 'ABC'}, dict.fromkeys('ABC', 'CLOSED'))
                 self.assertEqual(gld['switches']['Cap611', 'C'], 'OPEN')
+                self.assertEqual(gld['switches']['Cap652', 'A'], 'CLOSED')  # Inside its band, so it holds.
                 self.assertAlmostEqual(gld['kw'], dss['kw'], delta=.01 * gld['kw'])
                 self.assertSetEqual(set(gld['volts']), set(dss['volts']))
                 tolerance = .01 + STEP * apart

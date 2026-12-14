@@ -94,8 +94,11 @@ def load_controlled_ieee13(control):
     phase). The shunt capacitors the GLM writes as constant impedance (Load675: 200 kvar per phase; Load611: 100 kvar
     on C, the same file's 600 kvar three-phase and 100 kvar capacitors) become
     capacitor objects in VOLT control. The 675 bank starts open with set points above anything the regulator allows,
-    so it must close; the 611 capacitor starts closed with set points below that, so it must open. The set points are
-    test values chosen to make each switching decision unambiguous, not utility settings.
+    so it must close; the 611 capacitor starts closed with set points below that, so it must open. A third, Cap652
+    (a test addition of 1 kvar on Load652's phase A, small enough to leave every tap where it settles without it), starts
+    closed with set points well either side of its voltage, so it must hold: between its set points neither engine
+    switches a capacitor, and swapping ON and OFF in the mapping would make OpenDSS switch it back and forth. The set
+    points are test values chosen to make each switching decision unambiguous, not utility settings.
     """
     tree = feeder.parse(str(STATIC / 'examples/feeders/ieee-13-loaded.glm'))
     omd = {'tree': {str(k): v for k, v in tree.items()}, 'attachments': {}}
@@ -122,6 +125,9 @@ def load_controlled_ieee13(control):
                                     switchB='OPEN', switchC='OPEN', voltage_set_low='2600', voltage_set_high='2700'))
     feeder.insert(omd['tree'], dict(common, name='Cap611', parent='Load611', phases='CN', phases_connected='CN', pt_phase='C',
                                     capacitor_C='100 kVAr', switchC='CLOSED', voltage_set_low='1900', voltage_set_high='2000'))
+    # Load652 settles between 2250 V and 2380 V in all three cases on GridLAB-D 4.0 and 6.0.
+    feeder.insert(omd['tree'], dict(common, name='Cap652', parent='Load652', phases='AN', phases_connected='AN', pt_phase='A',
+                                    capacitor_A='1 kVAr', switchA='CLOSED', voltage_set_low='2050', voltage_set_high='2550'))
     return omd
 
 
