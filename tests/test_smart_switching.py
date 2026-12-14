@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -172,7 +173,7 @@ New Annual Interval started at 2024-12-31 00:00:00
     def test_distribution_charts_follow_gridlabd_event_parameters(self):
         # Analytical medians for symmetric laws, the exponential rate, and known shape/scale pairs.
         cases = [('UNIFORM', 3, 7, 5), ('NORMAL', 10, 2, 10), ('LOGNORMAL', 1, 2, np.e),
-                 ('BETA', 2, 2, .5), ('TRIANGLE', 3, 7, 5), ('GAMMA', 1, 5, 5*np.log(2)),
+                 ('TRIANGLE', 3, 7, 5), ('GAMMA', 1, 5, 5*np.log(2)),
                  ('WEIBULL', 5, 2, 5*np.sqrt(np.log(2))), ('EXPONENTIAL', 3.858e-7, 0, np.log(2)/3.858e-7)]
         for dist, first, second, median in cases:
             with self.subTest(dist=dist):
@@ -183,6 +184,94 @@ New Annual Interval started at 2024-12-31 00:00:00
         pareto = model.distributiongraph('PARETO', 3, 2, 'Restoration')
         self.assertGreater(min(pareto.x), 3)
         np.testing.assert_allclose(pareto.y, 18 / np.asarray(pareto.x)**3)
-        bernoulli = model.distributiongraph('BERNOULLI', .25, 0, 'Failure')
-        self.assertEqual(list(bernoulli.x), [0, 1])
-        self.assertEqual(list(bernoulli.y), [.75, .25])
+
+    def test_bernoulli_and_beta_are_not_event_distributions(self):
+        # Draws of 0 to 1 s made a fault every second: OpenDSS stopped at 100,000
+        # events and GridLAB-D ran away. Neither is offered for failure or restoration.
+        for dist in ('BERNOULLI', 'BETA'):
+            with self.subTest(dist=dist):
+                with self.assertRaisesRegex(ValueError, 'Unknown event distribution'):
+                    model._distribution(dist, .5, .5)
+                with self.assertRaisesRegex(ValueError, 'Unknown event distribution'):
+                    model.distributiongraph(dist, 2, 2, 'Restoration')
+        page = Path(model.__file__).with_suffix('.html').read_text()
+        offered = re.findall(r'<option value="(\w+)" \{% if (\w+)Distribution ==', page)
+        self.assertEqual(sorted(name for name, field in offered if field == 'failure'), sorted(model._DISTRIBUTIONS))
+        self.assertEqual(sorted(name for name, field in offered if field == 'restoration'), sorted(model._DISTRIBUTIONS))
+
+    def test_retired_distribution_stops_before_gridlabd_generates_events(self):
+        with patch.object(model, 'recloserAnalysis') as analysis, \
+                self.assertRaisesRegex(ValueError, 'Unknown event distribution BERNOULLI'):
+            model.valueOfAdditionalRecloser('feeder.glm', None, None, 'True', 'underground_line', 'line',
+                                            'BERNOULLI', '.5', '0', 'PARETO', '1', '1.0002778', '10000',
+                                            1, 1, 1, '2000-01-01 0:00:00', 'TLG', 60)
+        analysis.assert_not_called()
+
+    def test_retired_distributions_map_to_each_inputs_defaults(self):
+        inputs = {'failureDistribution': 'BETA', 'failureDistParam1': '2', 'failureDistParam2': '5',
+                  'restorationDistribution': 'BERNOULLI', 'restorationDistParam1': '.3', 'restorationDistParam2': '0'}
+        warnings = model._replaceRetiredDistributions(inputs)
+        self.assertEqual(inputs, {**model._DEFAULT_DISTRIBUTIONS['failureDistribution'],
+                                  **model._DEFAULT_DISTRIBUTIONS['restorationDistribution']})
+        self.assertEqual(len(warnings), 2)
+        self.assertIn('Beta failure distribution', warnings[0])
+        self.assertIn('default Exponential failure distribution with parameters 3.858e-7 and 0.0', warnings[0])
+        self.assertIn('Bernoulli restoration distribution', warnings[1])
+        self.assertIn('default Pareto restoration distribution with parameters 1.0 and 1.0002778', warnings[1])
+        current = {'failureDistribution': 'WEIBULL', 'restorationDistribution': 'GAMMA'}
+        self.assertEqual(model._replaceRetiredDistributions(current), [])
+        self.assertEqual(current, {'failureDistribution': 'WEIBULL', 'restorationDistribution': 'GAMMA'})
+
+
+class SavedRetiredDistributionTests(unittest.TestCase):
+    """A saved study that chose Bernoulli or Beta still opens, runs and says what it ran."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = TemporaryDirectory()
+        cls.modelDir = Path(cls.folder.name, 'test', 'Saved Bernoulli study')
+        model.new(str(cls.modelDir))
+        inputs = json.loads((cls.modelDir / 'allInputData.json').read_text())
+        # The fields a study saved before the retirement could hold.
+        inputs.update(failureDistribution='BERNOULLI', failureDistParam1='0.5', failureDistParam2='0',
+                      restorationDistribution='BETA', restorationDistParam1='2', restorationDistParam2='2')
+        del inputs['reliabilityEngine']  # Older studies predate the engine choice and run GridLAB-D.
+        (cls.modelDir / 'allInputData.json').write_text(json.dumps(inputs))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def render(self):
+        from omf.models import __neoMetaModel__
+        return __neoMetaModel__.renderTemplate(str(self.modelDir))
+
+    def test_open_run_and_show_warnings(self):
+        from omf.models import __neoMetaModel__
+        page = self.render()
+        self.assertIn('id="retiredDistributionWarning"', page)
+        self.assertIn('This saved study uses the Bernoulli failure distribution', page)
+        self.assertIn('This saved study uses the Beta restoration distribution', page)
+        form = page.split('<form')[1].split('</form>')[0]
+        self.assertNotIn('BERNOULLI', form)
+        self.assertNotIn('BETA', form)
+        self.assertIn('<option value="EXPONENTIAL" selected>', page)
+        self.assertIn('<option value="PARETO" selected>', page)
+        for name, value in {**model._DEFAULT_DISTRIBUTIONS['failureDistribution'],
+                            **model._DEFAULT_DISTRIBUTIONS['restorationDistribution']}.items():
+            if 'Param' in name:
+                self.assertIn(f'name="{name}" value="{value}"', page)
+
+        __neoMetaModel__.heavyProcessing(str(self.modelDir), test_mode=True)
+        outputs = json.loads((self.modelDir / 'allOutputData.json').read_text())
+        saved = json.loads((self.modelDir / 'allInputData.json').read_text())
+        self.assertEqual(len(outputs['distributionWarnings']), 2)
+        self.assertGreater(outputs['reliability']['events'], 0)
+        self.assertEqual(saved['failureDistribution'], 'EXPONENTIAL')
+        self.assertEqual(saved['restorationDistParam2'], '1.0002778')
+        self.assertNotIn('stderr', saved)
+        page = self.render()
+        self.assertNotIn('id="retiredDistributionWarning"', page)
+        self.assertIn('id="distributionWarnings"', page)
+        self.assertIn('WARNING: </span>This study used the Bernoulli failure distribution', page)
+        self.assertIn('This run used the default Pareto restoration distribution', page)
