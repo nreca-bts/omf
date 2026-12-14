@@ -69,7 +69,7 @@ Apart from the Lattice Method's use of the Component Type Filter, the filters af
 
 ### Input file formats
 
-**Outage Data (.csv file).** Include a header and one row per outage. The reliability tables need `Start`, `Finish` and `Meters Affected`. The map also needs `Location`. Each outage must finish at or after its start.
+**Outage Data (.csv file).** Include a header and one row per outage. The reliability tables need `Start`, `Finish` and `Meters Affected`. The map also needs `Location`. Each outage must finish at or after its start. Times may end with a UTC offset, such as `Z` or `-05:00`, when every row uses the same offset. The model then uses the clock time as written for dates, years and the study period.
 
 | Column | Required | Format | Used for |
 |---|---|---|---|

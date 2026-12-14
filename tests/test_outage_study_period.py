@@ -84,6 +84,34 @@ class StudyPeriodTests(unittest.TestCase):
         self.assertEqual(empty['reliability']['baseline'], dict(SAIDI=0, SAIFI=0, CAIDI=0, ASAI=1, MAIFI=0))
         self.assertEqual(empty['reliability']['period']['excluded'], 4)
 
+    def test_times_with_utc_offsets_use_their_clock_time(self):
+        # The model accepted ISO times with offsets before the study period existed.
+        rows = [('2023-12-31 23:30:00', 60, 'a'), ('2024-06-01 00:00:00', 30, 'a b')]
+        plain = outages(rows)
+        for offset in ('Z', '-05:00'):
+            with self.subTest(offset=offset):
+                zoned = plain.assign(Start=plain.Start.str.replace(' ', 'T') + offset,
+                    Finish=plain.Finish.str.replace(' ', 'T') + offset)
+                period = (pd.Timestamp('2024-01-01'), pd.Timestamp('2025-01-01'))
+                self.assertEqual(model.stats(zoned, 300, 2, period), model.stats(plain, 300, 2, period))
+                self.assertEqual(model.stats(zoned, 300, 2), model.stats(plain, 300, 2))
+                days = model._dailyOutages(zoned, 300)
+                self.assertEqual(list(days.index), [pd.Timestamp('2023-12-31'), pd.Timestamp('2024-06-01')])
+                self.assertEqual(model._annualReport(days, days, 2, {})['allDays']['recorded']['sustained'], 2)
+        _, out = run(rows, dict(studyStart='2024-01-01'))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp, 'model')
+            model.new(str(folder))
+            saved = json.loads((folder / 'allInputData.json').read_text())
+            saved.update(numberOfCustomers='2', studyStart='2024-01-01')
+            zoned = outages(rows)
+            zoned = zoned.assign(Start=zoned.Start + '+00:00', Finish=zoned.Finish + '+00:00')
+            zoned.to_csv(folder / saved['outageDataFileName'], index=False)
+            with patch.object(geo, 'omdGeoJson', return_value={'features': []}):
+                zonedOut = model.work(str(folder), saved)
+        self.assertEqual(zonedOut['reliability'], out['reliability'])
+        self.assertEqual(out['reliability']['period']['excluded'], 1)
+
     def test_invalid_periods(self):
         starts = pd.Series(pd.to_datetime(['2024-05-01']))
         self.assertEqual(model._studyPeriod(starts, dict(studyStart='2024-05-01', studyEnd='2024-05-01')),

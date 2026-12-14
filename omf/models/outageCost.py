@@ -628,12 +628,15 @@ def _meters(value):
 
 
 def _outageTimes(mc):
-	"""Validate event times even in files without meter data."""
+	"""Validate event times even in files without meter data. Times written with a UTC
+	offset keep their clock time, so their dates and years compare with the study period."""
 	start = pd.to_datetime(mc['Start'])
 	finish = pd.to_datetime(mc['Finish'])
 	seconds = (finish - start).dt.total_seconds()
 	if seconds.isna().any() or (seconds < 0).any():
 		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	if start.dt.tz is not None:
+		start, finish = start.dt.tz_localize(None), finish.dt.tz_localize(None)
 	return start, finish, seconds
 
 
