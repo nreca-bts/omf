@@ -230,8 +230,10 @@ new object=load.z bus1=b phases=3 kv=12.47 kw=1000 kvar=0 model=2'''
                         dict(ders=[1.0]), dict(loads=[])]:
             with self.subTest(options=options), self.assertRaises(ValueError):
                 study.run(**{'loads': [1.0, 1.0], **options})
-        with self.assertRaisesRegex(ValueError, 'InvControl'):
+        with self.assertRaisesRegex(ValueError, 'InvControl and ExpControl'):
             vvo.Study(DER_CIRCUIT + '\nnew object=invcontrol.vv mode=voltvar')
+        with self.assertRaisesRegex(ValueError, 'InvControl and ExpControl'):
+            vvo.Study(DER_CIRCUIT + '\nnew object=expcontrol.e pvsystemlist=[]')
 
 
 class ModelTests(unittest.TestCase):

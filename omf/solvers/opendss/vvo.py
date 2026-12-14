@@ -75,7 +75,7 @@ class Study:
 		ctx = self.ctx = dss.NewContext()
 		ctx.Text.Commands('clear\n' + commands + '\nset mode=snapshot maxiterations=100 maxcontroliter=250 tolerance=0.000001\n')
 		if any(name.lower().startswith(('invcontrol.', 'expcontrol.')) for name in ctx.Circuit.AllElementNames()):
-			raise ValueError('Remove InvControl objects for volt-VAR optimization. The study sets inverter reactive power itself.')
+			raise ValueError('Remove InvControl and ExpControl objects for volt-VAR optimization. The study sets inverter reactive power itself.')
 		self.regulators = self._regulators()
 		self.capacitors = self._capacitors()
 		self.initial = self._read()
