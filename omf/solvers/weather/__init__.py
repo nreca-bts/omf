@@ -12,6 +12,7 @@ import datetime as dt
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, quote
 import requests
+from urllib3.exceptions import ReadTimeoutError
 from dateutil.parser import parse as parse_dt
 from omf import omfDir
 from omf.solvers.gridlabd import feeder
@@ -58,10 +59,12 @@ def pullAsos(year, station, datatype):
 			'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
 			'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]},
 			timeout=ASOS_TIMEOUT_SECONDS)
-	except requests.Timeout:
-		raise RuntimeError(f'The Iowa Environmental Mesonet did not send ASOS data for station {station}, {year}, '
-			f'within {ASOS_TIMEOUT_SECONDS} seconds. Try again later.') from None
 	except requests.RequestException as error:
+		# requests raises Timeout for a stall before the answer starts, but a ConnectionError that wraps urllib3's
+		# ReadTimeoutError for a stall after the answer has started.
+		if isinstance(error, requests.Timeout) or (error.args and isinstance(error.args[0], ReadTimeoutError)):
+			raise RuntimeError(f'The Iowa Environmental Mesonet did not send ASOS data for station {station}, {year}, '
+				f'within {ASOS_TIMEOUT_SECONDS} seconds. Try again later.') from None
 		# Connection refused or reset, DNS failure, or a connection dropped mid-download.
 		raise RuntimeError(f'Unable to download ASOS data for station {station}, {year}, from the Iowa Environmental '
 			f'Mesonet ({type(error).__name__}). Try again later.') from None

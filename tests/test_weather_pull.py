@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from urllib3.exceptions import ReadTimeoutError
+
 from omf.solvers import weather
 from omf.models import weatherPull
 
@@ -53,6 +55,8 @@ ABC,2021-01-01 00:20,123"""
         waited = f'did not send ASOS data for station ABC, 2020, within {weather.ASOS_TIMEOUT_SECONDS} seconds. Try again later.'
         for error, message in [(weather.requests.ReadTimeout('Read timed out.'), waited),
                                (weather.requests.ConnectTimeout('Connect timed out.'), waited),
+                               # How requests reports a stall after the answer has started.
+                               (weather.requests.ConnectionError(ReadTimeoutError(None, None, 'Read timed out.')), waited),
                                (weather.requests.ConnectionError('Connection refused'),
                                 'Unable to download ASOS data for station ABC, 2020, from the Iowa Environmental Mesonet '
                                 '(ConnectionError). Try again later.')]:
@@ -65,6 +69,18 @@ ABC,2021-01-01 00:20,123"""
 
     def test_asos_download_from_a_stalled_server_stops(self):
         # A local server that accepts the connection and never answers stands in for a stalled Mesonet server.
+        error = self.pull_from_stalled_server(b'')
+        self.assertIn('within 0.5 seconds', str(error))
+
+    def test_asos_download_that_stalls_mid_answer_reports_the_timeout(self):
+        # The server starts its answer, then stalls. requests reports this as a ConnectionError, not a Timeout.
+        error = self.pull_from_stalled_server(b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000\r\n\r\n'
+                                              b'station,valid,tmpc\nABC,2020-01-01 00:10,5\n')
+        self.assertIn('did not send ASOS data for station ABC, 2020, within 0.5 seconds', str(error))
+
+    def pull_from_stalled_server(self, reply):
+        '''Run pullAsos, its timeout patched to 0.5 s, against a local server that sends reply and then stops answering.
+        Return what pullAsos raised.'''
         listener = socket.create_server(('127.0.0.1', 0))
         listener.settimeout(0.1)
         held, stop = [], threading.Event()
@@ -72,7 +88,12 @@ ABC,2021-01-01 00:20,123"""
         def accept():
             while not stop.is_set():
                 try:
-                    held.append(listener.accept()[0])
+                    connection = listener.accept()[0]
+                    held.append(connection)
+                    if reply:
+                        connection.settimeout(5)
+                        connection.recv(65536)  # The request.
+                        connection.sendall(reply)
                 except OSError:
                     pass
 
@@ -107,7 +128,7 @@ ABC,2021-01-01 00:20,123"""
             worker.join(15)
             self.assertFalse(worker.is_alive(), 'pullAsos was still waiting for the stalled server after 15 seconds.')
         self.assertIsInstance(outcome.get('error'), RuntimeError)
-        self.assertIn('within 0.5 seconds', str(outcome['error']))
+        return outcome['error']
 
     def test_uscrn_feeder_csv_uses_requested_year_for_partial_records(self):
         # Stop just after Feb 28 so the record count cannot identify a leap year.
