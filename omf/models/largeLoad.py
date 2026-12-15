@@ -429,7 +429,8 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 	"""Find the largest load at the candidate bus, and optionally at every primary bus."""
 	feederName, omdPath, dssPath, tree = _feederPaths(modelDir, inputDict)
 	if settings['loadShape'] == 'hourly':
-		text = inputText(modelDir, inputDict, 'loadShapeDataFileName')
+		# The settings hold the default file name for a saved study that lacks it.
+		text = inputText(modelDir, settings, 'loadShapeDataFileName')
 		if not text:
 			raise ValueError('Upload an hourly load shape file, or choose a flat load shape.')
 		shape = _readShape(text)
@@ -612,7 +613,7 @@ def _branchName(net, key):
 
 def _transmissionScreen(modelDir, inputDict, settings, outData):
 	"""Find the largest load at a MATPOWER bus before the first DC N-1 overload."""
-	case = _readCase(modelDir, inputDict)
+	case = _readCase(modelDir, settings)
 	number = settings['transmissionBus']
 	matches = [key for key, row in case['bus'].items() if float(row['bus_i']) == number]
 	if not matches:

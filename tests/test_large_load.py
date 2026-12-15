@@ -469,17 +469,23 @@ class InputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'study')
             assert model.new(path)
-            minimal = {'modelType': 'largeLoad', 'created': '2026-01-01 00:00:00', 'feederName1': 'ieee13',
-                'transmissionCaseDataFileName': 'input_transmissionCase.m'}
+            # No file names either: the defaults name the files new() wrote.
+            minimal = {'modelType': 'largeLoad', 'created': '2026-01-01 00:00:00'}
             Path(path, 'allInputData.json').write_text(json.dumps(minimal))
             lifecycle.runForeground(str(path))
             self.assertFalse(Path(path, 'stderr.txt').exists())
             out = json.loads(Path(path, 'allOutputData.json').read_text())
             self.assertEqual(out['requestedMW'], 1.0)
             self.assertEqual([row['screen'] for row in out['summary']], ['Distribution', 'Transmission N-1'])
+            self.assertAlmostEqual(out['transmission']['limitMW'], 50, delta=out['transmission']['resolutionMW'])
             page = lifecycle.renderTemplate(str(path))
             self.assertIn('Screening summary', page)
             self.assertIn('Transformer reg3', page)
+            # The hourly shape is found under its default file name too.
+            Path(path, 'allInputData.json').write_text(json.dumps(dict(minimal, loadShape='hourly', runTransmission='no')))
+            lifecycle.runForeground(str(path))
+            self.assertFalse(Path(path, 'stderr.txt').exists())
+            self.assertEqual(len(json.loads(Path(path, 'allOutputData.json').read_text())['distribution']['hours']), 2)
 
     def test_page_escapes_feeder_names(self):
         with tempfile.TemporaryDirectory() as folder:
