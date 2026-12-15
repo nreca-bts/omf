@@ -292,12 +292,14 @@ class EngineInputTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
 class EngineComparisonTests(unittest.TestCase):
-    """Run both engines over the same period and require these largest differences, as a share of the GridLAB-D series' largest
-    magnitude: head-end real power 1%; losses 2%; PV real power 0.5%; triplex meter minimum, mean and maximum voltage and the measured
-    node voltage 0.5%. The substation power factor gets 0.05 and the spread (StdDev) of meter voltages 0.25 V, absolute: the power factor
-    swings as the net power crosses zero, and the spread is a small number. Climate readings agree within 0.01 in their units. GridLAB-D
-    solves the feeder and OpenDSS its conversion with the same loads, PV and swing voltages, so what is left is the converter, the time
-    steps (below) and each solver's convergence."""
+    """Run both engines over the same period and compare the largest differences, as a share of the GridLAB-D series' largest
+    magnitude. By default check() requires: head-end real power 1%; losses 2%; PV real power 0.5%; triplex meter minimum, mean and
+    maximum voltage 0.5%; and the measured node voltage 0.5% when GridLAB-D records one, which only a feeder with a volt_var_control
+    does (none of the runs that call check() has one). The substation power factor gets 0.05 and the spread (StdDev) of meter voltages
+    0.25 V, absolute: the power factor swings as the net power crosses zero, and the spread is a small number. Climate readings agree
+    within 0.01 in their units. The hourly example widens some of these limits, and the saved-controls test does not call check() and
+    compares only the PV and the mean meter voltage; each test says why. GridLAB-D solves the feeder and OpenDSS its conversion with the
+    same loads, PV and swing voltages, so what is left is the converter, the time steps (below) and each solver's convergence."""
     TOLERANCES = {'Head-end real power (W)': 0.01, 'Losses (W)': 0.02, 'PV real power (W)': 0.005, 'Min meter voltage (V)': 0.005,
         'Mean meter voltage (V)': 0.005, 'Max meter voltage (V)': 0.005, 'Measured node voltage (V)': 0.005}
 

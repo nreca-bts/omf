@@ -185,7 +185,21 @@ Systematic differences:
 - **DG series.** See Outputs: GridLAB-D's page series is apparent power for PWM inverters.
 - **Not explained.** On the example, night-time losses differ by about 0.3 kW of 3 kW (10%). Most of the gap is in overhead lines. Head-end power still agrees within 0.3 kW. On Orville Tree Pond, losses agree within 0.04%.
 
-The tests require: head-end power within 1% of peak, losses 2%, PV 0.5%, meter and measured node voltages 0.5%, power factor 0.05 and voltage spread 0.25 V. The hourly example allows 6% on head-end power and 10% on losses for the PV meter gap. Its PV and pre-dawn head-end power must still agree. Both held example runs record GridLAB-D's PV meter and require the head-end difference at every step to equal the PV meter gap within 30% of the gap plus 0.2% of peak; the 30% allows for the losses and voltage-dependent loads the gap also moves.
+The tests require these largest differences, as a share of the GridLAB-D series' peak; the power factor and the spread are absolute:
+
+| Quantity | Example, held, 1-minute steps | Example, held, hourly | Example, saved controls | Orville Tree Pond |
+|---|---|---|---|---|
+| Head-end real power | 1% | 6% | Not compared | 1% |
+| Losses | 2% | 10% | Not compared | 2% |
+| PV real power | 0.5% | 0.5% | 0.5% | 0.5% |
+| Substation power factor | 0.05 | 0.2 | Not compared | 0.05 |
+| Minimum meter voltage | 0.5% | 0.5% | Not compared | 0.5% |
+| Mean meter voltage | 0.5% | 0.5% | 5% | 0.5% |
+| Maximum meter voltage | 0.5% | 1% | Not compared | 0.5% |
+| Meter voltage spread, StdDev | 0.25 V | 0.5 V | Not compared | 0.25 V |
+| Climate readings, in their units | 0.01 | 0.01 | Not compared | 0.01 |
+
+In the hourly example, the wider limits on head-end power and losses allow for the PV meter gap, and the power factor limit allows for 07:00, when the net power is near zero and the power factor moves most for the same difference in power. Its head-end power in each of the first five hours, before sunrise, must still agree within 0.1% of GridLAB-D's value. Both held example runs record GridLAB-D's PV meter and require the head-end difference at every step to equal the PV meter gap within 30% of the gap plus 0.2% of peak; the 30% allows for the losses and voltage-dependent loads the gap also moves. The 1-minute run also requires the regulator and capacitor states to match. With the saved controls, GridLAB-D moves the regulator taps and OpenDSS holds them, so that test compares only the PV and the mean meter voltage. It also requires OpenDSS's taps to stay fixed, GridLAB-D's to differ from them, and the OpenDSS notes to say that the volt_var_control is not modeled. The tests also allow 0.5% on the measured node voltage, but only a feeder with a volt_var_control records one: the saved-controls run, which does not compare it.
 
 ## Assumptions and Limitations
 
