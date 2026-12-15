@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 import opendssdirect as dss
@@ -434,3 +435,18 @@ class QualityTests(TestCase):
         out = model.work(self.folder, dict(SAVED_INPUTS, studyBuses='735', pccBuses='735, 742'))
         self.assertEqual([(r['bus'], round(r['kv'], 6), r['table']) for r in out['pcc']], [('735', 4.8, 'Table 2'), ('742', 4.8, 'Table 2')])
         self.assertEqual(out['pcc'][1]['band'], '100 to 1000')
+
+    def test_voltage_base_copy_is_cleared(self):
+        # Dropping an OpenDSS context does not free its circuit, so the copy that gives the voltage bases would otherwise
+        # keep a second circuit in memory for the rest of the process after every run.
+        contexts, create = [], model.dss.NewContext
+        def record():
+            contexts.append(create())
+            return contexts[-1]
+        tree = json.loads((self.folder/'ieee37.dss.omd').read_text())['tree']
+        with patch.object(model.dss, 'NewContext', record):
+            kv = model._voltageBases(circuit_commands(tree), self.folder)
+        self.assertAlmostEqual(kv['735'], 4.8)
+        self.assertAlmostEqual(kv['sourcebus'], 230)
+        (ctx,) = contexts
+        self.assertEqual(ctx.Basic.NumCircuits(), 0)

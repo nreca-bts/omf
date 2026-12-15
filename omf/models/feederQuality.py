@@ -576,15 +576,17 @@ def _circuit(commands, scratch):
 def _voltageBases(commands, scratch):
 	"""Line-to-line kV base of each bus, or None. The bases set the IEEE 519 voltage class of each bus and PCC and the
 	nominal voltage at each device. They come from a separate copy of the circuit: run in the solving circuit,
-	calcvoltagebases changes how the snapshot solutions after each harmonic solution converge (3 iterations instead of 4
-	on IEEE 37). That moves the harmonic voltages and fault currents within the solver tolerance, by up to 4e-4 of their
-	values on IEEE 37, so a study saved before multi-bus screening would not repeat its results."""
+	calcvoltagebases changes how later snapshot solutions converge (on IEEE 37, those after each harmonic solution take 3
+	iterations instead of 4). That moves the harmonic voltages and fault currents within the solver tolerance, by up to
+	4.3e-4 of their values on IEEE 37, so a study saved before multi-bus screening would not repeat its results."""
 	ctx = _circuit(commands, scratch)
 	ctx.Text.Command('calcvoltagebases')
 	kv = {}
 	for name in ctx.Circuit.AllBusNames():
 		ctx.Circuit.SetActiveBus(name)
 		kv[_bus(name)] = ctx.Bus.kVBase() * math.sqrt(3) if ctx.Bus.kVBase() > 0 else None
+	# Dropping an OpenDSS context does not free its circuit, so clear the copy.
+	ctx.Text.Command('clear')
 	return kv
 
 
