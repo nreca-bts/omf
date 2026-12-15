@@ -298,8 +298,9 @@ class EngineComparisonTests(unittest.TestCase):
     does (none of the runs that call check() has one). The substation power factor gets 0.05 and the spread (StdDev) of meter voltages
     0.25 V, absolute: the power factor swings as the net power crosses zero, and the spread is a small number. Climate readings agree
     within 0.01 in their units. The hourly example widens some of these limits, and the saved-controls test does not call check() and
-    compares only the PV and the mean meter voltage; each test says why. GridLAB-D solves the feeder and OpenDSS its conversion with the
-    same loads, PV and swing voltages, so what is left is the converter, the time steps (below) and each solver's convergence."""
+    compares only the PV and the mean meter voltage, because GridLAB-D moves the taps that OpenDSS holds; see those tests. GridLAB-D
+    solves the feeder and OpenDSS its conversion with the same loads, PV and swing voltages, so what is left is the converter, the time
+    steps (below) and each solver's convergence."""
     TOLERANCES = {'Head-end real power (W)': 0.01, 'Losses (W)': 0.02, 'PV real power (W)': 0.005, 'Min meter voltage (V)': 0.005,
         'Mean meter voltage (V)': 0.005, 'Max meter voltage (V)': 0.005, 'Measured node voltage (V)': 0.005}
 
