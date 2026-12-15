@@ -90,8 +90,11 @@ def _csvPath(modelDir, inputs, key, label):
 def _readSeries(path, label, zone):
 	''' Read a CSV of timestamps (first column) and numbers (second column) into a float Series on naive local time.
 	Blank, NaN, NULL and M values are missing (CalTRACK 2.2.1.3). Timestamps with a UTC offset are converted to zone. '''
-	with open(path, encoding='utf-8-sig', errors='replace', newline='') as stream:
-		rows = [(number, row) for number, row in enumerate(csv.reader(stream), 1) if any(cell.strip() for cell in row)]
+	try:
+		with open(path, encoding='utf-8-sig', errors='replace', newline='') as stream:
+			rows = [(number, row) for number, row in enumerate(csv.reader(stream), 1) if any(cell.strip() for cell in row)]
+	except csv.Error as error:
+		raise ValueError(f'The {label} file is not a readable CSV file: {error}.') from None
 	if rows and _isHeader(rows[0][1]):
 		rows = rows[1:]
 	if len(rows) < 2:

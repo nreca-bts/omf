@@ -309,6 +309,7 @@ class InputTests(unittest.TestCase):
             (good[:1], 'needs a row for each timestamp'),
             (['timestamp,kWh'] + [f'2022-01-01 00:{m:02d},1' for m in range(0, 60, 15)], 'less than an hour apart'),
             (['timestamp,kWh'] + [f'2022-01-01 {h:02d}:00,1' for h in range(0, 24, 3)], '3 hours apart'),
+            (good[:3] + ['2022-01-03,' + '1' * 200000] + good[4:], 'meter file is not a readable CSV file: field larger than field limit'),
         ]
         for lines, message in cases:
             with self.subTest(message=message):
