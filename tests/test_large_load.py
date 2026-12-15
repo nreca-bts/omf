@@ -397,14 +397,15 @@ class DistributionTests(unittest.TestCase):
                 path = Path(folder, 'study')
                 assert model.new(path)
                 values = json.loads(Path(path, 'allInputData.json').read_text())
-                _, _, dssPath, tree = model._feederPaths(str(path), values)
-                circuit = model._Feeder(dssPath, tree, 0.95, 1.05)
+                _, _, commands, tree = model._feederPaths(str(path), values)
+                circuit = model._Feeder(commands, tree, 0.95, 1.05, str(path))
                 connection = circuit.connection('611')
                 found = {}
                 for name, (mw, multiplier, share) in cases.items():
                     measured = circuit.solve(connection, 1000 * mw * share, 0.95, multiplier)
-                    dss.RegControls.Name('reg3')
-                    found[name] = (('Undervoltage', '611') in circuit.violations(measured), dss.RegControls.TapNumber())
+                    # The feeder solves in its own OpenDSS engine, so read the tap there.
+                    circuit.ctx.RegControls.Name('reg3')
+                    found[name] = (('Undervoltage', '611') in circuit.violations(measured), circuit.ctx.RegControls.TapNumber())
         finally:
             os.chdir(cwd)
         self.assertTrue(found['offFrontier'][0])
