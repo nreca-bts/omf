@@ -25,7 +25,7 @@ def metadata(fileUnderObject):
 	The argument fileUnderObject should always be __file__.'''
 	fileName = os.path.basename(fileUnderObject)
 	modelName = fileName[0:fileName.rfind('.')]
-	with open(pJoin(_myDir, modelName+".html")) as f:
+	with open(pJoin(_myDir, modelName+".html"), encoding='utf-8') as f:
 		template = _modelTemplateEnvironment.from_string(f.read()) #HTML Template for showing output.
 	return modelName, template
 
@@ -133,10 +133,10 @@ def heavyProcessing(modelDir, test_mode=False):
 		# Always hash the module and template that produced the results.
 		modelType = model.modelName
 		# Record the model version with the results.
-		with open(pJoin(_myDir, modelType+".html")) as f:
+		with open(pJoin(_myDir, modelType+".html"), encoding='utf-8') as f:
 			htmlFile = f.read()
 		currentHtmlHash = hashlib.sha256(htmlFile.encode('utf-8')).hexdigest()
-		with open(pJoin(_myDir, modelType+".py")) as f:
+		with open(pJoin(_myDir, modelType+".py"), encoding='utf-8') as f:
 			pythonFile = f.read()
 		currentPythonHash = hashlib.sha256(pythonFile.encode('utf-8')).hexdigest()
 		outData['htmlHash'] = currentHtmlHash
@@ -248,10 +248,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		modelType, template = model.modelName, model.template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
-		with open(pJoin(_myDir, modelType+".html")) as f:
+		with open(pJoin(_myDir, modelType+".html"), encoding='utf-8') as f:
 			htmlFile = f.read()
 		currentHtmlHash = hashlib.sha256(htmlFile.encode('utf-8')).hexdigest()
-		with open(pJoin(_myDir, modelType+".py")) as f:
+		with open(pJoin(_myDir, modelType+".py"), encoding='utf-8') as f:
 			pythonFile = f.read()
 		currentPythonHash = hashlib.sha256(pythonFile.encode('utf-8')).hexdigest()
 	except IOError:
