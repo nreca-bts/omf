@@ -36,7 +36,7 @@ A saved study that lacks any of these inputs runs with the defaults above.
 
 ### Distribution screen
 
-The model writes the selected feeder to OpenDSS with the OMF converter (`omf.solvers.opendss.dssConvert`), leaving out `export`, `show` and `plot` commands. It compiles the circuit again for every solve, so regulator taps and switched capacitors start from the same state at every size. Regulators and capacitor controls then act as in an OpenDSS snapshot solution.
+The model writes the selected feeder for OpenDSS with the same checked translation as [feederFlexibility](Models-~-feederFlexibility.md#scope-and-checks) and [feederQuality](Models-~-feederQuality.md) (`omf.solvers.opendss.flexibility.circuit_commands`). Only object definitions with inline data, the voltage bases and the base frequency reach OpenDSS. The feeder's other `set` options and its `solve`, `calcvoltagebases`, `export`, `show` and `plot` commands are left out, as the model sets snapshot mode and fills in missing voltage bases itself. A feeder that runs script commands such as `redirect`, `compile` or `save`, reads shape or array data from files, uses user models or trace files, saves shapes or meters, or names a property its OpenDSS object does not have stops the run with a message that names the problem. When OpenDSS rejects a line, the message gives its line number in `largeLoadCircuit.dss` instead of OpenDSS's own text. The model compiles the circuit again for every solve, so regulator taps and switched capacitors start from the same state at every size. Regulators and capacitor controls then act as in an OpenDSS snapshot solution.
 
 The new load is a constant-power load (OpenDSS `model=1`) with `status=fixed`, held at constant power from 0.7 to 1.3 pu. At a three-phase bus it is a three-phase delta load, as a large customer is normally served through its own transformer. At a two-phase bus it is connected line to line, and at a single-phase bus line to neutral. A two-phase bus is assumed to be two phases of a three-phase system, so a split-phase 120/240 V secondary is not supported.
 
@@ -93,7 +93,7 @@ The same search finds the largest load before the first new overload, with all b
 
   The last column appears only when every primary bus is screened. To load the file into another copy of the feeder, use **Edit > Color circuit...** in the circuit editor.
 - **Transmission screen:** the limit and first failing size, a chart of the highest branch loading with all branches in service and after the worst outage against added load, the new overloads at the first failing size and at the requested size, and the result of every outage at the limit.
-- `largeLoadCircuit.dss` is the feeder as written for OpenDSS.
+- `largeLoadCircuit.dss` is the feeder as written for OpenDSS, after the checks above.
 
 ### Assumptions and limitations
 

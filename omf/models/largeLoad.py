@@ -28,6 +28,7 @@ from omf.models.__neoMetaModel__ import *
 from omf.models import transmission as transmissionModel
 from omf.solvers import geo, opendss
 from omf.solvers import transmission as network
+from omf.solvers.opendss import flexibility
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
@@ -72,6 +73,8 @@ _MAX_CHECKED_KV_LN = 34.5 / math.sqrt(3) * 1.001
 _PRIMARY_KV_LN = (1 / math.sqrt(3), _MAX_CHECKED_KV_LN)
 _BUS_NAME = re.compile(r'[^\s"\'\[\]=.,!()]+')
 _NEW_LOAD = 'omf_largeload'
+_CIRCUIT_FILE = 'largeLoadCircuit.dss'
+_UNSOLVED = 'The feeder does not solve in OpenDSS without the added load. Check it in the circuit editor.'
 
 
 def new(modelDir):
@@ -188,17 +191,26 @@ def _readShape(text):
 
 
 class _Feeder:
-	"""One OpenDSS circuit, compiled fresh for every solve so regulator taps and switched capacitors never
-	carry over from another load level."""
+	"""One OpenDSS circuit in a private engine, compiled fresh for every solve so regulator taps and switched capacitors
+	never carry over from another load level. OpenDSS's error text can quote a file it read, so no error passes it on:
+	each names the line of the circuit or the step that failed instead."""
 
-	def __init__(self, dssPath, tree, minVoltage, maxVoltage):
-		self.path = Path(dssPath).resolve()
+	def __init__(self, commands, tree, minVoltage, maxVoltage, folder):
+		self.commands = commands
 		self.minVoltage, self.maxVoltage = minVoltage, maxVoltage
-		self._compile()
-		dss = opendss.dss
-		opendss.runDssCommand('solve', strict=True)
+		self.ctx = dss = opendss._newContext()
+		# Compile line by line once, to name a line OpenDSS rejects. Later solves compile the whole circuit at once.
+		self._run('clear', 'OpenDSS could not start a new circuit.')
+		# The commands use no files. Should OpenDSS write one, it goes to the model folder.
+		dss.Basic.DataPath(str(folder))
+		for number, line in enumerate(commands.split('\n'), 1):
+			pairs = flexibility._parse(line)
+			what = pairs[1][1] if pairs[1][0] == 'object' else pairs[1][0]
+			self._run(line, f'OpenDSS rejected line {number} of {_CIRCUIT_FILE}, {pairs[0][1]} {what}. Check it in the circuit editor.')
+		self._settings()
+		self._run('solve', _UNSOLVED)
 		if not dss.Solution.Converged():
-			raise ValueError('The feeder does not solve in OpenDSS without the added load. Check it in the circuit editor.')
+			raise ValueError(_UNSOLVED)
 		self.bases = {}
 		for bus in dss.Circuit.AllBusNames():
 			dss.Circuit.SetActiveBus(bus)
@@ -219,16 +231,36 @@ class _Feeder:
 		while self.newLoad in self.loadNames:
 			self.newLoad += '_'
 
+	def _run(self, text, problem):
+		"""Run OpenDSS commands. On an error, raise problem without OpenDSS's own message, which stays out of the traceback."""
+		try:
+			self.ctx.Text.Commands(text)
+		except Exception:
+			raise ValueError(problem) from None
+
 	def _compile(self):
-		for command in ('clear', f'set datapath="{self.path.parent}"', f'redirect "{self.path}"', 'set mode=snapshot', 'set year=0'):
-			opendss.runDssCommand(command, strict=True)
-		opendss.fill_voltage_bases(strict=True)
+		self._run('clear\n' + self.commands, f'OpenDSS rejected {_CIRCUIT_FILE}. Check the feeder in the circuit editor.')
+		self._settings()
+
+	def _settings(self):
+		"""Snapshot mode, and each bus's voltage base, as opendss.fill_voltage_bases sets them, in this engine."""
+		dss = self.ctx
+		self._run('set mode=snapshot\nset year=0\nmakebuslist', 'OpenDSS could not set up the snapshot solution.')
+		bases = {}
+		for bus in dss.Circuit.AllBusNames():
+			dss.Circuit.SetActiveBus(bus)
+			if dss.Bus.kVBase() > 0:
+				bases[bus] = dss.Bus.kVBase()
+		if len(bases) < dss.Circuit.NumBuses():
+			self._run('calcvoltagebases', 'OpenDSS could not calculate the voltage bases. Check the feeder\'s voltage bases.')
+			for bus, kv in bases.items():
+				self._run(f'setkvbase bus={opendss.dssConvert._dss_name(bus)} kvln={kv}', 'OpenDSS could not keep a bus voltage base.')
 
 	def connection(self, name):
 		"""How the new load connects at a bus: three-phase delta, single-phase line to line, or line to neutral."""
-		dss = opendss.dss
+		dss = self.ctx
 		self._compile()
-		opendss.runDssCommand('solve', strict=True)
+		self._run('solve', _UNSOLVED)
 		if dss.Circuit.SetActiveBus(name) < 0:
 			buses = sorted(self.bases)
 			listed = ', '.join(buses[:25]) + (', ...' if len(buses) > 25 else '')
@@ -252,21 +284,21 @@ class _Feeder:
 
 	def solve(self, connection, kw, pf, multiplier):
 		"""Solve one load level. Return the measurements, or None if the power flow does not converge."""
-		dss = opendss.dss
+		dss = self.ctx
 		self._compile()
 		if multiplier != 1:
 			# Snapshot solutions skip the multiplier for fixed loads. Scale every existing load.
 			for name in self.loadNames:
 				dss.Loads.Name(name)
 				dss.Loads.Status(0)
-			opendss.runDssCommand(f'set loadmult={multiplier!r}', strict=True)
+			self._run(f'set loadmult={multiplier!r}', 'OpenDSS could not scale the feeder\'s loads.')
 		if kw > 0:
 			# Constant power through the study range. status=fixed keeps it out of the multiplier.
-			opendss.runDssCommand(f'new load.{self.newLoad} bus1={connection["terminal"]} phases={connection["phases"]} '
+			self._run(f'new load.{self.newLoad} bus1={connection["terminal"]} phases={connection["phases"]} '
 				f'conn={connection["conn"]} kv={connection["kv"]!r} kw={float(kw)!r} pf={float(pf)!r} model=1 '
-				'status=fixed vminpu=0.7 vmaxpu=1.3', strict=True)
+				'status=fixed vminpu=0.7 vmaxpu=1.3', f'OpenDSS could not add the load at bus {connection["bus"]}.')
 		try:
-			opendss.runDssCommand('solve', strict=True)
+			dss.Text.Command('solve')
 			converged = dss.Solution.Converged()
 		except Exception:
 			converged = False
@@ -280,7 +312,12 @@ class _Feeder:
 				continue
 			low, high = voltages.get(bus, (pu, pu))
 			voltages[bus] = (min(low, pu), max(high, pu))
-		lines = {name: pct for name, pct in opendss.line_loading_percent().items() if name in self.rated}
+		# Percent of normal ampacity at the higher of a line's two terminals, as opendss.line_loading_percent gives it.
+		lines = {}
+		for element, percent in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm(AllNodes=True)):
+			kind, _, name = element.lower().partition('.')
+			if kind == 'line' and name in self.rated:
+				lines[name] = percent
 		transformers = {}
 		for name in [transformer.Name() for transformer in dss.Transformers]:
 			# Select the transformer in both interfaces: its winding data and its terminal currents.
@@ -408,14 +445,16 @@ def _bisect(trial, maxMW, points):
 
 
 def _feederPaths(modelDir, inputDict):
-	"""Write the selected feeder as OpenDSS. Drop export, show and plot commands, which write report files or
-	open a viewer. This does not make a hostile feeder safe: OpenDSS has other commands that write files."""
+	"""The selected feeder's OpenDSS commands, also written to the model folder, and its rows as OpenDSS objects. The
+	commands pass the check feederFlexibility and feederQuality use (flexibility.circuit_commands): only object
+	definitions with inline data, the voltage bases and the base frequency. No other command, file, user model or saved
+	output reaches OpenDSS."""
 	name = selectedFeederName(modelDir, inputDict)
 	omdPath = Path(modelDir, name + '.omd')
-	tree = [row for row in opendss.dssConvert.omdToTree(omdPath) if str(row.get('!CMD')).lower() not in ('export', 'show', 'plot')]
-	dssPath = Path(modelDir, 'largeLoadCircuit.dss')
-	opendss.dssConvert.treeToDss(tree, dssPath)
-	return name, omdPath, dssPath, tree
+	omd = json.loads(omdPath.read_text(encoding='utf-8'))
+	commands = flexibility.circuit_commands(omd['tree'])
+	Path(modelDir, _CIRCUIT_FILE).write_text(commands + '\n', encoding='utf-8')
+	return name, omdPath, commands, opendss.dssConvert.evilGldTreeToDssTree(omd['tree'])
 
 
 def _past(value, limit, digits):
@@ -439,7 +478,7 @@ def _violationText(violation):
 
 def _distributionScreen(modelDir, inputDict, settings, outData):
 	"""Find the largest load at the candidate bus, and optionally at every primary bus."""
-	feederName, omdPath, dssPath, tree = _feederPaths(modelDir, inputDict)
+	feederName, omdPath, commands, tree = _feederPaths(modelDir, inputDict)
 	if settings['loadShape'] == 'hourly':
 		# The settings hold the default file name for a saved study that lacks it.
 		text = inputText(modelDir, settings, 'loadShapeDataFileName')
@@ -449,7 +488,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 	else:
 		shape = dict(hours=[(1.0, 1.0, None)], rows=0, hasFeeder=False)
 	hours = shape['hours']
-	feeder = _Feeder(dssPath, tree, settings['minVoltage'], settings['maxVoltage'])
+	feeder = _Feeder(commands, tree, settings['minVoltage'], settings['maxVoltage'], modelDir)
 
 	def screen(busName, points):
 		connection = feeder.connection(busName)
@@ -693,7 +732,7 @@ def work(modelDir, inputDict):
 		if settings['runDistribution'] == 'yes':
 			_distributionScreen(modelDir, inputDict, settings, outData)
 	finally:
-		# OpenDSS changes the working directory when it sets its data path.
+		# The private OpenDSS engine may not change the working directory, but restore it in any case.
 		os.chdir(cwd)
 	if settings['runTransmission'] == 'yes':
 		_transmissionScreen(modelDir, inputDict, settings, outData)

@@ -1,5 +1,7 @@
 """Large load screen: bisection limits checked by independent power flows, input errors and saved-study defaults."""
+import contextlib
 import copy
+import io
 import json
 import math
 import os
@@ -518,6 +520,54 @@ class InputTests(unittest.TestCase):
                 patch('webbrowser.open', return_value=True):
             model._tests()
         self.assertTrue(Path(location, 'allOutputData.json').is_file())
+
+
+class FeederCommandTests(unittest.TestCase):
+    """Only object definitions with inline data reach OpenDSS. OpenDSS's own error text, which can quote a file it
+    read, stays out of the error the study page shows."""
+
+    def run_with(self, folder, row):
+        """Run the example study, distribution screen only, with one more row in its saved feeder. Return the page's
+        error text and the folder outside the study that the row names."""
+        other = Path(folder, 'other')
+        other.mkdir()
+        Path(other, 'private.txt').write_text('PRIVATE-FIRST-LINE of another study\nsecond line\n')
+        path = Path(folder, 'study')
+        assert model.new(path)
+        feeder = Path(path, 'ieee13.omd')
+        omd = json.loads(feeder.read_text())
+        omd['tree'][str(max(map(int, omd['tree'])) + 1)] = json.loads(json.dumps(row).replace('OTHER', str(other)))
+        feeder.write_text(json.dumps(omd))
+        values = dict(json.loads(Path(path, 'allInputData.json').read_text()), runTransmission='no')
+        Path(path, 'allInputData.json').write_text(json.dumps(values))
+        with contextlib.redirect_stdout(io.StringIO()):
+            lifecycle.heavyProcessing(str(path))
+        self.assertFalse(Path(path, 'allOutputData.json').exists())
+        return json.loads(Path(path, 'allInputData.json').read_text())['stderr'], other
+
+    def test_commands_that_read_or_write_files_are_refused(self):
+        for row in [{'object': '!CMD', 'name': 'redirect', 'file': 'OTHER/private.txt'},
+                    {'object': '!CMD', 'name': 'compile', 'file': 'OTHER/private.txt'},
+                    {'object': '!CMD', 'name': 'save', 'class': 'circuit', 'dir': 'OTHER/saved'},
+                    {'object': 'loadshape', 'name': 'x', 'npts': '1', 'interval': '1', 'csvf': 'OTHER/private.txt'},
+                    {'object': 'loadshape', 'name': 'x', 'npts': '1', 'interval': '1', 'mult': '[1]', 'action': 'sngsave'}]:
+            with self.subTest(row=row), tempfile.TemporaryDirectory() as folder:
+                error, other = self.run_with(folder, row)
+                self.assertNotIn('PRIVATE', error)
+                self.assertRegex(error, 'ValueError: (This snapshot study does not support|Use inline feeder data)')
+                self.assertEqual(sorted(p.name for p in other.rglob('*')), ['private.txt'])
+                self.assertEqual(sorted(p.name for p in Path(folder).rglob('*.sng')), [])
+
+    def test_opendss_errors_name_the_line_without_quoting_opendss(self):
+        row = {'object': 'line', 'name': 'extra', 'from': '675', 'to': 'extrabus', 'linecode': 'omfmissingcode'}
+        with tempfile.TemporaryDirectory() as folder:
+            error, _ = self.run_with(folder, row)
+            commands = Path(folder, 'study', 'largeLoadCircuit.dss').read_text().splitlines()
+        number = next(i for i, line in enumerate(commands, 1) if 'line.extra' in line)
+        self.assertIn(f'ValueError: OpenDSS rejected line {number} of largeLoadCircuit.dss, new line.extra.', error)
+        # OpenDSS's message quotes the value it could not find. Neither it nor a chained exception is shown.
+        self.assertNotIn('omfmissingcode', error)
+        self.assertNotIn('During handling', error)
 
 
 if __name__ == '__main__':
