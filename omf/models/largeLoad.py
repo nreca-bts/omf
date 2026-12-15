@@ -206,9 +206,9 @@ def _boundHours(frontier, limit=_MAX_HOURS):
 	are, and the hours between are split into the fewest runs of neighbors whose feeder load and facility load each vary by
 	at most a tolerance: the smallest multiple of 0.1% of peak that leaves at most limit points. Each run is checked once,
 	at its first hour's feeder load and its last hour's facility load, the highest of each in the run, and is labeled by its
-	first hour. That point is at or above every hour in the run in both loads. Where voltage drop and loading rise with load,
-	as the frontier already assumes, a size that passes the point passes each hour in the run, so merging can lower the
-	limit but not raise it."""
+	first hour, the one with the highest feeder load. The other hours of a run can fall anywhere in the year. That point is
+	at or above every hour in the run in both loads. Where voltage drop and loading rise with load, as the frontier already
+	assumes, a size that passes the point passes each hour in the run, so merging can lower the limit but not raise it."""
 	if len(frontier) <= limit:
 		return list(frontier), [[hour] for _, _, hour in frontier], 0.0
 	middle = frontier[1:-1]
@@ -517,7 +517,8 @@ def _violationText(violation):
 	check, element, value = violation['check'], violation['element'], violation['value']
 	hour = f' in hour {violation["hour"]}' if violation.get('hour') else ''
 	if violation.get('merged'):
-		hour = f' at the merged point for {violation["merged"]} frontier hours from hour {violation["hour"]}'
+		# The other hours of a merged point are near its loads, not near its hour: they can fall anywhere in the year.
+		hour = f' at the merged point for hour {violation["hour"]} and {violation["merged"] - 1} other frontier hours'
 	if check == 'Power flow':
 		return f'OpenDSS power flow did not converge{hour}'
 	if check in ('Undervoltage', 'Overvoltage'):
@@ -537,7 +538,8 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 	else:
 		shape = dict(hours=[(1.0, 1.0, None)], covers=[[None]], excess=0.0, frontier=1, rows=0, hasFeeder=False)
 	hours = shape['hours']
-	# Merged points by their label, the first hour of the run, with the number of frontier hours each stands for.
+	# Merged points by their label, the run's hour with the highest feeder load, with the number of frontier hours each
+	# stands for.
 	merged = {hour: len(covered) for (_, _, hour), covered in zip(hours, shape['covers']) if len(covered) > 1}
 
 	def marked(violations):

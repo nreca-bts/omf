@@ -320,7 +320,14 @@ class DistributionTests(unittest.TestCase):
         self.assertLessEqual(result['limitMW'], 0.81640625)
         self.assertGreater(result['limitMW'], 0.97 * 0.81640625)
         json.dumps(out, allow_nan=False)
+        # At the requested 1 MW, violations found at merged points carry the number of frontier hours the point stands for.
+        covers = {row['hour']: row['covers'] for row in result['hours']}
+        found = next(v for v in result['requestedViolations'] if v.get('merged'))
+        self.assertEqual(found['merged'], covers[found['hour']])
+        self.assertIn(f"at the merged point for hour {found['hour']} and {found['merged'] - 1} other frontier hours", model._violationText(found))
         self.assertIn('The frontier has 8633 hours, more than the 50 load points', page)
+        self.assertIn('labeled by the hour in its run with the highest feeder load', page)
+        self.assertIn('Regulator taps and switched capacitors break this', page)
         self.assertIn('Load points checked at each size', page)
         self.assertIn('Distribution screen', oldPage)
         self.assertNotIn('The frontier has', oldPage)
@@ -342,7 +349,7 @@ class DistributionTests(unittest.TestCase):
         # Facility load falls as feeder load rises, so every hour is on the frontier.
         feeder = np.random.default_rng(1).uniform(0.3, 1, 8760)
         facility = 1 - 0.5 * (feeder - 0.3) / 0.7
-        shape = model._readShape('facility,feeder\n' + ''.join(f'{f!r},{m!r}\n' for f, m in zip(facility, feeder)))
+        shape = model._readShape('facility,feeder\n' + ''.join(f'{f!r},{m!r}\n' for f, m in zip(facility.tolist(), feeder.tolist())))
         self.assertLessEqual(len(shape['hours']), 50)
         self.assertEqual(shape['frontier'], 8760)
         table = np.column_stack([feeder / feeder.max(), facility / facility.max()])
@@ -358,9 +365,52 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(shape['hours'][0], (1.0, table[peakFeeder, 1], peakFeeder + 1))
         self.assertEqual(shape['hours'][-1], (table[peakFacility, 0], 1.0, peakFacility + 1))
         self.assertEqual(sorted(hour for covered in shape['covers'] for hour in covered), list(range(1, 8761)))
-        # A violation at a merged point names the run, not only its first hour.
+        # A violation at a merged point names the merged point, not only its label hour. The run's other hours are not the
+        # hours that follow the label: they can fall anywhere in the year, so the text must not read as a range of hours.
+        run = next(covered for covered in shape['covers'] if len(covered) > 2)
+        self.assertNotEqual(sorted(run), list(range(run[0], run[0] + len(run))))
         violation = dict(check='Transformer', element='reg3', value=100.2, limit=100.0, hour=17, merged=12)
-        self.assertEqual(model._violationText(violation), 'Transformer reg3: 100.20% of rating at the merged point for 12 frontier hours from hour 17')
+        self.assertEqual(model._violationText(violation), 'Transformer reg3: 100.20% of rating at the merged point for hour 17 and 11 other frontier hours')
+
+    def test_hours_not_checked_can_fail_at_the_limit_found(self):
+        # The limit the page and the docs state, with the docs' two examples at bus 611, where regulator reg3's taps break
+        # the assumption that more load is worse. With the example file, hour 4864 is off the frontier but is undervoltage
+        # at the frontier's limit of 0.140625 MW (checking every hour gives 0.1171875 MW, in about 20 minutes). With the shape that sheds at the feeder peak, the merged point for hour
+        # 4769 has more feeder and facility load than that hour, but at the merged limit of 0.1953125 MW it moves reg3 up
+        # one tap and passes, while hour 4769 is undervoltage.
+        rows = list(csv.DictReader(EXAMPLE_SHAPE.open()))
+        feeder = [float(row['feeder']) for row in rows]
+        low, high = min(feeder), max(feeder)
+        example = [float(row['facility']) for row in rows]
+        self.assertNotIn(4864, [hour for _, _, hour in model._readShape(EXAMPLE_SHAPE.read_text())['hours']])
+        shedding = [float(f'{1 - 0.5 * (f - low) / (high - low):.6f}') for f in feeder]
+        shape = model._readShape('facility,feeder\n' + ''.join(f'{a:.6f},{f}\n' for a, f in zip(shedding, feeder)))
+        point, covered = next((point, covered) for point, covered in zip(shape['hours'], shape['covers']) if 4769 in covered)
+        hour = (feeder[4768] / high, shedding[4768] / max(shedding))
+        self.assertGreater(len(covered), 1)
+        self.assertTrue(point[0] >= hour[0] and point[1] >= hour[1])
+        cases = dict(offFrontier=(0.140625, feeder[4863] / high, example[4863] / max(example)),
+            point=(0.1953125, point[0], point[1]), hour=(0.1953125, *hour))
+        cwd = os.getcwd()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, 'study')
+                assert model.new(path)
+                values = json.loads(Path(path, 'allInputData.json').read_text())
+                _, _, dssPath, tree = model._feederPaths(str(path), values)
+                circuit = model._Feeder(dssPath, tree, 0.95, 1.05)
+                connection = circuit.connection('611')
+                found = {}
+                for name, (mw, multiplier, share) in cases.items():
+                    measured = circuit.solve(connection, 1000 * mw * share, 0.95, multiplier)
+                    dss.RegControls.Name('reg3')
+                    found[name] = (('Undervoltage', '611') in circuit.violations(measured), dss.RegControls.TapNumber())
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(found['offFrontier'][0])
+        self.assertFalse(found['point'][0])
+        self.assertTrue(found['hour'][0])
+        self.assertEqual(found['point'][1], found['hour'][1] + 1)
 
     def test_facility_column_alone_checks_its_peak_at_the_feeder_peak(self):
         shape = model._readShape('facility\n' + '\n'.join(['0.5'] * 23 + ['2']))
