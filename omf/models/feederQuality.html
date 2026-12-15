@@ -162,11 +162,12 @@
 		</div>
 		<p class="reportTitle">Current distortion at the point of common coupling</p>
 		<div class="content quality">
-			<p>Current is the sum of the loads at the PCC bus. TDD and each order are percentages of the maximum demand current IL. ISC is the largest fault current at the bus. Limits are IEEE 519-2022 Table 2 for 120 V through 69 kV.</p>
+			<p>Current is the sum of the loads at the PCC bus. TDD and each order are percentages of the maximum demand current IL. ISC is the largest fault current at the bus. Limits are IEEE 519-2022 Table 2 for 120 V through 69 kV, Table 3 above 69 kV through 161 kV and Table 4 above 161 kV, by the nominal bus voltage and ISC/IL.</p>
 			<div class="scroll"><table>
-				<thead><tr><th class="text">PCC</th><th>IL (A)</th><th class="text">IL from</th><th>ISC (A)</th><th>ISC/IL</th>{% for n in out.orders %}<th>Order {{ n }} (%)</th>{% endfor %}<th>TDD (%)</th><th>TDD limit (%)</th><th class="text">Screen</th></tr></thead>
+				<thead><tr><th class="text">PCC</th><th>IL (A)</th><th class="text">IL from</th><th>ISC (A)</th><th>ISC/IL</th><th class="text">Limit row</th>{% for n in out.orders %}<th>Order {{ n }} (%)</th>{% endfor %}<th>TDD (%)</th><th>TDD limit (%)</th><th class="text">Screen</th></tr></thead>
 				<tbody>{% for r in out.pcc %}
 				<tr><th scope="row" class="text">{{ r.bus }}</th><td>{{ num(r.demand) }}</td><td class="text">{{ r.demandSource }}</td><td>{{ num(r.isc) }}</td><td>{{ num(r.ratio) }}</td>
+					<td class="text">{{ r.table ~ ', ISC/IL ' ~ r.band if r.table else '—' }}</td>
 					{% for value in r.components %}<td>{{ num(value, 2) }}{% if r.limits %} / {{ r.limits[loop.index0] }}{% endif %}</td>{% endfor %}
 					<td>{{ num(r.tdd, 2) }}</td><td>{{ num(r.tddLimit) }}</td>
 					<td class="text {% if r.status != 'Within limit' %}warning{% endif %}">{{ r.status }}</td></tr>

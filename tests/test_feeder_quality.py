@@ -120,6 +120,8 @@ class QualityTests(TestCase):
         self.assertEqual(len(out['busResults']), 39)
         self.assertIn('Fault current and coordination by bus', html)
         self.assertIn('IEEE 519-2022 Table 2', html)
+        # The 4.8 kV PCC at 735 has ISC/IL of about 89.
+        self.assertIn('Table 2, ISC/IL 50 to 100', html)
         self.assertIn("allOutputData['protectionMap']", html)
         self.assertIn('output_busScreen.csv', out['protectionMap'])
         with (self.folder/'output_busScreen.csv').open() as f:
@@ -299,10 +301,20 @@ class QualityTests(TestCase):
                 self.assertEqual([limits['orders'][n] for n in (3, 5, 7)], [low] * 3)
         self.assertEqual(model._currentLimits(150, 4.8)['orders'][11], 5.5)
         self.assertEqual(model._currentLimits(150, 4.8)['orders'][13], 5.5)
-        for kv in (.11, 69.1, 115):
-            self.assertIsNone(model._currentLimits(150, kv))
-        self.assertIsNotNone(model._currentLimits(150, .12))
-        self.assertIsNotNone(model._currentLimits(150, 69))
+        self.assertIsNone(model._currentLimits(150, .11))
+        # Table 2 runs from 120 V through 69 kV, Table 3 through 161 kV and Table 4 above, each with its own rows.
+        for kv, table in [(.12, 'Table 2'), (69, 'Table 2'), (69.1, 'Table 3'), (115, 'Table 3'), (161, 'Table 3'), (230, 'Table 4')]:
+            with self.subTest(kv=kv):
+                self.assertEqual(model._currentLimits(150, kv)['table'], table)
+        for ratio, kv, tdd, low, high in [(19.99, 115, 2.5, 2.0, 1.0), (20, 138, 4.0, 3.5, 1.75), (99.9, 138, 6.0, 5.0, 2.25),
+                                          (100, 138, 7.5, 6.0, 2.75), (1000, 138, 10.0, 7.5, 3.5), (24.9, 230, 1.5, 1.0, 0.5),
+                                          (25, 230, 2.5, 2.0, 1.0), (49.9, 230, 2.5, 2.0, 1.0), (50, 345, 3.75, 3.0, 1.5)]:
+            with self.subTest(ratio=ratio, kv=kv):
+                limits = model._currentLimits(ratio, kv)
+                self.assertEqual((limits['tdd'], limits['orders'][7], limits['orders'][11]), (tdd, low, high))
+        # A voltage base computed as kVBase * sqrt(3) can carry rounding noise; it stays in its class.
+        self.assertEqual(model._currentLimits(150, 69.00000000000001)['table'], 'Table 2')
+        self.assertEqual(model._voltageLimits(69.00000000000001), (3.0, 5.0))
         for kv, limits in [(.48, (5.0, 8.0)), (1, (5.0, 8.0)), (4.8, (3.0, 5.0)), (69, (3.0, 5.0)), (115, (1.5, 2.5)), (230, (1.0, 1.5))]:
             self.assertEqual(model._voltageLimits(kv), limits)
 

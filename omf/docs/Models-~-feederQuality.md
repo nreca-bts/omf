@@ -129,7 +129,9 @@ The current at a PCC is the sum of the load currents at that bus, by phase. For 
 
 IL is the entered maximum demand current for that PCC, or, when the field is blank, the largest phase current of the loads at the PCC in the fundamental solution. The derived value equals maximum demand only if the load kW in the feeder is the peak demand. The page shows which source was used.
 
-ISC is the largest fault current at the PCC bus from the fault study. The ratio ISC/IL selects the row of IEEE Std 519-2022, Table 2, which applies to systems rated 120 V through 69 kV. The limits are percentages of IL:
+ISC is the largest fault current at the PCC bus from the fault study. The nominal line-to-line voltage of the PCC bus selects the table of IEEE Std 519-2022 and the ratio ISC/IL selects its row. The limits are percentages of IL.
+
+Table 2, systems rated 120 V through 69 kV:
 
 | ISC/IL | 2 ≤ h < 11 | 11 ≤ h < 17 | 17 ≤ h < 23 | 23 ≤ h < 35 | 35 ≤ h ≤ 50 | TDD |
 |---|---|---|---|---|---|---|
@@ -139,7 +141,25 @@ ISC is the largest fault current at the PCC bus from the fault study. The ratio 
 | 100 to below 1000 | 12.0 | 5.5 | 5.0 | 2.0 | 1.0 | 15.0 |
 | 1000 and above | 15.0 | 7.0 | 6.0 | 2.5 | 1.4 | 20.0 |
 
-The model's orders are all odd, so the standard's reduced limits for even harmonics do not arise. The standard's last two rows read "100 < 1000" and "> 1000", so a ratio of exactly 1000 is ambiguous; the model puts it in the top row. A PCC outside 120 V to 69 kV is reported as **Outside 120 V to 69 kV** and not checked, because the limits for higher voltages (Tables 3 and 4) are not in the model. A PCC bus with no load is reported as **No load at this bus**.
+Table 3, systems rated above 69 kV through 161 kV:
+
+| ISC/IL | 2 ≤ h < 11 | 11 ≤ h < 17 | 17 ≤ h < 23 | 23 ≤ h < 35 | 35 ≤ h ≤ 50 | TDD |
+|---|---|---|---|---|---|---|
+| below 20 | 2.0 | 1.0 | 0.75 | 0.3 | 0.15 | 2.5 |
+| 20 to below 50 | 3.5 | 1.75 | 1.25 | 0.5 | 0.25 | 4.0 |
+| 50 to below 100 | 5.0 | 2.25 | 2.0 | 0.75 | 0.35 | 6.0 |
+| 100 to below 1000 | 6.0 | 2.75 | 2.5 | 1.0 | 0.5 | 7.5 |
+| 1000 and above | 7.5 | 3.5 | 3.0 | 1.25 | 0.7 | 10.0 |
+
+Table 4, systems rated above 161 kV:
+
+| ISC/IL | 2 ≤ h < 11 | 11 ≤ h < 17 | 17 ≤ h < 23 | 23 ≤ h < 35 | 35 ≤ h ≤ 50 | TDD |
+|---|---|---|---|---|---|---|
+| below 25 | 1.0 | 0.5 | 0.38 | 0.15 | 0.1 | 1.5 |
+| 25 to below 50 | 2.0 | 1.0 | 0.75 | 0.3 | 0.15 | 2.5 |
+| 50 and above | 3.0 | 1.5 | 1.15 | 0.45 | 0.22 | 3.75 |
+
+The values of Tables 3 and 4 were taken from a utility handbook that reproduces them as the IEEE 519 limits (PacifiCorp Engineering Handbook 1C.4.1, 2024), not from the standard itself; check them against the standard before relying on them. The model's orders are all odd, so the standard's reduced limits for even harmonics do not arise. The standard's last two rows of Tables 2 and 3 read "100 < 1000" and "> 1000", so a ratio of exactly 1000 is ambiguous; the model puts it in the top row. A PCC below 120 V is reported as **Below 120 V** and not checked. A PCC bus with no load is reported as **No load at this bus**.
 
 ### Map
 

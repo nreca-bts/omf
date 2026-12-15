@@ -57,14 +57,28 @@ C37112 = {
 }
 # IEEE Std 519-2022 Table 1: highest nominal bus kV (line to line), individual harmonic %, THD %.
 VOLTAGE_LIMITS = ((1.0, 5.0, 8.0), (69.0, 3.0, 5.0), (161.0, 1.5, 2.5), (math.inf, 1.0, 1.5))
-# IEEE Std 519-2022 Table 2, systems rated 120 V through 69 kV: ISC/IL upper bound, band, limits in % of IL
-# for 2<=h<11, 11<=h<17, 17<=h<23, 23<=h<35 and 35<=h<=50, then TDD. Odd orders; this model has no even ones.
+# IEEE Std 519-2022 current distortion limits by highest nominal PCC kV (line to line): Table 2 for 120 V through
+# 69 kV, Table 3 above 69 kV through 161 kV and Table 4 above 161 kV. Each row is the ISC/IL upper bound, band and
+# limits in % of IL for 2<=h<11, 11<=h<17, 17<=h<23, 23<=h<35 and 35<=h<=50, then TDD. Odd orders; this model has
+# no even ones. Tables 3 and 4 are as reproduced, with Table 2, in the PacifiCorp Engineering Handbook 1C.4.1
+# (2024), Table 3, which states that its limits are those of IEEE 519; check them against the standard.
 CURRENT_LIMITS = (
-	(20, 'below 20', (4.0, 2.0, 1.5, 0.6, 0.3), 5.0),
-	(50, '20 to 50', (7.0, 3.5, 2.5, 1.0, 0.5), 8.0),
-	(100, '50 to 100', (10.0, 4.5, 4.0, 1.5, 0.7), 12.0),
-	(1000, '100 to 1000', (12.0, 5.5, 5.0, 2.0, 1.0), 15.0),
-	(math.inf, '1000 and above', (15.0, 7.0, 6.0, 2.5, 1.4), 20.0),
+	(69.0, 'Table 2', (
+		(20, 'below 20', (4.0, 2.0, 1.5, 0.6, 0.3), 5.0),
+		(50, '20 to 50', (7.0, 3.5, 2.5, 1.0, 0.5), 8.0),
+		(100, '50 to 100', (10.0, 4.5, 4.0, 1.5, 0.7), 12.0),
+		(1000, '100 to 1000', (12.0, 5.5, 5.0, 2.0, 1.0), 15.0),
+		(math.inf, '1000 and above', (15.0, 7.0, 6.0, 2.5, 1.4), 20.0))),
+	(161.0, 'Table 3', (
+		(20, 'below 20', (2.0, 1.0, 0.75, 0.3, 0.15), 2.5),
+		(50, '20 to 50', (3.5, 1.75, 1.25, 0.5, 0.25), 4.0),
+		(100, '50 to 100', (5.0, 2.25, 2.0, 0.75, 0.35), 6.0),
+		(1000, '100 to 1000', (6.0, 2.75, 2.5, 1.0, 0.5), 7.5),
+		(math.inf, '1000 and above', (7.5, 3.5, 3.0, 1.25, 0.7), 10.0))),
+	(math.inf, 'Table 4', (
+		(25, 'below 25', (1.0, 0.5, 0.38, 0.15, 0.1), 1.5),
+		(50, '25 to 50', (2.0, 1.0, 0.75, 0.3, 0.15), 2.5),
+		(math.inf, '50 and above', (3.0, 1.5, 1.15, 0.45, 0.22), 3.75))),
 )
 _BANDS = (11, 17, 23, 35, 51)
 ROWS_SHOWN = 500
@@ -235,15 +249,19 @@ def _faults(nodes, voltage, shorted, z):
 
 def _voltageLimits(kv):
 	"""IEEE 519-2022 Table 1 (individual %, THD %) for a nominal line-to-line bus voltage in kV."""
+	kv = round(kv, 6)  # A base derived as kVBase * sqrt(3) can land a hair above a class boundary.
 	return next((individual, thd) for top, individual, thd in VOLTAGE_LIMITS if kv <= top)
 
 
 def _currentLimits(ratio, kv):
-	"""IEEE 519-2022 Table 2 limits by order and TDD, or None outside 120 V through 69 kV."""
-	if not .12 <= kv <= 69 or not ratio > 0:
+	"""IEEE 519-2022 Table 2, 3 or 4 limits by order and TDD, or None below 120 V."""
+	kv = round(kv, 6)
+	if kv < .12 or not ratio > 0:
 		return None
-	_, band, limits, tdd = next(row for row in CURRENT_LIMITS if ratio < row[0])
-	return dict(band=band, tdd=tdd, orders={n: limits[next(i for i, top in enumerate(_BANDS) if n < top)] for n in ORDERS})
+	table, rows = next((table, rows) for top, table, rows in CURRENT_LIMITS if kv <= top)
+	_, band, limits, tdd = next(row for row in rows if ratio < row[0])
+	return dict(table=table, band=band, tdd=tdd,
+		orders={n: limits[next(i for i, top in enumerate(_BANDS) if n < top)] for n in ORDERS})
 
 
 def _percent(components, reference):
@@ -716,7 +734,7 @@ def _protection(study, margin, display):
 
 
 def _pccDistortion(study, options, display):
-	"""Current TDD and individual harmonics at each PCC against IEEE 519-2022 Table 2."""
+	"""Current TDD and individual harmonics at each PCC against IEEE 519-2022 Table 2, 3 or 4."""
 	(_, base), harmonic = study['network'][0], [h[1] for h in study['network'][1]]
 	rows = []
 	for i, bus in enumerate(options['pcc']):
@@ -727,7 +745,8 @@ def _pccDistortion(study, options, display):
 		isc = max(faults.values()) if faults else None
 		kv = study['kv'].get(bus)
 		row = dict(bus=display(bus), loads=bool(fundamental), demand=demand, demandSource='Input' if options['demand'] else 'Load data',
-			isc=isc, ratio=None, kv=kv, tdd=None, components=[None] * len(ORDERS), band=None, tddLimit=None, limits=None, status=None)
+			isc=isc, ratio=None, kv=kv, tdd=None, components=[None] * len(ORDERS), table=None, band=None, tddLimit=None, limits=None,
+			status=None)
 		rows.append(row)
 		if not fundamental or not demand > 0:
 			row['status'] = 'No load at this bus'
@@ -741,9 +760,9 @@ def _pccDistortion(study, options, display):
 		row['ratio'] = isc / demand
 		limits = _currentLimits(row['ratio'], kv)
 		if limits is None:
-			row['status'] = 'Outside 120 V to 69 kV'
+			row['status'] = 'Below 120 V'
 			continue
-		row.update(band=limits['band'], tddLimit=limits['tdd'], limits=[limits['orders'][n] for n in ORDERS])
+		row.update(table=limits['table'], band=limits['band'], tddLimit=limits['tdd'], limits=[limits['orders'][n] for n in ORDERS])
 		over = row['tdd'] > limits['tdd'] or any(v > limit for v, limit in zip(row['components'], row['limits']))
 		row['status'] = 'Above limit' if over else 'Within limit'
 	return rows
