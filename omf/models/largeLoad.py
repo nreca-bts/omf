@@ -514,7 +514,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 			busRows.setdefault(bus, {})['limitMW'] = busLimit
 		result['allBuses'] = allBuses
 	outData['distribution'] = result
-	omd = json.loads(omdPath.read_text())
+	omd = json.loads(omdPath.read_text(encoding='utf-8'))
 	_writeBusCsv(modelDir, busRows, settings['screenAllBuses'] == 'yes', _busNames(omd))
 	_busMap(modelDir, omd, outData)
 
@@ -550,7 +550,7 @@ def _busMap(modelDir, omd, outData):
 		path = Path(folder, 'color.omd')
 		path.write_text(json.dumps(omd))
 		geo.map_omd(path, folder, open_browser=False)
-		outData['busMap'] = Path(folder, 'geoJson_offline.html').read_text()
+		outData['busMap'] = Path(folder, 'geoJson_offline.html').read_text(encoding='utf-8')
 
 
 def _readCase(modelDir, inputDict):
