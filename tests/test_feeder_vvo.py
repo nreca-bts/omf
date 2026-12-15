@@ -305,6 +305,9 @@ class ModelTests(unittest.TestCase):
         self.assertIn('Volt-VAR optimization (screening study)', page)
         self.assertIn('vvoSchedule.csv', page)
         self.assertIn('heuristic', page)
+        # The search keeps the voltage limits only where it can; the input note says so and points to the count of steps.
+        self.assertIn('bus node) where it can, and the results count the steps still in violation.', page)
+        self.assertNotIn('at every bus node), tap ranges', page)
         self.assertIn('charging the billing peak rate once, on the highest demand of the whole period', page)
         # Correcting the overvoltage raises a line's loading above the feeder's own controls' loading in some steps; the
         # first search then leaves loading beyond the allowance, and the violation-correction fallback wins.
