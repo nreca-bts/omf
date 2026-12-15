@@ -31,8 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 try:
-	# A dependency on Windows and macOS (pyproject.toml), where it gives the run markers process start times. Linux reads
-	# /proc instead. Without either, a marker's process is never signalled (see _marker_state).
+	# A dependency on Windows and macOS (pyproject.toml), where it gives the run markers process start times. Without it,
+	# Linux reads /proc. Without either, a marker's process is never signalled (see _marker_state).
 	import psutil
 except ImportError:
 	psutil = None
@@ -1743,12 +1743,12 @@ def _process_start(pid):
 
 def _marker_state(path):
 	"""Read a run or conversion marker. state is 'missing'; 'live' when it names a running process that started before
-	the marker was written; 'unverified' when it names a process that is running, or may be, whose start time cannot
-	be read (no psutil outside Linux, or psutil or /proc could not read it), so the PID may now belong to a later
-	process; 'foreground' for a running process that must not be signalled (runForeground writes its PID
-	negated); 'starting' while a marker with no PID is younger than _MARKER_GRACE_SECONDS; or 'stale'. All but
-	'missing' and 'stale' keep the model reserved. A marker that cannot be read counts as live, with no PID to signal.
-	identity lets _remove_marker keep a marker rewritten since."""
+	the marker was written or at most _MARKER_START_TOLERANCE_SECONDS after it; 'unverified' when it names a process
+	that is running, or may be, whose start time cannot be read (no psutil outside Linux, or psutil or /proc could not
+	read it), so the PID may now belong to a later process; 'foreground' for a running process that must not be
+	signalled (runForeground writes its PID negated); 'starting' while a marker with no PID is younger than
+	_MARKER_GRACE_SECONDS; or 'stale'. All but 'missing' and 'stale' keep the model reserved. A marker that cannot be
+	read counts as live, with no PID to signal. identity lets _remove_marker keep a marker rewritten since."""
 	try:
 		with locked_open(path, 'rb') as f:
 			token = f.read(32).strip()
@@ -1795,10 +1795,10 @@ def _remove_marker(path, marker):
 
 def _signal_marker(marker):
 	"""Send SIGTERM to the process that a 'live' marker names: one that _marker_state found running, with a start
-	time, read from psutil or Linux /proc, before the marker was written. Return 'signalled', 'exited' (it ended after
-	the marker was read) or 'running' when it is not stopped from here: a marker in any other state (unverified or
-	foreground), an unreadable marker (no PID), this process itself or a refused signal. No other process is ever
-	signalled."""
+	time, read from psutil or Linux /proc, before the marker was written or at most _MARKER_START_TOLERANCE_SECONDS
+	after it. Return 'signalled', 'exited' (it ended after the marker was read) or 'running' when it is not stopped
+	from here: a marker in any other state (unverified or foreground), an unreadable marker (no PID), this process
+	itself or a refused signal. No other process is ever signalled."""
 	if marker.state != 'live' or marker.pid in (None, os.getpid()):
 		return 'running'
 	try:
@@ -2975,7 +2975,13 @@ def _unchecked_note(model_dir, names):
 		return ''
 	note = (f' OMF did not stop process {", ".join(pids)}: it cannot check that the process belongs to this study and not'
 		' to a later program that reused its ID. Stop it by hand if it belongs to this study.')
-	return note + (' With psutil installed, OMF can check.' if psutil is None else '')
+	if psutil is None:
+		# psutil is imported when OMF starts.
+		note += ' With psutil installed and OMF restarted, OMF can check.'
+		if sys.platform == 'win32':
+			# _process_start counts every PID as alive here, so stopping the process does not free the study.
+			note += ' Until then the study stays locked: without psutil, OMF cannot tell that the process has stopped.'
+	return note
 
 
 def _editor_data(field):

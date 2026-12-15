@@ -469,9 +469,10 @@ def plotlyJson(ob):
 def cancel(modelDir):
 	''' Stop the run, its solver and an import, and remove their markers (PPID.txt, PID.txt, ZPID.txt), so a killed
 	worker cannot leave the study locked. A process is signalled only when it is alive and its start time, read from
-	psutil or, on Linux, /proc, shows that it started before its marker was written, so a later process that reuses
-	the PID is never signalled. Where the start time cannot be read (Windows or macOS without psutil, or a process
-	psutil may not inspect), that process is not signalled and its marker stays while the PID may be alive (always, on
+	psutil or, on Linux, /proc, is before its marker was written or at most web._MARKER_START_TOLERANCE_SECONDS (5 s,
+	for file systems with coarse times) after it. A process that took the PID later than that is never signalled.
+	Where the start time cannot be read (Windows or macOS without psutil, a process psutil may not inspect, or an
+	unreadable /proc), that process is not signalled and its marker stays while the PID may be alive (always, on
 	Windows without psutil): it must be stopped by hand, and the cancel route says so. A marker also stays while a
 	signal is refused, or while the run is in the foreground of another process, which cancel never signals. A late
 	cancellation keeps finished results. '''

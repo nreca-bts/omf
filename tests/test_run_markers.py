@@ -518,21 +518,26 @@ class UncheckedStartTimeTests(StudyTestCase):
 
     def test_cancel_and_saves_say_that_the_process_must_be_stopped_by_hand(self):
         worker = sleeping_process(self)
+        dead = exited_pid()
         form = {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'}
         class AccessDenied(Exception):
             pass
         def denied(pid):
-            raise AccessDenied(pid)
+            # psutil may not inspect a running process, but it can tell that a PID has no process.
+            raise (LookupError if pid == dead else AccessDenied)(pid)
         denying = types.SimpleNamespace(Process=denied, NoSuchProcess=LookupError, Error=AccessDenied,
                                         STATUS_ZOMBIE='zombie')
-        for label, module, advice in [('absent', None, True), ('access denied', denying, False)]:
-            with self.subTest(psutil=label), patch.object(web.sys, 'platform', 'darwin'), \
+        for platform, label, module in [('darwin', 'absent', None), ('darwin', 'access denied', denying),
+                                        ('win32', 'absent', None)]:
+            with self.subTest(platform=platform, psutil=label), patch.object(web.sys, 'platform', platform), \
                     patch.object(web, 'psutil', module):
                 (self.model / 'PPID.txt').write_text(str(worker.pid))
                 response = self.post('/cancelModel/', form)
                 self.assertEqual(response.status_code, 409)
                 self.assertIn(f'OMF did not stop process {worker.pid}:'.encode(), response.data)
-                self.assertEqual(b'With psutil installed' in response.data, advice)
+                self.assertEqual(b'With psutil installed and OMF restarted' in response.data, module is None)
+                # Only Windows without psutil cannot tell that a stopped process has gone, so its study stays locked.
+                self.assertEqual(b'the study stays locked' in response.data, platform == 'win32')
                 self.assertIsNone(worker.poll())
                 self.assertTrue((self.model / 'PPID.txt').exists())
                 # An import's marker is kept too, and the save that would cancel the import says why.
@@ -545,6 +550,12 @@ class UncheckedStartTimeTests(StudyTestCase):
                 self.assertTrue((self.model / 'ZPID.txt').exists())
                 self.assertFalse((self.model / 'notes.txt').exists())
                 (self.model / 'ZPID.txt').unlink()
+                # A process stopped by hand frees the study only where OMF can tell that it has gone.
+                (self.model / 'PPID.txt').write_text(str(dead))
+                response = self.post('/cancelModel/', form)
+                self.assertEqual(response.status_code, 409 if platform == 'win32' else 302)
+                self.assertEqual((self.model / 'PPID.txt').exists(), platform == 'win32')
+                (self.model / 'PPID.txt').unlink(missing_ok=True)
 
     def test_with_psutil_windows_and_macos_cancel_a_run_but_never_a_later_process(self):
         for platform in ('win32', 'darwin'):
