@@ -122,7 +122,7 @@ jobs:
         run: python -m omf.runAllTests --exclude omf.models.microgridDesign
 
   windows:
-    name: OMF smoke tests on windows-latest
+    name: OMF smoke and model tests on windows-latest
     runs-on: windows-latest
     timeout-minutes: 20
     steps: &smoke_steps
@@ -139,9 +139,9 @@ jobs:
       - name: Run model and solver smoke tests
         working-directory: ${{ runner.temp }}
         run: python -m omf.runAllTests --smoke
-      # Module tests that run whole models on OpenDSS, PYPOWER, PySAM and SciPy. gldToDss, voltageDrop, derInterconnection and
-      # transmission check results; the others mostly check that each run finishes. None of them needs GridLAB-D, SPLAT, Julia
-      # or network access, so the solver installers are turned off.
+      # Module tests that run whole models on OpenDSS, PYPOWER, PySAM, pandas and SciPy. The opendss, hostingCapacity, pvWatts
+      # and storagePeakShave tests mostly check that each run finishes; the others also check results. None of them needs
+      # GridLAB-D, SPLAT, Julia or network access, so the solver installers are turned off.
       - name: Run models that need no system solvers
         working-directory: ${{ runner.temp }}
         env:
@@ -150,11 +150,13 @@ jobs:
         run: >-
           python -m omf.runAllTests omf.solvers.opendss omf.solvers.opendss.gldToDss omf.models.voltageDrop
           omf.models.derInterconnection omf.models.hostingCapacity omf.models.transmission omf.models.pvWatts
-          omf.models.storagePeakShave
+          omf.models.storagePeakShave omf.models.largeLoad omf.models.measurementVerification
+          omf.models.resourcePlanning omf.models.feederQuality omf.models.feederFlexibility omf.models.workPlan
+          omf.models.outageCost
 
   # Uncomment this job to resume advisory macOS tests. It reuses the Windows steps, so it also runs the module tests above.
 #   macos:
-#     name: OMF smoke tests on macos-latest (advisory)
+#     name: OMF smoke and model tests on macos-latest (advisory)
 #     runs-on: macos-latest
 #     timeout-minutes: 20
 #     continue-on-error: true

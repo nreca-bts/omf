@@ -7,7 +7,7 @@ GitHub Actions runs the OMF Tests workflow (`.github/workflows/omf-tests.yml`) o
 
 - **Ubuntu 24.04, Python 3.11:** the Python tests in `tests/` against the installed package, the Node tests, and the full integration suite, including microgridDesign's REopt run with a cached Julia system image.
 - **Ubuntu 24.04, Python 3.12:** the same Python tests and the integration suite without microgridDesign, the only module test that runs REopt.
-- **Windows, Python 3.11:** the `--smoke` check, then the module tests of opendss, gldToDss, voltageDrop, derInterconnection, hostingCapacity, transmission, pvWatts and storagePeakShave, which need no GridLAB-D, SPLAT, Julia or network access. Other models are not run on Windows.
+- **Windows, Python 3.11:** the `--smoke` check, then the module tests of opendss, gldToDss, voltageDrop, derInterconnection, hostingCapacity, transmission, pvWatts, storagePeakShave, largeLoad, measurementVerification, resourcePlanning, feederQuality, feederFlexibility, workPlan and outageCost, which need no GridLAB-D, SPLAT, Julia or network access. Other models are not run on Windows.
 
 A failure in any job fails the workflow, and the release workflow needs a passing run on the master commit. The macOS job is commented out in the workflow. Python 3.13 is not tested, because OMF requires NumPy 1.x, which has no wheels for Python 3.13. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
 
