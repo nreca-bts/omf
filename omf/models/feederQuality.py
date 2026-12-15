@@ -777,7 +777,7 @@ def _map(omd, csvText):
 	with tempfile.TemporaryDirectory() as folder:
 		Path(folder, 'color.omd').write_text(json.dumps(omd))
 		geo.map_omd(Path(folder, 'color.omd'), folder, open_browser=False)
-		return Path(folder, 'geoJson_offline.html').read_text()
+		return Path(folder, 'geoJson_offline.html').read_text(encoding='utf-8')
 
 
 def _write(path, header, rows):

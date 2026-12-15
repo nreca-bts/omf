@@ -351,7 +351,7 @@ def violationMap(modelDir, omdName, first, loadClasses=None):
 		with open(Path(tempDir, 'color.omd'), 'w') as f:
 			json.dump(omd, f)
 		geo.map_omd(Path(tempDir, 'color.omd'), tempDir, open_browser=False)
-		return Path(tempDir, 'geoJson_offline.html').read_text()
+		return Path(tempDir, 'geoJson_offline.html').read_text(encoding='utf-8')
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''

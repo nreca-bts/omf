@@ -1409,7 +1409,8 @@ def work(modelDir, inputDict):
 	with open(new_path, 'w+') as out_file:
 		json.dump(omdJson, out_file, indent=4)
 	geo.map_omd(new_path, modelDir, open_browser=False)
-	outData['resilienceMap'] = open( pJoin( modelDir, "geoJson_offline.html"), 'r' ).read()
+	with open(pJoin(modelDir, 'geoJson_offline.html'), encoding='utf-8') as f:
+		outData['resilienceMap'] = f.read()
 	outData['geojsonData'] = open(geoJson_shapes_file, 'r').read()
 	
 	# Collect Loads Data Table Info

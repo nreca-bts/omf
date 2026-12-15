@@ -682,7 +682,7 @@ def resultMap(omd, coloringFiles):
 		with open(pJoin(folder, 'color.omd'), 'w') as f:
 			json.dump(dict(omd, attachments={'coloringFiles': coloringFiles}), f)
 		geo.map_omd(pJoin(folder, 'color.omd'), folder, open_browser=False)
-		with open(pJoin(folder, 'geoJson_offline.html')) as f:
+		with open(pJoin(folder, 'geoJson_offline.html'), encoding='utf-8') as f:
 			return f.read()
 
 def drawTable(path, final=None):

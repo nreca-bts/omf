@@ -376,7 +376,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 
 def renderAndShow(modelDir, datastoreNames={}):
 	''' Render and open a template (blank or with output) in a local browser. '''
-	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False) as temp:
+	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False, encoding='utf-8') as temp:
 		temp.write(renderTemplate(modelDir, absolutePaths=True))
 		temp.flush()
 		webbrowser.open("file://" + temp.name)
@@ -392,18 +392,18 @@ def renderTemplateToFile(model_dir, datastoreNames={}):
 			attrs = mo.group(1)
 			path = mo.group(2).lstrip('/')
 			if path[-4:] == '.css':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<style>\n{content}\n</style>'
 			elif path[-3:] == '.js':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<script>\n{content}\n</script>'
 			elif path[-5:] == '.html':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<iframe {attrs}>\n{content}\n</iframe>'
-	with open(f'{model_dir}/inlineTemplate.html', 'w') as f:
+	with open(f'{model_dir}/inlineTemplate.html', 'w', encoding='utf-8') as f:
 		for line in lines:
 			f.write(line + '\n')
 
