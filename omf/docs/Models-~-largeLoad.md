@@ -76,7 +76,7 @@ The requested MW is added to the bus's real power demand. The model then runs th
 
 - **DC power flow** solves the DC base case. The slack generator supplies the added load, whatever its `Pmax`. The page flags generators outside their MW limits at the screen's limit.
 - **DC optimal power flow** dispatches generators at least cost with PYPOWER's interior point solver, within generator limits and branch `rateA`. When no feasible dispatch exists, that size fails.
-- The **N−1 screen** opens each in-service branch in turn at the base dispatch, with no corrective redispatch. It compares absolute DC flow with `rateA` on the remaining rated branches. Outages that split the network are listed and not screened, and branches with no rating are not checked.
+- The **N−1 screen** opens each in-service branch in turn at the base dispatch, with no corrective redispatch. It compares absolute DC flow with `rateA` on the remaining rated branches. Outages that split the network are listed and not screened. A branch with a `rateA` of 0, which MATPOWER reads as unlimited, is never checked; the page counts these branches, and a case with no rated in-service branch is refused because the screen would check nothing.
 
 The same search finds the largest load before the first new overload, with all branches in service or after an outage. Overloads present with no added load are listed and not screened.
 

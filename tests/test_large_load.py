@@ -333,6 +333,26 @@ class TransmissionTests(unittest.TestCase):
         self.assertIn('Outage of branch 6 (7–8) overloads branch 5 (6–7)', page)
         json.dumps(out, allow_nan=False)
 
+    def test_unrated_branches_are_counted_and_a_case_with_none_is_refused(self):
+        # MATPOWER reads a rateA of 0 as unlimited. Branch 6 (7-8) unrated: the screen still runs and says so.
+        omt = json.loads(Path(CASE9.parent, 'case9.omt').read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            values = dict(json.loads(Path(path, 'allInputData.json').read_text()), runDistribution='no')
+            omt['branch']['6']['rateA'] = '0'
+            Path(path, 'input_transmissionCase.m').write_text(json.dumps(omt))
+            result = model.work(str(path), values)['transmission']
+            self.assertEqual((result['unratedBranches'], result['inServiceBranches']), (1, 9))
+            Path(path, 'allOutputData.json').write_text(json.dumps({'transmission': result, 'requestedMW': 1, 'summary': []}))
+            self.assertIn('1 of 9 in-service branches have no rateA rating', lifecycle.renderTemplate(str(path)))
+            # With no rating anywhere, nothing could overload: refuse rather than report that the load fits.
+            for row in omt['branch'].values():
+                row['rateA'] = '0'
+            Path(path, 'input_transmissionCase.m').write_text(json.dumps(omt))
+            with self.assertRaisesRegex(ValueError, 'No in-service branch in the transmission case has a rateA rating'):
+                model.work(str(path), values)
+
     def test_dc_optimal_flow_limit_is_bracketed_by_independent_optimal_flows(self):
         with tempfile.TemporaryDirectory() as folder:
             out, _ = study(folder, runDistribution='no', transmissionBus='5', transmissionDispatch='DC-OPF-N1')

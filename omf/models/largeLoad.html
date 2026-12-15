@@ -183,6 +183,7 @@
 			<div id="transmissionChart"></div>
 			{% if t.generatorLimits %}<p class="note flag">At the limit, generators {{t.generatorLimits|join(', ')}} are outside their MW limits. In DC power flow the slack supplies the added load regardless of its Pmax.</p>{% endif %}
 			{% if t.islanding %}<p class="note">Outages of branches {{t.islanding|join(', ')}} split the network and are not screened.</p>{% endif %}
+			{% if t.unratedBranches %}<p class="note flag">{{t.unratedBranches}} of {{t.inServiceBranches}} in-service branches have no rateA rating and are never checked for overload.</p>{% endif %}
 			{% if t.preexisting %}<p class="note">Overloads with no added load, not screened: {% for v in t.preexisting %}{{v.text}}{{'; ' if not loop.last else '.'}}{% endfor %}</p>{% endif %}
 			{% for title, rows in [('New overloads at ' ~ mw(t.failMW) ~ ' MW, the first size above the limit', t.bindingAll), ('New post-contingency overloads at the requested ' ~ mw(out.requestedMW) ~ ' MW', t.requestedViolations)] %}
 			{% if rows %}

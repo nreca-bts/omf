@@ -552,7 +552,9 @@ def _transmissionTrial(case, busKey, dispatch, mw):
 	ppc = network.netToPpc(net)
 	options, _ = transmissionModel._solverOptions({'model': dispatch})
 	graph, lines, units = transmissionModel._planningNetwork(ppc)
-	result = dict(mw=mw, violations=[], contingencies=[], baseLoading=None, worstLoading=None, generators=[])
+	# MATPOWER reads a rateA of 0 as unlimited, so those branches are never overloaded.
+	result = dict(mw=mw, violations=[], contingencies=[], baseLoading=None, worstLoading=None, generators=[],
+		inService=len(lines), rated=int((ppc['branch'][lines, RATE_A] > 0).sum()))
 	try:
 		if dispatch == 'DC-OPF-N1':
 			solved, _ = transmissionModel._optimalFlow(ppc, net['gen'], units, options)
@@ -609,6 +611,9 @@ def _transmissionScreen(modelDir, inputDict, settings, outData):
 		raise ValueError(f'Transmission bus {number} is isolated (type 4). Choose an in-service bus.')
 	dispatch = settings['transmissionDispatch']
 	base = _transmissionTrial(case, busKey, dispatch, 0)
+	if not base['rated']:
+		raise ValueError('No in-service branch in the transmission case has a rateA rating, so the N-1 screen would check '
+			'nothing. Add branch ratings to the case, or turn off the transmission screen.')
 	if any(v['key'][1] == 'not solved' and v['outage'] is None for v in base['violations']):
 		raise ValueError('The transmission case does not solve without the added load: ' + base['violations'][0]['text'])
 	existing = {v['key'] for v in base['violations']}
@@ -636,6 +641,7 @@ def _transmissionScreen(modelDir, inputDict, settings, outData):
 		resolutionMW=maxMW / _RESOLUTION, maxTestMW=maxMW,
 		preexisting=[_jsonViolation(v) for v in base['violations']],
 		islanding=[row['id'] for row in base['contingencies'] if row['status'] == 'Islanded'],
+		inServiceBranches=base['inService'], unratedBranches=base['inService'] - base['rated'],
 		contingencies=[dict(id=row['id'], start=row['start'], end=row['end'], status=row['status'], worst=row.get('worst'),
 			loading=row.get('loading'), overloaded=row.get('overloaded', [])) for row in atLimit['contingencies']],
 		generators=atLimit['generators'],
