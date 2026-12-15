@@ -51,10 +51,13 @@ MIN_BIN_HOURS = 20  # 3.9.1.2
 # factor of ASHRAE Guideline 14-2014, Section 4.2.11.4, Equation 4-7.
 FSU_DAILY = (-0.00024, 0.03535, 1.00286)
 FSU_G14_FACTOR = 1.26
-# Baseline model criteria. ASHRAE Guideline 14-2014 asks for a baseline CV(RMSE) below 25% when savings uncertainty is
-# not computed, and savings stated within 50% at 68% confidence. The Guideline is not freely available; these values
-# are as reported by Lawrence Berkeley National Laboratory report LBNL-187225 (2015, p. 20), ACEEE Summer Study 2016,
-# paper 4-821, pp. 4-4 and 4-5, which also gives the NMBE guidance of 0.5%, and ASHRAE Journal, Sept. 2017, p. 19.
+# Baseline model criteria. The Guideline is not freely available, so these values are as reported in published
+# summaries, not read from ASHRAE Guideline 14-2014 itself:
+# - CV(RMSE) below 25% when savings uncertainty is not computed and 12 months of post-retrofit data are used:
+#   Lawrence Berkeley National Laboratory report LBNL-187225 (2015), p. 20; also ACEEE Summer Study 2016, paper 4-821,
+#   p. 4-4. The limits for other reporting lengths were not checked, so the 25% limit is applied to every period.
+# - NMBE within 0.5%: ACEEE Summer Study 2016, paper 4-821, p. 4-4.
+# - Savings stated within 50% at 68% confidence: ACEEE paper 4-821, p. 4-5, and ASHRAE Journal, Sept. 2017, p. 19.
 # CalTRACK 4.3.2.1 recommends CV(RMSE) of at most 100% for portfolio use.
 G14_CVRMSE = 0.25
 G14_NMBE = 0.005
@@ -669,7 +672,7 @@ def work(modelDir, inputDict):
 		monthly.append(row)
 	thresholds = [
 		{'metric': 'CV(RMSE)', 'value': fit['cvrmse'], 'limit': f'below {G14_CVRMSE:.0%}', 'pass': fit['cvrmse'] < G14_CVRMSE,
-			'source': 'ASHRAE Guideline 14 (no uncertainty analysis)'},
+			'source': 'ASHRAE Guideline 14, without uncertainty analysis, for 12 months of reporting data'},
 		{'metric': 'CV(RMSE)', 'value': fit['cvrmse'], 'limit': f'{CALTRACK_CVRMSE:.0%} or less', 'pass': fit['cvrmse'] <= CALTRACK_CVRMSE,
 			'source': 'CalTRACK 4.3.2.1 (portfolio use)'},
 		{'metric': 'NMBE', 'value': fit['nmbe'], 'limit': f'within ±{G14_NMBE:.1%}', 'pass': abs(fit['nmbe']) <= G14_NMBE,

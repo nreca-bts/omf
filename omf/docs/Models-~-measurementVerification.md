@@ -57,12 +57,12 @@ The page marks each result as meeting or missing these thresholds.
 
 | Check | Threshold | Source |
 | --- | --- | --- |
-| CV(RMSE) | below 25% | ASHRAE Guideline 14, when no uncertainty analysis is done |
+| CV(RMSE) | below 25% | ASHRAE Guideline 14, when no uncertainty analysis is done and 12 months of reporting data are used |
 | CV(RMSE) | 100% or less | CalTRACK 4.3.2.1, for portfolio use |
 | NMBE | within ±0.5% | ASHRAE Guideline 14 |
 | FSU at 68% confidence | below 50% | ASHRAE Guideline 14 |
 
-Guideline 14 is not freely available, so the three Guideline 14 thresholds were checked against published summaries rather than the Guideline itself: [Lawrence Berkeley National Laboratory report LBNL-187225 (2015)](https://eta-publications.lbl.gov/sites/default/files/lbnl-187225.pdf), page 20, for CV(RMSE) and NMBE; an ACEEE Summer Study 2016 paper (paper 4-821, pages 4-4 and 4-5) for NMBE and FSU; and an ASHRAE Journal article, September 2017, page 19, for FSU. Guideline 14 sets no R² threshold, and the model does not claim one.
+Guideline 14 is not freely available, so the three Guideline 14 thresholds were checked against published summaries rather than the Guideline itself: [Lawrence Berkeley National Laboratory report LBNL-187225 (2015)](https://eta-publications.lbl.gov/sites/default/files/lbnl-187225.pdf), page 20, for CV(RMSE); an ACEEE Summer Study 2016 paper (paper 4-821, pages 4-4 and 4-5) for CV(RMSE), NMBE and FSU; and an ASHRAE Journal article, September 2017, page 19, for FSU. The summaries give the 25% CV(RMSE) limit for 12 months of reporting data. The Guideline's limits for other reporting lengths were not checked, so the page applies 25% to every reporting period. The summaries give no Guideline 14 R² threshold, and the model does not show one.
 
 ### The example
 

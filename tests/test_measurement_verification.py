@@ -383,6 +383,8 @@ class PageTests(unittest.TestCase):
         self.assertIn('no non-routine adjustments', page)
         self.assertIn('id="savingsChart"', page)
         self.assertIn('ASHRAE Guideline 14', page)
+        # The 25% CV(RMSE) limit is the Guideline's limit without uncertainty analysis for a 12-month reporting period.
+        self.assertIn('ASHRAE Guideline 14, without uncertainty analysis, for 12 months of reporting data', page)
 
 
 if __name__ == '__main__':
