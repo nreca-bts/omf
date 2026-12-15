@@ -118,8 +118,11 @@ class DailyMethodTests(unittest.TestCase):
         model = mv.fitDaily(T, heating)
         self.assertEqual((model['type'], model['heatingBalancePointF']), ('hdd_only', HEAT_F))
         flat = mv.fitDaily(T, MU + rng.normal(0, 4, len(T)))
-        self.assertIn(flat['type'], ('intercept_only', 'hdd_only', 'cdd_only', 'hdd_cdd'))
         self.assertLess(flat['r2adj'], 0.05)
+        # Constant use: every qualified candidate ties at adjusted R-squared 0, and the tie keeps the intercept-only model.
+        constant = mv.fitDaily(T, np.full(len(T), MU))
+        self.assertEqual((constant['type'], constant['r2adj']), ('intercept_only', 0.0))
+        self.assertGreater(constant['candidates']['qualified'], 1)
 
     def test_negative_coefficients_disqualify_a_candidate(self):
         T = daily_temperature(365)
@@ -129,12 +132,20 @@ class DailyMethodTests(unittest.TestCase):
         self.assertNotIn('beta_cdd', model['names'])
         self.assertTrue((model['beta'] >= 0).all())
         self.assertGreater(model['candidates']['disqualified'], 0)
+        # A negative intercept disqualifies too (CalTRACK 3.4.3.2.3): the true 51 F cooling model has intercept -30.
+        model = mv.fitDaily(T, -30 + 5 * np.maximum(T - 51, 0) + rng.normal(0, 1, len(T)))
+        self.assertNotEqual(model['coolingBalancePointF'], 51)
+        self.assertGreaterEqual(model['beta'][0], 0)
 
     def test_p_value_screen_is_off_by_default_but_available(self):
         T = daily_temperature(365)
         rng = np.random.default_rng(7)
-        weak = MU + 0.05 * np.maximum(HEAT_F - T, 0) + rng.normal(0, 30, len(T))
-        self.assertEqual(mv.fitDaily(T, weak, maxPValue=1e-12)['type'], 'intercept_only')
+        weak = MU + 0.3 * np.maximum(HEAT_F - T, 0) + rng.normal(0, 30, len(T))
+        # Without a screen the weak heating slope (p about 0.006) is kept; a 0.001 screen leaves only the intercept.
+        default = mv.fitDaily(T, weak)
+        self.assertEqual(default['type'], 'hdd_only')
+        self.assertGreater(default['p'][1], 0.001)
+        self.assertEqual(mv.fitDaily(T, weak, maxPValue=0.001)['type'], 'intercept_only')
 
     def test_hourly_meter_days_need_half_their_hours(self):
         hours = pd.date_range('2022-01-01', periods=48, freq='h')
