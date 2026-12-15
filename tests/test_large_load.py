@@ -154,6 +154,21 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('largeLoadBuses.csv', self.out['busMap'])
         self.assertIn('colorOnLoadColumnIndex', self.out['busMap'])
 
+    def test_bus_results_keep_the_feeders_capitalization(self):
+        # OpenDSS lowercases bus names, but the circuit editor's Color circuit matches the feeder's names exactly.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            feeder = Path(path, 'ieee13.omd')
+            feeder.write_text(feeder.read_text().replace('"675"', '"Bus675"'))
+            values = dict(json.loads(Path(path, 'allInputData.json').read_text()), runTransmission='no', candidateBus='Bus675')
+            out = model.work(str(path), values)
+            lines = Path(path, 'largeLoadBuses.csv').read_text().splitlines()
+        self.assertAlmostEqual(out['distribution']['limitMW'], self.result['limitMW'])
+        self.assertIn('Bus675', [line.split(',')[0] for line in lines])
+        self.assertNotIn('bus675', [line.split(',')[0] for line in lines])
+        self.assertIn('Bus675,', out['busMap'])
+
     def test_requested_size_between_the_limit_and_the_first_failing_size(self):
         # The search did not test sizes between the limit and the first failing size, so the requested size's own
         # power flow decides. Here it passes (confirmed independently), so it fits and nothing contradicts the search.

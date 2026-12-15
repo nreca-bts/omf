@@ -501,15 +501,23 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 			busRows.setdefault(bus, {})['limitMW'] = busLimit
 		result['allBuses'] = allBuses
 	outData['distribution'] = result
-	_writeBusCsv(modelDir, busRows, settings['screenAllBuses'] == 'yes')
-	_busMap(modelDir, omdPath, outData)
+	omd = json.loads(omdPath.read_text())
+	_writeBusCsv(modelDir, busRows, settings['screenAllBuses'] == 'yes', _busNames(omd))
+	_busMap(modelDir, omd, outData)
 
 
 _BUS_CSV = 'largeLoadBuses.csv'
 
 
-def _writeBusCsv(modelDir, rows, withLimits):
-	"""Write per-bus results in the coloring file format of the feeder map: a header, then the bus name and values."""
+def _busNames(omd):
+	"""OpenDSS gives bus names in lowercase. The map and the circuit editor's Color circuit match the feeder's names exactly."""
+	return {str(row.get('name', '')).lower(): row['name'] for row in omd.get('tree', {}).values()
+		if isinstance(row, dict) and row.get('object') == 'bus' and 'name' in row}
+
+
+def _writeBusCsv(modelDir, rows, withLimits, names):
+	"""Write per-bus results in the coloring file format of the feeder map: a header, then the bus name, as the feeder
+	spells it, and values."""
 	columns = ['minimum voltage at limit (pu)', 'maximum voltage at limit (pu)'] + (['load limit (MW)'] if withLimits else [])
 	with open(Path(modelDir, _BUS_CSV), 'w', newline='') as f:
 		writer = csv.writer(f)
@@ -517,23 +525,14 @@ def _writeBusCsv(modelDir, rows, withLimits):
 		for bus in sorted(rows):
 			row = rows[bus]
 			cells = [row.get('minPu'), row.get('maxPu')] + ([row.get('limitMW')] if withLimits else [])
-			writer.writerow([bus] + ['' if value is None else f'{value:.6g}' for value in cells])
+			writer.writerow([names.get(bus, bus)] + ['' if value is None else f'{value:.6g}' for value in cells])
 
 
-def _busMap(modelDir, omdPath, outData):
+def _busMap(modelDir, omd, outData):
 	"""Color the feeder map by the per-bus results. Build it in a temporary folder so the model folder gets no extra files."""
-	omd = json.loads(Path(omdPath).read_text())
 	text = Path(modelDir, _BUS_CSV).read_text()
-	# The map matches the first column to object names, which keep the feeder's capitalization.
-	names = {str(row.get('name', '')).lower(): row['name'] for row in omd.get('tree', {}).values()
-		if isinstance(row, dict) and row.get('object') == 'bus' and 'name' in row}
-	rows = list(csv.reader(io.StringIO(text)))
-	for row in rows[1:]:
-		row[0] = names.get(row[0], row[0])
-	out = io.StringIO()
-	csv.writer(out, lineterminator='\n').writerows(rows)
-	column = '3' if len(rows[0]) > 3 else '1'
-	omd['attachments'] = {'coloringFiles': {_BUS_CSV: {'csv': out.getvalue(), 'colorOnLoadColumnIndex': column}}}
+	column = '3' if len(next(csv.reader(io.StringIO(text)))) > 3 else '1'
+	omd['attachments'] = {'coloringFiles': {_BUS_CSV: {'csv': text, 'colorOnLoadColumnIndex': column}}}
 	with tempfile.TemporaryDirectory() as folder:
 		path = Path(folder, 'color.omd')
 		path.write_text(json.dumps(omd))
