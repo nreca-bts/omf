@@ -353,6 +353,9 @@ class ResourceAdequacyTests(TestCase):
                 want = list(csv.reader(case['csv'].splitlines()))
                 self.assertEqual(rows[0], want[0])
                 self.assertCloseTo([cells(row) for row in rows[1:]], [cells(row) for row in want[1:]])
+                page = m.meta.renderTemplate(str(self.root))
+                self.assertIn('Effective load carrying capability', page)
+                self.assertNotIn('Scheduled resources</h3>', page)
 
     def assertCloseTo(self, got, want, path='result'):
         """Equal structure and values. Floats agree to 1e-12 relative, which allows only last-bit platform differences."""
@@ -368,6 +371,17 @@ class ResourceAdequacyTests(TestCase):
             self.assertAlmostEqual(got, want, delta=1e-12 * max(1, abs(want)), msg=path)
         else:
             self.assertEqual(got, want, path)
+
+    def test_old_results_still_render(self):
+        # Results saved before this change have no capacity, energy or ELCC tables.
+        case = json.loads(FIXTURE.read_text())['default']
+        (self.root/'allOutputData.json').write_text(json.dumps(dict(case['result'], fileNames=[])))
+        page = m.meta.renderTemplate(str(self.root))
+        self.assertIn('Recommended expansion', page)
+        self.assertNotIn('Effective load carrying capability', page)
+        self.assertNotIn('Shortage days', page)
+        # The page offers the new table input with its default name.
+        self.assertIn('name="resourcesDataFileName" value="input_resources.csv"', page)
 
     def test_rejects_invalid_scheduled_resources(self):
         self.profile.write_text(hourly([20] * 8760, [.5] * 8760))
@@ -404,7 +418,7 @@ class ResourceAdequacyTests(TestCase):
                     self.table.write_text(text)
                 self.assertEqual(m.work(self.root, self.inputs)['method'], 'grouped')
 
-    def test_example_files(self):
+    def test_example_files_and_report_page(self):
         examples = Path(m.meta._omfDir, 'static/examples/resource-planning')
         inputs = json.loads((self.root/'allInputData.json').read_text())
         self.profile.write_bytes((examples/'hourly-demand-solar-wind-profile.csv').read_bytes())
@@ -427,3 +441,10 @@ class ResourceAdequacyTests(TestCase):
             self.assertIn(name, out['fileNames'])
         with (self.root/'output_resourceElcc.csv').open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), len(out['elcc']))
+        page = m.meta.renderTemplate(str(self.root))
+        # Resource names are escaped wherever the page shows them.
+        self.assertIn('<th scope="row">Hydro &amp; pumped (A)</th>', page)
+        self.assertNotIn('Hydro & pumped', page)
+        for heading in ('Effective load carrying capability', 'Installed capacity by resource', 'id="resourceCharts"',
+                        'Scheduled resources</h3>', 'Shortage days', 'Storage charging', 'Screening limits'):
+            self.assertIn(heading, page)

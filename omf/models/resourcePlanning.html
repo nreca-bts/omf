@@ -2,12 +2,16 @@
 {% from 'planningFields.html' import study_fields, number_fields with context %}
 <head>
 	{{ omfHeaders }}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<style>
 	.plan {overflow:auto}
 	.plan table {border-collapse:collapse; width:100%; font-size:.9em; font-variant-numeric:tabular-nums}
 	.plan td,.plan th {text-align:right; padding:.6em; border-bottom:1px solid #d9e5de}
 	.plan thead {background:#f0f6f3; color:#18362e}
 	.plan tr.shortfall {background:#fff1d9}
+	.plan tbody th {text-align:left; font-weight:normal}
+	.plan tbody td,.plan tbody th {white-space:nowrap}
+	.plan .chart {height:320px; margin:1em 0}
 	</style>
 </head>
 <body>
@@ -18,8 +22,12 @@
 			{{ study_fields() }}
 			<div class="wideInput"><p class="inputSectionHeader">G&amp;T demand and renewable output</p></div><hr>
 			<div class="shortInput">
-				<label>Annual profile (.csv)</label>
+				<label>Demand, solar and wind profile (.csv)</label>
 				{{ file_chooser('profileFile','profileUIDisplay',data_file_name_id='profileDataFileName',accept='.csv') }}
+			</div>
+			<div class="shortInput">
+				<label>Scheduled resources (.csv, optional)</label>
+				{{ file_chooser('resourcesFile','resourcesUIDisplay',data_file_name_id='resourcesDataFileName',accept='.csv') }}
 			</div>
 			{{ number_fields(resourceFields, {'units':'Existing fleet','blockMW':'Candidate resources and annual ownership costs','target':'Reliability and cost of unmet demand'}) }}
 			{{ omfModelButtons }}
@@ -39,15 +47,17 @@
 				It costs ${{ '{:,.0f}'.format(out.savings|abs) }} {{ 'less' if out.savings >= 0 else 'more' }} than the existing fleet alone, including the cost of unserved energy.</p>
 			{% endif %}
 			<p>Shortage hours and unserved MWh are annual expectations over independent unit outages. Shaded rows exceed the {{ allInputDataDict.target }} h/year limit. New capacity is cumulative.</p>
+			{% set days = out.portfolios is defined and out.hourly %}
 			{% for key,title in [('selected','Recommended expansion'),('baseline','No additions')] %}
 			{% if out[key] %}
 			<h3>{{ title }}</h3>
 			<table>
-				<thead><tr>{% for label in ['Year','Peak MW','Net peak MW','New firm MW','New renewable MW','Shortage h','Unserved MWh','Curtailed MWh','Annual cost ($)'] %}<th scope="col">{{label}}</th>{% endfor %}</tr></thead>
+				<thead><tr>{% for label in ['Year','Peak MW','Net peak MW','New firm MW','New renewable MW','Shortage h'] + (['Shortage days'] if days else []) + ['Unserved MWh','Curtailed MWh','Annual cost ($)'] %}<th scope="col">{{label}}</th>{% endfor %}</tr></thead>
 				<tbody>{% for row in out[key] %}
 					<tr {% if row.lolh > allInputDataDict.target|float * (1 + 1e-12) %}class="shortfall"{% endif %}>
 					<th scope="row">{{ row.year }}</th>
-					{% for value in [row.peakMW,row.netPeakMW,row.firmMW,row.renewableMW,row.lolh,row.eue,row.curtailmentMWh,row.annual] %}
+					{% set i = loop.index0 %}
+					{% for value in [row.peakMW,row.netPeakMW,row.firmMW,row.renewableMW,row.lolh] + ([out.portfolios[key][i].loleDays] if days else []) + [row.eue,row.curtailmentMWh,row.annual] %}
 					<td>{{ '{:,.3f}'.format(value) }}</td>{% endfor %}
 					</tr>
 				{% endfor %}</tbody>
@@ -55,6 +65,91 @@
 			{% endif %}{% endfor %}
 			<p>Download output_resourcePlan.csv below for annual fuel, ownership, shortage and discounted costs.</p>
 		</div>
+		{% if out.portfolios is defined %}
+		{% set case = out.elccCase %}
+		{% set years = out.charts.years %}
+		<p class="reportTitle">Capacity, energy and effective load carrying capability by year</p>
+		<div class="content plan">
+			<p>These tables show the {{ 'recommended plan' if case == 'selected' else 'existing and scheduled resources without additions, because no plan meets the shortage limit' }}.
+				Capacity is installed MW in service during the year; a blank cell means the resource is not in service. Energy is expected MWh, averaged over unit outages; solar and wind energy is the profile's output before curtailment, and storage energy is discharge.</p>
+			<div id="resourceCharts">
+				<div id="capacityChart" class="chart"></div>
+				<div id="energyChart" class="chart"></div>
+				<div id="shortageChart" class="chart"></div>
+			</div>
+			{% macro year_table(caption, years, rows) %}
+			<h3>{{ caption }}</h3>
+			<table>
+				<thead><tr><th scope="col">Resource</th>{% for year in years %}<th scope="col">{{ year }}</th>{% endfor %}</tr></thead>
+				<tbody>{% for row in rows %}
+					<tr><th scope="row">{{ row.name }}</th>{% for value in row['values'] %}<td>{{ '' if value is none else '{:,.1f}'.format(value) }}</td>{% endfor %}</tr>
+				{% endfor %}</tbody>
+			</table>
+			{% endmacro %}
+			{{ year_table('Installed capacity by resource (MW)', years, out.capacityTable) }}
+			{% set charging = out.portfolios[case]|map(attribute='storageChargeMWh')|list %}
+			{{ year_table('Expected energy by resource (MWh)', years, out.energyTable + ([{'name':'Storage charging','values':charging}] if charging|sum > 0 else [])) }}
+			<h3>Effective load carrying capability (MW and % of nameplate)</h3>
+			<table>
+				<thead><tr><th scope="col">Resource</th>{% for year in years %}<th scope="col">{{ year }}</th>{% endfor %}</tr></thead>
+				<tbody>{% for row in out.elccTable %}
+					<tr><th scope="row">{{ row.name }}</th>{% for value in row['values'] %}
+						<td>{% if value is none %}{% elif value[0] is none %}—{% else %}{{ '{:,.1f}'.format(value[0]) }} ({{ '{:.0f}'.format(value[1]) }}%){% endif %}</td>{% endfor %}</tr>
+				{% endfor %}</tbody>
+			</table>
+			<p>ELCC is how much more load, added equally in every hour, the system can carry with the resource than without it at the same expected shortage hours (Garver's method, as set out by Keane and others for the IEEE in 2011).
+				{% if allInputDataDict.target|float > 0 %}The reliability target is the {{ allInputDataDict.target }} h/year shortage limit.{% else %}With a shortage limit of zero, the target is the expected shortage hours of the system without the resource at the study's own load, and a dash means that system has no shortage risk to match.{% endif %}
+				A blank cell means the resource is not in service that year. The next firm and renewable blocks show the ELCC of one more candidate block.
+				{% if not out.hourly %}With grouped hours instead of an hourly profile, shortage hours change in steps, so ELCC values are coarse.{% endif %}</p>
+			<h3>Annual costs ($)</h3>
+			<table>
+				<thead><tr>{% for label in ['Year','New capacity ownership','Scheduled fixed','Fuel and variable','Unserved energy','Total','Present value'] %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+				<tbody>{% for row in out[case] %}
+					<tr><th scope="row">{{ row.year }}</th>{% for value in [row.fixed,row.scheduledFixed|default(0),row.variable,row.shortageCost,row.annual,row.present] %}<td>{{ '{:,.0f}'.format(value) }}</td>{% endfor %}</tr>
+				{% endfor %}</tbody>
+			</table>
+			{% if out.resources %}
+			<h3>Scheduled resources</h3>
+			<table>
+				<thead><tr>{% for label in ['Name','Type','MW','MWh','Forced outage (%)','Cost ($/MWh)','Fixed ($/kW-yr)','Online year','Retire year','Efficiency (%)','Profile'] %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+				<tbody>{% for r in out.resources %}
+					<tr><th scope="row">{{ r.name }}</th><td>{{ r.type }}</td><td>{{ '{:,.3f}'.format(r.MW) }}</td>
+					<td>{{ '{:,.3f}'.format(r.MW * r.duration) if r.type == 'storage' else '' }}</td>
+					<td>{{ r.outage if r.type in ('thermal','storage') else '' }}</td><td>{{ r.cost if r.type == 'thermal' else '' }}</td><td>{{ r.fixed }}</td><td>{{ r.online }}</td><td>{{ r.retire or '' }}</td>
+					<td>{{ r.efficiency if r.type == 'storage' else '' }}</td><td>{{ r.profile or '' }}</td></tr>
+				{% endfor %}</tbody>
+			</table>
+			{% endif %}
+			<p>Download output_resourceDetail.csv for capacity and energy by resource, year and case, and output_resourceElcc.csv for ELCC.</p>
+			<p><strong>Screening limits.</strong> This is a single-area adequacy screen. Firm units fail independently and their outage table is computed exactly (no Monte Carlo sampling). There is no transmission, unit commitment, ramping, minimum run, maintenance schedule, correlated or weather-driven outage, or construction lead time. Storage follows one daily peak-shaving and valley-filling schedule in every outage state; it does not respond to particular unit outages. Results are only as good as the one weather and load profile supplied.</p>
+		</div>
+		<script>
+		(function () {
+			const charts = {{ out.charts|tojson }};
+			const target = {{ allInputDataDict.target|float|tojson }};
+			// Each group keeps its color whichever groups a study has.
+			const colors = {'Existing firm fleet': '#7cb5ec', 'Scheduled thermal': '#434348', 'Solar and wind': '#90ed7d',
+				'Storage': '#f7a35c', 'New firm blocks': '#8085e9', 'New renewable blocks': '#f15c80',
+				'No additions': '#7cb5ec', 'Recommended plan': '#434348'};
+			function draw(id, title, unit, type, series, extra) {
+				new Highcharts.Chart(Object.assign({
+					chart: {renderTo: id, type: type, animation: false},
+					credits: {enabled: false},
+					title: {text: title},
+					xAxis: {categories: charts.years, title: {text: 'Year'}},
+					yAxis: {min: 0, title: {text: unit}},
+					tooltip: {valueDecimals: 1},
+					plotOptions: {column: {stacking: 'normal'}, series: {animation: false}},
+					series: series.map(s => ({name: s.name, data: s.values, color: colors[s.name]}))
+				}, extra || {}));
+			}
+			draw('capacityChart', 'Installed capacity', 'MW', 'column', charts.capacity);
+			draw('energyChart', 'Expected energy', 'MWh', 'column', charts.energy);
+			draw('shortageChart', 'Expected shortage hours', 'h/year', 'line', charts.shortage,
+				{yAxis: {min: 0, title: {text: 'h/year'}, plotLines: [{value: target, color: '#c0392b', width: 1, dashStyle: 'Dash', label: {text: 'Limit'}}]}});
+		})();
+		</script>
+		{% endif %}
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

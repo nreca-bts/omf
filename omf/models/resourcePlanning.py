@@ -47,7 +47,7 @@ BUILT_IN = ('Existing firm fleet', 'Existing renewable', 'New firm blocks', 'New
 OUTPUTS = ('output_resourceplan.csv', 'output_resourcedetail.csv', 'output_resourceelcc.csv')
 # Storage outages are enumerated (2^n load cases), and a capacity table must fit in memory.
 MAX_RESOURCES, MAX_STORAGE, MAX_STATES = 100, 4, 200000
-# Chart groups, in the fixed order of their colors on the page.
+# Chart groups, in legend order. The page gives each group a fixed color.
 CATEGORIES = ('Existing firm fleet', 'Scheduled thermal', 'Solar and wind', 'Storage', 'New firm blocks', 'New renewable blocks')
 
 
