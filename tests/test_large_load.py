@@ -430,10 +430,14 @@ class TransmissionTests(unittest.TestCase):
             solved = rundcopf(ppc, options)
             self.assertTrue(solved['success'])
             return outage_loadings(ppc, solved)
-        self.assertLessEqual(max(worst(result['limitMW']).values()), 100 + 1e-4)
-        overloaded = {k for k, v in worst(result['failMW']).items() if v > 100 + 1e-4}
+        epsilon = result['resolutionMW']
+        for mw in (result['limitMW'] - epsilon, result['limitMW']):
+            with self.subTest(mw=mw):
+                self.assertLessEqual(max(worst(mw).values()), 100 + 1e-4)
         outage, branch = int(result['binding']['outage']) - 1, int(result['binding']['branches'][0]) - 1
-        self.assertIn((outage, branch), overloaded)
+        for mw in (result['failMW'], result['limitMW'] + epsilon):
+            with self.subTest(mw=mw):
+                self.assertIn((outage, branch), {k for k, v in worst(mw).items() if v > 100 + 1e-4})
 
 
 class InputTests(unittest.TestCase):
