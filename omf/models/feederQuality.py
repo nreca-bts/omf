@@ -102,7 +102,8 @@ def new(modelDir):
 
 def _exampleDevices(tree):
 	"""Add an illustrative relay, recloser and two fuses to IEEE 37, which has none.
-	The recloser and fuse points are the example time-current CSV on a 100 A base. The relay uses the
+	The recloser and fuse points are the example time-current CSV on a 100 A base. An OpenDSS fuse has one curve, so the
+	fuses use the minimum melt column with no Delay and their total clearing equals minimum melt. The relay uses the
 	IEEE C37.112 very inverse equation. None of the settings come from a real feeder."""
 	with Path(meta._omfDir, 'static', 'examples', 'protection', 'fuse-recloser-time-current-curves.csv').open() as f:
 		rows = [[float(v) for v in row] for row in list(csv.reader(f))[1:]]
@@ -867,7 +868,7 @@ def work(modelDir, inputDict):
 	warnings = list(study['warnings'])
 	if not devices:
 		warnings.append('The circuit has no fuses, reclosers, relays or switch controls, so there is nothing to coordinate.')
-	# Every pair is in output_coordination.csv. The page lists those that need review.
+	# Every pair is in output_coordination.csv. The page lists those that did not meet the margin.
 	flagged = [p for p in pairs if p['status'] != 'Meets margin']
 	out = dict(bus=bus, frequency=study['frequency'], voltages=study['voltages'], orders=ORDERS, faults=rows,
 		maxDuty=max(r['duty'] for r in rows), curves=curve.tolist(), devices=devices, busResults=busRows,

@@ -37,7 +37,7 @@
 				<label for="studyBuses">Study buses (blank for every bus)</label>
 				<input type="text" id="studyBuses" name="studyBuses" value="{{allInputDataDict.get('studyBuses','')}}" placeholder="Every bus">
 			</div>
-			{{ number_fields(qualityFields, {'dutyKA':'Device rating and coordination margin', 'thdLimit':'Bus THD limit and default load harmonics (percent of fundamental current)'}) }}
+			{{ number_fields(qualityFields, {'dutyKA':'Device rating and coordination margin', 'thdLimit':'Detail-bus THD limit and default load harmonics (percent of fundamental current)'}) }}
 			<div class="wideInput"><p class="inputSectionHeader">Harmonic sources and points of common coupling</p></div><hr>
 			<div class="shortInput">
 				<label>Spectra by load or bus (.csv, optional)</label>
@@ -135,7 +135,7 @@
 			</table></div>
 			{% if studied|length > shown %}<p>Showing {{ shown }} of {{ studied|length }} buses. Download output_busScreen.csv for the rest.</p>{% endif %}
 			{% if out.pairs %}
-			<p>{{ out.pairsFlagged }} of {{ out.pairsChecked }} pair checks need review{% if out.pairsFlagged > out.pairs|length %}; the first {{ out.pairs|length }} are listed{% endif %}:</p>
+			<p>{{ out.pairsFlagged }} of {{ out.pairsChecked }} pair checks did not meet the margin; the Result and Note columns say why{% if out.pairsFlagged > out.pairs|length %}; the first {{ out.pairs|length }} are listed{% endif %}:</p>
 			<div class="scroll"><table>
 				<thead><tr><th class="text">Bus</th><th class="text">Upstream</th><th class="text">Downstream</th><th class="text">Check</th><th class="text">Worst fault</th><th>Amps</th><th>Margin (ms)</th><th class="text">Result</th><th class="text">Note</th></tr></thead>
 				<tbody>{% for p in out.pairs %}

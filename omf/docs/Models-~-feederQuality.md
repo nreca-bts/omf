@@ -11,7 +11,7 @@ The study solves a static OpenDSS circuit. It is a screen, not a protection stud
    - recloser `r710` on line `l30`: one fast and three delayed operations, 100 A pickup;
    - fuses `f735` on line `l18` and `f736` on line `l19`, rated 100 A.
 
-   The recloser and fuse curves are the example time-current CSV below, on a 100 A base. None of these settings comes from a real feeder.
+   The recloser's fast and delayed curves and the fuses' minimum melt curve are columns of the example time-current CSV below, on a 100 A base. An OpenDSS fuse has only one curve and the example fuses have no `Delay`, so in the bus screen their total clearing equals minimum melt. The fuse backup check at bus 735 therefore shows about 224 ms of margin there, against about 185 ms in the detail table, which uses the CSV's clearing column. None of these settings comes from a real feeder.
 2. Bus `735` is the detail bus. Enter a bus name without node suffixes when changing circuits. Leave **Study buses** blank to study every bus, or list buses separated by commas.
 3. Set the interrupting rating in kA, the coordination margin in milliseconds and the voltage THD limit for the detail bus. The defaults are 5 kA, 20 ms and 5%.
 4. Enter the default load current at orders 3, 5, 7, 11 and 13 as percentages of the fundamental. The example uses 3%, 5%, 4%, 1% and 0.5%, which are illustrative. Optionally upload a spectra file to give some loads or buses their own spectrum.
@@ -82,7 +82,7 @@ Each adjacent pair of devices on a bus's path is checked at every fault type at 
 
 A check **meets margin**, needs **review** (gap below the margin, or the device that should operate first does not operate while the other does), is **outside curve**, has **no curve data**, or is **not applicable** (neither device operates). A bus is **Coordinated**, **Miscoordinated** (any review), **Incomplete** (missing or out-of-range data), **Single device**, **No devices** or **No source path**. The bus table also lists the fault types for which the nearest device does not operate.
 
-The page lists the pair checks that need review. `output_coordination.csv` has every pair at every bus with its worst fault, current and margin.
+The page lists the pair checks that did not meet the margin, with the reason: **Review**, **Outside curve**, **No curve data** or **Not applicable**. `output_coordination.csv` has every pair at every bus with its worst fault, current and margin.
 
 ### Detail bus tables
 

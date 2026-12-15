@@ -129,6 +129,12 @@ class QualityTests(TestCase):
         self.assertEqual(screen[0], ['bus', 'Max fault current (A)', 'Coordination', 'Voltage THD (%)'])
         self.assertEqual(len(screen), 40)
         self.assertIn(['735', '1814.9', 'Miscoordinated', str(round(buses['735']['thd'], 3))], screen)
+        # The example fuses carry only the CSV's melt column, so their backup margin is slow trip minus melt, not
+        # minus the CSV's clearing time as in the detail table. The guide quotes both numbers.
+        with (self.folder/'output_coordination.csv').open() as f:
+            (backup,) = [r for r in csv.DictReader(f) if r['bus'] == '735' and r['check'] == 'Fuse backup']
+        self.assertAlmostEqual(float(backup['gap_ms']), 223.9, delta=.1)
+        self.assertAlmostEqual(out['faults'][-1]['slowGap'], 184.5, delta=.1)
 
     def test_zero_injection_and_device_overload(self):
         args = dict(self.params, dutyKA='.25', **{f'h{k}': '0' for k in model.ORDERS})
