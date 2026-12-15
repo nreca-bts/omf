@@ -15,6 +15,62 @@ from omf.solvers import weather
 from omf.models import weatherPull
 
 
+def call_with_stalled_server(test, reply, timeout_name, call):
+    '''Run call with requests.get sent to a local server that sends reply and then stops answering, and with the weather
+    module's timeout_name patched to 0.5 s. Return the RuntimeError that call raised.'''
+    listener = socket.create_server(('127.0.0.1', 0))
+    listener.settimeout(0.1)
+    held, stop = [], threading.Event()
+
+    def accept():
+        while not stop.is_set():
+            try:
+                connection = listener.accept()[0]
+                held.append(connection)
+                if reply:
+                    connection.settimeout(5)
+                    connection.recv(65536)  # The request.
+                    connection.sendall(reply)
+            except OSError:
+                pass
+
+    acceptor = threading.Thread(target=accept, daemon=True)
+    acceptor.start()
+
+    def close():
+        stop.set()
+        acceptor.join(5)
+        listener.close()
+        for connection in held:
+            connection.close()
+
+    test.addCleanup(close)
+    url = f'http://127.0.0.1:{listener.getsockname()[1]}/stalled'
+    session = weather.requests.Session()
+    session.trust_env = False  # Ignore any proxy settings.
+    test.addCleanup(session.close)
+    outcome = {}
+
+    def run():
+        try:
+            call()
+        except Exception as error:
+            outcome['error'] = error
+
+    def get(*args, **kwargs):
+        # Keep the caller's query and timeout. Old code passed no timeout, so the request waits until the server closes.
+        return session.get(url, params=kwargs.get('params'), timeout=kwargs.get('timeout'))
+
+    # create=True lets this test show the old code, which had no timeout, waiting on the server.
+    with patch.object(weather, timeout_name, 0.5, create=True), patch.object(weather.requests, 'get', side_effect=get):
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(15)
+        test.assertFalse(worker.is_alive(), 'The download was still waiting for the stalled server after 15 seconds.')
+    test.assertIsInstance(outcome.get('error'), RuntimeError)
+    return outcome['error']
+
+
 class WeatherPullTests(unittest.TestCase):
     def download(self, source, payload, **options):
         response = SimpleNamespace(status_code=200, text=payload, content=payload.encode(),
@@ -69,66 +125,15 @@ ABC,2021-01-01 00:20,123"""
 
     def test_asos_download_from_a_stalled_server_stops(self):
         # A local server that accepts the connection and never answers stands in for a stalled Mesonet server.
-        error = self.pull_from_stalled_server(b'')
+        error = call_with_stalled_server(self, b'', 'ASOS_TIMEOUT_SECONDS', lambda: weather.pullAsos(2020, 'ABC', 'tmpc'))
         self.assertIn('within 0.5 seconds', str(error))
 
     def test_asos_download_that_stalls_mid_answer_reports_the_timeout(self):
         # The server starts its answer, then stalls. requests reports this as a ConnectionError, not a Timeout.
-        error = self.pull_from_stalled_server(b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000\r\n\r\n'
-                                              b'station,valid,tmpc\nABC,2020-01-01 00:10,5\n')
+        reply = (b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000\r\n\r\n'
+                 b'station,valid,tmpc\nABC,2020-01-01 00:10,5\n')
+        error = call_with_stalled_server(self, reply, 'ASOS_TIMEOUT_SECONDS', lambda: weather.pullAsos(2020, 'ABC', 'tmpc'))
         self.assertIn('did not send ASOS data for station ABC, 2020, within 0.5 seconds', str(error))
-
-    def pull_from_stalled_server(self, reply):
-        '''Run pullAsos, its timeout patched to 0.5 s, against a local server that sends reply and then stops answering.
-        Return what pullAsos raised.'''
-        listener = socket.create_server(('127.0.0.1', 0))
-        listener.settimeout(0.1)
-        held, stop = [], threading.Event()
-
-        def accept():
-            while not stop.is_set():
-                try:
-                    connection = listener.accept()[0]
-                    held.append(connection)
-                    if reply:
-                        connection.settimeout(5)
-                        connection.recv(65536)  # The request.
-                        connection.sendall(reply)
-                except OSError:
-                    pass
-
-        acceptor = threading.Thread(target=accept, daemon=True)
-        acceptor.start()
-
-        def close():
-            stop.set()
-            acceptor.join(5)
-            listener.close()
-            for connection in held:
-                connection.close()
-
-        self.addCleanup(close)
-        url = f'http://127.0.0.1:{listener.getsockname()[1]}/cgi-bin/request/asos.py'
-        session = weather.requests.Session()
-        session.trust_env = False  # Ignore any proxy settings.
-        self.addCleanup(session.close)
-        outcome = {}
-
-        def pull():
-            try:
-                weather.pullAsos(2020, 'ABC', 'tmpc')
-            except Exception as error:
-                outcome['error'] = error
-
-        # create=True lets this test show the old code, which had no timeout, waiting on the server.
-        with patch.object(weather, 'ASOS_TIMEOUT_SECONDS', 0.5, create=True), \
-                patch.object(weather.requests, 'get', side_effect=lambda _, **kwargs: session.get(url, **kwargs)):
-            worker = threading.Thread(target=pull, daemon=True)
-            worker.start()
-            worker.join(15)
-            self.assertFalse(worker.is_alive(), 'pullAsos was still waiting for the stalled server after 15 seconds.')
-        self.assertIsInstance(outcome.get('error'), RuntimeError)
-        return outcome['error']
 
     def test_uscrn_feeder_csv_uses_requested_year_for_partial_records(self):
         # Stop just after Feb 28 so the record count cannot identify a leap year.
@@ -337,6 +342,14 @@ Year,Month,Day,Hour,Minute,Temperature
             self.pull('GHI', key='hidden-key', payload='{"errors": ["api_key hidden-key is not valid"]}', status=403)
         self.assertNotIn('hidden-key', str(error.exception))
         self.assertIn('403', str(error.exception))
+
+    def test_typical_year_download_from_a_stalled_server_stops(self):
+        # Before nlr_get_nsrdb_data had a timeout, an NSRDB server that accepted the connection and then stalled hung the run.
+        with patch.dict(os.environ, NSRDB_API_KEY='hidden-key'):
+            error = call_with_stalled_server(self, b'', 'NSRDB_TIMEOUT_SECONDS', lambda: weatherPull._typicalYear(2020, 42, -71, 'GHI'))
+        self.assertEqual(str(error), 'Unable to connect to the NSRDB service.')
+        _, get = self.pull('Temperature')
+        self.assertEqual(get.call_args.kwargs['timeout'], weather.NSRDB_TIMEOUT_SECONDS)
 
     def test_page_selects_saved_columns_and_flags_missing_ones(self):
         from omf.models import __neoMetaModel__

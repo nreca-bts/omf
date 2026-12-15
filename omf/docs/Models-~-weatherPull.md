@@ -134,10 +134,12 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   - The model requests GOES aggregated v4 data at 60-minute intervals in UTC, including February 29 in leap years.
   - It extracts the selected numeric column. Saved requests for `Surface Albedo Pressure` use the corrected `Surface Albedo` column.
   - The service uses a built-in API key.
+  - If the service cannot be reached, or sends nothing for 120 seconds, the run stops with a connection or timeout error.
 - **Typical Year (NSRDB TMY):**
   - This source used to download the 1991–2005 TMY3 station files from rredc.nrel.gov. That host no longer answers (checked December 2026), and OMF removed the functions that read the files in 2025. The source keeps its saved value, `tmy3`, and now requests the [NSRDB GOES TMY v4](https://developer.nlr.gov/docs/solar/nsrdb/nsrdb-GOES-tmy-v4-0-0-download/) data set (`names=tmy`, the latest typical year NSRDB publishes) at 60-minute intervals in UTC for the latitude and longitude. NSRDB is gridded, so there is no station to look up; the service picks its own grid location for the point.
   - A typical meteorological year joins months chosen from different years, so its `Year` column is not a calendar. The model places each value by its month, day and hour (UTC) on the calendar of the selected Year. Typical years have no February 29.
   - The key comes from `NSRDB_API_KEY` at run time. Error messages never repeat it.
+  - If the service cannot be reached, or sends nothing for 120 seconds, the run stops with "Unable to connect to the NSRDB service."
 - **GHI/DHI/DNI Estimation:**
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
   2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, using the same UTC year. If cloud cover or pressure is missing or invalid during daylight with positive GHI, the DHI and DNI estimates are missing (`-9999`). Zero cloud cover is valid.

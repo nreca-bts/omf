@@ -1466,6 +1466,12 @@ def nsrbd_latlon_to_wkt(longitude, latitude):
     return f"POINT({lon_str} {lat_str})"
 
 
+# Seconds nlr_get_nsrdb_data waits for the NSRDB API to accept the connection, and then for each part of its answer.
+# pvlib's NSRDB downloads, such as pvlib.iotools.get_nsrdb_psm4_tmy, wait 30 seconds by default; this allows four times
+# that. Without a limit, a server that accepts the connection and then stalls would hang the model run until a user
+# cancels it.
+NSRDB_TIMEOUT_SECONDS = 120
+
 def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: int, api_key, attributes=[], utc='true', leap_day='false', email='admin@omf.coop', interval=None, filename=None):
 	'''Create nsrdb factory and execute query. Optional output to file or return the response object.'''
 	base_url = 'https://developer.nlr.gov'
@@ -1495,7 +1501,7 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 		request_url = f"{base_url}/api/nsrdb_api/solar/spectral_tmy_india_download.csv"
 	elif data_set == 'wind':
 		request_url = f"{base_url}/api/wind-toolkit/v2/wind/wtk-download.csv"
-	data = requests.get( url=request_url, params=params)
+	data = requests.get( url=request_url, params=params, timeout=NSRDB_TIMEOUT_SECONDS)
 	
 	if data.status_code != 200:
 		# This means something went wrong.
