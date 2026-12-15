@@ -113,6 +113,29 @@ class CircuitCommandTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     flexibility.circuit_commands(feeder)
 
+    def test_double_quotes_in_names_are_refused(self):
+        # A bus or object name a later study re-emits with dssConvert._dss_name, which double-quotes a name that holds
+        # a space. A double quote inside such a name would close that wrapper early, so a name holding one that passed
+        # here could become further settings in the generator line flexibility.Circuit.solve builds and runs. Refuse it.
+        # The first bus name is already quoted, so _dss_name leaves it as written and the line parses as one property;
+        # only this check stops its embedded quote from reaching a re-emitted name. The others break the line earlier.
+        for row in [{'object': 'load', 'name': 'ld2', 'parent': "'b2\" 12.47 1 none'", 'kv': '12.47', 'kw': '10'},
+                    {'object': 'generator', 'name': 'g"x', 'parent': 'b2', 'kw': '10'},
+                    {'object': 'load', 'name': 'ld3', 'parent': 'b2" kw=9999', 'kv': '12.47', 'kw': '1'},
+                    {'object': 'line', 'name': 'l2', 'from': 'b2', 'to': 'b3" junk', 'length': '1', 'units': 'km'}]:
+            with self.subTest(row=row):
+                feeder = tree()
+                feeder[str(max(map(int, feeder)) + 1)] = row
+                with self.assertRaises(ValueError):
+                    flexibility.circuit_commands(feeder)
+        # A bus name that holds a space but no double quote is written as one quoted token and still works.
+        feeder = tree()
+        number = max(map(int, feeder))
+        feeder[str(number + 1)] = {'object': 'load', 'name': 'ld2', 'parent': 'my bus', 'kv': '12.47', 'kw': '10'}
+        feeder[str(number + 2)] = {'object': 'line', 'name': 'l2', 'from': 'b2', 'to': 'my bus', 'length': '1', 'units': 'km'}
+        commands = flexibility.circuit_commands(feeder)
+        self.assertIn('new object=load.ld2 bus1="my bus" kv=12.47 kw=10', commands.splitlines())
+
     def test_user_models_traces_and_saving_actions_are_refused(self):
         rows = ['new object=generator.g bus1=b2 kw=10 usermodel=x.dll', 'new object=generator.g bus1=b2 kw=10 userm=x',
                 'new object=generator.g bus1=b2 kw=10 u=x', 'new object=generator.g bus1=b2 kw=10 shaftmodel=x',

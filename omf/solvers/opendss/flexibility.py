@@ -193,6 +193,11 @@ def circuit_commands(tree):
 				raise ValueError('Name every OpenDSS property in the feeder.')
 			if not key.startswith('!'):
 				if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+					# A bus or object name becomes a token the study re-emits with _dss_name, which wraps a name
+					# holding a space in double quotes. A double quote inside the name would end that wrapper early
+					# and turn the rest of the name into further OpenDSS settings, so refuse it here, at the boundary.
+					if '"' in str(value):
+						raise ValueError('Remove double quotes from the feeder\'s bus and object names.')
 					value = dssConvert._dss_name(str(value))
 				fields.append(f'{key}={value}')
 		line, pairs = _checked(str(ob['!CMD']), fields)
