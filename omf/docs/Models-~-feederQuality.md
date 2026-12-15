@@ -51,7 +51,7 @@ Devices only supply settings: they are disabled during the power flow, harmonic 
 Device curves come from two sources:
 
 - `TCC_Curve` objects defined in the feeder. Current values are multiples of the device pickup (`RatedCurrent` for a fuse, `PhaseTrip` or `GroundTrip` for a recloser or relay).
-- The IEEE C37.112 inverse-time equations, t = TD × (A / (M^p − 1) + B) for M > 1, where M is the current divided by the pickup. A relay or recloser that names `mod_inv`, `very_inv` or `ext_inv` without the feeder defining that curve uses these constants from IEEE Std C37.112-1996, Table 1:
+- The IEEE C37.112 inverse-time equations, t = TD × (A / (M^p − 1) + B) for M > 1, where M is the current divided by the pickup. A relay or recloser that names `mod_inv`, `very_inv` or `ext_inv` without the feeder defining that curve uses these constants from IEEE Std C37.112-1996, Table 1. C37.112-2018 superseded that edition; the constants were taken from a relay manufacturer's reproduction of the 1996 table, not from the standard itself:
 
 | Curve | A | B | p |
 |---|---|---|---|

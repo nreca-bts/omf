@@ -48,7 +48,8 @@ _CURVES = {'relay': ('phasecurve', 'groundcurve'), 'recloser': ('phasefast', 'ph
 # OpenDSS creates these curves in every circuit. Their points are generic, not manufacturer data, so a device
 # that names one is only checked when the feeder defines the curve itself (or it is an IEEE C37.112 curve below).
 _OPENDSS_CURVES = frozenset('a d tlink klink uv1547 ov1547 mod_inv very_inv ext_inv definite'.split())
-# IEEE Std C37.112-1996 (reaffirmed 2018), Table 1: t = TD * (A / (M**p - 1) + B) for M = I / pickup > 1.
+# IEEE Std C37.112-1996, Table 1: t = TD * (A / (M**p - 1) + B) for M = I / pickup > 1. C37.112-2018 superseded the
+# 1996 edition; these are the 1996 constants, taken from a manufacturer's reproduction of its table.
 # OpenDSS's own mod_inv, very_inv and ext_inv curves are samples of these equations at TD = 1.
 C37112 = {
 	'mod_inv': ('IEEE C37.112 moderately inverse', 0.0515, 0.1140, 0.02),
