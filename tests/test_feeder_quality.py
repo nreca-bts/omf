@@ -14,6 +14,13 @@ from omf.models import feederQuality as model
 from omf.solvers.opendss.flexibility import circuit_commands
 
 NEW_INPUTS = ('studyBuses', 'pccBuses', 'pccDemandA', 'spectraDataFileName', 'spectraUIDisplay')
+# feederQuality.work() at commit 34c3d7320, before the multi-bus screen, on the study that commit's new() made. The file was
+# written by running that commit's new() and work() from a checkout of it and keeping each voltage row's phase, volts,
+# components and thd, each fault row's fault and amps, and maxDuty.
+SAVED_RESULTS = Path(__file__).parent / 'fixtures' / 'feeder-quality' / 'saved-study-results.json'
+# The inputs that commit's new() saved, apart from the creation time.
+SAVED_INPUTS = dict(dutyKA='5', margin='20', thdLimit='5', h3='3', h5='5', h7='4', h11='1', h13='0.5', modelType='feederQuality',
+    feederName1='ieee37.dss', bus='735', curveDataFileName='input_curves.csv', curveUIDisplay='input_curves.csv')
 
 
 def small_feeder():
@@ -107,6 +114,8 @@ class QualityTests(TestCase):
         self.assertEqual(devices['fuse.f735']['upstream'], 'recloser.r710')
         self.assertEqual(devices['recloser.r710']['upstream'], 'relay.feeder_head')
         self.assertTrue(all(d['problem'] is None for d in devices.values()))
+        # Every device sits below the substation transformer, at the 4.8 kV base.
+        self.assertEqual({round(d['kv'], 6) for d in devices.values()}, {4.8})
         buses = {r['bus']: r for r in out['busResults']}
         self.assertEqual(buses['735']['path'], ['relay.feeder_head', 'recloser.r710', 'fuse.f735'])
         self.assertEqual(buses['735']['coordination'], 'Miscoordinated')
@@ -166,7 +175,7 @@ class QualityTests(TestCase):
         ctx.Basic.AllowChangeDir(False)
         ctx.Basic.DataPath(str(self.folder))
         ctx.Text.Commands(circuit_commands(tree))
-        ctx.Text.Command('calcvoltagebases')  # As the study does: this builds the bus list.
+        ctx.Text.Command('makebuslist')  # As the study does: devices are traced before the first solution.
         devices = model._devices(ctx, {'fastc', 'slowc', 'fusec'})
         paths, warnings = model._topology(ctx, devices)
         found = {d['name']: d for d in devices}
@@ -390,3 +399,38 @@ class QualityTests(TestCase):
         self.assertIn('Interrupting duty and fuse saving', html)
         self.assertNotIn('Fault current and coordination by bus', html)
         self.assertIn('name="input_spectra.csv"', html)
+
+    def test_saved_study_repeats_its_results(self):
+        # A study saved before the multi-bus screen gets the harmonic voltages, faults and duty it got then. When the
+        # solving circuit also ran calcvoltagebases, most of these moved, by about 3e-7 to 4.3e-4 of their values; 1e-9
+        # leaves room only for rounding.
+        (self.folder/'ieee37.dss.omd').write_bytes(Path(model.meta._omfDir, 'static', 'publicFeeders', 'ieee37.dss.omd').read_bytes())
+        (self.folder/'allInputData.json').write_text(json.dumps(SAVED_INPUTS))
+        out = model.work(self.folder, SAVED_INPUTS)
+        saved = json.loads(SAVED_RESULTS.read_text(encoding='utf-8'))
+        def same(got, expected, label):
+            self.assertLessEqual(abs(got - expected), 1e-9 * abs(expected), f'{label}: {got!r} is not {expected!r}')
+        self.assertEqual([v['phase'] for v in out['voltages']], [v['phase'] for v in saved['voltages']])
+        for got, expected in zip(out['voltages'], saved['voltages']):
+            for key in ('volts', 'thd'):
+                same(got[key], expected[key], f'{expected["phase"]} {key}')
+            for order, part, part0 in zip(model.ORDERS, got['components'], expected['components']):
+                same(part, part0, f'{expected["phase"]} order {order}')
+        self.assertEqual([f['fault'] for f in out['faults']], [f['fault'] for f in saved['faults']])
+        for got, expected in zip(out['faults'], saved['faults']):
+            same(got['amps'], expected['amps'], expected['fault'])
+        same(out['maxDuty'], saved['maxDuty'], 'maxDuty')
+        # The bus screen reads the same fault solution, and the bus voltage bases still give the IEEE 519 classes.
+        buses = {r['bus']: r for r in out['busResults']}
+        self.assertEqual(buses['735']['faults']['max'], out['faults'][-1]['amps'])
+        self.assertAlmostEqual(buses['735']['kv'], 4.8)
+        self.assertEqual((buses['735']['individualLimit'], buses['735']['thdLimit']), (3.0, 5.0))
+        self.assertAlmostEqual(buses['sourcebus']['kv'], 230)
+        self.assertNotIn('No voltage base', {r['thdStatus'] for r in out['busResults']})
+        (pcc,) = out['pcc']
+        self.assertAlmostEqual(pcc['kv'], 4.8)
+        self.assertEqual((pcc['table'], pcc['band'], pcc['status']), ('Table 2', '50 to 100', 'Within limit'))
+        # The same with the new inputs: two PCCs, each with its voltage base and IEEE 519 table.
+        out = model.work(self.folder, dict(SAVED_INPUTS, studyBuses='735', pccBuses='735, 742'))
+        self.assertEqual([(r['bus'], round(r['kv'], 6), r['table']) for r in out['pcc']], [('735', 4.8, 'Table 2'), ('742', 4.8, 'Table 2')])
+        self.assertEqual(out['pcc'][1]['band'], '100 to 1000')

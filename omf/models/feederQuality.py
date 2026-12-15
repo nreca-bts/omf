@@ -565,13 +565,35 @@ def _assignSpectra(ctx, ratings, spectra):
 	return len(chosen)
 
 
-def _solve(commands, bus, ratings, scratch, options, defined):
+def _circuit(commands, scratch):
 	ctx = dss.NewContext()
 	ctx.Basic.AllowChangeDir(False)
 	ctx.Basic.DataPath(str(scratch))
 	ctx.Text.Commands(commands)
-	# Bus voltage bases set each bus's IEEE 519 voltage class. They do not change the solution.
+	return ctx
+
+
+def _voltageBases(commands, scratch):
+	"""Line-to-line kV base of each bus, or None. The bases set the IEEE 519 voltage class of each bus and PCC and the
+	nominal voltage at each device. They come from a separate copy of the circuit: run in the solving circuit,
+	calcvoltagebases changes how the snapshot solutions after each harmonic solution converge (3 iterations instead of 4
+	on IEEE 37). That moves the harmonic voltages and fault currents within the solver tolerance, by up to 4e-4 of their
+	values on IEEE 37, so a study saved before multi-bus screening would not repeat its results."""
+	ctx = _circuit(commands, scratch)
 	ctx.Text.Command('calcvoltagebases')
+	kv = {}
+	for name in ctx.Circuit.AllBusNames():
+		ctx.Circuit.SetActiveBus(name)
+		kv[_bus(name)] = ctx.Bus.kVBase() * math.sqrt(3) if ctx.Bus.kVBase() > 0 else None
+	return kv
+
+
+def _solve(commands, bus, ratings, scratch, options, defined):
+	bases = _voltageBases(commands, scratch)
+	ctx = _circuit(commands, scratch)
+	# Finding buses and tracing devices need the bus list before the first solution. Unlike calcvoltagebases, building
+	# it leaves the snapshot, harmonic and fault solutions as they were before multi-bus screening.
+	ctx.Text.Command('makebuslist')
 	if ctx.Circuit.SetActiveBus(bus) < 0 or ctx.Bus.Name().casefold() != bus.casefold():
 		raise ValueError('Select a bus by its OpenDSS name, without phase suffixes.')
 	allBuses = [_bus(b) for b in ctx.Circuit.AllBusNames()]
@@ -639,10 +661,7 @@ def _solve(commands, bus, ratings, scratch, options, defined):
 	ctx.Text.Commands('set mode=faultstudy\nsolve')
 	read()
 	faults = _faults(nodes, _complex(ctx.Bus.Voc()), _complex(ctx.Bus.Isc()), _complex(ctx.Bus.ZscMatrix()))
-	busFaults, kv = {}, {}
-	for name in allBuses:
-		ctx.Circuit.SetActiveBus(name)
-		kv[name] = ctx.Bus.kVBase() * math.sqrt(3) if ctx.Bus.kVBase() > 0 else None
+	busFaults, kv = {}, {name: bases.get(name) for name in allBuses}
 	for device in devices:
 		device['kv'] = kv.get(device.pop('terminal', None))
 	for name in dict.fromkeys(selected + options['pcc']):
