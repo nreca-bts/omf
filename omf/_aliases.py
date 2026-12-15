@@ -12,9 +12,9 @@ import importlib.util
 import sys
 import warnings
 
-# Every module path that imported at commit 3a39d624a and has no file now, with its current module.
+# Every module path that imported at master commit 66d40d285 (PR #550) and has no file now, with its current module.
 MOVED = {
-	# Moved into the GridLAB-D solver package. These names were already aliases at 3a39d624a.
+	# Moved into the GridLAB-D solver package. These names were already aliases at 66d40d285.
 	'omf.feeder': 'omf.solvers.gridlabd.feeder',
 	'omf.milToGridlab': 'omf.solvers.gridlabd.milToGridlab',
 	'omf.cymeToGridlab': 'omf.solvers.gridlabd.cymeToGridlab',
