@@ -12,7 +12,7 @@ Each node sits at the `latitude` and `longitude` stored in the feeder. A feeder 
 
 - Drag the map to pan. Scroll, double-click or use the **+** and **−** buttons to zoom.
 - The layers box switches the background between **Satellite**, **Streets**, **Topo** and **Blank**. Its **Display full circuit** and **Highlight search results** buttons turn search highlighting off and on, and it lists the GeoJSON layers you add, each with a check box.
-- When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**.
+- When a map includes result CSVs, use **Result overlay** in the layers box to choose a column and file. Hover over a colored node or line for its exact value. Choose **Off** to restore the normal colors and remove the legend. Switching overlays does not change the saved default. You can also load results with **Edit > Color circuit...**. Objects that undo, redo or **Add new objects** draw while an overlay is on are drawn in it too: in their result color, or gray when the file has no value for them.
 - The grouping button above the crosshair groups nearby nodes into numbered circles. See [Grouping nodes](#grouping-nodes).
 - The crosshair button zooms to the whole circuit.
 - The **↶** and **↷** buttons under it undo and redo edits. See [Undoing changes](#undoing-changes).

@@ -201,6 +201,13 @@ async function undoRedoAndSave(page, api, study) {
     return picks
 }
 
+// Open an item of the editor's Edit menu, and close the modal that an item opens by clicking outside it.
+async function editMenu(page, item) {
+    if (!(await page.locator('#editMenu > :last-child.-expanded').count())) await page.click('#editMenu > button')
+    await page.getByText(item, { exact: true }).click()
+}
+const closeModal = page => page.locator('#modalInsert').click({ position: { x: 5, y: 5 } })
+
 async function selectionText(page) {
     return page.evaluate(() => [...document.querySelectorAll('#multiselectInsert > *')].map(e => e.textContent).join(' | '))
 }
@@ -326,11 +333,6 @@ async function clustering(page, picks) {
 // check box.
 async function clusteredOverlays(page) {
     const toggle = () => page.click('.clusterControlButton')
-    const closeModal = () => page.locator('#modalInsert').click({ position: { x: 5, y: 5 } })
-    const editMenu = async item => {
-        if (!(await page.locator('#editMenu > :last-child.-expanded').count())) await page.click('#editMenu > button')
-        await page.getByText(item, { exact: true }).click()
-    }
     await page.evaluate(() => { window.__omf.LeafletLayer.map.closePopup() })
     await toggle()
     assert.equal(await page.getAttribute('.clusterControlButton', 'aria-pressed'), 'true')
@@ -338,7 +340,7 @@ async function clusteredOverlays(page) {
     await page.waitForSelector('.marker-cluster')
     // Select every plain node through the Search Objects tab while they are clustered, then bulk edit and undo. The menu item closes the side
     // panel when it is already open on that tab.
-    if (!(await page.locator('nav.js-nav--sideNav.open').count())) await editMenu('Search objects...')
+    if (!(await page.locator('nav.js-nav--sideNav.open').count())) await editMenu(page, 'Search objects...')
     const criterion = page.locator('tr:has(input.searchModalValueInput)').first()
     await criterion.locator('select[data-role="keySelect"]').selectOption('object')
     await criterion.locator('select[data-role="operatorSelect"]').selectOption('=')
@@ -365,13 +367,13 @@ async function clusteredOverlays(page) {
     // A result overlay from Edit > Color circuit..., kept when clustering is turned off and on.
     const names = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('object') === 'node')
         .slice(0, 50).map(f => f.getProperty('name')))
-    await editMenu('Color circuit...')
+    await editMenu(page, 'Color circuit...')
     await page.setInputFiles('#colorInput', { name: 'reviewColors.csv', mimeType: 'text/csv',
         buffer: Buffer.from('name,value\n' + names.map((n, i) => `${n},${i}`).join('\n') + '\n') })
     const row = page.locator('#colorModal tr:has-text("reviewColors.csv")')
     await row.locator('select').selectOption({ label: 'value (column 1)' })
     await row.locator('button:has-text("Color")').click()
-    await closeModal()
+    await closeModal(page)
     const fill = () => page.evaluate(n => {
         const { controller, LeafletLayer } = window.__omf
         const f = controller.observableGraph.getObservables(o => o.isNode() && o.getProperty('name') === n)[0]
@@ -385,12 +387,12 @@ async function clusteredOverlays(page) {
     log('while clustered: the result overlay colors nodes, and keeps them through two toggles')
     // A GeoJSON layer from Edit > Add GeoJSON data..., still drawn after two toggles.
     const center = await page.evaluate(() => { const c = window.__omf.LeafletLayer.map.getCenter(); return [c.lng, c.lat] })
-    await editMenu('Add GeoJSON data...')
+    await editMenu(page, 'Add GeoJSON data...')
     await page.setInputFiles('#geojsonInput', { name: 'reviewLayer.geojson', mimeType: 'application/geo+json', buffer: Buffer.from(JSON.stringify({
         type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: center }, properties: { name: 'reviewPoint' } }] })) })
     const drawn = () => page.evaluate(() => { let n = 0; window.__omf.LeafletLayer.map.eachLayer(l => { if (l.feature?.properties?.name === 'reviewPoint') n++ }); return n > 0 })
     await page.waitForFunction(() => { let n = 0; window.__omf.LeafletLayer.map.eachLayer(l => { if (l.feature?.properties?.name === 'reviewPoint') n++ }); return n > 0 })
-    await closeModal()
+    await closeModal(page)
     await toggle()
     await toggle()
     assert.equal(await drawn(), true)
@@ -406,6 +408,53 @@ async function clusteredOverlays(page) {
     assert.equal(await circuit(page), unchanged, 'Ctrl+Z after clicking a radio button')
     log('Ctrl+Z undoes right after clicking a radio button')
     await toggle()
+}
+
+// What a node or line looks like on the map: its color, and the reading in its result tooltip.
+const overlayLook = (page, key) => page.evaluate(k => {
+    const { controller, LeafletLayer } = window.__omf
+    const feature = controller.observableGraph.getObservable(k)
+    const path = Object.values(feature.getObservers().find(o => o instanceof LeafletLayer).getLayer()._layers)[0]
+    return { color: feature.isNode() ? path.options.fillColor : path.options.color, reading: path.getTooltip()?.getContent()?.textContent ?? null }
+}, key)
+
+// With a result overlay on, delete a node and then a line from their popups and undo each with Ctrl+Z. Undo draws new layers for the features it
+// puts back, and they must come back in their overlay colors with their readings, not in the editor's own colors.
+async function overlayUndo(page) {
+    const picks = await page.evaluate(() => {
+        const graph = window.__omf.controller.observableGraph
+        const nodes = graph.getObservables(f => f.isNode())
+        const clear = ([x, y], self) => nodes.every(o => o === self || Math.hypot(o.getCoordinates()[0] - x, o.getCoordinates()[1] - y) > 0.00004)
+        const middle = f => { const [[x1, y1], [x2, y2]] = f.getCoordinates(); return [(x1 + x2) / 2, (y1 + y2) / 2] }
+        const name = f => f.getProperty('name')
+        const key = f => f.getProperty('treeKey', 'meta')
+        const plain = nodes.filter(f => f.getProperty('object') === 'node' && !f.isChild())
+        const node = plain.find(f => clear(f.getCoordinates(), f))
+        const line = graph.getObservables(f => f.isLine() && ['overhead_line', 'underground_line'].includes(f.getProperty('object')) &&
+            ![f.getProperty('from'), f.getProperty('to')].includes(name(node)) && clear(middle(f)))[0]
+        return { node: key(node), line: key(line), names: [name(node), name(line), ...plain.filter(f => f !== node).slice(0, 3).map(name)] }
+    })
+    await editMenu(page, 'Color circuit...')
+    await page.setInputFiles('#colorInput', { name: 'reviewUndo.csv', mimeType: 'text/csv',
+        buffer: Buffer.from('name,reading\n' + picks.names.map((n, i) => `${n},${i + 1}`).join('\n') + '\n') })
+    // The modal lists one row per color file. reviewColors.csv from the check before is listed too.
+    const row = page.locator('#colorModal .fileListTable tr', { hasText: 'reviewUndo.csv' })
+    await row.locator('select').selectOption({ label: 'reading (column 1)' })
+    await row.locator('button:has-text("Color")').click()
+    await closeModal(page)
+    for (const [what, key] of [['node', picks.node], ['line', picks.line]]) {
+        const before = await overlayLook(page, key)
+        assert.match(before.color, /^#[0-9a-f]{6}$/, `the ${what} has an overlay color`)
+        assert.ok(before.reading.includes(' · reading = '), before.reading)
+        await openPopup(page, key)
+        await page.click('.leaflet-popup-content button[title="Delete object"]')
+        assert.equal(await page.evaluate(k => window.__omf.controller.observableGraph.hasObservable(k), key), false, `the ${what} is deleted`)
+        await page.evaluate(() => document.activeElement?.blur())
+        await page.keyboard.press('Control+z')
+        assert.deepEqual(await overlayLook(page, key), before, `the ${what} put back by undo keeps its overlay color and reading`)
+        log(`with a result overlay on, a ${what} deleted and put back by undo keeps its overlay color ${before.color} and its reading`)
+    }
+    await page.selectOption('label.resultOverlay select', '')
 }
 
 // A model's result map of a feeder with more than 5,000 nodes: run voltageDrop on OMF_Norfork1_Calibrated from the model page and open its voltage
@@ -495,6 +544,7 @@ async function traceOpendss(page) {
         await traceGridlabd(page, picks)
         await clustering(page, picks)
         await clusteredOverlays(page)
+        await overlayUndo(page)
         await page.close()
         page = await openEditor(context, studies.dss, errors)
         await traceOpendss(page)

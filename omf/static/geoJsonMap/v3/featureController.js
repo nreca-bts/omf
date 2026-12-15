@@ -10,6 +10,7 @@ class FeatureController { // implements ControllerInterface
     selection; // Shared map selection for feature popups and search results.
     observableGraph; // - A FeatureGraph instance. It must be public so that views can query all of the data if they need to
     history; // - The EditHistory for undo and redo. Every edit that goes through this controller is one step
+    #drawListeners = [];
 
     /**
      * @param {FeatureGraph} observableGraph - a FeatureGraph instance that contains all of the actual data
@@ -20,6 +21,16 @@ class FeatureController { // implements ControllerInterface
         }
         this.observableGraph = observableGraph;
         this.history = new EditHistory(observableGraph, {onInsert: observable => this.#addLayer(observable)});
+    }
+
+    /**
+     * - Call listener with each feature that this controller draws after the map opens: a new feature, or one that undo or redo puts back. The
+     *   result overlay uses it to paint just those features
+     * @param {Function} listener - called with the Feature
+     * @returns {undefined}
+     */
+    onFeatureDrawn(listener) {
+        this.#drawListeners.push(listener);
     }
 
     // *********************************
@@ -74,6 +85,7 @@ class FeatureController { // implements ControllerInterface
         if (observable.isLine()) {
             observable.getObservers().find(ob => ob instanceof LeafletLayer)?.getLayer().bringToBack();
         }
+        this.#drawListeners.forEach(listener => listener(observable));
     }
 
     /**
