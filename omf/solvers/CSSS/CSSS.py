@@ -158,7 +158,7 @@ class CSSS:
                 elif model['regularizeSource'].lower() == 'diff1_ss':
                     regSourceObj = cvp.sum_squares(cvp.diff(model['source'])) * model['gamma']
                 else:
-                    raise Exception('regularizeSource must be a callable method, \`diff1_ss\`, or None')
+                    raise Exception('regularizeSource must be a callable method, `diff1_ss`, or None')
             else:
                 regSourceObj = 0
 

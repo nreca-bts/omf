@@ -11,7 +11,8 @@ from omf.models.__neoMetaModel__ import plotlyJson
 
 
 class PlotlyJsonTests(unittest.TestCase):
-    '''The model pages load plotly.js 1.50.1, which cannot read base64 typed arrays.'''
+    '''Saved figures keep plain lists, which Python code can read back. plotly.js 2.35.3 on the model pages reads lists and
+    base64 typed arrays alike.'''
 
     def test_a_figure_keeps_its_numbers_as_lists(self):
         fig = px.bar(pd.DataFrame({'bus': ['a', 'b', 'c'], 'kW': [10.5, 2.25, 7.0]}), x='bus', y='kW')

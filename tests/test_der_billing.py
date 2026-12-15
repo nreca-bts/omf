@@ -239,18 +239,37 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(bill['adjustedDemand'][:2], [10, 10])
         self.assertEqual(bill['monthlyPeakDemandSavings'][0], 0)
 
-    def test_lower_priority_fleet_can_charge_earlier_with_thermal_decay(self):
-        # AC can only charge in hour 1. HP can also use hour 0. Both
-        # return to neutral after serving a 10 kW peak in hour 2.
+    def two_fleet_bill(self, hp_charge):
+        # Each fleet stores up to 1 kWh in hours 0 and 1 and keeps 50% of it
+        # per hour. Both must be empty in hour 2, when they shed part of a
+        # 10 kW peak. AC can charge only in hour 1. Peak demand costs $50/kW.
         load, shed, store = np.zeros(8760), np.zeros(8760), np.zeros(8760)
         load[2], shed[2], store[:2] = 10, 1, 1
-        charge = store.copy()
-        charge[0] = 0
+        ac_charge = store.copy()
+        ac_charge[0] = 0
         capacity = 1 / np.log(2)  # 50% retention per hour with R = 1
-        with patch.object(der.vb, 'pyVbat', side_effect=[(shed, charge, store), (shed, store, store)]):
-            bill = self.bill(der, load, np.zeros(8760), None, load_type_ac='1', load_type_hp='2',
+        with patch.object(der.vb, 'pyVbat', side_effect=[(shed, ac_charge, store), (shed, hp_charge, store)]):
+            return self.bill(der, load, np.zeros(8760), None, load_type_ac='1', load_type_hp='2',
                              capacitance_ac=capacity, capacitance_hp=capacity,
                              resistance_ac='1', resistance_hp='1', set_random_numbers='Yes')
+
+    def test_lower_priority_fleet_can_charge_with_a_higher_priority_fleet(self):
+        # AC charges 1 kW in hour 1 and sheds .50 kW in hour 2. HP sees that
+        # charge in the metered load. Charging 1 kW in hour 1 too raises that
+        # hour to 2 kW, far below the 9.5 kW peak, and lets HP shed .50 kW.
+        store = np.zeros(8760)
+        store[:2] = 1
+        bill = self.two_fleet_bill(store)
+        self.assertEqual(bill['adjustedDemand'][:3], [0, 2, 10 - .50 - .50])
+        self.assertAlmostEqual(bill['vbatResults_ac_peakDemand_savings_allyears'][0], .50 * 50)
+        self.assertAlmostEqual(bill['vbatResults_hp_peakDemand_savings_allyears'][0], .50 * 50)
+
+    def test_lower_priority_fleet_can_charge_earlier_with_thermal_decay(self):
+        # When HP itself can charge only in hour 0, half of its 1 kWh decays
+        # before hour 1 and half again before hour 2, so it sheds .25 kW.
+        hp_charge = np.zeros(8760)
+        hp_charge[0] = 1
+        bill = self.two_fleet_bill(hp_charge)
         self.assertEqual(bill['adjustedDemand'][:3], [1, 1, 10 - .50 - .25])
         self.assertAlmostEqual(bill['vbatResults_ac_peakDemand_savings_allyears'][0], .50 * 50)
         self.assertAlmostEqual(bill['vbatResults_hp_peakDemand_savings_allyears'][0], .25 * 50)

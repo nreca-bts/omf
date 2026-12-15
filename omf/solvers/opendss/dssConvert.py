@@ -2,7 +2,7 @@
 Convert feeder models between OpenDSS, GridLAB-D, and OMF tree representations.
 """
 
-# cyme_to_dss and dss_to_gld need NREL's ditto: `pip install 'git+https://github.com/NREL/ditto.git@master#egg=ditto[all]'`
+# cyme_to_dss and dss_to_gld need NREL's ditto: `pip install 'git+https://github.com/NatLabRockies/ditto.git@master#egg=ditto[all]'`
 import os
 import re
 import json

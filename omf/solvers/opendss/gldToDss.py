@@ -5,7 +5,8 @@ Lines get LineCodes whose rmatrix, xmatrix and cmatrix come from the Carson's-eq
 GridLAB-D 4.0's overhead_line, underground_line and triplex_line code, or from a configuration's own z11-z33.
 Transformers, regulators, capacitors, loads, split-phase secondaries, switching devices and inverters map to their
 OpenDSS counterparts with GridLAB-D's impedance bases, tap ratios and load models. Regulator taps and capacitor
-switches stay where the feeder sets them, as in a GridLAB-D run with MANUAL controls. LineCodes carry the conductors'
+switches stay where the feeder sets them, as in a GridLAB-D run with MANUAL controls, unless gldTreeToDss is asked for
+controls: then automatic regulators and VOLT capacitors get OpenDSS RegControls and CapControls. LineCodes carry the conductors'
 summer continuous rating as normamps. The file has one object per line, the form omf.solvers.opendss.runDSS and
 dssConvert.dssToTree read, and ends with the voltage bases and bus coordinates.
 '''
@@ -37,7 +38,8 @@ _TRANSFORMER_TYPES = {'1': 'WYE_WYE', '2': 'DELTA_DELTA', '3': 'DELTA_GWYE', '4'
 _REGULATOR_TYPES = {'1': 'WYE_WYE', '2': 'OPEN_DELTA_ABBC', '3': 'OPEN_DELTA_BCAC', '4': 'OPEN_DELTA_CABA', '5': 'CLOSED_DELTA'}
 _ANGLES = {'A': 0, 'B': -120, 'C': 120, 'AB': 30, 'BC': -90, 'CA': 150} # Nominal phase and line-to-line angles, degrees.
 
-def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedance=None, injectionElements=None, fixedCurrent=False):
+def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedance=None, injectionElements=None, fixedCurrent=False,
+		controls=False):
 	''' Write the GridLAB-D feeder tree (left unchanged) to outputPath as an OpenDSS circuit and return {gldNodeName:
 	dssBusName}; a child node maps to its parent's bus. Phases A, B, C are OpenDSS nodes 1, 2, 3, and a split-phase
 	secondary's legs are nodes 1 and 2. values maps 'object.property', or a player or schedule name, to its value at
@@ -50,7 +52,11 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 	injectionElements optionally maps each load or inverter name to a list of (DSS element, wired terminals).
 	fixedCurrent uses Isource elements for explicit load current phasors. For this mode, measure the supply at the
 	Vsource terminals, as Circuit.TotalPower would also count the current sources.
-	sourceImpedance optionally supplies (R1, X1, R0, X0) in ohms at a single balanced three-phase swing bus. '''
+	sourceImpedance optionally supplies (R1, X1, R0, X0) in ohms at a single balanced three-phase swing bus.
+	By default every regulator and capacitor is held where the feeder leaves it, which is GridLAB-D's first time step.
+	With controls, a regulator in OUTPUT_VOLTAGE, REMOTE_NODE or LINE_DROP_COMP control gets a RegControl per phase and
+	a capacitor in VOLT control a CapControl per switched phase, so an OpenDSS solve moves them to where GridLAB-D's
+	controls settle; see _regControls and _capControls for the parameter mapping and what raises ValueError. '''
 	values = values or {}
 	obs = _prepare(tree, values)
 	nodes = {name: ob for name, ob in obs.items() if ob['object'] in _NODES}
@@ -107,7 +113,7 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 				f'basekv={abs(volts[phases[0]]) * len(phases) ** 0.5 / 1000:.9g} pu=1 '
 				f'angle={math.degrees(cmath.phase(volts[phases[0]])):.9g} r1={r1:.9g} x1={x1:.9g} r0={r0:.9g} x0={x0:.9g}')
 	lineCap = any(str(ob.get('line_capacitance', '')).lower() in ('true', '1') for ob in tree.values() if isinstance(ob, dict))
-	codes, deltaBuses, linked = {}, set(), {busOf[name] for name in swings}
+	codes, deltaBuses, linked, controlLines = {}, set(), {busOf[name] for name in swings}, []
 	for ob in links:
 		kind, name, phases, config = ob['object'], _dssName(ob['name'], names), _phases(ob), obs.get(ob.get('configuration'), {})
 		fromBus, toBus = busOf[ob['from']], busOf[ob['to']]
@@ -144,8 +150,11 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 			if _TRANSFORMER_TYPES.get(config['connect_type'], config['connect_type']) == 'DELTA_DELTA':
 				deltaBuses.add(toBus)
 		else:
-			regulatorWindings = _regulator(config, ob, name, fromBus, toBus, phases, base[roots[ob['from']]], names)
+			automatic = controls and _regulatorControl(config) != 'MANUAL'
+			regulatorWindings = _regulator(config, ob, name, fromBus, toBus, phases, base[roots[ob['from']]], names, automatic)
 			out.extend(regulatorWindings.values())
+			if automatic:
+				controlLines += _regControls(config, ob, regulatorWindings, busOf, names)
 			if _REGULATOR_TYPES.get(config['connect_type'], config['connect_type']) != 'WYE_WYE':
 				deltaBuses.add(toBus)
 		if linkElements is not None:
@@ -190,7 +199,7 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 	swingAngle = math.degrees(cmath.phase(next(iter(_swingVolts(nodes[swings[0]]).values())))) - _ANGLES[_phases(nodes[swings[0]])[0]]
 	for name, ob in nodes.items():
 		root = nodes[roots[name]]
-		parts = _capacitors(ob, root, busOf[name], names) if ob['object'] == 'capacitor' else []
+		parts = _capacitors(ob, root, busOf[name], names, controlLines if controls else None) if ob['object'] == 'capacitor' else []
 		if fixedCurrent and ob['object'] == 'load':
 			# Constant current is an absolute phasor in a GridLAB-D load.
 			# OpenDSS load model 5 instead rotates with the bus voltage.
@@ -201,15 +210,21 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 				first, second = _dssNodes(terminal[0]), _dssNodes(terminal[1:]) or '.0'
 				parts.append(f'new object={element} phases=1 bus1={busOf[name]}{first} bus2={busOf[name]}{second} '
 					f'amps={abs(amps):.12g} angle={math.degrees(cmath.phase(-amps)):.12g}')
+		# OpenDSS stores a load's class= without using it. Keep GridLAB-D's load_class with GridLAB-D's own numbers
+		# (R=1, C=2, I=3, A=4; U, unknown, is left out) for models that group loads by class, such as workPlan.
+		loadClass = {'R': ' class=1', 'C': ' class=2', 'I': ' class=3', 'A': ' class=4'}.get(str(ob.get('load_class', '')).strip().upper(), '')
 		for label, terminal, model, power, kv in _loads(ob, root, base[roots[name]], swingAngle):
 			element = 'load.' + _dssName(name + "_" + label, names)
 			if injectionElements is not None:
 				injectionElements.setdefault(name, []).append((element, terminal))
 			parts.append(f'new object={element} phases=1 bus1={busOf[name]}{_dssNodes(terminal)} '
-				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2')
+				f'kv={kv:.9g} kw={power.real / 1000:.9g} kvar={power.imag / 1000:.9g} model={model} vminpu=0.5 vmaxpu=2{loadClass}')
 		out += parts
 		if parts:
 			linked.add(busOf[name])
+	if controlLines:
+		# OpenDSS's default of 10 control iterations can stop a regulator short of a tap change of many steps.
+		out += ['set maxcontroliter=100'] + controlLines
 	located = [(bus, nodes[root]) for root, bus in buses.items() if bus in linked and {'longitude', 'latitude'} <= set(nodes[root])]
 	out.append('set voltagebases=[' + ','.join(sorted({f'{v * 3 ** 0.5 / 1000:.4g}' for v in base.values()}, key=float)) + ']')
 	out.append('calcvoltagebases') # Also builds the bus list that setbusxy needs.
@@ -222,13 +237,16 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedan
 		dssFile.write('\n'.join(out) + '\n')
 	return busOf
 
-def solarPower(solar, inverter):
+def solarPower(solar, inverter, weather=None):
 	''' The complex power (VA) that GridLAB-D 4.0 gives the GridLAB-D solar object solar through inverter, its parent, at its first time step with
 	no climate object, the value gldTreeToDss takes as the inverter's VA_Out. GridLAB-D's static weather is 92.902 W/sf of direct, diffuse and
 	ground-reflected sun at 59 F; shading_factor scales the direct part, and tilt_angle, in degrees, is taken as radians, as GridLAB-D does. The
 	panel's size (its area, or else its rated_power), efficiency, temperature coefficient, derating and soiling, and the inverter's efficiency and
 	power_factor follow, with GridLAB-D's defaults. Only a solar object with the DEFAULT orientation and solar_power_model, under an inverter of a
-	type other than FOUR_QUADRANT in CONSTANT_PF mode, has this output. '''
+	type other than FOUR_QUADRANT in CONSTANT_PF mode, has this output.
+	weather, when given, is a climate object's reading at one moment: {'direct', 'diffuse', 'global': W/sf, 'temperature': F, 'reflectivity':
+	its ground_reflectivity}. With a climate object, GridLAB-D 4.0 takes the panel's insolation as shading_factor * direct normal + diffuse
+	horizontal + global horizontal * (1 - cos(tilt)) * reflectivity / 2, with the tilt in degrees, and the climate's temperature as ambient. '''
 	if (solar.get('orientation', 'DEFAULT').upper() != 'DEFAULT' or solar.get('solar_power_model', 'DEFAULT').upper() not in ('DEFAULT', 'BASEEFFICIENT')
 		or inverter.get('inverter_type', 'PWM').upper() == 'FOUR_QUADRANT' or inverter.get('generator_mode', 'CONSTANT_PF').upper() != 'CONSTANT_PF'):
 		raise ValueError(f"Solar {solar.get('name')} has no static output: that needs the DEFAULT orientation and solar_power_model, and an inverter "
@@ -238,8 +256,14 @@ def solarPower(solar, inverter):
 		'THIN_FILM_GA_AS': 0.3, 'CONCENTRATOR': 0.15}.get(panel, 0.1)
 	perDegree = _num(solar, 'Pmax_temp_coeff') or {'SINGLE_CRYSTAL_SILICON': -0.00437, 'MULTI_CRYSTAL_SILICON': -0.00416,
 		'AMORPHOUS_SILICON': 0.1745}.get(panel, 0.0) / 33.8
-	sun = 92.902 * _num(solar, 'shading_factor', default=1.0) + 92.902 + 92.902 * (1 - math.cos(_num(solar, 'tilt_angle', default=45.0))) * 0.2 / 2
-	module = 59 + (_num(solar, 'NOCT', default=118.4) - 68) / 74.32 * sun # Degrees F.
+	if weather is None:
+		sun = 92.902 * _num(solar, 'shading_factor', default=1.0) + 92.902 + 92.902 * (1 - math.cos(_num(solar, 'tilt_angle', default=45.0))) * 0.2 / 2
+		ambient = 59
+	else:
+		sun = (_num(solar, 'shading_factor', default=1.0) * weather['direct'] + weather['diffuse']
+			+ weather['global'] * (1 - math.cos(math.radians(_num(solar, 'tilt_angle', default=45.0)))) * weather['reflectivity'] / 2)
+		ambient = weather['temperature']
+	module = ambient + (_num(solar, 'NOCT', default=118.4) - 68) / 74.32 * sun # Degrees F.
 	rated = 92.902 * efficiency * _num(solar, 'area', 'sf') or _num(solar, 'rated_power', 'W')
 	dc = rated * sun / 92.902 * (1 + perDegree * (module - 77)) * _num(solar, 'derating', default=0.95) * _num(solar, 'soiling', default=0.95)
 	ac = dc * (_num(inverter, 'inverter_efficiency') or (0.9 if inverter.get('inverter_type', 'PWM').upper() == 'PWM' else 0.8))
@@ -446,41 +470,131 @@ def _transformer(config, gldName, name, fromBus, toBus, phases):
 		f'conns=[{conns}] kvs=[{primary:.9g},{secondary:.9g}] kvas=[{kva:.9g},{kva:.9g}] %rs=[{50 * z.real:.9g},{50 * z.real:.9g}] '
 		f'xhl={100 * z.imag:.9g}{core}')
 
-def _regulator(config, ob, name, fromBus, toBus, phases, volts, names):
+def _regulator(config, ob, name, fromBus, toBus, phases, volts, names, automatic=False):
 	''' A single-phase OpenDSS transformer for each regulated phase or phase pair, held at GridLAB-D's tap ratio:
-	1 + step * tap for type A and 1 / (1 - step * tap) for type B. OPEN_DELTA_ABBC regulates A-B and B-C. '''
+	1 + step * tap for type A and 1 / (1 - step * tap) for type B. OPEN_DELTA_ABBC regulates A-B and B-C. An automatic
+	regulator's tap goes on the winding that gives each tap position GridLAB-D's ratio, with GridLAB-D's tap range. '''
 	kind = _REGULATOR_TYPES.get(config['connect_type'], config['connect_type'])
 	pairs = {'WYE_WYE': [(p, p) for p in phases], 'OPEN_DELTA_ABBC': [('A', 'AB'), ('B', 'BC')]}
 	if kind not in pairs:
 		raise ValueError(f"Regulator {ob['name']} has connect_type {kind}, which is not supported.")
 	step, out = _num(config, 'regulation') / _num(config, 'raise_taps'), {}
+	typeA = config.get('Type', 'B').upper() in ('A', '1')
+	raised, lowered = _num(config, 'raise_taps'), _num(config, 'lower_taps')
 	for tapPhase, wired in pairs[kind]:
 		tap = _num(ob, 'tap_' + tapPhase, default=_num(config, 'tap_pos_' + tapPhase))
-		ratio = 1 + step * tap if config.get('Type', 'B').upper() in ('A', '1') else 1 / (1 - step * tap)
+		ratio = 1 + step * tap if typeA else 1 / (1 - step * tap)
 		kv = volts * (3 ** 0.5 if len(wired) > 1 else 1) / 1000
 		percentR = 100 * _SWITCH_OHMS / 2 / (kv ** 2 / 10) # Half of GridLAB-D's 1e-4 ohm in each winding, on a 10 MVA base.
+		taps = f'taps=[1,{ratio:.9g}]'
+		if automatic:
+			# GridLAB-D (regulator.cpp) sets the ratio to 1 + step * tap for type A and 1 / (1 - step * tap) for type B,
+			# taps -lower_taps to +raise_taps. An OpenDSS tap on winding 2 (output over input = tap) gives type A; one on
+			# winding 1 (output over input = 1 / tap) gives type B, with the tap falling as GridLAB-D's tap rises.
+			if typeA:
+				taps += f' wdg=2 maxtap={1 + raised * step:.9g} mintap={1 - lowered * step:.9g} numtaps={raised + lowered:.9g}'
+			else:
+				taps = (f'taps=[{1 - step * tap:.9g},1] wdg=1 maxtap={1 + lowered * step:.9g} mintap={1 - raised * step:.9g} '
+					f'numtaps={raised + lowered:.9g}')
 		element = 'transformer.' + _dssName(f'{name}_{tapPhase}', names)
 		out[element] = (f'new object={element} phases=1 windings=2 '
 			f'buses=[{fromBus}{_dssNodes(wired)},{toBus}{_dssNodes(wired)}] kvs=[{kv:.9g},{kv:.9g}] kvas=[10000,10000] '
-			f'%rs=[{percentR:.9g},{percentR:.9g}] xhl=0.0001 taps=[1,{ratio:.9g}]')
+			f'%rs=[{percentR:.9g},{percentR:.9g}] xhl=0.0001 {taps}')
 	return out
 
-def _capacitors(ob, root, bus, names):
+def _regulatorControl(config):
+	return config.get('Control', 'MANUAL').upper()
+
+def _regControls(config, ob, windings, busOf, names):
+	''' One OpenDSS RegControl per phase of a WYE_WYE regulator in automatic control. GridLAB-D (regulator.cpp,
+	regulator_configuration.cpp) moves a phase's tap when the monitored voltage leaves band_center +/- band_width / 2;
+	OpenDSS (RegControl.pas) when the control voltage is more than band / 2 from vreg, so vreg is band_center and band
+	is band_width. The monitored voltage, line to neutral: OUTPUT_VOLTAGE reads the regulator's output in volts, as
+	RegControl reads winding 2 with ptratio 1; REMOTE_NODE reads sense_node, as RegControl's bus (node = phase) with
+	ptratio 1; LINE_DROP_COMP takes V / power_transducer_ratio - I / current_transducer_ratio * (R + jX) with
+	compensator_r_setting_X and compensator_x_setting_X in volts, which is RegControl's V / ptratio + (R + jX) * I / ctprim
+	with I into winding 2, so ptratio, ctprim, R and X take those four values. GridLAB-D leaves the compensation out when
+	current_transducer_ratio is 0, so R and X are then left out too, and a power_transducer_ratio of 0 raises ValueError.
+	GridLAB-D waits dwell_time and then time_delay before a phase's first tap change, and both its timers must expire
+	between later ones; RegControl's delay takes the sum and tapdelay the longer of the two. GridLAB-D's automatic control
+	works only for WYE_WYE, so other connections, BANK control_level and reverse_flow_control other than LOCK_NONE raise
+	ValueError. '''
+	control, regulator = _regulatorControl(config), ob['name']
+	if control not in ('OUTPUT_VOLTAGE', 'REMOTE_NODE', 'LINE_DROP_COMP'):
+		raise ValueError(f'Regulator {regulator} has Control {control}, which has no OpenDSS RegControl mapping.')
+	if _REGULATOR_TYPES.get(config['connect_type'], config['connect_type']) != 'WYE_WYE':
+		raise ValueError(f'Regulator {regulator} is not WYE_WYE, and GridLAB-D controls only WYE_WYE regulators.')
+	if config.get('control_level', 'INDIVIDUAL').upper() != 'INDIVIDUAL':
+		raise ValueError(f'Regulator {regulator} has BANK control_level, which has no RegControl mapping here.')
+	if config.get('reverse_flow_control', 'LOCK_NONE').upper() != 'LOCK_NONE':
+		raise ValueError(f'Regulator {regulator} has a reverse_flow_control, which has no RegControl mapping here.')
+	if control == 'REMOTE_NODE' and ob.get('sense_node') not in busOf:
+		raise ValueError(f'Regulator {regulator} has REMOTE_NODE control and no sense_node the feeder defines.')
+	ptRatio, ctRatio = _num(config, 'power_transducer_ratio'), _num(config, 'current_transducer_ratio')
+	if control == 'LINE_DROP_COMP' and ptRatio <= 0:
+		raise ValueError(f'Regulator {regulator} has LINE_DROP_COMP control and no power_transducer_ratio.')
+	tapWinding = 2 if config.get('Type', 'B').upper() in ('A', '1') else 1
+	dwell, delay = _num(config, 'dwell_time', 's'), _num(config, 'time_delay', 's')
+	out = []
+	for element, phase in zip(windings, _phases(ob)): # A WYE_WYE regulator has one winding per phase, in phase order.
+		compensator = f' ctprim={ctRatio:.9g} r={_num(config, "compensator_r_setting_" + phase):.9g} ' \
+			f'x={_num(config, "compensator_x_setting_" + phase):.9g}' if ctRatio else ''
+		sense = {'REMOTE_NODE': f' bus={busOf.get(ob.get("sense_node"))}{_dssNodes(phase)} ptratio=1',
+			'OUTPUT_VOLTAGE': ' ptratio=1',
+			'LINE_DROP_COMP': f' ptratio={ptRatio:.9g}{compensator}'}[control]
+		out.append(f'new object=regcontrol.{_dssName(f"{regulator}_{phase}_control", names)} transformer={element.split(".", 1)[1]} '
+			f'winding=2 tapwinding={tapWinding} vreg={_num(config, "band_center", "V"):.9g} band={_num(config, "band_width", "V"):.9g}'
+			f'{sense} delay={dwell + delay:.9g} tapdelay={max(dwell, delay):.9g}')
+	return out
+
+def _capacitors(ob, root, bus, names, controlLines=None):
 	''' One single-phase capacitor per closed phase, with GridLAB-D's admittance Q / cap_nominal_voltage^2. Like any
-	child node, a capacitor takes its parent's nominal_voltage in GridLAB-D. '''
+	child node, a capacitor takes its parent's nominal_voltage in GridLAB-D. Given a list controlLines, a capacitor in
+	VOLT control also gets its open phases, switched off, and _capControls adds its CapControls to the list. '''
 	connected = ob.get('phases_connected', ob.get('phases', '')).upper()
 	kv = (_num(ob, 'cap_nominal_voltage', 'V') or _num(root, 'nominal_voltage', 'V') or _num(ob, 'nominal_voltage', 'V')) / 1000
 	closed = {p: ob.get('switch' + p, 'OPEN').upper() == 'CLOSED' for p in 'ABC'}
 	if ob.get('control_level', '').upper() == 'BANK': # A bank switches together: closed if any phase in pt_phase is closed.
 		closed = dict.fromkeys('ABC', any(closed[p] for p in ob.get('pt_phase', '').upper() if p in closed))
-	out = []
+	automatic = controlLines is not None and ob.get('control', 'MANUAL').upper() != 'MANUAL'
+	out, elements = [], {}
 	for p, pair in zip('ABC', ('AB', 'BC', 'CA')):
 		kvar = _num(ob, 'capacitor_' + p, 'VAr') / 1000
-		if p in connected and closed[p] and kvar:
+		if p in connected and (closed[p] or automatic) and kvar:
 			wired = pair if 'D' in connected else p
-			out.append(f'new object=capacitor.{_dssName(ob["name"] + "_" + wired, names)} phases=1 bus1={bus}{_dssNodes(wired)} '
-				f'kv={kv:.9g} kvar={kvar:.9g}')
+			elements[p] = _dssName(ob["name"] + "_" + wired, names)
+			out.append(f'new object=capacitor.{elements[p]} phases=1 bus1={bus}{_dssNodes(wired)} '
+				f'kv={kv:.9g} kvar={kvar:.9g}' + ('' if closed[p] else ' states=[0]'))
+	if automatic:
+		controlLines += _capControls(ob, elements, connected, names)
 	return out
+
+def _capControls(ob, elements, connected, names):
+	''' OpenDSS CapControls for a capacitor in VOLT control. GridLAB-D (capacitor.cpp) closes a phase in pt_phase when
+	its parent node's line-to-neutral voltage is at or below voltage_set_low and opens it at or above voltage_set_high
+	(GridLAB-D 6 instead uses voltage_deadband_center -/+ voltage_deadband / 2 when both are positive; GridLAB-D 4.0 has
+	neither property); OpenDSS (CapControl.pas, type voltage) closes below ON and opens above
+	OFF, reading the monitored element's terminal voltage on PTPhase over PTRatio. So each switched phase's capacitor is
+	both monitored and controlled, with ON and OFF the two set points and PTRatio 1. A BANK capacitor switches all its
+	phases on its one pt_phase. GridLAB-D waits dwell_time and time_delay before switching, which become Delay and
+	DelayOFF; it has no dead time after opening in VOLT control, so DeadTime is 0. VAR, VARVOLT and CURRENT control,
+	remote_sense, delta connections and a BANK on more than one pt_phase raise ValueError. '''
+	name, control = ob['name'], ob.get('control', 'MANUAL').upper()
+	sensed = ''.join(p for p in 'ABC' if p in ob.get('pt_phase', '').upper())
+	if control != 'VOLT':
+		raise ValueError(f'Capacitor {name} has control {control}; only VOLT has an OpenDSS CapControl mapping here.')
+	if ob.get('remote_sense') or 'D' in connected or 'D' in ob.get('pt_phase', '').upper():
+		raise ValueError(f'Capacitor {name} senses a remote or line-to-line voltage, which has no CapControl mapping here.')
+	bank = ob.get('control_level', 'INDIVIDUAL').upper() == 'BANK'
+	if bank and (len(sensed) != 1 or sensed not in elements):
+		raise ValueError(f'Capacitor {name} is a BANK, which maps to a CapControl only when it senses one of its own phases.')
+	center, deadband = _num(ob, 'voltage_deadband_center', 'V'), _num(ob, 'voltage_deadband', 'V')
+	low, high = (center - deadband / 2, center + deadband / 2) if center > 0 and deadband > 0 else \
+		(_num(ob, 'voltage_set_low', 'V'), _num(ob, 'voltage_set_high', 'V'))
+	delay = _num(ob, 'dwell_time', 's') + _num(ob, 'time_delay', 's')
+	return [f'new object=capcontrol.{_dssName(element + "_control", names)} element=capacitor.{elements[sensed if bank else p]} terminal=1 '
+		f'capacitor={element} type=voltage on={low:.9g} off={high:.9g} ptratio=1 ptphase=1 delay={delay:.9g} delayoff={delay:.9g} deadtime=0'
+		for p, element in elements.items() if bank or p in sensed]
 
 def _currentPhasors(ob):
 	"""Take explicit currents out of a private load copy. ZIP fractions stay with the ZIP load."""

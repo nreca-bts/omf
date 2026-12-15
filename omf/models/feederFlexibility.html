@@ -1,11 +1,12 @@
 {% set inputs = allInputDataDict %}
-{% macro number(key, label, minimum, maximum, step='any') %}
+{% macro number(key, label, minimum, maximum, step='any', default='') %}
 	<div class="shortInput">
 		<label for="{{key}}">{{label}}</label>
-		<input type="number" id="{{key}}" name="{{key}}" value="{{inputs[key]}}" min="{{minimum}}" max="{{maximum}}" step="{{step}}" required>
+		<input type="number" id="{{key}}" name="{{key}}" value="{{inputs[key] if key in inputs else default}}" min="{{minimum}}" max="{{maximum}}" step="{{step}}" required>
 	</div>
 {% endmacro %}
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<style>
@@ -17,6 +18,7 @@
 		.flexStudy .note {color:#455862; font-size:14px; line-height:1.45; margin:9px 0 15px}
 		.flexStudy .profile {display:block; width:100%; margin:5px 0; padding:8px; resize:vertical; box-sizing:border-box; border:1px solid #aab9b3; border-radius:6px}
 		.flexStudy .scenario {width:235px; margin:6px 0 10px 12px}
+		.flexStudy .screening {border-left:4px solid #b06325; padding:8px 12px; background:#fbf4ee}
 	</style>
 </head>
 <body>
@@ -34,6 +36,14 @@
 				<label for="feederButton">Feeder</label>
 				<input type="hidden" id="feederName1" name="feederName1" value="{{inputs.feederName1}}">
 				<button id="feederButton" type="button" onclick="editFeeder(allInputData.modelName, 1)">Edit {{inputs.feederName1}}</button>
+			</div>
+			<div class="shortInput">
+				<label for="study">Study</label>
+				<select id="study" name="study">
+					{% for key, name in [('scenarios', 'Scenario comparison'), ('vvo', 'Volt-VAR optimization (screening)')] %}
+					<option value="{{key}}" {% if inputs.get('study', 'scenarios') == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
 			</div>
 			<p class="inputSectionHeader">Representative day</p>
 			<p class="note">OpenDSS solves each hour independently. The same load profile repeats throughout one billing period. Event days include demand response and DER dispatch.</p>
@@ -77,6 +87,40 @@
 				<label for="derSite">DER site (OpenDSS load name)</label>
 				<input type="text" name="derSite" id="derSite" value="{{inputs.derSite}}" placeholder="Largest enabled load">
 			</div>
+			<p class="inputSectionHeader">Volt-VAR optimization</p>
+			<p class="note screening">A screening study. It searches regulator taps, capacitor states and inverter reactive power one time step at a time with OpenDSS power flows. The search is a heuristic and does not prove the schedule optimal. It holds tap ranges, the daily operation limits below and IEEE 1547 Category B limits on the reactive power it sets. It keeps the service voltage limits above at every load terminal (and, if chosen below, at every bus node) where it can, and the results count the steps still in violation. It does not lower the objective by loading a line or transformer above its normal rating (or above the feeder's own controls' loading where that is higher). Without a load period file, it repeats the representative day over the billing period at one-hour steps. These settings apply only when Study is Volt-VAR optimization.</p>
+			<div class="shortInput">
+				<label for="vvoObjective">Objective</label>
+				<select id="vvoObjective" name="vvoObjective">
+					{% for key, name in [('demand', 'Lower feeder demand (CVR)'), ('losses', 'Lower losses')] %}
+					<option value="{{key}}" {% if inputs.get('vvoObjective', 'demand') == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="vvoDerControl">Inverter reactive power</label>
+				<select id="vvoDerControl" name="vvoDerControl">
+					{% for key, name in [('fixedQ', 'Scheduled reactive power'), ('voltVar', 'Volt-VAR reference voltage'), ('none', 'As modeled')] %}
+					<option value="{{key}}" {% if inputs.get('vvoDerControl', 'fixedQ') == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="vvoVoltageAt" class="tooltip">Voltage limits apply at<span class="classic">Load terminals: each load's service voltage, line to line for delta loads and line to neutral for wye loads. Load terminals and bus nodes: also each phase node of every bus but the source, line to neutral on its bus's voltage base; use it only for a four-wire wye feeder, since on a three-wire delta feeder a node's voltage to ground is not a service voltage.</span></label>
+				<select id="vvoVoltageAt" name="vvoVoltageAt">
+					{% for key, name in [('loads', 'Load terminals'), ('nodes', 'Load terminals and bus nodes')] %}
+					<option value="{{key}}" {% if inputs.get('vvoVoltageAt', 'loads') == key %}selected{% endif %}>{{name}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Load period (.csv file) <i>optional</i><span class="classic">A header row with a load column of multipliers on every load and an optional der column of multipliers on every generator and PV system, one row per time step. A time column of dates and times must advance by the time step below. See the Help link.</span></label>
+				{{ file_chooser('vvoSeriesDataFile', 'vvoSeriesFileName', data_file_name_id='vvoSeriesDataFileName', accept='.csv') }}
+			</div>
+			{{ number('vvoStepMinutes', 'Load period time step (minutes)', 1, 60, 1, '60') }}
+			{{ number('vvoCapOps', 'Switching operations per capacitor per day', 0, 1000, 1, '6') }}
+			{{ number('vvoTapOps', 'Tap operations per regulator per day', 0, 10000, 1, '30') }}
+			{{ number('vvoMaxMinutes', 'Search time limit (minutes)', 0.1, 240, 'any', '10') }}
 			<p class="inputSectionHeader">Operating costs</p>
 			{{ number('energyRate', 'Imported energy ($/kWh)', 0, 1000000) }}
 			{{ number('demandRate', 'Billing peak ($/kW)', 0, 1000000) }}
@@ -87,6 +131,86 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	{% set result = allOutputDataDict %}
+	{% if result.study == 'vvo' %}
+	{% set base, best = result.baseline, result.optimized %}
+	{% set where = 'load terminal and bus node' if result.busNodes else 'service' %}
+	<div id="output" class="flexStudy">
+		<p class="reportTitle">Volt-VAR optimization (screening study)</p>
+		<div class="content">
+			<p class="note screening">This is a heuristic screening study, not a proven-optimal volt-VAR optimization. Each step starts from the previous step's settings and keeps a change only when it lowers voltage violations, then line and transformer loading beyond the allowance, or the objective. It spends an operation on the objective only while enough operations remain that day to fall back on another schedule: the feeder's own controls, or a schedule that changes settings only to correct violations. The search runs with each and keeps the result with fewer voltage violations, then less loading beyond the allowance, then the lower objective; here it kept the one that falls back on {{'the feeder\'s own controls' if result.fallback == 'feeder controls' else 'violation corrections'}}. Voltage limits apply {{'at load terminals and at every bus node but the source, line to neutral' if result.busNodes else 'at load terminals only'}}. Line and transformer loading is held within each one's normal rating as OpenDSS gives it, or within the feeder's own controls' loading at that step where that is higher, except where correcting a voltage violation raises it or the operation limits leave no setting within it.</p>
+			{% if best.excessSteps %}
+			<p class="note flag">In {{best.excessSteps}} steps, the optimized schedule loads a line or transformer above its normal rating and above the feeder's own controls' loading: correcting a voltage violation raised it, or the operation limits left no setting within it. vvoSchedule.csv gives each step's highest loading.</p>
+			{% endif %}
+			<p class="note">{{result.steps}} steps of {{'%g'|format(result.stepHours * 60)}} minutes from {{'the uploaded load period' if result.seriesSource == 'file' else 'the representative day over ' ~ inputs.days ~ ' days'}} &middot; objective: {{'feeder demand' if result.objective == 'demand' else 'losses'}} &middot; {{result.loadModel}} &middot; service limits {{result.minPULimit}}&ndash;{{result.maxPULimit}} pu &middot; {{result.regulators|length}} regulators, {{result.capacitors|length}} capacitors, {{result.ders|length}} generators and PV systems &middot; {{result.solves}} power flows in {{'%.1f'|format(result.runtimeSeconds)}} s</p>
+			{% if result.heldSteps %}
+			<p class="note flag">The search time limit ended the search after {{result.optimizedSteps}} steps. The last {{result.heldSteps}} steps hold the last settings. Raise the time limit to search them. The limit bounds only the search: the baseline's power flows, and those of the held steps, run regardless.</p>
+			{% endif %}
+			<table>
+				<thead><tr><th>Measure</th><th>Feeder's own controls</th><th>Optimized</th><th>Change</th></tr></thead>
+				<tbody>
+				{% for key, label, fmt in [('energyKWh', 'Feeder energy, kWh', '{:,.1f}'), ('peakKW', 'Peak demand, kW', '{:,.2f}'), ('lossKWh', 'Losses, kWh', '{:,.1f}'), ('cost', 'Energy and demand cost, $', '{:,.2f}'), ('violationSteps', 'Steps with a voltage violation', '{:,}'), ('minPU', 'Lowest ' ~ where ~ ' voltage, pu', '{:.4f}'), ('maxPU', 'Highest ' ~ where ~ ' voltage, pu', '{:.4f}'), ('maxLoadingPct', 'Highest line or transformer loading, % of normal rating', '{:,.1f}'), ('overloadSteps', 'Steps with a line or transformer above its normal rating', '{:,}'), ('excessSteps', 'Steps loading a line or transformer above its rating and the baseline', '{:,}'), ('tapOps', 'Regulator tap operations', '{:,}'), ('capOps', 'Capacitor switching operations', '{:,}'), ('maxDailyTapOps', 'Most tap operations by a regulator in a day', '{:,}'), ('maxDailyCapOps', 'Most switching operations by a capacitor in a day', '{:,}')] %}
+				{% if key in best %}
+					<tr>
+						<td>{{label}}</td><td>{{fmt.format(base[key])}}</td>
+						<td {% if key in ('violationSteps', 'excessSteps') and best[key] %}class="flag"{% endif %}>{{fmt.format(best[key])}}</td><td>{{fmt.format(best[key] - base[key])}}</td>
+					</tr>
+				{% endif %}
+				{% endfor %}
+				</tbody>
+			</table>
+			<p class="note">The baseline lets the feeder's RegControls and CapControls act at each step from where they were at the last one, with generators and PV systems as modeled. The optimized schedule allows {{result.tapOpsPerDay}} tap operations per regulator and {{result.capOpsPerDay}} switching operations per capacitor in each day. Energy is net substation energy. The cost prices it and the highest demand at the input rates, charging the billing peak rate once, on the highest demand of the whole period, so a load period longer than one billing period understates the demand charges.</p>
+		</div>
+		<p class="reportTitle">Control schedule</p>
+		<div class="content">
+			<div id="vvoDemandChart"></div>
+			<div id="vvoVoltageChart"></div>
+			<div id="vvoTapChart"></div>
+			<div id="vvoCapChart"></div>
+			<div id="vvoDerChart"></div>
+			<p class="note">vvoSchedule.csv lists every step's load, demand, losses, service voltages and the settings of each regulator, capacitor and inverter, for the baseline and the optimized schedule.</p>
+			<script>
+				// Highcharts reads some markup in text, so give it names as plain text.
+				const plain = text => String(text).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c])
+				const vvoBase = allOutputData.baselineSchedule, vvoBest = allOutputData.schedule
+				const vvoHours = vvoBest.demand.map((_, i) => i * allOutputData.stepHours)
+				function vvoGraph(id, units, series, refs = [], step = false) {
+					if (!series.length) return
+					new Highcharts.Chart({
+						chart: {renderTo:id, height:265, type:'line', zoomType:'x'}, credits:{enabled:false}, title:{text:null},
+						plotOptions:{series:{animation:false, marker:{enabled:false}, step:step ? 'left' : false}},
+						tooltip:{shared:true, valueDecimals:4},
+						xAxis:{title:{text:'Hour'}}, yAxis:{title:{text:units}, plotLines:refs.map(value => ({value, color:'#aa4314', width:1, dashStyle:'Dash'}))},
+						series: series.map(s => Object.assign(s, {name:plain(s.name), data:s.data.map((y, i) => [vvoHours[i], y])}))
+					})
+				}
+				vvoGraph('vvoDemandChart', 'Feeder demand (kW)', [
+					{name:"Feeder's own controls", data:vvoBase.demand, color:'#737e8c'},
+					{name:'Optimized', data:vvoBest.demand, color:'#216e46'}])
+				vvoGraph('vvoVoltageChart', {{(where ~ ' voltage (pu)')|capitalize|tojson}}, [
+					{name:'Baseline lowest', data:vvoBase.minPU, color:'#737e8c'}, {name:'Baseline highest', data:vvoBase.maxPU, color:'#a7adb5'},
+					{name:'Optimized lowest', data:vvoBest.minPU, color:'#216e46'}, {name:'Optimized highest', data:vvoBest.maxPU, color:'#285d9a'}],
+					[allOutputData.minPULimit, allOutputData.maxPULimit])
+				vvoGraph('vvoTapChart', 'Optimized tap position', allOutputData.regulators.map(name => ({name, data:vvoBest.taps[name]})), [], true)
+				vvoGraph('vvoCapChart', 'Optimized capacitor in service (1) or out (0)', allOutputData.capacitors.map(name => ({name, data:vvoBest.capacitors[name]})), [], true)
+				vvoGraph('vvoDerChart', 'Optimized inverter reactive power (kvar)', allOutputData.ders.map(name => ({name, data:vvoBest.derKvar[name]})), [], true)
+			</script>
+		</div>
+		<p class="reportTitle">Map: {{where}} voltage before and after</p>
+		<div class="content">
+			<p class="note">Choose a column in Result overlay, in the map's layer list, to color the loads and buses. The overlay starts with each one's lowest {{where}} voltage under the optimized schedule. vvoVoltages.csv holds the same values.</p>
+			<div id="vvoMap"></div>
+			<script>
+				const vvoFrame = document.createElement('iframe')
+				vvoFrame.style = 'width:1000px; height:800px; border-radius:8px;'
+				document.getElementById('vvoMap').appendChild(vvoFrame)
+				vvoFrame.contentWindow.document.open()
+				vvoFrame.contentWindow.document.write(allOutputData.vvoMap)
+				vvoFrame.contentWindow.document.close()
+			</script>
+		</div>
+		{{ rawOutputFiles }}
+	</div>
+	{% else %}
 	<div id="output" class="flexStudy">
 		<p class="reportTitle">Billing period comparison</p>
 		<div class="content">
@@ -185,5 +309,6 @@
 		</div>
 		{{ rawOutputFiles }}
 	</div>
+	{% endif %}
 	{% endif %}
 </body>

@@ -20,16 +20,14 @@ SOLVERS = ('anomalyDetection', 'anonymization', 'comms', 'distNetViz', 'flisr',
 
 
 class SolverPackageTests(unittest.TestCase):
-    def test_solvers_have_only_canonical_imports(self):
+    def test_solvers_have_canonical_imports(self):
         for name in GRIDLABD + SOLVERS:
             with self.subTest(name=name):
                 package = 'omf.solvers.gridlabd' if name in GRIDLABD else 'omf.solvers'
                 canonical = f'{package}.{name}'
                 self.assertEqual(importlib.import_module(canonical).__name__, canonical)
-                self.assertFalse(hasattr(omf, name))
-                with self.assertRaises(ModuleNotFoundError) as exc:
-                    importlib.import_module(f'omf.{name}')
-                self.assertEqual(exc.exception.name, f'omf.{name}')
+                # omf.<name> is a deprecated alias of the same module. tests/test_import_aliases.py checks it.
+                self.assertEqual(omf._aliases.MOVED[f'omf.{name}'], canonical)
         self.assertIsNot(omf.models.transmission, transmission)
 
     def test_active_callers_use_solver_packages(self):

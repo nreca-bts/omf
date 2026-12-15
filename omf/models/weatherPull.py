@@ -1,5 +1,5 @@
 """Download an hourly weather history or forecast and export it as a one-column CSV."""
-import csv, json, math, shutil
+import csv, json, math, os, shutil
 from os.path import isdir, join as pJoin
 from omf.solvers import weather
 from omf.models import __neoMetaModel__
@@ -77,6 +77,58 @@ def _nsrdb(year, latitude, longitude, parameter):
 		for y, m, d, h, value in rows.itertuples(index=False, name=None)))
 
 
+# Columns of the NSRDB GOES typical meteorological year (TMY) v4 and the API attribute that
+# returns each. Column names follow the NSRDB CSV header, as mapped in pvlib.iotools.psm4.VARIABLE_MAP;
+# attributes are those listed at https://developer.nlr.gov/docs/solar/nsrdb/nsrdb-GOES-tmy-v4-0-0-download/
+_TMY_ATTRIBUTES = {
+	'GHI': 'ghi', 'DNI': 'dni', 'DHI': 'dhi',
+	'Clearsky GHI': 'clearsky_ghi', 'Clearsky DNI': 'clearsky_dni', 'Clearsky DHI': 'clearsky_dhi',
+	'Temperature': 'air_temperature', 'Dew Point': 'dew_point', 'Relative Humidity': 'relative_humidity',
+	'Pressure': 'surface_pressure', 'Wind Speed': 'wind_speed', 'Wind Direction': 'wind_direction',
+	'Surface Albedo': 'surface_albedo', 'Precipitable Water': 'total_precipitable_water',
+	'Solar Zenith Angle': 'solar_zenith_angle'}
+# Saved studies name columns of the retired 1991-2005 TMY3 station files. These have an NSRDB
+# column with the same quantity and unit. The other TMY3 columns have none.
+_TMY3_COLUMNS = {
+	'GHI (W/m^2)': 'GHI', 'DNI (W/m^2)': 'DNI', 'DHI (W/m^2)': 'DHI',
+	'Dry-bulb (C)': 'Temperature', 'Dew-point (C)': 'Dew Point', 'RHum (%)': 'Relative Humidity',
+	'Presssure (mbar)': 'Pressure', 'Wspd (m/s)': 'Wind Speed', 'Wdir (degrees)': 'Wind Direction',
+	'Alb (unitless)': 'Surface Albedo', 'Pwat (cm)': 'Precipitable Water'}
+
+
+def _nsrdbKey():
+	"""Read the key at run time, so it never sits in the source or the model inputs."""
+	key = os.environ.get('NSRDB_API_KEY', '').strip()
+	if not key:
+		raise RuntimeError('Set NSRDB_API_KEY in the OMF server environment to download the NSRDB typical year.')
+	return key
+
+
+def _typicalYear(year, latitude, longitude, parameter):
+	"""Place one column of the NSRDB GOES typical year on the UTC hours of the selected year."""
+	# 'TBD' was the default before a parameter was chosen.
+	parameter = _TMY3_COLUMNS.get(parameter, 'GHI' if parameter in (None, '', 'TBD') else parameter)
+	if parameter not in _TMY_ATTRIBUTES:
+		raise ValueError(f"The NSRDB typical year has no {parameter} column. Choose one of: {', '.join(_TMY_ATTRIBUTES)}.")
+	key = _nsrdbKey()
+	try:
+		frame = weather.nlr_get_nsrdb_data('goes_tmy', float(longitude), float(latitude), 'tmy', key,
+			attributes=[_TMY_ATTRIBUTES[parameter]], interval=60)
+	except weather.requests.RequestException:
+		# The request URL carries the key, so do not repeat the connection error.
+		raise RuntimeError('Unable to connect to the NSRDB service.') from None
+	except Exception as error:
+		raise RuntimeError(str(error).replace(key, '[NSRDB_API_KEY]')) from None
+	if parameter not in frame:
+		raise ValueError(f"NSRDB did not return the requested {parameter} column.")
+	# A typical year joins months from different years, so its Year column is not a calendar.
+	# NSRDB omits February 29 from typical years. In a leap year those hours stay missing.
+	rows = frame.iloc[3:][['Month', 'Day', 'Hour', parameter]]
+	return weather.hourlyWeatherYear(year, (
+		(datetime(int(year), int(m), int(d), int(h)), value)
+		for m, d, h, value in rows.itertuples(index=False, name=None)))
+
+
 def work(modelDir, inputDict):
 	"""Download one numeric weather series and write its hourly values to weather.csv."""
 	source = inputDict['source']
@@ -105,19 +157,8 @@ def work(modelDir, inputDict):
 		column = 0 if source == 'easySolarDhi' else 2
 		data = [row[column] for row in estimates]
 	elif source == 'tmy3':
-		param = inputDict['weatherParameterTmy3']
-		year = int(inputDict['year'])
-		lat = inputDict['LatInput']
-		long = inputDict['LonInput']
-		data = weather.tmy3_pull(weather.nearest_tmy3_station(float(lat), float(long)))
-		# 2026-06 - This function...doesn't exist?
-		# Should I change this to tmy from nsrdb?
-		#Now get data for the year in question
-		data = data.loc[data['year']==year]
-		if len(data) == 0:
-			raise Exception("No data for the year and location")
-		#Extract param from data, convert to int, and pass in values not pandas series
-		data = list(data[param].astype(float).values)
+		# The TMY3 station files at rredc.nrel.gov are gone. Saved studies keep the 'tmy3' value and get the NSRDB typical year.
+		data = _typicalYear(inputDict['year'], inputDict['LatInput'], inputDict['LonInput'], inputDict.get('weatherParameterTmy3'))
 	elif source == 'ndfd':
 		parameter = inputDict['ndfdParam']
 		if parameter in ('wx', 'icons', 'wwa', 'critfireo', 'dryfireo', 'conhazo'):
@@ -175,7 +216,7 @@ def new(modelDir):
 		'weatherParameterPirateWeather': '',
 		'weatherParameterNSRDB': 'Pressure',
 		'easySolarStation': 'TX_Austin_33_NW',
-		'weatherParameterTmy3': 'TBD',
+		'weatherParameterTmy3': 'GHI',
 		'ndfdParam': '',
 		'pullCDSCoperData': 'off',
 		"modelType": modelName}

@@ -5,7 +5,7 @@ computations, Short Circuit Analysis, and Effective Grounding Screenings. It sol
 a GridLAB-D feeder in OpenDSS as snapshots at peak and minimum load, with the DER on
 and off, and not as a time series analysis.
 """
-import csv, json, os, shutil, math, random, copy, base64, warnings
+import csv, json, os, shutil, math, random, copy, base64, warnings, io
 from os.path import join as pJoin
 import networkx as nx
 from matplotlib import pyplot as plt
@@ -227,7 +227,8 @@ def work(modelDir, inputDict):
 	
 	with open(pJoin(modelDir,feederName + '.omd')) as f:
 		omd = json.load(f)
-	voltageDrop._clearOutputs(modelDir, omd, ['*Chart.png', '*Dump.csv', '*_rating.csv', 'tap_?.csv', 'regulatorFlowDirection.csv', 'Fault_check_out.txt', 'Metrics_Output.csv'])
+	mapOmd = copy.deepcopy(omd) # The feeder as saved, for the impact map. The study changes objects of omd's tree.
+	voltageDrop._clearOutputs(modelDir, omd, ['*Chart.png', '*Dump.csv', '*_rating.csv', 'tap_?.csv', 'regulatorFlowDirection.csv', 'Fault_check_out.txt', 'Metrics_Output.csv', 'derVoltageImpact.csv', 'derFaultCurrentImpact.csv'])
 	if inputDict.get('layoutAlgorithm', 'geospatial') == 'geospatial':
 		neato = False
 	else:
@@ -309,6 +310,8 @@ def work(modelDir, inputDict):
 	faultPOIVolts = []
 	faultVoltsThreshold = float(inputDict['faultVoltsThreshold'])
 	notes = []
+	# Each node's per-unit voltage and flicker, and each link's largest fault current change, for the impact map.
+	nodeImpact, linkImpact = {}, {}
 	poiShortCircuit = {} if sourceImpedance is None and not island else None
 	if len(phases) < 3:
 		notes.append(f'The breaker {inputDict["newGenerationBreaker"]} has phases {phases} only, so the fault tables show no SLG fault on another phase, and TLG faults {phases} alone.'
@@ -369,6 +372,9 @@ def work(modelDir, inputDict):
 			if data['nodeVolts'][poi] <= 0:
 				raise ValueError(f'POI {poi} has no pre-fault voltage. Check its connection to the grid.')
 			notes += solarNotes + data['notes']
+			for key, volts in data['nodeVolts'].items():
+				if data['nominalVolts'].get(key):
+					nodeImpact.setdefault(key, {})[f'{loadCondition} DER {der}'] = volts / data['nominalVolts'][key]
 
 			# generate voltage, current and thermal plots
 			filename = 'voltageDer' + der + loadCondition
@@ -478,6 +484,8 @@ def work(modelDir, inputDict):
 						percentChange = 100*abs(derOnVal-derOffVal)/derOffVal if derOffVal >= 0.01 else 0
 						faultCurrentViolations.append([loadCondition, poi, faultType, key, derOffVal, derOnVal, percentChange, \
 							(percentChange>=faultCurrentThreshold)])
+						if key not in linkImpact or percentChange > linkImpact[key][0]:
+							linkImpact[key] = [percentChange, derOffVal, derOnVal]
 
 				# With no healthy phase, show the residual voltage but do not imply that grounding passed.
 				preFaultval = data['nodeVolts'][poi]
@@ -506,6 +514,9 @@ def work(modelDir, inputDict):
 		# Report only successfully paired faults, in the original DER-on then DER-off order.
 		faultPOIVolts.extend(row for (_, fault), row in faultVoltRows.items() if ('Off', fault) in faultVoltRows)
 
+		for key, change in flicker.items():
+			nodeImpact.setdefault(key, {})[f'{loadCondition} flicker'] = change
+
 		# plot flicker
 		filename = 'flicker' + loadCondition
 		chart = _draw_plot(plot_graph, positions, nodeDict=flicker)
@@ -533,9 +544,35 @@ def work(modelDir, inputDict):
 		with open(pJoin(modelDir, 'circuit.dss'), 'a') as file:
 			file.write('\n'.join(_sourceCommands(island)) + '\n')
 	outData['notes'] = list(dict.fromkeys(notes))
+	outData['impactMap'] = _impactMap(modelDir, mapOmd, nodeImpact, linkImpact)
 
 	plt.close('all')
 	return outData
+
+def _impactMap(modelDir, omd, nodeImpact, linkImpact):
+	''' Write each node's voltages and flicker and each link's largest fault current change as CSV files named by feeder object, and
+	return the feeder map that offers their columns as result overlays. nodeImpact maps a node to {'Peak DER On': pu, ..., 'Peak flicker':
+	percent, ...}; linkImpact maps a link to [largest percent change, DER-off amps, DER-on amps] over both load conditions and every fault. '''
+	names = {str(ob.get('name')) for ob in omd['tree'].values()}
+	columns = [('Peak flicker', 'peak load flicker when DER trips (%)'), ('Min flicker', 'min load flicker when DER trips (%)'),
+		('Peak DER On', 'peak load DER on pu'), ('Peak DER Off', 'peak load DER off pu'),
+		('Min DER On', 'min load DER on pu'), ('Min DER Off', 'min load DER off pu')]
+	files = {}
+	for filename, header, rows in [
+			('derVoltageImpact.csv', [label for _, label in columns],
+				([name] + [round(values[key], 5) if key in values else '' for key, _ in columns] for name, values in nodeImpact.items())),
+			('derFaultCurrentImpact.csv', ['fault current change (%)', 'DER off fault current (A)', 'DER on fault current (A)'],
+				([name] + [round(value, 5) for value in values] for name, values in linkImpact.items()))]:
+		text = io.StringIO()
+		writer = csv.writer(text, lineterminator='\n')
+		writer.writerow(['name'] + header)
+		writer.writerows(row for row in rows if row[0] in names)
+		with open(pJoin(modelDir, filename), 'w', newline='') as f:
+			f.write(text.getvalue())
+		files[filename] = {'csv': text.getvalue()}
+	# Color by the peak load flicker when the map opens.
+	files['derVoltageImpact.csv']['colorOnLoadColumnIndex'] = '1'
+	return voltageDrop.resultMap(omd, files)
 
 def _snapshot(tree):
 	''' Return the circuit to solve for the GridLAB-D tree, without its offline solar objects and their inverters, and the snapshot values

@@ -2,6 +2,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -11,6 +13,14 @@ from unittest.mock import patch
 from omf import omfDir, web
 from omf.solvers import anonymization, weather
 from omf.solvers.gridlabd import loadModelingAmi
+
+
+def sleeping_process(test):
+    '''Start a process that stays alive during the test, so a run or conversion marker can name a live PID.'''
+    process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    return str(process.pid)
 
 
 class InlineProcess:
@@ -77,11 +87,12 @@ class BackgroundJobTests(unittest.TestCase):
     def test_synthetic_houses_share_import_reservations_and_release_them_on_error(self):
         form = {'user': 'owner', 'modelName': 'tx', 'triplexObjects': '[{"key":"1"}]'}
         marker = self.model / 'ZPID.txt'
-        marker.write_text('1234')
+        worker = sleeping_process(self)
+        marker.write_text(worker)
         with patch.object(web, 'Process') as process:
             self.assertEqual(self.post('/zillowHouses', form).status_code, 423)
             process.assert_not_called()
-            self.assertEqual(marker.read_text(), '1234')
+            self.assertEqual(marker.read_text(), worker)
             marker.unlink()
             with patch.dict(web.app.config, TESTING=True), self.assertRaisesRegex(OSError, 'cannot start'):
                 process.return_value.start.side_effect = OSError('cannot start')
@@ -99,10 +110,11 @@ class BackgroundJobTests(unittest.TestCase):
         marker = self.model / 'NPID.txt'
         feeder = self.model / 'line.omd'
         feeder.write_text('{"tree":{}}')
-        with patch.object(anonymization, 'distPseudomizeNames', side_effect=lambda _: marker.write_text('1234567')):
+        worker = sleeping_process(self)
+        with patch.object(anonymization, 'distPseudomizeNames', side_effect=lambda _: marker.write_text(worker)):
             response = self.post('/anonymize/owner/line', {'modelName': 'tx', 'anonymizeNameOption': 'pseudonymize'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(marker.read_text(), '1234567')
+        self.assertEqual(marker.read_text(), worker)
         self.assertEqual(feeder.read_text(), '{"tree":{}}')
         self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'exists': True})
 
@@ -132,8 +144,9 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
     def test_anonymization_does_not_change_inputs_after_simulation_starts(self):
+        worker = sleeping_process(self)
         with patch.object(anonymization, 'tranPseudomizeNames',
-                          side_effect=lambda network: (self.model / 'PPID.txt').write_text('123')), self.assertLogs(web.app.logger, 'ERROR'):
+                          side_effect=lambda network: (self.model / 'PPID.txt').write_text(worker)), self.assertLogs(web.app.logger, 'ERROR'):
             status = self.anonymize(anonymizeNameOption='pseudonymize')
         self.assertEqual(status, {'error': 'anonymizeError'})
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
@@ -296,14 +309,23 @@ class BackgroundJobTests(unittest.TestCase):
     @patch.object(web.os, 'kill')
     def test_cancel_conversion_only_signals_individual_workers(self, kill):
         marker = self.model / 'ZPID.txt'
-        for pid in ('0', '-1', '1', 'bad', str(os.getpid())):
+        exited = subprocess.Popen([sys.executable, '-c', 'pass'])
+        exited.wait()
+        for pid in ('0', '-1', '1', str(exited.pid)):
             marker.write_text(pid)
-            web._cancel_pid_processes(self.model)
+            self.assertTrue(web._cancel_pid_processes(self.model))
             self.assertFalse(marker.exists())
+        # A marker without a PID reserves the slot while its worker starts. This process cannot signal itself.
+        for token in ('bad', str(os.getpid())):
+            marker.write_text(token)
+            self.assertFalse(web._cancel_pid_processes(self.model))
+            self.assertEqual(marker.read_text(), token)
         kill.assert_not_called()
-        marker.write_text('12345678')
-        web._cancel_pid_processes(self.model)
-        kill.assert_called_once_with(12345678, web.signal.SIGTERM)
+        worker = sleeping_process(self)
+        marker.write_text(worker)
+        self.assertTrue(web._cancel_pid_processes(self.model))
+        kill.assert_called_once_with(int(worker), web.signal.SIGTERM)
+        self.assertFalse(marker.exists())
 
     def test_feeder_upload_owns_its_slot_until_the_worker_finishes(self):
         (self.model / 'error.txt').write_text('old AMI failure')
@@ -339,6 +361,20 @@ class BackgroundJobTests(unittest.TestCase):
                 self.assertEqual(old.read_text(), 'original')
                 self.assertFalse((self.model / 'new.omd').exists())
                 self.assertFalse((self.model / 'ZPID.txt').exists())
+
+    def test_import_refuses_a_glm_that_the_writer_would_refuse(self):
+        # The import stores nothing that runs a command when a model writes the feeder back out for GridLAB-D.
+        inputs = self.model / 'allInputData.json'
+        prior = inputs.read_text()
+        for content in (b'#system true;\nobject node {name a; phases ABC;}',
+                        b'object node {name a; phases ABC; groupid ${HOME};}'):
+            with self.subTest(content=content):
+                result = self.post('/gridlabdImport/owner', {'modelName': 'tx', 'feederNameG': 'new',
+                    'glmFile': (io.BytesIO(content), 'new.glm')})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': 'glmError'})
+                self.assertEqual(inputs.read_text(), prior)
+                self.assertFalse((self.model / 'new.omd').exists())
 
     def test_import_replaces_one_slot_and_keeps_shared_feeders(self):
         inputs = self.model / 'allInputData.json'
@@ -429,7 +465,7 @@ class BackgroundJobTests(unittest.TestCase):
             response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx'})
             self.assertEqual(response.status_code, 400)
             self.assertTrue(result.exists())
-            (self.model / 'CPID.txt').write_text('4234')
+            (self.model / 'CPID.txt').write_text(sleeping_process(self))
             response = self.post('/scadaLoadshape/owner/f', {'modelName': 'tx',
                 'scadaFile': (io.BytesIO(b'new'), 'in.csv')})
             self.assertEqual(response.status_code, 423)
@@ -439,7 +475,8 @@ class BackgroundJobTests(unittest.TestCase):
     def test_reruns_and_text_saves_leave_running_models_and_solvers_alone(self):
         (self.model / 'case.dss').write_text('original')
         (self.model / 'error.txt').write_text('diagnostic')
-        (self.model / 'APID.txt').write_text('12345')
+        worker = sleeping_process(self)
+        (self.model / 'APID.txt').write_text(worker)
         def snapshot():
             return {path.name: path.read_bytes() for path in self.model.iterdir()}
         with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'), \
@@ -447,7 +484,7 @@ class BackgroundJobTests(unittest.TestCase):
             for marker in ('PPID.txt', 'PID.txt'):
                 with self.subTest(marker=marker):
                     path = self.model / marker
-                    path.write_text('123')
+                    path.write_text(worker)
                     before = snapshot()
                     response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
                         'modelType': 'transmission', '_omfDeleteFile': 'case.dss',
@@ -466,9 +503,10 @@ class BackgroundJobTests(unittest.TestCase):
         (self.model / 'a.omd').write_text('{"tree":{}}')
         (self.model / 'source.dss').write_text('new')
         (self.model / 'case.dss').write_text('original')
+        worker = sleeping_process(self)
         for marker in ['PPID.txt', 'PID.txt']:
             path = self.model / marker
-            path.write_text('123')
+            path.write_text(worker)
             before = {p.name: p.read_bytes() for p in self.model.iterdir()}
             for route, data in [
                     ('saveFeeder/owner/tx/a/1', {'feederObjectJson': '{"tree":{"1":{}}}'}),
@@ -611,9 +649,10 @@ class BackgroundJobTests(unittest.TestCase):
                         self.assertFalse((self.model / 'new.omd').exists())
             kill.assert_not_called()
             # A worker that already recorded its PID can be cancelled normally.
-            marker.write_text('12345678')
+            worker = sleeping_process(self)
+            marker.write_text(worker)
             self.assertEqual(self.post('/saveFile/owner/tx/case.dss', {'fileContents': 'edit'}).status_code, 200)
-            kill.assert_called_once_with(12345678, web.signal.SIGTERM)
+            kill.assert_called_once_with(int(worker), web.signal.SIGTERM)
             self.assertFalse(marker.exists())
             self.assertEqual(notes.read_text(), 'edit')
 
@@ -714,12 +753,13 @@ class BackgroundJobTests(unittest.TestCase):
 
     def test_blank_circuit_does_not_discard_a_running_import(self):
         marker = self.model / 'ZPID.txt'
-        marker.write_text('123456')
+        worker = sleeping_process(self)
+        marker.write_text(worker)
         for route in ('newBlankNetwork', 'newBlankFeeder'):
             with self.subTest(route=route):
                 response = self.post('/' + route + '/owner', {'modelName': 'tx'})
                 self.assertEqual(response.status_code, 423)
-                self.assertEqual(marker.read_text(), '123456')
+                self.assertEqual(marker.read_text(), worker)
                 self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
     def test_comms_save_distinguishes_invalid_data_and_write_failures(self):

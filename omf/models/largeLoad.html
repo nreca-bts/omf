@@ -1,0 +1,278 @@
+{% set inputs = allInputDataDict %}
+{% macro number(key, label, minimum, maximum, tip) %}
+	<div class="shortInput">
+		<label for="{{key}}" class="tooltip">{{label}}<span class="classic">{{tip}}</span></label>
+		<input type="number" id="{{key}}" name="{{key}}" value="{{inputs[key]}}" min="{{minimum}}" max="{{maximum}}" step="any" required>
+	</div>
+{% endmacro %}
+{% macro choice(key, label, options, tip) %}
+	<div class="shortInput">
+		<label for="{{key}}" class="tooltip">{{label}}<span class="classic">{{tip}}</span></label>
+		<select id="{{key}}" name="{{key}}">
+			{% for value, name in options %}
+			<option value="{{value}}" {% if inputs[key] == value %}selected{% endif %}>{{name}}</option>
+			{% endfor %}
+		</select>
+	</div>
+{% endmacro %}
+{% macro mw(value) %}{{ '{:,.3f}'.format(value) if value is not none else '–' }}{% endmacro %}
+<head>
+	{% from 'fileChooser.html' import file_chooser with context %}
+	{{ omfHeaders }}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<style>
+		.largeLoad table {font-variant-numeric:tabular-nums; width:100%; font-size:14px; border-collapse:collapse}
+		.largeLoad td, .largeLoad th {padding:7px; text-align:right; border-bottom:1px solid #dae3df; vertical-align:top}
+		.largeLoad td.text, .largeLoad th.text {text-align:left}
+		.largeLoad th {color:#274337; background:#eef5f1}
+		.largeLoad .flag {color:#a14014; font-weight:bold}
+		.largeLoad .ok {color:#216e46; font-weight:bold}
+		.largeLoad .note {color:#455862; font-size:14px; line-height:1.45; margin:9px 0 15px}
+		.largeLoad .scroll {max-height:340px; overflow-y:auto}
+	</style>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content largeLoad">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
+			{% for key, label in [('modelType','Model Type'), ('modelName','Model Name'), ('user','User'), ('created','Created'), ('runTime','Run Time')] %}
+			<div class="shortInput">
+				<label for="{{key}}">{{label}} {% if key == 'modelType' %}<a href="/docs/Models-~-largeLoad" target="_blank">Help?</a>{% endif %}</label>
+				<input type="text" id="{{key}}" name="{{key}}" value="{{inputs[key]}}" {% if key == 'modelName' %}pattern="^[\w\s.\-]+$" required{% else %}readonly{% endif %}>
+			</div>
+			{% endfor %}
+			<p class="note">A steady-state screening study. It checks voltages and thermal loading at one demand level, and transmission branch outages in the DC approximation. It does not study dynamics, motor starting, short-circuit current, protection or stability, and it does not size upgrades.</p>
+			<p class="inputSectionHeader">Proposed load</p>
+			{{ number('requestedMW', 'Requested load (MW)', 0, 100000, 'Peak real power demand of the facility.') }}
+			{{ number('powerFactor', 'Power factor', -1, 1, 'Power factor of the facility. Positive values are lagging, negative values leading.') }}
+			<p class="inputSectionHeader">Distribution screen</p>
+			<p class="note">OpenDSS adds the load at the bus as a constant-power load: three-phase delta at a three-phase bus, line to line at a two-phase bus, otherwise line to neutral. Bisection finds a limit: a size that adds no voltage or thermal violation, while the next size it tests above it does. It does not test every size, and regulator tap steps can make other sizes below the limit fail. Voltage limits default to ANSI C84.1 Range A service voltage for 120–600 V systems (95% to 105% of nominal). For service above 600 V, Range A's minimum is 97.5%.</p>
+			{{ choice('runDistribution', 'Screen the feeder', [('yes','Yes'), ('no','No')], 'Turn off to run only the transmission screen.') }}
+			<div class="shortInput">
+				<label for="feederButton">Feeder</label>
+				<input type="hidden" id="feederName1" name="feederName1" value="{{inputs.feederName1}}">
+				<button id="feederButton" type="button" onclick="editFeeder(allInputData.modelName, 1)">Edit {{inputs.feederName1}}</button>
+			</div>
+			<div class="shortInput">
+				<label for="candidateBus" class="tooltip">Candidate bus<span class="classic">OpenDSS bus name, without phase numbers.</span></label>
+				<input type="text" id="candidateBus" name="candidateBus" value="{{inputs.candidateBus}}" required>
+			</div>
+			{{ number('maxTestMW', 'Largest load to test (MW)', 0, 100000, 'Upper end of the search. At least the requested load.') }}
+			{{ number('minVoltage', 'Minimum voltage (pu)', 0.8, 1, 'Default 0.95, ANSI C84.1 Range A for 120–600 V service.') }}
+			{{ number('maxVoltage', 'Maximum voltage (pu)', 1, 1.2, 'Default 1.05, ANSI C84.1 Range A.') }}
+			{{ choice('screenAllBuses', 'Screen every primary bus', [('no','No'), ('yes','Yes (slower)')], 'Also find the limit at every bus from 1 kV to 34.5 kV and color the map by it.') }}
+			{{ choice('loadShape', 'Load shape', [('flat','Flat at the requested load'), ('hourly','Hourly file')], 'Flat assumes the facility peak coincides with the feeder peak.') }}
+			<div class="shortInput">
+				<label class="tooltip">Hourly load shape (.csv file)<span class="classic">Header row with a facility column and an optional feeder column, 24 to 8784 hourly rows. Each column is divided by its own maximum.</span></label>
+				{{ file_chooser('loadShapeFile', 'loadShapeFileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
+			</div>
+			{{ choice('verifyHours', 'Check the limit in every hour', [('yes','Yes'), ('no','No (faster on a large feeder)')], 'With an hourly shape, solve every hour at the candidate bus\'s limit, and search again below it if an hour fails. On a feeder the size of IEEE 8500 each check takes most of an hour.') }}
+			<p class="inputSectionHeader">Transmission screen</p>
+			<p class="note">Adds the load at a MATPOWER bus and runs the transmission model's DC base case and branch N-1 screen. Bisection finds a limit: a size with no new overload of a branch's rateA, with all branches in service or after a branch outage, while the next size it tests above it has one. With DC power flow, the added load changes every flow in proportion, so an overload, once it appears, stays at larger sizes. With DC optimal power flow, redispatch can make an overload appear and clear again as the load grows, so sizes below the limit can fail.</p>
+			{{ choice('runTransmission', 'Screen a transmission case', [('yes','Yes'), ('no','No')], 'Turn off to run only the distribution screen.') }}
+			<div class="shortInput">
+				<label class="tooltip">Transmission case (.m file)<span class="classic">MATPOWER version 2 case with literal tables, or an OMF network (.omt) file.</span></label>
+				{{ file_chooser('transmissionCaseFile', 'transmissionCaseFileName', data_file_name_id='transmissionCaseDataFileName', accept='.m,.omt') }}
+			</div>
+			<div class="shortInput">
+				<label for="transmissionBus" class="tooltip">Transmission bus<span class="classic">MATPOWER bus number where the load connects.</span></label>
+				<input type="text" id="transmissionBus" name="transmissionBus" value="{{inputs.transmissionBus}}" pattern="^\s*\d+\s*$" required>
+			</div>
+			{{ choice('transmissionDispatch', 'Dispatch', [('DC-N1','DC power flow, slack supplies the load'), ('DC-OPF-N1','DC optimal power flow')], 'DC optimal power flow needs generator costs in the case.') }}
+			{{ number('transmissionMaxTestMW', 'Largest load to test (MW)', 0, 1000000, 'Upper end of the transmission search. At least the requested load.') }}
+			{{ omfModelButtons }}
+		</form>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% set out = allOutputDataDict %}
+	<div id="output" class="largeLoad">
+		<p class="reportTitle">Screening summary</p>
+		<div class="content">
+			<table>
+				<thead><tr><th class="text">Screen</th><th class="text">Location</th><th>Requested (MW)</th><th>Limit (MW)</th><th class="text">Binding constraint</th><th>Requested load fits</th></tr></thead>
+				<tbody>
+				{% for row in out.summary %}
+					<tr>
+						<td class="text">{{row.screen}}</td><td class="text">{{row.where}}</td><td>{{mw(row.requestedMW)}}</td>
+						<td>{% if row.reachedMax %}≥ {% endif %}{{mw(row.limitMW)}}{% if row.verified is sameas true %}<br>checked in every hour{% elif row.verified is sameas false %}<br><span class="flag">not checked in every hour</span>{% endif %}</td><td class="text">{{row.binding}}</td>
+						<td class="{{'ok' if row.fits else 'flag'}}">{{'Yes' if row.fits else 'No'}}</td>
+					</tr>
+				{% endfor %}
+				</tbody>
+			</table>
+			<p class="note">{% if out.fits %}The requested {{mw(out.requestedMW)}} MW passes every screen that ran.{% else %}The requested {{mw(out.requestedMW)}} MW does not pass every screen that ran.{% endif %}
+				A limit is a size with no new violation. The next size tested is above it by at most 1/1000 of the largest load tested and fails, and the size that far below it passes. Regulator tap steps on the feeder, and redispatch with DC optimal power flow, can still make other sizes below the limit fail; the search does not test every size. Passing a screen identifies a candidate for detailed study, not firm capacity.</p>
+		</div>
+		{% if out.distribution %}
+		{% set d = out.distribution %}
+		{% set v = d.verification %}
+		<p class="reportTitle">Distribution screen</p>
+		<div class="content">
+			<p class="note">Bus {{d.bus}} of {{d.feeder}}: {{d.phases}}-phase {{d.connection}} connection at {{'%.3f'|format(d.kv)}} kV, power factor {{out.powerFactor}}.
+				Voltage limits {{d.minVoltage}}–{{d.maxVoltage}} pu at {{d.checkedBuses}} buses up to 34.5 kV.
+				{% if d.loadShape == 'hourly' %}Hourly shape of {{d.shapeRows}} rows: {% if not d.shapeHasFeeder %}{{d.hours|length}} hour(s) checked; with no feeder column, the facility peak is checked at the feeder peak.{% elif d.mergedPoints %}{{d.hoursChecked - (v.added|length if v else 0)}} load points checked at each size, standing for the {{d.frontierHours}} hours that no other hour matches or exceeds in both feeder load and facility load{% if v and v.added %}, and {{v.added|length}} more that the all-hours check added{% endif %}.{% else %}{{d.hours|length - (v.added|length if v else 0)}} hour(s) checked, those that no other hour matches or exceeds in both feeder load and facility load{% if v and v.added %}, and {{v.added|length}} more that the all-hours check added{% endif %}.{% endif %}{% if v %} At each size the search checks only these load points. The limit it found was then checked in all {{'{:,}'.format(v.hours)}} hours of the shape; see below.{% elif d.hoursDominated %} The other {{d.hoursDominated}} hours are not checked: another hour has at least as much feeder load and facility load, and voltage drop and loading rise with both unless capacitor or regulator controls act differently.{% endif %}{% else %}Flat load at the feeder peak.{% endif %}</p>
+			{% if d.mergedPoints %}<p class="note">The frontier has {{d.frontierHours}} hours, more than the {{d.maxHoursChecked}} load points the model checks at each size, so it was merged to bound the run time. {% if d.hoursChecked - d.mergedPoints - (v.added|length if v else 0) > 2 %}{{d.hoursChecked - d.mergedPoints - (v.added|length if v else 0)}} points are single frontier hours, including the feeder peak hour and the facility peak hour.{% else %}The feeder peak hour and the facility peak hour are checked as they are.{% endif %} Each of the other {{d.mergedPoints}} stands for a run of neighboring frontier hours, {{d.hoursMerged}} hours in all, and is checked at the run's highest feeder load and highest facility load: at most {{'%.1f'|format(100 * d.mergeExcess)}}% of peak above any hour in the run. A merged point is labeled by the hour in its run with the highest feeder load. The other hours in the run are within that excess of its loads but can fall anywhere in the year. If voltage drop and loading only rose with load, merging could lower the limit but not raise it. Regulator taps and switched capacitors break this: the extra load at a merged point can move a regulator up a tap, so an hour the point stands for can fail at a size the point passes. {% if v %}At bus {{d.bus}}, the all-hours check below solves each of those hours at the limit.{% else %}The limit was not checked in every hour, so it can be too high.{% endif %}</p>{% endif %}
+			<table>
+				<tr><th class="text">Result</th><th></th></tr>
+				<tr><td class="text">Limit: a size with no new violation</td><td>{% if d.reachedMax %}≥ {% endif %}{{mw(d.limitMW)}} MW</td></tr>
+				<tr><td class="text">First size with a violation</td><td>{{mw(d.failMW)}} MW</td></tr>
+				<tr><td class="text">Binding constraint</td><td>{{d.bindingText or 'None up to the largest load tested'}}</td></tr>
+				{% if v %}
+				<tr><td class="text">Limit checked in every hour</td><td class="{{'ok' if v.verified else 'flag'}}">{% if v.verified %}Yes: no new violation in any of the {{'{:,}'.format(v.hours)}} hours{% else %}No: an hour still failed after {{v.rounds}} all-hours check{{'s' if v.rounds != 1 }}{% endif %}</td></tr>
+				{% if v.limitBeforeMW != d.limitMW %}<tr><td class="text">Limit before the all-hours check</td><td>{{mw(v.limitBeforeMW)}} MW</td></tr>{% endif %}
+				<tr><td class="text">Requested {{mw(out.requestedMW)}} MW in every hour</td><td class="{{'ok' if v.requested.passed else 'flag'}}">{% if v.requested.passed %}No new violations in any hour{% else %}New violations in {{'{:,}'.format(v.requested.hoursFailed)}} of {{'{:,}'.format(v.hours)}} hours{% endif %}</td></tr>
+				{% else %}
+				<tr><td class="text">Requested {{mw(out.requestedMW)}} MW</td><td class="{{'ok' if d.requestedPasses else 'flag'}}">{{'No new violations' if d.requestedPasses else 'New violations'}}</td></tr>
+				{% endif %}
+			</table>
+			{% if v %}<p class="note{{'' if v.verified else ' flag'}}">{% if v.verified and not v.rounds %}A limit of zero adds no load, so it adds no new violation in any hour, and no all-hours check was needed.{% else %}{% if v.verified %}The limit was solved in every hour of the shape, with the checks the search uses: a violation counts in an hour unless its check already fails with no added load at a load point the search checks, or in that hour. {% if v.added %}At the search's first limit, {{mw(v.limitBeforeMW)}} MW, some hours failed. Each became a load point, and the search ran again below that limit. {% endif %}{{v.rounds}} all-hours check{{'s' if v.rounds != 1 }} and {{'{:,}'.format(v.solves)}} more power flows. Hours with the same feeder and facility load are solved once: {{'{:,}'.format(v.levels)}} load levels for each check.{% else %}After {{v.rounds}} all-hours check{{'s' if v.rounds != 1 }}, each followed by a new search with the failing hours added, the limit then found was not checked again. The limit shown passes every load point checked, including those hours, but it was not checked in every hour, so it can be too high.{% endif %} Sizes below the limit were tested only at the load points, not in every hour.{% endif %}</p>
+			{% for round, rows in v.added|groupby('round') %}<p class="note">All-hours check {{round}}, at {{mw(rows[0].mw)}} MW, failed in {{rows|length}} load level(s), each added as a load point: hour{{'s' if rows|length > 1 }} {% for a in rows[:20] %}{{a.hour}}{% if a.sameLoads > 1 %} (and {{a.sameLoads - 1}} other hour(s) with the same loads){% endif %}{{', ' if not loop.last }}{% endfor %}{% if rows|length > 20 %}, and {{rows|length - 20}} more{% endif %}. The first: {{rows[0].text}}.</p>{% endfor %}
+			{% elif d.loadShape == 'hourly' %}<p class="note flag">The limit was not checked in every hour of the shape. Hours the search does not check can fail at it.</p>{% endif %}
+			{% if d.nonMonotonic %}<p class="note flag">The requested load and the limit disagree. Violations at this bus come and go as the load grows, for example as regulator taps change. Review the chart.</p>{% endif %}
+			<div id="distributionChart"></div>
+			<p class="note">Margins exclude the checks already outside their limits with no added load. The voltage margin is the smallest distance to a voltage limit in percent of nominal. The thermal margin is 100% minus the highest loading of a rated line or transformer.</p>
+			{% for title, rows in [('New violations at ' ~ mw(d.failMW) ~ ' MW, the first size above the limit', d.bindingAll), ('New violations at the requested ' ~ mw(out.requestedMW) ~ ' MW' ~ (', in every hour' if v else ''), v.requested.violations if v else d.requestedViolations)] %}
+			{% if rows %}
+			<p class="inputSectionHeader">{{title}}</p>
+			<table>
+				<thead><tr><th class="text">Check</th><th class="text">Element</th><th>Value</th><th>Limit</th>{% if d.loadShape == 'hourly' %}<th>Hour</th>{% endif %}</tr></thead>
+				<tbody>
+				{% for x in rows %}
+					<tr><td class="text">{{x.check}}</td><td class="text">{{x.element}}</td><td>{{'%.4f'|format(x.value) if x.value is not none else '–'}}</td><td>{{x.limit if x.limit is not none else '–'}}</td>{% if d.loadShape == 'hourly' %}<td>{{x.hour}}{% if x.merged %} (merged point, {{x.merged}} hours){% endif %}</td>{% endif %}</tr>
+				{% endfor %}
+				</tbody>
+			</table>
+			{% endif %}
+			{% endfor %}
+			{% if v and v.requested.failedRanges %}<p class="note">Hours where the requested {{mw(out.requestedMW)}} MW has a new violation: {% for r in v.requested.failedRanges[:40] %}{{r[0]}}{% if r[1] != r[0] %}–{{r[1]}}{% endif %}{{', ' if not loop.last }}{% endfor %}{% if v.requested.failedRanges|length > 40 %}, and {{v.requested.failedRanges|length - 40}} more runs of hours{% endif %}.</p>{% endif %}
+			<p class="note">Voltage values are in pu. Line and transformer values are in percent of rating. Each table lists up to 10 violations, the worst first.</p>
+			{% if d.loadShape == 'hourly' and d.shapeHasFeeder %}
+			<p class="inputSectionHeader">Load points checked at each size</p>
+			<div class="scroll"><table>
+				<thead><tr><th>Hour</th><th>Feeder load (share of peak)</th><th>Facility load (share of peak)</th><th>Frontier hours it stands for</th></tr></thead>
+				<tbody>
+				{% for h in d.hours %}
+					<tr><td>{{h.hour}}</td><td>{{'%.4f'|format(h.feeder)}}</td><td>{{'%.4f'|format(h.facility)}}</td><td>{% if h.added %}added by all-hours check {{h.added}}{% else %}{{h.covers or 1}}{% endif %}</td></tr>
+				{% endfor %}
+				</tbody>
+			</table></div>
+			{% endif %}
+			{% if d.preexisting %}
+			<p class="inputSectionHeader">Violations with no added load (not screened)</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Check</th><th class="text">Element</th><th>No added load</th><th>At the limit</th><th>Limit</th>{% if d.loadShape == 'hourly' %}<th>Hour</th>{% endif %}</tr></thead>
+				<tbody>
+				{% for x in d.preexisting %}
+					<tr><td class="text">{{x.check}}</td><td class="text">{{x.element}}</td><td>{{'%.4f'|format(x.base)}}</td>
+						<td>{{'%.4f'|format(x.atLimit) if x.atLimit is not none else '–'}}</td><td>{{x.limit}}</td>{% if d.loadShape == 'hourly' %}<td>{{x.hour}}</td>{% endif %}</tr>
+				{% endfor %}
+				</tbody>
+			</table></div>
+			<p class="note">These checks fail before the load is added, so they cannot set its limit. Compare the two columns to see whether the load makes them worse.</p>
+			{% endif %}
+			<p class="note">{{d.ratedLines|length}} line(s) state an ampacity and are checked. {% if d.unratedLines %}{{d.unratedLines|length}} line(s) state no normamps on the line or its linecode and are not checked: {{d.unratedLines|join(', ')}}.{% endif %}
+				Transformers, including those that model regulators, are checked against their winding 1 kVA.</p>
+			{% if d.allBuses %}
+			<p class="inputSectionHeader">Limit at every primary bus</p>
+			{% if d.loadShape == 'hourly' %}<p class="note">Each bus is searched with the same {{d.hours|length - (v.added|length if v else 0)}} load point(s) as the candidate bus{% if v and v.added %}, without the hours the candidate bus's all-hours check added{% endif %}, and these limits are not checked in every hour. Regulator taps and switched capacitors can make an hour that is not checked{% if d.mergedPoints %}, or an hour that a merged point stands for,{% endif %} fail at a bus's limit, so a limit here can be too high.</p>{% endif %}
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Bus</th><th>Limit (MW)</th><th class="text">Binding constraint</th></tr></thead>
+				<tbody>
+				{% for row in d.allBuses %}
+					<tr><td class="text">{{row.bus}}</td><td>{% if row.reachedMax %}≥ {% endif %}{{mw(row.limitMW)}}</td><td class="text">{{row.binding or 'None up to the largest load tested'}}</td></tr>
+				{% endfor %}
+				</tbody>
+			</table></div>
+			{% endif %}
+		</div>
+		{% if out.busMap %}
+		<p class="reportTitle">Map: {{'load limit (MW)' if d.allBuses else 'minimum voltage at the limit (pu)'}} by bus</p>
+		<div id="busMap" class="tightContent"></div>
+		{% endif %}
+		{% endif %}
+		{% if out.transmission %}
+		{% set t = out.transmission %}
+		<p class="reportTitle">Transmission screen</p>
+		<div class="content">
+			<p class="note">MATPOWER bus {{t.bus}}, {{t.dispatchText}}. Each in-service branch is opened in turn at the base dispatch, with no corrective redispatch. Loading compares absolute DC flow with rateA.</p>
+			<table>
+				<tr><th class="text">Result</th><th></th></tr>
+				<tr><td class="text">Limit: a size with no new overload</td><td>{% if t.reachedMax %}≥ {% endif %}{{mw(t.limitMW)}} MW</td></tr>
+				<tr><td class="text">First size with an overload</td><td>{{mw(t.failMW)}} MW</td></tr>
+				<tr><td class="text">Binding constraint</td><td>{{t.bindingText or 'None up to the largest load tested'}}</td></tr>
+				<tr><td class="text">Requested {{mw(out.requestedMW)}} MW</td><td class="{{'ok' if t.requestedPasses else 'flag'}}">{{'No new overloads' if t.requestedPasses else 'New overloads'}}</td></tr>
+			</table>
+			{% if t.nonMonotonic %}<p class="note flag">The requested load and the limit disagree. Redispatch makes overloads come and go as the load grows. Review the chart.</p>{% endif %}
+			<div id="transmissionChart"></div>
+			{% if t.generatorLimits %}<p class="note flag">At the limit, generators {{t.generatorLimits|join(', ')}} are outside their MW limits. In DC power flow the slack supplies the added load regardless of its Pmax.</p>{% endif %}
+			{% if t.islanding %}<p class="note">Outages of branches {{t.islanding|join(', ')}} split the network and are not screened.</p>{% endif %}
+			{% if t.unratedBranches %}<p class="note flag">{{t.unratedBranches}} of {{t.inServiceBranches}} in-service branches have no rateA rating and are never checked for overload.</p>{% endif %}
+			{% if t.preexisting %}<p class="note">Overloads with no added load, not screened: {% for v in t.preexisting %}{{v.text}}{{'; ' if not loop.last else '.'}}{% endfor %}</p>{% endif %}
+			{% for title, rows in [('New overloads at ' ~ mw(t.failMW) ~ ' MW, the first size above the limit', t.bindingAll), ('New post-contingency overloads at the requested ' ~ mw(out.requestedMW) ~ ' MW', t.requestedViolations)] %}
+			{% if rows %}
+			<p class="inputSectionHeader">{{title}}</p>
+			<table>
+				<thead><tr><th class="text">Overload</th><th>Highest branch loading in that case (% of rateA)</th></tr></thead>
+				<tbody>
+				{% for v in rows %}
+					<tr><td class="text">{{v.text}}</td><td>{{'%.1f'|format(v.loading) if v.loading is not none else '–'}}</td></tr>
+				{% endfor %}
+				</tbody>
+			</table>
+			{% endif %}
+			{% endfor %}
+			<p class="inputSectionHeader">Outages at {{mw(t.limitMW)}} MW</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Branch opened</th><th class="text">Status</th><th class="text">Most loaded branch</th><th>Loading (%)</th><th class="text">Overloaded</th></tr></thead>
+				<tbody>
+				{% for row in t.contingencies %}
+					<tr><td class="text">{{row.id}} ({{row.start}}–{{row.end}})</td><td class="text">{{row.status}}</td><td class="text">{{row.worst or '–'}}</td>
+						<td>{{'%.1f'|format(row.loading) if row.loading is not none else '–'}}</td><td class="text">{{row.overloaded|join(', ')}}</td></tr>
+				{% endfor %}
+				</tbody>
+			</table></div>
+		</div>
+		{% endif %}
+		<script>
+			function marginChart(id, title, units, series, lines, limits) {
+				new Highcharts.Chart({
+					chart: {renderTo:id, height:300, type:"line"}, credits:{enabled:false}, title:{text:title},
+					plotOptions:{series:{animation:false}}, tooltip:{shared:true, valueDecimals:2},
+					xAxis:{title:{text:"Added load (MW)"}, plotLines:lines},
+					yAxis:{title:{text:units}, plotLines:limits.map(value => ({value, color:"#aa4314", width:1, dashStyle:"Dash"}))},
+					series
+				})
+			}
+			function marker(value, label, color) {
+				return value === null || value === undefined ? [] : [{value, color, width:1, label:{text:label}}]
+			}
+			const requested = allOutputData.requestedMW
+			if (allOutputData.distribution) {
+				const d = allOutputData.distribution
+				marginChart("distributionChart", "Distribution margin versus added load", "Margin (%)", [
+					{name:"Voltage margin (% of nominal)", data:d.sweep.map(r => [r.mw, r.voltageMargin]), color:"#285d9a"},
+					{name:"Thermal margin (% of rating)", data:d.sweep.map(r => [r.mw, r.thermalMargin]), color:"#b06325"}
+				], [...marker(d.limitMW, "Limit", "#216e46"), ...marker(requested, "Requested", "#737e8c")], [0])
+			}
+			if (allOutputData.transmission) {
+				const t = allOutputData.transmission
+				marginChart("transmissionChart", "Transmission loading versus added load", "Highest branch loading (% of rateA)", [
+					{name:"All branches in service", data:t.sweep.map(r => [r.mw, r.baseLoading]), color:"#285d9a"},
+					{name:"Worst single branch outage", data:t.sweep.map(r => [r.mw, r.worstLoading]), color:"#b06325"}
+				], [...marker(t.limitMW, "Limit", "#216e46"), ...marker(requested, "Requested", "#737e8c")], [100])
+			}
+			if (allOutputData.busMap) {
+				const frame = document.createElement("iframe")
+				frame.style = "width:1000px; height:800px; border-radius:8px;"
+				document.getElementById("busMap").appendChild(frame)
+				frame.contentWindow.document.open()
+				frame.contentWindow.document.write(allOutputData.busMap)
+				frame.contentWindow.document.close()
+			}
+		</script>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>

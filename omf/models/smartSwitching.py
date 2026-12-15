@@ -37,6 +37,18 @@ modelName, template = __neoMetaModel__.metadata(__file__)
 feederEngine = 'GridLAB-D'
 hidden = False
 
+# Failure and restoration distributions, named as GridLAB-D eventgen names them.
+_DISTRIBUTIONS = ('UNIFORM', 'NORMAL', 'LOGNORMAL', 'PARETO', 'EXPONENTIAL', 'WEIBULL', 'GAMMA', 'TRIANGLE')
+# Bernoulli and Beta draw values between 0 and 1. As failure times in seconds they start a fault
+# every second: OpenDSS stops at 100,000 events, and GridLAB-D runs away. As restoration times
+# every outage lasts one second. Saved studies that chose them run with the default
+# distribution and parameters of the same input instead.
+_RETIRED_DISTRIBUTIONS = {'BERNOULLI': 'Bernoulli', 'BETA': 'Beta'}
+_DEFAULT_DISTRIBUTIONS = {
+	'failureDistribution': {'failureDistribution': 'EXPONENTIAL', 'failureDistParam1': '3.858e-7', 'failureDistParam2': '0.0'},
+	'restorationDistribution': {'restorationDistribution': 'PARETO', 'restorationDistParam1': '1.0', 'restorationDistParam2': '1.0002778'},
+}
+
 def _annualEvents(report):
 	"""Read completed faults starting in the study year across GridLAB-D's 365-day report blocks."""
 	customers = studyStart = header = None
@@ -852,6 +864,9 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	hardware = _nonnegative(average_hardware_cost, 'Average hardware cost')
 	load_kw = None if average_load_kw in (None, '') else _nonnegative(average_load_kw, 'Average customer load')
 	sustainedOutageThreshold = _nonnegative(sustainedOutageThreshold, 'Sustained outage threshold')
+	# Check both laws before GridLAB-D can generate events from them.
+	dataFail = distributiongraph(failureDistribution, failure_1, failure_2, 'Failure Distribution')
+	dataRest = distributiongraph(restorationDistribution, rest_1, rest_2, 'Restoration Distribution')
 
 	analysis = _dssAnalysis if engine == 'OpenDSS' else recloserAnalysis
 	numberOfCustomers, mc1, mc2, tree1, test1, test2 = analysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold)
@@ -891,16 +906,11 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	# graph distribution data
 	fig2 = make_subplots(rows=1, cols=2, subplot_titles=('Failure Distribution', 'Restoration Distribution'))
 	
-	# graph failure distribution	
-	dataFail = distributiongraph(failureDistribution, failure_1, failure_2, 'Failure Distribution')
 	fig2.add_trace(dataFail, row=1, col=1)
-	# graph restoration distribution
-	dataRest = distributiongraph(restorationDistribution, rest_1, rest_2, 'Restoration Distribution')
 	fig2.add_trace(dataRest,row=1, col=2)
 	fig2['layout']['xaxis1'].update(title='Time to failure (seconds)')
 	fig2['layout']['xaxis2'].update(title='Time to restoration (seconds)')
-	for col, trace in enumerate((dataFail, dataRest), 1):
-		fig2.update_yaxes(title='Probability' if trace.type == 'bar' else 'Probability density (1/s)', row=1, col=col)
+	fig2.update_yaxes(title='Probability density (1/s)')
 	fig2.layout.update(showlegend=False)
 	# feeder chart with recloser
 	plt.close('all')
@@ -938,13 +948,35 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 	return {'costStatsHtml': costStatsHtml, 'fig1': fig1, 'fig2': fig2, 'fig3': fig3,
 		'reliability': {'engine': engine, 'customers': numberOfCustomers, 'events': len(before), **test1, **test2}}
 
+def _replaceRetiredDistributions(inputDict):
+	"""Run a saved study that chose a retired distribution with the default one, and say so."""
+	warnings = []
+	for key, defaults in _DEFAULT_DISTRIBUTIONS.items():
+		# The page sends the saved retired choice as retiredFailureDistribution or retiredRestorationDistribution,
+		# because its form already shows the default. Drop it so later runs do not repeat the warning.
+		formRetired = _RETIRED_DISTRIBUTIONS.get(inputDict.pop('retired' + key[0].upper() + key[1:], None))
+		retired = _RETIRED_DISTRIBUTIONS.get(inputDict.get(key))
+		kind, effect = (('failure', 'a new fault would start every second') if key == 'failureDistribution'
+			else ('restoration', 'every outage would last one second'))
+		if retired is not None:
+			first, second = [defaults[name] for name in defaults if name != key]
+			warnings.append(f'This study used the {retired} {kind} distribution, which smartSwitching no longer offers. '
+				f'It draws times of 0 to 1 second, so {effect}. '
+				f'This run used the default {defaults[key].title()} {kind} distribution with parameters {first} and {second}.')
+			inputDict.update(defaults)
+		elif formRetired is not None:
+			first, second = [inputDict.get(name) for name in defaults if name != key]
+			warnings.append(f'This study used the {formRetired} {kind} distribution, which smartSwitching no longer offers. '
+				f'It draws times of 0 to 1 second, so {effect}. '
+				f'This run used the {str(inputDict.get(key)).title()} {kind} distribution from the form with parameters {first} and {second}.')
+	return warnings
+
+
 def _distribution(dist, param_1, param_2):
 	"""Use GridLAB-D eventgen parameter order for generation and plotting."""
+	if dist not in _DISTRIBUTIONS:
+		raise ValueError(f'Unknown event distribution {dist}. Choose one of: {", ".join(_DISTRIBUTIONS)}.')
 	a = float(param_1)
-	if dist == 'BERNOULLI':
-		if not 0 <= a <= 1:
-			raise ValueError('Bernoulli probability must be between zero and one.')
-		return stats.bernoulli(a)
 	if dist == 'EXPONENTIAL':
 		if not a > 0:
 			raise ValueError('Exponential rate must be positive.')
@@ -965,20 +997,14 @@ def _distribution(dist, param_1, param_2):
 			rv = stats.weibull_min(b, scale=a)
 		elif dist == 'GAMMA':
 			rv = stats.gamma(a, scale=b)
-		elif dist == 'BETA':
-			rv = stats.beta(a, b)
-		elif dist == 'TRIANGLE':
-			rv = stats.triang(0.5, loc=a, scale=b-a)
 		else:
-			raise ValueError(f'Unknown event distribution {dist}.')
+			rv = stats.triang(0.5, loc=a, scale=b-a)
 
 	return rv
 
 
 def distributiongraph(dist, param_1, param_2, nameOfGraph):
 	rv = _distribution(dist, param_1, param_2)
-	if dist == 'BERNOULLI':
-		return go.Bar(x=[0, 1], y=rv.pmf([0, 1]), name=nameOfGraph)
 	# Quantile spacing resolves narrow peaks. Avoid singular endpoints and
 	# keep the default long Pareto tail from flattening the body of the curve.
 	upper = .95 if dist == 'PARETO' else .999
@@ -995,6 +1021,8 @@ def work(modelDir, inputDict):
 	interface.
 	"""
 	outData = {}
+	# heavyProcessing saves inputDict after the run, so the form then shows the distributions that ran.
+	outData['distributionWarnings'] = _replaceRetiredDistributions(inputDict)
 	# Write the feeder
 	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
 	engine = inputDict.get('reliabilityEngine', 'GridLAB-D')
@@ -1061,12 +1089,8 @@ def new(modelDir):
 		'generateRandomFaults': 'True',
 		'lineTypeForFaults': 'underground_line',
 		'recloserLocation': 'node709-708',
-		'failureDistribution': 'EXPONENTIAL',
-		'failureDistParam1': '3.858e-7',
-		'failureDistParam2':'0.0',
-		'restorationDistribution': 'PARETO',
-		'restorationDistParam1': '1.0',
-		'restorationDistParam2': '1.0002778',
+		**_DEFAULT_DISTRIBUTIONS['failureDistribution'],
+		**_DEFAULT_DISTRIBUTIONS['restorationDistribution'],
 		'maxFaultLength': '10000',
 		'kwh_cost': '1',
 		'average_load_kw': '',

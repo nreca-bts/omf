@@ -801,6 +801,26 @@ class FeatureEditModal { // implements ObserverInterface, ModalInterface
 }
 
 /**
+ * - Open a marker's popup as soon as it is on the map. A node inside a cluster is not on the map until the cluster opens at the new zoom, and Leaflet
+ *   ignores openPopup() until then, so check on each animation frame for a few seconds
+ * @param {Object} marker - a Leaflet marker
+ * @returns {undefined}
+ */
+function openPopupWhenShown(marker) {
+    const started = performance.now();
+    const tryOpen = () => {
+        if (LeafletLayer.map.hasLayer(marker)) {
+            if (!marker.isPopupOpen()) {
+                marker.openPopup();
+            }
+        } else if (performance.now() - started < 3000) {
+            requestAnimationFrame(tryOpen);
+        }
+    };
+    tryOpen();
+}
+
+/**
  * - There's no need to create a function that returns a function if I use Function.prototype.bind() propertly
  * @param {Array} observables - an array of ObservableInterface instances
  * @returns {undefined}
@@ -818,9 +838,7 @@ function zoom(observables) {
             // - The max zoom level without losing the map is 19
             LeafletLayer.map.flyTo([lat, lon], 19, {duration: .3});
             layer.bindPopup();
-            if (!leafletLayer.isPopupOpen()) {
-                leafletLayer.openPopup();
-            }
+            openPopupWhenShown(leafletLayer);
         } else if (observable.isLine()) {
             const [[lon1, lat1], [lon2, lat2]] = observable.getCoordinates();
             LeafletLayer.map.flyTo([(lat1 + lat2) / 2, (lon1 + lon2) / 2], 19, {duration: .3});

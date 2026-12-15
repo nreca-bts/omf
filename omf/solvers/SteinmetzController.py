@@ -6,6 +6,7 @@ Implement Steinmetz-inspired inverter-control routines for GridLAB-D feeder stud
 import os, math, cmath, csv, shutil, subprocess, tempfile
 from pathlib import Path
 from collections import defaultdict, deque
+from omf.solvers import gridlabd
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import gldToDss
 from shutil import copyfile
@@ -515,7 +516,7 @@ def _measure(model, directory, reverse=False):
 	for _ in range(6):
 		volts.unlink(missing_ok=True)
 		amps.unlink(missing_ok=True)
-		run = subprocess.run(['gridlabd', '-w', model.name], cwd=directory,
+		run = subprocess.run(gridlabd.gridlabdCommand()[0] + ['-w', model.name], cwd=directory,
 		                     capture_output=True, text=True)
 		if run.returncode == 0 and volts.is_file() and amps.is_file():
 			current = ReadCurrent(amps)

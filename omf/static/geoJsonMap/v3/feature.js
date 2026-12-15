@@ -41,6 +41,7 @@ class Feature {
             if (this.#feature.properties.hasOwnProperty(namespace)) {
                 if (this.#feature.properties[namespace].hasOwnProperty(propertyKey)) {
                     const oldPropertyValue = this.getProperty(propertyKey, namespace);
+                    this.#recordChange();
                     delete this.#feature.properties[namespace][propertyKey];
                     this.updatePropertyOfObservers(propertyKey, oldPropertyValue, namespace);
                 } else {
@@ -52,6 +53,7 @@ class Feature {
         } else if (namespace === 'meta') {
             if (this.#feature.properties.hasOwnProperty(propertyKey)) {
                 const oldPropertyValue = this.getProperty(propertyKey, namespace);
+                this.#recordChange();
                 delete this.#feature.properties[propertyKey];
                 this.updatePropertyOfObservers(propertyKey, oldPropertyValue, namespace);
             } else {
@@ -71,6 +73,7 @@ class Feature {
     deleteObservable() {
         // - The function signature above is part of the ObservableInterface API. The implementation below is not
         // - I need to clone the array because if I iterate over this.#observers while I'm removing elements from it, everything gets messed up
+        this.#recordChange();
         const observers = [...this.#observers];
         observers.forEach(ob => {
             ob.handleDeletedObservable(this);
@@ -340,6 +343,7 @@ class Feature {
             throw Error('MultiPoint, MultiLineString, MultiPolygon, and GeometryCollection are not yet supported by setCoordinates().');
         }
         const oldCoordinates = this.getCoordinates();
+        this.#recordChange();
         this.#feature.geometry.coordinates = coordinates;
         this.updateCoordinatesOfObservers(oldCoordinates);
     }
@@ -385,6 +389,7 @@ class Feature {
                 if (this.hasProperty(propertyKey, namespace)) {
                     oldPropertyValue = this.getProperty(propertyKey, namespace);
                 }
+                this.#recordChange();
                 this.#feature.properties[namespace][propertyKey] = propertyValue;
                 this.updatePropertyOfObservers(propertyKey, oldPropertyValue, namespace);
                 return;
@@ -395,6 +400,7 @@ class Feature {
             if (this.hasProperty(propertyKey, namespace)) {
                 oldPropertyValue = this.getProperty(propertyKey, namespace);
             }
+            this.#recordChange();
             this.#feature.properties[propertyKey] = propertyValue;
             this.updatePropertyOfObservers(propertyKey, oldPropertyValue, namespace);
             return;
@@ -526,6 +532,43 @@ class Feature {
     // ********************
     // ** Public methods **
     // ********************
+
+    /**
+     * @returns {Object} a deep copy of the underlying GeoJSON feature, exactly as the editor holds it, for the undo history
+     */
+    getSnapshot() {
+        return structuredClone(this.#feature);
+    }
+
+    /**
+     * - Put the properties of a namespace in the given key order, without changing any value. The undo history uses this so that a restored
+     *   feature is saved with its properties in their original order. Keys that are not listed keep their order after the listed ones
+     * @param {Array} keys
+     * @param {string} [namespace='treeProps'] - "treeProps" or "meta"
+     * @returns {undefined}
+     */
+    orderProperties(keys, namespace='treeProps') {
+        const props = this.getProperties(namespace);
+        const entries = [...keys.filter(k => props.hasOwnProperty(k)), ...Object.keys(props).filter(k => !keys.includes(k))].map(k => [k, props[k]]);
+        if (entries.every(([k], i) => Object.keys(props)[i] === k)) {
+            return;
+        }
+        for (const key of Object.keys(props)) {
+            delete props[key];
+        }
+        for (const [key, value] of entries) {
+            props[key] = value;
+        }
+    }
+
+    /**
+     * - Tell the graph, and through it the undo history, that this feature is about to change
+     */
+    #recordChange() {
+        if (this.#graph instanceof FeatureGraph) {
+            this.#graph.recordChange(this);
+        }
+    }
 
     /**
      * @returns {boolean} whether this ObservableInterface instance (i.e. a node) is a child of another node or line

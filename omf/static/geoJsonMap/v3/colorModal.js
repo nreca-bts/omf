@@ -50,6 +50,8 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             const file = this.#colorFiles[filename];
             this.#applyColorMap(file, file.getColorMaps()[index]);
         });
+        // - Features that undo, redo or Add new objects draw later get the selected overlay too
+        controller.onFeatureDrawn(feature => this.applySelectedColoring([feature]));
         this.renderContent();
         this.refreshContent();
     }
@@ -356,6 +358,58 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         return this.#colorFiles;
     }
 
+    /**
+     * - Paint features that were drawn after the selected result overlay was applied, such as features that undo or redo put back, so that they do
+     *   not read as "not in the result file". Only these features are painted: the rest of the map already has the overlay
+     * @param {Array} observables - Feature instances that have just been drawn
+     * @returns {undefined}
+     */
+    applySelectedColoring(observables) {
+        if (this.#removed || this.#selectedColorFilename === null || this.#selectedColorMapIndex === null) {
+            return;
+        }
+        const colorMap = this.#colorFiles[this.#selectedColorFilename]?.getColorMaps()[this.#selectedColorMapIndex];
+        if (!(colorMap instanceof ColorMap)) {
+            return;
+        }
+        const nodeMarkers = ColorModal.paintFeatures(observables, this.#controller.observableGraph, colorMap);
+        // - A node that joined a cluster was drawn in the cluster's icon before it was painted
+        if (nodeMarkers.length > 0) {
+            LeafletLayer.clusterControl?.refreshIcons(nodeMarkers);
+        }
+    }
+
+    /**
+     * - Paint some features with one column of a result file, as #applyColorMap paints the whole map: a feature that a name in the file finds gets
+     *   the color of its value and a tooltip with the value, and any other drawn feature is gray
+     * @param {Array} observables - Feature instances
+     * @param {FeatureGraph} graph - the graph that holds them
+     * @param {ColorMap} colorMap - the column to color by
+     * @returns {Array} the circle markers of the nodes that were painted
+     */
+    static paintFeatures(observables, graph, colorMap) {
+        const mapping = colorMap.getColorMapping();
+        const nodeMarkers = [];
+        for (const observable of observables) {
+            const name = observable.hasProperty('name') ? String(observable.getProperty('name')) : null;
+            // - #applyColorMap colors the feature that graph.getKeyForComponent() finds for each name, so do the same here
+            const found = name !== null && mapping.hasOwnProperty(name) && graph.hasName(name) &&
+                graph.getKeyForComponent(name) === observable.getProperty('treeKey', 'meta');
+            for (const ll of observable.getObservers().filter(observer => observer instanceof LeafletLayer)) {
+                const path = Object.values(ll.getLayer()._layers)[0];
+                if (found) {
+                    ColorModal.#paint(observable, path, ColorModal.#hex(mapping[name]), ColorModal.#reading(name, colorMap, mapping[name]));
+                } else {
+                    ColorModal.#paint(observable, path, 'gray');
+                }
+                if (observable.isNode()) {
+                    nodeMarkers.push(path);
+                }
+            }
+        }
+        return nodeMarkers;
+    }
+
     // *********************
     // ** Private methods **
     // *********************
@@ -376,29 +430,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         // - Color everything gray to get rid of default colors
         for (const observable of this.#controller.observableGraph.getObservables()) {
             observable.getObservers().filter(observer => observer instanceof LeafletLayer).forEach(ll => {
-                const path = Object.values(ll.getLayer()._layers)[0];
-                if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
-                if (observable.isNode()) {
-                    if (!path.options.hasOwnProperty('originalFillColor')) {
-                        path.options.originalFillColor = path.options.fillColor;
-                    }
-                    path.setStyle({
-                        fillColor: 'gray'
-                    });
-                } else if (observable.isLine()) {
-                    if (!path.options.hasOwnProperty('originalColor')) {
-                        path.options.originalColor = path.options.color;
-                    }
-                    path.options.colorModalColor = 'gray';
-                    // - The line is highlighted
-                    if (path.options.color === '#7FFF00') {
-                        // - pass
-                    } else {
-                        path.setStyle({
-                            color: 'gray'
-                        });
-                    }
-                }
+                ColorModal.#paint(observable, Object.values(ll.getLayer()._layers)[0], 'gray');
             });
         }
         // - Force refresh the map so that the lines change color
@@ -409,27 +441,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                 const key = this.#controller.observableGraph.getKeyForComponent(name);
                 const observable = this.#controller.observableGraph.getObservable(key);
                 observable.getObservers().filter(ob => ob instanceof LeafletLayer).forEach(ll => {
-                    const path = Object.values(ll.getLayer()._layers)[0];
-                    const reading = document.createElement('span');
-                    reading.textContent = name + ' · ' + colorMap.getColumnName() + ' = ' + obj.value;
-                    path.bindTooltip(reading, {className: 'resultReading', sticky: true});
-                    const hex = ColorModal.rgbToHex(obj.color._rgb[0], obj.color._rgb[1], obj.color._rgb[2]);
-                    if (observable.isNode()) {
-                        path.setStyle({
-                            fillColor: hex
-                        });
-                    }
-                    if (observable.isLine()) {
-                        path.options.colorModalColor = hex;
-                        // - The line is highlighted
-                        if (path.options.color === '#7FFF00') {
-                            // - pass
-                        } else {
-                            path.setStyle({
-                                color: hex
-                            });
-                        }
-                    }
+                    ColorModal.#paint(observable, Object.values(ll.getLayer()._layers)[0], ColorModal.#hex(obj), ColorModal.#reading(name, colorMap, obj));
                 });
             } catch (e) {
                 notFound.push(name);
@@ -443,6 +455,61 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         // - Display legend
         colorMap.displayLegend(colorFile.getFilename());
+        LeafletLayer.clusterControl?.setResultOverlay(true);
+    }
+
+    /**
+     * - Paint one drawn feature with a result overlay color. The first time, remember the feature's own color, so that #resetColors can put it back
+     * @param {Feature} observable
+     * @param {Object} path - the feature's Leaflet path
+     * @param {string} color
+     * @param {(HTMLElement|null)} [reading=null] - a tooltip with the feature's value, or null when the result file has no value for it
+     * @returns {undefined}
+     */
+    static #paint(observable, path, color, reading = null) {
+        if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
+        if (reading !== null) path.bindTooltip(reading, {className: 'resultReading', sticky: true});
+        if (observable.isNode()) {
+            if (!path.options.hasOwnProperty('originalFillColor')) {
+                path.options.originalFillColor = path.options.fillColor;
+            }
+            path.setStyle({
+                fillColor: color
+            });
+        } else if (observable.isLine()) {
+            if (!path.options.hasOwnProperty('originalColor')) {
+                path.options.originalColor = path.options.color;
+            }
+            path.options.colorModalColor = color;
+            // - The line is highlighted
+            if (path.options.color === '#7FFF00') {
+                // - pass
+            } else {
+                path.setStyle({
+                    color: color
+                });
+            }
+        }
+    }
+
+    /**
+     * @param {Object} value - a value of ColorMap.getColorMapping(): {color, value}
+     * @returns {string}
+     */
+    static #hex(value) {
+        return ColorModal.rgbToHex(value.color._rgb[0], value.color._rgb[1], value.color._rgb[2]);
+    }
+
+    /**
+     * @param {string} name - the name in the result file
+     * @param {ColorMap} colorMap
+     * @param {Object} value - a value of ColorMap.getColorMapping(): {color, value}
+     * @returns {HTMLElement} the text of a feature's result tooltip
+     */
+    static #reading(name, colorMap, value) {
+        const reading = document.createElement('span');
+        reading.textContent = name + ' · ' + colorMap.getColumnName() + ' = ' + value.value;
+        return reading;
     }
 
     /**
@@ -523,6 +590,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         document.getElementById('legendInsert').replaceChildren();
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
+        LeafletLayer.clusterControl?.setResultOverlay(false);
     }
 
     static rgbToHex(r, g, b) {

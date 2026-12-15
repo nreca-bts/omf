@@ -7,8 +7,10 @@
 	.quality {overflow:auto}
 	.quality table {border-collapse:collapse; width:100%; font-size:.9em; font-variant-numeric:tabular-nums}
 	.quality td,.quality th {text-align:right; padding:.6em; border-bottom:1px solid #d9e5de}
+	.quality td.text,.quality th.text {text-align:left}
 	.quality thead {background:#f0f6f3; color:#18362e}
 	.quality .warning {background:#fff1d9}
+	.quality .scroll {max-height:32em; overflow:auto}
 	</style>
 </head>
 <body>
@@ -31,13 +33,31 @@
 				<label>Time-current curves (.csv)</label>
 				{{ file_chooser('curveFile','curveUIDisplay',data_file_name_id='curveDataFileName',accept='.csv') }}
 			</div>
-			{{ number_fields(qualityFields, {'thdLimit':'Load harmonics as a percentage of fundamental current'}) }}
+			<div class="shortInput">
+				<label for="studyBuses">Study buses (blank for every bus)</label>
+				<input type="text" id="studyBuses" name="studyBuses" value="{{allInputDataDict.get('studyBuses','')}}" placeholder="Every bus">
+			</div>
+			{{ number_fields(qualityFields, {'dutyKA':'Device rating and coordination margin', 'thdLimit':'Detail-bus THD limit and default load harmonics (percent of fundamental current)'}) }}
+			<div class="wideInput"><p class="inputSectionHeader">Harmonic sources and points of common coupling</p></div><hr>
+			<div class="shortInput">
+				<label>Spectra by load or bus (.csv, optional)</label>
+				{{ file_chooser('spectraFile','spectraUIDisplay',data_file_name_id='spectraDataFileName',accept='.csv') }}
+			</div>
+			<div class="shortInput">
+				<label for="pccBuses">PCC buses (blank for the bus above)</label>
+				<input type="text" id="pccBuses" name="pccBuses" value="{{allInputDataDict.get('pccBuses','')}}" placeholder="Bus above">
+			</div>
+			<div class="shortInput">
+				<label for="pccDemandA">PCC maximum demand (A, blank to derive)</label>
+				<input type="text" id="pccDemandA" name="pccDemandA" value="{{allInputDataDict.get('pccDemandA','')}}" placeholder="From load data">
+			</div>
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	{% set out = allOutputDataDict %}
+	{% set shown = out.get('rowsShown', 500) %}
 	<div id="output">
 		<p class="reportTitle">Voltage distortion at {{ out.bus }}</p>
 		<div class="content quality">
@@ -52,9 +72,9 @@
 				{% endfor %}</tbody>
 			</table>
 		</div>
-		<p class="reportTitle">Interrupting duty and fuse saving</p>
+		<p class="reportTitle">Interrupting duty and fuse saving at {{ out.bus }}</p>
 		<div class="content quality">
-			<p>Maximum symmetrical current uses <strong>{{ out.maxDuty|round(2) }}%</strong> of the {{ allInputDataDict.dutyKA }} kA interrupting rating. Both devices are assumed to carry the full bus fault current. The required coordination margin is {{ allInputDataDict.margin }} ms.</p>
+			<p>Maximum symmetrical current uses <strong>{{ out.maxDuty|round(2) }}%</strong> of the {{ allInputDataDict.dutyKA }} kA interrupting rating. This table uses the uploaded curve pair, and both devices are assumed to carry the full bus fault current. The required coordination margin is {{ allInputDataDict.margin }} ms.</p>
 			<table>
 				<thead><tr><th>Fault</th><th>Amps</th><th>Duty (%)</th><th>Fast gap (ms)</th><th>Fuse saving</th><th>Slow gap (ms)</th><th>Backup</th></tr></thead>
 				<tbody>{% for row in out.faults %}
@@ -80,6 +100,93 @@
 				(name,i) => ({name:name,data:points.map(row=>[row[0],row[i+1]])}))
 		});
 		</script>
+		{% if out.devices is defined %}
+		{% macro num(value, digits=1) %}{{ value|round(digits) if value is not none else '—' }}{% endmacro %}
+		<p class="reportTitle">Protective devices in the circuit</p>
+		<div class="content quality">
+			{% for warning in out.warnings %}<p class="warning">{{ warning }}</p>{% endfor %}
+			{% if out.devices %}
+			<p>Devices sit on the element they monitor and protect the buses beyond it. Curves come from TCC_Curve objects in the feeder or from the IEEE C37.112 equations. OpenDSS's own default curves have generic points, so a device that relies on one is not checked.</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Device</th><th class="text">Element</th><th class="text">Upstream bus</th><th>kV</th><th class="text">Upstream device</th><th>Buses beyond</th><th>Load amps</th><th class="text">Curves</th><th class="text">Not checked because</th></tr></thead>
+				<tbody>{% for d in out.devices %}
+				<tr><th scope="row" class="text">{{ d.name }}</th><td class="text">{{ d.element }}</td><td class="text">{{ d.bus or '—' }}</td><td>{{ num(d.kv, 2) }}</td>
+					<td class="text">{{ d.upstream or '—' }}</td><td>{{ d.downstream }}</td><td>{{ num(d.loadAmps) }}</td>
+					<td class="text">{{ d.curves or '—' }}</td><td class="text {% if d.problem %}warning{% endif %}">{{ d.problem or '' }}</td></tr>
+				{% endfor %}</tbody>
+			</table></div>
+			{% endif %}
+		</div>
+		<p class="reportTitle">Fault current and coordination by bus</p>
+		<div class="content quality">
+			<p>Symmetrical bolted fault currents from the OpenDSS fault study. Each adjacent pair of devices on the path from the source is checked at every fault type at the bus, and the worst result is kept. The required margin is {{ allInputDataDict.margin }} ms. Download output_coordination.csv for every pair.</p>
+			{% set studied = out.busResults|selectattr('selected')|list %}
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Bus</th><th>Three-phase (A)</th><th>Phase to phase (A)</th><th>Phase to ground (A)</th><th class="text">Devices from the source</th><th class="text">Coordination</th><th>Lowest margin (ms)</th><th class="text">Pair</th><th class="text">Nearest device does not operate for</th></tr></thead>
+				<tbody>{% for r in studied[:shown] %}
+				<tr><th scope="row" class="text">{{ r.bus }}</th>
+					<td>{{ num(r.faults.threePhase if r.faults else none) }}</td><td>{{ num(r.faults.lineLine if r.faults else none) }}</td>
+					<td>{{ num(r.faults.groundMax if r.faults else none) }}</td>
+					<td class="text">{{ r.path|join(' → ') if r.path else '—' }}</td>
+					<td class="text {% if r.coordination in ('Miscoordinated', 'Incomplete') %}warning{% endif %}">{{ r.coordination }}</td>
+					<td>{{ num(r.gap) }}</td><td class="text">{{ r.pair or '' }}</td>
+					<td class="text {% if r.missed %}warning{% endif %}">{{ r.missed|join(', ') if r.missed else '' }}</td></tr>
+				{% endfor %}</tbody>
+			</table></div>
+			{% if studied|length > shown %}<p>Showing {{ shown }} of {{ studied|length }} buses. Download output_busScreen.csv for the rest.</p>{% endif %}
+			{% if out.pairs %}
+			<p>{{ out.pairsFlagged }} of {{ out.pairsChecked }} pair checks did not meet the margin; the Result and Note columns say why{% if out.pairsFlagged > out.pairs|length %}; the first {{ out.pairs|length }} are listed{% endif %}:</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Bus</th><th class="text">Upstream</th><th class="text">Downstream</th><th class="text">Check</th><th class="text">Worst fault</th><th>Amps</th><th>Margin (ms)</th><th class="text">Result</th><th class="text">Note</th></tr></thead>
+				<tbody>{% for p in out.pairs %}
+				<tr><th scope="row" class="text">{{ p.bus }}</th><td class="text">{{ p.upstream }}</td><td class="text">{{ p.downstream }}</td><td class="text">{{ p.check }}</td>
+					<td class="text">{{ p.fault }}</td><td>{{ num(p.amps) }}</td><td>{{ num(p.gap) }}</td>
+					<td class="text {% if p.status != 'Not applicable' %}warning{% endif %}">{{ p.status }}</td><td class="text">{{ p.note }}</td></tr>
+				{% endfor %}</tbody>
+			</table></div>
+			{% endif %}
+		</div>
+		<p class="reportTitle">Voltage distortion by bus</p>
+		<div class="content quality">
+			<p>Largest value over phase-to-ground and phase-to-phase voltages. Limits are IEEE 519-2022 Table 1 by nominal bus voltage. IEEE 519 sets these limits at the point of common coupling; applying them at every bus is a screening convention.</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">Bus</th><th>kV</th><th>THD (%)</th><th>Largest order (%)</th><th>THD limit (%)</th><th>Order limit (%)</th><th class="text">Screen</th></tr></thead>
+				<tbody>{% for r in out.busResults[:shown] %}
+				<tr><th scope="row" class="text">{{ r.bus }}</th><td>{{ num(r.kv, 2) }}</td><td>{{ num(r.thd, 2) }}</td><td>{{ num(r.individual, 2) }}</td>
+					<td>{{ num(r.thdLimit) }}</td><td>{{ num(r.individualLimit) }}</td>
+					<td class="text {% if r.thdStatus != 'Within limit' %}warning{% endif %}">{{ r.thdStatus }}</td></tr>
+				{% endfor %}</tbody>
+			</table></div>
+			{% if out.busResults|length > shown %}<p>Showing {{ shown }} of {{ out.busResults|length }} buses. Download output_busScreen.csv for the rest.</p>{% endif %}
+			<p>{{ out.spectraLoads }} load(s) used the uploaded spectra. Every other load used the order fields.</p>
+		</div>
+		<p class="reportTitle">Current distortion at the point of common coupling</p>
+		<div class="content quality">
+			<p>Current is the sum of the loads at the PCC bus. TDD and each order are percentages of the maximum demand current IL. ISC is the largest fault current at the bus. Limits are IEEE 519-2022 Table 2 for 120 V through 69 kV, Table 3 above 69 kV through 161 kV and Table 4 above 161 kV, by the nominal bus voltage and ISC/IL.</p>
+			<div class="scroll"><table>
+				<thead><tr><th class="text">PCC</th><th>IL (A)</th><th class="text">IL from</th><th>ISC (A)</th><th>ISC/IL</th><th class="text">Limit row</th>{% for n in out.orders %}<th>Order {{ n }} (%)</th>{% endfor %}<th>TDD (%)</th><th>TDD limit (%)</th><th class="text">Screen</th></tr></thead>
+				<tbody>{% for r in out.pcc %}
+				<tr><th scope="row" class="text">{{ r.bus }}</th><td>{{ num(r.demand) }}</td><td class="text">{{ r.demandSource }}</td><td>{{ num(r.isc) }}</td><td>{{ num(r.ratio) }}</td>
+					<td class="text">{{ r.table ~ ', ISC/IL ' ~ r.band if r.table else '—' }}</td>
+					{% for value in r.components %}<td>{{ num(value, 2) }}{% if r.limits %} / {{ r.limits[loop.index0] }}{% endif %}</td>{% endfor %}
+					<td>{{ num(r.tdd, 2) }}</td><td>{{ num(r.tddLimit) }}</td>
+					<td class="text {% if r.status != 'Within limit' %}warning{% endif %}">{{ r.status }}</td></tr>
+				{% endfor %}</tbody>
+			</table></div>
+		</div>
+		{% if out.protectionMap %}
+		<p class="reportTitle">Map: coordination, fault current and voltage THD by bus</p>
+		<div id="protectionMap" class="tightContent"></div>
+		<script>
+			var iframe = document.createElement('iframe')
+			iframe.style = 'width:1000px; height:800px; border-radius:8px;'
+			document.getElementById('protectionMap').appendChild(iframe)
+			iframe.contentWindow.document.open()
+			iframe.contentWindow.document.write(allOutputData['protectionMap'])
+			iframe.contentWindow.document.close()
+		</script>
+		{% endif %}
+		{% endif %}
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

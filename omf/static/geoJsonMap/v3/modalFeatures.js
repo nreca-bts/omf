@@ -1291,9 +1291,10 @@ function _getOpendssTable(observable, controller, snapshot) {
     if (snapshot) {
         const note = document.createElement('p');
         note.style.maxWidth = '28rem';
-        note.textContent = 'Import one SMART-DS feeder ZIP with Master.dss, or a single-voltage three-phase GeoJSON or CIM XML feeder. '
+        note.textContent = 'Import one SMART-DS feeder ZIP with Master.dss, or a GeoJSON or CIM XML feeder, which may be unbalanced and have several voltage levels. '
             + 'This replaces the current feeder with an OpenDSS snapshot. Time profiles are omitted. See Help for required fields.';
-        for (const [label, file] of [['GeoJSON example', 'town-shops-feeder.geojson'], ['CIM example', 'town-shops-feeder-cim.xml']]) {
+        for (const [label, file] of [['GeoJSON example', 'town-shops-feeder.geojson'],
+            ['Unbalanced GeoJSON example', 'two-voltage-unbalanced-feeder.geojson'], ['CIM example', 'town-shops-feeder-cim.xml']]) {
             const link = document.createElement('a');
             link.href = '/static/examples/feeder-import/' + file;
             link.download = file;

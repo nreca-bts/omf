@@ -25,7 +25,7 @@ def metadata(fileUnderObject):
 	The argument fileUnderObject should always be __file__.'''
 	fileName = os.path.basename(fileUnderObject)
 	modelName = fileName[0:fileName.rfind('.')]
-	with open(pJoin(_myDir, modelName+".html")) as f:
+	with open(pJoin(_myDir, modelName+".html"), encoding='utf-8') as f:
 		template = _modelTemplateEnvironment.from_string(f.read()) #HTML Template for showing output.
 	return modelName, template
 
@@ -133,10 +133,10 @@ def heavyProcessing(modelDir, test_mode=False):
 		# Always hash the module and template that produced the results.
 		modelType = model.modelName
 		# Record the model version with the results.
-		with open(pJoin(_myDir, modelType+".html")) as f:
+		with open(pJoin(_myDir, modelType+".html"), encoding='utf-8') as f:
 			htmlFile = f.read()
 		currentHtmlHash = hashlib.sha256(htmlFile.encode('utf-8')).hexdigest()
-		with open(pJoin(_myDir, modelType+".py")) as f:
+		with open(pJoin(_myDir, modelType+".py"), encoding='utf-8') as f:
 			pythonFile = f.read()
 		currentPythonHash = hashlib.sha256(pythonFile.encode('utf-8')).hexdigest()
 		outData['htmlHash'] = currentHtmlHash
@@ -220,7 +220,8 @@ def _startBackground(modelDir, target, **kwargs):
 def runForeground(modelDir):
 	''' Run all model work immediately in the same thread. '''
 	with web.locked_open(pJoin(modelDir, "PPID.txt"),"w+") as pPidFile:
-		pPidFile.write('-999') # HACK: put in an invalid PID to indicate the model is running.
+		# A negative PID marks a foreground run: the web app checks that this process is alive but never signals it.
+		pPidFile.write(str(-os.getpid()))
 	print("FOREGROUND RUNNING", modelDir)
 	heavyProcessing(modelDir)
 
@@ -247,10 +248,10 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 		modelType, template = model.modelName, model.template
 		allInputData = json.dumps(inJson)
 		# Get hashes for model python and html files 
-		with open(pJoin(_myDir, modelType+".html")) as f:
+		with open(pJoin(_myDir, modelType+".html"), encoding='utf-8') as f:
 			htmlFile = f.read()
 		currentHtmlHash = hashlib.sha256(htmlFile.encode('utf-8')).hexdigest()
-		with open(pJoin(_myDir, modelType+".py")) as f:
+		with open(pJoin(_myDir, modelType+".py"), encoding='utf-8') as f:
 			pythonFile = f.read()
 		currentPythonHash = hashlib.sha256(pythonFile.encode('utf-8')).hexdigest()
 	except IOError:
@@ -375,7 +376,7 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 
 def renderAndShow(modelDir, datastoreNames={}):
 	''' Render and open a template (blank or with output) in a local browser. '''
-	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False) as temp:
+	with tempfile.NamedTemporaryFile('w', suffix=".html", delete=False, encoding='utf-8') as temp:
 		temp.write(renderTemplate(modelDir, absolutePaths=True))
 		temp.flush()
 		webbrowser.open("file://" + temp.name)
@@ -391,18 +392,18 @@ def renderTemplateToFile(model_dir, datastoreNames={}):
 			attrs = mo.group(1)
 			path = mo.group(2).lstrip('/')
 			if path[-4:] == '.css':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<style>\n{content}\n</style>'
 			elif path[-3:] == '.js':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<script>\n{content}\n</script>'
 			elif path[-5:] == '.html':
-				with (pathlib.Path(omf.omfDir) / path).resolve(True).open() as f:
+				with (pathlib.Path(omf.omfDir) / path).resolve(True).open(encoding='utf-8') as f:
 					content = f.read()
 				lines[idx] = f'<iframe {attrs}>\n{content}\n</iframe>'
-	with open(f'{model_dir}/inlineTemplate.html', 'w') as f:
+	with open(f'{model_dir}/inlineTemplate.html', 'w', encoding='utf-8') as f:
 		for line in lines:
 			f.write(line + '\n')
 
@@ -412,7 +413,9 @@ def getStatus(modelDir):
 		modFiles = os.listdir(modelDir)
 	except:
 		modFiles = []
-	hasPID = "PPID.txt" in modFiles
+	# A marker left by a killed worker or a server restart does not count. A solver that outlived its worker still
+	# runs, and the guards refuse a new run until it exits, so the page shows it as running and offers Cancel.
+	hasPID = any(name in modFiles and web._marker_active(pJoin(modelDir, name)) for name in ('PPID.txt', 'PID.txt'))
 	hasOutput = "allOutputData.json" in modFiles
 	if hasPID:
 		return 'running'
@@ -453,8 +456,9 @@ def inputText(modelDir, inputDict, key):
 		return f.read()
 
 def plotlyJson(ob):
-	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists. Model pages load
-	plotly.js 1.50.1, which reads the base64 typed arrays that plotly.py 6 and later write as missing data. '''
+	''' Return the JSON of a plotly figure, list of traces or layout with numpy arrays written as lists, not the base64
+	typed arrays that plotly.py 6 and later write. The model pages load plotly.js 2.35.3, which reads both, so older saved
+	figures still render. Lists keep the saved outputs readable by the models' Python code and tests. '''
 	from plotly.basedatatypes import BaseFigure
 	from plotly.utils import PlotlyJSONEncoder
 	if isinstance(ob, BaseFigure):
@@ -462,32 +466,38 @@ def plotlyJson(ob):
 		ob = {'data': ob.data, 'layout': ob.layout}
 	return json.dumps(ob, cls=PlotlyJSONEncoder)
 
-def _terminateProcess(path):
-	''' Signal only individual background processes. In particular, -999 marks a foreground run. '''
-	try:
-		with web.locked_open(path) as f:
-			pid = int(f.read())
-		if pid == -999 or pid == os.getpid():
-			return False
-		if pid <= 1:
-			path.unlink(missing_ok=True)
-			return False
-		os.kill(pid, 15)
-		return True
-	except (ProcessLookupError, ValueError, OverflowError):
-		path.unlink(missing_ok=True)
-	except OSError:
-		pass
-	return False
-
 def cancel(modelDir):
-	''' A late cancellation must not remove finished results or signal an old solver process. '''
+	''' Stop the run, its solver and an import, and remove their markers (PPID.txt, PID.txt, ZPID.txt), so a killed
+	worker cannot leave the study locked. A process is signalled only when it is alive and its start time, read from
+	psutil or, on Linux, /proc, is before its marker was written or at most web._MARKER_START_TOLERANCE_SECONDS (5 s,
+	for file systems with coarse times) after it. A process that took the PID later than that is never signalled.
+	Where the start time cannot be read (Windows or macOS without psutil, a process psutil may not inspect, or an
+	unreadable /proc), that process is not signalled and its marker stays while the PID may be alive (always, on
+	Windows without psutil): it must be stopped by hand, and the cancel route says so. A marker also stays while a
+	signal is refused, or while the run is in the foreground of another process, which cancel never signals. A late
+	cancellation keeps finished results. '''
 	modelPath = pathlib.Path(modelDir)
-	if not _terminateProcess(modelPath / 'PPID.txt'):
+	# A study deleted in another tab has nothing left to stop. Its folder cannot be locked.
+	if not modelPath.is_dir():
 		return
-	_terminateProcess(modelPath / 'PID.txt')
-	for name in ['PID.txt', 'PPID.txt', 'allOutputData.json']:
-		(modelPath / name).unlink(missing_ok=True)
+	stopped = False
+	# Let a submission that is starting a run finish writing PPID.txt. Stop the run even if the lock stays taken.
+	with web._submission_lock(modelDir, wait=web._SUBMISSION_LOCK_WAIT):
+		for name in ['PPID.txt', 'PID.txt', 'ZPID.txt']:
+			path = modelPath / name
+			marker = web._marker_state(path)
+			if marker.state == 'unverified':
+				print(f'CANCEL did not signal process {marker.pid} ({name}): its start time cannot be checked.')
+				continue
+			if marker.state in ('live', 'foreground'):
+				result = web._signal_marker(marker)
+				if result == 'running':
+					continue
+				stopped = stopped or (name == 'PPID.txt' and result == 'signalled')
+			if marker.state != 'missing':
+				web._remove_marker(path, marker)
+		if stopped:
+			(modelPath / 'allOutputData.json').unlink(missing_ok=True)
 	print("CANCELED", modelDir)
 
 def roundSig(x, sig=3):

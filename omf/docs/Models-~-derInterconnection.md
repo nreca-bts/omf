@@ -82,6 +82,13 @@ The Load Flow Analysis radio buttons determine the scenario for which the load f
 
 **Load Flow Analysis:** Circuit maps of Voltage, Current, and Line Loading values under all combinations of the DER (on/off) and load type (peak/minimum) settings, as well as the Flicker values under the two load types. The user can toggle between the load flow scenarios using the radio buttons, and toggle between maps by clicking on the Voltage, Current, Line Loading and Flicker tabs. On the Voltage map each node's voltage is shown on a 120 V base (node voltage / nominal voltage x 120); nodes above 126 V are outlined in red and nodes below 114 V are outlined in orange. The Current map colors each link by the sum of its phase currents (A), and the Line Loading map by its largest phase current per unit of its rating. The Flicker map is the same for DER on and DER off, because flicker compares the two.
 
+**Impact Map:** Below the load flow maps, the OMF's interactive feeder map shows the DER's impact as result overlays. In the map, open the layer list and choose a column under Result overlay to color the feeder by it; hover over an object to read its value. The map opens colored by the peak load flicker. The columns come from two files:
+
+- `derVoltageImpact.csv`, by node: the flicker when the DER trips at peak and at minimum load (the node's signed largest phase change, the value the Flicker map and the flicker table show), and the node-average per-unit voltage (the average of the energized phase voltages divided by the nominal voltage) with the DER on and off at each load.
+- `derFaultCurrentImpact.csv`, by link: the largest change the DER makes to the link's fault current, in percent, over both load conditions and every fault at the POI, as in the Fault Current Violations table, with the DER-off and DER-on currents of that case in amps.
+
+The map places objects by their `latitude` and `longitude`, whatever the Display Format, and gives objects without them positions from an automatic layout, as the feeder editor does. It shows the feeder as saved, not the island or load changes of the study.
+
 ![max and min volts](./images/derInterconnection_maxMinVolts.png)
 
 **Maximum and Minimum Voltages:** Max and Min voltages (V) as well as the corresponding location under all four DER and Load combinations. Each node's voltage is the average of its non-zero phase voltage magnitudes.
@@ -124,7 +131,7 @@ Each target starts at the regulator's `tap_A`, `tap_B` and `tap_C`, falling back
 
 **Effective Grounding Screening** compares the highest voltage on an unfaulted breaker phase at the POI with the average pre-fault phase voltage. Percentages at or above **Max Fault Voltage at POI** appear in red. A single-phase POI and a fault on every breaker phase leave no healthy phase to screen. In those cases the table shows the residual voltage and marks the percentage **N/A**. This gives no evidence that the grounding is adequate.
 
-**Raw Input and Output Files:** The model folder contains the map images (`*Chart.png`) and `circuit.dss`, the OpenDSS circuit of the last solve (minimum load, DER off), without the fault, which the model adds after loading it.
+**Raw Input and Output Files:** The model folder contains the map images (`*Chart.png`), the Impact Map's `derVoltageImpact.csv` and `derFaultCurrentImpact.csv`, and `circuit.dss`, the OpenDSS circuit of the last solve (minimum load, DER off), without the fault, which the model adds after loading it.
 
 # Limitations
 

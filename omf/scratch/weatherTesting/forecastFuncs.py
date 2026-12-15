@@ -3,9 +3,11 @@ import omf
 from pandas import date_range
 from datetime import datetime, timedelta
 import json
-_key_pirateweather = "xclxUibBDfg2pVwjHkfDBVVyMrFTTfc0"
+import os
+# Read the key from the environment, as omf.solvers.weather does. Never write a key into the source.
+_key_pirateweather = os.environ.get('PIRATE_WEATHER_API_KEY', '')
 
-def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_pirateweather) -> list:
+def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=None) -> list:
 	'''
 	days: how many days ahead/behind current date will be looked. Artificially locked @ 10
 	'''
@@ -19,11 +21,14 @@ def pirateWeatherForecast(days: int, lat, lon, units="si", api_key=_key_piratewe
 	todays_date = datetime.now().date()
 	if days < 0 or days > 10:
 		raise Exception("pirateWeatherForecast(): days variable must be within range of 0 and 10")
+	api_key = (api_key or _key_pirateweather).strip()
+	if not api_key:
+		raise Exception("pirateWeatherForecast(): set PIRATE_WEATHER_API_KEY or pass api_key")
 	days_past = todays_date - timedelta(days=days)
 	days_ahead = todays_date + timedelta(days=days)
 	coords = '%0.2f,%0.2f' % (lat, lon)
 	times = list(date_range(days_past, days_ahead))
-	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( _key_pirateweather, coords, time.isoformat(), units ) for time in times]
+	urls = ['https://timemachine.pirateweather.net/forecast/%s/%s,%s?exclude=daily&units=%s' % ( api_key, coords, time.isoformat(), units ) for time in times]
 	data = [requests.get(url) for url in urls]
 	for i in enumerate(data):
 		if i[1].status_code != 200:

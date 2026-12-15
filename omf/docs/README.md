@@ -27,6 +27,8 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 * [forecastLoad](./Models-~-forecastLoad.md) · Beta
 * [hostingCapacity](./Models-~-hostingCapacity.md)
 * [hostingExpansion](./Models-~-hostingExpansion.md) · Beta
+* [largeLoad](./Models-~-largeLoad.md) · Beta
+* [measurementVerification](./Models-~-measurementVerification.md) · Beta
 * [microgridDesign](./Models-~-microgridDesign.md) · Beta
 * [newResDist](./Models-~-newResDist.md) · Beta
 * [outageCost](./Models-~-outageCost.md)

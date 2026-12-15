@@ -673,9 +673,8 @@ def work(modelDir, inputDict):
 			np.savetxt(pJoin(modelDir, inputDict_vbatDispatch['demandCurveDataFileName']), remainingLoad)
 
 			# The peak includes previous charging, but only remainingLoad can be shed.
-			# Enforce WH > AC > HP before solving to preserve thermal energy balance.
+			# Each fleet may also charge while a higher-priority fleet charges: the billed peak it minimizes includes that charging.
 			inputDict_vbatDispatch['meterDemand'] = (remainingLoad + grid_charging_BESS + thermalCharging).tolist()
-			inputDict_vbatDispatch['reservedChargeHours'] = np.flatnonzero(thermalCharging > 0).tolist()
 
 			## Save the vbatDispatch inputs
 			with open(pJoin(modelDir, outputName('vbatDispatch_inputs'+suffix+'.json')), 'w') as jsonFile:
@@ -836,7 +835,9 @@ def work(modelDir, inputDict):
 	#monthly_peak_adjusted_demand = [adjusted_demand[np.argmax(adjusted_demand[s:f])] for s, f in monthHours] 
 	monthlyAdjustedEnergyConsumption = [sum(adjusted_demand[s:f]) for s, f in monthHours] ## The total adjusted energy in kWh for each month
 	adjusted_rates = _energy_rates(energy_periods, adjusted_demand, monthHours) if useJSON else energy_rate_array
-	adjustedConsumptionCost = adjusted_demand * adjusted_rates
+	# Sum Python floats, as for the base cost. Python 3.12's sum() rounds floats differently from NumPy scalars,
+	# and an unchanged load must give exactly the same bill.
+	adjustedConsumptionCost = (adjusted_demand * adjusted_rates).tolist()
 	monthlyAdjustedEnergyConsumptionCost = [sum(adjustedConsumptionCost[s:f]) for s, f in monthHours] ## The total adjusted energy cost in $$ for each month	
 	
 	## Energy consumption savings ($) = Base Demand Cost - Adjusted Demand Cost

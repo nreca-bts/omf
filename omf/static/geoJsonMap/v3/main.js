@@ -9,9 +9,10 @@ import { LeafletLayer } from './leafletLayer.js';
 import { Nav } from './nav.js';
 import { SearchModal } from './searchModal.js';
 import { TopTab } from './topTab.js';
-import { ClusterControlClass } from './clusterControl.js';
+import { ClusterControlClass, clusterByDefault, opensWithResultColoring } from './clusterControl.js';
 import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
+import { createUndoControl } from './undoControl.js';
 import { ColorModal } from './colorModal.js';
 
 function main() {
@@ -177,10 +178,12 @@ function setupMap(controller, nav) {
     });
     LeafletLayer.control.addTo(LeafletLayer.map);
     // - I have to add the cluster control before LeafletLayer instances are created. I have no choice
+    // - 2024-09-03: the cluster control was turned off, with no reason recorded. Its toggle lost track of node layers, so a node deleted after a
+    //   toggle came back. ClusterControlClass now moves each node's LeafletLayer group instead of the markers inside it
     const clusterControl = new ClusterControlClass(controller);
-    // - 2024-09-03: disabled the cluster control
-    //LeafletLayer.map.addControl(clusterControl);
+    LeafletLayer.map.addControl(clusterControl);
     LeafletLayer.clusterControl = clusterControl;
+    LeafletLayer.map.addLayer(LeafletLayer.nodeClusterLayers);
     // - Create layers for all visible objects
     controller.observableGraph.getObservables().forEach(ob => {
         if (!ob.isConfigurationObject()) {
@@ -189,6 +192,11 @@ function setupMap(controller, nav) {
         }
     });
     LeafletLayer.map.fitBounds(LeafletLayer.nodeLayers.getBounds());
+    // - Large feeders start with nearby nodes grouped into clusters, unless the map opens colored by a result, such as the result maps that models
+    //   build with omf.solvers.geo.map_omd: a cluster would hide the colors of its nodes
+    const omd = controller.observableGraph.getObservable('omd');
+    const attachments = omd.hasProperty('attachments', 'meta') ? omd.getProperty('attachments', 'meta') : {};
+    clusterControl.setClustering(clusterByDefault(LeafletLayer.nodeLayers.getLayers().length, opensWithResultColoring(attachments)));
     // - Disable the following annoying default Leaflet keyboard shortcuts:
     //  - TODO: do a better job and stop the event(s) from propagating in text inputs instead
     document.getElementById('map').onkeydown = function(e) {
@@ -274,6 +282,7 @@ function setupControls(controller) {
     }
     addCustomRadioControl(controller);
     addZoomControl(controller);
+    createUndoControl(controller, LeafletLayer.map);
     controller.selection = new MultiselectControl(controller, LeafletLayer.map);
     addRuler();
     addGeocoding();

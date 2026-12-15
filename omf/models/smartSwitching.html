@@ -20,10 +20,10 @@
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
+			Plotly.newPlot(graphTitle, JSON.parse(graphData) || {})
 		}
 	</script>
 </head>
@@ -91,51 +91,68 @@
 				<label class="tooltip">Recloser Location<span class="classic">Location where recloser is added.</span></label>
 				<input type="text" id="recloserLocation" name="recloserLocation" value="{{allInputDataDict.recloserLocation}}">
 			</div>
+			{# Bernoulli and Beta were retired. A saved study that chose one shows the default distribution
+			and its parameters; keep these in step with _DEFAULT_DISTRIBUTIONS in smartSwitching.py. #}
+			{% set retiredDistributions = {'BERNOULLI': 'Bernoulli', 'BETA': 'Beta'} %}
+			{% set retiredFailure = retiredDistributions.get(allInputDataDict.failureDistribution) %}
+			{% set retiredRestoration = retiredDistributions.get(allInputDataDict.restorationDistribution) %}
+			{% set failureDistribution = 'EXPONENTIAL' if retiredFailure else allInputDataDict.failureDistribution %}
+			{% set restorationDistribution = 'PARETO' if retiredRestoration else allInputDataDict.restorationDistribution %}
+			{# Send the saved retired choice with the form, so the run can say on the output page what it replaced.
+			After a failed run it is saved as retiredFailureDistribution or retiredRestorationDistribution. #}
+			{% set savedRetiredFailure = allInputDataDict.failureDistribution if retiredFailure else allInputDataDict.retiredFailureDistribution %}
+			{% set savedRetiredRestoration = allInputDataDict.restorationDistribution if retiredRestoration else allInputDataDict.retiredRestorationDistribution %}
+			{% if savedRetiredFailure in retiredDistributions %}<input type="hidden" name="retiredFailureDistribution" value="{{ savedRetiredFailure }}">{% endif %}
+			{% if savedRetiredRestoration in retiredDistributions %}<input type="hidden" name="retiredRestorationDistribution" value="{{ savedRetiredRestoration }}">{% endif %}
+			{% if retiredFailure or retiredRestoration %}
+			<div class="wideInput" id="retiredDistributionWarning">
+				<p style="color:red"><b>Retired distribution.</b>
+				{% if retiredFailure %}This saved study uses the {{ retiredFailure }} failure distribution. The form now shows the default Exponential distribution and its parameters.{% endif %}
+				{% if retiredRestoration %}This saved study uses the {{ retiredRestoration }} restoration distribution. The form now shows the default Pareto distribution and its parameters.{% endif %}
+				Bernoulli and Beta draw times of 0 to 1 second, so smartSwitching no longer offers them. Run the model to use the values shown{% if modelStatus == 'finished' %}; the results below came from the retired distribution{% endif %}.</p>
+			</div>
+			{% endif %}
 			<div class="shortInput">
 				<label class="tooltip">Failure Distribution<span class="classic">Distribution for the failure generation function.</span></label>
-				<select id="failureDistribution" name="failureDistribution" value="{{allInputDataDict.failureDistribution}}" />
-					<option value="UNIFORM" {% if allInputDataDict.failureDistribution == 'UNIFORM' %}selected{% endif %}>Uniform</option>
-					<option value="NORMAL" {% if allInputDataDict.failureDistribution == 'NORMAL' %}selected{% endif %}>Normal</option>
-					<option value="BERNOULLI" {% if allInputDataDict.failureDistribution == 'BERNOULLI' %}selected{% endif %}>Bernoulli</option>
-					<option value="LOGNORMAL" {% if allInputDataDict.failureDistribution == 'LOGNORMAL' %}selected{% endif %}>Lognormal</option>
-					<option value="PARETO" {% if allInputDataDict.failureDistribution == 'PARETO' %}selected{% endif %}>Pareto</option>
-					<option value="EXPONENTIAL" {% if allInputDataDict.failureDistribution == 'EXPONENTIAL' %}selected{% endif %}>Exponential</option>
-					<option value="WEIBULL" {% if allInputDataDict.failureDistribution == 'WEIBULL' %}selected{% endif %}>Weibull</option>
-					<option value="GAMMA" {% if allInputDataDict.failureDistribution == 'GAMMA' %}selected{% endif %}>Gamma</option>
-					<option value="BETA" {% if allInputDataDict.failureDistribution == 'BETA' %}selected{% endif %}>Beta</option>
-					<option value="TRIANGLE" {% if allInputDataDict.failureDistribution == 'TRIANGLE' %}selected{% endif %}>Triangle</option>
+				<select id="failureDistribution" name="failureDistribution" />
+					<option value="UNIFORM" {% if failureDistribution == 'UNIFORM' %}selected{% endif %}>Uniform</option>
+					<option value="NORMAL" {% if failureDistribution == 'NORMAL' %}selected{% endif %}>Normal</option>
+					<option value="LOGNORMAL" {% if failureDistribution == 'LOGNORMAL' %}selected{% endif %}>Lognormal</option>
+					<option value="PARETO" {% if failureDistribution == 'PARETO' %}selected{% endif %}>Pareto</option>
+					<option value="EXPONENTIAL" {% if failureDistribution == 'EXPONENTIAL' %}selected{% endif %}>Exponential</option>
+					<option value="WEIBULL" {% if failureDistribution == 'WEIBULL' %}selected{% endif %}>Weibull</option>
+					<option value="GAMMA" {% if failureDistribution == 'GAMMA' %}selected{% endif %}>Gamma</option>
+					<option value="TRIANGLE" {% if failureDistribution == 'TRIANGLE' %}selected{% endif %}>Triangle</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Failure Dist. Param. 1<span class="classic">First parameter for failure distribution.</span></label>
-				<input type="text" id="failureDistParam1" name="failureDistParam1" value="{{allInputDataDict.failureDistParam1}}" required="required">
+				<input type="text" id="failureDistParam1" name="failureDistParam1" value="{{ '3.858e-7' if retiredFailure else allInputDataDict.failureDistParam1 }}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Failure Dist. Param. 2<span class="classic">Second parameter for failure distribution.</span></label>
-				<input type="text" id="failureDistParam2" name="failureDistParam2" value="{{allInputDataDict.failureDistParam2}}" required="required">
+				<input type="text" id="failureDistParam2" name="failureDistParam2" value="{{ '0.0' if retiredFailure else allInputDataDict.failureDistParam2 }}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Restoration Distribution<span class="classic">Distribution for the restoration generation function.</span></label>
-				<select id="restorationDistribution" name="restorationDistribution" value="{{allInputDataDict.restorationDistribution}}" />
-					<option value="UNIFORM" {% if allInputDataDict.restorationDistribution == 'UNIFORM' %}selected{% endif %}>Uniform</option>
-					<option value="NORMAL" {% if allInputDataDict.restorationDistribution == 'NORMAL' %}selected{% endif %}>Normal</option>
-					<option value="BERNOULLI" {% if allInputDataDict.restorationDistribution == 'BERNOULLI' %}selected{% endif %}>Bernoulli</option>
-					<option value="LOGNORMAL" {% if allInputDataDict.restorationDistribution == 'LOGNORMAL' %}selected{% endif %}>Lognormal</option>
-					<option value="PARETO" {% if allInputDataDict.restorationDistribution == 'PARETO' %}selected{% endif %}>Pareto</option>
-					<option value="EXPONENTIAL" {% if allInputDataDict.restorationDistribution == 'EXPONENTIAL' %}selected{% endif %}>Exponential</option>
-					<option value="WEIBULL" {% if allInputDataDict.restorationDistribution == 'WEIBULL' %}selected{% endif %}>Weibull</option>
-					<option value="GAMMA" {% if allInputDataDict.restorationDistribution == 'GAMMA' %}selected{% endif %}>Gamma</option>
-					<option value="BETA" {% if allInputDataDict.restorationDistribution == 'BETA' %}selected{% endif %}>Beta</option>
-					<option value="TRIANGLE" {% if allInputDataDict.restorationDistribution == 'TRIANGLE' %}selected{% endif %}>Triangle</option>
+				<select id="restorationDistribution" name="restorationDistribution" />
+					<option value="UNIFORM" {% if restorationDistribution == 'UNIFORM' %}selected{% endif %}>Uniform</option>
+					<option value="NORMAL" {% if restorationDistribution == 'NORMAL' %}selected{% endif %}>Normal</option>
+					<option value="LOGNORMAL" {% if restorationDistribution == 'LOGNORMAL' %}selected{% endif %}>Lognormal</option>
+					<option value="PARETO" {% if restorationDistribution == 'PARETO' %}selected{% endif %}>Pareto</option>
+					<option value="EXPONENTIAL" {% if restorationDistribution == 'EXPONENTIAL' %}selected{% endif %}>Exponential</option>
+					<option value="WEIBULL" {% if restorationDistribution == 'WEIBULL' %}selected{% endif %}>Weibull</option>
+					<option value="GAMMA" {% if restorationDistribution == 'GAMMA' %}selected{% endif %}>Gamma</option>
+					<option value="TRIANGLE" {% if restorationDistribution == 'TRIANGLE' %}selected{% endif %}>Triangle</option>
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Restoration Dist. Param. 1<span class="classic">First parameter for restoration distribution.</span></label>
-				<input type="text" id="restorationDistParam1" name="restorationDistParam1" value="{{allInputDataDict.restorationDistParam1}}" required="required">
+				<input type="text" id="restorationDistParam1" name="restorationDistParam1" value="{{ '1.0' if retiredRestoration else allInputDataDict.restorationDistParam1 }}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Restoration Dist. Param. 2<span class="classic">Second parameter for restoration distribution.</span></label>
-				<input type="text" id="restorationDistParam2" name="restorationDistParam2" value="{{allInputDataDict.restorationDistParam2}}" required="required">
+				<input type="text" id="restorationDistParam2" name="restorationDistParam2" value="{{ '1.0002778' if retiredRestoration else allInputDataDict.restorationDistParam2 }}" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Maximum Fault Length<span class="classic">A global maximum (in seconds) on the amount of time for which any fault can occur.</span></label>
@@ -179,6 +196,13 @@
 	<div class="tightContent">
 		<p>{{ report.engine }} compared {{ report.events }} events for {{ report.customers | int }} customers.
 		{% if report.engine == 'OpenDSS' %}Each event starts on the intact radial feeder. Download noRecl_events.csv and recl_events.csv below for the customer counts and protective devices.{% endif %}</p>
+	</div>
+	{% endif %}
+	{% if allOutputDataDict.distributionWarnings %}
+	<div id="distributionWarnings" class="tightContent">
+		{% for warning in allOutputDataDict.distributionWarnings %}
+		<p><span style="color:red;font-weight:bold">WARNING: </span>{{ warning }}</p>
+		{% endfor %}
 	</div>
 	{% endif %}
 	<div id="output">

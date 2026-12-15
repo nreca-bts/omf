@@ -204,6 +204,11 @@ div.tightContent div {
 div.tightContent div + div {
 	margin-top: 0px; 
 	margin-bottom: 0px;}
+/* Model pages have no doctype, so browsers lay them out in quirks mode. There, the height: 100% that plotly.js 2 sets
+on each chart's .plot-container is a share of the window, which left the window's height in blank space under every
+chart. Fit the container to the chart, as with plotly.js 1. No page uses Plotly's responsive config, which needs it. */
+.js-plotly-plot .plot-container {
+	height: auto !important;}
 div.studyTitleBox {
 	position: absolute;
 	width: 30px;
@@ -566,6 +571,23 @@ div.omfFileChooserActions {
 		position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
 		margin: 3px 0;
 	}
+}
+
+/* Browsers without the Popover API: omf.js shows and hides the menu under its button. */
+div.omfFileChooserNoPopover {
+	position: relative;
+}
+
+div.omfFileChooserNoPopover div.omfFileChooserActions {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	z-index: 10;
+	margin: 3px 0;
+}
+
+div.omfFileChooserActions[hidden] {
+	display: none;
 }
 
 div.omfFileChooserActions button {

@@ -4,7 +4,6 @@ then computes the SAIDI/SAIFI/MAIFI metrics of the system and graphs an outage t
 to better illustrate the fault data. It then can create a set of random faults from this
 outage data and graph a leaflet map of the original data, the new data, or both.
 """
-import calendar
 import random, re, datetime, json, os, tempfile, shutil, csv, math, html
 from os.path import join as pJoin
 import pandas as pd
@@ -629,12 +628,15 @@ def _meters(value):
 
 
 def _outageTimes(mc):
-	"""Validate event times even in files without meter data."""
+	"""Validate event times even in files without meter data. Times written with a UTC
+	offset keep their clock time, so their dates and years compare with the study period."""
 	start = pd.to_datetime(mc['Start'])
 	finish = pd.to_datetime(mc['Finish'])
 	seconds = (finish - start).dt.total_seconds()
 	if seconds.isna().any() or (seconds < 0).any():
 		raise ValueError('Each outage needs a start and a finish at or after the start.')
+	if start.dt.tz is not None:
+		start, finish = start.dt.tz_localize(None), finish.dt.tz_localize(None)
 	return start, finish, seconds
 
 
@@ -645,14 +647,18 @@ def _threshold(seconds):
 	return threshold
 
 
-def _dailyOutages(mc, threshold):
-	"""Assign each interruption and its entire duration to its start date."""
+def _dailyOutages(mc, threshold, ice=None):
+	"""Assign each interruption and its entire duration to its start date.
+	With ICE settings, also total each day's estimated customer cost."""
 	start, _, seconds = _outageTimes(mc)
-	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
+	counts = mc['Meters Affected'].map(lambda value: len(_meters(value))).astype(int)
 	sustained = counts.where(seconds > threshold, 0)
 	# Sum customer-seconds first so equivalent days do not depend on the number of rows.
-	daily = pd.DataFrame({'interruptions': sustained, 'momentary': counts - sustained,
-		'seconds': seconds * sustained}).groupby(start.dt.normalize()).sum()
+	columns = {'interruptions': sustained, 'momentary': counts - sustained, 'seconds': seconds * sustained}
+	if ice is not None:
+		columns['cost'] = counts * _icePerCustomer(ice, seconds, seconds > threshold)
+		columns['longEvents'] = ((seconds > _ICE_HOURS[-1] * 3600) & (sustained > 0)).astype(int)
+	daily = pd.DataFrame(columns).groupby(start.dt.normalize()).sum()
 	daily['minutes'] = daily.pop('seconds') / 60
 	return daily
 
@@ -664,10 +670,72 @@ def _customers(numberOfCustomers):
 	return customers
 
 
-def _indices(daily, customers, years):
-	"""Keep the original customer-years even when every interruption is excluded."""
-	customerYears = customers * len(years)
-	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
+def _dateInput(inputs, key, label):
+	raw = str(inputs.get(key) or '').strip()
+	if not raw:
+		return None
+	try:
+		if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+			raise ValueError
+		return pd.Timestamp(datetime.date.fromisoformat(raw))
+	except (ValueError, OverflowError):
+		raise ValueError(f'{label} must be a calendar date written YYYY-MM-DD, or blank.') from None
+
+
+def _wholeYears(firstYear, lastYear):
+	return pd.Timestamp(firstYear, 1, 1), pd.Timestamp(lastYear + 1, 1, 1)
+
+
+def _studyPeriod(starts, inputs):
+	"""Return the study period as a half-open [start, end) pair of timestamps.
+	The end date input is inclusive. A blank start or end defaults to January 1 of the
+	first outage start year or December 31 of the last, so the default covers whole
+	calendar years and counts a year without outages as a year without interruptions."""
+	first = _dateInput(inputs, 'studyStart', 'Study period start')
+	last = _dateInput(inputs, 'studyEnd', 'Study period end')
+	default = _wholeYears(starts.min().year, starts.max().year)
+	first = default[0] if first is None else first
+	end = default[1] if last is None else last + pd.Timedelta(days=1)
+	if end <= first:
+		raise ValueError('The study period must end on or after the day it starts.')
+	return first, end
+
+
+def _years(period):
+	"""Length of a period in years, counting each calendar year by its own length."""
+	start, end = period
+	total = 0.0
+	for year in range(start.year, end.year + 1):
+		yearStart, yearEnd = _wholeYears(year, year)
+		overlap = min(end, yearEnd) - max(start, yearStart)
+		if overlap > pd.Timedelta(0):
+			total += overlap / (yearEnd - yearStart)
+	return total
+
+
+def _periodSummary(period, isDefault, included, excluded):
+	start, end = period
+	return {'start': start.date().isoformat(), 'end': (end - pd.Timedelta(days=1)).date().isoformat(),
+		'days': (end - start).days, 'years': _years(period), 'default': isDefault,
+		'included': int(included), 'excluded': int(excluded)}
+
+
+def _periodHtml(summary):
+	"""Describe the study period. Every value is escaped."""
+	years = f"{summary['years']:.4g} year" + ('' if summary['years'] == 1 else 's')
+	source = ('Default: whole calendar years from the first to the last outage start in the file.'
+		if summary['default'] else 'You set this period.')
+	return (f"<p>Study period {html.escape(summary['start'])} to {html.escape(summary['end'])} "
+		f"({summary['days']} days, {html.escape(years)}). {source} "
+		f"Outages that start in the period: {summary['included']}. "
+		f"Outages excluded from the metrics and costs because they start outside it: {summary['excluded']}. "
+		"The timeline and map still show every row.</p>")
+
+
+def _indices(daily, customers, period):
+	"""Annualize over the study period, even when every interruption is excluded."""
+	customerYears = customers * _years(period)
+	customerMinutes = customers * (period[1] - period[0]).total_seconds() / 60
 	interruptions = daily.interruptions.sum()
 	minutes = daily.minutes.sum()
 	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
@@ -677,14 +745,17 @@ def _indices(daily, customers, years):
 	return tuple(round(float(value), 5) for value in metrics)
 
 
-def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
-	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
+def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers, period=None):
+	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI per year of the study period.
+	Without a period, use whole calendar years from the first to the last outage start."""
 	customers = _customers(numberOfCustomers)
 	threshold = _threshold(sustainedOutageThresholdSeconds)
 	if mc.empty:
 		return 0, 0, 0, 0, 0
-	daily = _dailyOutages(mc, threshold)
-	return _indices(daily, customers, set(daily.index.year))
+	starts = _outageTimes(mc)[0]
+	period = period or _studyPeriod(starts, {})
+	inside = mc[(starts >= period[0]).to_numpy() & (starts < period[1]).to_numpy()]
+	return _indices(_dailyOutages(inside, threshold), customers, period)
 
 
 def _rate(inputs, key, label):
@@ -700,44 +771,129 @@ def _rate(inputs, key, label):
 	return value
 
 
-def _annualReport(recorded, switched, customers, inputs):
-	"""Screen one year against prior years, using the same dates in both cases."""
+# Customer interruption cost per event in 2013 US dollars, from Table ES-1 (page xii) of
+# "Updated Value of Service Reliability Estimates for Electric Utility Customers in the
+# United States", Lawrence Berkeley National Laboratory report LBNL-6941E, January 2015
+# (https://www.osti.gov/servlets/purl/1172643). These are the averages weighted by season and
+# time of day. The report sizes a momentary interruption as 5 minutes when it normalizes by
+# unserved kWh, and truncates its estimates at 16 hours.
+_ICE_HOURS = (5 / 60, 0.5, 1, 4, 8, 16)
+_ICE_CLASSES = {
+	'Residential': ('Residential', (3.9, 4.5, 5.1, 9.5, 17.2, 32.4)),
+	'SmallCI': ('Small C&I (under 50,000 kWh/year)', (412, 520, 647, 1880, 4690, 9055)),
+	'LargeCI': ('Medium and large C&I (over 50,000 kWh/year)', (12952, 15241, 17804, 39458, 84083, 165482)),
+}
+
+
+def _iceTable(inputs, key, label, default):
+	"""Use the LBNL costs unless the user supplies six nonnegative costs for this class."""
+	raw = str(inputs.get('iceCosts' + key) or '').strip()
+	if not raw:
+		return list(default), False
+	try:
+		values = [float(value) for value in re.split(r'[\s,]+', raw) if value]
+	except ValueError:
+		values = []
+	if len(values) != len(_ICE_HOURS) or not all(math.isfinite(v) and v >= 0 for v in values):
+		raise ValueError(f'{label} costs need six nonnegative dollar values: momentary, 30 minutes, 1, 4, 8 and 16 hours.')
+	return values, True
+
+
+def _iceSettings(inputs):
+	"""Return None for flat rates, or the validated ICE settings. Saved studies without
+	a cost method use flat rates."""
+	method = str(inputs.get('costMethod') or 'flat').strip()
+	if method == 'flat':
+		return None
+	if method != 'ice':
+		raise ValueError('Choose flat rates or ICE / LBNL estimates for interruption costs.')
+	shares, tables, custom = {}, {}, []
+	for key, (label, default) in _ICE_CLASSES.items():
+		shares[key] = _rate(inputs, 'iceShare' + key, f'{label} share')
+		tables[key], changed = _iceTable(inputs, key, label, default)
+		if changed:
+			custom.append(label)
+	if all(share is None for share in shares.values()):
+		# Without class information, treat every customer as residential.
+		shares['Residential'] = 100
+	shares = {key: share or 0.0 for key, share in shares.items()}
+	# Allow rounded entries such as three shares of 33.33%. The weights use the shares'
+	# own total, so they always add up to one.
+	if not math.isclose(sum(shares.values()), 100, abs_tol=0.1):
+		raise ValueError('The customer class shares must add up to 100%.')
+	multiplier = _rate(inputs, 'iceDollarMultiplier', 'Dollar-year multiplier')
+	multiplier = 1.0 if multiplier is None else multiplier
+	if multiplier <= 0:
+		raise ValueError('Dollar-year multiplier must be positive.')
+	return {'shares': shares, 'tables': tables, 'custom': custom, 'multiplier': multiplier,
+		'hours': list(_ICE_HOURS)}
+
+
+def _icePerCustomer(ice, seconds, sustained):
+	"""Estimated cost of one customer interruption. Momentary interruptions, and sustained ones
+	of 5 minutes or less, take the momentary cost. Longer ones interpolate linearly in hours
+	between the table's durations, and those over 16 hours keep the 16-hour cost."""
+	hours = np.where(sustained, np.asarray(seconds, dtype=float) / 3600, 0)
+	total = sum(ice['shares'].values())
+	perCustomer = sum(ice['shares'][key] / total * np.interp(hours, _ICE_HOURS, ice['tables'][key])
+		for key in _ICE_CLASSES)
+	return perCustomer * ice['multiplier']
+
+
+def _annualReport(recorded, switched, customers, inputs, period=None):
+	"""Screen one year against prior years, using the same dates in both cases.
+	Every rate and threshold uses the parts of the years inside the study period."""
+	if period is None:
+		period = _wholeYears(int(recorded.index.year.min()), int(recorded.index.year.max()))
+	first, end = period
+	years = range(first.year, (end - pd.Timedelta(days=1)).year + 1)
 	yearText = str(inputs.get('reportYear', '')).strip()
 	if not yearText:
-		year = int(recorded.index.year.max())
-	elif len(yearText) == 4 and yearText.isdecimal() and int(yearText) in recorded.index.year:
+		year = years[-1]
+	elif len(yearText) == 4 and yearText.isdecimal() and int(yearText) in years:
 		year = int(yearText)
 	else:
-		raise ValueError('Report year must be a year with outage starts in the file.')
+		raise ValueError(f'Report year must be a year in the study period, {years[0]} to {years[-1]}.')
 	threshold = _rate(inputs, 'majorDayThreshold', 'Major-event threshold')
 	if threshold == 0:
 		raise ValueError('Major-event threshold must be positive or blank.')
 	manual = threshold is not None
-	history = recorded[(recorded.index.year >= year - 5) & (recorded.index.year < year)]
+	# The five calendar years before the report year, clipped to the study period.
+	historyStart = max(first, _wholeYears(year - 5, year)[0])
+	yearStart, yearEnd = _wholeYears(year, year)
+	history = recorded[(recorded.index >= historyStart) & (recorded.index < yearStart)]
 	positive = history.minutes[history.minutes > 0] / customers
 	if not manual and len(positive) >= 2:
 		# IEEE 1366 2.5 beta method. A constant history needs no log/exp round trip.
 		logs = np.log(positive)
 		threshold = float(positive.iloc[0]) if positive.nunique() == 1 else math.exp(logs.mean() + 2.5 * logs.std(ddof=1))
-	current = recorded[recorded.index.year == year]
+	reportPeriod = (max(first, yearStart), min(end, yearEnd))
+	current = recorded[(recorded.index >= reportPeriod[0]) & (recorded.index < reportPeriod[1])]
 	dailySaidi = current.minutes / customers
 	# A tie after converting seconds to minutes or exponentiating logs is not a major event.
 	major = None
 	if threshold is not None:
 		tied = np.isclose(dailySaidi, threshold, rtol=1e-14, atol=0)
 		major = dailySaidi[(dailySaidi > threshold) & ~tied]
+	ice = _iceSettings(inputs)
+	if ice is not None and ('cost' not in recorded or 'cost' not in switched):
+		raise ValueError('ICE costs need daily outages computed with the ICE settings.')
 	rates = [_rate(inputs, key, label) for key, label in (
 		('sustainedCost', 'Sustained interruption cost'), ('hourlyCost', 'Customer-hour cost'),
 		('momentaryCost', 'Momentary interruption cost'))]
-	priced = any(rate is not None for rate in rates)
+	priced = ice is not None or any(rate is not None for rate in rates)
 	fixed, hourly, momentary = (rate or 0 for rate in rates)
 
 	def case(days):
-		out = dict(zip(_METRIC_UNITS, _indices(days, customers, [year])))
+		out = dict(zip(_METRIC_UNITS, _indices(days, customers, reportPeriod)))
 		out.update(sustained=int(days.interruptions.sum()), customerHours=float(days.minutes.sum() / 60),
 			momentary=int(days.momentary.sum()))
-		if priced:
+		if ice is not None:
+			cost = float(days['cost'].sum())
+			out['longEvents'] = int(days['longEvents'].sum())
+		elif priced:
 			cost = out['sustained'] * fixed + out['customerHours'] * hourly + out['momentary'] * momentary
+		if priced:
 			if not math.isfinite(cost):
 				raise ValueError('Reduce the interruption rates. The total cost is too large.')
 			out['cost'] = cost
@@ -750,9 +906,15 @@ def _annualReport(recorded, switched, customers, inputs):
 			result['avoidedCost'] = base['cost'] - flisr['cost']
 		return result
 
+	historyYears = [y for y in range(year - 5, year) if y in years]
 	report = dict(year=year, threshold=threshold, manual=manual, priced=priced,
-		historyYears=sorted(map(int, history.index.year.unique())), positiveDays=len(positive),
-		allDays=compare(current))
+		historyYears=historyYears, positiveDays=len(positive),
+		# Fewer than five full years of history in the study period.
+		provisional=yearStart - historyStart < yearStart - _wholeYears(year - 5, year)[0],
+		reportDays=(reportPeriod[1] - reportPeriod[0]).days, yearDays=(yearEnd - yearStart).days,
+		costMethod='flat' if ice is None else 'ice', allDays=compare(current))
+	if ice is not None:
+		report['ice'] = ice
 	if major is not None:
 		report['majorDays'] = {date.date().isoformat(): float(value) for date, value in major.items()}
 		report['excludingMajorDays'] = compare(current.drop(major.index))
@@ -831,19 +993,27 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	reliability = {}
 	metrics = flisrMetrics = 'Reliability metrics require outage rows with Start, Finish and Meters Affected.'
 	if {'Start', 'Finish', 'Meters Affected'}.issubset(mc.columns) and not mc.empty:
+		inputs = reportInputs or {}
 		customers = _customers(numberOfCustomers)
 		threshold = _threshold(sustainedOutageThreshold)
-		recorded = _dailyOutages(mc, threshold)
-		years = set(recorded.index.year)
-		before = _indices(recorded, customers, years)
-		checkVoltages = (reportInputs or {}).get('flisrEngine') == 'OpenDSS'
-		adjusted, coverage = _afterFlisr(mc, pathToOmd, pathToTieLines, checkVoltages)
-		switched = _dailyOutages(adjusted, threshold)
-		after = _indices(switched, customers, years)
+		ice = _iceSettings(inputs)
+		# Validate every row, then keep the outages that start in the study period.
+		starts = _outageTimes(mc)[0]
+		period = _studyPeriod(starts, inputs)
+		inside = ((starts >= period[0]) & (starts < period[1])).to_numpy()
+		events = mc[inside].reset_index(drop=True)
+		isDefault = not any(str(inputs.get(key) or '').strip() for key in ('studyStart', 'studyEnd'))
+		recorded = _dailyOutages(events, threshold, ice)
+		before = _indices(recorded, customers, period)
+		checkVoltages = inputs.get('flisrEngine') == 'OpenDSS'
+		adjusted, coverage = _afterFlisr(events, pathToOmd, pathToTieLines, checkVoltages)
+		switched = _dailyOutages(adjusted, threshold, ice)
+		after = _indices(switched, customers, period)
 		reliability = {'baseline': dict(zip(_METRIC_UNITS, before)),
 			'flisr': dict(zip(_METRIC_UNITS, after)), 'flisrCoverage': coverage,
-			'annual': _annualReport(recorded, switched, customers, reportInputs or {})}
-		metrics = _metricsHtml(reliability['baseline'])
+			'period': _periodSummary(period, isDefault, inside.sum(), len(mc) - inside.sum()),
+			'annual': _annualReport(recorded, switched, customers, inputs, period)}
+		metrics = _periodHtml(reliability['period']) + _metricsHtml(reliability['baseline'])
 		flisrMetrics = _metricsHtml(reliability['flisr']) + (
 			f"<p>FLISR isolated {coverage['isolated']} faults. "
 			f"No restoration credit for {coverage['unmatched']} unmatched lines or "
@@ -1090,11 +1260,21 @@ def new(modelDir):
 		'graphData': '1',
 		'numberOfCustomers': '192',
 		'sustainedOutageThreshold': '200',
+		'studyStart': '',
+		'studyEnd': '',
 		'reportYear': '',
 		'majorDayThreshold': '',
+		'costMethod': 'flat',
 		'sustainedCost': '',
 		'hourlyCost': '',
 		'momentaryCost': '',
+		'iceShareResidential': '100',
+		'iceShareSmallCI': '0',
+		'iceShareLargeCI': '0',
+		'iceCostsResidential': '',
+		'iceCostsSmallCI': '',
+		'iceCostsLargeCI': '',
+		'iceDollarMultiplier': '1',
 		'causeFilter': '0',
 		'componentTypeFilter': 'overhead_line',
 		'faultTypeFilter': 'All',
