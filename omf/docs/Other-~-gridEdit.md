@@ -23,7 +23,7 @@ Nodes are gray circles, except loads (blue), capacitors (purple) and generators 
 
 ### Grouping nodes
 
-Large circuits draw faster when nearby nodes are grouped. Each time the editor opens, grouping is on for a circuit with more than 5,000 nodes and off for a smaller one. Click the grouping button to turn it on or off. Its border is green while grouping is on. The choice lasts until the page reloads.
+Large circuits draw faster when nearby nodes are grouped. Each time the editor opens, grouping is on for a circuit with more than 5,000 nodes and off for a smaller one. A map that opens colored by results opens with grouping off at any size, so that every node shows its result color. That includes the result maps on model pages that open colored, such as the voltageDrop voltage map, and any circuit with a Color circuit file set to **Apply column color on page load**. On a large circuit such a map redraws more slowly when you zoom. Click the grouping button to turn it on or off. Its border is green while grouping is on. The choice lasts until the page reloads.
 
 While grouping is on, a numbered circle stands for the nodes near it, and lines are drawn as usual. Click a circle to zoom in on its nodes. Zoomed in as far as the pin zooms, every node is drawn on its own, so you can click, drag and edit it.
 
@@ -31,6 +31,7 @@ While grouping is on, a numbered circle stands for the nodes near it, and lines 
 - Traces and selections are drawn over the map, so their blue circles show where their nodes are grouped.
 - Search highlights show only on nodes drawn on their own. Zoom in to see the rest.
 - Undo, redo and new objects work as usual. A node that is added or put back joins the groups.
+- While a result overlay is on, a numbered circle is filled with the result color of its nodes when they all share one, gray when none of them is in the result file, and white when their colors differ (with a dashed ring). It never uses the green, yellow and orange of a normal group, which are not result colors. Zoom in or turn grouping off to see each node's color.
 
 ## Viewing and editing properties
 

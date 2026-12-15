@@ -14,13 +14,16 @@ const source = ['switchState', 'feature', 'featureGraph', 'editHistory', 'featur
 function group() {
     const layers = new Set()
     return {
-        options: {},
+        // The plugin's own icon shows the count, colored by the count.
+        options: { iconCreateFunction: cluster => ({ countIcon: cluster.getChildCount() }) },
+        refreshed: [],
         addLayer(layer) { layers.add(layer) },
         addLayers(list) { list.forEach(layer => layers.add(layer)) },
         removeLayer(layer) { layers.delete(layer) },
         clearLayers() { layers.clear() },
         getLayers() { return [...layers] },
         hasLayer(layer) { return layers.has(layer) },
+        refreshClusters(layers) { this.refreshed.push(layers ?? 'all') },
     }
 }
 
@@ -50,7 +53,7 @@ class LeafletLayer {
 }
 
 const element = () => ({
-    children: [], classList: { toggle() {}, add() {} }, attributes: {},
+    children: [], classList: { toggle() {}, add() {} }, attributes: {}, style: {},
     setAttribute(name, value) { this.attributes[name] = value },
     appendChild(child) { this.children.push(child) },
     replaceChildren(...children) { this.children = children },
@@ -61,11 +64,15 @@ const L = {
     DomUtil: { create: element },
     DomEvent: { disableClickPropagation() {} },
     setOptions: (object, options) => { object.options = { ...object.options, ...options } },
+    divIcon: options => ({ divIcon: options }),
+    point: (x, y) => [x, y],
 }
 const document = { createElement: element, createElementNS: element }
 const context = { graphology, structuredClone, queueMicrotask, LeafletLayer, L, document }
-const { Feature, FeatureGraph, FeatureController, ClusterControlClass, clusterByDefault, clusterGroupOptions } = vm.runInNewContext(
-    source + '\n({ Feature, FeatureGraph, FeatureController, ClusterControlClass, clusterByDefault, clusterGroupOptions })', context)
+const { Feature, FeatureGraph, FeatureController, ClusterControlClass, clusterByDefault, clusterGroupOptions, opensWithResultColoring,
+    sharedClusterColor } = vm.runInNewContext(source + `
+    ({ Feature, FeatureGraph, FeatureController, ClusterControlClass, clusterByDefault, clusterGroupOptions, opensWithResultColoring,
+        sharedClusterColor })`, context)
 const list = (...items) => vm.runInContext('Array', context).of(...items)
 
 function circuit(count) {
@@ -133,4 +140,56 @@ test('nodes added or restored by undo while clustering go into the cluster group
     assert.deepEqual(keys(LeafletLayer.nodeClusterLayers), ['1', '2', '3', '5'])
     control.setClustering(false)
     assert.deepEqual(keys(LeafletLayer.nodeLayers), ['1', '2', '3', '5'])
+})
+
+test('a map that opens colored by a result opens without clustering, however many nodes it has', () => {
+    // The result maps that models build with omf.solvers.geo.map_omd, such as voltageDrop on OMF_Norfork1_Calibrated (8,655 nodes drawn).
+    const voltageMap = { coloringFiles: { 'voltageDropNodes.csv': { csv: 'bus,voltage pu\nn1,1.0\n', colorOnLoadColumnIndex: '1' } } }
+    assert.equal(opensWithResultColoring(voltageMap), true)
+    assert.equal(clusterByDefault(8655, opensWithResultColoring(voltageMap)), false)
+    assert.equal(clusterByDefault(24291, true), false)
+    // The index can also be a number, and only one of several files needs it.
+    assert.equal(opensWithResultColoring({ coloringFiles: { 'a.csv': { csv: '' }, 'b.csv': { csv: '', colorOnLoadColumnIndex: 2 } } }), true)
+    // Without a column to color by on load, the map opens with its own colors, so large feeders still start clustered. resilientCommunity
+    // writes a null column when no load column is chosen, and ColorModal then colors nothing.
+    for (const attachments of [undefined, null, {}, { coloringFiles: {} }, { coloringFiles: null }, { geojsonFiles: {} },
+        { coloringFiles: { 'a.csv': { csv: '' } } }, { coloringFiles: { 'a.csv': { csv: '', colorOnLoadColumnIndex: null } } },
+        { coloringFiles: { 'a.csv': { csv: '', colorOnLoadColumnIndex: '' } } }]) {
+        assert.equal(opensWithResultColoring(attachments), false, JSON.stringify(attachments))
+        assert.equal(clusterByDefault(8655, opensWithResultColoring(attachments)), true, JSON.stringify(attachments))
+    }
+    assert.equal(clusterByDefault(8655), true)
+    assert.equal(clusterByDefault(1010, false), false)
+})
+
+test('while a result overlay is on, clusters show the one color their nodes share, or none, and never the count colors', () => {
+    const marker = fillColor => ({ options: { fillColor } })
+    assert.equal(sharedClusterColor([marker('#440154'), marker('#440154')]), '#440154')
+    assert.equal(sharedClusterColor([marker('gray'), marker('gray')]), 'gray')
+    assert.equal(sharedClusterColor([marker('#440154'), marker('#fde725')]), null)
+    assert.equal(sharedClusterColor([]), null)
+    const { control } = circuit(3)
+    // The icon function the control installs on the cluster group decides by the overlay.
+    const icon = LeafletLayer.nodeClusterLayers.options.iconCreateFunction
+    const cluster = (...colors) => ({ getChildCount: () => colors.length, getAllChildMarkers: () => colors.map(marker) })
+    assert.deepEqual(icon(cluster('blue', 'gray')), { countIcon: 2 })
+    control.setClustering(true)
+    control.setResultOverlay(true)
+    assert.deepEqual(LeafletLayer.nodeClusterLayers.refreshed, ['all'], 'turning an overlay on redraws the cluster icons')
+    const mixed = icon(cluster('#440154', '#fde725', '#440154')).divIcon
+    assert.equal(mixed.className, 'marker-cluster marker-cluster-result -mixed')
+    assert.equal(mixed.html.style.backgroundColor, undefined)
+    assert.equal(mixed.html.children[0].textContent, '3')
+    assert.match(mixed.html.title, /^3 nodes with different result colors/)
+    const same = icon(cluster('#fde725', '#fde725')).divIcon
+    assert.equal(same.className, 'marker-cluster marker-cluster-result')
+    assert.equal(same.html.style.backgroundColor, '#fde725')
+    control.setResultOverlay(false)
+    assert.deepEqual(icon(cluster('#fde725', '#fde725')), { countIcon: 2 })
+    assert.equal(LeafletLayer.nodeClusterLayers.refreshed.length, 2)
+    // With clustering off the cluster group is empty, so there is nothing to redraw.
+    control.setClustering(false)
+    control.setResultOverlay(true)
+    control.refreshIcons([{}])
+    assert.equal(LeafletLayer.nodeClusterLayers.refreshed.length, 2)
 })

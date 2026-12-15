@@ -9,7 +9,7 @@ import { LeafletLayer } from './leafletLayer.js';
 import { Nav } from './nav.js';
 import { SearchModal } from './searchModal.js';
 import { TopTab } from './topTab.js';
-import { ClusterControlClass, clusterByDefault } from './clusterControl.js';
+import { ClusterControlClass, clusterByDefault, opensWithResultColoring } from './clusterControl.js';
 import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
 import { createUndoControl } from './undoControl.js';
@@ -192,8 +192,11 @@ function setupMap(controller, nav) {
         }
     });
     LeafletLayer.map.fitBounds(LeafletLayer.nodeLayers.getBounds());
-    // - Large feeders start with nearby nodes grouped into clusters
-    clusterControl.setClustering(clusterByDefault(LeafletLayer.nodeLayers.getLayers().length));
+    // - Large feeders start with nearby nodes grouped into clusters, unless the map opens colored by a result, such as the result maps that models
+    //   build with omf.solvers.geo.map_omd: a cluster would hide the colors of its nodes
+    const omd = controller.observableGraph.getObservable('omd');
+    const attachments = omd.hasProperty('attachments', 'meta') ? omd.getProperty('attachments', 'meta') : {};
+    clusterControl.setClustering(clusterByDefault(LeafletLayer.nodeLayers.getLayers().length, opensWithResultColoring(attachments)));
     // - Disable the following annoying default Leaflet keyboard shortcuts:
     //  - TODO: do a better job and stop the event(s) from propagating in text inputs instead
     document.getElementById('map').onkeydown = function(e) {

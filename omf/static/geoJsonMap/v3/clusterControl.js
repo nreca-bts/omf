@@ -1,4 +1,4 @@
-export { ClusterControlClass, clusterByDefault, clusterGroupOptions };
+export { ClusterControlClass, clusterByDefault, clusterGroupOptions, opensWithResultColoring, sharedClusterColor };
 import { FeatureController } from './featureController.js'
 import { LeafletLayer } from './leafletLayer.js';
 
@@ -8,10 +8,38 @@ const CLUSTER_NODE_THRESHOLD = 5000;
 
 /**
  * @param {number} nodeCount - the number of nodes drawn on the map
- * @returns {boolean} whether node clustering starts on
+ * @param {boolean} [resultColoring=false] - whether the map opens colored by a result (see opensWithResultColoring)
+ * @returns {boolean} whether node clustering starts on. A map that opens colored by a result never starts clustered, because a cluster hides the
+ *  colors of its nodes
  */
-function clusterByDefault(nodeCount) {
-    return nodeCount > CLUSTER_NODE_THRESHOLD;
+function clusterByDefault(nodeCount, resultColoring = false) {
+    return nodeCount > CLUSTER_NODE_THRESHOLD && !resultColoring;
+}
+
+/**
+ * - The result maps that models build with omf.solvers.geo.map_omd attach their results as coloring files and name a column to color by when the
+ *   map opens. ColorModal applies that column. A null or empty column colors nothing
+ * @param {Object} attachments - the "attachments" of the feeder's omd feature
+ * @returns {boolean} whether the map opens colored by a result
+ */
+function opensWithResultColoring(attachments) {
+    const files = attachments?.coloringFiles;
+    if (files === null || typeof files !== 'object') {
+        return false;
+    }
+    return Object.values(files).some(file => file?.colorOnLoadColumnIndex !== undefined && file.colorOnLoadColumnIndex !== null &&
+        file.colorOnLoadColumnIndex !== '');
+}
+
+/**
+ * - While a result overlay is on, a cluster is filled with the overlay color of its nodes only when they all have the same one. A cluster of
+ *   nodes with different colors gets no color, so that it never reads as one value from the legend
+ * @param {Array} markers - the circle markers of the nodes in a cluster
+ * @returns {(string|null)} the fill color every marker has, or null
+ */
+function sharedClusterColor(markers) {
+    const colors = new Set(markers.map(marker => marker.options.fillColor));
+    return colors.size === 1 ? [...colors][0] ?? null : null;
 }
 
 /**
@@ -44,8 +72,11 @@ const ClusterControlClass = L.Control.extend({
         } 
         this._controller = controller;
         this._on = false;
+        this._resultOverlay = false;
+        // - The plugin's own icon: a circle that shows the number of nodes, colored green, yellow or orange by that number
+        this._countIcon = LeafletLayer.nodeClusterLayers.options.iconCreateFunction;
         // - The options take effect when the group is added to the map, so set them first
-        L.setOptions(LeafletLayer.nodeClusterLayers, clusterGroupOptions());
+        L.setOptions(LeafletLayer.nodeClusterLayers, {...clusterGroupOptions(), iconCreateFunction: cluster => this._createIcon(cluster)});
         this._div = L.DomUtil.create('div', 'leaflet-bar');
         this._div.classList.add('leaflet-customControlDiv');
         L.DomEvent.disableClickPropagation(this._div);
@@ -83,6 +114,49 @@ const ClusterControlClass = L.Control.extend({
     },
     isClustering() {
         return this._on;
+    },
+    /**
+     * - ColorModal calls this when a result overlay is turned on or off, so that clusters never show the plugin's count colors next to a result
+     *   legend
+     * @param {boolean} on - whether a result overlay colors the map
+     * @returns {undefined}
+     */
+    setResultOverlay(on) {
+        this._resultOverlay = Boolean(on);
+        this.refreshIcons();
+    },
+    /**
+     * - Redraw the cluster icons, for example after nodes in clusters change color
+     * @param {Array} [markers] - only the clusters that hold these node markers (not their LeafletLayer groups, which the cluster group takes
+     *  apart). All clusters when it is left out
+     * @returns {undefined}
+     */
+    refreshIcons(markers) {
+        if (this._on) {
+            LeafletLayer.nodeClusterLayers.refreshClusters(markers);
+        }
+    },
+    /**
+     * @param {L.MarkerCluster} cluster
+     * @returns {L.DivIcon}
+     */
+    _createIcon(cluster) {
+        if (!this._resultOverlay) {
+            return this._countIcon(cluster);
+        }
+        const count = cluster.getChildCount();
+        const color = sharedClusterColor(cluster.getAllChildMarkers());
+        const div = document.createElement('div');
+        const span = document.createElement('span');
+        span.textContent = String(count);
+        div.appendChild(span);
+        if (color !== null) {
+            div.style.backgroundColor = color;
+        }
+        div.title = color === null ?
+            `${count} nodes with different result colors. Zoom in, or turn grouping off, to see each node's color.` :
+            `${count} nodes, all drawn in this color.`;
+        return L.divIcon({html: div, className: 'marker-cluster marker-cluster-result' + (color === null ? ' -mixed' : ''), iconSize: L.point(40, 40)});
     },
     _render() {
         this._button.setAttribute('aria-pressed', String(this._on));

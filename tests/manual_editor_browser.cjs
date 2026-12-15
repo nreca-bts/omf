@@ -1,10 +1,10 @@
-// Browser check of the GIS feeder editor's undo history, switch-aware trace and node clustering, run against a live OMF server.
+// Browser check of the GIS feeder editor's undo history, switch-aware trace, node clustering and result overlays, run against a live OMF server.
 //
 // Usage: start the web server (python omf/web.py serves http://127.0.0.1:5001), then run
 //     node tests/manual_editor_browser.cjs [base URL]
 // A server on another port must list that origin in web.ALLOWED_ORIGINS, or it refuses the script's POSTs.
 // It needs the Playwright package with its Chromium browser and the test/test account. It is not part of "node --test", because it needs a
-// server. It creates its own studies from public feeders and deletes them at the end.
+// server. It creates its own studies from public feeders, runs voltageDrop on one of them, and deletes them at the end.
 //
 // Every edit goes through the editor's own controls: popups, buttons, keyboard shortcuts and mouse drags. To find objects and read the circuit,
 // the script serves the editor's main.js with one added line that puts the controller on window.__omf. It fails on any console error, page
@@ -17,7 +17,8 @@ const path = require('node:path')
 const BASE = (process.argv[2] || 'http://127.0.0.1:5001').replace(/\/$/, '')
 const MAIN_JS = fs.readFileSync(path.join(__dirname, '../omf/static/geoJsonMap/v3/main.js'), 'utf8')
 const stamp = Date.now().toString(36)
-const studies = { gld: 'editorCheckGld' + stamp, dss: 'editorCheckDss' + stamp, dss2: 'editorCheckDssCmd' + stamp, big: 'editorCheckBig' + stamp }
+const studies = { gld: 'editorCheckGld' + stamp, dss: 'editorCheckDss' + stamp, dss2: 'editorCheckDssCmd' + stamp, big: 'editorCheckBig' + stamp,
+    result: 'editorCheckResult' + stamp }
 
 function log(...args) { console.log('-', ...args) }
 
@@ -37,19 +38,24 @@ async function login() {
 async function createStudies({ post }) {
     await post(`/newModel/voltageDrop/${studies.gld}`)
     for (const [study, feeder] of [[studies.dss, 'iowa240_in_Florida'], [studies.dss2, 'iowa240c2_working_coords.clean'],
-        [studies.big, 'greensboro_NC_rural']]) {
+        [studies.big, 'greensboro_NC_rural'], [studies.result, 'OMF_Norfork1_Calibrated']]) {
         await post(`/newModel/voltageDrop/${study}`)
         await post(`/loadFeeder/${encodeURIComponent(feeder)}/publicFeeders/${study}/1/public/test`)
     }
 }
 
-async function openEditor(context, study, errors) {
+async function newPage(context, study, errors) {
     const page = await context.newPage()
     page.on('pageerror', e => errors.push(`${study}: page error: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`${study}: console error: ${m.text()}`) })
     // Leaflet cancels the map tiles it no longer needs while zooming. Only requests to the OMF server must succeed.
     page.on('requestfailed', r => { if (r.url().startsWith(BASE)) errors.push(`${study}: request failed: ${r.url()} ${r.failure().errorText}`) })
     page.on('dialog', d => { errors.push(`${study}: dialog: ${d.message()}`); d.dismiss() })
+    return page
+}
+
+async function openEditor(context, study, errors) {
+    const page = await newPage(context, study, errors)
     await page.goto(`${BASE}/displayMap/test/${study}/1`)
     // The editor saves the feeder as soon as it opens, then hides the loading box.
     await page.waitForFunction(() => window.__omf && !document.getElementById('modalInsert')?.classList.contains('visible'), null,
@@ -402,6 +408,54 @@ async function clusteredOverlays(page) {
     await toggle()
 }
 
+// A model's result map of a feeder with more than 5,000 nodes: run voltageDrop on OMF_Norfork1_Calibrated from the model page and open its voltage
+// map. The map opens colored by voltage, so it must open with grouping off and every node drawn in its result color. When grouping is turned on
+// while the overlay is on, the clusters must not use the plugin's green, yellow and orange count colors next to the result legend.
+async function largeResultMap(context, errors) {
+    const page = await newPage(context, studies.result, errors)
+    await page.goto(`${BASE}/model/test/${studies.result}`)
+    await page.click('#runButton')
+    // The model page reloads every 5 seconds until the run ends.
+    await page.waitForSelector('#voltageMap iframe', { timeout: 600000 })
+    const frame = await (await page.$('#voltageMap iframe')).contentFrame()
+    await frame.waitForFunction(() => typeof LeafletLayer !== 'undefined' && LeafletLayer.clusterControl &&
+        document.getElementById('legendInsert')?.childElementCount > 0, null, { timeout: 300000 })
+    const state = await frame.evaluate(() => {
+        let drawn = 0, colored = 0
+        for (const group of LeafletLayer.nodeLayers.getLayers()) {
+            const marker = Object.values(group._layers)[0]
+            if (marker._map) drawn++
+            if (/^#[0-9a-f]{6}$/.test(marker.options.fillColor)) colored++
+        }
+        return { clustering: LeafletLayer.clusterControl.isClustering(), nodes: LeafletLayer.nodeLayers.getLayers().length,
+            inClusters: LeafletLayer.nodeClusterLayers.getLayers().length, drawn, colored, clusters: document.querySelectorAll('.marker-cluster').length,
+            overlay: document.querySelector('label.resultOverlay select').value }
+    })
+    assert.ok(state.nodes > 5000, JSON.stringify(state))
+    assert.equal(state.clustering, false, 'a result map opens with grouping off')
+    assert.equal(await frame.getAttribute('.clusterControlButton', 'aria-pressed'), 'false')
+    assert.equal(state.overlay, JSON.stringify(['voltageDropNodes.csv', 1]))
+    assert.deepEqual([state.inClusters, state.clusters, state.drawn], [0, 0, state.nodes], JSON.stringify(state))
+    assert.ok(state.colored >= 0.95 * state.nodes, JSON.stringify(state))
+    log(`the voltageDrop result map of a feeder with ${state.nodes} nodes opens with grouping off: all ${state.drawn} nodes drawn, ${state.colored} in voltage colors`)
+    const clusterClasses = () => frame.evaluate(() => [...document.querySelectorAll('.marker-cluster')].map(e => e.className))
+    const countColors = c => /marker-cluster-(small|medium|large)/.test(c)
+    await frame.click('.clusterControlButton')
+    await frame.waitForSelector('.marker-cluster')
+    let classes = await clusterClasses()
+    assert.ok(classes.every(c => c.includes('marker-cluster-result') && !countColors(c)), classes.join())
+    await frame.selectOption('label.resultOverlay select', '')
+    classes = await clusterClasses()
+    assert.ok(classes.length > 0 && classes.every(countColors), 'with the overlay off, clusters show their count colors again')
+    await frame.selectOption('label.resultOverlay select', JSON.stringify(['voltageDropNodes.csv', 1]))
+    classes = await clusterClasses()
+    assert.ok(classes.length > 0 && classes.every(c => c.includes('marker-cluster-result') && !countColors(c)), classes.join())
+    log(`grouping turned on with the voltage overlay: ${classes.length} clusters, ${classes.filter(c => c.includes('-mixed')).length} of them mixed, none in count colors`)
+    await frame.click('.clusterControlButton')
+    assert.equal(await frame.evaluate(() => LeafletLayer.clusterControl.isClustering()), false)
+    await page.close()
+}
+
 // The iowa240c2 public feeder disables its three feeder breakers with "line.<name>.enabled=n" commands.
 async function traceOpendssCommands(page) {
     const key = await page.evaluate(() => window.__omf.controller.observableGraph.getObservables(f => f.isNode() && f.getProperty('name') === 'bus1')[0]
@@ -453,6 +507,7 @@ async function traceOpendss(page) {
         await page.waitForSelector('.marker-cluster')
         log('a 24,000-node feeder opens with clustering on')
         await page.close()
+        await largeResultMap(context, errors)
         assert.deepEqual(errors, [], 'no console errors')
         console.log('PASS: editor browser check')
     } finally {

@@ -443,6 +443,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         // - Display legend
         colorMap.displayLegend(colorFile.getFilename());
+        LeafletLayer.clusterControl?.setResultOverlay(true);
     }
 
     /**
@@ -523,6 +524,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         document.getElementById('legendInsert').replaceChildren();
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
+        LeafletLayer.clusterControl?.setResultOverlay(false);
     }
 
     static rgbToHex(r, g, b) {

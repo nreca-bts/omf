@@ -20,6 +20,26 @@
 .leaflet-customControlDiv.-on {
     border: 2px solid #7FFF00;
 }
+
+/* Clusters while a result overlay is on (clusterControl.js): white with a dark ring, or filled with the one result color all their nodes share,
+   never the plugin's green, yellow and orange count colors */
+.marker-cluster.marker-cluster-result {
+    background-color: rgba(255, 255, 255, 0.7);
+}
+.marker-cluster.marker-cluster-result div {
+    box-sizing: border-box;
+    background-color: white;
+    border: 2px solid #333;
+}
+.marker-cluster.marker-cluster-result.-mixed div {
+    border-style: dashed;
+}
+.marker-cluster.marker-cluster-result span {
+    line-height: 26px;
+    color: black;
+    text-shadow: 0 0 2px white, 0 0 2px white;
+}
+
 .circuitActions {
     display: flex;
     gap: .25rem;
