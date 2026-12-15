@@ -1,12 +1,14 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<!-- Plotly  Import -->
-	<!-- onload function ensures plotly is loaded to display graphs -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
-		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+		function plotGraph(container, graphData, graphLayout) {
+			// The saved layouts set no hovermode. Keep the hover they had with plotly.js 1, every series at the
+			// hovered time, rather than plotly.js 2's closest point.
+			Plotly.newPlot(container, JSON.parse(graphData), {hovermode: 'x', ...JSON.parse(graphLayout)})
 		}
 	</script>
 	<!-- Leaflet  Imports -->
@@ -29,14 +31,6 @@
         }
     </style>
 </head>
-{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-	<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-	<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-	<div>
-		<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-		<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-	</div>
-{%- endmacro %}
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
@@ -44,12 +38,12 @@
 		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
 			<!-- Required Inputs -->
 			<div class="shortInput">
-				<label>Model Type <a href="/docs/Models-~-disaggregation" target="_blank">Help?</a></label>
+				<label>Model Type <a href="/docs/Models-~-solarDisagg" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -70,19 +64,15 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Aggregate Net Loads (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('meterFileName', 'meterData') }}
+				{{ file_chooser('meterDataHandler', 'meterFileName', data_file_name_id='meterDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar Load (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('solarFileName', 'solarData') }}
+				{{ file_chooser('solarDataHandler', 'solarFileName', data_file_name_id='solarDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">LatLon Coordinates Dynamic (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('latLonFileName', 'latLonData') }}
-			</div>
-			<div style="display:none" class="shortInput">
-				<label class="tooltip">Weather Coordinates (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				{{ insert_file_upload_block('weatherFileName', 'weatherData') }}
+				{{ file_chooser('latLonDataHandler', 'latLonFileName', data_file_name_id='latLonDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Start Date<span class="classic">Enter start date of the period you are uploading.</span></label>
@@ -93,7 +83,7 @@
 				<select id="asosStation" name="asosStation" value="{{allInputDataDict.asosStation}}">
 					<script type="text/javascript">
 						//Load asos station and populate the dropdown list
-						d3.csv("{{pathPrefix}}/static/asosStationTable.csv", function(data) {
+						d3.csv("{{pathPrefix}}/static/data/weather/asos-stations.csv", function(data) {
 							$.each(data, function(index, value) {
 								let newEntry = value['State'] + '-' + value['County'] + '-' + value['Station Name'] + '-' + value['Station Id'];
 								$("#asosStation").append(
@@ -121,32 +111,17 @@
 		<p class="reportTitle">Solar Disaggregation Results</p>
 		<div id="analysisSummary2" class="content">
 			<div id="plotly-div2"></div>
-			<script type="text/javascript">
-					plotGraph("plotly-div2", allOutputData["graphWeatherJSON"], allOutputData["layoutWeatherJSON"])
-			</script>
 			<div id="plotly-div3"></div>
-			<script type="text/javascript">
-					plotGraph("plotly-div3", allOutputData["graphSolarJSON"], allOutputData["layoutSolarJSON"])
-  				//console.log(allOutputData["layoutSolarJSON"]);
-  				//console.log(allOutputData["graphSolarJSON"]);
-			</script>
 			<div id="plotly-div4"></div>
 			<script type="text/javascript">
-				allPlots = document.getElementById("analysisSummary2");
-				for (meter in allOutputData.meterJSON){
-					let node = document.createElement("div");
-					node.setAttribute("id", "meter-div" + meter);
-					console.log(meter);
-					var graphDiv = gebi("meter-div" + meter);
-					console.log(allOutputData["meterJSON"][meter]['layout']);
-					console.log(allOutputData["meterJSON"][meter]['data']);
-					allPlots.appendChild(node)
-					// with local plotly import modified unsure if this works or not. cannot test model since its broken.
-					Plotly.newPlot("meter-div" + meter, JSON.parse(allOutputData['meterJSON'][meter]['data'], JSON.parse(allOutputData["meterJSON"][meter]['layout']) || {}));
-					Plotly.relayout("meter-div" + meter, {"width": 980, "yaxis": {"title": "Watts"}, "title": "Meter", "legend": {"y": 1.2, "x": 0, "orientation": "h"}, "height": 400});
-					console.log(graphDiv);
-					//Plotly.newPlot("plotly-div4", JSON.parse(allOutputData['meterJSON'][3]['data'], JSON.parse(allOutputData["meterJSON"][3]['layout']) || {}))
-				}
+				plotGraph("plotly-div2", allOutputData.graphWeatherJSON, allOutputData.layoutWeatherJSON)
+				plotGraph("plotly-div3", allOutputData.graphSolarJSON, allOutputData.layoutSolarJSON)
+				allOutputData.meterJSON.forEach((meter, index) => {
+					const node = document.createElement("div")
+					node.id = "meter-div" + index
+					document.getElementById("plotly-div4").appendChild(node)
+					plotGraph(node, meter.data, meter.layout)
+				})
 			</script>
 		</div>
 		<div id="mapInsert"></div>
@@ -214,7 +189,7 @@
 					}).addTo(marker_cluster);
 					
 					circle_marker.bindTooltip(
-						'<div>' + allOutputData.loadLocations[meter]['netLoadName'] + '</div>',
+						document.createTextNode(allOutputData.loadLocations[meter]['netLoadName']),
 						{"sticky": true}
 					);
 				}

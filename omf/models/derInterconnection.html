@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		.tab {
@@ -21,7 +22,7 @@
 		    background-color: white;
 		}
 		.tab button.active {
-		    background-color: seagreen;
+		    background-color: #216e46;
 		    color: white;
 		}
 		.tabcontent {
@@ -41,12 +42,37 @@
 		 }
 
 		 .tableContainer {max-height: 80%; overflow-y: auto;}
-		 @media print{
-		 	.tableContainer{max-height: none; overflow: visible;}
-		 	div#triangle-parent{visibility: hidden;}
-		 }
+		@media print {
+			body {min-width: 0;}
+			div.content, div.tightContent {
+				box-sizing: border-box;
+				width: 100%;
+				min-width: 0;
+				max-width: 100%;
+			}
+			.tableContainer {max-height: none; overflow: visible;}
+			div#triangle-parent, .tab {display: none;}
+			.tabPlots .tabContent {
+				display: block !important;
+				break-inside: avoid;
+			}
+			.tabPlots .tabContent::before {
+				display: block;
+				padding: 0.5em;
+				font-weight: bold;
+			}
+			.voltageDiagram::before {content: "Voltage diagram";}
+			.currentDiagram::before {content: "Current diagram";}
+			.thermalDiagram::before {content: "Line loading diagram";}
+			.flickerDiagram::before {content: "Flicker diagram";}
+			.tabPlots .tabContent img {
+				display: block;
+				max-width: 100%;
+				height: auto !important;
+			}
+		}
 	</style>
-	<script src="/static/sorttable.js"></script>
+	<script src="/static/vendor/sorttable/2/sorttable.js"></script>
 	<script type="text/javascript">
 		function displayAppropriately(){
 			//console.log("der " + $('input[name= "derRadio"]:checked').val());
@@ -76,14 +102,6 @@
 		}
 	</script>
 </head>
-{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-	<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-	<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-	<div>
-		<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-		<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-	</div>
-{%- endmacro %}
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
@@ -95,7 +113,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -135,8 +153,8 @@
 				<input type="text" id="newGenerationBreaker" name="newGenerationBreaker" value="{{allInputDataDict.newGenerationBreaker}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Added System Insolation (W/sf)
-					<span class="classic">Insolation of the added solar generation between 0 and 1000 W per sq ft; The default value is an approximation of the highest expected insolation in the US given an average year. See the green 'Help?' link above for more information</span>
+				<label class="tooltip">Added System Insolation Setting
+					<span class="classic">0-1000. The model scales the solar object's direct sunlight by this value / 1000 on top of GridLAB-D's built-in weather (no weather file): 0 gives 97 W/sf, the default 30 gives 100 W/sf (about full sun), 1000 gives 190 W/sf. See the green 'Help?' link above for more information</span>
 				</label>
 				<input type="text" id="newGenerationInsolation" name="newGenerationInsolation" value="{{allInputDataDict.newGenerationInsolation}}" required="required"/>
 			</div>
@@ -148,7 +166,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Max Voltage Flicker(&percnt;)
-					<span class="classic">Higher voltage flickers will be considered violations</span>
+					<span class="classic">Larger voltage flickers, up or down, will be considered violations</span>
 				</label>
 				<input type="text" id="flickerThreshold" name="flickerThreshold" value="{{allInputDataDict.flickerThreshold}}" required="required"/>
 			</div>
@@ -160,7 +178,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Max Fault Current Difference(&percnt;)
-					<span class="classic">Higher absolute differences in pre-fault and post-fault currents as a percentage of pre-fault current will be considered violations</span>
+					<span class="classic">Higher changes that the DER makes to a link's current during a fault at the POI, as a percentage of its current with the DER off, will be considered violations</span>
 				</label>
 				<input type="text" id="faultCurrentThreshold" name="faultCurrentThreshold" value="{{allInputDataDict.faultCurrentThreshold}}" required="required"/>
 			</div>
@@ -171,16 +189,91 @@
 				<input type="text" id="faultVoltsThreshold" name="faultVoltsThreshold" value="{{allInputDataDict.faultVoltsThreshold}}" required="required"/>
 			</div>
 			<div class="shortInput">
+				<label for="inverterControl" class="tooltip">Test Inverter Control
+					<span class="classic">Applies IEEE 1547-2018 Category B steady-state curves to the added inverter only. See Help for the assumed settings.</span>
+				</label>
+				<select id="inverterControl" name="inverterControl">
+					{% for mode, label in [('fixed', 'Fixed power factor'), ('voltVar', 'Volt–VAR'), ('voltWatt', 'Volt–watt'), ('voltVarWatt', 'Volt–VAR and volt–watt')] %}
+					<option value="{{ mode }}" {% if allInputDataDict.get('inverterControl', 'fixed') == mode %}selected{% endif %}>{{ label }}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="inverterKvaRatio" class="tooltip">Inverter kVA / Available kW
+					<span class="classic">For voltage controls only. Enter 1 to 2. Reactive power takes priority within the inverter rating.</span>
+				</label>
+				<input type="number" min="1" max="2" step="any" id="inverterKvaRatio" name="inverterKvaRatio" value="{{ allInputDataDict.get('inverterKvaRatio', '1.1') }}"/>
+			</div>
+			<div class="shortInput">
+				<label for="dispatchPct" class="tooltip">Solar Dispatch Limit (%)
+					<span class="classic">Percentage of available solar kW in DER-on cases. Voltage controls may further reduce output.</span>
+				</label>
+				<input type="number" min="0" max="100" step="any" id="dispatchPct" name="dispatchPct" value="{{ allInputDataDict.get('dispatchPct', '100') }}" required/>
+			</div>
+			<div class="shortInput">
+				<label for="operatingMode">Source</label>
+				<select id="operatingMode" name="operatingMode">
+					<option value="grid" {% if allInputDataDict.get('operatingMode', 'grid') == 'grid' %}selected{% endif %}>Utility grid</option>
+					<option value="island" {% if allInputDataDict.get('operatingMode') == 'island' %}selected{% endif %}>Grid-forming island</option>
+				</select>
+			</div>
+			<div id="islandSettings">
+				<p>Island mode disconnects the utility. A separate grid-forming source supplies or absorbs power even when the tested solar trips. Enter its kVA rating and all four source impedances below.</p>
+				<div class="shortInput">
+					<label for="gridFormingBus" class="tooltip">Grid-forming Bus
+						<span class="classic">Enter a primary node name or leave blank to replace the sole utility swing at its bus.</span>
+					</label>
+					<input type="text" id="gridFormingBus" name="gridFormingBus" value="{{ allInputDataDict.get('gridFormingBus', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandBoundary" class="tooltip">Open Link <i>optional</i>
+						<span class="classic">Name a link separating the island from the utility. Leave blank to use the existing switch states.</span>
+					</label>
+					<input type="text" id="islandBoundary" name="islandBoundary" value="{{ allInputDataDict.get('islandBoundary', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="gridFormingKva">Grid-forming Source (kVA)</label>
+					<input type="number" min="0" step="any" id="gridFormingKva" name="gridFormingKva" value="{{ allInputDataDict.get('gridFormingKva', '') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandVoltagePu">Source Voltage (pu)</label>
+					<input type="number" step="any" min="0.90" max="1.10" id="islandVoltagePu" name="islandVoltagePu" value="{{ allInputDataDict.get('islandVoltagePu', '1') }}"/>
+				</div>
+				<div class="shortInput">
+					<label for="islandFrequencyHz">Island Frequency (Hz)</label>
+					<input type="number" step="any" min="59" max="61" id="islandFrequencyHz" name="islandFrequencyHz" value="{{ allInputDataDict.get('islandFrequencyHz', '60') }}"/>
+				</div>
+			</div>
+			{% for key, description in [('R1', 'Positive-sequence resistance'), ('X1', 'Positive-sequence reactance'), ('R0', 'Zero-sequence resistance'), ('X0', 'Zero-sequence reactance')] %}
+			<div class="shortInput">
+				<label class="tooltip" for="source{{key}}">Source {{key}} (Ω)
+					<span class="classic">{{description}} at the source bus. Enter all four values in ohms. Leave all four blank for an ideal utility source in grid mode.</span>
+				</label>
+				<input type="number" step="any" min="0" id="source{{key}}" name="source{{key}}" value="{{ allInputDataDict.get('source' + key, '') | e }}"/>
+			</div>
+			{% endfor %}
+			<script>
+				function updateIslandSettings() {
+					const active = document.getElementById('operatingMode').value === 'island'
+					document.getElementById('islandSettings').hidden = !active
+					for (const id of ['gridFormingKva', 'islandVoltagePu', 'islandFrequencyHz', 'sourceR1', 'sourceX1', 'sourceR0', 'sourceX0']) {
+						document.getElementById(id).required = active
+					}
+				}
+				document.getElementById('operatingMode').addEventListener('change', updateIslandSettings)
+				updateIslandSettings()
+			</script>
+			<div class="shortInput">
 				<label class="tooltip">Peak Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
 				</label>
-				{{ insert_file_upload_block('peakLoadFileName','peakLoadData') }}
+				{{ file_chooser('peakLoadDataHandler', 'peakLoadFileName', data_file_name_id='peakLoadDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Min Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including expected file format</span>
 				</label>
-				{{ insert_file_upload_block('minLoadFileName','minLoadData') }}
+				{{ file_chooser('minLoadDataHandler', 'minLoadFileName', data_file_name_id='minLoadDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Display Format<span class="classic">Geospatial shows the circuit the same way it was defined in the feeder editor. Force Directed uses an algorithm to show the circuit elements evenly spaced (useful for circuits without location data).</span></label>
@@ -195,6 +288,43 @@
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
 	<div id="output">
+		{% for note in allOutputDataDict.notes %}
+		<div class="tightContent"><p style="padding:8px;"><span style="color:cadetblue; font-weight:bold;">NOTE: </span>{{ note }}</p></div>
+		{% endfor %}
+		{% if allOutputDataDict.island %}
+		{% set island = allOutputDataDict.island %}
+		<p class="reportTitle">Grid-forming Island</p>
+		<div class="content tableContainer">
+			<p>The utility is disconnected. The source at {{ island.bus }} holds {{ island.voltagePu }} pu behind impedance at {{ island.frequencyHz }} Hz. {% if island.boundary %}The study opens {{ island.boundary }}. {% endif %}The island includes {{ island.nodeCount }} nodes and excludes {{ island.excludedCount }}.</p>
+			<table>
+				<thead><tr><th>Load</th><th>Solar</th><th>Terminal pu</th><th>Source kW</th><th>Source kvar</th><th>Required kVA</th><th>Rating check</th></tr></thead>
+				{% for row in allOutputDataDict.islandSnapshots %}
+				<tr {% if row.overloaded %}style="color:#a21b12"{% endif %}>
+					<td>{{ row.load }}</td><td>{{ row.der }}</td><td>{{ row.terminalPu | round(5) }}</td>
+					<td>{{ row.kw | round(3) }}</td><td>{{ row.kvar | round(3) }}</td><td>{{ row.requiredKva | round(3) }}</td>
+					<td>{{ 'Overload' if row.overloaded else 'Within rating' }}</td>
+				</tr>
+				{% endfor %}
+			</table>
+			<p>Negative kW requires absorption. The {{ island.ratingKva }} kVA rating is shared equally among phases. Overloaded cases show the supply required to hold the setpoint. Verify source capability before relying on these results. The steady-state equivalent omits energy limits, dynamic stability and grid-forming current limiting.</p>
+		</div>
+		{% endif %}
+		{% if allOutputDataDict.inverterSnapshots %}
+		<p class="reportTitle">Solar Dispatch · {{ allOutputDataDict.inverterControl.label }}</p>
+		<div class="content tableContainer">
+			<table>
+				<thead><tr><th>Load</th><th>Available kW</th><th>Output kW</th><th>Output kvar</th><th>Curtailed kW</th>
+				{% if allOutputDataDict.inverterControl.mode %}<th>Rating kVA</th><th>Terminal pu</th><th>Iterations</th>{% endif %}</tr></thead>
+				{% for row in allOutputDataDict.inverterSnapshots %}
+				<tr><td>{{ row.load }}</td><td>{{ row.availableKw | round(3) }}</td><td>{{ row.kw | round(3) }}</td>
+					<td>{{ row.kvar | round(3) }}</td><td>{{ row.curtailed_kw | round(3) }}</td>
+					{% if row.pu is defined %}<td>{{ row.kva | round(3) }}</td><td>{{ row.pu | round(5) }}</td><td>{{ row.iterations }}</td>{% endif %}
+				</tr>
+				{% endfor %}
+			</table>
+			<p>Negative kvar indicates absorption. The added inverter is offline in the DER-off cases. {% if allOutputDataDict.inverterControl.mode %}The curves approximate steady-state IEEE 1547-2018 behavior. They do not test compliance or ride-through.{% endif %}</p>
+		</div>
+		{% endif %}
 		<p class="reportTitle" style="page-break-before:always">Load Flow Analysis</p>
 		<!-- Radio Buttons -->
 		<div class="content">
@@ -324,8 +454,23 @@
 			$(".firstTab").css('display', 'block');
 		</script>
 
+		{% if allOutputDataDict.impactMap %}
+		<p class="reportTitle" style="page-break-before:always">Impact Map</p>
+		<div class="tightContent">
+			<p style="padding:8px;">Choose a column in Result overlay, in the map's layer list. derVoltageImpact.csv colors nodes by their voltage flicker when the DER trips (the largest phase change, as in the flicker table, positive for a drop) and by their node-average per-unit voltage with the DER on and off, at peak and minimum load. derFaultCurrentImpact.csv colors links by the largest change the DER makes to their fault current over both load conditions and every fault at the POI, with the currents of that case. The map opens on the peak load flicker.</p>
+			<div id="impactMap"></div>
+			<script>
+				const impactFrame = document.createElement('iframe')
+				impactFrame.style = 'width:1000px; height:800px; border-radius:8px;'
+				document.getElementById('impactMap').appendChild(impactFrame)
+				impactFrame.contentWindow.document.open()
+				impactFrame.contentWindow.document.write(allOutputData.impactMap)
+				impactFrame.contentWindow.document.close()
+			</script>
+		</div>
+		{% endif %}
 		<!-- Tables-->
-		<p class="reportTitle" style="page-break-before:always">Maximum and Minimum Voltages</p>
+		<p class="reportTitle" style="page-break-before:always">Maximum and Minimum Node-Average Voltages</p>
 		<div class="content tableContainer">
 			<table id="minMaxVolts">
 			<tr>
@@ -339,76 +484,76 @@
 				<td>On</td> <td>Peak</td> 
 				<td id="derOnMaxVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltValPeak").innerHTML = allOutputData['maxVoltsPeakDerOn'][1]
+					gebi("derOnMaxVoltValPeak").textContent = allOutputData['maxVoltsPeakDerOn'][1]
 				</script>  
 				<td id="derOnMaxVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltLocPeak").innerHTML = allOutputData['maxVoltsPeakDerOn'][0]
+					gebi("derOnMaxVoltLocPeak").textContent = allOutputData['maxVoltsPeakDerOn'][0]
 				</script> 
 				<td id="derOnMinVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltValPeak").innerHTML = allOutputData['minVoltsPeakDerOn'][1]
+					gebi("derOnMinVoltValPeak").textContent = allOutputData['minVoltsPeakDerOn'][1]
 				</script>  
 				<td id="derOnMinVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltLocPeak").innerHTML = allOutputData['minVoltsPeakDerOn'][0]
+					gebi("derOnMinVoltLocPeak").textContent = allOutputData['minVoltsPeakDerOn'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>On</td> <td>Min</td> 
 				<td id="derOnMaxVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltValMin").innerHTML = allOutputData['maxVoltsMinDerOn'][1]
+					gebi("derOnMaxVoltValMin").textContent = allOutputData['maxVoltsMinDerOn'][1]
 				</script>  
 				<td id="derOnMaxVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMaxVoltLocMin").innerHTML = allOutputData['maxVoltsMinDerOn'][0]
+					gebi("derOnMaxVoltLocMin").textContent = allOutputData['maxVoltsMinDerOn'][0]
 				</script>  
 				<td id="derOnMinVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltValMin").innerHTML = allOutputData['minVoltsMinDerOn'][1]
+					gebi("derOnMinVoltValMin").textContent = allOutputData['minVoltsMinDerOn'][1]
 				</script>  
 				<td id="derOnMinVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOnMinVoltLocMin").innerHTML = allOutputData['minVoltsMinDerOn'][0]
+					gebi("derOnMinVoltLocMin").textContent = allOutputData['minVoltsMinDerOn'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>Off</td> <td>Peak</td> 
 				<td id="derOffMaxVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltValPeak").innerHTML = allOutputData['maxVoltsPeakDerOff'][1]
+					gebi("derOffMaxVoltValPeak").textContent = allOutputData['maxVoltsPeakDerOff'][1]
 				</script>  
 				<td id="derOffMaxVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltLocPeak").innerHTML = allOutputData['maxVoltsPeakDerOff'][0]
+					gebi("derOffMaxVoltLocPeak").textContent = allOutputData['maxVoltsPeakDerOff'][0]
 				</script>  
 				<td id="derOffMinVoltValPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltValPeak").innerHTML = allOutputData['minVoltsPeakDerOff'][1]
+					gebi("derOffMinVoltValPeak").textContent = allOutputData['minVoltsPeakDerOff'][1]
 				</script>  
 				<td id="derOffMinVoltLocPeak"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltLocPeak").innerHTML = allOutputData['minVoltsPeakDerOff'][0]
+					gebi("derOffMinVoltLocPeak").textContent = allOutputData['minVoltsPeakDerOff'][0]
 				</script> 
 			</tr>
 			<tr> 
 				<td>Off</td> <td>Min</td> 
 				<td id="derOffMaxVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltValMin").innerHTML = allOutputData['maxVoltsMinDerOff'][1]
+					gebi("derOffMaxVoltValMin").textContent = allOutputData['maxVoltsMinDerOff'][1]
 				</script>  
 				<td id="derOffMaxVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMaxVoltLocMin").innerHTML = allOutputData['maxVoltsMinDerOff'][0]
+					gebi("derOffMaxVoltLocMin").textContent = allOutputData['maxVoltsMinDerOff'][0]
 				</script>  
 				<td id="derOffMinVoltValMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltValMin").innerHTML = allOutputData['minVoltsMinDerOff'][1]
+					gebi("derOffMinVoltValMin").textContent = allOutputData['minVoltsMinDerOff'][1]
 				</script>  
 				<td id="derOffMinVoltLocMin"></td>
 				<script type="text/javascript">
-					gebi("derOffMinVoltLocMin").innerHTML = allOutputData['minVoltsMinDerOff'][0]
+					gebi("derOffMinVoltLocMin").textContent = allOutputData['minVoltsMinDerOff'][0]
 				</script> 
 			</tr>
 			</table>
@@ -422,71 +567,59 @@
 				<td>Peak</td> 
 				<td id="flickerValPeak"></td>
 				<script type="text/javascript">
-					gebi("flickerValPeak").innerHTML = allOutputData['maxFlickerPeak'][1].toFixed(2)
+					gebi("flickerValPeak").textContent = allOutputData['maxFlickerPeak'][1].toFixed(2)
 				</script>
 				<td id="flickerLocPeak"></td> 
 				<script type="text/javascript">
-					gebi("flickerLocPeak").innerHTML = allOutputData['maxFlickerPeak'][0]
+					gebi("flickerLocPeak").textContent = allOutputData['maxFlickerPeak'][0]
 				</script>
 			</tr>
 			<tr> 
 				<td>Min</td> 
 				<td id="flickerValMin"></td> 
 				<script type="text/javascript">
-					gebi("flickerValMin").innerHTML = allOutputData['maxFlickerMin'][1].toFixed(2)
+					gebi("flickerValMin").textContent = allOutputData['maxFlickerMin'][1].toFixed(2)
 				</script>
 				<td id="flickerLocMin"></td> 
 				<script type="text/javascript">
-					gebi("flickerLocMin").innerHTML = allOutputData['maxFlickerMin'][0]
+					gebi("flickerLocMin").textContent = allOutputData['maxFlickerMin'][0]
 				</script>
 			</tr>
 			</table>
 		</div>
 
-		<p class="reportTitle" style="page-break-before:always">Voltage Values</p>
+		<p class="reportTitle" style="page-break-before:always">Voltage Values by Phase or Leg</p>
 		<div class="content tableContainer">
 			<table class="sortable" id="voltageViolations">
 			<thead><tr> <th>Location</th> <th>Nominal Voltage</th> <th>Voltage Value</th> <th>&percnt; Change</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var voltageViolations = allOutputData['voltageViolations'];
-				var content = ''; var totalContent = '';
-
-				for (var i = 0; i<voltageViolations.length; i++) {
-					content = '<td>' + voltageViolations[i][0] + '</td><td>' + 
-					voltageViolations[i][1].toFixed(2) + '</td><td>' + 
-					voltageViolations[i][2].toFixed(2) + '</td><td>' + 
-					voltageViolations[i][3].toFixed(2) + '&percnt;</td><td>' + 
-					voltageViolations[i][4] + '</td>';
-					if (voltageViolations[i][5] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
+				// Add a row of text cells to the body of the table with this id, in red when flagged.
+				function addRow(tableId, cells, red) {
+					var table = gebi(tableId)
+					var row = (table.tBodies[0] || table.createTBody()).insertRow()
+					if (red) row.style.color = 'red'
+					cells.forEach(function(cell) { row.insertCell().textContent = cell })
 				}
-				gebi("voltageViolations").innerHTML += totalContent;
+				allOutputData['voltageViolations'].forEach(function(v) {
+					addRow('voltageViolations', [v[0], v[1].toFixed(2), v[2].toFixed(2), v[3].toFixed(2) + '%', v[4]], v[5])
+				})
 			</script> 
 			
 			<span style="color: red">Voltage values non-compliant with ANSI C84.1 Range A Service voltages are displayed in red</span>
 		</div>
 
-		<p class="reportTitle" style="page-break-before:always">Voltage Flicker when DER is turned off</p>
+		<p class="reportTitle" style="page-break-before:always">Voltage Flicker by Phase or Leg when DER is turned off</p>
 		<div class="content tableContainer">
 			<table class="sortable" id="flickerViolations">
 			<thead>	<tr> <th>Location</th> <th>Voltage Flicker</th> <th>Load Condition</th> </tr> </thead>
 			</table>
 			<script type="text/javascript">
-				var flickerViolations = allOutputData['flickerViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<flickerViolations.length; i++) {
-					content = '<td>' + flickerViolations[i][0] + '</td><td>' + flickerViolations[i][1].toFixed(2) + '&percnt;</td><td>' + flickerViolations[i][2] + '</td>';
-					if (flickerViolations[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("flickerViolations").innerHTML += totalContent;
+				allOutputData['flickerViolations'].forEach(function(v) {
+					addRow('flickerViolations', [v[0], v[1].toFixed(2) + '%', v[2]], v[3])
+				})
 			</script> 
-			<span style="color: red">Voltage flicker values greater or equal to the input flicker threshold are displayed in red</span>
+			<span style="color: red">Voltage flicker values, positive or negative, whose size is greater than or equal to the input flicker threshold are displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Line Loading</p>
@@ -495,16 +628,9 @@
 			<thead><tr> <th>Location</th> <th>Line Load (&percnt; rating)</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var thermalViolations = allOutputData['thermalViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<thermalViolations.length; i++) {
-					content = '<td>' + thermalViolations[i][0] + '</td><td>' + thermalViolations[i][1].toFixed(2) + '&percnt;</td><td>' + thermalViolations[i][2] + '</td>';
-					if (thermalViolations[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("thermalViolations").innerHTML += totalContent;
+				allOutputData['thermalViolations'].forEach(function(v) {
+					addRow('thermalViolations', [v[0], v[1].toFixed(2) + '%', v[2]], v[3])
+				})
 			</script> 
 			<span style="color: red">Line loading values greater or equal to the input threshold are displayed in red</span>
 		</div>
@@ -515,47 +641,42 @@
 			<thead><tr> <th>Location</th> <th>Power</th> <th>DER Status</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var reversePowerFlow = allOutputData['reversePowerFlow'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<reversePowerFlow.length; i++) {
-					content = '<td>' + reversePowerFlow[i][0] + '</td><td>' + 
-						reversePowerFlow[i][1].toFixed(2) + '</td><td>' + 
-						reversePowerFlow[i][2] + '</td>';
-					if (reversePowerFlow[i][3] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content
-				}
-				gebi("reversePowerFlow").innerHTML += totalContent;
+				allOutputData['reversePowerFlow'].forEach(function(v) {
+					addRow('reversePowerFlow', [v[0], v[1].toFixed(2), v[2]], v[3])
+				})
 			</script> 
 			<span style="color: red">Reverse power flow violations displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Tap Changes</p>
 		<div class="content tableContainer">
+			{% if allOutputDataDict.fixedTaps %}
+			<p>DER Off shows the tap positions the regulator would select independently. For each load, the power flow, flicker and fault calculations keep the DER On taps fixed to represent the instant the DER trips.</p>
+			{% endif %}
 			<table class="sortable" id="tapChanges">
 			<thead><tr> <th>Load Condition</th> <th>Location</th> <th>Tap Position DER On</th> <th>Tap Position DER Off</th> <th>Difference</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var tapViolations = allOutputData['tapViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<tapViolations.length; i++) {
-					content = '<td>' + tapViolations[i][0] + '</td><td>' + tapViolations[i][1] + 
-					'</td><td>' + tapViolations[i][2] + '</td><td>' + tapViolations[i][3] + 
-					'</td><td>' + tapViolations[i][4] + '</td>';
-					if (tapViolations[i][5] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("tapChanges").innerHTML += totalContent;
+				allOutputData['tapViolations'].forEach(function(v) {
+					addRow('tapChanges', [v[0], v[1], v[2], v[3], v[4]], v[5])
+				})
 			</script> 
 			<span style="color: red">Tap change differences greater or equal to the input max tap change difference are displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Short Circuit Analysis</p>
 		<div class="content tableContainer">
-			
+			{% if allOutputDataDict.omittedFaults %}
+			<p><strong>Unavailable fault and grounding results</strong> &mdash; {{ allOutputDataDict.omittedFaults | join(' / ') }}. OpenDSS could not solve both DER states for these faults.</p>
+			{% endif %}
+			<p>The tables show the highest phase current in amps during a fault to ground on one phase (SLG) or all phases (TLG) at the POI. The inverter limits the DER contribution to 1.2 times its current at nominal voltage.
+			{% if allOutputDataDict.sourceImpedance %}
+			{% set z = allOutputDataDict.sourceImpedance %}
+			The {{ 'grid-forming' if allOutputDataDict.island else 'substation' }} source uses R1 = {{ z[0] }} Ω, X1 = {{ z[1] }} Ω, R0 = {{ z[2] }} Ω and X0 = {{ z[3] }} Ω.
+			{% else %}
+			The ideal substation source can overstate fault currents.
+			{% endif %}
+			</p>
 			<p>DER Breaker Fault Current</p>
 			<table class="sortable" id="faultBreaker">
 			<thead><tr>
@@ -567,17 +688,9 @@
 			</tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultBreaker = allOutputData['faultBreaker'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultBreaker.length; i++) {
-					content = '<td>' + faultBreaker[i][0] + '</td><td>' + 
-						faultBreaker[i][1] + '</td><td>' + faultBreaker[i][2].toFixed(2) + 
-						'</td><td>' + faultBreaker[i][3].toFixed(2) + '</td><td>' + 
-						faultBreaker[i][4].toFixed(2) + '</td>';
-					content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultBreaker").innerHTML += totalContent;
+				allOutputData['faultBreaker'].forEach(function(v) {
+					addRow('faultBreaker', [v[0], v[1], v[2].toFixed(2), v[3].toFixed(2), v[4].toFixed(2)])
+				})
 			</script>
 		</div>
 		<div class="content tableContainer">
@@ -592,68 +705,36 @@
 			</tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultStepUp = allOutputData['faultStepUp'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultStepUp.length; i++) {
-					content = '<td>' + faultStepUp[i][0] + '</td><td>' + 
-						faultStepUp[i][1] + '</td><td>' + faultStepUp[i][2].toFixed(2) + 
-						'</td><td>' + faultStepUp[i][3].toFixed(2) + '</td><td>' + 
-						faultStepUp[i][4].toFixed(2) + '</td>';
-					content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultStepUp").innerHTML += totalContent;
+				allOutputData['faultStepUp'].forEach(function(v) {
+					addRow('faultStepUp', [v[0], v[1], v[2].toFixed(2), v[3].toFixed(2), v[4].toFixed(2)])
+				})
 			</script> 
 		</div>
 
-		<p class="reportTitle" style="page-break-before:always">Fault Current Violations with DER On</p>
+		<p class="reportTitle" style="page-break-before:always">Fault Current Violations</p>
 		<div class="content tableContainer">
+			<p>Each link's highest phase current, in amps, during each fault at the POI, with the DER off and on, and the change the DER makes as a percentage of the current with it off. A current below 0.01 A counts as none.</p>
 			<table class="sortable" id="faultCurrentViolations">
-			<thead><tr> <th>Load Condition</th> <th>Fault Location</th> <th>Fault Type</th> <th>Measurement Location</th> <th>Pre-fault Current</th> <th>Post-fault Current</th> <th>&percnt; Change</th> </tr></thead>
+			<thead><tr> <th>Load Condition</th> <th>Fault Location</th> <th>Fault Type</th> <th>Measurement Location</th> <th>Fault Current DER Off</th> <th>Fault Current DER On</th> <th>&percnt; Change</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultCurrentViolations=allOutputData['faultCurrentViolations'];
-				var content = ''; var totalContent = '';
-				for (var i = 0; i<faultCurrentViolations.length; i++) {
-					content = '<td>' + faultCurrentViolations[i][0] + '</td><td>' +
-						faultCurrentViolations[i][1] + '</td><td>' +
-						faultCurrentViolations[i][2] + '</td><td>' + 
-						faultCurrentViolations[i][3] + '</td><td>' + 
-						faultCurrentViolations[i][4].toFixed(2) + '</td><td>' + 
-						faultCurrentViolations[i][5].toFixed(2) + '</td><td>' + 
-						faultCurrentViolations[i][6].toFixed(2) + '</td>';
-					if (faultCurrentViolations[i][7] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultCurrentViolations").innerHTML += totalContent;
+				allOutputData['faultCurrentViolations'].forEach(function(v) {
+					addRow('faultCurrentViolations', [v[0], v[1], v[2], v[3], v[4].toFixed(2), v[5].toFixed(2), v[6].toFixed(2)], v[7])
+				})
 			</script> 
-			<span style="color: red">Fault current differences as a percent of the pre-fault current that are greater than or equal to the input threshold are displayed in red</span>
+			<span style="color: red">Fault current changes as a percent of the current with the DER off that are greater than or equal to the input threshold are displayed in red</span>
 		</div>
 
 		<p class="reportTitle" style="page-break-before:always">Effective Grounding Screening</p>
 		<div class="content tableContainer">
-			<p>Line to Ground Fault at the POI</p>
+			<p>{% if allOutputDataDict.island %}The grid-forming equivalent remains connected throughout each fault. Its impedance and grounding assumptions determine the island results.{% else %}The substation stays connected throughout the fault.{% endif %} A single-phase POI has no unfaulted phase to screen. When all phases are faulted, the residual voltage cannot establish effective grounding.</p>
 			<table class="sortable" id="faultPOIVolts">
 			<thead><tr> <th>DER Status</th> <th>Fault Location</th> <th>Fault Type</th> <th>Pre-fault Voltage</th> <th>Post-fault Voltage</th> <th>Post-fault Percent</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
-				var faultPOIVolts=allOutputData['faultPOIVolts'];
-				var content = ''; var totalContent ='';
-				for (var i = 0; i<faultPOIVolts.length; i++) {
-					content = '<td>' + faultPOIVolts[i][0] + '</td><td>' +
-						faultPOIVolts[i][1] + '</td><td>' + 
-						faultPOIVolts[i][2] + '</td><td>' + 
-						faultPOIVolts[i][3].toFixed(2) + '</td><td>' + 
-						faultPOIVolts[i][4].toFixed(2) + '</td><td>' + 
-						faultPOIVolts[i][5].toFixed(2) + '</td>';
-					if (faultPOIVolts[i][6] == true)
-						content = '<tr style=\"color: red\">' + content + '</tr>';
-					else content = '<tr>' + content + '</tr>';
-					totalContent += content;
-				}
-				gebi("faultPOIVolts").innerHTML += totalContent;
+				allOutputData['faultPOIVolts'].forEach(function(v) {
+					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5] === null ? 'N/A' : v[5].toFixed(2)], v[6])
+				})
 			</script> 
 			<span style="color: red">Post-fault voltage  values as a percent of the pre-fault voltage that are greater than or equal to the input threshold are displayed in red</span>
 		</div>

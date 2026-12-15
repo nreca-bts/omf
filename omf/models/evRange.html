@@ -32,12 +32,12 @@
     <div id="input" class="content">
         <form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
             <div class="shortInput">
-				<label>Model Type <a href="/docs/" target="_blank">Help?</a></label>
+				<label>Model Type <a href="/docs/Models-~-evRange" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
             <div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required" readonly>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
             <div class="shortInput ">
 				<label>Created</label>
@@ -49,16 +49,16 @@
 			</div>
             <div class="shortInput">
                 <label>EV Range Radius (miles)</label>
-                <input id="initialRangeMiles" name="initialRangeMiles" type="number" value="{{allInputDataDict.initialRangeMiles}}" min="0">
+                <input id="initialRangeMiles" name="initialRangeMiles" type="number" value="{{allInputDataDict.initialRangeMiles}}" min="0" step="any" required>
             </div>
             <div class="shortInput">
                 <label>Refresh Cached Results</label>
-                <input type="checkbox" id="refreshCachedResults" name="refreshCachedResults" value="true" {% if allInputDataDict.refreshCachedResults %}checked{% endif %}>
+                <input type="checkbox" id="refreshCachedResults" name="refreshCachedResults" value="true" {% if allInputDataDict.get('refreshCachedResults', '')|lower in ['true','on','1'] %}checked{% endif %}>
             </div>
             {% if modelStatus == 'finished' %}
             <div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" value={{allInputDataDict.runTime}} id="runTime" name="runTime" readonly/>
+				<input type="text" value="{{allInputDataDict.runTime}}" id="runTime" name="runTime" readonly/>
 			</div>
 			{% endif %}
             {{ omfModelButtons }}
@@ -69,6 +69,7 @@
     <div id="output">
         <p class="reportTitle">EV Range Map</p>
         <div class="modifiedTightContent">
+            <p style="padding: 12px">{{ allOutputDataDict.cache_message }} Stations: {{ allOutputDataDict.fuel_stations|length }} · {{ allOutputDataDict.initial_range_miles }} miles straight-line range</p>
             <div id="outputMap" style="height: 800px; border-radius: 8px;"></div>
         </div>
         {{ rawOutputFiles }}
@@ -82,24 +83,32 @@
         const streetsLayer = L.esri.basemapLayer("Streets");
         streetsLayer.addTo(map);
         
-        let currentRangeMiles = allOutputData.initial_range_miles;
 
-        // Marker cluster group for individual stations.
-        const markerCluster = L.markerClusterGroup({
-            disableClusteringAtZoom: 12
-        });
-
-        // Simple markers.
-        allOutputData.fuel_stations.forEach(station => {
+        // Markers at identical coordinates cover each other even at maximum zoom.
+        const markerCluster = L.markerClusterGroup({disableClusteringAtZoom: 12});
+        const locations = new Map();
+        for (const station of allOutputData.fuel_stations) {
             const lat = parseFloat(station.latitude);
             const lon = parseFloat(station.longitude);
-            if (!isNaN(lat) && !isNaN(lon)) {
-                const marker = L.marker([lat, lon]);
-                const popupText = `<strong>${station.station_name || "Unknown"}</strong><br>${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`;
-                marker.bindPopup(popupText);
-                markerCluster.addLayer(marker);
-            }
-        });
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            const key = lat + "," + lon;
+            if (!locations.has(key)) locations.set(key, {lat, lon, stations: []});
+            locations.get(key).stations.push(station);
+        }
+        const decode = s => new DOMParser().parseFromString(s, "text/html").documentElement.textContent;
+        for (const {lat, lon, stations} of locations.values()) {
+            const marker = L.marker([lat, lon]);
+            marker.bindPopup(() => {
+                const popup = document.createElement("div");
+                for (const station of stations) {
+                    const row = popup.appendChild(document.createElement("p"));
+                    row.appendChild(document.createElement("strong")).textContent = decode(station.station_name || "Unknown");
+                    row.append(document.createElement("br"), decode(`${station.street_address || "Unknown Address"} ${station.city || "Unknown City"}, ${station.state || "Unknown State"}`));
+                }
+                return popup;
+            }, {maxHeight: 300});
+            markerCluster.addLayer(marker);
+        }
         markerCluster.addTo(map);
 
         // Coverage polygon overlay, if available.

@@ -1,44 +1,32 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-		<!--  Macro for direct file upload usage:
-		file_upload('fileInputID', 'userFileDisplayNameID', 'userFileDisplayNameID')
-		line 1: input for the actual file. There should be no value in inputDict that matches this one.
-		line 2: button for file upload, thats it.
-		line 3: the name of the file the user is using/inputting in. We wanna save this for display. Originally its set as the default.
-		line 4: This is hidden. This is the name of the file we want always = .csv name <- default noutageng convention 
-	-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
 </head>
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<!-- Required Inputs -->
 			<div class="shortInput">
-				<label>Model Type <a href="/docs/Dev-~-How-to-Create-Your-First-Model-Type#start-with-the-modelskeleton" target="_blank">Help?</a></label>
+				<label>Model Type <a href="/docs/Models-~-newResDist" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
 			<div class="shortInput">
 				<label>User</label>
-				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}"readonly/>
+				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Created</label>
-				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}"readonly/>
+				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}"readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			<!-- Model Specific Inputs -->
 			<div class="wideInput">
@@ -51,12 +39,12 @@
 				<input type="hidden" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}"> <!--HACK:pass feeder name back and forth to backend.-->
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Outage Data Input File <span class="classic">Upload a .csv file of outage data. Format can be found in the wiki page</span></label>
-				<div>{{ file_upload('outageDataFile', 'outageUIDisplay', 'outageDataFileName') }}</div>
+				<label class="tooltip">Outage history (.csv) <span class="classic">One event per row. Include component_name, component_type and cause_of_outage.</span></label>
+				{{ file_chooser('outageDataFile', 'outageUIDisplay', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			 <div class="shortInput">
-				<label class="tooltip">Critical Loads<span class="classic">Load IDs that indicate which loads are deemed as critical.</span></label>
-				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads}}" pattern="^(|([\w\d_-]+)(,[\w\d_-]+)*)$">
+				<label class="tooltip">Critical Loads<span class="classic">Comma-separated load names to flag when a line outage interrupts them.</span></label>
+				<input type="text" id="criticalLoads" name="criticalLoads" value="{{allInputDataDict.criticalLoads | e}}">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Specs</p>
@@ -64,42 +52,58 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Undergrounding Line Unit Cost ($/ft)<span class="classic">The cost of moving a line underground in units $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('lineFixedCost')">
+				<input type="text" id="undergroundLineCost" name="undergroundLineCost" value="{{allInputDataDict.undergroundLineCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Recloser Cost ($)<span class="classic">The cost of adding a recloser.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="recloserCost" name="recloserCost" value="{{allInputDataDict.recloserCost}}" pattern="^\d+\.?\d*?$">
+				<input type="text" id="recloserCost" name="recloserCost" value="{{allInputDataDict.recloserCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Vegetation Clearance Cost ($/ft)<span class="classic">The cost of vegetation clearance in $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('hardeningFixedCost')">
+				<input type="text" id="vegetationClearanceCost" name="vegetationClearanceCost" value="{{allInputDataDict.vegetationClearanceCost}}" pattern="^\d+\.?\d*?$" required>
 			</div>
-			<div class="shortInput">
-				<label class="tooltip">DG Unit Cost ($/MW)<span class="classic">The cost of adding distributed generation to a generator in $/ft.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost}}" pattern="^\d+\.?\d*?$" onkeypress="blankOutConnectedElement('dgFixedCost')">
-			</div>
-			<div class="shortInput">
-				<label class="tooltip">Max DG Per Generator (MW)<span class="classic">The maximum DG capacity that a generator supports in MW.  Insert an integer or decimal value.</span></label>
-				<input type="text" id="maxDGPerGenerator" name="maxDGPerGenerator" value="{{allInputDataDict.maxDGPerGenerator}}" pattern="^\d+\.?\d*?$">
-			</div>
+			<!-- Retain saved prototype inputs without offering unused controls. -->
+			<input type="hidden" id="dgUnitCost" name="dgUnitCost" value="{{allInputDataDict.dgUnitCost | e}}">
+			<input type="hidden" id="maxDGPerGenerator" name="maxDGPerGenerator" value="{{allInputDataDict.maxDGPerGenerator | e}}">
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
 	{% if modelStatus == 'finished' %}
-	<div>
-			<p class="reportTitle" style="page-break-before:always">Hosting Capacity Map</p>
-		<div id="hostingCapacityMap" class="tightContent"></div>
-		<script>
-			var mapContent = allOutputData["hostingCapacityMap"]
-			var iframe = document.createElement('iframe');
-			iframe.style = 'width:1000px; height:800px; border-radius:8px;'
-			document.getElementById('hostingCapacityMap').appendChild(iframe);
-			iframe.contentWindow.document.open();
-			iframe.contentWindow.document.write(mapContent);
-			iframe.contentWindow.document.close();
-		</script>
+	<p class="reportTitle">Outage screening</p>
+	<div class="tightContent" style="overflow-x:auto">
+		{% set report = allOutputDataDict %}
+		{% if report.outages is defined %}
+		<p>OpenDSS solved {{ report.solvedEvents }} of {{ report.outages | length }} events on {{ report.solvedLines }} distinct lines.
+			{% if report.solvedLines %}Download <b>outage_cases.zip</b> below for the circuit and voltages for each case.{% endif %}</p>
+		<p>Each line outage starts from the original feeder. Costs are alternatives for the recorded cause. Repeated faults on a line share one power flow.</p>
+		{% else %}
+		<p>This saved result covers only the first outage. Run again to screen the complete file.</p>
+		{% endif %}
+		<table class="clean">
+			<thead><tr><th>Event</th><th>Component</th><th>Cause</th><th>Case</th><th>Interrupted loads</th>
+				<th>Critical loads interrupted</th><th>Length (ft)</th><th>Mitigation estimates</th></tr></thead>
+			<tbody>
+			{% for outage in report.outages | default([report]) %}
+			{% set costs = outage.mitigation_costs %}
+			<tr>
+				<td>{{ (outage.outageId or loop.index) | e }}</td>
+				<td>{{ outage.component | e }}<br>{{ outage.componentType | e }}</td>
+				<td>{{ outage.cause | e }}</td>
+				<td>{{ outage.case | default('Solved') if outage.outageSolved else 'No matching line' }}</td>
+				<td>{{ outage.interruptedLoads | default('—') }}</td>
+				<td>{{ (outage.interruptedCritical | join(', ') or 'None') | e if outage.interruptedCritical is defined else '—' }}</td>
+				<td>{{ "{:,.2f}".format(costs.length_ft) if costs.length_ft is not none else '—' }}</td>
+				<td>{% for item in costs['items'] %}
+					{{ item.mitigation_id | replace('_', ' ') | capitalize }}
+					{{ "${:,.2f}".format(item.cost) if item.cost is not none else 'Unavailable' }}<br>
+				{% else %}No matching rule{% endfor %}</td>
+			</tr>
+			{% endfor %}
+			</tbody>
+		</table>
 	</div>
+	<div>
 		{{ rawOutputFiles }}
 	</div>
 	{% endif %}

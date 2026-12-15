@@ -26,7 +26,7 @@ def inputDictFor(modelDir):
 		"simStepUnits": "seconds",
 		"simEntryStep": "100",
 		"feederName1": dss_fn[-4], # this is the .omd file (used by distnetviz.html and web.saveFeeder)
-		"circuitFileNameDSS": dss_fn, # this is the .dss file (used by distText.html and web.saveFile)
+		"circuitFileNameDSS": dss_fn, # this is the .dss file
 		"loadPVFileName": pv_fn,
 		"loadPVFileContent": contentOf(modelDir, pv_fn),
 		"breakpointsFileName":bp_fn,
@@ -44,13 +44,13 @@ def inputDictFor(modelDir):
 		"hackStart": "250",
 		"hackEnd": "650",
 		"hackPercent": "50",
-		"defenseAgentNames": "policy_ieee37_oscillation_sample,policy_ieee37_unbalance_sample"
+		"defenseAgent": "None",
+		"defenseAgentNames": cyberInverters._POLICY
 	}
 	return inputDict
 
 # TODO: Figure out why the file names aren't resolving correctly. Should we hard-code cases/filenames?
 # TODO: Why on earth is the simulation time vs attack start and end times failing assertions?
-# TODO: Why aren't the pycigarOutput directories being created?
 # Open Question: should any of this be integrated into defaults for cyberInverters.new() or cyberInverters.work()?
 
 thisPath = os.path.dirname(os.path.abspath(__file__))
@@ -62,14 +62,7 @@ for modelDir in dirs:
 	try: 
 		# Convert DSS file to OMD.
 		dssConvert.dssToOmd(os.path.join(modelDir, defaultInputs["feederName1"]),os.path.join(modelDir, defaultInputs["feederName1"]))
-		# Move in default files and empty results folders.
-		os.mkdir(pJoin(modelDir,"PyCIGAR_inputs"))
-		os.mkdir(pJoin(modelDir,"pycigarOutput"))
-		for name in defaultInputs['defenseAgentNames'].split(','):
-			shutil.copytree(
-				pJoin(__neoMetaModel__._omfDir, "static", "testFiles", "pyCIGAR", name),
-				pJoin(modelDir, "pycigarOutput", name)
-			)
+		# cyberInverters.work creates the run directories and prepares any selected policy.
 		# Generate .dss file from .omd so we can open text editor right out of the gate.
 		with open(f'{modelDir}/{defaultInputs["feederName1"]}.omd', 'r') as omdFile:
 			omd = json.load(omdFile)

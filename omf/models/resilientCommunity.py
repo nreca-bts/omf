@@ -16,19 +16,20 @@ import numpy as np
 import json
 import math
 import pandas as pd
-from shapely.geometry import Polygon, Point, mapping
+from shapely.geometry import Polygon, Point, mapping, shape
 import networkx as nx
 import time
 from collections import OrderedDict
 
 # OMF imports
-from omf import geo
+from omf.solvers import geo
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 from omf.solvers.opendss import *
-from omf.comms import *
+from omf.solvers.comms import *
 from omf.solvers.opendss.dssConvert import *
+from omf.solvers.opendss.dssConvert import _windingEnds
 from omf.solvers.opendss.dssConvert import _dssToOmd_toBeTested as dssToOmd
 from omf.solvers.opendss.dssConvert import _evilDssTreeToGldTree_toBeTested as evilDssTreeToGldTree
 from omf.solvers.opendss.dssConvert import _treeToDss_toBeTested as treeToDss
@@ -61,7 +62,7 @@ def retrieveCensusNRI():
 		# create geojson from datafiles
 		with shapefile.Reader(shp=BytesIO(z.read(shpPath)), dbf=BytesIO(z.read(dbfPath)), prj=BytesIO(z.read(prjPath))) as shp:
 			geojson_data = shp.__geo_interface__
-			outfile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
+			outfile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
 			with open(outfile, 'w') as f:
 				json.dump(geojson_data, f,indent=4)
 				return outfile
@@ -73,8 +74,8 @@ def stripDownCensusNRI(properties2Keep):
 	''' Strips down census NRI data from 8.6 GB file, creating a json file with tractFIPS as keys and only the properties for each tract in properties2Keep
 		Data Dictionary for choosing properties: https://hazards.fema.gov/nri/Content/StaticDocuments/DataDownload/NRIDataDictionary.csv
 	'''
-	infile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
-	outfile = infile.replace('2023','2023_properties_by_tractFIPS')
+	infile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
+	outfile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-by-census-tract.json')
 	with open(infile) as f:
 		geoJsonData = json.load(f)
 	propsByTractFIPS = {}
@@ -205,7 +206,7 @@ def cacheZillowData(pathToOmd, pathToLoad):
 				time.sleep(30)
 				zillowJson = get_zillowListings(lat, long)
 				zillowDict[blockgroup] = zillowJson
-	with open('/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/zillowOutput.json', 'w') as f:
+	with open(pJoin(os.path.dirname(pathToLoad), 'zillow-output.json'), 'w') as f:
 		json.dump(zillowDict, f)
 ############################## End Zillow Code ##############################
 
@@ -297,10 +298,10 @@ def testRunCalculations():
 	"""
 	Perform test run calculations processing for the resilient community model.
 	"""
-	pathToOmd = "C:/Users/louis/NRECA/omf/omf/static/testFiles/resilientCommunity/ieee37_LBL_simplified.omd"
-	modelDir = "C:/Users/louis/NRECA/omf/omf/static/testFiles/resilientCommunity"
-	feederName = "ieee37_LBL_simplified"
-	custInfoPath = pJoin(omf.omfDir,'static','testFiles','resilientCommunity','restorationLoads.csv')
+	modelDir = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community')
+	feederName = 'ieee-37-pv-storage'
+	pathToOmd = pJoin(modelDir, feederName + '.omd')
+	custInfoPath = pJoin(modelDir, 'ieee-37-residential-customers.csv')
 	avgPeakDemand = 1
 	equipmentList = ['lines', 'transformers', 'fuses']
 	oipInputDict = {'oip_poverty':1, 'oip_employed':1, 'oip_income':1}
@@ -335,7 +336,7 @@ def runCalculations(modelDir, pathToOmd, custInfoPath, avgPeakDemand, equipmentL
 	# Section code
 	sectionsDict, distanceDict, totalSections = runSections(pathToOmd, omd)
 	# create loadDicts
-	custInfoDF = pd.read_csv(custInfoPath)
+	custInfoDF = pd.read_csv(custInfoPath, dtype=str, keep_default_na=False)
 	restrictToResidential = useOipCustVars(oipInputDict)
 	loadDict, loadCoordsDict = makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential)
 	# create blockgroupDicts with Outage Impact Metric (OIP) for each blockgroup and provide messages about what variables had to be removed from the analysis
@@ -384,212 +385,92 @@ def all_vals(obj):
 #================================================== !!! END CURRENTLY UNUSED !!! ==================================================
 
 ############################## Sections Code ##################################
-def runSections(pathToOmd, omd):
-	#omd = json.load(open(omdFilePath))
-	#dssTree = omdToTree(omdFilePath)
-	"""
-	Run the sections workflow and return its results.
-	"""
-	G = createGraph(pathToOmd)
-	disconnected_nodes = [node for node in G.nodes if G.degree[node] == 0]
-	# add data to nodes
-	for ob in omd.get('tree', {}).values():
-		node = ob.get('name', '')
-		if node in G.nodes:
-			G.nodes[node].update(ob)
-		else:
-			G.add_node(node, **ob)
-		# Add edge data from OMD to the graph, setting weight to 0 for all edges
+_FEET_PER_UNIT = {'ft': 1, 'kft': 1000, 'mi': 5280, 'in': 1 / 12, 'm': 1 / 0.3048,
+	'km': 1000 / 0.3048, 'cm': 0.01 / 0.3048, 'mm': 0.001 / 0.3048, 'none': 1, '': 1}
+
+
+def _enabled(ob):
+	return str(ob.get('enabled', '')).strip().lower() not in ('n', 'no', 'f', 'false', '0')
+
+
+def _sectionGraph(omd):
+	graph = nx.MultiDiGraph()
+	for key, ob in omd.get('tree', {}).items():
+		if not _enabled(ob):
+			continue
 		if 'from' in ob and 'to' in ob:
-			if ob.get('enabled') == 'n':
-				G.remove_edge(ob['from'], ob['to'])
-			elif not G.has_edge(ob['from'], ob['to']):
-				length = float(ob.get('length', 0))
-				name = ob.get('name', '')
-				G[ob['from']][ob['to']]['name'] = name
-				G.add_edge(ob['from'], ob['to'], weight=int(length))
-			else:
-				length = float(ob.get('length', 0))
-				name = ob.get('name', '')
-				# conversion to float then int because the string '0.01' for example can't be converted straight into the int 0
-				G[ob['from']][ob['to']]['weight'] = int(length)
-	# Create edges based on parent relationships
-	for node, data in G.nodes(data=True):
-		if "parent" in data:
-			parent = data["parent"]
-			if parent not in G.nodes:
-				G.add_node(parent)  # Add the parent node if it doesn't exist
-			if not G.has_edge(parent, node):
-				G.add_edge(parent, node, weight=0)  # Add an edge with a default weight
-				#print(f"Edge created between parent '{parent}' and node '{node}'.")
-	# Identify edges with switches
-	from_to_tuples_with_switch = [
-		(entry.get("from"), entry.get("to"))
-		for entry in omd.get('tree', {}).values()
-		if str(entry.get("switch")).lower() in ["y","yes","t","true"] and str(entry.get("enabled")).lower() not in ["n","no","f","false"] and "from" in entry and "to" in entry
-	]
-	for i in from_to_tuples_with_switch:
-		G[i[0]][i[1]]['switch'] = True
-	# Remove disconnected nodes
-	for node in list(nx.isolates(G)):
-		G.remove_node(node)
-	disconnected_nodes = [node for node in G.nodes if G.degree[node] == 0]
-	#print(len(disconnected_nodes))
-	sections = section_circuit(G)
-	distanceToSource = calculate_distances_to_source(G, 'source')
-	#print(distanceToSource)
-	# Combine sections into a dictionary
+			isSwitch = str(ob.get('switch', '')).strip().lower() in ('y', 'yes', 't', 'true', '1')
+			units = str(ob.get('units', 'ft')).lower()
+			if units not in _FEET_PER_UNIT:
+				raise ValueError(f'Unknown line length unit {units!r} on {ob.get("name", key)}.')
+			length = float(ob.get('length', 0)) * _FEET_PER_UNIT[units]
+			if not math.isfinite(length) or length < 0:
+				raise ValueError(f'Invalid line length on {ob.get("name", key)}.')
+			for terminal, _ in _windingEnds(ob)[1:]:
+				graph.add_edge(ob['from'], ob[terminal], key=key, weight=length, switch=isSwitch)
+		elif 'parent' in ob and 'name' in ob:
+			# OpenDSS names are unique only within an object class. A load can
+			# share a name with a bus elsewhere without connecting those buses.
+			node = (ob['object'], ob['name'])
+			if node == ('vsource', 'source'):
+				node = 'source'
+			graph.add_edge(ob['parent'], node, key=key, weight=0, switch=False)
+		elif ob.get('object') == 'bus':
+			graph.add_node(ob['name'])
+
+	# Orient radial connections away from the source, even across zero-length
+	# regulator banks. Parallel phases share a bus pair. Within a mesh there
+	# is no unique downstream side, so preserve the supplied orientation.
+	if 'source' in graph:
+		links = nx.Graph(graph)
+		hops = nx.single_source_shortest_path_length(links, 'source')
+		for a, b in nx.bridges(links, root='source'):
+			near, far = (a, b) if hops[a] < hops[b] else (b, a)
+			for key, data in list(graph.get_edge_data(far, near, default={}).items()):
+				graph.remove_edge(far, near, key)
+				graph.add_edge(near, far, key=key, **data)
+	return graph
+
+
+def runSections(pathToOmd, omd):
+	"""Find switch-bounded sections and load distances on the connected feeder."""
+	graph = _sectionGraph(omd)
+	if 'source' not in graph:
+		raise ValueError('Resilient Community requires a source named source.')
+	distanceToSource = calculate_distances_to_source(graph, 'source')
+	sections = section_circuit(graph.subgraph(distanceToSource))
 	sectionDict = {}
-	for section_number, nodes, edges in sections:  # Unpack section_number
-		for node in nodes:
-			sectionDict[node] = section_number
-		for edge in edges:
-			sectionDict[str(edge)] = section_number
+	for number, nodes, edges in sections:
+		sectionDict.update((node, number) for node in nodes)
+		sectionDict.update((str(edge), number) for edge in edges)
+	# Keep bare-name lookups for loads without a same-named bus.
+	for node in list(distanceToSource):
+		if isinstance(node, tuple) and node[0] == 'load':
+			sectionDict.setdefault(node[1], sectionDict[node])
+			distanceToSource.setdefault(node[1], distanceToSource[node])
 	return sectionDict, distanceToSource, len(sections)
 
+
 def section_circuit(graph):
-	"""
-	Perform section circuit processing for the resilient community model.
-	"""
-	visited_edges = set()  # Tracks visited edges
-	sections = []		  # List of finalized sections: [(section_number, nodes, edges)]
-	locked_nodes = {}
-	current_section = None # The current active section
-	section_counter = 0	# Counter for section numbering
-	def start_new_section(edge):
-		"""Start a new section with the given switch edge."""
-		nonlocal current_section, section_counter
-		section_nodes = set(edge)
-		section_edges = {edge}
-		current_section = (section_counter, section_nodes, section_edges)
-		start_node = str(edge[0])
-		if section_counter == 0:
-			section_counter += 1
-			current_section = (section_counter, section_nodes, section_edges)
-			locked_nodes.setdefault(start_node, section_counter)
-		else:
-			locked_nodes.setdefault(start_node, section_counter - 1)
-			section_counter+=1
-			current_section = (section_counter, section_nodes, section_edges)
-	def finalize_current_section():
-		"""Finalize the current active section."""
-		nonlocal current_section
-		if current_section:
-			section_number, section_nodes, section_edges = current_section
-			# Filter out locked nodes that belong to a different section
-			valid_nodes = set()
-			for node in section_nodes:
-				if node not in locked_nodes:
-					valid_nodes.add(node)  # Node is not locked, include in the section
-				elif locked_nodes[node] == section_number:
-					valid_nodes.add(node)  # Node is locked and in the correct section
-			# Finalize the current section with valid nodes and edges
-			sections.append((section_number, valid_nodes, section_edges))
-			# Clear the current section after finalizing
-			current_section = None
-	def traverse_from_node(start_node):
-		"""Explore all reachable nodes and edges for the current section."""
-		stack = [start_node]
-		deferred_switches = []  # Store switch edges to process later
-		while stack:
-			node = stack.pop()
-			for neighbor in graph.neighbors(node):
-				edge = (node, neighbor) if (node, neighbor) in graph.edges else (neighbor, node)
-				if edge in visited_edges or edge[::-1] in visited_edges:
-					continue  # Skip already visited edges
-				visited_edges.add(edge)
-				visited_edges.add(edge[::-1])
-				edge_data = graph.get_edge_data(*edge)
-				if edge_data.get("switch", False):
-					# Defer handling switches until all non-switch paths are explored
-					#print(f"Switch encountered at edge {edge}. Deferring for later.")
-					deferred_switches.append((neighbor, edge))
-					continue
-				# Add non-switch edge to the current section
-				if current_section:
-					_, section_nodes, section_edges = current_section
-					section_nodes.add(neighbor)
-					section_edges.add(edge)
-					stack.append(neighbor)
-		# Process deferred switches for the current section
-		for neighbor, switch_edge in deferred_switches:
-			finalize_current_section()  # Finalize the current section
-			start_new_section(switch_edge)  # Start a new section at the switch
-			traverse_from_node(neighbor)  # Explore the new section
-	# Main edge traversal
-	for u, v, data in graph.edges(data=True):
-		edge = (u, v)
-		if edge in visited_edges or edge[::-1] in visited_edges:
-			continue  # Skip already visited edges
-		visited_edges.add(edge)
-		visited_edges.add(edge[::-1])
-		if data.get("switch", False):
-			# Switch edge triggers a new section
-			if current_section:
-				finalize_current_section()
-			start_new_section(edge)
-			traverse_from_node(v)  # Start traversal from the v node of (u, v)
-		else:
-			# Non-switch edge starts or extends the current section
-			if current_section:
-				_, section_nodes, section_edges = current_section
-				section_nodes.update([u, v])
-				section_edges.add(edge)
-			else:
-				# If no current section, start a new one
-				start_new_section(edge)
-				traverse_from_node(u)
-	# Finalize any remaining section
-	finalize_current_section()
+	"""Partition buses and their attached loads at switches, independent of file order."""
+	unswitched = nx.Graph()
+	unswitched.add_nodes_from(graph)
+	unswitched.add_edges_from((a, b) for a, b, data in graph.edges(data=True) if not data.get('switch'))
+	def sectionOrder(nodes):
+		names = [node[1] if isinstance(node, tuple) else node for node in nodes]
+		return 'source' not in nodes, min(names), min(map(str, nodes))
+	components = sorted(nx.connected_components(unswitched), key=sectionOrder)
+	sections = [(number, nodes, set()) for number, nodes in enumerate(components, 1)]
+	byNode = {node: section for section in sections for node in section[1]}
+	for start, end in graph.edges():
+		# Assign boundary switches to their to-terminal section.
+		byNode[end][2].add((start, end))
 	return sections
 
+
 def calculate_distances_to_source(graph, source):
-	# Reverse the graph to calculate distances to the source.
-	# This flips the direction of edges, making it easier to compute distances to the source node.
-	"""
-	Calculate distances to source for this analysis.
-	"""
-	reversed_graph = graph.reverse(copy=True)
-	# Initialize distances to all nodes as infinity.
-	# Distance to the source itself is set to 0 since it's the starting point.
-	distance_to_source = {node: float("inf") for node in reversed_graph.nodes}
-	distance_to_source[source] = 0
-	# Set to keep track of visited nodes to avoid processing the same node multiple times.
-	visited = set()
-	# Queue for breadth-first search (BFS). Starts with the source node at distance 0.
-	queue = [(source, 0)]
-	# Perform BFS to compute shortest distances.
-	while queue:
-		# Dequeue the next node and its current distance.
-		current_node, current_distance = queue.pop(0)
-		# Mark the current node as visited.
-		visited.add(current_node)
-		# Process neighbors of the current node in the reversed graph.
-		for neighbor in reversed_graph.neighbors(current_node):
-			# Get the weight of the edge; default to 1 if not specified.
-			edge_weight = reversed_graph[current_node][neighbor].get("weight", 0)
-			# Calculate the new potential distance to the neighbor.
-			new_distance = current_distance + edge_weight
-			# Update the distance if the new distance is shorter.
-			if new_distance < distance_to_source[neighbor]:
-				distance_to_source[neighbor] = new_distance
-				# Add the neighbor to the queue for further processing.
-				queue.append((neighbor, new_distance))
-		# Process predecessors of the current node in the reversed graph.
-		for predecessor in reversed_graph.predecessors(current_node):
-			# Get the weight of the edge; default to 0 if not specified.
-			edge_weight = reversed_graph[predecessor][current_node].get("weight", 0)
-			# Calculate the new potential distance to the predecessor.
-			new_distance = current_distance + edge_weight
-			# Update the distance if the new distance is shorter.
-			if new_distance < distance_to_source[predecessor]:
-				distance_to_source[predecessor] = new_distance
-				# Add the predecessor to the queue for further processing.
-				queue.append((predecessor, new_distance))
-	# print statement to show calculated distances to the source.
-	# print("Distances to source:", distance_to_source)
-	# Return the dictionary of distances to the source node.
-	return distance_to_source
+	"""Shortest physical path from the source, independent of line orientation."""
+	return nx.single_source_dijkstra_path_length(graph.to_undirected(), source, weight='weight')
 ############################## End Sections Code ##############################
 
 ############################## makeLoadDicts Code ##################################
@@ -597,22 +478,26 @@ def useOipCustVars(oipInputDict):
 	''' Check if any of the OIP Customer Variables have nonzero weights. Return True if so, False otherwise.'''
 	# TODO: Add in 'oip_single_par' once the calc for that is corrected and it's added to the inputs
 	custVarList = ['oip_employed', 'oip_age65', 'oip_crowding', 'oip_poverty', 'oip_disabled', 'oip_lim_eng', 'oip_mobile', 'oip_multi', 'oip_no_vehicle', 'oip_nongrad', 'oip_below19', 'oip_income']
-	doLimit = False
-	for custVar in custVarList:
-		if float(oipInputDict[custVar]) != 0:
-			doLimit = True
-			break
-	return doLimit
+	return any(float(oipInputDict.get(key, 0)) != 0 for key in custVarList)
 
-def loadIsResidential(custInfoDF,loadName):
-	''' Checks if there's a single entry for a load in custInfoDF and if so, returns whether it's residential or not.'''
-	loadRowsDf = custInfoDF[custInfoDF["Load Name"] == loadName]
-	if len(loadRowsDf) > 1:
-		raise Exception(f"ERROR: Your Customer Information (.csv file) contains more than 1 entry for the load {loadName}")
-	elif len(loadRowsDf) == 0:
-		raise Exception(f"ERROR: Your Customer Information (.csv file) contains no entry for the load {loadName}")
-	else:
-		return loadRowsDf["Business Type"].iloc[0].lower() == 'residential'
+
+def _customerTypes(custInfoDF):
+	"""Index customer rows once, preserving duplicates for enabled-load validation."""
+	customers = {}
+	for name, business in zip(custInfoDF["Load Name"], custInfoDF["Business Type"]):
+		customers.setdefault(str(name).strip().lower(), []).append(str(business).strip().lower())
+	return customers
+
+
+def loadIsResidential(custInfoDF, loadName):
+	"""Require exactly one customer record per enabled OpenDSS load."""
+	customers = _customerTypes(custInfoDF) if isinstance(custInfoDF, pd.DataFrame) else custInfoDF
+	matches = customers.get(str(loadName).strip().lower(), [])
+	if len(matches) > 1:
+		raise ValueError(f"ERROR: Your Customer Information (.csv file) contains more than 1 entry for the load {loadName}")
+	if not matches:
+		raise ValueError(f"ERROR: Your Customer Information (.csv file) contains no entry for the load {loadName}")
+	return matches[0] == 'residential'
 
 def getPowerMeasures(ob):
 	''' Retrieves kw, kvar, and kva from a load object
@@ -627,16 +512,23 @@ def getPowerMeasures(ob):
 		kw = float(kw)
 		kvar = float(kvar)
 		kva = math.sqrt(kw**2 + kvar**2)
-	elif None not in [kw,pf]:
-		kw = float(kw)
-		kva = kw/float(pf)
-		kvar = math.sqrt(kva**2 - kw**2)
-	elif None not in [kva,pf]:
-		kw = float(kva)*float(pf)
-		kva = float(kva)
-		kvar = math.sqrt(kva**2 + kw**2)
+	elif pf is not None and (kw is not None or kva is not None):
+		pf = float(pf)
+		if not abs(pf) <= 1 or (kw is not None and pf == 0):
+			raise ValueError(f'Invalid power factor {pf} for load {ob.get("name", "")}.')
+		# OpenDSS uses negative power factor for leading loads. Apparent power
+		# is a magnitude and must not reduce the estimated population served.
+		if kw is not None:
+			kw = float(kw)
+			kva = abs(kw / pf)
+		else:
+			kva = float(kva)
+			kw = kva * abs(pf)
+		kvar = math.copysign(math.sqrt(kva**2 - kw**2), kw * pf)
 	else:
 		raise Exception(f'Load {ob["name"]} does not have necessary information to calculate kw, kva, and kvar')
+	if kva < 0 or not all(math.isfinite(value) for value in (kw, kvar, kva)):
+		raise ValueError(f'Invalid power for load {ob.get("name", "")}.')
 	return kw, kvar, kva
 
 def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential):
@@ -651,16 +543,20 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 	'''
 	loadDict = {}
 	loadCoordsDict = {}
+	customers = _customerTypes(custInfoDF)
 	for ob in omd.get('tree', {}).values():
 		obType = ob['object']
 		obName = ob['name']
 		obKey = f'{obType}.{obName}'
-		if (obType == 'load') and (loadIsResidential(custInfoDF, obName) or not restrictToResidential):
+		if obType == 'load' and _enabled(ob) and (loadIsResidential(customers, obName) or not restrictToResidential):
 			loadDict[obKey] = {}
 			kw, kvar, kva = getPowerMeasures(ob)
 			loadDict[obKey]['kva'] = kva
-			loadDict[obKey]['distance_from_source'] = int(distanceDict.get(obName, 0))
-			loadDict[obKey]['section'] = sectionsDict.get(obName)
+			node = (obType, obName) if (obType, obName) in distanceDict else obName
+			if node not in distanceDict:
+				raise ValueError(f'Load {obName} has no connected path to source.')
+			loadDict[obKey]['distance_from_source'] = distanceDict[node]
+			loadDict[obKey]['section'] = sectionsDict[node]
 			loadCoordsDict[obKey] = {
 				'long':	float(ob['longitude']),
 				'lat':	float(ob['latitude'])
@@ -669,52 +565,20 @@ def makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResiden
 ############################## End makeLoadDicts Code ##############################
 
 ############################## makeBlockgroupDicts Code ######################################
+def _blockgroupShape(geometry):
+	"""Read GeoJSON polygons and exterior rings from existing single-polygon caches."""
+	if isinstance(geometry, dict):
+		return shape(geometry)
+	if len(geometry) == 1:
+		geometry = geometry[0]
+	return Polygon(geometry)
+
+
 def coordCheck(long, lat, geoList):
-	"""
-	Check if a point defined by longitude and latitude intersects any polygons in a given geospatial list.
-	
-	Args:
-		long (float): Longitude of the point.
-		lat (float): Latitude of the point.
-		geoList (dict): A dictionary containing geospatial data, where keys represent identifiers
-						and values include a 'geometry' key with a list of polygon coordinates.
-	
-	Returns:
-		str: The key of the geospatial entry that the point intersects with, or an empty string if none.
-	"""
-	try:
-		# Ensure valid input types
-		if not isinstance(long, (int, float)):
-			raise ValueError("Longitude must be a number.")
-		if not isinstance(lat, (int, float)):
-			raise ValueError("Latitude must be a number.")
-		if not isinstance(geoList, dict):
-			raise ValueError("geoList must be a dictionary.")
-		# Create a point from the given coordinates
-		point = Point(long, lat)
-		# Iterate through the geospatial list
-		for k, v in geoList.items():
-			if 'geometry' not in v or not isinstance(v['geometry'], list):
-				raise KeyError(f"Missing or invalid 'geometry' key in entry {k}.")
-			# Handle single polygon or list of polygons
-			if len(v['geometry']) == 1:
-				coords = v['geometry'][0]
-			else:
-				coords = v['geometry']
-			# Check if the polygon intersects with the point
-			try:
-				poly = Polygon(coords)
-				if poly.intersects(point):
-					return k
-			except Exception as e:
-				# Handle potential errors in creating or processing polygons
-				print(f"Error processing polygon for key {k}: {e}")
-				continue
-		# Return an empty string if no intersection is found
-		return ''
-	except Exception as e:
-		print(f"Error in coordCheck: {e}")
-		return ''
+	"""Return the blockgroup covering this load, including polygon boundaries."""
+	point = Point(long, lat)
+	return next((key for key, data in geoList.items()
+		if _blockgroupShape(data['geometry']).covers(point)), '')
 
 def findCensusBlockgroup(lat,lon):
 	'''
@@ -768,6 +632,25 @@ def repeatFindCensusBlockgroup(lat, long, lim=10, wait=3):
 		else:
 			time.sleep(wait)
 	return censusBlockGroup
+
+def _nonnegative(value):
+	"""Return None for missing data, including negative Census and FEMA sentinel codes."""
+	try:
+		value = float(value)
+	except (ValueError, TypeError):
+		return None
+	return value if math.isfinite(value) and value >= 0 else None
+
+
+def _censusValue(value, denominator=1):
+	if isinstance(value, str):
+		value = value.replace('$', '').replace(',', '')
+	numerator = _nonnegative(value)
+	denominator = _nonnegative(denominator)
+	if numerator is None or not denominator:
+		return 'Not Applicable'
+	return numerator / denominator
+
 
 def buildBlockgroup(blockgroupFIPS):
 	'''
@@ -850,32 +733,28 @@ def buildBlockgroup(blockgroupFIPS):
 	tractpdbJson = json.loads(resp.read())
 	tractpdbDict = dict(zip(*tractpdbJson))
 
-	def accountForNa(func, *args):
-		''' Helper function to just return 'Not Applicable' if any args are None, otherwise execute the given function '''
-		return 'Not Applicable' if None in args else func(*args)
-		
 	bgVarsDict = {
 		# socioeconomic vars
-		'oip_poverty': 	accountForNa(float, pdbDict['pct_Prs_Blw_Pov_Lev_ACS_16_20']),
-		'oip_employed': accountForNa(float, tractpdbDict['pct_Civ_emp_16p_ACS_16_20']),
-		'oip_income': 	accountForNa(lambda x: float(str(x).replace('$','').replace(',','')), pdbDict['avg_Agg_HH_INC_ACS_16_20']),
-		'oip_nongrad': 	accountForNa(float, pdbDict['pct_Not_HS_Grad_ACS_16_20']),
+		'oip_poverty': 	_censusValue(pdbDict['pct_Prs_Blw_Pov_Lev_ACS_16_20']),
+		'oip_employed': _censusValue(tractpdbDict['pct_Civ_emp_16p_ACS_16_20']),
+		'oip_income': 	_censusValue(pdbDict['avg_Agg_HH_INC_ACS_16_20']),
+		'oip_nongrad': 	_censusValue(pdbDict['pct_Not_HS_Grad_ACS_16_20']),
 		# household compisiton/ disability vars
-		'oip_age65': 	accountForNa(lambda x,y: float(x)/float(y), pdbDict['Pop_65plus_ACS_16_20'], pdbDict['Tot_Population_ACS_16_20']),
-		'oip_below19': 	accountForNa(lambda x,y: float(x)/float(y), tractpdbDict['Civ_noninst_pop_U19_ACS_16_20'], tractpdbDict['Civ_Noninst_Pop_ACS_16_20']),
-		'oip_disabled': accountForNa(float, tractpdbDict['pct_Pop_Disabled_ACS_16_20']),
-		'oip_lim_eng': 	accountForNa(lambda x,y: float(x)/float(y), pdbDict['ENG_VW_ACS_16_20'], pdbDict['Tot_Occp_Units_ACS_16_20']),
+		'oip_age65': 	_censusValue(pdbDict['Pop_65plus_ACS_16_20'], pdbDict['Tot_Population_ACS_16_20']),
+		'oip_below19': 	_censusValue(tractpdbDict['Civ_noninst_pop_U19_ACS_16_20'], tractpdbDict['Civ_Noninst_Pop_ACS_16_20']),
+		'oip_disabled': _censusValue(tractpdbDict['pct_Pop_Disabled_ACS_16_20']),
+		'oip_lim_eng': 	_censusValue(pdbDict['ENG_VW_ACS_16_20'], pdbDict['Tot_Occp_Units_ACS_16_20']),
 		# The following is commented out because the calc is wrong as detailed in the earlier TODO
 		#'oip_single_par': accountForNa(lambda x,y,z: (float(x)+float(y))/max(0.0000000000001,float(z)), acsDict['B23008_021E'], acsDict['B23008_008E'], acsDict['B23008_001E']),
 		#housing/transportation
-		'oip_multi': 	accountForNa(float, pdbDict['pct_MLT_U10p_ACS_16_20']),
-		'oip_mobile': 	accountForNa(float, pdbDict['pct_Mobile_Homes_ACS_16_20']),
-		'oip_crowding': accountForNa(float, pdbDict['pct_Crowd_Occp_U_ACS_16_20']),
-		'oip_no_vehicle': accountForNa(lambda x,y: float(x)/float(y), acsDict['B08014_002E'], acsDict['B01001_001E']),
+		'oip_multi': 	_censusValue(pdbDict['pct_MLT_U10p_ACS_16_20']),
+		'oip_mobile': 	_censusValue(pdbDict['pct_Mobile_Homes_ACS_16_20']),
+		'oip_crowding': _censusValue(pdbDict['pct_Crowd_Occp_U_ACS_16_20']),
+		'oip_no_vehicle': _censusValue(acsDict['B08014_002E'], acsDict['B01001_001E']),
 		# Land Area in sq.mi. Not used for OIP but needed later for weather data calculations. Deleted after use before OIP calculation. 
-		'LAND_AREA': 	accountForNa(float, pdbDict['LAND_AREA']),
+		'LAND_AREA': 	_censusValue(pdbDict['LAND_AREA']),
 		# Average numer of occupants per household. Not used for OIP but needed later for calculating BCS
-		'avg_hh_occupants': accountForNa(float, pdbDict['avg_Tot_Prns_in_HHD_ACS_16_20'])
+		'avg_hh_occupants': _censusValue(pdbDict['avg_Tot_Prns_in_HHD_ACS_16_20'])
 	}
 	
 	# Define the base URL for the TIGERweb REST Services
@@ -889,15 +768,8 @@ def buildBlockgroup(blockgroupFIPS):
 	}
 	tigrisResponse = requests.get(tigris_url, params=params,timeout=50)
 	tigrisData = tigrisResponse.json()
-	if (tigrisData['features'][0]['geometry']['type'] == 'Polygon'):
-		coordList = tigrisData['features'][0]['geometry']['coordinates'][0]
-	else:
-		coordList = []
-		for i in tigrisData['features'][0]['geometry']['coordinates']:
-			for j in i:
-				coordList.append(j)
 	bgVarsDict['blockgroupFIPS'] = str(blockgroupFIPS)
-	bgVarsDict['geometry'] = coordList
+	bgVarsDict['geometry'] = tigrisData['features'][0]['geometry']
 	return bgVarsDict
 
 def addWeatherToBlockgroups(blockgroupDict):
@@ -913,20 +785,24 @@ def addWeatherToBlockgroups(blockgroupDict):
 	# weatherfile is a stripped down version of a file that was originally 8.6GB taken from the census website. 
 	# There does not seem to be a more granular way to download the desired data, hence using a stored stripped down version instead of redownloading an 8.6GB file ever run.
 	# The retrieval and stripping were done with retrieveCensusNRI() and stripDownCensusNRI() at the top of this file
-	weatherFile = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database_properties_by_tractFIPS.json')
+	weatherFile = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-by-census-tract.json')
 	with open(weatherFile) as f:
 		weatherDict = json.load(f)
 	for bg in blockgroupDict.keys():
 		tractFIPS = bg[:11]
-		tractArea = weatherDict[tractFIPS]['AREA']
-		blockgroupArea = blockgroupDict[bg].pop('LAND_AREA')
+		tract = weatherDict.get(tractFIPS, {})
+		tractArea = _nonnegative(tract.get('AREA'))
+		blockgroupArea = _nonnegative(blockgroupDict[bg].pop('LAND_AREA', None))
 		for wt in weatherTypes:
-			weatherData = weatherDict[tractFIPS].get(wt,'Not Applicable')
-			if weatherData == -9999.0:
+			weatherData = _nonnegative(tract.get(wt))
+			if weatherData is not None and wt in ('AVLN_AFREQ', 'LNDS_AFREQ', 'LTNG_AFREQ'):
+				# Only localized hazards require both land areas.
+				if tractArea and blockgroupArea is not None:
+					weatherData *= blockgroupArea / tractArea
+				else:
+					weatherData = None
+			if weatherData is None:
 				weatherData = 'Not Applicable'
-			elif wt in ['AVLN_AFREQ', 'LNDS_AFREQ', 'LTNG_AFREQ']:
-				# Avalanche, Landslide, and Lightning are localized enough hazards that we scale the tract-wide value by the proportion of the tract made up by the blockgroup to estimate blockgroup resolution
-				weatherData *= blockgroupArea/tractArea
 			weatherCode = wt.replace('_AFREQ','').lower()
 			blockgroupDict[bg][f'oip_af_{weatherCode}'] = weatherData
 
@@ -948,7 +824,7 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 	loads2BgDict = {}
 	# desired keys is all the non-weather keys that normally get pulled from the web.
 	desiredKeys = [	'oip_poverty', 'oip_employed', 'oip_income', 'oip_nongrad', 'oip_age65', 'oip_below19', 'oip_disabled', 'oip_lim_eng', 'oip_multi', 'oip_mobile', 
-					'oip_crowding','oip_no_vehicle', 'blockgroupFIPS', 'geometry', 'avg_hh_occupants']
+					'oip_crowding','oip_no_vehicle', 'blockgroupFIPS', 'geometry', 'avg_hh_occupants', 'LAND_AREA']
 
 	# Load blockgroupDict (if the feederName hasn't changed since last run and if it has all the desired keys for each blockgroup)
 	blockgroupDictFilePath = pJoin(modelDir, 'blockgroupDictData.json')
@@ -960,7 +836,11 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 		desKeysInAllBg = all(hasDesKeys(bgProps) for bgProps in prevBgDict.values())
 		prevFeederName = bgAndFeederNameDict.get('feederName')
 		if feederName == prevFeederName and desKeysInAllBg:
-			blockgroupDict = prevBgDict
+			# Older multipart caches flattened exterior rings and holes together.
+			# Their topology cannot be recovered. Fetch those shapes again.
+			blockgroupDict = {bg: props for bg, props in prevBgDict.items()
+				if isinstance(props['geometry'], dict) or (
+					props['geometry'] and isinstance(props['geometry'][0][0], (int, float)))}
 	# Build blockgroup entries that aren't already populated
 	webDataUpdated = False
 	for loadKey, coordsDict in loadCoordsDict.items():
@@ -984,6 +864,9 @@ def makeBlockgroupDicts(modelDir, loadCoordsDict, feederName):
 			}
 			json.dump(bgAndFeederNameDict, f)
 	# Add weather data to blockgroupDict. Done here rather than in the loop because it loads and unloads a big file and we only want to do that once per run. 
+	# The cache may include areas with no eligible loads in this run. Including
+	# them changes the min/max and percentiles used to rank the active loads.
+	blockgroupDict = {bg: blockgroupDict[bg] for bg in dict.fromkeys(loads2BgDict.values())}
 	addWeatherToBlockgroups(blockgroupDict)
 	return blockgroupDict, loads2BgDict
 ############################## End makeBlockgroupDicts Code ##################################
@@ -1001,14 +884,12 @@ def minmaxNorm(nums, doInvert):
 	return mmnList
 
 def arithMean(nums, weights):
-	''' Returns the weighted arithmetic mean of numbers in the input list'''
-	weightedNums = [nums[i]*weights[i] for i in range(len(nums))]
-	return sum(weightedNums)/sum(weights)
+	''' Returns the weighted arithmetic mean of numbers in the input list or row, in order. '''
+	return sum(num*weight for num, weight in zip(nums, weights))/sum(weights)
 
 def rms(nums, weights):
-	''' Returns the weighted rms of numbers in the input list'''
-	weightedSquaredNums = [(nums[i]**2)*weights[i] for i in range(len(nums))]
-	return (sum(weightedSquaredNums)/sum(weights))**0.5
+	''' Returns the weighted rms of numbers in the input list or row, in order. '''
+	return (sum((num**2)*weight for num, weight in zip(nums, weights))/sum(weights))**0.5
 
 def buildOIPRating(row):
 	''' Computes OIP rating for the OIP Index column row entries'''
@@ -1033,39 +914,36 @@ def addOipToBlockgroups(blockgroupDict, oipInputDict, oipAggMethod):
 			Input: oipAggMethod -> string containing which aggregation method to use for calculating OIP
 		Return: rmMsgs -> list of strings which are messages about which variables were removed from analysis and which blockgroups had 'Not Applicable' for those variables
 	'''
-	# Create a DF from blockgroupDict to easily operate on it
+	if not blockgroupDict:
+		raise ValueError('OIP analysis needs at least one blockgroup with eligible loads.')
 	bgDF = pd.DataFrame.from_dict(blockgroupDict, orient='index')
-	# Create dict of vars that have 'Not Applicable' for at least one blockgroup
 	rmVarsToNaBgs = {}
-	for varName in bgDF.columns:
-		varNaDF = bgDF[bgDF[varName] == 'Not Applicable']
-		naBgs = varNaDF['blockgroupFIPS'].tolist()
-		if len(naBgs) == bgDF.shape[0]:
-			rmVarsToNaBgs[varName] = 'all'
-		elif len(naBgs) != 0:
-			rmVarsToNaBgs[varName] = naBgs
-	# Create a version of bgDF with normalized columns, removing ones with 'Not Applicable' entries
-	normDict = {}
-	for varName in bgDF.drop(list(rmVarsToNaBgs.keys()), axis=1).columns:
-		if varName in oipInputDict:
-			doInvert = varName in ['oip_employed', 'oip_income']
-			normDict[varName] = minmaxNorm(list(bgDF[varName].apply(float)), doInvert)
-	normDF = pd.DataFrame(normDict)
-	# Create OIP Score and OIP Index
+	normalized, weights = {}, []
+	for name, weight in oipInputDict.items():
+		weight = float(weight)
+		if not math.isfinite(weight) or weight < 0:
+			raise ValueError(f'OIP weight for {name} must be finite and nonnegative.')
+		# Compare every blockgroup on the same set of indicators. Missing
+		# keys and non-finite numbers have the same meaning as Not Applicable.
+		values = pd.to_numeric(bgDF.get(name, pd.Series(index=bgDF.index, dtype=float)), errors='coerce')
+		missing = ~np.isfinite(values) | (values < 0)
+		if missing.any():
+			# Cached responses can predate the Census sentinel checks.
+			for bg in bgDF.index[missing]:
+				blockgroupDict[bg][name] = 'Not Applicable'
+			rmVarsToNaBgs[name] = 'all' if missing.all() else bgDF.loc[missing, 'blockgroupFIPS'].tolist()
+		elif weight > 0:
+			normalized[name] = minmaxNorm(values.tolist(), name in ('oip_employed', 'oip_income'))
+			weights.append(weight)
+	if not weights:
+		raise ValueError('Give a positive OIP weight to at least one variable with data for every blockgroup.')
 	if oipAggMethod == 'Average of Min-Max-Normalized':
 		oipAggFunc = arithMean
 	elif oipAggMethod == 'RMS of Min-Max-Normalized':
 		oipAggFunc = rms
 	else:
-		raise Exception('ERROR: Unexpected value for oip Aggregation Method')
-	orderedVars = []
-	orderedWeights = []
-	for varName, weight in oipInputDict.items():
-		if varName not in rmVarsToNaBgs:
-			orderedVars.append(varName)
-			orderedWeights.append(weight)
-	oipSeries = normDF[orderedVars].agg(oipAggFunc, 1, orderedWeights)
-	bgDF['OIP Score'] = oipSeries.fillna(0).values
+		raise ValueError('Unknown OIP aggregation method.')
+	bgDF['OIP Score'] = [oipAggFunc(row, weights) for row in zip(*normalized.values())]
 	bgDF['OIP Index'] = bgDF['OIP Score'].rank(pct=True, method='max')
 	bgDF['OIP Rating'] = bgDF.apply(buildOIPRating, axis=1)
 	# Add OIP Score and OIP Index to blockgroupDict
@@ -1103,7 +981,7 @@ def addOipToBlockgroups(blockgroupDict, oipInputDict, oipAggMethod):
 	}
 	rmMsgs = []
 	for varName, bgs in rmVarsToNaBgs.items():
-		msg = f'"{vars2Plaintext[varName]}" removed from analysis because the source data does not contain a value for the following blockgroups: {bgs}.'
+		msg = f'"{vars2Plaintext.get(varName, varName)}" removed from analysis because the source data does not contain a value for the following blockgroups: {bgs}.'
 		rmMsgs.append(msg)
 	return rmMsgs
 ############################## End Outage Impact Potential Code ##################################
@@ -1160,13 +1038,19 @@ def addBgInfoToLoads(loadDict, blockgroupDict, loads2BgDict, avgPeakDemand):
 		Then calculate base crit index (bci) and locational crit index (lci)  and add them to loadDict. 
 	'''
 	# Add blockgroup values to loads and calculate base and locational crit scores based on blockgroup values
+	avgPeakDemand = _nonnegative(avgPeakDemand)
+	if not avgPeakDemand:
+		raise ValueError('Average peak demand must be finite and positive.')
 	for loadKey, loadData in loadDict.items():
 		blockgroup = loads2BgDict[loadKey]
 		loadData['blockgroup'] = blockgroup
 		
-		avgNumOccupants = blockgroupDict[blockgroup]['avg_hh_occupants']
-		avgPeakDemand	= float(avgPeakDemand)
-		kva 			= loadData['kva']
+		avgNumOccupants = _nonnegative(blockgroupDict[blockgroup].get('avg_hh_occupants'))
+		kva = _nonnegative(loadData['kva'])
+		if avgNumOccupants is None:
+			raise ValueError(f'Missing or invalid average household occupancy for blockgroup {blockgroup}.')
+		if kva is None:
+			raise ValueError(f'Invalid kVA for {loadKey}.')
 		BCS				= (kva / avgPeakDemand) * avgNumOccupants
 		loadData['base crit score'] = BCS
 		
@@ -1270,7 +1154,11 @@ def organizeInfoIntoDFs (loadDict, blockgroupDict, totalSections):
 		('geometry','geometry')
 	])
 	bgDF = bgDF[list(orderedVar2DisplayName.keys())]
-	bgDF['geometry'] = bgDF['geometry'].apply(Polygon)
+	# Census supplies the other percentages directly. Convert the four computed
+	# fractions only for the CSV and map, keeping cache and ranking units stable.
+	for key in ('oip_age65', 'oip_below19', 'oip_lim_eng', 'oip_no_vehicle'):
+		bgDF[key] = bgDF[key].map(lambda x: 100 * x if isinstance(x, (int, float)) else x)
+	bgDF['geometry'] = bgDF['geometry'].apply(_blockgroupShape)
 	bgGeoDF = bgDF.rename(columns=orderedVar2DisplayName)
 	bgDF = bgDF.drop(columns=['geometry'])
 	# Create sectionLoadSummaryDF, filling in any missing values that may occur
@@ -1290,49 +1178,41 @@ def makeEquipmentDict(pathToOmd, omd, sectionsDict, loadDict, equipmentList):
 
 		'section', 'downlineObs', 'downlineLoads', 'base crit score', 'locational crit score', 'base crit index', 'locational crit index'
 	'''
-	# Make a dict of all objects in the omd and a namesToKeys dict
-	obDict = {}
-	namesToKeys = {}
-	for ob in omd.get('tree', {}).values():
-		obType = ob['object']
-		obName = ob['name']
-		obKey = f'{obType}.{obName}'
-		namesToKeys[obName] = obKey
-		# Add ob section and ob data from omd to all obs
-		obDict[obKey] = ob
-		fromField = ob.get('from', None)
-		toField = ob.get('to', None)
-		sectionKey = str((fromField, toField))
-		if sectionKey in sectionsDict and fromField and toField:
-			obDict[obKey]['section'] = sectionsDict[sectionKey]
-		else: 
-			# .get because we DO want None if obName isn't in sectionsDict
-			obDict[obKey]['section'] = sectionsDict.get(obName)
-	# Add downline loads and downline obs (which includes loads) to each object in obDict using networkX
-	digraph = createGraph(pathToOmd)
-	nodes = digraph.nodes()
-	for ob in obDict.values():
-		obName = ob['name']
-		obTo = ob.get('to')
-		if obName in nodes:
-			startingPoint = obName
-		elif obTo in nodes:
-			startingPoint = obTo
-		else:
+	tree = omd.get('tree', {})
+	digraph = _sectionGraph(omd)
+	branchEnds = {}
+	for _, end, key in digraph.edges(keys=True):
+		ob = tree[key]
+		if 'from' in ob and 'to' in ob:
+			branchEnds.setdefault(f"{ob['object']}.{ob['name']}".lower(), []).append(end)
+
+	equipmentDict = {}
+	for ob in tree.values():
+		kind, name = ob['object'], ob['name']
+		if kind not in equipmentList or not _enabled(ob):
 			continue
-		descendants = nx.descendants(digraph, startingPoint)
-		ob['downlineObs'] = set()
-		ob['downlineLoads'] = set()
-		if ob['object'] in equipmentList:
-			for desName in descendants:
-				desKey = namesToKeys.get(desName)
-				if desKey == None:
-					raise Exception(f'ERROR: Element {desName} referenced by another object does not have its own entry in the omd')
-				ob['downlineObs'].add(desKey)
-				if desKey.split('.')[0] == 'load':
-					ob['downlineLoads'].add(desKey)
-	# Create equipmentDict with equipment metrics based on downline loads
-	equipmentDict = {k:v for k,v in obDict.items() if v.get('object') in equipmentList}
+		obKey = f'{kind}.{name}'
+		if kind == 'bus':
+			starts = [name]
+		elif kind == 'fuse' and 'to' not in ob:
+			# OpenDSS fuses control another branch. The OMD converter
+			# strips the default line class from monitoredobj.
+			target = (ob.get('switchedobj') or ob.get('monitoredobj', '')).lower()
+			starts = branchEnds.get(target, branchEnds.get('line.' + target, []))
+		else:
+			starts = branchEnds.get(obKey.lower(), [])
+		equip = equipmentDict[obKey] = dict(ob, section=None, downlineObs=set(), downlineLoads=set())
+		# Several windings may share a bus or reach the same load.
+		descendants = set()
+		for start in starts:
+			if start in digraph and start in sectionsDict:
+				equip['section'] = sectionsDict[start]
+				descendants.update(nx.descendants(digraph, start))
+		for node in descendants:
+			downstream = '.'.join(node) if isinstance(node, tuple) else f'bus.{node}'
+			equip['downlineObs'].add(downstream)
+			if downstream.startswith('load.'):
+				equip['downlineLoads'].add(downstream)
 	for equipData in equipmentDict.values():
 		bcSum = 0
 		lcSum = 0
@@ -1398,20 +1278,21 @@ def addEquipLifeData(omdTree, equipLifePath):
 			Input: omdTree -> tree dict representation of omd
 			Input: equipLifePath -> Path to equipment lifetime csv
 	'''
-	equipLifeDF = pd.read_csv(equipLifePath)
-	equipNames2Consider = equipLifeDF['equipment name']
-	if not equipNames2Consider.is_unique:
-		raise Exception('ERROR: All entries in the \'equipment name\' column of Equipment Lifetime (.csv file) must be unique')
-	
+	equipLifeDF = pd.read_csv(equipLifePath, dtype={'equipment name': str}, keep_default_na=False)
+	equipLifeDF['equipment name'] = equipLifeDF['equipment name'].str.strip().str.lower()
+	if not equipLifeDF['equipment name'].is_unique:
+		raise ValueError("All entries in the 'equipment name' column of Equipment Lifetime (.csv file) must be unique")
 	equipLifeDF = equipLifeDF.set_index('equipment name')
 	for ob in omdTree.get('tree', {}).values():
-		obName = ob['name']
-		if (obName == equipNames2Consider).any():
-			# cols explicitly chosen rather than just looping through existing col names from the file for the sake of controlling what information we display if extraneous cols are included
-			ob['% through planned usable lifetime'] = equipLifeDF.loc[obName,'% through planned usable lifetime'].item()
-			ob['avg hrs to restore'] 				= equipLifeDF.loc[obName,'avg hrs to restore'].item()
-		else:
+		name = str(ob['name']).strip().lower()
+		if name not in equipLifeDF.index:
 			continue
+		for field in ('% through planned usable lifetime', 'avg hrs to restore'):
+			value = equipLifeDF.at[name, field]
+			if str(value).strip():
+				ob[field] = float(value)
+				if not math.isfinite(ob[field]):
+					raise ValueError(f'Invalid {field} for {name}.')
 ############################## End Add Info to Omd Tree Code ##################################
 
 def createColorCSVBlockGroup(modelDir, loadsDict, objectsDict):
@@ -1420,54 +1301,25 @@ def createColorCSVBlockGroup(modelDir, loadsDict, objectsDict):
 	modelDir -> model directory
 	loadsDict -> dict of loads
 	'''
-	newloadsDict = {k.split('load.')[1]:v for k,v in loadsDict.items()}
-	newobjectsDict = {k.split('.')[1]:v for k,v in objectsDict.items()}
+	newloadsDict = {k.partition('.')[2]:v for k,v in loadsDict.items()}
+	newobjectsDict = {k.partition('.')[2]:v for k,v in objectsDict.items()}
 	combined_dict = {**newloadsDict, **newobjectsDict}
 	new_df = pd.DataFrame.from_dict(combined_dict, orient='index')
 	new_df = new_df.fillna(-1)
 	new_df[['base crit score','locational crit score','base crit index','locational crit index','section']].to_csv(pJoin(modelDir, 'color_by.csv'), index=True)
 
-def copyInputFilesToModelDir(modelDir, inputDict):
-	''' Creates local copies of input files in the model directory modelDir.
-		
-		Returns a list of paths in the order: 
-		
-		custInfoPath, equipLifePath
-	'''	
-	inDictKeys = [
-		{	
-			'fname':'customerFileName',
-			'data':'customerData'
-		},
-		{
-			'fname':'equipLifeFileName',
-			'data':'equipLifeData'
-		}
-	]
-	localPaths = []
-	for dk in inDictKeys:
-		localPath = pJoin(modelDir, inputDict[dk['fname']])
-		data = inputDict[dk['data']]
-		if data != '':
-			with open(localPath, 'w') as file:
-				file.write(data)
-		else:
-			localPath = None
-		localPaths.append(localPath)	
-	return localPaths
-
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
 	outData = {}
 	# files
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd') and x != 'color_test.omd'][0][:-4]
-	inputDict['feederName1'] = feederName
+	feederName = __neoMetaModel__.selectedFeederName(modelDir, inputDict, excluded=('color_test.omd',))
 	pathToOmd = pJoin(modelDir, feederName+'.omd')
-	census_nri_path = pJoin(omf.omfDir,'static','testFiles','resilientCommunity', 'census_and_NRI_database.json')
+	census_nri_path = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'national-risk-index-full.geojson')
 	geoJson_shapes_file = pJoin(modelDir, 'geoshapes.geojson')
 	oipDF_file = pJoin(modelDir, 'oipDF.csv')
-	custInfoPath, equipLifePath = copyInputFilesToModelDir(modelDir, inputDict)
-	zillowPricesPath = pJoin(omf.omfDir,'static','testFiles','resilientCommunity','zillowPrices.json')
+	custInfoPath = pJoin(modelDir, inputDict['customerDataFileName'])
+	equipLifePath = pJoin(modelDir, inputDict['equipLifeDataFileName'])
+	zillowPricesPath = pJoin(omf.omfDir, 'static', 'examples', 'resilient-community', 'zillow-home-prices-by-block-group.json')
 	# check if census data json is downloaded
 	# if not download
 	# make sure computer has 8.59 GB Space for download
@@ -1484,7 +1336,7 @@ def work(modelDir, inputDict):
 	# Section the Feeder
 	sectionsDict, distanceDict, totalSections = runSections(pathToOmd, omd)
 	# Create loadDict
-	custInfoDF = pd.read_csv(custInfoPath)
+	custInfoDF = pd.read_csv(custInfoPath, dtype=str, keep_default_na=False)
 	restrictToResidential = useOipCustVars(oipInputDict)
 	loadDict, loadCoordsDict = makeLoadDicts(omd, sectionsDict, distanceDict, custInfoDF, restrictToResidential)
 	# Create blockgroupDict
@@ -1557,7 +1409,8 @@ def work(modelDir, inputDict):
 	with open(new_path, 'w+') as out_file:
 		json.dump(omdJson, out_file, indent=4)
 	geo.map_omd(new_path, modelDir, open_browser=False)
-	outData['resilienceMap'] = open( pJoin( modelDir, "geoJson_offline.html"), 'r' ).read()
+	with open(pJoin(modelDir, 'geoJson_offline.html'), encoding='utf-8') as f:
+		outData['resilienceMap'] = f.read()
 	outData['geojsonData'] = open(geoJson_shapes_file, 'r').read()
 	
 	# Collect Loads Data Table Info
@@ -1604,28 +1457,19 @@ def work(modelDir, inputDict):
 	return outData
 
 def new(modelDir):
-	#omdfileName = 'iowa240_in_Florida_copy2'
-	#omdfileName = 'iowa240_dwp_22_no_show_voltage.dss'
-	#omdfileName = 'ieee37_LBL_simplified'
 	"""
 	Create a new resilient community model instance with default inputs for the OMF
 	interface.
 	"""
-	omdfileName = 'iowa240_in_Florida_copy2_no_show_voltage.dss'
-
-	# Establish Default Files
-	customerFileName = 	[omf.omfDir,'static','testFiles','resilientCommunity','restorationLoads.csv']
-	customerData = open(pJoin(*customerFileName)).read()
-	equipLifeFileName = [omf.omfDir,'static','testFiles','resilientCommunity','equipLifeExample.csv']
-	equipLifeData = open(pJoin(*equipLifeFileName)).read()
+	omdfileName = 'iowa-240-florida-six-switches.dss'
 
 	defaultInputs = {
 		"modelType": modelName,
 		"feederName1": omdfileName,
-		"customerFileName": customerFileName[-1],
-		"customerData": customerData,
-		"equipLifeFileName": equipLifeFileName[-1],
-		"equipLifeData": equipLifeData,
+		"customerFileName": "iowa-240-residential-customers.csv",
+		"customerDataFileName": "input_customer.csv",
+		"equipLifeFileName": "equipment-lifetime-and-repair-hours.csv",
+		"equipLifeDataFileName": "input_equipLife.csv",
 		"averageDemand": 2.0,
 		"lines":'Yes',
 		"transformers":'Yes',
@@ -1649,7 +1493,6 @@ def new(modelDir):
 		"oip_no_vehicle":1,
 		"oip_nongrad":1,
 		"oip_below19":1,
-		"oip_single_par":1,
 		"oip_income":1,
 		"oip_af_avln":1,
 		"oip_af_cwav":1,
@@ -1665,46 +1508,31 @@ def new(modelDir):
 		"oip_af_wfir":1,
 		"oip_af_wntw":1
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		"customerDataFileName": "resilient-community/iowa-240-residential-customers.csv",
+		"equipLifeDataFileName": "resilient-community/equipment-lifetime-and-repair-hours.csv"})
 	try:
-		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		#shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles","resilientCommunity", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "testFiles", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile(pJoin(*customerFileName), pJoin(modelDir, defaultInputs["customerFileName"]))
-		shutil.copyfile(pJoin(*equipLifeFileName), pJoin(modelDir, defaultInputs["equipLifeFileName"]))
+		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "examples", "restoration", "iowa-240", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
 		return False
 	return creationCode
 
-@neoMetaModel_test_setup
-def tests():
-	# Location
-	"""
-	Perform tests processing for the resilient community model.
-	"""
-	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
-	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		pass # No previous test results.
-	# Create New.
-	new(modelLoc)
-	# Pre-run.
-	__neoMetaModel__.renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
-	__neoMetaModel__.renderAndShow(modelLoc)
+def _tests():
+	"""Trace a load across a switch and a reversed line without calling census services."""
+	omd = {'tree': {
+		'1': {'object': 'load', 'name': 'house', 'parent': 'end'},
+		'2': {'from': 'end', 'to': 'tap', 'length': '0.5', 'units': 'mi'},
+		'3': {'from': 'source', 'to': 'tap', 'switch': 'yes', 'length': '1', 'units': 'ft'},
+		'4': {'from': 'source', 'to': 'end', 'enabled': 'no'}}}
+	sections, distances, count = runSections(None, omd)
+	assert count == 2 and sections['source'] != sections['tap']
+	assert sections['tap'] == sections['house'] and distances['house'] == 2641
 
 if __name__ == '__main__':
 	print("test")
 	#stripDownCensusNRI(['AVLN_AFREQ', 'CFLD_AFREQ', 'CWAV_AFREQ', 'DRGT_AFREQ', 'ERQK_AFREQ', 'HAIL_AFREQ', 'HWAV_AFREQ', 'HRCN_AFREQ', 'ISTM_AFREQ', 
 	#		'LNDS_AFREQ', 'LTNG_AFREQ', 'RFLD_AFREQ', 'SWND_AFREQ', 'TRND_AFREQ', 'TSUN_AFREQ', 'VLCN_AFREQ', 'WFIR_AFREQ', 'WNTW_AFREQ', 'AREA'])
 	#print("done")
-	# tests()
 	#getDistributionSection(
-	#sectionExample("/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/iowa240_in_Florida_copy2.omd")
-	#newSection("/Users/davidarmah/Documents/omf/omf/static/testFiles/resilientCommunity/iowa240_in_Florida_copy2.omd")
 	#getDistribution()
 	#testRunCalculations()

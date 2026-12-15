@@ -10,14 +10,16 @@ Three methods are available which can be used: <br />
   * Voltage-constrained and thermal-constrained
 * A "Downline Load" option which provides a rough estimate of hosting capacity
 
+Each method has its own On/Off selector, and all three are On in a new model. Methods that are On run one after another, and the results page shows a section for each. A new model uses the `nreca_secondaryTestSet` example circuit and the matching example AMI file `mohca-ami-46-meters-hourly-2014.csv`, so it can be run without uploading anything.
+
 ## Walkthrough <br />
 
 ### Defining the Inputs <br />
 
 ![ModelInputs](images/hostingCapacity_modelInputs.png)
 
-**Input 0: Circuit File**<br />
-Required for model-based and downline load to run. Not required for model-free. Map interface is built off circuit so if you are only running model-free then no map interface will be displayed.
+**Input 0: Circuit** (Open Editor button; stored in `feederName1`, default `nreca_secondaryTestSet`, 88 buses, 46 loads)<br />
+The model-based and downline load methods run on this circuit. The circuit is also used to draw the results map on every run, so a circuit must be present even when only the AMI-based method is On. For the AMI-based results to color the map, the `busname` values in the meter data file must match bus names in the circuit. If none match, a "Map Display Warning" is shown, and the map is hidden when the other two methods are Off.
 
 To upload a circuit file:
 
@@ -29,17 +31,18 @@ To upload a circuit file:
 
 The AMI-Based Hosting Capacity provides voltage-constrained and thermal-constrained hosting capacity results depending on given inputs.
 
-**Input 1: Apply AMI-Based Hosting Capacity**
-If you would like to run AMI-based hosting capacity - select on.
+**Input 1: Apply AMI-Based Hosting Capacity** (`runAmiAlgorithm`, default On)
+Select On to run the AMI-based (model-free) hosting capacity.
 
-**Input 2: Algorithm Type**
+**Input 2: Algorithm** (`algorithm`, default `sandia1`)
 
 * There are two model-free algorithm options: <br />
   * Regression-Based - sandia1 <br />
-  * PINN-Based - Iowa State <br />
-    * Requires slight change in datetime: 2019-01-01 00:00:00+00:00 <br />
+  * PINN-Based - Iowa State (`iastate`) <br />
+    * Iowa State uses the uploaded meter CSV to estimate voltage limits only. It requires PyTorch, installed separately.
+    * Use readings on a 120 V base and one row per bus at each timestamp. Use consistent timestamps such as `2019-01-01 00:00:00+00:00`. The solver aligns readings in UTC and preserves exact bus names, including leading zeros.
 
-**Input 3: Meter Data Input File**
+**Input 3: Meter Data Input File** (`AmiDataFileName`, uploaded file name shown in `AmiUIDisplay`; default `mohca-ami-46-meters-hourly-2014.csv`: 46 buses, hourly readings for 2014)
 
 CSV file with 5 columns: <br />
 
@@ -53,8 +56,11 @@ CSV file with 5 columns: <br />
 | kw_reading       | float, avg over the measurement interval        |
 | kvar_reading     | float, avg over the measurement interval        |
 
-* Input titles much match those shown above for both model-free algorithms to run successfully.
-* A minimum of 1 year of readings at the hourly level are required to run the model (i.e. 8,760 time steps). Performance can be improved by user higher resolution data, for example 15-minute intervals (35,040 time steps).
+* Input titles must match those shown above for both model-free algorithms to run successfully.
+* kW and kVAR are positive for load (consumption).
+* Sandia can estimate voltage limits without `kvar_reading`. It then skips thermal limits and shows a warning.
+* Iowa State requires finite voltage, kW and kvar readings. Each quantity must vary across the dataset for normalization. A constant kvar column, including all zeros, cannot replace missing measurements.
+* Use at least one year of readings for a study, for example 8,760 hourly readings or 35,040 readings at 15-minute intervals. Iowa State accepts shorter windows for testing. Results cover only the supplied timestamps.
 
 #### Example of .csv input file (sandia1): <br />
 
@@ -81,14 +87,14 @@ The sandia1 algorithm has the option to return both voltage and thermal constrai
 
 If the user does not input kvar_readings thermal constrained hosting capacity will not be calculated.
 
-**Input 4 - Load Power Factor (pu)** := If no reactive power ( kvar_reading ) is available in the dataset, a power factor can be included to help calculate voltage-constrianed hosting capacity. This has no impact in thermal-constrained hosting capacity since that will not be calculated if kvar_reading is not present.
+**Input 4 - Load Power Factor (pu)** (`load_pf_est`, default 1.0) := If no reactive power ( kvar_reading ) is available in the dataset, a power factor can be included to help calculate voltage-constrained hosting capacity. This has no impact in thermal-constrained hosting capacity since that will not be calculated if kvar_reading is not present.
 It is estimated that the percentage of error from lack of reactive power and assumed power factor is that of the power factor. i.e. if missing reactive power and given load power factor is 0.9 - the results are 90% accurate.<br />
-**Input 5 - DG Inverter Setting** := Calculate hosting capacity based on the assumption DG is either fixed or following a voltVAR curve.<br />
-**Input 6 - DG Power Factor** := Default = 1.0.<br />
-**Input 7 - voltVAR Setting** := Points to voltVAR response curve. Only needed when DG Interver Setting is toggled to voltVAR curve. Default provided. (x1,y2,x2,y2,x3,y3) Note: commas in between values, no spaces in between commas. If voltVAR is selected, DG Power Factor input is not used.<br />
-**Input 8 - Overload Constraint** := Default = 1.2. Required for thermal-constrained hosting capacity.
+**Input 5 - DG Inverter Setting** (`dgInverterSetting`, default Constant Power Factor) := Calculate hosting capacity based on the assumption DG is either at a fixed power factor (Constant Power Factor) or following a volt-VAR curve (volt-VAR).<br />
+**Input 6 - DG Power Factor** (`derPF`, default 1.0) := Power factor of the DG output, used with Constant Power Factor. The value must be between 0 and 1; a negative value or a value above 1 stops the run with the error "DG Power Factor must be between 0 and 1".<br />
+**Input 7 - volt-VAR Setting** (`vvPoints`, default `0.8,0.44,0.92,0.44,0.98,0,1.02,0,1.08,-0.44,1.2,-0.44`) := Points on the volt-VAR response curve, as voltage (pu) and reactive power (pu) pairs. Only needed when DG Inverter Setting is set to volt-VAR. Default provided. (x1,y1,x2,y2,x3,y3,...) Note: commas in between values, no spaces in between commas. If volt-VAR is selected, the curve replaces the DG Power Factor input.<br />
+**Input 8 - Overload Constraint** (`overloadConstraint`, default 1.2) := Multiple of the transformer kVA rating allowed for reverse power flow (1.2 = 120%). Required for thermal-constrained hosting capacity.
 
-**Input 9 - XF Lookup Table (Optional)** := optional dataframe that provides a look-up table of known service transformer kVA ratings and impedances. For thermal-constrained hosting capacity. If one is not given - hosting capaacity model will make one. Formatting:
+**Input 9 - XF Lookup Table** (optional; `xfLookupDataFileName`, uploaded file name shown in `xfLookupUIDisplay`; default `transformer-impedance-lookup-template.csv`) := table of known service transformer kVA ratings and impedances, used for thermal-constrained hosting capacity. The default file contains only the header row; a file with no data rows is treated as not given, and the algorithm then uses its own generic table. Formatting:
 
 | Input Title      | Input Datatype                               |
 | -------------    | -------------                                |
@@ -105,18 +111,18 @@ kVA,R_ohms_LV,X_ohms_LV
 15,0.0398380218181818,0.0702541963636364
 ```
 
-**Input 10 - Customer to Transformer Pairing Available**
-Customer to Transformer Pairing information is required for thermal-constrained hosting capacity. There are three options for this requirement.
+**Input 10 - Customer Transforming Pairing Available** (`custTransPairingPresent`, default Compute)
+Customer to Transformer Pairing information is required for thermal-constrained hosting capacity. There are three options for this requirement. The form enables only the inputs that the selected option uses; disabled inputs are not saved with the model.
 
-* Off := If user does not have the required data for this pairing, off is an option. The sandia1 algorithm will only return voltage-constrained hosting capacity results
+* Not Available := If user does not have the required data for this pairing, Not Available is an option. The sandia1 algorithm will only return voltage-constrained hosting capacity results
 * Compute := The Hosting Capacity model will compute the pairing and automatically use that output for thermal-constrained hosting capacity.
   * This requires inputs 11, 12, and 13.
 * Completed := If user has completed customer to transformer pairing information already they can upload it and the model will use that data.
   * Input 14
 
-**Input 11 - Number of Transformers in the System** := Must be an integer <br />
-**Input 12 - Exact Number of Transformers ( bool )** := If the number of transformers inputted in the previous box is the exact number, set as True. Otherwise set as False. Default = False<br />
-**Input 13 - Transformer & Customer Bus Coords Inputs** := If given, will be used to calculated transformer-customer pairing.
+**Input 11 - Num of Transformers in System** (`numOfXfmrs`, default 12) := Must be a whole number. Entering 0 means the count is unknown: the pairing is then computed without a transformer count and without bus coordinates (Input 12 is treated as False and Input 13 is not used), and a "Num of Transformers Note" is shown. <br />
+**Input 12 - Exact Num of Transformers** (`exactXfmrs`, default False) := Choose True to require the supplied count or False to use it as an inclusive minimum. Computed groups are estimates and can vary across runs. The model reports an error if no candidate grouping meets the count. Choose Completed if the actual customer assignments are known.<br />
+**Input 13 - Bus Coords** (`busCoordsDataFileName`, uploaded file name shown in `busCoordsUIDisplay`; default `secondary-feeder-bus-coordinates.csv`, 46 rows) := Customer bus coordinates used to calculate the transformer-customer pairing. In Compute mode this file is always used unless Input 11 is 0. Supply one coordinate pair for each exact meter ID, preserving any leading zeros. The pairing algorithm matches coordinates by ID and aligns readings by timestamp before comparing voltage changes. Each meter must have one reading at every timestamp used for pairing.
 
 | Input Title      | Input Datatype                               |
 | -------------    | -------------                                |
@@ -132,7 +138,7 @@ bus1,0.15,0.435
 bus2,0.33,0.44
 ```
 
-**Input 14** - Completed Transformer Labeling Info := If transformer-customer pairing has already been completed, you can input the completed results here and the other input won't be used. The [TransformerPairing](./Models-~-transformerPairing) model in the OMF provides a way to get results.
+**Input 14 - Completed Transformer Labeling Info** (`completed_xfmrCustDataFileName`, uploaded file name shown in `completed_xfmrCustUIDisplay`; default `transformer-customer-pairing-template.csv`) := If transformer-customer pairing has already been completed, you can input the completed results here and Inputs 11-13 won't be used. The default file contains only the header row. If the file has no data rows, only voltage-constrained hosting capacity is calculated and a warning is shown. The [TransformerPairing](Models-~-transformerPairing.md) model in the OMF provides a way to get pairing results, but its output files use a different layout and must be converted to the columns below before upload.
 
 | Input Title               | Input Datatype                               |
 | -------------             | -------------                                |
@@ -151,40 +157,101 @@ bus2,2,0.33,0.44
 
 ### Model-Based Inputs <br />
 
-The potential maximum kW threshold that would be added to the system
+**Apply Model-Based Hosting Capacity** (`runModelBasedAlgorithm`, default On) := Select On to run the model-based (OpenDSS) hosting capacity on the circuit.
+
+**Maximum kW Tested** (`modelBasedHCMaxTestKw`, default 50000 kW) := The largest generator size tried at each bus. Must be a whole number. If no violation occurs at this size, the bus is reported at this value even though its true hosting capacity may be higher.
+
+**Test Inverter Control** (`inverterControl`) applies only to the added OpenDSS trial generator. The default, `fixed`, preserves unity power factor for existing studies. **Inverter kVA / Available kW** (`inverterKvaRatio`, default 1.1, range 1–2) sizes the inverter for each trial with voltage controls enabled.
+
+- **Volt–VAR** (`voltVar`) uses the IEEE 1547-2018 Category B curve. It supplies 44% of rated kVA as kvar below 0.92 pu, decreases linearly to zero at 0.98 pu, remains zero through 1.02 pu and increases absorption linearly to 44% at 1.08 pu and above.
+- **Volt–watt** (`voltWatt`) reduces available active power linearly from 100% at 1.06 pu to an assumed 20% at 1.10 pu and above. This mode uses zero kvar. Its response begins above the 1.05 pu limit, so it alone cannot clear an overvoltage at a feasible operating point.
+- **Volt–VAR and volt–watt** (`voltVarWatt`) applies both curves. Reactive power has priority within the apparent power rating.
+
+Each controlled trial measures line-to-line voltage on delta services and phase-to-neutral voltage on wye services. It iterates OpenDSS on the mean of these local voltages until the requested change in complex power is within 0.001% of available kW. The voltage screen still checks individual phases throughout the circuit. A trial that fails to settle within 30 solves leaves the bus in the list of unsolved buses. To compare controls, run the same feeder and maximum kW first with unity power factor and then with volt–VAR. Compare both the voltage and thermal flags because reactive absorption can raise current.
 
 ### Downline Load Inputs <br />
 
-Algorithm relies on the circuit, no other inputs needed.
+**Apply Downline Hosting Capacity Algorithm** (`runDownlineAlgorithm`, default On) := Select On to run the downline load estimate. The algorithm relies on the circuit; no other inputs are needed.
 
 ## Defining the Outputs:
 
-### Model-Free Outputs
+### Warnings and Notes
 
-Map view of the given circuit and colored hosting capacity per bus.
+These appear at the top of the results page when they apply:
+
+* **Model-Free Hosting Capacity Analysis Warning**: Sandia received no reactive power data and calculated voltage limits only. Iowa State requires reactive power data.
+* **Map Display Warning**: no `busname` in the meter data file matches a bus in the circuit, so the AMI-based results cannot color the map.
+* **Num of Transformers Note**: Num of Transformers in System was 0 (see Input 11).
+* **Customer to Transformer Pairing Note**: pairing was set to Not Available, so no thermal-constrained AMI-based results are given.
+* A second **Map Display Warning** title is also used when Completed was selected but the completed labeling file had no data rows. Despite the title, this warning is about thermal results, not the map.
+
+### Hosting Capacity Map
+
+Map view of the given circuit with buses colored by hosting capacity. The map is drawn whenever any method runs, unless the only method that ran is AMI-based and none of its buses match the circuit. When the map opens it is colored by the AMI-based `min_allowed_kW` if that method ran, otherwise by the model-based `max_kw`, otherwise by the downline `kw`. The other results can be selected from the map's coloring menu. If all three methods are Off, nothing is calculated and the map area is empty. Each run rebuilds the map using only the selected methods.
 ![HCMap](images/hostingCapacity_resultsMap.png) <br />
 
-A distribution of the voltage hosting capacity calculated by the MoHCA algorithm based on AMI data.
+### Model-Free Outputs
+
+The runtime of the AMI-based calculation (hours:minutes:seconds.milliseconds) is shown first.
+
+A distribution (histogram) of the voltage hosting capacity, and of the thermal hosting capacity when it was calculated, from the MoHCA algorithm based on AMI data.
 ![Distribution](images/hostingCapacity_modelFreeDistribution.png) <br />
 
 A graph of the voltage and thermal hosting capacity by bus computed by MoHCA algorithm based on AMI data. Additional bar specifies the maximum hosting capacity for that bus.
 The maximum hosting capacity is determined by the minimum between the voltage and thermal HC results.
 ![MoCHAByBus](images/hostingCapacity_modelFreeByBus.png) <br />
 
-Data table of value outputs from the MoHCA algorithm based on AMI data.
+Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). In a voltage-only run, `min_allowed_kW` equals `voltage_cap_kW`. For a combined run, the report matches the current voltage and thermal results by the exact bus name, including leading zeros. A missing, nonnumeric, negative or nonfinite limit makes the combined limit unknown. The table displays **Unknown**, the CSV leaves the value blank, and the map leaves that value uncolored. Duplicate bus names in either result file stop the run. Sandia marks a meter with `E03` in the raw voltage results when it has too few qualifying changes to fit the voltage response or no usable readings between 09:00 and 15:00. Its limit appears as **Unknown** and other meters still run. The voltage calculation checks absolute headroom at every valid daytime reading, including the first one, and accepts a unity power factor meter reporting zero kvar. Thermal impedance fits omit voltage dropouts. A transformer without usable coincident forward flow or with missing daytime power measurements has an unknown thermal limit.
 ![MoCHADataTable](images/hostingCapacity_AMIDataTable.png) <br />
 
 ### Model-Based Outputs
 
-Bar graph of voltage and/or thermal hosting capacity violation by bus computed by model-based or "traditional" hosting capacity calculations
+The model-based method works as follows. For every bus in the circuit that has a load, OpenDSS adds a trial generator on the energized phases at that bus. The trial uses delta when all enabled loads at a bus use delta. On a two-wire delta service it connects one generator across the two wires. Other services use wye. Unity power factor is the default. Its voltage base is set when OpenDSS creates the generator so the trial delivers the requested power on secondary networks as well as primary feeders. The first trial is 1 kW or the specified maximum if smaller. The size doubles until a violation occurs or Maximum kW Tested is reached; the size is then narrowed by bisection until the step is under 0.1 kW. A violation is an unrounded voltage above 1.05 pu on any of the three phases (ANSI C84.1 Range A) or any overloaded element reported by OpenDSS. The trial preserves explicit bus voltage bases and checks both ends of each line against its normal ampacity. Both limit flags describe the smallest tested generator size that caused a violation. Each bus is tested on its own with no other added generation. OpenDSS resolves the load buses after redirects and edits. The generation multiplier (`GenMult`) for existing resources leaves the trial generator's available kW unchanged.
+
+The runtime of the model-based calculation is shown first.
+
+Bar graph of the hosting capacity (`max_kw`, the largest generator size in kW that caused no violation) for each load bus, computed by the model-based or "traditional" hosting capacity calculations.
 ![THCBarGraph](images/hostingCapacity_modelBasedByBus.png) <br />
 
-Data table of value outputs from the Model Based or Traditional Hosting Capacity algorithm
+Data table of value outputs from the Model Based or Traditional Hosting Capacity algorithm. Columns:
+
+* `bus`: load bus name.
+* `max_kw`: hosting capacity in kW. A violation on the first trial triggers bisection down toward zero. Zero means no positive capacity was found at the search resolution.
+* `reached_max`: True when a violation was found at or below Maximum kW Tested. False when no violation occurred up to Maximum kW Tested; `max_kw` then equals Maximum kW Tested and the true hosting capacity is at least that value.
+* `thermally_limited`: True when the limiting violation was an overload.
+* `voltage_limited`: True when the limiting violation was a voltage above 1.05 pu.
+* For voltage controls, `max_kw` is the available kW at the largest feasible trial. The report and CSV also give the settled injection (`kw`, `kvar`), mean terminal voltage (`pu`), `curtailed_kw` and solver `iterations` at that size. Negative kvar means absorption. When no positive trial is feasible, the voltage is blank and the iteration count is zero.
+
 ![ModelBasedDataTable](images/hostingCapacity_modelBasedDataTable.png) <br />
 
 ### Downline Load Outputs
 
+The downline load method converts the circuit to a directed graph. It applies device edits, enable and disable commands, and whole-terminal switch operations. It follows series reactors and capacitors and keeps the connected windings of a transformer when another winding opens. For loads specified in kVA or by energy usage, OpenDSS calculates the nominal kW. On a radial network with one source it traces branches away from that source, even if some equipment terminals are reversed. Meshed sections, islands without a source and networks with multiple sources use the entered terminal order. For each bus, it adds up the kW of every load downstream of that bus, then subtracts the kW of downstream generators, the rated kW of downstream storage, and an amount for each downstream PV system (see Limitations). The result is a rough estimate of how much generation the bus could serve locally. The buses `eq_source_bus` and `bus_xfmr` are left out.
+
+The page shows the runtime and a table with columns `bus` and `kw` (net downstream load in kW). The note above the table reads "Load = generation - storage - pvsystem"; the value actually calculated is load minus generation, storage and PV.
+
 ![DownlineLoad](images/hostingCapacity_downlineLoadResults.png)
+
+### Output Files
+
+The model folder holds these result files: `outputMohcaVoltageHC.csv` (Sandia or Iowa State voltage results), `outputMohcaThermalHC.csv` (thermal results), `output_IsuXfmrCustPairing.csv` (computed customer-transformer pairing), `output_modelFreeFull.csv` (AMI-based table), `circuit.dss` and `output_tradHC.csv` (model-based input and results), `colorByModelBased.csv`, `downlineLoad.dss` and `output_downlineLoad.csv` (downline input and results), and `color.omd` (the circuit with the coloring data attached, used to draw the map) and `geoJson_offline.html` (the map page).
+
+## Limitations
+
+* Hosting capacity is calculated for one location at a time and is not cumulative: each bus result assumes no other new DER is added.
+* Protection, fault current, substation and transmission impacts are not checked.
+* The voltage limit is fixed at 1.05 pu for both the AMI-based and model-based methods.
+* Model-based controls simulate steady-state inverter response. They omit dynamic response, ride-through and certification tests. The DG Power Factor and custom volt-VAR inputs under AMI apply only to the Sandia method. The search assumes a single transition from feasible to violating sizes. Discrete control changes may produce other feasible intervals.
+* The model-based method runs many OpenDSS power flows per load bus, so it can take a long time on large circuits.
+* The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
+* DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
+* Iowa State tests 0 kW first, then adds generation at one bus in 0.5 kW steps with kvar unchanged. It reports the last step at which every predicted meter voltage at every timestamp was strictly below 1.05 pu. A prediction exactly at 1.05 pu stops the search.
+* A 0 kW Iowa State result means the baseline passed and the first 0.5 kW trial reached the limit. If the baseline already reaches the limit or the search ends without a crossing, the table shows **Unknown** and the CSV leaves the limit blank.
+* After the baseline check, Iowa State allows 100,000 neural network batches per bus by default. One positive trial checks all timestamps in batches of up to 200. A year of 8,760 hourly readings takes 44 batches per trial, allowing 2,272 trials through 1,136 kW. A first crossing there gives 1,135.5 kW. If all trials pass, the solver warns and leaves the result unknown. Long searches can take minutes even after training.
+* The **Maximum kW Tested** form field controls only the model-based method. Python callers can set a positive trial count with `PINN_HC(..., max_steps=...)`. To search farther, select fewer buses with `nodes_selected` and request extra trials. The total number of batches for positive trials across selected buses cannot exceed 100,000 times the number of input buses. Oversized requests fail before training. Counts above 16,777,216 are also rejected because consecutive 0.5 kW steps lose precision in the model's input format.
+* The downline estimate subtracts PV nameplate kW times irradiance, capped by inverter kVA times the absolute power factor when given. It ignores conversion losses and phase-specific switching.
+* If a feeder already uses the name `color.omd`, the model builds its map in a temporary file and preserves the feeder. If several circuits are present, select the feeder before running the study.
+* If the meter data file has the wrong format, the error message links to an old wiki page; the format is described on this page under Input 3.
 
 ## Background on Hosting Capacity Methods
 

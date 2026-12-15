@@ -1,24 +1,24 @@
 """
-The Restructure of Resilient Dist
+Screen historical outages and estimate candidate line mitigation costs.
 """
 
-import json, os, shutil, subprocess, datetime, random, copy, base64, platform
-import os.path
+import csv, datetime, math, os, shutil, tempfile, zipfile
 from pathlib import Path
-import numpy as np
-import networkx as nx
-import omf
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 from omf.solvers import opendss
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Outage and Mitigation Modeling"
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
+tooltip = "Screen line outages, identify interrupted critical loads and compare mitigation estimates with OpenDSS."
 hidden = False
 
 # Causes that may be included but not currently listed
 # temporary_fault, permanent_break, overload, scheduled_maintenance, unknown
+
+_CASE_FILES = ('outage_circuit.dss', 'voltages.csv')
 
 WEATHER_CATEGORIES = {
 	"underground weather": {"flooding", "earthquakes"},
@@ -53,193 +53,228 @@ MITIGATIONS = [
 ]
 
 
-def mitigationAnalysis(mitigationOptions, dssCircuitPath, inputDict, outage, prices_per_ft):
-	"""Calculate mitigation costs based on line lengths in a DSS file.
-
-	Parameters:
-		mitigationOptions (list): list of mitigation.
-		dssCircuitPath (str or Path): path to the mitigation circuit.
-
-	Returns:
-	"""
-	tree = opendss.dssConvert.dssToTree(dssCircuitPath)
-	results = []
-	total = 0.0
-
-	line_objs = { ob.get('object','').split('.')[1]: ob for ob in tree if isinstance(ob, dict) and ob.get('object','').startswith('line.') }
-
-	target_obj = line_objs.get(outage.get('component_name'))
-	if target_obj == None:
-		raise Exception(f"Could not find line object for component_name '{outage.get('component_name')}' in mitigation circuit.")
-
-	# for mitigation in mitigationOptions:
-	# 	mit_id = mitigation.get('id')
-
-	# 	length_val = target_obj.get('length')
-	# 	units_val = target_obj.get('units', 'ft')
-
-	# 	# Jenny Stopped here
-
-	# 	# results.append({'mitigation_id': mit_id, 'component': outage.get('component_name'), 'length_ft': length_ft, 'unit': units_val, 'price_per_ft': price, 'cost': cost})
-	# 	# total += cost
-
-	return {'items': results, 'total_cost': total}
-
-def validateData(previousOutageData, criticalLoads):
-	if previousOutageData is None or not Path(previousOutageData).exists():
-		raise Exception("Outage data file does not exist.")
-	if criticalLoads is None:
-		raise Exception("Critical loads list is not provided.")
-	
-	return True
-
-def insertOutage(modelDir, outage, dssCircuit):
-	''' Insert the outage data into the model. '''
-	tree = opendss.dssConvert.dssToTree(dssCircuit)
-	comp_name = outage['component_name']
-	inserted = False
-	for i, ob in enumerate(tree):
-		obj = ob.get('object','') if isinstance(ob, dict) else ''
-		# object strings look like 'line.NAME'
-		if obj.startswith('line.') and obj.split('.')[1] == comp_name:
-			edit_cmd = {'!CMD': 'edit', 'object': f'line.{comp_name}', 'enabled': 'false'}
-			tree.insert(i+1, edit_cmd)
-			inserted = True
-			break
-	if inserted:
-		opendss.dssConvert.treeToDss(tree, Path(modelDir, 'outage_circuit.dss'))
-		return True
-	# If no matching line found, return False
-	return False
-
-def CLPR(modelDir, dssCircuit):
-	''' Run Powerflow Analysis on Model and identify loads that did not receive power.'''
-	opendss.runDSS(dssCircuit)
-	opendss.runDssCommand(f"export voltages '{modelDir}/voltages.csv'")
-	voltages = pd.read_csv(Path(modelDir, "voltages.csv"))
-	return True
+def _componentType(outage):
+	component = str(outage['component_type']).strip().lower()
+	return 'line' if component in ('overhead_line', 'underground_line', 'triplex_line') else component
 
 
 def identifyMitigationOptions(outage):
-	"""Return mitigation IDs that match the cause/component in the given outage row.
-
-	The function expects `outage` to be a dict-like or pandas Series with keys
-	"cause_of_outage" and "component_type" must be present. TODO: Add checks for this kind of stuff.
-	"""
-	cause = str(outage['cause_of_outage']).lower() if 'cause_of_outage' in outage else None
-	component_type = str(outage['component_type'].lower()) if 'component_type' in outage else None
-	
-	# name = str(outage['component_name'])
-	# if '_' in name:
-	# comp = name.split('_', 1)[0]
-	# In case component_type doesn't exist ^ save this. We can maybe get it from the name.
-
-	if cause == None or component_type == None:
-		raise ValueError("Outage must have 'cause_of_outage' and 'component_type' fields.")
-
+	"""Match one outage against the component, cause and exclusion rules."""
+	component = _componentType(outage)
+	cause = str(outage['cause_of_outage']).strip().lower()
+	cause = {'squirrel': 'wildlife', 'tree': 'vegetation_contact', 'earthquake': 'earthquakes'}.get(cause, cause)
+	for category, causes in WEATHER_CATEGORIES.items():
+		if cause in causes:
+			cause = category
+			break
 	matches = []
-	for m in MITIGATIONS:
-		# determine if component matches
-		mitigation_components = m.get('component')
-		comp_match = False
-		if isinstance(mitigation_components, (set, list, tuple)):
-			if component_type in mitigation_components or 'any' in mitigation_components:
-				comp_match = True
-		else:
-			mitigation_components = str(mitigation_components).lower()
-			if mitigation_components == 'any' or mitigation_components == component_type:
-				comp_match = True
-		excluded = m.get('excluded_causes')
-
-		# determine if cause is allowed
-		allowed = m.get('causes')
-		allowed_match = cause in allowed
-
-		# only append if component matches, cause is allowed, and not excluded
-		if comp_match and allowed_match and (not excluded):
-			matches.append(m.get('id'))
-
+	for rule in MITIGATIONS:
+		components = rule['component']
+		if isinstance(components, str):
+			components = {components}
+		if (component in components and cause in rule['causes'] and
+				cause not in (rule['excluded_causes'] or set())):
+			matches.append(rule['id'])
 	return matches
 
-def insertMitigation():
-	''' Insert the mitigation options into the model. '''
-	return True
+
+def _energizedLoads():
+	"""Use actual terminal voltages, counting an enabled load with at least one live leg."""
+	dss = opendss.dss
+	live = set()
+	index = dss.Loads.First()
+	while index:
+		if dss.CktElement.Enabled() and any(v > 1 for v in dss.CktElement.VoltagesMagAng()[::2]):
+			live.add(dss.Loads.Name().lower())
+		index = dss.Loads.Next()
+	return live
+
+
+def _solveOutage(modelDir, tree, line):
+	"""Disable the matched line and export the resulting bus voltages."""
+	circuit = modelDir / 'outage_circuit.dss'
+	# A feeder can re-enable the line after its definition. Apply the outage
+	# after all edits, but before a trailing solve in the downloadable circuit.
+	outage = list(tree)
+	index = len(outage)
+	while index and outage[index - 1].get('!CMD', '').lower() == 'solve':
+		index -= 1
+	outage.insert(index, {'!CMD': 'edit', 'object': line['object'], 'enabled': 'no'})
+	opendss.dssConvert.treeToDss(outage, circuit)
+	opendss.runDSS(str(circuit), strict=True)
+	dss = opendss.dss
+	if dss.Circuit.SetActiveElement(line['object']) < 0 or dss.CktElement.Enabled():
+		raise ValueError('OpenDSS did not disable the selected line.')
+	opendss.runDssCommand(f'export voltages "{modelDir / "voltages.csv"}"', strict=True)
+	return _energizedLoads()
+
+
+def mitigationAnalysis(options, line, inputs):
+	"""Estimate each alternative separately. Leave unpriced alternatives blank."""
+	feetPerUnit = {'ft': 1, 'kft': 1000, 'mi': 5280, 'in': 1 / 12, 'm': 1 / 0.3048,
+		'km': 1000 / 0.3048, 'cm': 0.01 / 0.3048, 'mm': 0.001 / 0.3048}
+	prices = {'undergrounding': 'undergroundLineCost', 'vegetation_clearance': 'vegetationClearanceCost',
+		'recloser': 'recloserCost'}
+	length = None
+	if line is not None:
+		factor = feetPerUnit.get(str(line.get('units', '')).lower())
+		if factor and line.get('length') is not None:
+			length = float(line['length']) * factor
+			if not math.isfinite(length) or length < 0:
+				raise ValueError('Line length must be finite and nonnegative.')
+	items = []
+	for option in options:
+		cost = None
+		if line is not None and (option == 'recloser' or length is not None):
+			price = float(inputs[prices[option]])
+			if not math.isfinite(price) or price < 0:
+				raise ValueError('Mitigation prices must be finite and nonnegative.')
+			cost = round(price if option == 'recloser' else length * price, 2)
+		items.append({'mitigation_id': option, 'cost': cost})
+	return {'items': items, 'length_ft': length}
+
+
+def _readOutages(path):
+	"""Validate every record before starting a potentially long series of solves."""
+	required = ('component_name', 'component_type', 'cause_of_outage')
+	with path.open(newline='', encoding='utf-8-sig') as stream:
+		reader = csv.DictReader(stream)
+		if not reader.fieldnames or not set(required).issubset(reader.fieldnames):
+			raise ValueError('The outage CSV needs component_name, component_type and cause_of_outage.')
+		rows = []
+		for row in reader:
+			if None in row or any(not (row[key] or '').strip() for key in required):
+				raise ValueError(f'Check outage CSV row {reader.line_num} for extra fields or missing component_name, component_type or cause_of_outage.')
+			rows.append(row)
+	if not rows:
+		raise ValueError('The outage CSV needs at least one outage.')
+	return rows
+
+
+def _runCases(modelDir, inputs, tree, base, rows, lines, bundle, tmp):
+	"""Match every record and package the power flow for each distinct failed line."""
+	critical = {s.strip().lower().removeprefix('load.') for s in inputs.get('criticalLoads', '').split(',') if s.strip()}
+	results, cases = [], {}
+	for number, row in enumerate(rows, 1):
+		component = row['component_name'].strip()
+		target = 'line.' + component.lower().removeprefix('line.')
+		line = lines.get(target) if _componentType(row) == 'line' else None
+		result = dict(event=number, outageId=row.get('outage_id', ''), component=component,
+			componentType=row['component_type'], cause=row['cause_of_outage'], outageSolved=line is not None,
+			mitigation_costs=mitigationAnalysis(identifyMitigationOptions(row), line, inputs))
+		results.append(result)
+		if line is None:
+			continue
+		if target not in cases:
+			if not cases:
+				opendss.runDSS(str(base), strict=True)
+				normal = _energizedLoads()
+			interrupted = normal - _solveOutage(tmp, tree, line)
+			case = f'case_{number}'
+			for filename in _CASE_FILES:
+				bundle.write(tmp / filename, f'{case}/{filename}')
+				if number == 1:
+					shutil.copyfile(tmp / filename, modelDir / filename)
+			cases[target] = dict(case=case, interruptedLoads=len(interrupted),
+				interruptedCritical=sorted(critical & interrupted))
+		result.update(cases[target])
+	first = results[0]
+	return dict(component=first['component'], outageSolved=first['outageSolved'], mitigation_costs=first['mitigation_costs'],
+		outages=results, solvedEvents=sum(item['outageSolved'] for item in results), solvedLines=len(cases))
+
 
 def work(modelDir, inputDict):
-	''' Run the model in its directory. '''
-	outData = {}
+	"""Screen independent historical events. Reuse a solve only for the same line."""
+	modelDir = Path(modelDir).resolve()
+	outagePath = modelDir / (inputDict.get('outageDataFileName') or '')
+	if not outagePath.is_file() or outagePath.parent != modelDir:
+		raise ValueError('Select an outage CSV in the model folder.')
+	archive = modelDir / 'outage_cases.zip'
+	if outagePath.name.lower() in (*_CASE_FILES, 'circuit.dss', archive.name):
+		raise ValueError('Rename the outage file to avoid overwriting it with model output.')
+	rows = _readOutages(outagePath)
+	name = __neoMetaModel__.selectedFeederName(modelDir, inputDict)
+	tree = [x for x in opendss.dssConvert.omdToTree(modelDir / (name + '.omd'))
+		if x.get('!CMD', '').lower() not in ('export', 'show', 'plot')]
+	base = modelDir / 'circuit.dss'
+	opendss.dssConvert.treeToDss(tree, base)
+	for path in (archive, *(modelDir / f for f in _CASE_FILES)):
+		path.unlink(missing_ok=True)
 
-	validateData(inputDict['outageDataFileName'], inputDict['criticalLoads'])
-	previousOutages = pd.read_csv(Path(modelDir, inputDict['outageDataFileName']))
+	# Keep explicit edits in command order without pricing implicit DSS defaults.
+	lines = {}
+	for row in tree:
+		target = row.get('object', '').lower()
+		if target.startswith('line.'):
+			command = row.get('!CMD', '').lower()
+			if command == 'new':
+				lines[target] = row.copy()
+			elif command == 'edit' and target in lines:
+				lines[target].update(row)
+	cwd, dataPath = os.getcwd(), opendss.dss.Basic.DataPath()
+	with tempfile.TemporaryDirectory(dir=modelDir) as folder:
+		tmp = Path(folder)
+		try:
+			with zipfile.ZipFile(tmp / archive.name, 'w', zipfile.ZIP_DEFLATED) as bundle:
+				report = _runCases(modelDir, inputDict, tree, base, rows, lines, bundle, tmp)
+		finally:
+			opendss.dss.Basic.DataPath(dataPath if os.path.isdir(dataPath) else cwd)
+			os.chdir(cwd)
+		if report['solvedLines']:
+			(tmp / archive.name).replace(archive)
+	return report
 
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
-	pathToOmd = Path(modelDir, feederName)
-	tree = opendss.dssConvert.omdToTree(pathToOmd)
-	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
-
-	# For now, testing purposes, we are just going to take the first outage.
-
-	insertOutage(modelDir, previousOutages.iloc[0], Path(modelDir, 'circuit.dss'))
-
-	CLPR(modelDir, Path(modelDir, 'outage_circuit.dss'))
-	mitigationOptions = identifyMitigationOptions(previousOutages.iloc[0])
-	# Insert mitigation into the model (placeholder)
-	insertMitigation()
-	CLPR(modelDir, Path(modelDir, 'mitigation_circuit.dss'))
-	# Build per-foot prices from inputs (defaults to 0 if missing)
-	prices_per_ft = {
-		'undergrounding': float(inputDict.get('undergroundLineCost', 0)),
-		'vegetation_clearance': float(inputDict.get('vegetationClearanceCost', 0)),
-		'recloser': float(inputDict.get('recloserCost', 0)),
-		'backup_generation': float(inputDict.get('dgUnitCost', 0)),
-	}
-	costs = mitigationAnalysis(mitigationOptions, Path(modelDir, 'mitigation_circuit.dss'), prices_per_ft)
-	outData['mitigation_costs'] = costs
-
-
-	outData['hostingCapacityMap'] = open(Path(modelDir, "geoJson_offline.html"), 'r').read()
-
-	# And we're done.
-	return outData
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultCircuit = "iowa240.clean.dss"
-	previousOutageData = "input_previousOutageData.csv"
-	previousOutageDataPath = Path(omf.omfDir, 'static', 'testFiles', 'newResDist', previousOutageData)
+	outageExample = "iowa-240-line-outages.csv"
 	
 	defaultInputs = {
 		"modelType": modelName,
-		"modelName": modelDir,
+		"modelName": Path(modelDir).name,
 		"user": "admin",
 		"created": str(datetime.datetime.now()),
 		"feederName1": defaultCircuit,
-		"outageDataFileName": previousOutageData,
-		"outageUIDisplay": previousOutageData,
+		"outageDataFileName": "input_iowaOutage.csv",
+		"outageUIDisplay": outageExample,
 		"undergroundLineCost": "15",
 		"recloserCost": "10000.0",
 		"vegetationClearanceCost": "5",
 		"dgUnitCost": "1000000.0",
 		"maxDGPerGenerator": "1.0",
-		"criticalLoads": "load_001,load_004",
+		"criticalLoads": "load_1004,load_1005",
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={'outageDataFileName': 'distribution-resilience/' + outageExample})
 	try:
 		# Copy the feeder from one place to another
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( previousOutageDataPath, Path(modelDir, previousOutageData) )
 	except:
 		return False
 	return creationCode
 
+def _tests():
+	"""Run the Iowa example, then replay the older unmatched sample in the same folder."""
+	with tempfile.TemporaryDirectory() as tmp:
+		folder = Path(tmp) / modelName
+		new(folder)
+		inputs = json.loads((folder / 'allInputData.json').read_text())
+		result = work(folder, inputs)
+		assert Path(opendss.dss.Basic.DataPath()).resolve() != folder.resolve()
+		assert result['outageSolved'] and (folder / 'voltages.csv').stat().st_size
+		costs = {row['mitigation_id']: row['cost'] for row in result['mitigation_costs']['items']}
+		assert costs == {'undergrounding': 638 * 15, 'vegetation_clearance': 638 * 5, 'recloser': 10000}
+		legacy = 'input_previousOutageData.csv'
+		shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'examples', 'distribution-resilience', 'outage-history-unmatched-lines.csv'), folder / legacy)
+		result = work(folder, dict(inputs, outageDataFileName=legacy))
+		assert not result['outageSolved'] and all(row['cost'] is None for row in result['mitigation_costs']['items'])
+		assert not (folder / 'voltages.csv').exists() and not (folder / 'outage_circuit.dss').exists()
+
 def _runModel():
-	# Testing the hazard class.
 	"""
 	Internal helper for resilient dist run model processing.
 	"""
-	_testHazards()
 	# Location
 	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
 	# Blow away old test results if necessary.

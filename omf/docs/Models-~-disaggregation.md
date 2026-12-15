@@ -1,33 +1,72 @@
-# Overview
-The Disaggregation model breaks down provided power consumption data from a given meter into the constituent appliances. This model relies on training data to make accurate predictions and returns both an overall appliance level disaggregation and a disaggregation over time.
+## Introduction
 
-# Model Inputs 
-The inputs to the model are related to the training and test sets, as well as the algorithm to use for the analysis.
+Disaggregation estimates the electricity used by individual appliances from one whole-building meter. Train the model on labeled appliance readings, then give it the whole-building readings for a different period. You can run both algorithms on CSV files offline with a standard OMF installation.
 
-![inputs1](./images/disaggregation_modelInput1.png)
-![inputs2](./images/disaggregation_modelInput2.png)
- 
-**Training/Test Dataset:** The model currently supports the REDD low frequency datasets as well as the ability to upload user-provided data. The training dataset is used to determine which appliances the test set will be disaggregated into, as well as to extract patterns of appliance level consumption. If the REDD dataset is selected, the user will be further prompted to selected the building in the dataset with respect to which the analysis will be performed. If the user decides to provide their own data, they will be prompted to upload a csv. The format of the csv is as follows:
+## Running the example
 
-- The first row contains sampling frequency for the data, i.e. the number of seconds between datapoints.
-- Each subsequent row contains a timestamp in 'yyyy-mm-dd HH:MM:SS' format followed by a comma, followed by the meter reading in watts.
-- In the training csv, the meter reading should be followed by a comma and then the name of the appliance that the given reading corresponds to.
-- If multiple appliances were used at a given time point, each appliance should be listed on a separate row with its meter reading and the time of occurrence even if the time of occurrence is shared with another appliance.
+1. Create a Disaggregation study and leave both datasets set to **Upload CSV**. The example files are already loaded.
+2. Keep **Combinatorial Optimization** selected and click **Run Model**.
+3. Compare the measured and estimated power in **Test Data**. Download the per-interval results from **Raw Output Files**.
+4. Select **Factorial Hidden Markov Model** and run again to compare how the models assign appliance states.
 
-# Model Outputs
+The example uses two synthetic days of hourly readings for a water heater, refrigerator and lighting. The test day has a different usage pattern and a small additional load. Both algorithms estimate 5.090 kWh of appliance use for a 5.126 kWh meter total. The mean absolute difference is 1.5 W. The example demonstrates the workflow. Field accuracy depends on the appliances and the training data.
 
-![disagg pie chart](./images/disaggregation_pieChart.png)
+## Inputs
 
-**Disaggregation Overview:** An appliance level breakdown for the entire time period of interest is provided. This output shows appliance usage in sorted order and informs the user on the percent of consumption that each appliance constitutes.
+| Input | Default | Purpose |
+|---|---|---|
+| Training Dataset | Upload CSV | Labeled whole-building and individual appliance readings |
+| Testing Dataset | Upload CSV | Whole-building meter readings to split among the appliances |
+| Disaggregation Algorithm | Combinatorial Optimization | Match each interval independently or infer a sequence with a factorial hidden Markov model |
+| Training Data | hourly-appliance-training.csv | Copied to input_training.csv in the study |
+| Testing Data | hourly-aggregate-demand.csv | Copied to input_testing.csv in the study |
+| Training Building and Testing Building | 1 | Select a building from 1 to 6 when using the optional REDD dataset |
 
-![training data](./images/disaggregation_training.png)
+### Input file formats
 
-**Training Data, Top 5 appliances:** A visualization of the top five appliances in the training data with regard to power consumption over the given time period.
+Use UTF-8 CSV without column headers. The first line contains the sample period in whole seconds. Use UTC timestamps in `YYYY-MM-DD HH:MM:SS` format. Each reading represents average power in watts for the following interval. Power must be finite and nonnegative. Rows can arrive out of order, but the meter must have exactly one reading per interval with no gaps.
 
-![test data](./images/disaggregation_test.png)
+The training file contains three fields per reading, in the order timestamp, watts and appliance. Use the exact label `meter` for the whole building. At least one appliance is required. Include each appliance at most once per timestamp. An omitted appliance draws zero watts for that interval.
 
-**Test Data:** A visualization of the provided test data as well as the total predicted power consumption (sum of the power consumption across all appliances). These two values are not always the same because the disaggregation is an approximation largely dependent on the fidelity of the training data.
+```csv
+60
+2024-01-01 10:00:00,175,meter
+2024-01-01 10:00:00,120,Refrigerator
+2024-01-01 10:00:00,55,Lighting
+2024-01-01 10:01:00,120,meter
+2024-01-01 10:01:00,120,Refrigerator
+```
 
-![disaggregation](./images/disaggregation_timeSeries.png)
+The test file contains only the timestamp and whole-building watts.
 
-**Disaggregation:** A visualization of the predicted appliance use pattern during the provided time period. This is the data that is summed to provide the total predicted consumption value for the **Test data** output.
+```csv
+60
+2024-01-02 10:00:00,121
+2024-01-02 10:01:00,176
+```
+
+When sample periods differ, the longer period must be a whole multiple of the shorter one. The model averages complete groups of the shorter readings from the first timestamp. For example, use groups of 15 one-minute readings with a 15-minute meter.
+
+## Results
+
+- **Disaggregation Overview** ranks appliances by estimated energy in kWh. Shares use the sum of estimated appliance energy as their denominator. The table also gives the measured total and the mean absolute difference between measured and estimated whole-building watts.
+- **Training Data** plots up to five appliances with the greatest training energy.
+- **Test Data** compares measured watts to the estimated sum over time.
+- **Disaggregation** plots each appliance's estimated watts over time.
+- **Raw Output Files** includes `disaggregation.csv` with UTC timestamps, measured power, each appliance estimate, the estimated total and the residual (measured minus estimated watts). It also includes the four PNG charts, study inputs and JSON results.
+
+## Methodology and limitations
+
+The CSV model learns an off state and up to two positive power levels per appliance, using k-means for more than two distinct positive readings. Combinatorial Optimization chooses the combination whose sum is closest to each test reading. The factorial hidden Markov model learns transition frequencies for each appliance with additive smoothing, assumes independent transitions and uses Viterbi decoding to select the most likely joint sequence. Its Gaussian measurement variance includes the training error from approximating each appliance by its power levels.
+
+Only appliances in the training file can be estimated. Several combinations can have the same total. A low whole-building error does not establish that individual estimates are correct. Compare with independent submeter measurements when available.
+
+Training accepts up to 16 appliances and 100,000 joint states. For the factorial model, the limit is 256 states and 100 million state transitions across the test period. Use fewer appliances or a shorter test period for larger studies.
+
+### Legacy REDD studies
+
+Selecting **REDD** for either dataset uses the original NILMTK backend for both inputs. It requires the separately installed NILMTK and nilm_metadata packages and converted REDD data at `omf/solvers/nilmtk/nilmtk/data/redd.h5`. These legacy packages depend on older scientific Python libraries. The installation notes are in `omf/solvers/nilmtk/nilmtkUbuntuInstall.txt`. This backend reports the original four charts and converts uploaded CSV timestamps to US/Eastern. Select CSV for both datasets to use the built-in model and tabular results.
+
+## Related models
+
+[solarDisagg](Models-~-solarDisagg.md) separates behind-the-meter solar generation and load.

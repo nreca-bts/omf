@@ -7,45 +7,180 @@ import json
 import os
 import shutil
 import csv
-import warnings
+import calendar
+import re
 import base64
-import platform
 from os.path import join as pJoin
+from pathlib import Path
 from random import randint, uniform
 import numpy as np
 
 # Matplotlib Imports
-import matplotlib
 from matplotlib import pyplot as plt
-# plt.style.use('seaborn')
-
-# dateutil imports
-from dateutil import parser
-from dateutil.relativedelta import *
 
 # OMF imports
 import omf
-from omf.models import voltageDrop, faultAnalysis
+from omf.models import voltageDrop
 from omf.solvers import reopt_jl
+from omf.solvers.opendss import gldToDss, phaseSnapshot
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-tooltip = "Injects faults in to circuits and measures fault currents, voltages, and protective device response."
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'GridLAB-D'
+tooltip = "The evInterconnection model simulates EV fleet charging at a site, adds it to the site's load, and shows the effects on feeder voltages, protective devices, and energy costs."
 hidden = False
+# work() saves the feeder with the EV load added under this name, beside the input feeder.
+EV_LOAD_FEEDER = 'Olin Barre Fault - evInterconnection.omd'
+
+
+# A mixed load can have several independent contributions at the same terminal.
+_TERMINAL = r'(?:[ABC]N?|AB|BC|CA|1|2|12|N)'
+_POWER = re.compile(r'((?:constant_)?power_' + _TERMINAL + r')(?:_real)?')
+_OTHER_DEMAND = re.compile(
+	r'(?:base_power|(?:constant_)?(?:current|impedance)|shunt)_' + _TERMINAL
+	+ r'(?:_real|_reac)?|(?:Pp|Im|Ia|Zp|Zq)(?:_[THSWR])?')
+
+
+def _setPeakLoad(load, watts):
+	"""Replace the site's previous real demand with the combined building and EV peak."""
+	kind = load.get('object', '').partition(':')[0]
+	if kind in ('triplex_node', 'triplex_load'):
+		# GridLAB-D recomputes a triplex_load's inherited node power each step.
+		targets = ['power_12' if kind == 'triplex_node' else 'constant_power_12']
+	elif kind in ('load', 'pqload'):
+		phases = str(load.get('phases', 'ABC')).upper()
+		terminals = 'ABC'
+		if kind == 'pqload':
+			# GridLAB-D writes Pp to every phase energized at the parent meter.
+			# Explicit wye/delta terms remain independent of that weather model.
+			terminals = ('AB', 'BC', 'CA') if 'D' in phases else ('AN', 'BN', 'CN')
+		targets = ['constant_power_' + terminal for terminal in terminals if terminal[0] in phases]
+		if not targets:
+			raise ValueError('The selected load must have at least one A, B or C phase.')
+	else:
+		raise ValueError('Select a load, pqload, triplex_node or triplex_load for EV charging.')
+
+	# ZIP and weather-dependent demand would add to or overwrite the site peak.
+	# Write real components after complex values to retain fixed reactive power.
+	for key in list(load):
+		if isinstance(load[key], dict):
+			continue  # Embedded objects have their own properties.
+		if _OTHER_DEMAND.fullmatch(key):
+			del load[key]
+		elif match := _POWER.fullmatch(key):
+			real = match[1] + '_real'
+			load.pop(real, None)
+			load[real] = 0
+	perPhase = watts / len(targets)
+	for prop in targets:
+		load[prop + '_real'] = perPhase
+
+
+def _runReopt(modelDir, scenario):
+	"""Accept only a new optimal result for the current site and charging profile."""
+	with open(pJoin(modelDir, "Scenario_test_POST.json"), "w") as jsonFile:
+		json.dump(scenario, jsonFile)
+	# The Julia wrapper can return a solver error as text without updating results.
+	for filename in ('results.json', 'REoptInputs.json'):
+		Path(modelDir, filename).unlink(missing_ok=True)
+	reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", run_with_sysimage=False)
+	try:
+		with open(pJoin(modelDir, "results.json")) as resultFile:
+			result = json.load(resultFile)
+	except (FileNotFoundError, json.JSONDecodeError) as exc:
+		raise RuntimeError("REopt did not return a new results.json for this EV scenario.") from exc
+	if result.get("status") != "optimal":
+		raise RuntimeError("Error: REopt results generated are invalid")
+	return result
+
+
+def _applySitePeak(tree, loadName, watts):
+	"""Set the load in a snapshot and stop metered profiles from overriding it."""
+	if not loadName:
+		raise ValueError('Load Name must be specified.')
+	name = loadName.strip("'\"")
+	load = next((obj for obj in tree.values() if obj.get('name', '').strip("'\"") == name), None)
+	if load is None:
+		raise ValueError(f'No load named {loadName!r} in the selected feeder.')
+	_setPeakLoad(load, watts)
+	# GridLAB-D players write their first reading after the GLM is initialized.
+	# Leave unrelated players (including voltage and fixed reactive power) in place.
+	def writesDemand(obj):
+		if obj.get('object', '').partition(':')[0] != 'player':
+			return False
+		prop = obj.get('property', '').strip("'\"")
+		return _POWER.fullmatch(prop) or _OTHER_DEMAND.fullmatch(prop)
+
+	siteRefs = {name}
+	if ':' in load['object']:
+		siteRefs.add(load['object'])
+	for key, obj in list(tree.items()):
+		if obj.get('parent', '').strip("'\"") in siteRefs and writesDemand(obj):
+			del tree[key]
+	for key, obj in list(load.items()):
+		if isinstance(obj, dict) and writesDemand(obj):
+			del load[key]
+	return load['name']
+
+
+def _openDssFlow(omd, directory):
+	"""Solve a fixed-control snapshot, clearing fuse phases above their ampere limit.
+
+	Each pass either opens at least one additional phase or returns the final solution.
+	The input feeder and its initial protection states stay intact for other cases.
+	"""
+	tree = voltageDrop._gridlabNames(omd['tree'])
+	phaseSnapshot.checkStatic(tree)
+	while True:
+		result, notes = voltageDrop.solveOpenDss({'tree': tree}, directory)
+		if notes:
+			raise ValueError(' '.join(notes) + ' Choose GridLAB-D for this feeder.')
+		_, _, currents, _, states = result
+		changed = False
+		for key, obj in tree.items():
+			if obj.get('object') != 'fuse':
+				continue
+			name = obj.get('name', f'fuse_{key}')
+			limit = gldToDss._num(obj, 'current_limit', 'A')
+			if limit <= 0:
+				continue
+			for phase, amps in zip('ABC', currents[name]):
+				if amps > limit and states[name][phase] == 'GOOD':
+					obj['phase_' + phase + '_status'] = 'BLOWN'
+					changed = True
+		if not changed:
+			return result
+
+
+def _feederPlot(path, directory, neato, useDss, site=None):
+	"""Draw the map and report protective states from the same solved case."""
+	display = dict(neatoLayout=neato, edgeCol='PercentOfRating', nodeCol='perUnitVoltage',
+	               nodeLabs='Load' if site else None, loadLoc=site, customColormap=bool(site),
+	               scaleMin=.9, scaleMax=1.1, rezSqIn=225)
+	if not useDss:
+		return voltageDrop.drawPlot(path, returnDeviceStates=True, workDir=directory, **display)
+	with open(path) as source:
+		omd = json.load(source)
+	result = _openDssFlow(omd, directory)
+	if site:
+		display['loadLoc'] = site.strip('"\'')
+	return voltageDrop.drawMap(voltageDrop._mapTree(omd), *result, **display), result[-1]
 
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
-	outData = {}
-	# feederName = inputDict["feederName1"]
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0][:-4]
-	inputDict["feederName1"] = feederName
-	# Create voltage drop plot.
-	# print "*DEBUG: feederName:", feederName
-	with open(pJoin(modelDir, feederName + '.omd')) as f:
-		omd = json.load(f)
+	useDss = phaseSnapshot.useOpenDss(inputDict)
+	outData = {'powerFlowEngine': inputDict.get('powerFlowEngine', 'GridLAB-D')}
+	# Skip the copy with the EV load added that earlier runs saved in this folder.
+	feeders = [x[:-4] for x in os.listdir(modelDir) if x.endswith('.omd') and x != EV_LOAD_FEEDER]
+	feederName = inputDict.get('feederName1')
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single input feeder for EV charging.')
+		inputDict['feederName1'] = feederName = feeders[0]
 	if inputDict.get("layoutAlgorithm", "geospatial") == "geospatial":
 		neato = False
 	else:
@@ -141,37 +276,27 @@ def work(modelDir, inputDict):
 	else:
 		yearValue = int(inputDict["year"])
 
-	# Setting up the loadShape file.
-	with open(pJoin(modelDir,"loadShape.csv"),"w") as loadShapeFile:
-		loadShapeFile.write(inputDict['loadShape'])
-	try:
-		loadShapeList = []
-		with open(pJoin(modelDir,"loadShape.csv"), newline='') as inFile:
-			reader = csv.reader(inFile)
-			for row in reader:
-				loadShapeList.append(row) 
-			if len(loadShapeList)!=8760: raise Exception
-	except:
-		errorMessage = "CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>"
-		raise Exception(errorMessage)
+	loadShapeValue = _buildingLoad(inputText(modelDir, inputDict, 'loadShapeDataFileName'))
+	if not efficiencyValue or not gasEfficiencyValue or min(efficiencyValue, gasEfficiencyValue) <= 0:
+		raise ValueError('EV and gasoline vehicle efficiencies must be positive.')
 
-	loadShapeValue = [float(x[0]) for x in loadShapeList]
-
-	# print loadShapeValue
-	
 	# calculate and display EV Charging Demand image
 	# carpet plot image of 8760 load shapes
-	maxLoadValue, demandImg, carpetPlotImg, hourlyConValue, combinedLoadShapeValue = plotEVShape(
-		modelDir,
-		numVehicles=numVehiclesValue,
-		chargeRate=chargeRateValue,
-		batterySize=batterySizeValue,
-		startHour=startHourValue,
-		endHour=endHourValue,
-		chargeLimit=chargeLimitValue,
-		minCharge=minChargeValue,
-		maxCharge=maxChargeValue,
-		loadShape=loadShapeValue)
+	uncontrolled, controlled = _chargingProfiles(numVehiclesValue, chargeRateValue, batterySizeValue,
+		startHourValue, endHourValue, chargeLimitValue, minChargeValue, maxChargeValue)
+	_, demandImg, carpetPlotImg, hourlyConValue, combinedLoadShapeValue = _plotCharging(
+		modelDir, loadShapeValue, uncontrolled, controlled)
+	# Hold the building demand constant within each input hour. Keep coincident minute peaks for the feeder
+	# snapshots and hourly averages for energy and the REopt tariff.
+	chargingPeaks = controlled.sum(axis=0).reshape(24, 60).max(axis=1)
+	peakAboveHourly = chargingPeaks - hourlyConValue
+	def feederPeak(gridHourly):
+		return float(max(load + peakAboveHourly[i % 24] for i, load in enumerate(gridHourly)))
+	maxLoadValue = feederPeak(combinedLoadShapeValue)
+	outData['feederPeakKW'] = maxLoadValue
+	outData['hourlyChargingPeakKW'] = chargingPeaks.tolist()
+	outData['hourlyChargingKW'] = hourlyConValue
+	outData['dailyChargingKWh'] = sum(hourlyConValue)
 	demandImg.savefig(pJoin(modelDir, "evChargingDemand.png"))
 	with open(pJoin(modelDir, "evChargingDemand.png"),"rb") as evFile:
 		outData["evChargingDemand"] = base64.standard_b64encode(evFile.read()).decode('ascii')
@@ -192,114 +317,30 @@ def work(modelDir, inputDict):
 	outData["fuelCostCalcHtml"] = fuelCostHtml
 
 	# run and display voltage drop image and protective device status table
-	voltPlotChart = voltageDrop.drawPlot(
-		pJoin(modelDir, feederName + ".omd"),
-		neatoLayout=neato,
-		edgeCol="PercentOfRating",
-		nodeCol="perUnitVoltage",
-		nodeLabs=None,
-		edgeLabs=None,
-		customColormap=False,
-		scaleMin=.9,
-		scaleMax=1.1,
-		faultLoc=None,
-		faultType=None,
-		rezSqIn=225,
-		simTime="2000-01-01 0:00:00",
-		workDir=modelDir)
+	voltPlotChart, baseStates = _feederPlot(pJoin(modelDir, feederName + ".omd"), modelDir, neato, useDss)
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
+	plt.close(voltPlotChart)
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
-	protDevTable = faultAnalysis.drawTable(
-		pJoin(modelDir, feederName + ".omd"),
-		workDir=modelDir)
+	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"), baseStates)
 	with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 		tabFile.write(protDevTable)
 	outData['protDevTableHtml'] = protDevTable
 
-	def voltplot_protdev(max_value=None, load_name=None):
-		# warnings.filterwarnings("ignore")
-		with open(pJoin(modelDir, feederName + ".omd")) as f:
-			omd = json.load(f)
-		tree = omd.get('tree', {})
-		attachments = omd.get('attachments', [])
-
-		# check to see that maximum load value is passed in
-		maxValue = max_value
-		loadName = load_name
-		# maxValue = maxLoadValue
-		# loadName = loadNameValue
-		if maxValue != None:
-			maxValue = float(maxValue)
-			maxValueWatts = maxValue * 1000
-			# print "maxValue = " + str(maxValue)
-			# print "maxValueWatts = " + str(maxValueWatts)
-			# check to see that loadName is specified
-			if loadName != None:
-				# Map to speed up name lookups.
-				nameToIndex = {tree[key].get('name', ''): key for key in tree.keys()}
-				#ccheck if the specified load name is in the tree
-				if loadName in nameToIndex:
-					key = nameToIndex[loadName]
-					obtype = tree[key].get("object", "")
-					if obtype in ['triplex_node', 'triplex_load']:
-						tree[key]['power_12_real'] = maxValueWatts
-						# tree[key]['power_12'] = maxValueWatts
-					elif obtype in ['load', 'pqload']:
-						# tree[key]['constant_power_A_real'] = maxValueWatts
-						tree[key]['constant_power_A_real'] = maxValueWatts/3
-						tree[key]['constant_power_B_real'] = maxValueWatts/3
-						tree[key]['constant_power_C_real'] = maxValueWatts/3
-					else:
-						raise Exception('Specified load name does not correspond to a load object. Make sure the object is of the following types: load, pqload, triplex_node, triplex_meter.')
-					# run gridlab-d simulation with specified load set to max value
-					omd['tree'] = tree
-					feederName2 = "Olin Barre Fault - evInterconnection.omd"
-					with open(modelDir + '/' + feederName2, "w+") as write_file:
-						json.dump(omd, write_file)
-
-					tempVoltPlotChart = voltageDrop.drawPlot(
-						pJoin(modelDir, feederName2),
-						neatoLayout=neato,
-						edgeCol="PercentOfRating",
-						nodeCol="perUnitVoltage",
-						nodeLabs="Load",
-						edgeLabs=None,
-						customColormap=False,
-						scaleMin=.9,
-						scaleMax=1.1,
-						faultLoc=None,
-						faultType=None,
-						rezSqIn=225,
-						simTime="2000-01-01 0:00:00",
-						workDir=modelDir,
-						loadLoc=loadName)
-					# loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
-					# with open(pJoin(modelDir, "loadStatusTable.html"), "w") as tabFile:
-					# 	tabFile.write(loadProtDevTable)
-					# outData['loadProtDevTableHtml'] = loadProtDevTable
-					# with open(pJoin(modelDir, "loadVoltPlot.png"),"rb") as inFile:
-					# 	outData["loadVoltageDrop"] = inFile.read().encode("base64")
-					tempProtDevTable = faultAnalysis.drawTable(
-						pJoin(modelDir, feederName2),
-						workDir=modelDir)
-					return tempVoltPlotChart, tempProtDevTable
-				else:
-					print("Didn't find the gridlab object named " + loadName)
-					# raise an exception if loadName isn't in the tree
-					raise Exception('Specified load name does not correspond to an object in the tree.')
-			else:
-				print("loadName is None")
-				# raise an exception if loadName isn't specified
-				raise Exception('Invalid request. Load Name must be specified.')
-		else:
-			print("maxValue is None")
-			# raise an exception if maximum load value is not being passed in
-			raise Exception('Error retrieving maximum load value from load shape.')
+	def voltplot_protdev(max_value, load_name):
+		with open(pJoin(modelDir, feederName + ".omd")) as source:
+			snapshot = json.load(source)
+		site = _applySitePeak(snapshot['tree'], load_name, max_value * 1000)
+		path = pJoin(modelDir, EV_LOAD_FEEDER)
+		with open(path, "w") as dest:
+			json.dump(snapshot, dest)
+		chart, final = _feederPlot(path, modelDir, neato, useDss, site)
+		return chart, voltageDrop.drawTable(path, final)
 
 	# run and display voltage drop image and protective device status table with updated glm where the node with the specified load name is changed to the max value
 	loadVoltPlotChart, loadProtDevTable = voltplot_protdev(max_value=maxLoadValue, load_name=loadNameValue)
 	loadVoltPlotChart.savefig(pJoin(modelDir, "loadVoltPlot.png"))
+	plt.close(loadVoltPlotChart)
 	with open(pJoin(modelDir, "loadStatusTable.html"), "w") as tabFile:
 		tabFile.write(loadProtDevTable)
 	outData['loadProtDevTableHtml'] = loadProtDevTable
@@ -321,27 +362,7 @@ def work(modelDir, inputDict):
 			"blended_annual_demand_rate": demandCostValue  # "blended_annual_demand_charges_us_dollars_per_kw" $/kW/month
 		}
 	}
-	with open(pJoin(modelDir, "Scenario_test_POST.json"), "w") as jsonFile:
-		json.dump(scenario, jsonFile)
-	# Run REopt API script
-	reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", run_with_sysimage=False)
-
-	# read results from json generated from REopt
-	with open(pJoin(modelDir, "results.json"), "r") as REoptFile:
-		REopt_output = json.load(REoptFile)
-		# print REopt_output
-	print(pJoin(modelDir, "results.json"))
-	# ********* If testing, set test_results_on_fail to True **********
-	test_results_on_fail = False
-	# check to see if REopt worked correctly. If not, use a cached results file for testing or raise exception.
-	if REopt_output["status"] != "optimal":
-		if test_results_on_fail:
-			print("Continuing simulation with cached results in dummyResults.json...")
-			with open(pJoin(omf.omfDir, "static", "testFiles", "REoptDummyResults.json"), "r") as dummyResults:
-				REopt_output = json.load(dummyResults)
-		else:
-			raise Exception("Error: REopt results generated are invalid")
-		
+	REopt_output = _runReopt(modelDir, scenario)
 
 	# find the values for energy cost with and without microgrid
 	# REopt_ev_energy_cost = REopt_output["outputs"]["Scenario"]["Site"]["ElectricTariff"]["year_one_bill_bau_us_dollars"] # 2026-03 commented
@@ -351,14 +372,13 @@ def work(modelDir, inputDict):
 	# REopt_ev_energy_cost = 100000
 	# REopt_opt_energy_cost =	90000
 
-	# Create the building energy cost table
-	energyCostHtml = energyCostCalc(
-		max_bau_load_shape=max(loadShapeValue),
-		sum_bau_load_shape=sum(loadShapeValue),
-		demand_charge=demandCostValue,
-		energy_charge=energyCostValue,
-		REopt_EV_output=REopt_ev_energy_cost,
-		REopt_opt_output=REopt_opt_energy_cost)
+	# Apply the same monthly peak tariff on both sides of the EV comparison.
+	peaks = _monthlyPeaks(loadShapeValue, yearValue)
+	baselineCost = sum(peaks) * demandCostValue + sum(loadShapeValue) * energyCostValue
+	outData['monthlyBasePeaksKW'] = peaks
+	outData['annualCosts'] = {'baseline': baselineCost, 'withEVs': REopt_ev_energy_cost,
+		'optimized': REopt_opt_energy_cost, 'evIncrement': REopt_ev_energy_cost - baselineCost}
+	energyCostHtml = energyCostCalc(outData['annualCosts'])
 	with open(pJoin(modelDir, "energyCostCalc.html"), "w") as energyFile:
 		energyFile.write(energyCostHtml)
 	outData["energyCostCalcHtml"] = energyCostHtml
@@ -381,8 +401,9 @@ def work(modelDir, inputDict):
 	with open(pJoin(modelDir, "REoptCarpetPlot.png"), "rb") as cpFile:
 		outData["REoptCarpetPlot"] = base64.standard_b64encode(cpFile.read()).decode('ascii')
 	# Create 3rd powerflow run with maximum load from new ReOpt output load shape
-	REoptVoltPlotChart, REoptProtDevTable = voltplot_protdev(max_value=max(REoptLoadShape), load_name=loadNameValue)
+	REoptVoltPlotChart, REoptProtDevTable = voltplot_protdev(max_value=feederPeak(REoptLoadShape), load_name=loadNameValue)
 	REoptVoltPlotChart.savefig(pJoin(modelDir, "REoptVoltPlot.png"))
+	plt.close(REoptVoltPlotChart)
 	with open(pJoin(modelDir, "REoptStatusTable.html"), "w") as tabFile:
 		tabFile.write(REoptProtDevTable)
 	outData['REoptProtDevTableHtml'] = REoptProtDevTable
@@ -393,11 +414,10 @@ def work(modelDir, inputDict):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", fName)) as f:
-		load_shape = f.read()
+	fName = "springfield-il-200-employee-office-2001.csv"
 	defaultInputs = {
 		"feederName1": "Olin Barre Fault",
+		"powerFlowEngine": "GridLAB-D",
 		"modelType": modelName,
 		"runTime": "",
 		"layoutAlgorithm": "geospatial",
@@ -414,7 +434,7 @@ def new(modelDir):
 		"maxCharge": "50",
 		"gasCost": "2.70",
 		"workload": "40",
-		"loadShape": load_shape,
+		"loadShapeDataFileName": "input_loadShape.csv",
 		"fileName": fName,
 		"loadName": "62474211556",
 		"rezSqIn": "400",
@@ -424,7 +444,7 @@ def new(modelDir):
 		"year": '2001',
 		"demandCost": '0.1'
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": 'loads/springfield-il-200-employee-office-2001.csv'})
 	try:
 		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
 	except:
@@ -452,259 +472,219 @@ def _testingPlot():
 	# plt.show()
 
 
+def _buildingLoad(csvText):
+	"""Read site consumption. This scenario has no generating assets or export tariff."""
+	load = []
+	for number, row in enumerate(csv.reader(csvText.splitlines()), 1):
+		try:
+			kw = float(row[0])
+		except (IndexError, ValueError) as exc:
+			raise ValueError(f'Hourly Load Shape row {number} needs a number in the first column, with no header.') from exc
+		if not np.isfinite(kw) or kw < 0:
+			raise ValueError(f'Hourly Load Shape row {number} needs finite, nonnegative building demand in kW. This model does not price exports.')
+		load.append(kw)
+	if len(load) != 8760:
+		raise ValueError('Hourly Load Shape needs 8,760 hourly kW values. Omit December 31 in leap years.')
+	return load
+
+
+def _monthlyPeaks(load, year):
+	"""Use the first 8,760 hours of the selected year, as in the REopt input."""
+	peaks = []
+	start = 0
+	for month in range(1, 13):
+		end = start + calendar.monthrange(year, month)[1] * 24
+		peaks.append(max(load[start:end]))
+		start = end
+	return peaks
+
+
+def _carpetPlot(base, hourly, peak):
+	"""Plot day one through day 365. Matplotlib subplot numbers start at one."""
+	fig = plt.figure()
+	for day in range(365):
+		ax = fig.add_subplot(31, 12, day + 1)
+		ax.set_axis_off()
+		ax.set_ylim(0, max(peak, 1))
+		ax.stackplot(range(24), base[day * 24:(day + 1) * 24], hourly)
+		if day < 12:
+			ax.set_title(day + 1)
+		if day % 12 == 0:
+			ax.text(-5, 0.1, str(1 + day // 12), horizontalalignment='left', verticalalignment='center')
+	plt.close(fig)
+	return fig
+
+
 def plotMaxLoadShape(loadShape=None, combined_load=None, hourly_con=None, REopt_load=None):
-	"""
-	Create a plot or display artifact for max load shape results.
-	"""
-	base_shape = loadShape
-	com_shape_REopt = REopt_load
-
-	# find the maximum combined load value
-	max_val = max(combined_load)
-	# find that value's index
-	max_index = combined_load.index(max_val)
-
-	# find the day that the max load value occurs
-	max_day_val = int((max_index)/24)
-	max_hour_val = (max_index) % 24
-	day_shape = base_shape[max_day_val*24:max_day_val*24+24]
-
-	# find the maximum REopt load value
-	max_val_REopt = max(com_shape_REopt)
-	# find that value's index
-	max_index_REopt = com_shape_REopt.index(max_val_REopt)
-
-	# find the day that the max REopt load value occurs
-	max_day_val_REopt = int((max_index_REopt)/24)
-	max_hour_val_REopt = (max_index_REopt) % 24
-	day_shape_REopt = com_shape_REopt[max_day_val_REopt*24:max_day_val_REopt*24+24]
-
-	# print "max_val: " + str(max_val)
-	# print "max_val_REopt: " + str(max_val_REopt)
-
-	def maxLoadShape(load_vec, daily_vec, REopt_vec):
-		maxLoadShapeImg = plt.figure()
-		plt.style.use('seaborn')
-		plt.ylim(0.0, 1.15*max_val)
-		if len(load_vec) != 0:
-			plt.stackplot(list(range(len(load_vec))), load_vec, daily_vec)
-		if len(REopt_vec) != 0:
-			plt.plot(day_shape_REopt, color='black', linestyle='dotted', label='with REopt Optimization')
-		plt.title('Maximum Daily Load Shape')
-		plt.ylabel('Demand (KW)')
-		plt.xlabel('Time of Day (Hour)')
-		plt.legend()
-		plt.close()
-		return maxLoadShapeImg
-
-	# find the base shape of the REopt loads by subtracting the values of hourly_con
-	base_shape_REopt = []
-	for i in range(8760):
-		base_load = com_shape_REopt[i] - hourly_con[i % 24]
-		base_shape_REopt.append(base_load)
-
-	def carpet_plot(load_vec, daily_vec):
-		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
-		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
-		for i in range(1,371):
-			# x = np.random.rand(24)
-			x = list(load_vec[i*24:i*24 + 24])
-			plt.subplot(31, 12, i)
-			plt.axis('off')
-			plt.ylim(0.0, max_val) # Should this be the same max value as the original combined carpet plot for better side-by-side comparison? It would only be an issue if for some reason REopt load values were higher than the originals, which shouldn't ever happen
-			if len(x) != 0:
-				plt.stackplot(list(range(len(x))), x, daily_vec)
-			if i <= 12:
-				plt.title(i)
-			if i % 12 == 1:
-				plt.text(-5.0, 0.1, str(int(1 + i / 12)), horizontalalignment='left',verticalalignment='center')
-		#plt.show()
-		plt.close()
-		return carpetPlotImg
+	"""Compare both profiles on the day of the combined peak."""
+	peak = max(combined_load)
+	day = combined_load.index(peak) // 24
+	window = slice(day * 24, (day + 1) * 24)
+	fig, ax = plt.subplots()
+	ax.stackplot(range(24), loadShape[window], hourly_con, labels=['Building', 'EV charging'])
+	ax.plot(REopt_load[window], color='black', linestyle='dotted', label='Grid supply (REopt)')
+	ax.set(title=f'Maximum Daily Load Shape (day {day + 1})', ylabel='Demand (kW)', xlabel='Hour of day')
+	ax.legend()
+	plt.close(fig)
+	base = [load - hourly_con[i % 24] for i, load in enumerate(REopt_load)]
+	return fig, _carpetPlot(base, hourly_con, max(peak, max(REopt_load)))
 
 
-	return maxLoadShape(day_shape, hourly_con, day_shape_REopt), carpet_plot(base_shape_REopt, hourly_con)
+def _chargingProfiles(numVehicles, chargeRate, batterySize, startHour, endHour, chargeLimit, minCharge, maxCharge):
+	"""Return uncontrolled and controlled kW by clock minute for a repeating day."""
+	if numVehicles is None or numVehicles < 1:
+		raise ValueError('Enter at least one vehicle.')
+	if any(v is None or not np.isfinite(v) or v <= 0 for v in (chargeRate, batterySize, chargeLimit)):
+		raise ValueError('Charge rate, battery size and charge limit must be positive and finite.')
+	if not 0 <= minCharge <= maxCharge <= 1:
+		raise ValueError('Arrival charge percentages must be ordered and between 0 and 100.')
+	if not (0 <= startHour <= 23 and 0 <= endHour <= 23):
+		raise ValueError('Arrival hours must be between 0 and 23.')
+
+	minutes = 24 * 60
+	if endHour < startHour:
+		endHour += 24
+	arrivals = np.array([randint(startHour * 60, endHour * 60) for _ in range(numVehicles)])
+	# Store energy in kW-minutes to deliver the exact fractional last minute.
+	remaining = np.array([(1 - uniform(minCharge, maxCharge)) * batterySize * 60 for _ in arrivals])
+	if remaining.sum() > chargeLimit * minutes + 1e-8 or remaining.max() > chargeRate * minutes + 1e-8:
+		raise ValueError('The daily charge exceeds 24 hours of site or vehicle charging capacity.')
+
+	uncontrolled = np.zeros(minutes)
+	for arrival, energy in zip(arrivals, remaining):
+		elapsed = (np.arange(minutes) - arrival) % minutes
+		uncontrolled += np.clip(energy - elapsed * chargeRate, 0, chargeRate)
+
+	controlled = np.zeros((numVehicles, minutes))
+	# Proportionally share the available site power. If a session crosses midnight,
+	# reserve any power already assigned to that clock minute in the repeating profile.
+	for minute in range(min(arrivals), max(arrivals) + minutes):
+		if remaining.max() < 1e-8:
+			break
+		if np.any((minute - arrivals >= minutes) & (remaining > 1e-8)):
+			break
+		slot = minute % minutes
+		available = max(0, chargeLimit - controlled[:, slot].sum())
+		request = np.where(arrivals <= minute, np.minimum(remaining, chargeRate), 0)
+		total = request.sum()
+		if total > available:
+			request *= available / total
+		controlled[:, slot] += request
+		remaining -= request
+	if remaining.max() > 1e-8:
+		raise ValueError('Charging cannot finish before the next daily arrival under proportional sharing. Increase the charge limit or charge rate.')
+	return uncontrolled, controlled
 
 
 def plotEVShape(modelDir, numVehicles=None, chargeRate=None, batterySize=None, startHour=None, endHour=None, chargeLimit=None, minCharge=None, maxCharge=None, loadShape=None, rezSqIn=None):
-	"""
-	Create a plot or display artifact for evshape results.
-	"""
-	shapes = []
-	for i in range(numVehicles):
-		# Random arrival
-		charge_start = randint(startHour * 60, endHour * 60)
-		# Random charge needed
-		charge_needed = (1 - uniform(minCharge, maxCharge)) * batterySize
-		# Make an array of charging powers and set them.
-		shape = np.zeros(30*60)	# minute resolution, day + 6 hours.
-		charging_minutes = int(60 * charge_needed/chargeRate)
-		shape[charge_start: charge_start + charging_minutes] = 1.0 * chargeRate
-		shapes.append(shape)
-	def first_free_minute(shape, start_minute):
-		'Find the earliest minute a load is not charging.'
-		for m in range(start_minute, len(shape)):
-			if shape[m] == 0:
-				return m
-		# If it's never free:
-		return -1
+	"""Plot one repeated day and export building plus EV demand in hourly kW."""
+	uncontrolled, controlled = _chargingProfiles(numVehicles, chargeRate, batterySize,
+		startHour, endHour, chargeLimit, minCharge, maxCharge)
+	return _plotCharging(modelDir, loadShape, uncontrolled, controlled)
 
-	# Peak limit a collection of load shapes.
-	shapes2 = np.copy(shapes)
-	max_minutes = len(shapes2[0])
-	for minute in range(max_minutes):	
-		tot_load = sum([x[minute] for x in shapes2])
-		if tot_load > chargeLimit:
-			reduce_perc = chargeLimit / tot_load
-			for shape in shapes2:
-				# Stick the additional charging needed at the first free time.
-				free_min = first_free_minute(shape, minute)
-				shape[free_min] = (1 - reduce_perc) * shape[minute]
-				# Reduce current load in proportion to how high the total is.
-				shape[minute] = reduce_perc * shape[minute]
-	# Plot the EV shape.
-	evShape = plt.figure()
-	plt.title('EV Charging Demand')
-	plt.stackplot(list(range(max_minutes)), shapes2)
-	plt.ylabel('Demand (KW)')
-	plt.xlabel('Time of Day (Hour)')
-	plt.plot(sum(shapes), color='black', label='Total (Uncontrolled)')
-	plt.plot(sum(shapes2), color='black', linestyle='dotted', label='Total (Controlled)')
-	plt.xticks([x*60 for x in range(int(max_minutes/60))], list(range(int(max_minutes/60))))
-	plt.legend()
-	plt.close()
-	#plt.show()
 
-	# Make a charging shape.
-	con_charge = sum(shapes2)
-	hourly_con = list(range(24))
-	for i in range(24):
-		hourly_con[i] = float(sum(con_charge[i * 60:i * 60 + 60])/60.0)
+def _plotCharging(modelDir, loadShape, uncontrolled, controlled):
+	total = controlled.sum(axis=0)
+	hours = np.arange(len(total)) / 60
+	fig, ax = plt.subplots()
+	ax.stackplot(hours, controlled)
+	ax.plot(hours, uncontrolled, color='black', label='Total (uncontrolled)')
+	ax.plot(hours, total, color='black', linestyle='dotted', label='Total (controlled)')
+	ax.set(title='EV Charging Demand', ylabel='Demand (kW)', xlabel='Hour of day', xlim=(0, 24), xticks=range(0, 25, 2))
+	ax.legend()
+	plt.close(fig)
 
-	# Make an annual building load base shape.
-	#ann_shape = open(loadShape).readlines()
-	#base_shape = [float(x) for x in ann_shape]
-	base_shape = loadShape
-
-	# Make an output csv.
-	combined = []
-	for i in range(8760):
-		com_load = base_shape[i] + hourly_con[i % 24]
-		combined.append(com_load)
-	with open(pJoin(modelDir,'output - evInterconnection combined load shapes.csv'), 'w') as outFile:
+	hourly = total.reshape(24, 60).mean(axis=1).tolist()
+	combined = [load + hourly[i % 24] for i, load in enumerate(loadShape)]
+	with open(pJoin(modelDir, 'output - evInterconnection combined load shapes.csv'), 'w') as outFile:
 		for row in combined:
 			outFile.write(str(row) + '\n')
+	peak = max(combined)
+	return peak, fig, _carpetPlot(loadShape, hourly, peak), hourly, combined
 
-	def carpet_plot(load_vec, daily_vec):
-		'Plot an 8760 load shape plus a daily augmentation in a nice grid.'
-		carpetPlotImg = plt.figure()
-		plt.style.use('seaborn')
-		for i in range(1,371):
-			# x = np.random.rand(24)
-			x = list(load_vec[i*24:i*24 + 24])
-			plt.subplot(31, 12, i)
-			plt.axis('off')
-			plt.ylim(0.0, max(combined))
-			if len(x) != 0:
-				plt.stackplot(list(range(len(x))), x, daily_vec)
-			if i <= 12:
-				plt.title(i)
-			if i % 12 == 1:
-				plt.text(-5.0, 0.1, str(int(1 + i / 12)), horizontalalignment='left',verticalalignment='center')
-		#plt.show()
-		plt.close()
-		return carpetPlotImg
-
-	#find the maximum combined load value
-	max_val = max(combined)
-	# #find that value's index
-	# max_index = combined.index(max_val)
-
-	# #find the day that the max load value occurs
-	# max_day_val = (max_index)/24
-	# max_hour_val = (max_index)%24
-	# day_shape = base_shape[max_day_val*24:max_day_val*24+24]
-
-	# def maxLoadShape(load_vec, daily_vec):
-	# 	maxLoadShapeImg = plt.figure()
-	# 	plt.style.use('seaborn')
-	# 	plt.ylim(0.0, 1.15*max_val)
-	# 	if len(load_vec) != 0:
-	# 		plt.stackplot(range(len(load_vec)), load_vec, daily_vec)
-	# 	plt.title('Maximum Daily Load Shape')
-	# 	plt.ylabel('Demand (KW)')
-	# 	plt.xlabel('Time of Day (Hour)')
-	# 	plt.close()
-	# 	return maxLoadShapeImg
-		
-	#return max_val, evShape, carpet_plot(base_shape, hourly_con), maxLoadShape(day_shape, hourly_con), combined
-	return max_val, evShape, carpet_plot(base_shape, hourly_con), hourly_con, combined
 
 def fuelCostCalc(numVehicles=None, batterySize=None, efficiency=None, energyCost=None, gasEfficiency=None, gasCost=None, workload=None):
-	"""
-	Perform fuel cost calc processing for the ev interconnection model.
-	"""
-	dailyGasAmount = workload/gasEfficiency #amount(gal) of gas used per vehicle, daily
-	dailyGasCost = dailyGasAmount*gasCost #amount($) spent on gas per vehicle, daily
-	totalGasCost = numVehicles*dailyGasCost #amount($) spent on gas daily for all vehicles
-	dailyEnergyAmount = workload/efficiency #amount(KWh) of energy used per vehicle, daily
-	dailyEnergyCost = dailyEnergyAmount*energyCost #amount($) spent on energy per vehicle, daily
-	totalEnergyCost = numVehicles*dailyEnergyCost #amount($) spent on energy daily for all vehicles
-	dailySavings = dailyGasCost-dailyEnergyCost #amount($) saved per vehicle, daily
-	totalSavings = totalGasCost-totalEnergyCost #amount($) saved daily
-	html_str = """
-		<div style="text-align:center">
-			<p style="padding-top:10px; padding-bottom:10px;">Driving <b>""" + str(numVehicles) +"""</b> vehicles <b>"""+ str(workload) +""" miles</b> daily, at <b>"""+ str(gasEfficiency) +""" mpg</b> and <b>$""" + str(gasCost) + """/gal</b>:</p>
-			<p>Total gas used daily:<span style="padding-left:2em">"""+str(dailyGasAmount)+""" gal</span></p>
-			<p>Daily Cost per vehicle:<span style="padding-left:2em">$"""+str(dailyGasCost)+"""</span></p>
-			<p>Total daily cost:<span style="padding-left:2em">$"""+str(totalGasCost)+"""</span></p>
-			<p style="padding-top:10px; padding-bottom:10px;">Driving <b>""" + str(numVehicles) +"""</b> vehicles <b>"""+ str(workload) +""" miles</b> daily, at <b>"""+ str(efficiency) +""" mpkwh</b> and <b>$""" + str(energyCost) + """/kwh:</b></p>
-			<p>Total energy used daily:<span style="padding-left:2em">"""+str(dailyEnergyAmount)+""" kwh</span></p>
-			<p>Daily cost per vehicle:<span style="padding-left:2em">$"""+str(dailyEnergyCost)+"""</span></p>
-			<p>Total daily cost:<span style="padding-left:2em">$"""+str(totalEnergyCost)+"""</span></p>
-			<p style="padding-top:10px; padding-bottom:10px;">Daily savings per vehicle:<span style="padding-left:1em">$"""+str(dailySavings)+"""</span><span style="padding-left:4em">Total daily savings:<span style="padding-left:1em">$"""+str(totalSavings)+"""</span></span></p>
-		</div>"""
-	return html_str
+	"""Compare the cost of equal daily mileage for both fleets."""
+	gallons = workload / gasEfficiency
+	kWh = workload / efficiency
+	gas = gallons * gasCost
+	electric = kWh * energyCost
+	return f"""
+		<p>Daily driving estimate for {numVehicles} vehicles at {workload:g} miles each. The electricity bill below uses the simulated charging schedule.</p>
+		<table>
+			<tr><th>Daily comparison</th><th>Per vehicle</th><th>Fleet total</th></tr>
+			<tr><td>Gasoline (gal)</td><td>{gallons:,.2f}</td><td>{numVehicles * gallons:,.2f}</td></tr>
+			<tr><td>Electricity (kWh)</td><td>{kWh:,.2f}</td><td>{numVehicles * kWh:,.2f}</td></tr>
+			<tr><td>Gasoline cost</td><td>${gas:,.2f}</td><td>${numVehicles * gas:,.2f}</td></tr>
+			<tr><td>Electricity cost</td><td>${electric:,.2f}</td><td>${numVehicles * electric:,.2f}</td></tr>
+			<tr><td>Fuel savings</td><td>${gas - electric:,.2f}</td><td>${numVehicles * (gas - electric):,.2f}</td></tr>
+		</table>"""
 
-def energyCostCalc(max_bau_load_shape = None, sum_bau_load_shape = None, demand_charge = None, energy_charge = None, REopt_EV_output=None, REopt_opt_output=None):
-	"""
-	Perform energy cost calc processing for the ev interconnection model.
-	"""
-	bau_energy_cost = max_bau_load_shape*demand_charge + sum_bau_load_shape*energy_charge
-	ev_energy_cost = REopt_EV_output
-	opt_energy_cost = REopt_opt_output
-	html_str = """
-		<div style="text-align:center">
-			<p style="padding-top:30px; padding-bottom:15px;">Yearly Energy Costs:</p>
-			<p style="padding-top:10px; padding-bottom:10px;">Business as usual (no EVs): <b>$""" + '{:20,.2f}'.format(bau_energy_cost) +"""</b> </p>
-			<p style="padding-top:10px; padding-bottom:10px;">with EVs: <b>$""" + '{:20,.2f}'.format(ev_energy_cost) +"""</b> </p>
-			<p style="padding-top:10px; padding-bottom:30px;">with EVs and microgrid: <b>$""" + '{:20,.2f}'.format(opt_energy_cost) +"""</b> </p>
-		</div>"""
-	return html_str
+
+def energyCostCalc(costs):
+	"""Show comparable annual bills for the uploaded site and the simulated fleet."""
+	return f"""
+		<table>
+			<tr><th>Annual electricity bill</th><th>Before tax</th></tr>
+			<tr><td>Building only</td><td>${costs['baseline']:,.2f}</td></tr>
+			<tr><td>Building with EVs</td><td>${costs['withEVs']:,.2f}</td></tr>
+			<tr><td>Incremental EV cost</td><td>${costs['evIncrement']:,.2f}</td></tr>
+			<tr><td>Building with EVs (REopt optimized)</td><td>${costs['optimized']:,.2f}</td></tr>
+		</table>"""
+
 
 @neoMetaModel_test_setup
-def _debug():
-	# Location
-	"""
-	Run this module's local smoke tests or debugging workflow.
-	"""
+def _tests():
+	''' Run the default inputs with REopt replaced by the result it gives this scenario, which has no technologies: the grid serves
+	the whole load. REopt needs Julia and calls NLR's Cambium API, and the suite already runs one long REopt test, microgridDesign's.
+	Then check that every day of the combined load adds the same charging profile, which gives the fleet the charge its vehicles
+	need and is held under the Charge Limit, and that both power flows with EVs put the site's peak on the Load Name object. '''
 	modelLoc = pJoin(__neoMetaModel__._omfDir,"data","Model","admin","Automated Testing of " + modelName)
 	# Blow away old test results if necessary.
-	try:
-		shutil.rmtree(modelLoc)
-	except:
-		# No previous test results.
-		pass 
+	shutil.rmtree(modelLoc, ignore_errors=True)
 	# Create New.
 	new(modelLoc)
-	# Pre-run.
-	# renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
-	# Show the output.
+	with open(pJoin(modelLoc, "allInputData.json")) as f:
+		inputs = json.load(f)
+	def reoptWithoutTechnologies(path, inputFile, **kwargs):
+		import pandas as pd
+		with open(pJoin(path, inputFile)) as f:
+			scenario = json.load(f)
+		loads, tariff = scenario["ElectricLoad"]["loads_kw"], scenario["ElectricTariff"]
+		monthlyPeaks = pd.Series(loads, pd.date_range(str(scenario["ElectricLoad"]["year"]), periods=len(loads), freq="h")).resample("MS").max()
+		bill = sum(loads) * tariff["blended_annual_energy_rate"] + monthlyPeaks.sum() * tariff["blended_annual_demand_rate"]
+		with open(pJoin(path, "results.json"), "w") as f:
+			json.dump({"status": "optimal", "ElectricTariff": {"year_one_bill_before_tax_bau": bill, "year_one_bill_before_tax": bill},
+				"ElectricUtility": {"electric_to_load_series_kw": loads}}, f)
+	# Record the Load Name object's power in the feeder of each power flow, since the last one overwrites the feeder with EVs.
+	loadPowers, drawPlot = [], voltageDrop.drawPlot
+	def recordLoadPower(path, **kwargs):
+		with open(path) as f:
+			loadPowers.append(next(ob for ob in json.load(f)["tree"].values() if ob.get("name") == inputs["loadName"]).get("power_12_real"))
+		return drawPlot(path, **kwargs)
+	# Show the inputs, run, and show the outputs.
 	__neoMetaModel__.renderAndShow(modelLoc)
+	from unittest.mock import patch
+	with patch.object(reopt_jl, "run_reopt_jl", side_effect=reoptWithoutTechnologies), patch.object(voltageDrop, "drawPlot", side_effect=recordLoadPower):
+		__neoMetaModel__.runForeground(modelLoc)
+	__neoMetaModel__.renderAndShow(modelLoc)
+	base = [float(x) for x in inputText(modelLoc, inputs, "loadShapeDataFileName").split()]
+	with open(pJoin(modelLoc, "output - evInterconnection combined load shapes.csv")) as f:
+		combined = [float(x) for x in f]
+	charging = [c - b for c, b in zip(combined, base)]
+	assert len(combined) == 8760 and all(abs(x - charging[i % 24]) < 1e-6 for i, x in enumerate(charging)), "Every day adds the same charging profile."
+	# Each vehicle arrives with between the Minimum and Maximum Necessary Charge and charges to full, including any partial last minute.
+	vehicles, battery = int(inputs["numVehicles"]), float(inputs["batterySize"])
+	least = vehicles * battery * (1 - float(inputs["maxCharge"]) / 100)
+	most = vehicles * battery * (1 - float(inputs["minCharge"]) / 100)
+	assert least <= sum(charging[:24]) <= most, "The fleet gets the charge its vehicles need."
+	assert 0 < max(charging) < float(inputs["chargeLimit"]) + 1e-6, "Charging is held under the Charge Limit."
+	# The flow without EVs comes first. REopt's grid series is the combined load here, so the second and third flows match.
+	with open(pJoin(modelLoc, "allOutputData.json")) as f:
+		outData = json.load(f)
+	peak = max(load + outData['hourlyChargingPeakKW'][i % 24] for i, load in enumerate(base))
+	assert len(loadPowers) == 3 and np.allclose(loadPowers[1:], peak * 1000), "Both power flows with EVs put the site's minute peak on the Load Name object."
 
 if __name__ == '__main__':
-	_debug()
+	_tests()
 	# _testingPlot()

@@ -3,22 +3,72 @@ Locate, install, run, and parse GridLAB-D simulations for OMF distribution-model
 analyses.
 """
 
-import sys, os, subprocess, platform, re, datetime, shutil, traceback, math, time, tempfile, json
+import sys, os, subprocess, platform, re, datetime, shutil, traceback, math, time, tempfile, json, csv
+import importlib.metadata
 from os.path import join as pJoin
+from pathlib import Path
 from copy import deepcopy
 
 # OMF imports.
 import omf
-import omf.feeder
+from omf.solvers.gridlabd import feeder
 
 _GRIDLABD_AUTO_INSTALL_ENV = "OMF_GRIDLABD_AUTO_INSTALL"
+_GRIDLABD_ENV = "OMF_GRIDLABD"
+_PACKAGE_RUNNER = pJoin(os.path.dirname(os.path.abspath(__file__)), "packageRunner.py")
 _gridlabd_install_checked = False
+_logged_commands = set()
 
 def _gridlabd_on_path():
 	"""
 	Internal helper for gridlabd on path processing.
 	"""
 	return shutil.which("gridlabd") is not None
+
+def _packageVersion():
+	''' The version of the installed gridlabd Python package, or None. Only versions 6 and later have the library interface that
+	packageRunner uses; PyPI's 1.0 pre-releases do not. This reads the package's metadata and does not import it. '''
+	try:
+		version = importlib.metadata.version("gridlabd")
+	except importlib.metadata.PackageNotFoundError:
+		return None
+	major = version.split(".")[0]
+	return version if major.isdigit() and int(major) >= 6 else None
+
+def gridlabdCommand():
+	''' Return (command, description): the arguments that start GridLAB-D, to which a run adds its own, and a description of that
+	GridLAB-D for logs. The first of these that applies chooses it:
+	1. The OMF_GRIDLABD environment variable: "pip" for the gridlabd Python package, or else a gridlabd executable's path or name.
+	2. A gridlabd executable on PATH, such as the GridLAB-D 4.0 that OMF's bundled installers provide. Every existing install runs
+	   this one, so installing the Python package later, on purpose or as another package's dependency, changes no results.
+	3. The gridlabd Python package (GridLAB-D 6), through packageRunner, for an install with no gridlabd command.
+	4. "gridlabd", which fails with an error that names it. '''
+	choice = os.environ.get(_GRIDLABD_ENV, "").strip()
+	if choice.lower() == "pip":
+		version = _packageVersion()
+		if not version:
+			raise RuntimeError(f"{_GRIDLABD_ENV} is pip, but the gridlabd Python package, version 6 or later, is not installed. "
+				"Install it with: python -m pip install 'gridlabd>=6'")
+		return [sys.executable, _PACKAGE_RUNNER], f"GridLAB-D {version} (gridlabd Python package)"
+	if choice:
+		return [choice], f"{choice} (from {_GRIDLABD_ENV})"
+	found = shutil.which("gridlabd")
+	if found:
+		return ["gridlabd"], found
+	version = _packageVersion()
+	if version:
+		return [sys.executable, _PACKAGE_RUNNER], f"GridLAB-D {version} (gridlabd Python package)"
+	return ["gridlabd"], "gridlabd (not found)"
+
+def gridlabdVersion():
+	''' The first line that the GridLAB-D gridlabdCommand chooses prints for --version, such as "GridLAB-D 4.0.0-0 (:0) 64-bit
+	LINUX RELEASE", or the error. This starts GridLAB-D once. '''
+	try:
+		command, _ = gridlabdCommand()
+		result = subprocess.run(command + ["--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+		return result.stdout.strip().splitlines()[0] if result.stdout.strip() else f"exit status {result.returncode}"
+	except Exception as error:
+		return f"{type(error).__name__}: {error}"
 
 def _run_gridlabd_installer(command):
 	"""
@@ -48,19 +98,20 @@ def _install_gridlabd_if_missing():
 	_gridlabd_install_checked = True
 	if os.environ.get(_GRIDLABD_AUTO_INSTALL_ENV, "1").lower() in ("0", "false", "no"):
 		return
-	if _gridlabd_on_path():
+	# An explicit choice or the Python package needs no system install.
+	if _gridlabd_on_path() or os.environ.get(_GRIDLABD_ENV, "").strip() or _packageVersion():
 		return
-	source_dir = os.path.abspath(pJoin(os.path.dirname(__file__), "..", "..", ".."))
+	installers = pJoin(os.path.dirname(__file__), "..", "..", "deployment", "installers")
 	system = platform.system()
 	print("GridLAB-D was not found on PATH; attempting bundled GridLAB-D install.")
 	if system == "Windows":
-		installer = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.exe")
+		installer = pJoin(installers, "gridlabd-4.0_RC1.exe")
 		if not os.path.exists(installer):
 			print("Bundled GridLAB-D installer not found:", installer)
 			return
 		_run_gridlabd_installer([installer, "/silent"])
 	elif system == "Darwin":
-		dmg = pJoin(source_dir, "omf", "static", "gridlabd-4.0_RC1.dmg")
+		dmg = pJoin(installers, "gridlabd-4.0_RC1.dmg")
 		if not os.path.exists(dmg):
 			print("Bundled GridLAB-D installer not found:", dmg)
 			return
@@ -71,7 +122,7 @@ def _install_gridlabd_if_missing():
 			finally:
 				_run_gridlabd_installer(["sudo", "hdiutil", "detach", volume])
 	elif system == "Linux":
-		rpm = pJoin(source_dir, "omf", "static", "gridlabd-4.0.0-1.el6.x86_64.rpm")
+		rpm = pJoin(installers, "gridlabd-4.0.0-1.el6.x86_64.rpm")
 		if not os.path.exists(rpm):
 			print("Bundled GridLAB-D installer not found:", rpm)
 			return
@@ -202,16 +253,13 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 	''' Execute gridlab in the local filesystem. Return a nice dictionary of results. '''
 	if sys.platform == 'darwin' and not mac_check:
 		return runToCompletionForMacOS(feederTree, attachments=attachments, keepFiles=keepFiles, workDir=workDir, glmName=glmName, gldBinary=gldBinary)
+	temporary = tempfile.TemporaryDirectory() if not workDir and not keepFiles else None
+	ownedMarker = None
+	pid = ''
 	try:
-		#Runs standard gridlabd binary if binary is not specified, runs gldBinary parameter path if specified. 
-		#gldBinary must be path to binary
-		if gldBinary is None:
-			binaryName = "gridlabd"
-		else:
-			binaryName = str(gldBinary)
 		# Create a running directory and fill it, unless we've specified where we're running.
 		if not workDir:
-			workDir = tempfile.mkdtemp()
+			workDir = temporary.name if temporary else tempfile.mkdtemp()
 			print("gridlabD runInFilesystem with no specified workDir. Working in", workDir)
 		# Need to zero out lat/lon data on copy because it frequently breaks Gridlab.
 		localTree = deepcopy(feederTree)
@@ -221,44 +269,62 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 				del localTree[key]["longitude"]
 			except:
 				pass # No lat lons.
+		# Reserve the directory before writing any input or truncating the previous logs.
+		marker = Path(workDir, 'PID.txt')
+		try:
+			marker.touch(exist_ok=False)
+		except FileExistsError:
+			return {'stderr': 'ERROR: GridLAB-D is already running in this folder.'}
+		ownedMarker = marker
 		# Write attachments and glm.
-		for attach in attachments:
-			with open (pJoin(workDir,attach),'w') as attachFile:
-				attachFile.write(str(attachments[attach]))
-		glmString = omf.feeder.sortedWrite(localTree)
+		feeder.writeAttachments(workDir, attachments, localTree)
+		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"
 		with open(pJoin(workDir, glmName),'w') as glmFile:
 			glmFile.write(glmString)
+		# gldBinary, the path to a gridlabd executable, overrides the GridLAB-D that gridlabdCommand chooses.
+		if gldBinary is None:
+			command, description = gridlabdCommand()
+		else:
+			command, description = [str(gldBinary)], str(gldBinary)
+		if description not in _logged_commands:
+			_logged_commands.add(description)
+			print("GridLAB-D runs use", description)
 		# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!) 
-		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr, open(pJoin(workDir,'PID.txt'),'w') as pidFile:
+		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr:
 			# MAYBEFIX: turn standerr WARNINGS back on once we figure out how to supress the 500MB of lines gridlabd wants to write...
-			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
-			pidFile.write(str(proc.pid))
+			proc = subprocess.Popen(command + ['-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
+			pid = str(proc.pid)
+			marker.write_text(pid)
 		returnCode = proc.wait()
-		# Build raw JSON output.
-		rawOut = anaDataTree(workDir, lambda x:True)
+		# Do not report old or partial recorder data after a failed solve.
+		if returnCode:
+			with open(pJoin(workDir, 'stderr.txt'), 'a') as errorLog:
+				errorLog.write(f'\nERROR: GridLAB-D exited with status {returnCode}.\n')
+			rawOut = {}
+		else:
+			rawOut = anaDataTree(workDir, lambda x: True)
 		with open(pJoin(workDir,'stderr.txt'),'r') as stderrFile:
 			rawOut['stderr'] = stderrFile.read().strip()
 		with open(pJoin(workDir,'stdout.txt'),'r') as stdoutFile:
 			rawOut['stdout'] = stdoutFile.read().strip()
-		# Delete the folder and return.
-		if not keepFiles and not workDir:
-			# NOTE: if we've specify a working directory, don't just blow it away.
-			for attempt in range(5):
-				try:
-					shutil.rmtree(workDir)
-					break
-				except WindowsError:
-					# HACK: if we don't sleep 1 second, windows intermittantly fails to delete things and an exception is thrown.
-					# Probably cus dropbox is monkeying around in these folders on my dev machine. Disabled for now since it works when dropbox is off.
-					time.sleep(2)
 		return rawOut
 	except:
 		trace = traceback.format_exc()
 		with open(pJoin(workDir, "stderr.txt"), "a+") as stderrFile:
 			stderrFile.write(trace)
 		return {"stderr":trace}
+	finally:
+		# Keep a replacement marker if this run was cancelled and another started.
+		if ownedMarker is not None:
+			try:
+				if ownedMarker.read_text() == pid:
+					ownedMarker.unlink()
+			except FileNotFoundError:
+				pass
+		if temporary:
+			temporary.cleanup()
 
 def _strClean(x):
 	''' Helper function that translates csv values to reasonable floats (or header values to strings). '''
@@ -269,16 +335,12 @@ def _strClean(x):
 	# Look for strings of the type '+32.0+68.32d':
 	elif x == '-1.#IND':
 		return 0.0
-	if x.endswith('d'):
-		matches = re.findall('^([+-]?\d+\.?\d*e?[+-]?\d+)[+-](\d+\.?\d*e?[+-]?\d*)d$',x)
-		if len(matches)==0:
-			return 0.0
-		else:
-			floatConv = map(float, matches[0])
-			squares = [x**2 for x in floatConv]
-			return math.sqrt(sum(squares))
-	elif re.findall('^([+-]?\d+\.?\d*e?[+-]?\d*)$',x) != []:
-		matches = re.findall('([+-]?\d+\.?\d*e?[+-]?\d*)',x)
+	# GridLAB-D's d suffix denotes magnitude and angle in degrees.
+	polar = re.fullmatch(r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?d', x)
+	if polar:
+		return abs(float(polar.group(1)))
+	elif re.findall(r'^([+-]?\d+\.?\d*e?[+-]?\d*)$',x) != []:
+		matches = re.findall(r'([+-]?\d+\.?\d*e?[+-]?\d*)',x)
 		if len(matches)==0:
 			return 0.0
 		else:
@@ -301,17 +363,39 @@ def runToCompletionForMacOS(feederTree, attachments=[], keepFiles=False, workDir
 			break
 	return gridlabOut
 
+def swingPower(data, part='real'):
+	"""Positive imports at the SWING end of a link, including its losses."""
+	if 'sum(power_out.real)' in data:
+		return [-value for value in data[f'sum(power_out.{part})']]
+	return data[f'sum(power_in.{part})']
+
+
+def inverterWatts(data):
+	"""Split-phase four-quadrant inverters can supply power with all three phase fields zero."""
+	if 'VA_Out.real' in data:
+		return data['VA_Out.real']
+	return list(map(sum, zip(*(data[f'power_{p}.real'] for p in 'ABC'))))
+
+
+def meterVoltageStdDev(data):
+	"""Return the spread on a 120 V base. GridLAB-D writes NaN for a single meter."""
+	return [0.0 if low == high and math.isnan(float(dev)) else dev / 2 for low, high, dev in zip(
+		data['min(voltage_12.mag)'], data['max(voltage_12.mag)'], data['std(voltage_12.mag)'])]
+
+
 def csvToArray(fileName):
 	''' Take a Gridlab-export csv filename, return a list of timeseries vectors.'''
-	with open(fileName) as openfile:
-		data = openfile.read()
-	lines = data.splitlines()
-	array = [x.split(',') for x in lines]
-	cleanArray = [list(map(_strClean, x)) for x in array]
-	# Magic number 8 is the number of header rows in each GridlabD csv.
-	arrayNoHeaders = cleanArray[8:]
-	# Drop the timestamp column:
-	return arrayNoHeaders
+	with open(fileName, newline='') as openfile:
+		# GridLAB-D writes eight metadata lines before the column names.
+		for _ in range(8):
+			next(openfile, None)
+		rows = (row for row in csv.reader(openfile) if row and any(field.strip() for field in row))
+		header = next(rows, None)
+		if header is None:
+			return []
+		# Group recorder columns are object names. Coercing "01" and "1" to
+		# the same float would overwrite a series when we transpose the rows.
+		return [header] + [list(map(_strClean, row)) for row in rows]
 
 def _seriesTranspose(theArray):
 	''' Transpose every matrix that's a value in a dictionary. Yikes. '''
@@ -323,7 +407,7 @@ def anaDataTree(studyPath, fileNameTest):
 	csvFiles = os.listdir(studyPath)
 	for cName in csvFiles:
 		if fileNameTest(cName) and cName.endswith('.csv'):
-			arr = csvToArray(studyPath + '/' + cName)
+			arr = csvToArray(pJoin(studyPath, cName))
 			data[cName] = _seriesTranspose(arr)
 	return data
 
@@ -331,7 +415,7 @@ def _tests():
 	"""
 	Run this module's local smoke tests or debugging workflow.
 	"""
-	print("Full path to Gridlab executable we're using:", _addGldToPath())
+	print("GridLAB-D we're using:", gridlabdCommand()[1], "-", gridlabdVersion())
 	print("Testing string cleaning.")
 	strTestCases = [
 		("+954.877", 954.877),
@@ -354,8 +438,16 @@ def _tests():
 		tmyStr = climateFile.read()
 	# Add climate in.
 	feederJson["attachments"]["climate.tmy2"] = tmyStr
-	testStudy = runInFilesystem(feederJson["tree"], feederJson["attachments"])
-	assert testStudy != {}, "Gridlab run failed and we got blank output."
+	dump_name = 'voltDump.csv'
+	feeder.insert(feederJson['tree'], {'object': 'voltdump', 'filename': dump_name})
+	with tempfile.TemporaryDirectory(prefix='omf-gridlabd-') as work_dir:
+		testStudy = runInFilesystem(feederJson['tree'], feederJson['attachments'], workDir=work_dir)
+		voltage_dump = pJoin(work_dir, dump_name)
+		if not os.path.isfile(voltage_dump):
+			raise RuntimeError('GridLAB-D did not produce a voltage dump.\n' + testStudy.get('stderr', ''))
+		with open(voltage_dump, newline='') as voltages:
+			if not any(row and row[0] == 'n650' for row in csv.reader(voltages)):
+				raise RuntimeError('GridLAB-D did not report voltage at the feeder source node n650.')
 	print("GridlabD standard error:", testStudy['stderr'])
 	print("GridlabD standard output:", testStudy['stdout'])
 

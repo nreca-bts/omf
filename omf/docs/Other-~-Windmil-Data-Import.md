@@ -58,5 +58,16 @@ The model export should then be run using the options described above in the [AS
 Windmil models usually have their components located in the state plane coordinate system. To translate to latitude and longitude for mapping:
 
 1. Find the state plane your model is using by going to Preferences > Choose Coordinate System and note the zone.
-2. In the OMF source code, omf.geo.shortToEpsg will let you translate between the zone and the corresponding EPSG code.
-3. You can use the EPSG code to translate the coordinate system via omf.milToGridlab.mapFeetToLatLon
+2. Look up the zone in `omf.solvers.geo.shortToEpsg`. Check that the datum and units match your export. The example below uses Kansas South (NAD83, meters), EPSG 26978.
+3. Replace the file names and `KS_S` with your exports and zone. Pass `rescale=False` to `convert` to preserve the original coordinates before converting them to latitude and longitude.
+
+```python
+from pathlib import Path
+from omf.solvers import geo
+from omf.solvers.gridlabd import milToGridlab
+
+stdString = Path("feeder.std").read_text()
+seqString = Path("equipment.seq").read_text()
+tree = milToGridlab.convert(stdString, seqString, rescale=False)
+milToGridlab.rewriteStatePlaneToLatLon(tree, epsg=geo.shortToEpsg["KS_S"])
+```

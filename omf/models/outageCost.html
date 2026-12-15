@@ -1,11 +1,18 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Library Imports -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ), JSON.parse( graphLayout ) || {} )
+			const figure = JSON.parse(graphData)
+			const traces = figure && (figure.data || figure)
+			if (!traces || !traces.length) {
+				document.getElementById(graphTitle).textContent = "No outages to plot."
+				return
+			}
+			Plotly.newPlot(graphTitle, traces, figure.layout || JSON.parse(graphLayout) || {})
 		}
 	</script>
 	<!-- Leaflet -->
@@ -19,20 +26,28 @@
 		left: 0.0%;
 		top: 0.0%;
 		}
+		#annualOutages p, #annualOutages details { margin: 12px 16px; line-height: 1.5; }
+		#annualOutages summary { cursor: pointer; }
+		#annualOutages table { width: 100%; font-variant-numeric: tabular-nums; }
+		#annualOutages td, #annualOutages th { padding: 8px; text-align: right; }
+		#annualOutages th[rowspan], #annualOutages thead th:first-child { text-align: left; }
+		#annualOutages thead { background: #edf3f5; }
+		#annualOutages tbody tr:nth-child(2n+1) > * { border-top: 1px solid #d5dedd; }
+		#annualOutages th[rowspan] { vertical-align: middle; }
 	</style>
 </head>
 <body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" value="{{allInputDataDict.inputForm}}" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-outageCost" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -56,22 +71,19 @@
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
+				<label for="flisrEngine" class="tooltip">FLISR service check<span class="classic">OpenDSS also verifies voltage on every required phase before crediting a meter with service after switching.</span></label>
+				<select id="flisrEngine" name="flisrEngine">
+					<option value="Connectivity">Connectivity</option>
+					<option value="OpenDSS" {% if allInputDataDict.flisrEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS power flow</option>
+				</select>
+			</div>
+			<div class="shortInput">
 				<label class="tooltip">Outage Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="outageFile" type="file" style="display:none" onchange="handle_files(this.files,'outageData','outageFileName')">
-				<input id="outageData" name="outageData" value="{{allInputDataDict.outageData}}" type="hidden">
-				<div>
-					<label for="outageFile" class="fileButton">Choose File</label>
-					<input id="outageFileName" name="outageFileName" value="{{allInputDataDict.outageFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('outageFile', 'outageFileName', data_file_name_id='outageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Tie Line Data (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="tieFile" type="file" style="display:none" onchange="handle_files(this.files,'tieData','tieFileName')">
-				<input id="tieData" name="tieData" value="{{allInputDataDict.tieData}}" type="hidden">
-				<div>
-					<label for="tieFile" class="fileButton">Choose File</label>
-					<input id="tieFileName" name="tieFileName" value="{{allInputDataDict.tieFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('tieFile', 'tieFileName', data_file_name_id='tieDataFileName', accept='.csv') }}
 			</div>
 
 			<div class="shortInput">
@@ -92,11 +104,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Number of Customers<span class="classic">The number of meters on the feeder system.</span></label>
-				<input type="text" id="numberOfCustomers" name="numberOfCustomers" value="{{allInputDataDict.numberOfCustomers}}">
+				<input type="text" id="numberOfCustomers" name="numberOfCustomers" required pattern="[1-9][0-9]*" value="{{allInputDataDict.numberOfCustomers}}">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Sustained Outage Threshold<span class="classic">The threshold for how many seconds an outage lasts before it is considered a sustained outage.</span></label>
-				<input type="text" id="sustainedOutageThreshold" name="sustainedOutageThreshold" value="{{allInputDataDict.sustainedOutageThreshold}}">
+				<label class="tooltip">Sustained Threshold (s)<span class="classic">Outages longer than this threshold in seconds are sustained. Shorter or equal durations are momentary.</span></label>
+				<input type="text" id="sustainedOutageThreshold" name="sustainedOutageThreshold" required pattern="[0-9]+([.][0-9]+)?" value="{{allInputDataDict.sustainedOutageThreshold}}">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Cause Filter<span class="classic">Filter the fault data shown by leaflet map based on a specific cause. Entering "0" will yield all causes being shown on the map.</span></label>
@@ -177,8 +189,8 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Duration Distribution Generator<span class="classic">If time data is provided by the user and random faults are generated, this input dictates the method by which the new duration data will be generated.</span></label>
-				<select id="test" name="test" value="{{allInputDataDict.test}}" />
-					<option value="0" {{ 'selected' if allInputDataDict.test == 'chi_square' }}>Input Durations</option>
+				<select id="test" name="test">
+					<option value="0" {{ 'selected' if allInputDataDict.test == '0' }}>Input Durations</option>
 					<option value="chi_square" {{ 'selected' if allInputDataDict.test == 'chi_square' }}>Chi-Squared Test</option>
 					<option value="p_value" {{ 'selected' if allInputDataDict.test == 'p_value' }}>Kolmogorov-Smirnov Test</option>
 					<option value="dependent" {{ 'selected' if allInputDataDict.test == 'dependent' }}>Dependent Normal Distributions</option>
@@ -196,6 +208,75 @@
 					<option value="6" {{ 'selected' if allInputDataDict.depDist == '6' }}>Location</option>
 				</select>
 			</div>
+			<div class="wideInput">
+				<p class="inputSectionHeader">Annual reliability and interruption costs</p>
+			</div>
+			<hr>
+			<div class="shortInput">
+				<label class="tooltip" for="studyStart">Study period start
+					<span class="classic">First day the outage file covers. Leave blank for January 1 of the first outage year. Outages that start outside the period are left out of the metrics and costs.</span></label>
+				<input type="text" id="studyStart" name="studyStart" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" value="{{ allInputDataDict.studyStart }}">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="studyEnd">Study period end
+					<span class="classic">Last day the outage file covers, included in the period. Leave blank for December 31 of the last outage year.</span></label>
+				<input type="text" id="studyEnd" name="studyEnd" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" value="{{ allInputDataDict.studyEnd }}">
+			</div>
+			<div class="shortInput">
+				<label for="reportYear">Report year</label>
+				<input type="text" id="reportYear" name="reportYear" pattern="[0-9]{4}" placeholder="Last year of the study period" value="{{ allInputDataDict.reportYear }}">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="majorDayThreshold">Major-event threshold (min/customer)
+					<span class="classic">Leave blank to estimate from daily SAIDI in the five preceding years. Enter a positive utility threshold to override.</span></label>
+				<input type="number" id="majorDayThreshold" name="majorDayThreshold" min="0" step="any" placeholder="IEEE 1366, 2.5 beta" value="{{ allInputDataDict.majorDayThreshold }}">
+			</div>
+			<div class="shortInput">
+				<label class="tooltip" for="costMethod">Interruption cost method
+					<span class="classic">Flat rates use the three rates below. ICE / LBNL estimates use published cost per interruption by customer class and duration.</span></label>
+				<select id="costMethod" name="costMethod">
+					<option value="flat">Flat rates</option>
+					<option value="ice" {% if allInputDataDict.costMethod == 'ice' %}selected{% endif %}>ICE / LBNL VoS estimates</option>
+				</select>
+			</div>
+			<div id="flatCostInputs">
+			<p>Enter the rates you use to value customer interruptions. Leave all three blank to omit costs.</p>
+			{% for key, label in [('sustainedCost', 'Sustained ($/customer interruption)'), ('hourlyCost', 'Sustained ($/customer-hour)'), ('momentaryCost', 'Momentary ($/customer interruption)')] %}
+			<div class="shortInput">
+				<label for="{{ key }}">{{ label }}</label>
+				<input type="number" id="{{ key }}" name="{{ key }}" min="0" step="any" placeholder="Optional" value="{{ allInputDataDict[key] }}">
+			</div>
+			{% endfor %}
+			</div>
+			<div id="iceCostInputs">
+			<p>ICE / LBNL estimates use the 2015 LBNL value-of-service tables in 2013 dollars. Enter the share of customers in each class. Optionally replace a class's six costs per customer interruption: momentary, 30 minutes, 1, 4, 8 and 16 hours.</p>
+			{% for key, label in [('Residential', 'Residential'), ('SmallCI', 'Small C&I'), ('LargeCI', 'Medium and large C&I')] %}
+			<div class="shortInput">
+				<label for="iceShare{{ key }}">{{ label }} share (%)</label>
+				<input type="number" id="iceShare{{ key }}" name="iceShare{{ key }}" min="0" max="100" step="any" value="{{ allInputDataDict['iceShare' + key] }}">
+			</div>
+			<div class="shortInput">
+				<label for="iceCosts{{ key }}">{{ label }} costs ($, optional)</label>
+				<input type="text" id="iceCosts{{ key }}" name="iceCosts{{ key }}" placeholder="LBNL 2015 table" value="{{ allInputDataDict['iceCosts' + key] }}">
+			</div>
+			{% endfor %}
+			<div class="shortInput">
+				<label class="tooltip" for="iceDollarMultiplier">Dollar-year multiplier
+					<span class="classic">Multiplies every ICE cost. 1 keeps 2013 dollars. For another year, enter that year's CPI divided by the 2013 CPI.</span></label>
+				<input type="number" id="iceDollarMultiplier" name="iceDollarMultiplier" min="0" step="any" placeholder="1" value="{{ allInputDataDict.iceDollarMultiplier }}">
+			</div>
+			</div>
+			<script>
+				(function() {
+					const method = document.getElementById("costMethod")
+					const show = () => {
+						document.getElementById("flatCostInputs").hidden = method.value === "ice"
+						document.getElementById("iceCostInputs").hidden = method.value !== "ice"
+					}
+					method.addEventListener("change", show)
+					show()
+				})()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
@@ -204,12 +285,70 @@
 	<div id="output">
 		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data</p>
 		<div id="statsCalc" class="tightContent">
-			{{ allOutputDataDict['statsHtml'] }}
+			{{ allOutputDataDict['statsHtml'] | safe }}
 		</div>
-		<p class="reportTitle" style="page-break-before:always">Reliability Metrics for Input Data (with FLISR Implemented)</p>
+		<p class="reportTitle" style="page-break-before:always">Estimated Reliability with FLISR</p>
 		<div id="flisrStatsCalc" class="tightContent">
-			{{ allOutputDataDict['flisrStatsHtml'] }}
+			{{ allOutputDataDict['flisrStatsHtml'] | safe }}
 		</div>
+		{% set annual = (allOutputDataDict.get('reliability') or {}).get('annual') %}
+		{% if annual %}
+		<p class="reportTitle">Annual reliability and interruption costs for {{ annual.year }}</p>
+		<div id="annualOutages" class="tightContent">
+			{% if annual.reportDays is defined and annual.reportDays < annual.yearDays %}
+			<p>The study period covers {{ annual.reportDays }} of the {{ annual.yearDays }} days in {{ annual.year }}. SAIDI and SAIFI are annualized over those days. Customer-hours and costs are totals for those days.</p>
+			{% endif %}
+			{% if annual.threshold is none %}
+			<p>Major-event days could not be classified. Supply a utility threshold or at least two days with positive SAIDI in the five preceding years.</p>
+			{% else %}
+			<p><strong>{{ annual.majorDays | length }} major-event day{{ '' if annual.majorDays | length == 1 else 's' }}.</strong>
+				Recorded daily SAIDI must exceed {{ '%.6g' | format(annual.threshold) }} minutes per customer.
+				{% if annual.manual %}You supplied this threshold.
+				{% else %}The IEEE 1366 2.5 beta estimate uses {{ annual.positiveDays }} days with positive SAIDI in {{ annual.historyYears | join(', ') }}.
+				{% if annual.get('provisional', annual.historyYears | length < 5) %}This estimate is provisional because the study period has fewer than five full years before {{ annual.year }}.{% endif %}
+				{% endif %}
+				Both cases use the dates identified from recorded outages.</p>
+			{% if annual.majorDays %}
+			<details><summary>Show dates and recorded daily SAIDI</summary>
+				<table><thead><tr><th>Outage start date</th><th>Minutes per customer</th></tr></thead><tbody>
+				{% for date, value in annual.majorDays.items() %}
+				<tr><td>{{ date }}</td><td>{{ '%.6g' | format(value) }}</td></tr>
+				{% endfor %}
+				</tbody></table>
+			</details>
+			{% endif %}
+			{% endif %}
+			<table>
+				<thead><tr><th>Days</th><th>Case</th><th>SAIDI<br>min/customer</th><th>SAIFI<br>per customer</th><th>Sustained<br>customer-hours</th>
+					{% if annual.priced %}<th>Cost</th><th>Avoided cost</th>{% endif %}</tr></thead>
+				<tbody>
+				{% for scope, name in [('allDays', 'All days'), ('excludingMajorDays', 'Without major events')] if scope in annual %}
+				{% for key, label in [('recorded', 'Recorded'), ('flisr', 'FLISR')] %}
+				{% set row = annual[scope][key] %}
+				<tr>
+					{% if loop.first %}<th rowspan="2">{{ name }}</th>{% endif %}
+					<td>{{ label }}</td><td>{{ row.SAIDI }}</td><td>{{ row.SAIFI }}</td><td>{{ '%.2f' | format(row.customerHours) }}</td>
+					{% if annual.priced %}
+					<td>${{ '{:,.2f}'.format(row.cost) }}</td>
+					<td>{% if key == 'flisr' %}${{ '{:,.2f}'.format(annual[scope].avoidedCost) }}{% else %}—{% endif %}</td>
+					{% endif %}
+				</tr>
+				{% endfor %}
+				{% endfor %}
+				</tbody>
+			</table>
+			{% if annual.get('costMethod') == 'ice' %}
+			{% set ice = annual.ice %}
+			<p><strong>Estimated costs (ICE / LBNL VoS).</strong> Each customer interruption is valued at the cost per event for its duration from
+				{% if ice.custom %}your tables for {{ ice.custom | join(', ') }} and {% endif %}Table ES-1 of LBNL's 2015 value-of-service study (report LBNL-6941E), in 2013 dollars
+				multiplied by {{ '%g' | format(ice.multiplier) }}. Customer mix: {{ '%g' | format(ice.shares.Residential) }}% residential, {{ '%g' | format(ice.shares.SmallCI) }}% small C&amp;I and {{ '%g' | format(ice.shares.LargeCI) }}% medium and large C&amp;I.
+				Momentary interruptions, and sustained ones of 5 minutes or less, take the momentary cost. Costs are interpolated linearly between 5 minutes, 30 minutes, 1, 4, 8 and 16 hours.
+				{% set long = annual.allDays.recorded.get('longEvents', 0) %}
+				{% if long %}{{ long }} recorded interruption{{ '' if long == 1 else 's' }} lasted over 16 hours and {{ 'was' if long == 1 else 'were' }} valued at the 16-hour cost, which likely understates {{ 'it' if long == 1 else 'them' }}.{% endif %}
+				These are screening estimates for average customers. They are not utility-specific, and the study does not cover outages of a day or more. Avoided costs exclude switching and equipment expenses.</p>
+			{% elif annual.priced %}<p>Estimated costs use your rates. Blank rates count as zero. Avoided costs exclude switching and equipment expenses.</p>{% endif %}
+		</div>
+		{% endif %}
 		<p class="reportTitle">Outage Timeline for Input Data</p>
 		<div id="timeline" class="tightContent">
 			<div id="timelineChart" style="width:1000px"></div>
@@ -219,10 +358,14 @@
 		</div>
 		<p class="reportTitle">Outage Timeline for Randomly Generated Faults</p>
 		<div id="timeline1" class="tightContent">
+			{% if allOutputDataDict.get('generationNote') %}
+			<p>{{ allOutputDataDict['generationNote'] | e }}</p>
+			{% else %}
 			<div id="timeline1Chart" style="width:1000px"></div>
 			<script type="text/javascript">
 				plotGraph("timeline1Chart", allOutputData["timeline1Data"], allOutputData["timeline1Layout"])
 			</script>
+			{% endif %}
 		</div>
 		<!-- Leaflet map directly inline with model-->
 		<div id="mapInsert"></div>
@@ -236,6 +379,7 @@
 		console.log(geojson);
 
 		function filterFunction(feature, layer) {
+			if (feature.properties.meterCount === undefined) return true;
 			minMeter = feature.properties['meterMinFilter'];
 			maxMeter = feature.properties['meterMaxFilter'];
 			meterCount = feature.properties['meterCount'];
@@ -398,7 +542,9 @@
 		// Optional forcing of canvas renderer:
 		// var map = L.map('map', {renderer: L.canvas()}).fitBounds(bounds);
 		var bounds = geojsonLayer.getBounds();
-		var map = L.map('map').fitBounds(bounds);
+		var map = L.map('map');
+		if (bounds.isValid()) map.fitBounds(bounds);
+		else map.setView([0, 0], 2);
 
 		//geojson.features.forEach(function(feature1) {
 		//	if (feature1.properties['meters']) {
@@ -424,9 +570,9 @@
 		//	}
 		//});
 		
-		mapLink = '<a href="http://openstreetmap.org">OpenStreetMap</a>';
+		mapLink = '<a href="https://openstreetmap.org">OpenStreetMap</a>';
 		L.tileLayer(
-			'http://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+			'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 			attribution: '&copy; ' + mapLink + ' Contributors',
 			maxZoom: 18,
 			}).addTo(map);

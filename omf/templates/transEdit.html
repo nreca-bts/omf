@@ -1,14 +1,15 @@
 <!DOCTYPE html>
 <html>
 <head>
+	{% import 'viewerAssets.html' as assets with context %}
 	<meta charset="UTF-8">
 	<title>Network #{{ networkNum }} from {{ modelName }}</title>
-	<script type="text/javascript" src="/static/svg-pan-zoom.js"></script>
-	<script type="text/javascript" src="/static/omf.js"></script>
-	<script type="text/javascript" src="/static/jquery-1.9.1.js"></script>
-	<script type="text/javascript" src="/static/jquery-ui.js"></script>
-	<link rel="stylesheet" href="/static/omf.css"/>
-	<link rel="shortcut icon" href="/static/favicon.ico"/>
+	{{ assets.script('vendor/svg-pan-zoom/3.2.6/svg-pan-zoom.js') }}
+	{{ assets.script('js/omf.js') }}
+	{{ assets.script('vendor/jquery/jquery-1.9.1.js') }}
+	{{ assets.script('vendor/jquery-ui/1.12.1/jquery-ui.js') }}
+	{{ assets.stylesheet('css/omf.css') }}
+	<link rel="shortcut icon" href="{{ assets.image('images/favicon.ico') }}"/>
 	<style>
 		* { font-family: Helvetica, Arial, Sans-Serif;}
 		div.divButton {
@@ -114,7 +115,7 @@
 		table.importOptions {font-size:10pt;width:100%; text-align:left; margin-left:5px;display:inline;border:none;background:transparent;color:black;}
 		table.importOptions tr td th {text-align:left;width:40%;border:none;background:transparent;color:black;}
 	</style>
-	<script>networkData={% if networkData %}{{networkData | safe}}{% else %}null{% endif %}</script>
+	<script>networkData={{ networkData | tojson }}</script>
 </head>
 <body onkeypress='hotkeys()' onload="loading();" style='width:100%;height:100%'>
 	<!-- Start Controls -->
@@ -146,7 +147,9 @@
 				<div class="buttonGroup">
 					<button id="editOps" class='pill' onclick='dropPill(this, "Edit");'>Edit ▾</button>
 					<ul class='menu right' style="display:none">
+						{% if inline_asset is not defined %}
 						<li><a href='javascript:showModal("anonymizeModal");'>Anonymization...</a></li>
+						{% endif %}
 						<li><a href='javascript:showModal("findModal");'>Find...</a></li>
 
 					</ul>
@@ -167,11 +170,13 @@
 					{% if is_admin or not public %}
 					<button id="fileOps" class='pill' onclick='dropPill(this, "File")'>File ▾</button>
 					<ul class='menu right' style="display:none">
+						{% if inline_asset is not defined %}
 						<li><a href='javascript:saveNetwork();'>Save</a></li>
 						<li><a href='javascript:renameNetwork();'>Rename</a></li>
 						<li><a href='javascript:showModal("blankNetworkModal");'>New Blank Network...</a></li>
 						<li><a href='javascript:showModal("matpowerModal");'>MATPOWER Import...</a></li>
 						<li><a href='javascript:showModal("cimModal");'>CGMES/CIM Import...</a></li>
+						{% endif %}
 						<li><a href='javascript:downloadTextFile("networkData.omt", JSON.stringify(networkData, null, 2));'>Download .omt File</a></li>
 					</ul>
 					{% endif %}
@@ -179,9 +184,10 @@
 			</div>
 		</div>
 	</div>
+	{% if inline_asset is not defined %}
 	<div id='blankNetworkModal' class= 'modal'>
 		<div class="modalContent" id='blankModal'>
-			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew",1);' action='/newBlankNetwork/{{ owner }}' id='newnetwork' enctype='multipart/form-data' method='post'>
+			<form onsubmit='event.preventDefault(); return startConversion("networkNameNew", "newnetwork", 1);' action='/newBlankNetwork/{{ owner | urlencode }}' id='newnetwork' enctype='multipart/form-data' method='post'>
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
 				<table class='importOptions'>
@@ -200,7 +206,7 @@
 	</div>
 	<div id="matpowerModal" class= 'modal'>
 		<div class="modalContent" id='matModal' style='width:350px;'>
-			<form onsubmit='startConversion("networkNameM", "matpower", 2); return false;' action="/matpowerImport/{{ owner }}" id='matpower' enctype='multipart/form-data' method='post'>
+			<form onsubmit='startConversion("networkNameM", "matpower", 2); return false;' action="/matpowerImport/{{ owner | urlencode }}" id='matpower' enctype='multipart/form-data' method='post'>
 				<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
@@ -225,7 +231,7 @@
 	</div>
 	<div id="cimModal" class= 'modal'>
 		<div class="modalContent" id='cimModalContent' style='width:350px;'>
-			<form onsubmit='startConversion("networkNameC", "cim", 2); return false;' action="/cimImport/{{ owner }}" id='cim' enctype='multipart/form-data' method='post'>
+			<form onsubmit='startConversion("networkNameC", "cim", 2); return false;' action="/cimImport/{{ owner | urlencode }}" id='cim' enctype='multipart/form-data' method='post'>
 				<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
 				<input type="hidden" id="networkNum" name="networkNum" value="{{ networkNum }}" />
 				<input type="hidden" id="modelName" name="modelName" value="{{ modelName }}" />
@@ -261,7 +267,7 @@
 		<div class='modalContent' id='anonymizeModalContent' style='width:500px'>
 			<div style='font-weight:bold; font-size:14pt'>Anonymization</div>
 			<br>
-			<form onsubmit='anonymize();' action='/anonymizeTran/{{owner}}/{{networkName}}' id='anonymize' enctype='multipart form-data' method='post'>
+			<form onsubmit='anonymize(); return false;' action='/anonymizeTran/{{ owner | urlencode }}/{{ networkName | urlencode }}' id='anonymize' enctype='multipart form-data' method='post'>
 				<input type='hidden' name='_csrf_token' value='{{csrf_token()}}'/>
 				<input type='hidden' id='modelName' name='modelName' value='{{modelName}}'/>
 				<div id='anonymizeInputs' align='left'>
@@ -277,14 +283,14 @@
 					<br>
 					<br>
 					<div style='font-weight:bold; font-size:12pt'>Locations:</div>
-					<input type='radio' id='noChange' name='anonymizeLocationOption' value='noChange' checked>
-					<label for='noChange'>No Change</label>
+					<input type='radio' id='location-noChange' name='anonymizeLocationOption' value='noChange' checked>
+					<label for='location-noChange'>No Change</label>
 					<br>
 					<input type='radio' id='translation' name='anonymizeLocationOption' value='translation'>
 					<label for='translation'>Translate <input style='width:10px' type='text' id='translateRight' name='translateRight'>[ft] to right and <input style='width:10px' type='text' id='translateUp' name='translateUp'>[ft] up and Rotate <input style='width:10px' type='text' id='rotate' name='rotate'>[degrees]</label>
 					<br>
-					<input type='radio' id='randomize' name='anonymizeLocationOption' value='randomize'>
-					<label for='randomize'>Random (Force Layout)</label>
+					<input type='radio' id='location-randomize' name='anonymizeLocationOption' value='randomize'>
+					<label for='location-randomize'>Random (Force Layout)</label>
 					<br>
 					<br>
 					<div style='font-weight:bold; font-size:12pt'>Electrical Properties:</div>
@@ -301,6 +307,7 @@
 			</form>
 		</div>
 	</div>
+	{% endif %}
 	<div id='findModal' class='modal' style="display: none">
 		<div class='modalContent' id='findModalContent' style='width:200px'>
 			<table class='importOptions' style='padding:4px; word-wrap:break-word'>
@@ -328,15 +335,17 @@
 <script type='text/javascript'>
 // Globals
 var unsavedChanges = false;
-var lastNetworkName = "{{ networkName }}";
+var owner = {{ owner | tojson }};
+var modelName = {{ modelName | tojson }};
+var lastNetworkName = {{ networkName | tojson }};
 var previousTarget = {} // Global to keep track of previous selection target
 var lastElementSelected = {}
 var selection = [] // Global to keep track of multiple alt-selections
 var downX, downY, upX, upY // Globals to keep track of mouse coordinates
 var scaleTracker = 1
-var maxBusID = -9999999;
-var maxBranchID = -9999999;
-var maxGenID = -9999999;
+var maxBusID = 0;
+var maxBranchID = 0;
+var maxGenID = 0;
 var iToSVGLookup = {}; //Necessary global to reduce runtime.  Otherwise whould have loops within loop looking through components for bus ID.
 var sVGToiLookup = {}; //"  "  "  "
 // Public variable to hold the current search state. TODO: put in a closure.
@@ -405,21 +414,28 @@ function buildNetwork() {
 		iToSVGLookup[networkData.bus[String(parseInt(bus))]['bus_i']] = String(parseInt(bus))
 		sVGToiLookup[String(parseInt(bus))] = networkData.bus[String(parseInt(bus))]['bus_i']
 	}
-	var maxLon = 100
-	var maxLat = 100
+	let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity
 	var busNumMap = {}
 	for (var num in networkData.bus) {
 		var busNum = networkData.bus[num]['bus_i']
 		busNumMap[busNum] = num
-		if (networkData.bus[num]['longitude'] > maxLon) {maxLon = networkData.bus[num]['longitude']}
-		if (networkData.bus[num]['latitude'] > maxLat) {maxLat = networkData.bus[num]['latitude']}
+		const x = Number(networkData.bus[num].longitude), y = Number(networkData.bus[num].latitude)
+		if (Number.isFinite(x) && Number.isFinite(y)) {
+			minLon = Math.min(minLon, x)
+			maxLon = Math.max(maxLon, x)
+			minLat = Math.min(minLat, y)
+			maxLat = Math.max(maxLat, y)
+		}
 	}
-	maxLon = Math.round(maxLon + 20.0)
-	maxLat = Math.round(maxLat + 20.0)
+	if (!Number.isFinite(minLon)) {
+		minLon = minLat = 0
+		maxLon = maxLat = 100
+	}
+	const viewWidth = maxLon - minLon + 20, viewHeight = maxLat - minLat + 20
 	var svgOb = document.getElementById('svgContainer')
-	svgOb.setAttribute('width', maxLon)
-	svgOb.setAttribute('height', maxLat)
-	svgOb.setAttribute('viewBox','-10.0 -10.0 ' + maxLon + ' ' + maxLat)
+	svgOb.setAttribute('width', viewWidth)
+	svgOb.setAttribute('height', viewHeight)
+	svgOb.setAttribute('viewBox', [minLon - 10, minLat - 10, viewWidth, viewHeight].join(' '))
 	// Attach the pan/zoom behavior.
 	window.panZoom = svgPanZoom('#svgContainer', {
 		zoomEnabled: true,
@@ -447,9 +463,8 @@ function buildNetwork() {
 	for (num in networkData.bus) {
 		try {
 			anOb = networkData.bus[num]
-			if(parseInt(anOb['bus_i']) > maxBusID) {
-				maxBusID = parseInt(anOb['bus_i'])
-			}
+			// A newly added bus uses its number as its row key. Reserve both namespaces.
+			maxBusID = Math.max(maxBusID, parseInt(num), parseInt(anOb.bus_i))
 			addCircle(anOb['longitude'], anOb['latitude'],5,"bus_"+num,"bus")
 		} catch(e) {}
 	}
@@ -480,22 +495,13 @@ function mouseUp(event) {
 }
 
 function clickLatLon(event) {
-	// Return real lat/lon location of current click.
-	var pan = window.panZoom.getPan();
-	//var zoom = panZoom.getZoom();
-	var sizes = window.panZoom.getSizes();
-	var zoom = sizes.realZoom;
-	var x, y, pt;
-	var svg = document.getElementById('svgContainer');
-	var pt = svg.createSVGPoint();
-	pt.x = event.clientX;
-	pt.y = event.clientY;
-	pt = pt.matrixTransform(svg.getScreenCTM().inverse());
-	x = pt.x;
-	y = pt.y;
-	x = (x - pan.x) / zoom;
-	y = (y - pan.y) / zoom;
-	return [x,y];
+	const svg = document.getElementById('svgContainer')
+	const point = svg.createSVGPoint()
+	point.x = event.clientX
+	point.y = event.clientY
+	const viewport = svg.querySelector('.svg-pan-zoom_viewport')
+	const position = point.matrixTransform(viewport.getScreenCTM().inverse())
+	return [position.x, position.y]
 }
 
 function svgClick(event) {
@@ -518,9 +524,9 @@ function svgClick(event) {
 		var clickType = event.target.id.split("_")[0]
 		var clickID = event.target.id.split("_")[1]
 		lastElementSelected = event.target
-		if (selection.indexOf(networkData[clickType]) === -1){
+		if (networkData[clickType]?.[clickID] && !selection.includes(event.target)){
 			tableDestroy()
-			tableCreate(networkData[clickType][clickID])
+			tableCreate(networkData[clickType][clickID], event.target.id)
 			selection.push(event.target)
 		}
 	} else {
@@ -569,23 +575,15 @@ function hotkeys() {
 	}
 }
 
-function tableCreate(inputObject) {
-	// If object contains element_id, get the ID and type of object from the object
-	if (inputObject.element_id) {
-		objType = inputObject.element_id.split('_')[0]
-		objId = inputObject.element_id.split('_')[1]
-	} // Otherwise check what was clicked
-	else {
-		objType = event.target.id.split("_")[0]
-		objId = event.target.id.split("_")[1]
-	}
+function tableCreate(inputObject, elementId) {
+	const [objType, objId] = elementId.split('_')
 	// Draw the table for the selected object (i.e. inputObject).
 	tabScroll = document.getElementById('tableScroller')
 	tbl = document.createElement('table')
 	// Show what type of thing you clicked
 	whatSelected = document.createElement('tr')
-	whatSelected.innerHTML = '<th>'+objType.charAt(0).toUpperCase()+objType.slice(1);+'</th>'
-	whatSelected.innerHTML += '<th>'+String(objId)+'</th>'
+	whatSelected.appendChild(document.createElement('th')).textContent = objType.charAt(0).toUpperCase()+objType.slice(1)
+	whatSelected.appendChild(document.createElement('th')).textContent = objId
 	tbl.appendChild(whatSelected)
 	// Put in the header.
 	headRow = document.createElement('tr')
@@ -605,8 +603,9 @@ function tableCreate(inputObject) {
 		}
 		if (!(notAllowed.indexOf(key) > -1)) {
 			row = document.createElement('tr')
-			row.innerHTML = '<td><button onclick="tableDel(this)">&#215;</button><input style="width:112px" value=' + key + '></input></td>'
-			row.innerHTML += '<td><input value="' + inputObject[key] + '"></input></td>'
+			row.innerHTML = '<td><button onclick="tableDel(this)">&#215;</button><input style="width:112px"></input></td><td><input></input></td>'
+			row.cells[0].lastElementChild.value = key
+			row.cells[1].lastElementChild.value = inputObject[key]
 			tbl.appendChild(row)
 		}
 	}
@@ -681,27 +680,17 @@ function deleteOb() {
 	}
 	// Delete Circles
 	if (clickType === 'bus') {
-		gens = 0
-		for(gen in networkData.gen) {
-			if (parseInt(networkData.gen[String(gen)]['bus']) === parseInt(clickID)) {
-				gens++
-			}
-		}
-		// Check for connected lines
-		lines = 0
-		for(branch in networkData.branch) {
-			if ( (parseInt(networkData.branch[String(branch)]['fbus']) === parseInt(clickID))
-				|| (parseInt(networkData.branch[String(branch)]['tbus']) === parseInt(clickID)) ) {
-				lines++
-			}
-		}
-		if (lines > 0 || gens > 0) {
+		// Branches and generators reference MATPOWER bus numbers, not SVG row keys.
+		const busNumber = String(networkData.bus[clickID].bus_i)
+		const hasGenerator = Object.values(networkData.gen).some(gen => String(gen.bus) === busNumber)
+		const hasBranch = Object.values(networkData.branch).some(branch =>
+			String(branch.fbus) === busNumber || String(branch.tbus) === busNumber)
+		if (hasGenerator || hasBranch) {
 			alert('Cannot delete circles with components still connected')
+			return
 		}
-		else {
-			previousTarget.remove()
-			delete networkData[clickType][clickID]
-		}
+		previousTarget.remove()
+		delete networkData[clickType][clickID]
 	}
 	unsavedChanges=true
 	tableDestroy()
@@ -786,7 +775,7 @@ function multiSelectionTable() {
 	// Put the object in.
 	for (i = 0; i < selection.length; i++) {
 		row = document.createElement('tr')
-		row.innerHTML = '<td>' + selection[i].id + '</td>'
+		row.insertCell().textContent = selection[i].id
 		tbl.appendChild(row)
 	}
 	tabScroll.appendChild(tbl)
@@ -806,7 +795,7 @@ function newNode(typeOfNode) {
 	document.body.style.cursor = 'crosshair'
 }
 
-function newNodeListener() {
+function newNodeListener(event) {
 	// Helper function that finishes node creation after user clicks on a location.
 	// NB. maxBusID is the ID of the new bus.
 	var newBusGenObj = {
@@ -836,6 +825,7 @@ function newNodeListener() {
 	networkData[newType][String(maxBusID)] = newBusGenObj
 	networkData[newType][String(maxBusID)].longitude = xloc
 	networkData[newType][String(maxBusID)].latitude = yloc
+	unsavedChanges = true
 	// Draw on svg
 	x = networkData[newType][String(maxBusID)].longitude
 	y = networkData[newType][String(maxBusID)].latitude
@@ -856,7 +846,7 @@ function moveBus() {
 	document.body.style.cursor = 'crosshair'
 }
 
-function moveBusListener() {
+function moveBusListener(event) {
 	// Helper to complete bus movement after user clicks new location.
 	currSel = lastElementSelected
 	selectionIDSplit = currSel.id.split("_")
@@ -866,6 +856,7 @@ function moveBusListener() {
 	coords = clickLatLon(event)
 	selBus.longitude = coords[0]
 	selBus.latitude = coords[1]
+	unsavedChanges = true
 	for (num in networkData.branch) {
 		selBranch = networkData.branch[String(parseInt(num))]
 		fBusID = selBranch['fbus']
@@ -988,10 +979,9 @@ function moveBusListener() {
 
 function newGen() {
 	// Create new generator.
-	currSel = selection[0]
-	selectionIDSplit = currSel.id.split("_")
-	if(selection.length === 1 && String(selectionIDSplit[0]) == "bus") {
-		var newGenID = (Object.keys(networkData["gen"]).length)+1
+	if (selection.length === 1 && selection[0].id.startsWith('bus_')) {
+		const selectionIDSplit = selection[0].id.split('_')
+		const newGenID = ++maxGenID
 		newGenObj = {}
 		selBusID = parseInt(selectionIDSplit[1])
 		selBus = networkData["bus"][String(selBusID)]
@@ -1038,14 +1028,15 @@ function newGen() {
 			newRect.setAttribute('y', latitude - (height*scaleTracker/4))
 		}
 		networkData["gen"][String(newGenID)] = newGenObj
+		unsavedChanges = true
 	}
 }
 
 function newLink() {
 	// Add a branch.
-	busOne = selection[0].id.split("_")
-	busTwo = selection[1].id.split("_")
-	if (selection.length === 2 && String(busOne[0]) == "bus" && String(busTwo[0]) == "bus") {
+	if (selection.length === 2 && selection.every(element => element.id.startsWith('bus_')) && selection[0].id !== selection[1].id) {
+		const busOne = selection[0].id.split('_')
+		const busTwo = selection[1].id.split('_')
 		maxBranchID = String(parseInt(maxBranchID) + 1)
 		var newCompID = maxBranchID
 		var fBusID = parseInt(busOne[1])
@@ -1068,6 +1059,7 @@ function newLink() {
 		}
 		// Save to tree
 		networkData.branch[String(newCompID)] = newLink
+		unsavedChanges = true
 		// Draw on svg
 		x1 = networkData.bus[String(fBusID)].longitude
 		y1 = networkData.bus[String(fBusID)].latitude
@@ -1164,7 +1156,7 @@ function showProgressDialog(progressType, dialogMessage, cancelType) {
 	// If progressType type is spinner create and show the spinner
 	if (progressType == 'spinner'){
 		spinner = document.createElement('img')
-		spinner.src = '/static/spinner.gif'
+		spinner.src = "{{ assets.image('images/spinner.gif') }}"
 		progContent.appendChild(spinner)
 		progContent.appendChild(progressText)
 		var cancelBtn = document.createElement("BUTTON");
@@ -1208,10 +1200,10 @@ function loading() {
 	showProgressDialog('spinner','Loading Network', 'loading');
 	// Helper function to do the stuff that takes a long time:
 	function longLoadingProcess() {
-		var modelName = '{{modelName}}'
+		{% if inline_asset is not defined %}
 		// Check conversion.
 		$.ajax({
-			url: "/checkConversion/" + modelName + "/" + "{{ owner }}"
+			url: "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists == true) {
 				showProgressDialog('spinner','Converting network','conversion');
@@ -1220,8 +1212,9 @@ function loading() {
 		})
 		// Send network name to model and remove loading dialog.
 		try {
-			window.opener.$(window.opener.document).trigger('mainWindow', "{{ modelName }};"+"networkName{{networkNum}};"+lastNetworkName);
+			window.opener.$(window.opener.document).trigger('mainWindow', [modelName, "networkName{{ networkNum }}", lastNetworkName]);
 		} catch (err) {} // Opened directly with no previous window.
+		{% endif %}
 		// Finally, draw the network:
 		buildNetwork();
 		removeProgressDialog();
@@ -1235,9 +1228,8 @@ async function startConversion(elementName, formId, nextAction) {
 	let submitForm = false;
 	// Check if the file exists, using the user-provided name
 	if (true) {
-		var modelName = '{{ modelName }}'
 		await $.ajax({
-			url: '/uniqObjName/Network/' + '{{ owner }}' + '/' + modelName + '/' + newName
+			url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.exists) {
 				alert('You already have a Network named "' + newName + '", please choose a different name.')
@@ -1268,29 +1260,31 @@ async function startConversion(elementName, formId, nextAction) {
 	formRequest.done(function(data) {
 		checkConversion();
 	}).fail(function(jqXHR) {
-		hideProgressDialog();
+		removeProgressDialog();
 		if (jqXHR.status === 409) {
 			alert('A network with that name already exists. Please choose a different name.');
+		} else if (jqXHR.status === 423) {
+			alert('Another import into this model is still running. Try again when it finishes.');
 		} else {
 			alert('The server raised an error during the import.');
 		}
 	});
 }
 
-function checkConversion() {
+function checkConversion(checkUrl) {
 	// Periodically check to see if any conversion is happening. And if it's done, load the converted model.
 	var conversionStatus = 'converting';
 	// Check every 5 seconds for a feeder & refresh.
 	var intervalId = window.setInterval(function pingAPI(){
-		var modelName = '{{ modelName }}'
 		$.ajax({
-			url: '/checkConversion/' + modelName + '/' + '{{ owner }}'
+			url: checkUrl || "/checkConversion/" + [modelName, owner].map(encodeURIComponent).join("/")
 		}).done(function (data) {
 			if (data.error) {
 				var messages = {
 					'matError': 'The .m file does not contain any valid data.',
 					'cimError': 'The CGMES/CIM files could not be converted by pandapower.',
-					'pandapowerCimError': 'The installed pandapower package does not include the CGMES/CIM converter.'
+					'pandapowerCimError': 'The installed pandapower package does not include the CGMES/CIM converter.',
+					'anonymizeError': 'An error occurred during anonymization. Check that the distances, rotation and percentages are numbers.'
 				};
 				window.clearInterval(intervalId);
 				alert(messages[data.error] || data.error);
@@ -1310,30 +1304,31 @@ function checkConversion() {
 	}, 5000);
 }
 
+let networkSaveInProgress = false
 function saveNetwork() {
-	// Start save process on user command.
-	gebi("fileOps").click();
-	savePoster("{{ networkName }}", "{{ modelName }}", "{{ owner }}")
-	alert("Network saved to disk.")
-}
-
-function savePoster(name, modelName, user) {
-	// Do activity to save network over the web.
-	networkObject = {
-		mpcVersion: networkData.mpcVersion,
-		baseMVA: networkData.baseMVA,
-		bus: networkData.bus,
-		gen: networkData.gen,
-		branch: networkData.branch,
-	}
-	payload = {
-		'name': name,
-		'networkObjectJson': JSON.stringify(networkObject),
-		"_csrf_token": "{{ csrf_token() }}",
-		ref: "{{ ref }}"
-	}
-	unsavedChanges=false
-	post_to_url("/saveNetwork/" + user + "/" + modelName + "/" + name + "/{{ networkNum }}", payload)
+	gebi("fileOps").click()
+	if (networkSaveInProgress) return
+	networkSaveInProgress = true
+	const snapshot = JSON.stringify(networkData)
+	const saveFailed = () => alert("The network could not be saved. Your edits are still open. Please try again.")
+	$.ajax({
+		type: 'POST',
+		url: "/saveNetwork/" + [owner, modelName, lastNetworkName, {{ networkNum }}].map(encodeURIComponent).join("/"),
+		data: {
+			name: lastNetworkName,
+			networkObjectJson: snapshot,
+			_csrf_token: "{{ csrf_token() }}"
+		}
+	}).done(function(result) {
+		if (result !== 'Success') {
+			saveFailed()
+			return
+		}
+		unsavedChanges = JSON.stringify(networkData) !== snapshot
+		alert(unsavedChanges ? "Network saved. Newer changes still need saving." : "Network saved to disk.")
+	}).fail(saveFailed).always(function() {
+		networkSaveInProgress = false
+	})
 }
 
 function renameNetwork() {
@@ -1344,7 +1339,7 @@ function renameNetwork() {
 	else{
 		var newName = prompt("Rename the network to",lastNetworkName)
 		while (! /^[\w\s]+$/.test(newName) || /^\s+$/.test(newName)){
-			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", "{{ networkName }}")
+			newName = prompt("Only letters, digits and underscore are allowed.\nPlease enter a different name", {{ networkName | tojson }})
 		}
 		if (newName){
 			checkNetworkName(newName)
@@ -1353,63 +1348,44 @@ function renameNetwork() {
 }
 
 function checkNetworkName(newName) {
-	// Check to make sure network name is unique.
-	if (true) {
-		var modelName = "{{ modelName }}"
-		$.ajax({
-			url: "/uniqObjName/Network/" + "{{ owner }}" + "/" + modelName + "/" + newName
-		}).done(function (data) {
-			if (data.exists) {
-				alert("You already have a Network named '" + newName + "', please choose a different name.")
-				renameNetwork()
-			}
-			else{
-				gebi("fileOps").click();
-				post_to_url("/renameNetwork/" + "{{ owner }}" + "/" + "{{ modelName }}" + "/" + lastNetworkName + "/" + newName + "/" + "{{ networkNum }}")
-				document.getElementById('networkName').innerHTML = newName;
-				lastNetworkName = newName; //permits multiple name changes without forcing page refresh.
-				// Send updated name to model.
-				window.opener.$(window.opener.document).trigger('mainWindow', "{{ modelName }};"+"networkName{{networkNum}};"+lastNetworkName);
-				clickCloseEvent("File","fileOps")
-			}
-		})
-	}
-}
-
-function startProcess(startUrl) {
-	// Start a long running process using startUrl.
+	const failed = () => alert("The network could not be renamed. Check the current name and try again.")
 	$.ajax({
-		url: startUrl
-	}).done(function (data) {})
-}
-
-function startCheck(checkUrl) {
-	// Do get requests to checkUrl for long running process monitoring.
-	window.setInterval(function checkAPI() {
+		url: "/uniqObjName/Network/" + [owner, modelName, newName].map(encodeURIComponent).join("/")
+	}).done(function (data) {
+		if (data.exists) {
+			alert("You already have a Network named '" + newName + "', please choose a different name.")
+			return renameNetwork()
+		}
+		if (unsavedChanges) return failed()
+		gebi("fileOps").click()
 		$.ajax({
-			url: checkUrl
-		}).done(function (data) {
-			if (data.exists == true) {
-				// Still processing.
-			} else if (data.exists == false) {
-				// Success processing.
-				removeProgressDialog()
-				window.location.reload();
-			} else {
-				// Error processing.
-				alert(data)
-				removeProgressDialog()
-				window.location.reload();
-			}
-		})
-	}, 5000)
+			type: 'POST',
+			url: "/renameNetwork/" + [owner, modelName, lastNetworkName, newName, {{ networkNum }}].map(encodeURIComponent).join("/"),
+			data: {_csrf_token: "{{ csrf_token() }}"}
+		}).done(function(result) {
+			// Reload the slot so all editor actions use the server's stored name.
+			if (result === 'Success') window.location.reload()
+			else failed()
+		}).fail(failed)
+	}).fail(failed)
 }
 
 function anonymize() {
-	// Start anonymization function.
+	// Start the anonymization, then check for when it is done, as the imports do.
 	showProgressDialog('spinner', 'Anonymizing Network')
-	startProcess('/anonymizeTrans/{{owner}}/{{networkName}}')
-	startCheck('/checkAnonymizeTran/{{owner}}/{{modelName}}')
+	const form = document.getElementById('anonymize');
+	$.ajax({
+		type: 'POST',
+		url: form.action,
+		data: new FormData(form),
+		processData: false,
+		contentType: false,
+	}).done(function() {
+		checkConversion("/checkAnonymizeTran/" + [owner, modelName].map(encodeURIComponent).join("/"));
+	}).fail(function() {
+		removeProgressDialog();
+		alert('The server raised an error during anonymization.');
+	});
 }
 
 // *********************************************
@@ -1422,30 +1398,13 @@ function anonymize() {
  * @param  {string} inputString
  * @return {Object[]} results
  */
- function findElementsViaString(inputString) {
-	results = []
-	for (branchIndex in networkData.branch) {
-		branch = networkData.branch[branchIndex]
-		subIndex = JSON.stringify(branch).indexOf(inputString)
-		if (subIndex != -1) {
-			branch.element_id = 'branch_' + branchIndex
-			results.push(branch)
-		}
-	}
-	for (busIndex in networkData.bus) {
-		bus = networkData.bus[busIndex]
-		subIndex = JSON.stringify(bus).indexOf(inputString)
-		if (subIndex != -1) {
-			bus.element_id = 'bus_' + busIndex
-			results.push(bus)
-		}
-	}
-	for (genIndex in networkData.gen) {
-		gen = networkData.gen[genIndex]
-		subIndex = JSON.stringify(gen).indexOf(inputString)
-		if (subIndex != -1) {
-			gen.element_id = 'gen_' + genIndex
-			results.push(gen)
+function findElementsViaString(inputString) {
+	const results = []
+	for (const type of ['branch', 'bus', 'gen']) {
+		for (const [id, object] of Object.entries(networkData[type])) {
+			if (JSON.stringify(object).includes(inputString)) {
+				results.push({object, element_id: type + '_' + id})
+			}
 		}
 	}
 	return results
@@ -1503,8 +1462,11 @@ function findNext() {
 			}
 		}
 		hit = hits[searchCursor]
-		tableCreate(hit)
+		tableCreate(hit.object, hit.element_id)
 		element = document.getElementById(hit.element_id)
+		// Save, delete and move use the same targets as a direct click.
+		previousTarget = element
+		lastElementSelected = element
 		element.classList.add('selected')
 		selection.push(element)
 		zoomToSelection()

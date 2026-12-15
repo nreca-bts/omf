@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		th {
@@ -16,27 +17,13 @@
 		}
 	</style>
 	<!-- Library Imports -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<!-- onload function ensures plotly is loaded to display graphs -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+			Plotly.newPlot(graphTitle, JSON.parse(graphData) || {})
 		}
 	</script>
-	<!--  Macro for direct file upload usage:
-		file_upload('fileInputID', 'userFileDisplayNameID', 'userFileDisplayNameID')
-		line 1: input for the actual file. There should be no value in inputDict that matches this one.
-		line 2: button for file upload, thats it.
-		line 3: the name of the file the user is using/inputting in. We wanna save this for display. Originally its set as the default.
-		line 4: This is hidden. This is the name of the file we want always = .csv name <- default naming convention 
-	-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -49,7 +36,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required" readonly>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
 			<div class="shortInput ">
 				<label>Created</label>
@@ -62,7 +49,7 @@
 			{% if modelStatus == 'finished' %}
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value={{allInputDataDict.runTime}} readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			{% endif %}
 			<div class="shortInput">
@@ -92,7 +79,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Meter Data Input File <span class="classic">Upload a .csv file of meter data. Format for input columns: busname, datetime, v_reading, kw_reading, kvar_reading.</span></label>
-				<div>{{ file_upload('AmiDataFile', 'AmiUIDisplay', 'AmiDataFileName') }}</div>
+				{{ file_chooser('AmiDataFile', 'AmiUIDisplay', data_file_name_id='AmiDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Load Power Factor (pu)
@@ -113,7 +100,7 @@
 				<label class="tooltip">DG Power Factor
 					<span class="classic">Assumed output of DG power factor in hosting capacity results.</span>
 				</label>
-				<input type="text" id="derPF" name="derPF" value="{{allInputDataDict.derPF}}" pattern="[+-]?([0-9]*[.])?[0-9]+"/>
+				<input type="text" id="derPF" name="derPF" value="{{allInputDataDict.derPF}}" pattern="[+\-]?([0-9]*[.])?[0-9]+"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">volt-VAR Setting
@@ -129,7 +116,7 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">XF Lookup Table <span class="classic">Upload a .csv file of lookup table of known service transformer kVA readings & impedances. Expected Columns are: 'kVA', 'R_ohms_LV', 'X_ohms_LV'</span></label>
-				<div>{{ file_upload('xfLookupDataFile', 'xfLookupUIDisplay', 'xfLookupDataFileName') }}</div>
+				{{ file_chooser('xfLookupDataFile', 'xfLookupUIDisplay', data_file_name_id='xfLookupDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<label class="tooltip" style="font-size: 14pt;">Customer to Transformer Pairing Data - Thermal Constrained Only<span class="classic"> Customer Transformer Pairing data is required for thermal hosting capacity for the sandia1 algorithm. Can either input customer data to compute or completed mapping</span></label>
@@ -150,7 +137,7 @@
 				<label class="tooltip">Num of Transformers in System
 					<span class="classic">To calculate transformer customer mapping.</span>
 				</label>
-				<input type="text" id="numOfXfmrs" name="numOfXfmrs" value="{{allInputDataDict.numOfXfmrs}}" pattern="[+-]?([0-9]*[.])?[0-9]+"/>
+				<input type="text" id="numOfXfmrs" name="numOfXfmrs" value="{{allInputDataDict.numOfXfmrs}}" pattern="[+\-]?([0-9]*[.])?[0-9]+"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Exact Num of Transformers <span class="classic">Exact = True. Approximate or None = False.</span></label>
@@ -161,12 +148,12 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Bus Coords<span class="classic"> Expected Columns are: 'busname', 'X', 'Y'</span></label>
-				<div>{{ file_upload('busCoordsDataFile', 'busCoordsUIDisplay', 'busCoordsDataFileName') }}</div>
+				{{ file_chooser('busCoordsDataFile', 'busCoordsUIDisplay', data_file_name_id='busCoordsDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<div class="shortInput">
 				<label class="tooltip">Completed Transformer Labeling Info<span class="classic"> If Transformer Customer mapping is already completed, can input the completed inputs here. Expected Columns are: 'busname', 'Transformer Index', 'X', 'Y'</span></label>
-				<div>{{ file_upload('completed_xfmrCustDataFile', 'completed_xfmrCustUIDisplay', 'completed_xfmrCustDataFileName') }}</div>
+				{{ file_chooser('completed_xfmrCustDataFile', 'completed_xfmrCustUIDisplay', data_file_name_id='completed_xfmrCustDataFileName', accept='.csv') }}
 			</div>
 			<script>
 				function toggleInputs() {
@@ -215,6 +202,22 @@
 					<span class="classic">The maximum threshhold of KW added to determine max hosting capacity</span>
 				</label>
 				<input type="text" id="modelBasedHCMaxTestKw" name="modelBasedHCMaxTestKw" value="{{allInputDataDict.modelBasedHCMaxTestKw}}" pattern="^[0-9]*$"/>
+			</div>
+			<div class="shortInput">
+				<label for="inverterControl" class="tooltip">Test Inverter Control
+					<span class="classic">Applies IEEE 1547-2018 Category B steady-state curves to the added inverter only. See Help for the assumed settings.</span>
+				</label>
+				<select id="inverterControl" name="inverterControl">
+					{% for mode, label in [('fixed', 'Unity power factor'), ('voltVar', 'Volt–VAR'), ('voltWatt', 'Volt–watt'), ('voltVarWatt', 'Volt–VAR and volt–watt')] %}
+					<option value="{{ mode }}" {% if allInputDataDict.get('inverterControl', 'fixed') == mode %}selected{% endif %}>{{ label }}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label for="inverterKvaRatio" class="tooltip">Inverter kVA / Available kW
+					<span class="classic">For voltage controls only. Enter 1 to 2. Reactive power takes priority within the inverter rating.</span>
+				</label>
+				<input type="number" min="1" max="2" step="any" id="inverterKvaRatio" name="inverterKvaRatio" value="{{ allInputDataDict.get('inverterKvaRatio', '1.1') }}"/>
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Downline Load Hosting Capacity</p>
@@ -317,7 +320,7 @@
 					{% for values in allOutputDataDict["AMI_tableValues"] %}
 					<tr>
 						{% for val in values %}
-						<td>{{ val }}</td>
+						<td>{{ 'Unknown' if val is none else val }}</td>
 						{% endfor %}
 					</tr>
 					{% endfor %}
@@ -330,6 +333,16 @@
 				<p style="padding: 4px; align-items: center;"> {{ allOutputDataDict['modelBasedRuntime'] }} </p>
 			</div>
 			<p class="reportTitle">Model-Based Hosting Capacity By Bus</p>
+			{% if allOutputDataDict.get('modelBasedControl') %}
+				<div class="tightContent">
+					<p>{{ allOutputDataDict.modelBasedControl.label }} uses {{ allOutputDataDict.modelBasedControl.ratio }} kVA per available kW on the added inverter. The chart shows available kW. The table gives the settled kW, kvar and terminal pu at the last feasible size. Negative kvar indicates absorption.</p>
+					<p>These IEEE 1547-2018 curves approximate steady-state behavior. Volt–watt starts at 1.06 pu, above the 1.05 pu hosting limit. A zero result with no positive feasible trial has no terminal voltage.</p>
+				</div>
+			{% endif %}
+			{% if allOutputDataDict.get('modelBasedFailedBuses') %}
+				<p>OpenDSS could not determine capacity at these buses. The chart and table omit them.</p>
+				<p>{{ allOutputDataDict['modelBasedFailedBuses'] | join(', ') | e }}</p>
+			{% endif %}
 			<div id="modelBasedHCGraph" class="tightContent">
 				<div id="modelBasedHCGraph" style="width:1000px"></div>
 				<script type="text/javascript">
@@ -347,7 +360,7 @@
 					{% for values in allOutputDataDict["modelBasedHCTableValues"] %}
 					<tr>
 							{% for val in values %}
-							<td>{{ val }}</td>
+							<td>{{ '—' if val is none else (val | round(5) if val is float else val) }}</td>
 							{% endfor %}
 					</tr>
 					{% endfor %}

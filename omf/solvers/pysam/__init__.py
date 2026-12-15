@@ -14,7 +14,7 @@ import requests
 
 # OMF Imports
 from omf import omfDir
-from omf import weather
+from omf.solvers import weather
 
 NLR_KEY = "rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56"
 
@@ -44,18 +44,18 @@ def _pysam_sysDesignSetup(inputDict: dict, lat: float, long: float) -> dict:
 	if not (0 <= azimuth <= 360) and array_type < 4:
 		raise ValueError("_pysam_sysDesignSetup: azimuth must be between 0 and 360 degrees.")
 	inv_eff = float( inputDict.get('inverterEfficiency', 96))
-	if not (90 < inv_eff <= 99.5):
+	if not (90 <= inv_eff <= 99.5):
 		raise ValueError("_pysam_sysDesignSetup: inverterEfficiency must be between 90 and 99.5 percent.")
 	losses = float( inputDict.get('losses', 15.53)) # DC system losses [%] - 15.53 is an OMF Default
 	if not (-5 <= losses <= 99):
 		raise ValueError("_pysam_sysDesignSetup: losses must be between -5 and 99 percent.")
 	rotlim = float( inputDict.get('rotlim', 45))
-	if not (0 <= rotlim <= 360):
-		raise ValueError("_pysam_sysDesignSetup: rotlim must be between 0 and 360 degrees.")
-	systemSize = int( inputDict.get('systemSize', inputDict.get('systemCapacity', 10)))
-	if systemSize <= 0:
-		raise ValueError("_pysam_sysDesignSetup: systemSize must be a positive integer.")
-	tilt = float( inputDict.get('tilt', 45))
+	if not (0 <= rotlim <= 90):
+		raise ValueError("Tracker rotation limit (rotlim) must be between 0 and 90 degrees.")
+	systemSize = float(inputDict.get('systemSize', inputDict.get('systemCapacity', 10)))
+	if not np.isfinite(systemSize) or systemSize <= 0:
+		raise ValueError("_pysam_sysDesignSetup: systemSize must be positive.")
+	tilt = abs(lat) if inputDict.get('tilt') == '-' else float(inputDict.get('tilt', 45))
 	if not (0 <= tilt <= 90) and array_type < 4:
 		raise ValueError("_pysam_sysDesignSetup: tilt must be between 0 and 90 degrees.")
 
@@ -81,9 +81,69 @@ def _pysam_sysDesignSetup(inputDict: dict, lat: float, long: float) -> dict:
 				"lon": long,
 		}
 	}
+	if 'inverterSize' in inputDict:
+		inverter = float(inputDict['inverterSize'])
+		if not np.isfinite(inverter) or inverter < 0:
+			raise ValueError("_pysam_sysDesignSetup: inverterSize must be nonnegative.")
+		# The standalone PVWatts form uses zero to request a 1:1 system.
+		sys_design['ModelParams']['SystemDesign']['dc_ac_ratio'] = systemSize / (inverter or systemSize)
 	return sys_design
 
-def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file.csv", setYear: bool=False, year: str=None) -> tuple:
+def pvwatts_window(hourly, inputs):
+	"""Select exactly the requested intervals from a repeating typical weather year."""
+	units = inputs['simLengthUnits']
+	length = int(inputs['simLength'])
+	frequencies = {'minutes': 'min', 'hours': 'h', 'days': 'D'}
+	if length <= 0 or units not in frequencies:
+		raise ValueError("Choose a positive simulation length in minutes, hours or days.")
+	times = pd.date_range(inputs['simStartDate'], periods=length, freq=frequencies[units])
+	# TMY observations are at the half hour and can come from different years.
+	# Match by calendar fields, holding each observation for its entire hour.
+	def key(index):
+		day = index.month * 100 + index.day
+		return day if units == 'days' else day * 100 + index.hour
+	values = hourly.groupby(key(hourly.index)).mean()
+	dates = times - pd.to_timedelta(((times.month == 2) & (times.day == 29)).astype(int), unit='D')
+	window = values.loc[key(dates)].copy()
+	window.index = times
+	return window
+
+def pvwatts_climate(frame):
+	"""Convert PySAM weather series to the units used by the solar reports."""
+	columns = {'poa': 'Plane of Array Irradiance (W/m^2)', 'gh': 'Global Horizontal Radiation (W/m^2)',
+		'dn': 'Beam Normal Irradiance (W/m^2)', 'df': 'Diffuse Irradiance (W/m^2)', 'wspd': 'Wind Speed (m/s)'}
+	climate = {name: frame[key].tolist() for key, name in columns.items() if key in frame}
+	for key, name in [('tamb', 'Ambient Temperature (F)'), ('tcell', 'Cell Temperature (F)')]:
+		if key in frame:
+			climate[name] = (frame[key] * 1.8 + 32).tolist()
+	if 'gh' in frame:
+		# Retain the original spelling for saved-model consumers.
+		climate['Global Horizonal Irradiance (W/m^2)'] = climate[columns['gh']]
+	return climate
+
+def _read_nsrdb(path):
+	"""NSRDB site metadata and the requested weather fields have independent column counts."""
+	metadata = pd.read_csv(path, nrows=1)
+	observations = pd.read_csv(path, skiprows=2)
+	return metadata, observations
+
+
+def _check_tmy(index):
+	"""Validate the sample grid by month and day. TMY months can come from different years."""
+	per_hour, remainder = divmod(len(index), 8760)
+	message = "Expected a complete typical year of equally spaced weather samples without February 29."
+	if remainder or not per_hour or 60 % per_hour:
+		raise ValueError(message)
+	step = 60 // per_hour
+	offset = index.minute[0]
+	expected = pd.date_range('2001-01-01', periods=len(index), freq=f'{step}min') + pd.Timedelta(minutes=int(offset))
+	if offset >= step or any(not getattr(index, part).equals(getattr(expected, part))
+			for part in ('month', 'day', 'hour', 'minute')):
+		raise ValueError(message)
+
+
+def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file.csv", setYear: bool=False,
+		year: str=None, hourly_tmy: bool=False) -> tuple:
 	'''
 
 	Runs PySAM PvWattsv8 with the given system design and solar resource data.
@@ -99,6 +159,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 
 	- setYear (bool): TMY is a bunch of years of data put together - if you want to set the year to be a specific year, set this to True
 	- year (str): If setYear is True, this is the year to set the data to.
+	- hourly_tmy (bool): Require a complete typical year and return hourly means after simulation.
 
 	returns:
 	- pvwatts_model: The PySAM pvWattsv8 model object.
@@ -109,16 +170,13 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			- poa: Plane of Array Irradiance (W/m^2).
 			- dn: Direct Normal Irradiance (W/m^2).
 			- df: Diffuse Horizontal Irradiance (W/m^2).
-			- tamb: Ambient Temperature (F).
-			- tcell: Cell Temperature (F).
+			- tamb: Ambient Temperature (C).
+			- tcell: Cell Temperature (C).
 			- wspd: Wind Speed (m/s).
 			- ac: AC Power Output (W).
 	'''
 	pvwatts_model = pvwatts.new()
-	full_data = pd.read_csv(Path(modelDir, dataFile))
-	metadata = full_data.iloc[0:1].copy()
-	wind_data = full_data.iloc[2:].copy()
-	wind_data.columns = full_data.iloc[1]
+	metadata, wind_data = _read_nsrdb(Path(modelDir, dataFile))
 	# Validate required columns exist
 	required_columns = ['DNI', 'DHI', 'GHI', 'Wind Speed', 'Temperature']
 	missing_columns = [col for col in required_columns if col not in wind_data.columns]
@@ -127,7 +185,7 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 	# We can snag elevation from the NSRDB Data we pulled out of the request
 	# Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation
 	# NSRDB,694051,-,-,-,33.21,-97.14,-6, 207 <- This 207 right here
-	sys_design["Other"]["elev"] = int( metadata["Elevation"][0] )
+	sys_design["Other"]["elev"] = float(metadata["Elevation"][0])
 	if setYear:
 		datetime_components_dict = {
 			'year': year,
@@ -144,13 +202,35 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 			'hour': wind_data['Hour'],
 			'minute': wind_data['Minute'],
 		}
+	if hourly_tmy:
+		# PySAM silently substitutes sea level for a missing elevation.
+		if not np.isfinite(sys_design["Other"]["elev"]):
+			raise ValueError("Expected a finite Elevation for the weather site.")
+		# pandas can normalize invalid fields or replace the source year, while
+		# PVWatts receives the original date and time fields as integers.
+		for field, first, last in [('Year', 1, 9999), ('Month', 1, 12), ('Day', 1, 31),
+				('Hour', 0, 23), ('Minute', 0, 59)]:
+			values = wind_data[field].to_numpy(dtype=float)
+			if not ((values >= first) & (values <= last) & (values == np.floor(values))).all():
+				raise ValueError(f"Expected whole {field.lower()} values from {first} through {last}.")
 	wind_data['datetime'] = pd.to_datetime(datetime_components_dict)
 	wind_data = wind_data.set_index(wind_data["datetime"])
+	if hourly_tmy:
+		_check_tmy(wind_data.index)
+		for column in required_columns:
+			values = wind_data[column].to_numpy(dtype=float)
+			if not np.isfinite(values).all():
+				raise ValueError(f"Expected finite {column} values throughout the typical year.")
+			# Negative missing-data codes are finite. PVWatts can accept them
+			# as irradiance or wind speed and silently change the output.
+			minimum = -273.15 if column == 'Temperature' else 0
+			if (values < minimum).any():
+				raise ValueError(f"Invalid {column} in the typical year. Check for missing weather data.")
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
-		'tz': int( metadata["Time Zone"][0] ),
-		'elev':  int( metadata["Elevation"][0] ),
+		'tz': float(metadata["Time Zone"][0]),
+		'elev': sys_design["Other"]["elev"],
 		'year': [int(x) for x in wind_data['Year']],
 		'month': [int(x) for x in wind_data['Month']],
 		'day': [int(x) for x in wind_data['Day']],
@@ -185,9 +265,22 @@ def run_pvwatts(modelDir, sys_design: dict, dataFile: str = "solar_resource_file
 	results_df["timestamp"] = pd.to_datetime(results_df["timestamp"])
 	results_df = results_df.set_index( results_df["timestamp"])
 	results_df = results_df.drop( columns=["timestamp"] )
+	if 'dc_ac_ratio' in model_params['SystemDesign']:
+		# PVWatts reports AC after clipping. Estimate available power only in
+		# saturated hours for display. Energy and cash flows use the actual AC.
+		rating = pvwatts_model.Outputs.system_capacity_ac * 1000
+		available = np.array(pvwatts_model.Outputs.dc) * pvwatts_model.Outputs.inverter_efficiency / 100
+		results_df['ac_unclipped'] = np.where(np.isclose(ac, rating), np.maximum(ac, available), ac)
+	if hourly_tmy and len(results_df) > 8760:
+		# _check_tmy guarantees complete, ordered hours. Group by position so a
+		# change of source year within a UTC hour cannot bill that hour twice.
+		per_hour = len(results_df) // 8760
+		hours = results_df.index[::per_hour].floor('h')
+		results_df = results_df.groupby(np.arange(len(results_df)) // per_hour).mean()
+		results_df.index = hours
 	return pvwatts_model, results_df
 
-def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_resource_file.csv") -> tuple:
+def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="output_aggregated_clearsky_data.csv") -> tuple:
 	'''
 
 	Runs PySAM PvWattsv8 with historical clearsky DNI/DHI/GHI data. Windspeed and temp set to 0.
@@ -209,10 +302,7 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 			- Note: This can be modified in the future to have the same output columns as run_pvwatts. For its current use, only the ac column is available.
 	'''
 	pvwatts_model = pvwatts.new()
-	full_data = pd.read_csv(Path(modelDir,"output_aggregated_clearsky_data.csv"))
-	metadata = full_data.iloc[0:1].copy()
-	wind_data = full_data.iloc[2:].copy()
-	wind_data.columns = full_data.iloc[1]
+	metadata, wind_data = _read_nsrdb(Path(modelDir, dataFile))
 	# Validate required columns exist
 	required_columns = ['Clearsky DNI', 'Clearsky DHI', 'Clearsky GHI']
 	missing_columns = [col for col in required_columns if col not in wind_data.columns]
@@ -221,7 +311,7 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 	# We can snag elevation from the NSRDB Data we pulled out of the request
 	# Source,Location ID,City,State,Country,Latitude,Longitude,Time Zone,Elevation
 	# NSRDB,694051,-,-,-,33.21,-97.14,-6, 207 <- This 207 right here
-	sys_design["Other"]["elev"] = int( metadata["Elevation"][0] )
+	sys_design["Other"]["elev"] = float(metadata["Elevation"][0])
 	datetime_components_dict = {
 		'year': wind_data["Year"],
 		'month': wind_data['Month'],
@@ -234,8 +324,8 @@ def run_pvwatts_historical_max(modelDir, sys_design: dict, dataFile: str="solar_
 	solar_resource_data = {
 		'lat': float( metadata["Latitude"][0] ),
 		'lon': float( metadata["Longitude"][0] ),
-		'tz': int( metadata["Time Zone"][0] ),
-		'elev':  int( metadata["Elevation"][0] ),
+		'tz': float(metadata["Time Zone"][0]),
+		'elev': sys_design["Other"]["elev"],
 		'year': [int(x) for x in wind_data['Year']],
 		'month': [int(x) for x in wind_data['Month']],
 		'day': [int(x) for x in wind_data['Day']],
@@ -274,25 +364,26 @@ def nlr_pysam_getWind(modelDir, year: int, longitude: float, latitude: float) ->
 	import PySAM.Windpower as wp
 
 	wind_turbine_model = wp.new()
-	testFileDir = Path(omfDir, "static", "testFiles", "weatherPulling", "nrel_windTurbineDefaults")
+	testFileDir = Path(omfDir, "static", "examples", "weather-pulling", "nrel-wind")
 	# Add try here
-	with open( Path(testFileDir, 'input_windpower.json'), 'r') as json_file:
+	with open( Path(testFileDir, 'pysam-wind-farm-defaults.json'), 'r') as json_file:
 		windpower_data = json.load(json_file)
 		
 		for k, v in windpower_data.items():
 			if k != 'number_inputs':
 				wind_turbine_model.value(k, v)
 
-	nlrAPIResponse = weather.nlr_get_nsrdb_data(data_set="wind", longitude=longitude, latitude=latitude, year=year, api_key=NLR_KEY, filename="output_NLR_winddata.csv")
+	resource_path = Path(modelDir, 'output_NLR_winddata.csv')
+	nlrAPIResponse = weather.nlr_get_nsrdb_data(data_set="wind", longitude=longitude, latitude=latitude, year=year, api_key=NLR_KEY, filename=resource_path)
 	requestSuccess = True if nlrAPIResponse.status_code == 200 else False
 
 	if requestSuccess:
-		wind_turbine_model.value('wind_resource_filename', str(modelDir) + '/output_NLR_winddata.csv')
+		wind_turbine_model.value('wind_resource_filename', str(resource_path))
 	else:
 		raise Exception(f"nlr_pysam_getWind: API Request Failed")
 	wind_turbine_model.value('wind_resource_shear', 0.14)
 	# load wind turbine parameters from JSON
-	with open( Path(testFileDir, 'input_windTurbines.json'), 'r') as file:
+	with open( Path(testFileDir, 'nordex-s77-turbine-power-curve.json'), 'r') as file:
 		turbine_data = json.load(file)
 	# set up wind farm for one turbine
 	wind_turbine_model.value('wind_farm_xCoordinates', [ -71.25 ])

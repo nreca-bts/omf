@@ -46,15 +46,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
 import datetime
-from scipy import stats
 import pandas as pd
-
-def _mode_value(values, **kwargs):
-    """
-    Internal helper for phase ident utils mode value processing.
-    """
-    mode_result = stats.mode(values, **kwargs)
-    return np.asarray(mode_result.mode).reshape(-1)[0]
 
 ###############################################################################
 #
@@ -431,7 +423,7 @@ def CalcPredictedPhaseNoLabels(finalClusterLabels, clusteredPhaseLabelErrors,clu
         -------
             predictedPhases: ndarray of int, shape (1,customers) containing the 
                 predicted phase labels based on the majority vote of the final
-                clusters
+                clusters. Tied votes have no prediction (-99).
         '''
     predictedPhases = np.zeros((1,clusteredIDs.shape[0]),dtype=int)
     # Assign a predicted (actual) phase to each cluster
@@ -441,8 +433,10 @@ def CalcPredictedPhaseNoLabels(finalClusterLabels, clusteredPhaseLabelErrors,clu
         currentCluster = uniqueClusters[clustCtr]
         indices1 = np.where(finalClusterLabels==currentCluster)[0]     
         clusterPhases = clusteredPhaseLabelErrors[0,indices1]
-        pPhase = _mode_value(clusterPhases)
-        predictedPhases[0,indices1] = pPhase        
+        # A tie contains no basis for preferring the lowest numeric phase.
+        phases, counts = np.unique(clusterPhases, return_counts=True)
+        winners = phases[counts == counts.max()]
+        predictedPhases[0, indices1] = winners[0] if len(winners) == 1 else -99
 
     return predictedPhases
 # End of  CalcPredictedPhaseNoLabels
@@ -894,47 +888,27 @@ def Calculate_ModifiedSilhouetteCoefficients(caMatrix,clusteredIDs,finalClusterL
                 
             """
         
-    aggWMDist = 1 - caMatrix   
+    distance = 1 - caMatrix
+    labels = np.asarray(finalClusterLabels)
+    groups = {label: np.flatnonzero(labels == label) for label in np.unique(labels)}
     allSC = []
-    # Loop through each customer to calculate individual silhouette coefficients
-    for custCtr in range(0,len(clusteredIDs)):
-        currCluster = finalClusterLabels[custCtr]
-        clusterPhase = predictedPhases[0,custCtr]
-        # Find all customers in the same cluster as current customer and calculate the value for a
-        currInClustIndices = np.where(finalClusterLabels==currCluster)[0]
-        a = np.mean(aggWMDist[custCtr,currInClustIndices])
-        allBs = []
-        allBsAff = []
-        allClusterPhases = []
-        # Loop through the other clusters and calculate the value for b for each cluster, relative to the current customer
-        for clustCtr in range(0,kFinal):
-            if clustCtr == currCluster:
-                allBs.append(1)
-                allBsAff.append(0)
-                allClusterPhases.append(clusterPhase)
-            else:
-                indices = np.where(finalClusterLabels == clustCtr)[0]
-                if len(indices) == 0:
-                    continue
-                currB = np.mean(aggWMDist[custCtr,indices])
-                currBAff = np.mean(caMatrix[custCtr,indices])
-                allBs.append(currB)
-                allBsAff.append(currBAff)
-                currPhase = predictedPhases[0,indices[0]]
-                allClusterPhases.append(currPhase)
-        # Find the next closest cluster predicted to be a different phase from the current customers cluster
-        sortedBs = np.sort(np.array(allBs))
-        argsortedBs = np.argsort(np.array(allBs))
-        argsortedPhases = np.array(allClusterPhases)[argsortedBs]
-        minCtr = 0
-        while (argsortedPhases[minCtr] == clusterPhase) and (sortedBs[minCtr] != 1):
-            minCtr = minCtr + 1
-        nextClosestDiffPhase = argsortedPhases[minCtr]
-        nextClosestDiffB = sortedBs[minCtr]
-        b = sortedBs[minCtr]
-        # Calculate Silhouette Coefficient
-        s = (b-a) / max(a,b)
-        allSC.append(s)
+    for index, label in enumerate(labels):
+        # Only compare meters that participated together in at least one
+        # clustering. An unobserved pair has no measured distance.
+        observed = np.isfinite(distance[index])
+        observed[index] = False
+        own = groups[label]
+        peers = own[observed[own]]
+        alternatives = [members[observed[members]] for members in groups.values()
+                        if predictedPhases[0, members[0]] != predictedPhases[0, index]
+                        and observed[members].any()]
+        # There is no evidence of separation without both kinds of comparison.
+        if not len(peers) or not alternatives:
+            allSC.append(0.0)
+            continue
+        a = np.mean(distance[index, peers])
+        b = min(np.mean(distance[index, members]) for members in alternatives)
+        allSC.append((b - a) / max(a, b) if max(a, b) else 0.0)
 
     return allSC
 # End of Calculate_ModifiedSilhouetteCoefficients Function   
@@ -973,6 +947,7 @@ def Plot_ModifiedSilhouetteCoefficients(allSC,savePath=-1):
         plt.savefig(Path(savePath,figName))
     else:
         plt.savefig(figName)
+    plt.close()
 # End of Plot_ModifiedSilhouetteCoefficients Function   
 
 

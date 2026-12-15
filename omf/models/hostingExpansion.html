@@ -1,4 +1,5 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<style>
 		th {
@@ -14,24 +15,11 @@
 			#bindingConstraintsTable {overflow-y:visible !important; max-height:none !important;}
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<!--  Macro for direct file upload macro usage:
-		file_upload('fileInputID', 'userInputVoltage', 'voltageDataFileName')
-		line 1: input for the actual file. There should be no value in inputDict that matches this one.
-		line 2: button for file upload, thats it.
-		line 3: the name of the file the user is using/inputting in. We wanna save this for display. Originally its set as the default.
-		line 4: This is hidden. This is the name of the file we want always = .csv name <- default naming convention
-	-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID, acceptType='.csv') -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept="{{acceptType}}" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+			Plotly.newPlot(graphTitle, JSON.parse(graphData) || {})
 		}
 	</script>
 </head>
@@ -39,15 +27,15 @@
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<!-- Required Inputs -->
 			<div class="shortInput">
-				<label>Model Type <a href="/docs/Dev-~-How-to-Create-Your-First-Model-Type#start-with-the-modelskeleton" target="_blank">Help?</a></label>
+				<label>Model Type <a href="/docs/Models-~-hostingExpansion" target="_blank">Help?</a></label>
 				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -74,35 +62,35 @@
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">AMI Data Input File <span class="classic">Upload a .csv file of meter data. Format for input columns: busname, datetime, v, kW, kVAR.</span></label>
-				<div>{{ file_upload('AmiDataFile', 'AmiUIDisplay', 'AmiDataFileName') }}</div>
+				<label class="tooltip">AMI Data Input File <span class="classic">Upload a CSV with a header. Use hour numbers 1–8760 or UTC timestamps, followed by one kW column per meter. Omit February 29.</span></label>
+				{{ file_chooser('AmiDataFile', 'AmiUIDisplay', data_file_name_id='AmiDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">SCADA Data Input File <span class="classic">Upload a .csv file of scada data. Format for input columns: busname, datetime, kVa, kVb, kVc, MWa, MWb, MWc, MVARa, MVARb, MVARc.</span></label>
-				<div>{{ file_upload('ScadaDataFile', 'ScadaUIDisplay', 'ScadaDataFileName') }}</div>
+				{{ file_chooser('ScadaDataFile', 'ScadaUIDisplay', data_file_name_id='ScadaDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">DER Pipeline Input File <span class="classic">Upload a .csv file. Format for input columns: busname, kVA, tdb_solar_settings.</span></label>
-				<div>{{ file_upload('derPipelineDataFile', 'derPipelineUIDisplay', 'derPipelineDataFileName') }}</div>
+				{{ file_chooser('derPipelineDataFile', 'derPipelineUIDisplay', data_file_name_id='derPipelineDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">New Interconnection Input File <span class="classic">Upload a .csv file. Format for input columns: busname, kVA, tbd_solar_settings.</span></label>
-				<div>{{ file_upload('newInterconnDataFile', 'newInterconnUIDisplay', 'newInterconnDataFileName') }}</div>
+				{{ file_chooser('newInterconnDataFile', 'newInterconnUIDisplay', data_file_name_id='newInterconnDataFileName', accept='.csv') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">PV Specifications</p>
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">year<span class="classic">1998-2024</span></label>
-				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^(199(8|9)|20[0-2][0-4])$" required="required">
+				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^(199[89]|20[01]\d|202[0-4])$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">System Capacity (kWp-DC)<span class="classic">DC output rating of the solar panels in kilowatts.</span></label>
@@ -113,22 +101,22 @@
 				<input type="text" id="azimuth" name="azimuth" value="{{allInputDataDict.azimuth}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. If '-' is entered, the latitude of the zipcode will be used.</span></label>
-				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(90|[1-8]\d|\d)?$|-" required="required"/>
+				<label class="tooltip">Tilt (degrees)<span class="classic">The tilt of the solar panels measured as an angle in degrees between panels and ground. Enter '-' to use the absolute site latitude.</span></label>
+				<input type="text" id="tilt" name="tilt" value="{{allInputDataDict.tilt}}" pattern="^(-|90(\.0+)?|[0-8]?\d(\.\d+)?)$" required="required"/>
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Losses<span class="classic">DC System Losses as %.</span></label>
 				<input type="text" id="losses" name="losses" value="{{allInputDataDict.losses}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="wideInput">
-				<p class="inputSectionHeader">Optimal Upgrades Specifications</p>
+				<p class="inputSectionHeader">Optimal Upgrades Specifications (Iowa 240 circuit only)</p>
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Site ID<span class="classic">bus name or site id. ex: "bus3131"</span></label>
-				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.-]*$" required="required">
+				<label class="tooltip">Site ID<span class="classic">Primary bus where the new solar connects, for example bus3131. Upgrade planning uses DECAF's Iowa 240-bus study, so it runs only when the circuit has the same buses as OMF's iowa240.clean.dss feeder. Other circuits skip it.</span></label>
+				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.\-]*$" required="required">
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Target Hosting Capacity (mW) <span class="classic">Target Hosting Capacity in mW.</span></label>
+				<label class="tooltip">Target Hosting Capacity (MW) <span class="classic">Hosting capacity at the site, in MW, that the upgrades should reach. Used only on the Iowa 240 circuit.</span></label>
 				<input type="text" id="targetHCMW" name="targetHCMW" value="{{allInputDataDict.targetHCMW}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 		{{ omfModelButtons }}
@@ -138,7 +126,7 @@
 	{% if modelStatus == 'finished' %}
 	<!-- Output tables, graphs, etc -->
 	<p class="reportTitle">Total Load vs PySAM PVWatts Output</p>
-			<div id="scatterFigure" class="tightContent">
+			<div class="tightContent">
 				<div id="scatterFigure" style="width:1000px"></div>
 				<script type="text/javascript">
 					plotGraph("scatterFigure", allOutputData["scatterFigure"])
@@ -146,24 +134,34 @@
 			</div>
 	<!-- Optimal Upgrades Outputs -->
 	<style>td, th {padding:7 0 5 20;text-align: left;font-size:0.8em; border: 1px solid #cccccc;} </style>
+	{% if allOutputDataDict['optUpg_skipped'] %}
+	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Note</b></p>
+	<div id="optimalUpgradesSkipped" class="tightContent">
+		<p style="font-size: 20px; padding: 8px;"><span style="color:cadetblue; font-weight: bold;">NOTE: </span>{{ allOutputDataDict['optUpg_skipReason'] }}</p>
+	</div>
+	{% else %}
+	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Source</b></p>
+	<div id="optimalUpgradesStudy" class="tightContent">
+		<p style="padding: 8px;">The upgrade results below come from DECAF's Iowa 240-bus study. DECAF plans upgrades with models it built in advance for the Iowa 240-bus test circuit, without a power flow of this circuit, so the results do not reflect changes to its lines, loads or equipment. Treat them as a screening estimate.{% if allOutputDataDict['optUpg_file'] %} The planner's full result is in {{ allOutputDataDict['optUpg_file'] }}.{% endif %}</p>
+	</div>
 	{% if not allOutputDataDict['optUpg_success'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Warning</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Warning</b></p>
 	<div id="optimalUpgradesWarning" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color: red; font-weight: bold;">WARNING: </span> The optimal upgrades analysis did not finish successfully. Reason: {{ allOutputDataDict['optUpg_failureReason'] or 'No reason given.' }}</p>
 	</div>
 	{% elif not allOutputDataDict['optUpg_upgradeRequired'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Note</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Note</b></p>
 	<div id="optimalUpgradesNote" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color:cadetblue; font-weight: bold;">NOTE: </span> No upgrades are needed. Baseline hosting capacity already meets the target.</p>
 	</div>
 	{% elif not allOutputDataDict['optUpg_targetAchieved'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Warning</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Warning</b></p>
 	<div id="optimalUpgradesTargetWarning" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color: red; font-weight: bold;">WARNING: </span> The upgrades below do not reach the target hosting capacity.</p>
 	</div>
 	{% endif %}
 	{% if allOutputDataDict['optUpg_success'] %}
-	<p class="reportTitle" style="page-break-before:always">Optimal Upgrades Summary</p>
+	<p class="reportTitle">Optimal Upgrades Summary</p>
 	<div id="optimalUpgradesSummary" class="tightContent">
 		<table style='margin:5px;width:990px;'>
 			<tr>
@@ -213,7 +211,7 @@
 		</table>
 	</div>
 	<script type="text/javascript">
-		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] }};
+		var optUpgSortColumn = {{ allOutputDataDict["optUpg_defaultSortColumn"] | tojson }};
 		var optUpgSortAscending = {{ 'true' if allOutputDataDict["optUpg_defaultSortDirection"] == 'asc' else 'false' }};
 
 		function sortOptUpgTable(columnIndex, keepDirection) {
@@ -284,6 +282,7 @@
 			{% endfor %}
 		</table>
 	</div>
+	{% endif %}
 	{% endif %}
 	{% endif %}
 	<div id="output">

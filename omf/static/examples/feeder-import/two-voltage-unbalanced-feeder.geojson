@@ -1,0 +1,98 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"object": "source", "name": "substation", "kv": 12.47},
+      "geometry": {"type": "Point", "coordinates": [4.30, 50.80]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "junction"},
+      "geometry": {"type": "Point", "coordinates": [4.31, 50.80]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "farm_tap"},
+      "geometry": {"type": "Point", "coordinates": [4.31, 50.81]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "barn", "kv": 0.208},
+      "geometry": {"type": "Point", "coordinates": [4.312, 50.812]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "orchard_tap"},
+      "geometry": {"type": "Point", "coordinates": [4.31, 50.79]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "orchard"},
+      "geometry": {"type": "Point", "coordinates": [4.312, 50.788]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "bus", "name": "plant", "kv": 0.48},
+      "geometry": {"type": "Point", "coordinates": [4.32, 50.80]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "line", "name": "main", "from": "substation", "to": "junction", "phases": "ABC",
+                     "kv": 12.47, "r_ohm": 0.35, "x_ohm": 0.75, "r0_ohm": 0.85, "x0_ohm": 2.1},
+      "geometry": {"type": "LineString", "coordinates": [[4.30, 50.80], [4.31, 50.80]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "line", "name": "farm_lateral", "from": "junction", "to": "farm_tap", "phases": "B",
+                     "r_ohm": 0.9, "x_ohm": 0.8},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.80], [4.31, 50.81]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "line", "name": "orchard_lateral", "from": "junction", "to": "orchard_tap", "phases": "AC",
+                     "r_ohm": 0.6, "x_ohm": 0.55},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.80], [4.31, 50.79]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "switch", "name": "orchard_cutout", "from": "orchard_tap", "to": "orchard", "phases": "AC",
+                     "open": false},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.79], [4.312, 50.788]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "transformer", "name": "plant_xfmr", "from": "junction", "to": "plant", "phases": "ABC",
+                     "kv_from": 12.47, "kv_to": 0.48, "kva": 750, "r_pct": 1.0, "x_pct": 5.75,
+                     "conn_from": "delta", "conn_to": "wye"},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.80], [4.32, 50.80]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "transformer", "name": "barn_xfmr", "from": "farm_tap", "to": "barn", "phases": "B",
+                     "kv_from": 12.47, "kv_to": 0.208, "kva": 25, "r_pct": 1.4, "x_pct": 2.0},
+      "geometry": {"type": "LineString", "coordinates": [[4.31, 50.81], [4.312, 50.812]]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "load", "name": "store", "bus": "junction", "phases": "A", "kw": 80, "kvar": 20},
+      "geometry": {"type": "Point", "coordinates": [4.3102, 50.8002]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "load", "name": "plant_motors", "bus": "plant", "kw": 450, "kvar": 200},
+      "geometry": {"type": "Point", "coordinates": [4.3202, 50.8002]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "load", "name": "barn_lights", "bus": "barn", "phases": "B", "kw": 12, "kvar": 4},
+      "geometry": {"type": "Point", "coordinates": [4.3122, 50.8122]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"object": "load", "name": "orchard_pumps", "bus": "orchard", "phases": "AC", "conn": "delta",
+                     "kw": 60, "kvar": 25},
+      "geometry": {"type": "Point", "coordinates": [4.3122, 50.7882]}
+    }
+  ]
+}

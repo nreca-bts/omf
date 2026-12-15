@@ -9,8 +9,8 @@ FNAME = 'test_base_R4-25.00-1.glm_CLEAN.glm'
 # FNAME = 'test_medium-R4-12.47-1.glm_CLEAN.glm'
 # FNAME = 'test_smsSingle.glm'
 
-# help(omf.feeder.parse)
-# feed = omf.feeder.parse(FNAME)
+# help(omf.solvers.gridlabd.feeder.parse)
+# feed = omf.solvers.gridlabd.feeder.parse(FNAME)
 
 # All object types.
 # x = set()
@@ -20,14 +20,14 @@ FNAME = 'test_base_R4-25.00-1.glm_CLEAN.glm'
 #print x
 
 # Draw it.
-# omf.feeder.latLonNxGraph(omf.feeder.treeToNxGraph(feed), labels=False, neatoLayout=True, showPlot=False)
+# omf.solvers.gridlabd.feeder.latLonNxGraph(omf.solvers.gridlabd.feeder.treeToNxGraph(feed), labels=False, neatoLayout=True, showPlot=False)
 # plt.savefig('blah.png')
 
 # Viz it interactively.
-# omf.distNetViz.viz(FNAME, forceLayout=True, outputPath=None)
+# omf.solvers.distNetViz.viz(FNAME, forceLayout=True, outputPath=None)
 
 # Test code for parsing/modifying feeders.
-# tree = omf.feeder.parse('smsSingle.glm')
+# tree = omf.solvers.gridlabd.feeder.parse('smsSingle.glm')
 # tree[35]['name'] = 'OH NO CHANGED'
 
 # chart = omf.models.voltageDrop.drawPlot(FNAME, neatoLayout=True, edgeCol=True, nodeLabs="VoltageImbalance", customColormap=True, perUnitScale=False)

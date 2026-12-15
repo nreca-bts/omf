@@ -3,7 +3,12 @@ Implement Steinmetz-inspired inverter-control routines for GridLAB-D feeder stud
 """
 
 # imports
-import os, random as rand, math, glob, shutil, tempfile
+import os, math, cmath, csv, shutil, subprocess, tempfile
+from pathlib import Path
+from collections import defaultdict, deque
+from omf.solvers import gridlabd
+from omf.solvers.gridlabd import feeder
+from omf.solvers.opendss import gldToDss
 from shutil import copyfile
 import numpy
 
@@ -74,145 +79,48 @@ class StreamInfo:
 
 # establish stream vector (leaf/node dictionary)
 def CreateStreamInfo(glmFileName, sourceNode):
-	# 
-	"""
-	Perform create stream info processing for the wrapped solver workflow.
-	"""
-	connectivity = []
-	# all entities
-	# excluding capacitor, load, lines, regulators
-	entities = []
-	# root dictionary for each entity
-	# key: entity, value: direct root of the entity
-	rootDic = {}
-	# leaf dictionary for each entity with leaves
-	# key: entity, value: direct leaves of the entity
-	leafDic = {}
-	# node phase dictionary
-	# general node: node, triplex_node, meter, triplex meter (can be expanded)
-	# load and capacitor not included
-	nodePhaseDic = {}
-	# ol/ul line connectivity dictionary
-	# key: line name, value: [line connectivity]
-	linesDic = {}
-	# general line connectivity dictionary
-	# fuse, xfmr
-	gLinesDic = {}
-	dangLineCnt = 0
-	with open(glmFileName, 'r') as fp:
-		searchFlag = 0
-		hasConn = False
-		isNode = False
-		isLine = False
-		isGeneralLine = False
-		content = fp.readlines()
-		tempConnectivity = {}
-		temp_name = ''
-		temp_phase = ''
-		# parser: loop through lines
-		for line in content:
-			if '{' in line.strip():
-				searchFlag = searchFlag + 1 
-				if 'object node' in line.strip() or 'object triplex_node' in line.strip():
-					# node
-					isNode = True
-				elif 'object meter' in line.strip() or 'object triplex_meter' in line.strip():
-					isNode = True
-				elif 'object transformer' in line.strip() or 'object fuse' in line.strip():
-					isGeneralLine = True
-				elif '_line' in line.strip():
-					isLine = True
-			elif 'phases ' in line.strip():
-				if isNode == True:
-					#isNodeThreePhase = True
-					temp_phase = line.strip().strip('phase').strip().strip(';')
-			elif 'from ' in line.strip():
-				tempConnectivity['from'] = line.strip().strip('from').strip().strip(';')
-				hasConn = True
-			elif 'to ' in line.strip():
-				tempConnectivity['to'] = line.strip().strip('to').strip().strip(';')
-				hasConn = True
-			elif 'name ' in line.strip():
-				temp_name = line.strip().strip('name').strip().strip(';')
-			elif 'parent ' in line.strip():
-				if isNode == True:
-					# meters/triplex meter to node and triplex_node 
-					tempConnectivity['from'] = line.strip().strip('parent').strip().strip(';')
-					tempConnectivity['to'] = temp_name
-					hasConn = True
-					# print 'parent conn:', tempConnectivity['from'], tempConnectivity['to']
-			elif '}' in line.strip():
-				searchFlag = searchFlag - 1
-				if isNode == True:
-					# add general node into dictionary
-					nodePhaseDic[temp_name] = temp_phase
-				if searchFlag == 0 and hasConn == True:
-					# have both from and to
-					connectivity.append([tempConnectivity['from'], tempConnectivity['to']])
-					# add entities
-					if not tempConnectivity['from'] in entities:
-						entities.append(tempConnectivity['from'])
-					if not tempConnectivity['to'] in entities:
-						entities.append(tempConnectivity['to'])
-					# add ol/ul lines
-					if isLine == True:
-						linesDic[temp_name] = set([tempConnectivity['from'], tempConnectivity['to']])
-					# add fuse/xfmr
-					if isGeneralLine == True:
-						gLinesDic[temp_name] = set([tempConnectivity['from'], tempConnectivity['to']])
-				elif searchFlag != 0 and hasConn == True:
-					print('dangling line!')
-					dangLineCnt = dangLineCnt + 1
-				# reset flags
-				searchFlag = 0
-				hasConn = False
-				isNode = False
-				isLine = False
-				isGeneralLine = False
-				temp_name = ''
-				temp_phase = ''
+	"""Orient feeder links and node-parent connections outward from the swing bus."""
+	info = StreamInfo()
+	info.NodePhaseDic = {}
+	info.LineDic = {}
+	info.GeneralLineDic = {}
+	info.Connectivity = []
+	neighbors = defaultdict(list)
+	for obj in feeder.parse(glmFileName).values():
+		kind = obj.get('object', '').partition(':')[0]
+		name = obj.get('name', obj.get('object'))
+		if 'from' in obj and 'to' in obj:
+			# A normally open tie must not create a shortcut around the critical node.
+			link = dict(obj, object=kind)
+			phases = gldToDss._phases(link)
+			if link.get('status', '').upper() == 'OPEN' or (phases and all(gldToDss._isOpen(link, p) for p in phases)):
+				continue
+			first, second = obj['from'], obj['to']
+			links = info.LineDic if kind.endswith('_line') else info.GeneralLineDic
+			links[name] = (first, second)
+		elif kind in ('node', 'load', 'meter', 'triplex_meter', 'triplex_node', 'substation'):
+			info.NodePhaseDic[name] = obj.get('phases', '').strip('\'"')
+			if 'parent' not in obj:
+				continue
+			first, second = obj['parent'], name
+		else:
+			continue
+		neighbors[first].append(second)
+		neighbors[second].append(first)
+		info.Connectivity.append([first, second])
 
-	result = StreamInfo()
-	# save connectivity
-	result.Connectivity = connectivity
-	result.NodePhaseDic = nodePhaseDic
-	rootDic[sourceNode] = 'SOURCE'
-	leafNodes = []
-	leafNodes.append(sourceNode)
-	rootNodes = []
-
-	# establish line vectors: rootDic, leafDic
-	# assuming each leaf has only one root..
-	while len(connectivity) > 0 and len(leafNodes) > 0:
-		# set new roots
-		#print len(connectivity), leafNodes
-		rootNodes = leafNodes
-		leafNodes = []
-		elemToRemove = []
-		# find leaves for each root
-		for root in rootNodes:
-			#initLen = len(connectivity)
-			leafDic[root] = []
-			for elem in connectivity:
-				# record root-leaf relationship
-				if root == elem[0]:
-					rootDic[elem[1]] = root
-					leafDic[root].append(elem[1])
-					leafNodes.append(elem[1])
-					elemToRemove.append(elem)
-				elif root == elem[1]:
-					rootDic[elem[0]] = root
-					leafDic[root].append(elem[0])
-					leafNodes.append(elem[0])
-					elemToRemove.append(elem)
-			# remove found root-leaves connection from connectivity
-			connectivity = [e for e in connectivity if e not in elemToRemove]
-	result.Entities = entities
-	result.RootDic = rootDic
-	result.LeafDic = leafDic
-	result.LineDic = linesDic
-	result.GeneralLineDic = gLinesDic
-	return result
+	info.Entities = list(neighbors)
+	info.RootDic = {sourceNode: 'SOURCE'}
+	info.LeafDic = defaultdict(list)
+	queue = deque([sourceNode])
+	while queue:
+		parent = queue.popleft()
+		for child in neighbors[parent]:
+			if child not in info.RootDic:
+				info.RootDic[child] = parent
+				info.LeafDic[parent].append(child)
+				queue.append(child)
+	return info
 
 
 # find general upstream node
@@ -237,7 +145,7 @@ def GetUpstreamNodes(targetNode, nPhaseQualifierList, streamInfo):
 			if root in streamInfo.NodePhaseDic.keys() and streamInfo.RootDic[root] != 'SOURCE':
 				upstreamNodes.append(root)
 		# find leaves of the found root
-		prevLeaves = streamInfo.LeafDic[root]
+		prevLeaves = list(streamInfo.LeafDic[root])
 		prevLeaves.remove(leafNode)
 		while len(prevLeaves) > 0:
 			#print len(prevLeaves)
@@ -298,9 +206,10 @@ def FindLine(node1, node2, streamInfo):
 	"""
 	Perform find line processing for the wrapped solver workflow.
 	"""
-	for key, value in streamInfo.LineDic.items():
-		if value == set([node1, node2]):
-			return key
+	for links in (streamInfo.LineDic, streamInfo.GeneralLineDic):
+		for key, ends in links.items():
+			if set(ends) == {node1, node2}:
+				return key
 	return None
 
 # find cloest qualified upstream node 
@@ -313,147 +222,46 @@ def GetCloestUpstreamNode(inputItem, nPhaseQualifierList, streamInfo):
 		targetNode = inputItem
 	elif inputItem in streamInfo.GeneralLineDic:
 		# xfmr..
-		connNodes = GeneralLineDic[inputItem]
+		connNodes = tuple(streamInfo.GeneralLineDic[inputItem])
 		if streamInfo.RootDic[connNodes[0]] == connNodes[1]:
 			# if connNodes[1] is the root node of connNodes[0]
 			targetNode = connNodes[1]
 		else:
 			targetNode = connNodes[0]
 	else:
-		# TODO: other input items or invalid input
-		print('Input item invalid or not supported')
-		return
+		raise ValueError(f'Unknown PV connection point {inputItem}.')
 	leafNode = targetNode
-	while streamInfo.RootDic[leafNode] != 'SOURCE':
-		root = streamInfo.RootDic[leafNode]
-		# check if root is a three phase node
-		if streamInfo.NodePhaseDic[root] in nPhaseQualifierList:
-			return root
-		leafNode = root
-	return leafNode
+	while leafNode in streamInfo.RootDic:
+		if streamInfo.NodePhaseDic.get(leafNode) in nPhaseQualifierList:
+			return leafNode
+		leafNode = streamInfo.RootDic[leafNode]
+	raise ValueError(f'No upstream three-phase connection for {inputItem}.')
 
 
-def FindSlack(sourceFileName):
-	"""
-	Perform find slack processing for the wrapped solver workflow.
-	"""
-	temp_Name = ''
-	sourceNode = ''
-	IsSwing = 0
-	IsNode = 0
-	with open(sourceFileName,'r') as fp:
-		content = fp.readlines()
-		
-		for line in content:
-			
-			if 'object' in line.strip():
-				IsSwing = 0
-				if 'node' in line.strip():
-					IsNode = 1
-				else :
-					IsNode = 0
-				continue
-			
-			if IsNode == 1 :
-				if 'name' in line.strip():
-					temp_Name = line.strip().strip('name').strip(' ').strip(";")
-				if 'SWING' in line.strip():
-					IsSwing = 1
-					
-			if '}' in line.strip() and IsSwing == 1:
-				sourceNode = temp_Name
-				break
-				
-	return sourceNode
-def GetDeltaPVdata(sourceFileName,streamInfo):
-	"""
-	Perform get delta pvdata processing for the wrapped solver workflow.
-	"""
-	PV = []
-	PV_index = {}
-	PV_rating = 0
-	name_temp = ''
-	phase_temp = ''
-	parent_name = ''
-	parent_temp = ''
-	IsTrpMeter = 0
-	with open(sourceFileName) as fp:
-		content = fp.readlines()
-
-		for line in content:
-			if 'object' in line.strip():
-				if 'inverter' in line.strip():
-					IsTrpMeter = 1
-					
-				else :
-					IsTrpMeter = 0
-				continue
-			if IsTrpMeter == 1:
-				if 'name' in line.strip():
-					name_temp = line.strip().strip('name').strip(' ').strip(";")
-				if 'parent' in line.strip():
-					parent_temp = line.strip().strip('parent').strip(' ').strip(";")
-				if 'phases' in line.strip():
-					
-					phase_temp = line.strip().strip("phases").strip(' ').strip(";")
-					if 'A' in phase_temp:
-						phase_temp ='ABD'
-					elif 'B' in phase_temp:
-						phase_temp ='BCD'
-					elif 'C' in phase_temp:
-						phase_temp ='ACD'
-				if 'P_Out' in line.strip():
-					P_out = int(line.strip().strip("P_Out").strip(' ').strip(";"))
-				if 'rated_power' in line.strip():
-					PV_rating = int(line.strip().strip("rated_power").strip(' ').strip(";"))
-				if '}' in line.strip():
-					parent_name = GetCloestUpstreamNode(parent_temp, ['ABCN','ABC','ACB','BAC','BCA','CAB','CBA'], streamInfo)
-					Q_max = math.sqrt(PV_rating**2-P_out**2)
-					PV.append(PV_information(parent_name,phase_temp,PV_rating,P_out,Q_max,name_temp,0.0))
-					PV_index[name_temp] = len(PV) - 1
-					IsTrpMeter = 0
-	return PV,PV_index
+def GetDeltaPVdata(sourceFileName, streamInfo):
+	"""Move each single-phase generator to its nearest upstream three-phase bus."""
+	units, indexes = GetWyePVdata(sourceFileName)
+	for unit in units:
+		phase = ''.join(p for p in 'ABC' if p in unit.Phase)
+		if len(phase) != 1:
+			raise ValueError(f'Delta conversion requires a single primary phase for inverter {unit.Name} '
+			                 f'(phases {unit.Phase}). Select Wye or provide separate single-phase PV units.')
+		unit.Phase = {'A': 'ABD', 'B': 'BCD', 'C': 'ACD'}[phase]
+		unit.Parent = GetCloestUpstreamNode(unit.Parent, ['ABCN','ABC','ACB','BAC','BCA','CAB','CBA'], streamInfo)
+	return units, indexes
 
 
-def CreateDeltaPVfile(sourceFileName,PV):
-
-	"""
-	Perform create delta pvfile processing for the wrapped solver workflow.
-	"""
-	outputFilename = sourceFileName.strip('.glm')+'DeltaPV.glm'
-	with open(sourceFileName, 'r') as inputFile, open(outputFilename, 'w+') as outputFile:
-		isPV = 0
-		delay = 0
-		contentIn = inputFile.readlines()
-		tempString = ''
-		for line in contentIn:
-			if 'object inverter' in line.strip():
-				isPV = 1
-			elif 'object solar' in line.strip():
-				isPV = 1
-			else:
-				pass
-			if isPV == 0:
-				tempString = tempString + line
-
-			if '}' in line.strip():
-				if isPV ==1:
-					delay = 1
-			if line.strip() == '' and delay == 1:
-				delay = 0
-				isPV = 0
-		outputFile.write(tempString)
-
-	for i in range(0,len(PV)):
-		with open(outputFilename,'a+') as fp:
-			fp.writelines(['object load {\n', '    phases '+PV[i].Phase+';\n', '    name '+ PV[i].Name+';\n', '    parent '+ PV[i].Parent+';\n'])
-			if PV[i].Phase == 'ABD':
-				fp.writelines(['    groupid deltaPVAB;\n','    constant_power_A '+complexToString(complex(-PV[i].P_Out,0)) +';\n','};\n\n'])
-			elif PV[i].Phase == 'BCD':
-				fp.writelines(['    groupid deltaPVBC;\n','    constant_power_B '+complexToString(complex(-PV[i].P_Out,0)) +';\n','};\n\n'])
-			elif PV[i].Phase == 'ACD':
-				fp.writelines(['    groupid deltaPVCA;\n','    constant_power_C '+complexToString(complex(-PV[i].P_Out,0)) +';\n','};\n\n'])
-
+def CreateDeltaPVfile(sourceFileName, PV):
+	"""Replace Wye inverters and panels with equivalent negative Delta loads."""
+	outputFilename = os.path.splitext(sourceFileName)[0] + 'DeltaPV.glm'
+	tree = {key: obj for key, obj in feeder.parse(sourceFileName).items()
+		if obj.get('object', '').partition(':')[0] not in ('inverter', 'solar')}
+	nextKey = feeder.getMaxKey(tree) + 1 if tree else 0
+	for key, unit in enumerate(PV, nextKey):
+		phase, pair = {'ABD': ('A', 'AB'), 'BCD': ('B', 'BC'), 'ACD': ('C', 'CA')}[unit.Phase]
+		tree[key] = dict(object='load', phases=unit.Phase, name=unit.Name, parent=unit.Parent,
+			groupid='deltaPV' + pair, **{'constant_power_' + phase: complexToString(complex(-unit.P_Out))})
+	feeder.dump(tree, outputFilename)
 	return outputFilename
 
 
@@ -548,42 +356,43 @@ def SteinmetzWyeQ_V0(voltage,current,Q_pre):
 	return Q
 
 
+def parse_complex(value):
+	"""Read a GridLAB-D rectangular phasor or magnitude and angle in degrees or radians."""
+	text = str(value).strip()
+	if text.endswith(('d', 'r')):
+		polar = complex(text[:-1] + 'j')
+		angle = math.radians(polar.imag) if text.endswith('d') else polar.imag
+		return cmath.rect(polar.real, angle)
+	return complex(text.replace('i', 'j'))
+
+
+def _lastPhasors(filename):
+	"""Read the final three-phase sample from a controller recorder."""
+	with open(filename, newline='') as stream:
+		last = None
+		for row in csv.reader(stream):
+			if row and not row[0].startswith('#'):
+				last = row
+	if last is None or len(last) < 4:
+		raise ValueError(f'No three-phase sample in {filename}.')
+	return {phase: parse_complex(value) for phase, value in zip('ABC', last[1:])}
+
+
 def ReadVoltage(voltageFileName):
-	"""
-	Perform read voltage processing for the wrapped solver workflow.
-	"""
-	with open(voltageFileName, 'r') as fp1:
-		contentVoltage = fp1.readlines()
-		voltage = {}
-		for line in contentVoltage:
-			if '#' not in line.strip() and len(line.strip()) > 0:
-				voltage['A'] = complex(line.split(',')[1])
-				voltage['B'] = complex(line.split(',')[2])
-				voltage['C'] = complex(line.split(',')[3])
-		return voltage
+	return _lastPhasors(voltageFileName)
+
 
 def ReadCurrent(currentFileName):
-	"""
-	Perform read current processing for the wrapped solver workflow.
-	"""
-	with open(currentFileName, 'r') as fp2:
-		contentCurrent = fp2.readlines()
-		current = {}
-		for line in contentCurrent:
-			if '#' not in line.strip() and len(line.strip()) > 0:
-				current['A'] = complex(line.split(',')[1])
-				current['B'] = complex(line.split(',')[2])
-				current['C'] = complex(line.split(',')[3])
+	return _lastPhasors(currentFileName)
 
-		return current
 
-def AddRecorder(sourceFileName,criticalNode,line_name):
-	"""
-	Perform add recorder processing for the wrapped solver workflow.
-	"""
+def AddRecorder(sourceFileName, criticalNode, line_name, reverse=False):
+	"""Record voltage and current at the critical node's end of the link."""
+	terminal = 'in' if reverse else 'out'
+	currents = ','.join(f'current_{terminal}_{phase}' for phase in 'ABC')
 	with open(sourceFileName,'a+') as fp:
 		fp.writelines(['object recorder {\n','    parent '+ criticalNode+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_voltage.csv";\n','    property "voltage_A,voltage_B,voltage_C";\n};\n\n'])
-		fp.writelines(['object recorder {\n','    parent '+ line_name+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_current.csv";\n','    property "current_out_A,current_out_B,current_out_C";\n};\n\n'])
+		fp.writelines(['object recorder {\n','    parent '+ line_name+ ';\n','    interval 10;\n','    limit 1440;\n', '    file  "Node_current.csv";\n','    property "' + currents + '";\n};\n\n'])
 
 
 def AddPVWyeRecorder(sourceFileName,suffix):
@@ -626,510 +435,183 @@ def addOutputCSV(sourceFileName,suffix):
 		fp.writelines(['object collector {\n','    group class=triplex_node;\n','    interval 10;\n','    limit 1440;\n', '    file  "triplexload'+suffix+'.csv";\n','    property sum(power_12.real),sum(power_12.imag);\n};\n\n'])
 
 def FindSlack(sourceFileName):
-	"""
-	Perform find slack processing for the wrapped solver workflow.
-	"""
-	temp_Name = ''
-	sourceNode = ''
-	IsSwing = 0
-	IsNode = 0
-	with open(sourceFileName,'r') as fp:
-		content = fp.readlines()
-		
-		for line in content:
-			
-			if 'object' in line.strip():
-				IsSwing = 0
-				if 'node' in line.strip():
-					IsNode = 1
-				else :
-					IsNode = 0
-				continue
-			
-			if IsNode == 1 :
-				if 'name' in line.strip():
-					temp_Name = line.strip().strip('name').strip(' ').strip(";")
-				if 'SWING' in line.strip():
-					IsSwing = 1
-					
-			if '}' in line.strip() and IsSwing == 1:
-				sourceNode = temp_Name
-				break
-				
-	return sourceNode
-
-
+	"""Identify the swing bus on a node, meter, or substation."""
+	for obj in feeder.parse(sourceFileName).values():
+		if obj.get('bustype') == 'SWING':
+			return obj.get('name', obj['object'])
+	raise ValueError('The phase-balance feeder has no SWING bus.')
 
 
 def GetWyePVdata(sourceFileName):
-	"""
-	Perform get wye pvdata processing for the wrapped solver workflow.
-	"""
-	PV = []
-	PV_index = {}
-	PV_rating = 0
-	name_temp = ''
-	phase_temp = ''
-	parent_temp = ''
-	IsTrpMeter = 0
-	with open(sourceFileName) as fp:
-		content = fp.readlines()
-
-		for line in content:
-			if 'object' in line.strip():
-				if 'inverter' in line.strip():
-					IsTrpMeter = 1
-					
-				else :
-					IsTrpMeter = 0
+	"""Read the fixed-P inverter ratings and compute their available reactive power."""
+	units = []
+	for obj in feeder.parse(sourceFileName).values():
+		if obj.get('object', '').partition(':')[0] == 'inverter':
+			# An offline inverter supplies neither Delta generation nor Wye reactive capacity.
+			if obj.get('generator_status', '').upper() == 'OFFLINE':
 				continue
-			if IsTrpMeter == 1:
-				if 'name' in line.strip():
-					name_temp = line.strip().strip('name').strip(' ').strip(";")
-				if 'parent' in line.strip():
-					parent_temp = line.strip().strip('parent').strip(' ').strip(";")
-				if 'phases' in line.strip():
-					phase_temp = line.strip().strip("phases ").strip(";")	
-				if 'P_Out' in line.strip():
-					P_out = int(line.strip().strip("P_Out ").strip(";"))
-				if 'rated_power' in line.strip():
-					PV_rating = int(line.strip().strip("rated_power ").strip(";"))
-				if '}' in line.strip():
-					Q_max = math.sqrt(PV_rating**2-P_out**2)
-					PV.append(PV_information(parent_temp,phase_temp,PV_rating,P_out,Q_max,name_temp,0.0))
-					PV_index[name_temp] = len(PV) - 1
-					IsTrpMeter = 0
-	return PV,PV_index
+			power = float(obj['P_Out'])
+			rating = float(obj['rated_power'])
+			units.append(PV_information(obj['parent'], obj['phases'], rating, power,
+				math.sqrt(rating**2 - power**2), obj['name'], 0.0))
+	return units, {unit.Name: i for i, unit in enumerate(units)}
 
-def ChangeGlmFileWye(inputFileName,outputFileName,PV,PV_index):
-	"""
-	Perform change glm file wye processing for the wrapped solver workflow.
-	"""
-	with open(inputFileName, 'r') as inputFile, open(outputFileName, 'w+') as outputFile:
-
-		isPV = 0
-		contentIn = inputFile.readlines()
-		tempString = ''
-
-		for line in contentIn:
-			tempLine = line
-			# write by object block
-			# identify object
-			if 'object inverter' in line.strip():
-				isPV = 1
-			else:
-				# not inverter, just copy
-				pass
-						
-			# within load	
-			if isPV == 1:
-				if 'name' in line.strip():
-					PV_name = line.strip().strip('name').strip(' ').strip(';')
-					m = PV_index[PV_name]
-				if '}' in line.strip():
-					tempLine = '\tQ_Out' + ' ' +  str(PV[m].Q_Out) + ';\n};\n'
-					isPV = 0
-							
-			if 'Q_Out' not in line.strip():
-				tempString = tempString + tempLine
-
-		outputFile.write(tempString)
-
-def ChangeGlmFileDelta(inputFileName,outputFileName,PV,PV_index):
-	"""
-	Perform change glm file delta processing for the wrapped solver workflow.
-	"""
-	with open(inputFileName, 'r') as inputFile, open(outputFileName, 'w+') as outputFile:
-		isLoad = 0
-		isPV = 0
-		contentIn = inputFile.readlines()
-		tempString = ''
-		power_string = ''
-		for line in contentIn:
-	# write by object block
-	# identify object
-			if 'object load' in line.strip():
-				isLoad = 1
-			elif '}' in line.strip():
-				isLoad = 0
-				isPV = 0
-				power_string = ''
-			else:
-		# not load, just copy
-				pass
-	# within load
-			if isLoad == 1:
-				if 'name' in line.strip():
-					load_name = line.strip().strip('name').strip(' ').strip(';')
-				if 'groupid deltaPV' in line.strip():
-					isPV = 1
-					m = PV_index[load_name]
-					#print complex(-PV[m].P_Out,-PV[m].Q_Out)
-					power_string = complexToString(complex(-PV[m].P_Out,-PV[m].Q_Out))
-				if isPV == 1 and 'constant_power' in line.strip():
-					line = '\t' + line.strip(';').split()[0] + ' ' + power_string + ';\n'
-			tempString = tempString + line
-
-		outputFile.write(tempString)
+def ChangeGlmFileWye(inputFileName, outputFileName, PV, PV_index):
+	tree = feeder.parse(inputFileName)
+	for obj in tree.values():
+		if obj.get('object', '').partition(':')[0] == 'inverter' and obj.get('name') in PV_index:
+			obj['Q_Out'] = str(PV[PV_index[obj['name']]].Q_Out)
+	feeder.dump(tree, outputFileName)
 
 
-def addIdtoThreephaseload(inputFileName,outputFileName):
-
-	"""
-	Perform add idto threephaseload processing for the wrapped solver workflow.
-	"""
-	with open(inputFileName, 'r') as inputFile, open(outputFileName, 'w+') as outputFile:
-		isLoad = 0
-		isThreephase = 0
-		hasGroupid = 0
-
-		contentIn = inputFile.readlines()
-		tempString = ''
-
-		for line in contentIn:
-			if 'starttime' in line.strip():
-					line =" 	starttime '2000-01-01 0:00:00';\n" 
-			if 'stoptime' in line.strip():
-					line =" 	stoptime '2000-01-01 0:01:00';\n"
-			if 'object load' in line.strip():
-				isLoad =1
-			else:
-				# not inverter, just copy
-				pass
-
-			if isLoad == 1 :
-				if 'ABCN' in line.strip():
-					isThreephase = 1
-				if 'groupid' in line.strip():
-					hasGroupid = 1
-					if isThreephase == 1:
-						line = '    groupid threePhase;\n'
-			if '}' in line.strip():
-				if isThreephase == 1 and hasGroupid == 0 :
-					line = '    groupid threePhase;\n};\n'
-				hasGroupid = 0
-				isThreephase = 0
-				isLoad = 0
-
-			tempString = tempString + line
-
-		outputFile.write(tempString)
-
-def SteinmetzController(sourceFileName,connectionPV,criticalNode,iterNum,objective,destDir):
-	
-
-	#Find the swing bus of the feeder
-	"""
-	Perform steinmetz controller processing for the wrapped solver workflow.
-	"""
-	sourceNode = FindSlack(sourceFileName)
-	# establish streaminfo first
-	streamInformation = CreateStreamInfo(sourceFileName, sourceNode)
-	#
-	# find the upstream nodes of the critical node and the upstream line connect to the critical node
-
-	criticalNodeRoot = streamInformation.RootDic[criticalNode]
-	criticalLine = FindLine(criticalNode, criticalNodeRoot, streamInformation)
-
-	#get the downstream node information
-	downstreamNodes = GetDownStreamNodes(criticalNode,[],streamInformation)
-
-	# file names
-	# moveAndCreateDir(sourceFileName, destDir)
-	os.chdir(destDir)
-	outputFileName = sourceFileName.strip('.glm') + '_Step_0.glm'
-	#set the running time only to be 1s and add groupid to threephase load
-	addIdtoThreephaseload(sourceFileName,outputFileName)
-	#add recorders to the end of the file
-	AddRecorder(outputFileName,criticalNode,criticalLine)
-	#compute VUF
-	a = complex(-0.5, math.sqrt(3)/2)
-
-	VUF = numpy.zeros(30)
-	I0  = numpy.zeros(30)
-	voltageFileName = 'Node_voltage.csv'
-	currentFileName = 'Node_current.csv'
+def ChangeGlmFileDelta(inputFileName, outputFileName, PV, PV_index):
+	tree = feeder.parse(inputFileName)
+	for obj in tree.values():
+		if obj.get('object', '').partition(':')[0] == 'load' and obj.get('groupid', '').startswith('deltaPV'):
+			unit = PV[PV_index[obj['name']]]
+			phase = {'ABD': 'A', 'BCD': 'B', 'ACD': 'C'}[unit.Phase]
+			obj['constant_power_' + phase] = complexToString(complex(-unit.P_Out, -unit.Q_Out))
+	feeder.dump(tree, outputFileName)
 
 
+def addIdtoThreephaseload(inputFileName, outputFileName):
+	tree = feeder.parse(inputFileName)
+	for obj in tree.values():
+		if 'clock' in obj:
+			obj.update(starttime="'2000-01-01 0:00:00'", stoptime="'2000-01-01 0:01:00'")
+			obj.pop('timestamp', None)
+		elif obj.get('object', '').partition(':')[0] == 'load' and all(p in obj.get('phases', '') for p in 'ABC'):
+			obj['groupid'] = 'threePhase'
+	feeder.dump(tree, outputFileName)
 
 
+def _dispatchReactivePower(inverters, downstreamNodes, requested):
+	"""Allocate each phase request among eligible inverters and return the delivered correction."""
+	downstream = set(downstreamNodes)
+	totals = dict.fromkeys(requested, 0.0)
+	units = []
+	for unit in inverters:
+		phases = [phase for phase in requested if phase in unit.Phase]
+		if unit.Parent not in downstream or unit.Rating <= 0 or not phases:
+			continue
+		# Each inverter has one Q_Out setpoint across its connected phases.
+		rating = unit.Rating / len(phases)
+		units.append((unit, phases, rating))
+		for phase in phases:
+			totals[phase] += rating
+	applied = dict.fromkeys(requested, 0.0)
+	for unit, phases, rating in units:
+		share = sum(requested[phase] * rating / totals[phase] for phase in phases)
+		unit.Q_Out = -max(-unit.Q_Max, min(share, unit.Q_Max))
+		# GridLAB-D records generation. The controller uses load sign.
+		for phase in phases:
+			applied[phase] -= unit.Q_Out / len(phases)
+	return applied
+
+
+def _measure(model, directory, reverse=False):
+	"""Solve this iteration and read only its voltage and current samples."""
+	volts = directory / 'Node_voltage.csv'
+	amps = directory / 'Node_current.csv'
+	for _ in range(6):
+		volts.unlink(missing_ok=True)
+		amps.unlink(missing_ok=True)
+		run = subprocess.run(gridlabd.gridlabdCommand()[0] + ['-w', model.name], cwd=directory,
+		                     capture_output=True, text=True)
+		if run.returncode == 0 and volts.is_file() and amps.is_file():
+			current = ReadCurrent(amps)
+			if reverse:
+				# current_in flows from the critical node toward the source.
+				current = {phase: -value for phase, value in current.items()}
+			return ReadVoltage(volts), current
+	raise RuntimeError(f'GridLAB-D failed to record voltage and current for {model.name} '
+	                   f'(exit {run.returncode}). {run.stderr.strip()}')
+
+
+def SteinmetzController(sourceFileName, connectionPV, criticalNode, iterNum, objective, destDir, recordStartingPower=True, measure=None):
+	"""Write the starting and controlled feeders and keep each solve in its model directory."""
+	if connectionPV not in ('Wye', 'Delta') or objective not in ('VUF', 'I0') or (connectionPV, objective) == ('Delta', 'I0'):
+		raise ValueError(f'Unsupported PV connection and objective: {connectionPV}, {objective}.')
+	if iterNum < 0:
+		raise ValueError('Iterations must be nonnegative.')
+	directory = Path(destDir).resolve()
+	stem = directory / Path(sourceFileName).stem
+	source = FindSlack(sourceFileName)
+	streams = CreateStreamInfo(sourceFileName, source)
+	if criticalNode not in streams.RootDic:
+		raise ValueError(f'Critical node {criticalNode} is disconnected from the swing bus {source}.')
+	line = FindLine(criticalNode, streams.RootDic[criticalNode], streams)
+	if line is None:
+		raise ValueError(f'No upstream measurement link at critical node {criticalNode}.')
+	downstream = GetDownStreamNodes(criticalNode, [], streams)
+	model = Path(f'{stem}_Step_0.glm')
+	addIdtoThreephaseload(sourceFileName, model)
+	ends = streams.LineDic.get(line) or streams.GeneralLineDic[line]
+	reverse = ends[0] == criticalNode
+	if measure is None:
+		AddRecorder(model, criticalNode, line, reverse)
+
+	def sample(path):
+		# Both engines return ABC voltage and incoming current at the critical end.
+		if measure is not None:
+			return measure(path, criticalNode, line, reverse)
+		return _measure(path, directory, reverse)
 
 	if connectionPV == 'Wye':
-		inputStartFileName = sourceFileName.strip('.glm') + '_Wye_Start.glm'
-		copyfile(outputFileName,inputStartFileName)
-		AddPVWyeRecorder(inputStartFileName,'_base')
-		PV,PV_index = GetWyePVdata(outputFileName)
-		
-		PV_A_total_rating = 0
-		PV_B_total_rating = 0
-		PV_C_total_rating = 0
-		
-		for m in range(0,len(PV)):
-			if PV[m].Parent in downstreamNodes	:
-				if 'A' in PV[m].Phase:
-					PV_A_total_rating = PV_A_total_rating + PV[m].Rating
-				if 'B' in PV[m].Phase :
-					PV_B_total_rating = PV_B_total_rating + PV[m].Rating
-				if 'C' in PV[m].Phase:
-					PV_C_total_rating = PV_C_total_rating + PV[m].Rating
-		
-		#print PV_A_total_rating/10000, PV_B_total_rating/10000, PV_C_total_rating/10000
-		cmdString = 'gridlabd ' + '"' + outputFileName + '"'
-		for i in range(6):
-			outCode = os.system(cmdString)
-			if outCode == 0:
+		units, indexes = GetWyePVdata(model)
+		start = f'{stem}_Wye_Start.glm'
+		copyfile(model, start)
+		if recordStartingPower:
+			AddPVWyeRecorder(start, '_base')
+		update = ChangeGlmFileWye
+		correction = SteinmetzWyeQ_VUF if objective == 'VUF' else SteinmetzWyeQ_V0
+		delivered = dict.fromkeys('ABC', 0.0)
+	else:
+		new = f'{stem}_New.glm'
+		copyfile(model, new)
+		units, indexes = GetDeltaPVdata(new, streams)
+		delta = Path(CreateDeltaPVfile(new, units))
+		stem = delta.with_suffix('')
+		start = f'{stem}_Start.glm'
+		copyfile(delta, start)
+		if recordStartingPower:
+			AddPVDeltaRecorder(start, '_base')
+		model = Path(f'{stem}_Step_0.glm')
+		copyfile(delta, model)
+		update = ChangeGlmFileDelta
+		correction = SteinmetzDeltaQ_VUF
+		delivered = dict.fromkeys(('AB', 'BC', 'AC'), 0.0)
+
+	rotation = complex(-0.5, math.sqrt(3)/2)
+	def imbalance(voltage, current):
+		if objective == 'I0':
+			return abs(sum(current.values()) / 3)
+		a, b, c = (voltage[p] for p in 'ABC')
+		return 100 * abs(a + rotation**2*b + rotation*c) / abs(a + rotation*b + rotation**2*c)
+
+	if iterNum:
+		voltage, current = sample(model)
+		previous = imbalance(voltage, current)
+		for iteration in range(1, iterNum + 1):
+			request = correction(voltage, current, delivered)
+			delivered = _dispatchReactivePower(units, downstream, request)
+			nextModel = Path(f'{stem}_Step_{iteration}.glm')
+			update(model, nextModel, units, indexes)
+			model = nextModel
+			voltage, current = sample(model)
+			value = imbalance(voltage, current)
+			if abs(value - previous) <= 1e-5:
 				break
+			previous = value
+	copyfile(model, f'{stem}_Final.glm')
 
-		# Read .csv from gridlabd to get voltage and current information at node 17
-		voltage  = ReadVoltage(voltageFileName)
-		current  = ReadCurrent(currentFileName)
-		VUF[0] = abs(voltage['A'] + a**2 * voltage['B'] + a * voltage['C'])/abs(voltage['A'] + a * voltage['B'] + a**2 * voltage['C']) *100
-		I0[0] = abs(current['A']/3 + current['B']/3 + current['C']/3)
-		#print abs(voltage['A']-voltage['B']),abs(voltage['B']-voltage['C']),abs(voltage['C']-voltage['A'])
-		#print 'Initial VUF at', criticalNode, '{:.4E}'.format(VUF[0]), '%'
-		#print 'Initial |I0| at', criticalNode, '{:.4E}'.format(I0[0]), 'A'
-	
-		Q_pre = {}
-		Q_pre['A'] = 0
-		Q_pre['B'] = 0
-		Q_pre['C'] = 0
-		max_delta = 100.0
-		for iter in range(0,iterNum,1):
-			if max_delta > 1E-5:
-				PV_at_QMAX = 0
-				inputFileName = sourceFileName.strip('.glm') + '_Step_' + str(iter) + '.glm'
-				outputFileName = sourceFileName.strip('.glm') + '_Step_' + str(iter + 1) + '.glm'
-			
-				if objective == 'VUF':
-
-					Q_steinmetz = SteinmetzWyeQ_VUF(voltage,current,Q_pre)
-
-				elif objective == 'I0':
-					Q_steinmetz = SteinmetzWyeQ_V0(voltage,current,Q_pre)
-
-			
-				Q_pre = Q_steinmetz
-				
-				#print Q_steinmetz
-				PV_at_QMAX = 0
-				for m in range(0,len(PV)):
-		
-					if 'A' in PV[m].Phase :
-						
-						if PV[m].Parent in downstreamNodes	:
-							Q_A_each = Q_steinmetz['A'] * PV[m].Rating / PV_A_total_rating
-							if (Q_A_each > 0.0) and (Q_A_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_A_each < 0.0) and (Q_A_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_A_each
-
-					if 'B' in PV[m].Phase:
-						Q_B_each = Q_steinmetz['B'] * PV[m].Rating / PV_B_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_B_each > 0.0) and (Q_B_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							
-							elif (Q_B_each < 0.0) and (Q_B_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_B_each
-						
-					if  'C' in PV[m].Phase:
-						Q_C_each = Q_steinmetz['C'] * PV[m].Rating / PV_C_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_C_each > 0.0) and (Q_C_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_C_each < 0.0) and (Q_C_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_C_each
-
-				ChangeGlmFileWye(inputFileName,outputFileName,PV,PV_index)
-				cmdString = 'gridlabd ' + '"' + outputFileName + '"'
-				for i in range(6):
-					outCode = os.system(cmdString)
-					if outCode == 0:
-						break
-			
-				#update voltage and current information from gridlabd
-				voltage = ReadVoltage(voltageFileName)
-				current = ReadCurrent(currentFileName)
-				VUF[iter+1] = abs(voltage['A'] + a ** 2 * voltage['B'] + a * voltage['C'])/abs(voltage['A'] + a * voltage['B'] + a**2 * voltage['C']) *100
-				#print abs(voltage['A']-voltage['B']),abs(voltage['B']-voltage['C']),abs(voltage['C']-voltage['A'])
-				#print 'Final VUF at', criticalNode, '{:.5E}'.format(VUF[iter+1]), '%'
-				I0[iter+1] = abs(current['A']/3 + current['B']/3 + current['C']/3)
-				if objective == 'VUF':
-					max_delta = abs(VUF[iter+1]-VUF[iter])
-				elif objective == 'I0':
-					max_delta = abs(I0[iter+1]-I0[iter])
-			else:
-				break
-		
-		
-		#print 'Initial |I0| at', criticalNode, '{:.5E}'.format(I0[iter]), 'A'
-		finalOutputfile = sourceFileName.strip('.glm') + '_Final.glm'
-		copyfile(outputFileName,finalOutputfile)
-		#AddPVWyeRecorder(finalOutputfile,'_csolar')
-
-	if connectionPV == 'Delta':
-		#get wye PV information
-		renameFilename = sourceFileName.strip('.glm') + '_New.glm'
-		copyfile(outputFileName,renameFilename)
-		PV,PV_index = GetDeltaPVdata(renameFilename,streamInformation)
-		#transform wye PV to delta negative load
-		deltaPVfile = CreateDeltaPVfile(renameFilename,PV)
-		inputStartFileName = deltaPVfile.strip('.glm') + '_Start.glm'
-		copyfile(deltaPVfile,inputStartFileName)
-		AddPVDeltaRecorder(inputStartFileName,'_base')
-		outputFileName = deltaPVfile.strip('.glm') + '_Step_0.glm'
-		copyfile(deltaPVfile,outputFileName)
-
-
-		PV_A_total_rating = 0
-		PV_B_total_rating = 0
-		PV_C_total_rating = 0
-
-		for m in range(0,len(PV)):
-			if PV[m].Parent in downstreamNodes	:
-				if 'AB' in PV[m].Phase:
-					PV_A_total_rating = PV_A_total_rating + PV[m].Rating
-				if 'BC' in PV[m].Phase :
-					PV_B_total_rating = PV_B_total_rating + PV[m].Rating
-				if 'AC' in PV[m].Phase:
-					PV_C_total_rating = PV_C_total_rating + PV[m].Rating
-		
-		cmdString = 'gridlabd ' + '"' + outputFileName + '"'
-		for i in range(6):
-			outCode = os.system(cmdString)
-			if outCode == 0:
-				break
-		# os.system(cmdString)
-
-		# Read .csv from gridlabd to get voltage and current information at node 17
-		voltage  = ReadVoltage(voltageFileName)
-		current  = ReadCurrent(currentFileName)
-		VUF[0] = abs(voltage['A'] + a**2 * voltage['B'] + a * voltage['C'])/abs(voltage['A'] + a * voltage['B'] + a**2 * voltage['C']) *100
-		I0[0] = abs(current['A']/3 + current['B']/3 + current['C']/3)
-	
-		#print 'Initial VUF at', criticalNode, '{:.4E}'.format(VUF[0]), '%'
-		#print 'Initial |I0| at', criticalNode, '{:.4E}'.format(I0[0]), 'A'
-	
-		Q_pre = {}
-		Q_pre['AB'] = 0
-		Q_pre['BC'] = 0
-		Q_pre['AC'] = 0
-		max_delta = 100.0
-		for iter in range(0,iterNum,1):
-			if max_delta > 1E-5:
-				PV_at_QMAX = 0
-				inputFileName = deltaPVfile.strip('.glm') + '_Step_' + str(iter) + '.glm'
-				outputFileName = deltaPVfile.strip('.glm') + '_Step_' + str(iter + 1) + '.glm'
-			
-				if objective == 'VUF':
-
-					Q_steinmetz = SteinmetzDeltaQ_VUF(voltage,current,Q_pre)
-
-				elif objective == 'I0':
-					print('Mitigate phase-to-ground unbalance is not supported using delta-connected PV')
-					break
-
-			
-				Q_pre = Q_steinmetz
-				
-				#print Q_steinmetz
-				PV_at_QMAX = 0
-				for m in range(0,len(PV)):
-					if 'AB' in PV[m].Phase :
-						
-						if PV[m].Parent in downstreamNodes	:
-							Q_A_each = Q_steinmetz['AB'] * PV[m].Rating / PV_A_total_rating
-							if (Q_A_each > 0.0) and (Q_A_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_A_each < 0.0) and (Q_A_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_A_each
-
-					elif 'BC' in PV[m].Phase:
-						Q_B_each = Q_steinmetz['BC'] * PV[m].Rating / PV_B_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_B_each > 0.0) and (Q_B_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							
-							elif (Q_B_each < 0.0) and (Q_B_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_B_each
-						
-					elif  'AC' in PV[m].Phase:
-						Q_C_each = Q_steinmetz['AC'] * PV[m].Rating / PV_C_total_rating
-						if PV[m].Parent in downstreamNodes	:
-							if (Q_C_each > 0.0) and (Q_C_each > PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = -PV[m].Q_Max
-							elif (Q_C_each < 0.0) and (Q_C_each < -PV[m].Q_Max):
-								PV_at_QMAX = PV_at_QMAX +1
-								PV[m].Q_Out = PV[m].Q_Max
-							else:
-								PV[m].Q_Out = -Q_C_each
-				ChangeGlmFileDelta(inputFileName,outputFileName,PV,PV_index)
-				cmdString = 'gridlabd ' + '"' + outputFileName + '"'
-				for i in range(6):
-					outCode = os.system(cmdString)
-					if outCode == 0:
-						break
-				# os.system(cmdString)
-			
-				#update voltage and current information from gridlabd				   
-				voltage = ReadVoltage(voltageFileName)
-				current = ReadCurrent(currentFileName)
-				
-				VUF[iter+1] = abs(voltage['A'] + a ** 2 * voltage['B'] + a * voltage['C'])/abs(voltage['A'] + a * voltage['B'] + a**2 * voltage['C']) *100
-				#print 'Final VUF at', criticalNode, '{:.4E}'.format(VUF[iter+1]), '%'
-				I0[iter+1] = abs(current['A']/3 + current['B']/3 + current['C']/3)
-				if objective == 'VUF':
-					max_delta = abs(VUF[iter+1]-VUF[iter])
-				elif objective == 'I0':
-					max_delta = abs(I0[iter+1]-I0[iter])
-			else:
-				break
-		
-		finalOutputfile = deltaPVfile.strip('.glm') + '_Final.glm'
-		copyfile(outputFileName,finalOutputfile)
-		#AddPVDeltaRecorder(finalOutputfile,'_csolar')
-
-
-
-	#output the required csv file
-	#addOutputCSV(inputStartFileName,'_base')
-	#addOutputCSV(finalOutputfile,'_csolar')
-
-	#moveAndCreateDir(inputStartFileName, destDir)
-	
-	#os.chdir(destDir)
-	#cmdString_start = 'gridlabd ' + inputStartFileName
-	#os.system(cmdString_start)
-	#cmdString_out = 'gridlabd ' + finalOutputfile
-	#os.system(cmdString_out)
 
 def testing():
 	#example 1
 	"""
 	Perform testing processing for the wrapped solver workflow.
 	"""
-	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/testFiles/R1-12.47-1-AddSolar-Wye.glm'))
+	sourceFileName = os.path.abspath(os.path.join(os.path.dirname(__file__), '../static/examples/feeders/r1-12-47-1-wye-solar.glm'))
 	criticalNode = 'R1-12-47-1_node_17'
 
 	#example 2

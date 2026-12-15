@@ -80,64 +80,6 @@
                     <button type="submit">Submit job</button>
                 </form>
             </td>
-            <td>
-                <form enctype='multipart/form-data' action="http://127.0.0.1:5100/gridlabdToGfm" method="post">
-                    <h1>gridlabdToGfm</h1>
-                    <div>
-                        glm
-                        <input type="file" accept=".glm" name="glm"/>
-                    </div>
-                    <div>
-                        phase variation
-                        <input type="text" name="phase_variation" value="0.15">
-                    </div>
-                    <div>
-                        chance constraint
-                        <input type="text" name="chance_constraint" value="1.0">
-                    </div> 
-                    <div>
-                        critical load met
-                        <input type="text" name="critical_load_met" value="0.98">
-                    </div>
-                    <div>
-                        total load met
-                        <input type="text" name="total_load_met" value="0.5">
-                    </div>
-                    <div>
-                        max dg per generator
-                        <input type="text" name="max_dg_per_generator" value="0.5">
-                    </div>
-                    <div>
-                        dg unit cost
-                        <input type="text" name="dg_unit_cost" value="1000000.0">
-                    </div>
-                    <div>
-                        generator candidates
-                        <input type="text" name="generator_candidates" value="">
-                    </div>
-                    <div>
-                        critical loads
-                        <input type="text" name="critical_loads" value="">
-                    </div>
-                    <br>
-                    <button type="submit">Submit job</button>
-                </form>
-            </td>
-            <td>
-                <form enctype='multipart/form-data' action="http://127.0.0.1:5100/runGfm" method="post">
-                    <h1>runGfm</h1>
-                    <div>
-                        gfm
-                        <input type="file" accept=".gfm" name="gfm"/>
-                    </div>
-                    <div>
-                        asc
-                        <input type="file" accept=".asc" name="asc"/>
-                    </div>
-                    <br>
-                    <button type="submit">Submit job</button>
-                </form>
-            </td>
         </tr>
         <tr>
             <td>

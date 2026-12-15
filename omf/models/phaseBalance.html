@@ -24,7 +24,7 @@
 		}
 
 		.tab button.active {
-		    background-color: seagreen;
+		    background-color: #216e46;
 		    color: white;
 		}
 
@@ -38,7 +38,7 @@
 			margin-top: 0px;
 		}
 	</style>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<!-- DataTables -->
 	<link rel="stylesheet" href="https://cdn.datatables.net/1.10.19/css/jquery.dataTables.min.css">
 	<script src="https://cdn.datatables.net/1.10.19/js/jquery.dataTables.min.js"></script>
@@ -75,7 +75,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput ">
 				<label>User</label>
@@ -94,6 +94,13 @@
 				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}" style="display:none">
 			</div>
+			<div class="shortInput">
+				<label for="powerFlowEngine" class="tooltip">Power Flow Engine<span class="classic">OpenDSS converts a GridLAB-D feeder for a single snapshot with fixed taps and capacitor states. Use GridLAB-D for players and dynamic loads.</span></label>
+				<select id="powerFlowEngine" name="powerFlowEngine">
+					<option value="GridLAB-D" {% if allInputDataDict.powerFlowEngine != 'OpenDSS' %}selected{% endif %}>GridLAB-D</option>
+					<option value="OpenDSS" {% if allInputDataDict.powerFlowEngine == 'OpenDSS' %}selected{% endif %}>OpenDSS (snapshot)</option>
+				</select>
+			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Variables</p>
 			</div>
@@ -111,11 +118,11 @@
 				<input type="text" id="pf_penalty" name="pf_penalty" value="{{allInputDataDict.pf_penalty}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">PF Threshold<span class="classic">Threshold over which a penalty would be charged</span></label>
+				<label class="tooltip">PF Threshold<span class="classic">A penalty applies when the unrounded substation power factor is at or below this threshold.</span></label>
 				<input type="text" id="pf_threshold" name="pf_threshold" value="{{allInputDataDict.pf_threshold}}" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Avg motor value ($/MW)<span class="classic">Average cost of motors on the system.</span></label>
+				<label class="tooltip">Avg motor value ($/MW)<span class="classic">Used to value the estimated MW lost to motor derating. Each loaded three-phase device stands in for a motor.</span></label>
 				<input type="text" id="motor_value" name="motor_value" value="{{allInputDataDict.motor_value}}" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -138,12 +145,12 @@
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Constant Power Factor<span class="classic">If constant strategy, enter the preferred power factor. 0 < PF < 1 sets a lagging power factor, 1 < PF < 2 sets a leading power factor. </span></label>
+				<label class="tooltip">Constant Power Factor<span class="classic">If constant strategy, enter the preferred power factor. Use a value between 0 and 1 for lagging, 1 for unity, or between 1 and 2 for leading. For example, 1.10 gives 0.90 leading. </span></label>
 				<input type="text" id="constant_pf" name="constant_pf" value="{{allInputDataDict.constant_pf}}" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Zip Code<span class="classic">Zip code of the planned array's geographical location.</span></label>
-				<input type="text" id="zipCode" name="zipCode" value="{{allInputDataDict.zipCode}}" pattern="^\d{5}(?:[-\s]\d{4})?$" required="required">
+				<input type="text" id="zipCode" name="zipCode" value="{{allInputDataDict.zipCode}}" pattern="^\d{5}(?:[\-\s]\d{4})?$" required="required">
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">PV Connection<span class="classic">How is the PV system connected?</span></label>
@@ -156,7 +163,7 @@
 				<label class="tooltip">Objective Function<span class="classic">'Phase to Ground' or 'VUF' minimizes negative sequence. 'Phase to Phase' or 'I0' minimizes zero sequence</span></label>
 				<select id="objectiveFunction" name="objectiveFunction" value="{{allInputDataDict.objectiveFunction}}">
 					<option value="VUF" {% if allInputDataDict.objectiveFunction == 'VUF' %}selected{% endif %}>Phase to Ground</option>
-					<option value="I0" {% if allInputDataDict.objectiveFunction == 'IO' %}selected{% endif %}>Phase to Phase</option>
+					<option value="I0" {% if allInputDataDict.objectiveFunction == 'I0' %}selected{% endif %}>Phase to Phase</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -192,9 +199,9 @@
 				<label class="tooltip">Line Coloring By<span class="classic">Select the simulation output value that will be used to color the lines in the circuit.</span></label>
 				<select id="edgeCol" name="edgeCol" value="{{allInputDataDict.edgeCol}}">
 					<option value="Current" {% if allInputDataDict.edgeCol == 'Current' %}selected{% endif %}>Current (A)</option>
-					<option value="Power" {% if allInputDataDict.edgeCol == 'Power' %}selected{% endif %}>Power (W)</option>
+					<option value="Power" {% if allInputDataDict.edgeCol == 'Power' %}selected{% endif %}>Apparent Power (kVA)</option>
 					<option value="Rating" {% if allInputDataDict.edgeCol == 'Rating' %}selected{% endif %}>Line Rating (A)</option>
-					<option value="PercentOfRating" {% if allInputDataDict.edgeCol == 'percentOfRating' %}selected{% endif %}>Current vs. Line Rating (%)</option>
+					<option value="PercentOfRating" {% if allInputDataDict.edgeCol in ('PercentOfRating', 'percentOfRating') %}selected{% endif %}>Current vs. Line Rating (%)</option>
 					<option value="None" {% if allInputDataDict.edgeCol == 'None' %}selected{% endif %}>No Line Coloring</option>
 				</select>
 			</div>
@@ -242,6 +249,9 @@
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<p class="reportTitle" style="page-break-before:always">Circuit Locational Metrics</p>
+		{% if allOutputDataDict.get('powerFlowEngine') == 'OpenDSS' %}
+		<p>The controller and all three cases use OpenDSS with fixed regulator taps, capacitor states and protective devices.</p>
+		{% endif %}
 		<!-- Tab links -->
 		<div class="tab">
 		  <button id='firstTabButton' class="tabLinks active" onclick="openTab(event, 'baseDiagram')">Base</button>
@@ -292,8 +302,16 @@
 					<td>{{allOutputDataDict['service_cost']['losses']['solar']}}</td>
 					<td>{{allOutputDataDict['service_cost']['losses']['controlled']}}</td>
 				</tr>
+				{% if 'substation_watts' in allOutputDataDict['service_cost'] %}
 				<tr>
-					<td>VARs</td>
+					<td>Substation Power (W)</td>
+					{% for case in ['base', 'solar', 'controlled'] %}
+					<td>{{allOutputDataDict['service_cost']['substation_watts'][case]}}</td>
+					{% endfor %}
+				</tr>
+				{% endif %}
+				<tr>
+					<td>{% if 'substation_watts' in allOutputDataDict['service_cost'] %}Substation {% endif %}VARs</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['base']}}</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['solar']}}</td>
 					<td>{{allOutputDataDict['service_cost']['VARs']['controlled']}}</td>
@@ -305,10 +323,10 @@
 					<td>{{allOutputDataDict['service_cost']['power_factor']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Max Derating</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['base']}}%</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['solar']}}%</td>
-					<td>{{allOutputDataDict['service_cost']['motor_derating']['controlled']}}%</td>
+					<td>Max Derating (%)</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['base']}}</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['solar']}}</td>
+					<td>{{allOutputDataDict['service_cost']['motor_derating']['controlled']}}</td>
 				</tr>
 				<tr>
 					<td>Average Motor Lifetime Reduction (Years)</td>
@@ -330,13 +348,13 @@
 					<th>Controlled Solar</th>
 				</tr>
 				<tr>
-					<td>Energy Cost</td>
+					<td>Energy Cost ($/h)</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_cost']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Energy Revenue</td>
+					<td>Energy Revenue ($/h)</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['energy_revenue']['controlled']}}</td>
@@ -348,7 +366,7 @@
 					<td>{{allOutputDataDict['cost_table']['pf_penalty']['controlled']}}</td>
 				</tr>
 				<tr>
-					<td>Motor Inefficiency</td>
+					<td>{% if 'derated_mw' in allOutputDataDict['service_cost'] %}Estimated Value of Derated Motor Capacity ($){% else %}Motor Inefficiency{% endif %}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['base']}}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['solar']}}</td>
 					<td>{{allOutputDataDict['cost_table']['motor_inefficiency']['controlled']}}</td>
@@ -365,10 +383,10 @@
 						<th colspan="3" style="text-align: center;">Uncontrolled Solar</th>
 						<th colspan="3" style="text-align: center;">Controlled Solar</th>
 					</tr>
-					{{allOutputDataDict['inverter_header']}}
+					{{allOutputDataDict['inverter_header'] | safe}}
 				</thead>	
 				<tbody>
-					{{allOutputDataDict['inverter_table']}}
+					{{allOutputDataDict['inverter_table'] | safe}}
 				</tbody>
 			</table>
 		</div>
@@ -389,7 +407,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_base']}}
+				{{allOutputDataDict['motor_table_base'] | safe}}
 			</table>
 		</div>
 		<p class="reportTitle" style="page-break-before:always">Solar</p>
@@ -408,7 +426,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_solar']}}
+				{{allOutputDataDict['motor_table_solar'] | safe}}
 			</table>
 		</div>
 	</div>
@@ -428,7 +446,7 @@
 						<th>Life Reduction (Years)</th>
 					</tr>
 				</thead>
-				{{allOutputDataDict['motor_table_controlled']}}
+				{{allOutputDataDict['motor_table_controlled'] | safe}}
 			</table>
 		</div>
 		{{ rawOutputFiles}}
@@ -448,7 +466,7 @@
 					.attr("height", height)
 				group = svg.append("g")
 				group.attr("transorm", "scale(.2, .2)")
-				d3.json('{{pathPrefix}}/static/state_boundaries.json', function(collection) {
+				d3.json('{{pathPrefix}}/static/data/geography/us-state-boundaries.json', function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
 						.enter().append('path')
@@ -457,7 +475,7 @@
 						.style('fill', 'gray')
 						.style('stroke', 'white')
 						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+				d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 					climate = allInputData.climateName
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]

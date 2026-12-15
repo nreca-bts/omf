@@ -139,7 +139,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
         the final cc.  This is done because are some cases where there
         is odd behavior in the cc in some  individual windows.  Customers who 
         were removed from all windows still have a row/col in the final 
-        returned matrix but the correlation coefficient will be marked as 0.
+        returned matrix. Pairs without a shared window are marked as NaN.
             
             Parameters
             ---------
@@ -160,7 +160,7 @@ def CC_EnsMedian(voltage,windowSize,custID):
         
     #print('Starting Correlation Coefficient calculation')
     ensTotal = int(np.floor(voltage.shape[0] / windowSize))
-    ccMatrixAll = np.zeros((voltage.shape[1],voltage.shape[1],ensTotal),dtype=float)
+    ccMatrixAll = np.full((voltage.shape[1], voltage.shape[1], ensTotal), np.nan)
     ccMatrix = np.zeros((voltage.shape[1],voltage.shape[1]),dtype=float)
     noVotesIndex = []
     noVotesIDs = []
@@ -170,12 +170,16 @@ def CC_EnsMedian(voltage,windowSize,custID):
         #Select the next time series window and remove customers with missing data in that window
         vWindow = GetVoltWindow(voltage,windowSize,ensCtr)
         vWindow,currentIDs = CleanVoltWindowNoLabels(deepcopy(vWindow), deepcopy(custID))
-        ccMatrixWindow, failFlag = CalcCorrCoef(vWindow)
-        
-        #Check for all/most customers being removed from the window
-        if ccMatrixWindow.shape==():
+        # A constant column has undefined correlation. Keep the other meters
+        # in this window and try the excluded meter again in later windows.
+        varying = np.ptp(vWindow, axis=0) > 0
+        if varying.sum() < 2:
             continue
-        
+        currentIDs = currentIDs[varying]
+        ccMatrixWindow, failFlag = CalcCorrCoef(vWindow[:, varying])
+        if failFlag:
+            continue
+
         if ccMatrixWindow.shape[0] == voltage.shape[1]: #If all customers are present in the window simply put the cc window into the full matrix
             ccMatrixAll[:,:,ensCtr] = ccMatrixWindow
         else: # if some customers have been removed, match the cc window values to the correct positions in the full cc matrix
@@ -190,10 +194,9 @@ def CC_EnsMedian(voltage,windowSize,custID):
         custCtr2 = custCtr1
         while custCtr2 < voltage.shape[1]:
             ccRow = ccMatrixAll[custCtr1,custCtr2,:]
-            zeroIndices = np.where(ccRow==0)
-            ccRow = np.delete(ccRow,zeroIndices)
+            ccRow = ccRow[np.isfinite(ccRow)]
             if len(ccRow) == 0:
-                med = 0
+                med = np.nan
             else:
                 med = np.median(ccRow)
             ccMatrix[custCtr1,custCtr2] = med
@@ -202,11 +205,20 @@ def CC_EnsMedian(voltage,windowSize,custID):
     # Search for customers which received no cc -> ie were removed in all windows
     # I've chosen to leave those entries in the full CC Matrix instead of removing them
     for custCtr in range(0,voltage.shape[1]):
-        if np.sum(ccMatrix[custCtr,:])==0:
+        if not np.isfinite(ccMatrix[custCtr, custCtr]):
             noVotesIndex.append(custCtr)
             noVotesIDs.append(custID[custCtr])           
     return ccMatrix,noVotesIndex,noVotesIDs
 # End of CC_EnsMedian
+
+
+def PairingCorrelation(voltageDeltas, customerIDs):
+    """Do not interpret missing correlation evidence as a transformer mismatch."""
+    matrix, _, missing = CC_EnsMedian(voltageDeltas, windowSize=384, custID=customerIDs)
+    if missing:
+        raise ValueError("Each customer needs varying voltage changes in a complete 384-sample "
+                         "window shared with another customer. Check " + ", ".join(missing[:10]))
+    return matrix
     
 
 
@@ -305,13 +317,13 @@ def CalcCorrCoef(voltageWin):
     failFlag = 0
     voltageWin = np.array(voltageWin)
     voltageWin = voltageWin.transpose()
-    warnings.simplefilter("error", RuntimeWarning)
-    try:
-        corrCoef = np.corrcoef(voltageWin)
-    except RuntimeWarning:
-        print('RuntimeWarning caught in CalCorrCoefDistances')
-        failFlag = 1
-        corrCoef = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        try:
+            corrCoef = np.corrcoef(voltageWin)
+        except RuntimeWarning:
+            failFlag = 1
+            corrCoef = 0
     return corrCoef,failFlag
 # End of CalcCorrCoef
     
@@ -407,11 +419,13 @@ def ParamEst_LinearRegression(voltage,pAvg,qAvg,saveFlag=True,savePath=-1):
             ix2 = np.divide(q2,v2)
             
             #Check for all timesteps being eliminated due to NaNs
-            if v1.shape[0] == 0:
+            # Four currents and an intercept need at least six observations
+            # to leave even one residual degree of freedom.
+            if v1.shape[0] < 6:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
-                mseMatrix[custCtr,ctr] = 1
-                mseMatrix[ctr,custCtr] = 1
+                mseMatrix[custCtr,ctr] = np.inf
+                mseMatrix[ctr,custCtr] = np.inf
             else:
                 # Setup regression
                 y = v1-v2
@@ -421,6 +435,13 @@ def ParamEst_LinearRegression(voltage,pAvg,qAvg,saveFlag=True,savePath=-1):
                 x[:,2] = ir2 
                 x[:,3] = ix2
                 model = LinearRegression().fit(x,y)
+                # A least-squares solution exists even when the individual
+                # reactances are unidentifiable (e.g. a zero kvar column).
+                if model.rank_ < x.shape[1]:
+                    r2Affinity[custCtr,ctr] = r2Affinity[ctr,custCtr] = -1
+                    mseMatrix[custCtr,ctr] = mseMatrix[ctr,custCtr] = np.inf
+                    ctr += 1
+                    continue
                 #model = Ridge().fit(x,y)
                 #model = HuberRegressor().fit(x,y)
                 #slope, intercept, r_value, p_value, std_err = stats.linregress(x,y)            
@@ -540,11 +561,12 @@ def ParamEst_LinearRegression_NoQ(voltage,p,savePath=-1):
             ir2 = np.divide(p2,v2)
             
             #Check for all timesteps being eliminated due to NaNs
-            if v1.shape[0] == 0:
+            # Two currents and an intercept need at least four observations.
+            if v1.shape[0] < 4:
                 r2Affinity[custCtr,ctr] = -1
                 r2Affinity[ctr,custCtr] = -1
-                mseMatrix[custCtr,ctr] = 1
-                mseMatrix[ctr,custCtr] = 1
+                mseMatrix[custCtr,ctr] = np.inf
+                mseMatrix[ctr,custCtr] = np.inf
             else:
                 # Setup regression
                 y = v1-v2
@@ -637,7 +659,8 @@ def PlotNumFlaggedTrans_ThresholdSweep(thresholdValues,allNumFlagged,transLabels
         filePath = Path(savePath, filename)
     else:
         filePath = Path(filename)
-    fig.savefig(filePath)         
+    fig.savefig(filePath)
+    plt.close(fig)
 # End of PlotNumFlaggedTrans_ThresholdSweep
 
 
@@ -693,9 +716,8 @@ def FindMinMSE(mseMatrix,additiveFactor):
             mseThreshold: float - the min mse + the additive factor
         '''
     
-    mseNo0 = deepcopy(mseMatrix)
-    mseNo0[mseNo0==0] = 1000
-    minMSE = np.min(np.min(mseNo0))
+    # A perfect fit between two different meters is a valid zero error.
+    minMSE = np.min(mseMatrix[np.triu_indices_from(mseMatrix, k=1)])
     # print('minMSE value =  ' + str(minMSE))
     mseThreshold = minMSE + additiveFactor
     return minMSE, mseThreshold
@@ -928,8 +950,56 @@ def ConvertCSVtoNPY( csv_file ):
 
 ##############################################################################
 #
-#       ImprovementAnalysis
+#       ReadPairingInputs
 #
+def ReadPairingInputs(voltagePath, powerPath, idPath, labelPath, verifiedPath, *, reactivePath=None, coordinatePath=None):
+    """Read aligned AMI columns before computing any pairwise correlations."""
+    import csv
+    with open(idPath, encoding='utf-8-sig', newline='') as source:
+        rows = list(csv.reader(source))
+    if len(rows) < 2 or any(len(row) != 1 or not row[0].strip() for row in rows):
+        raise ValueError("Provide at least two customer IDs, one per row.")
+    ids = [row[0].strip() for row in rows]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Customer IDs must be unique.")
+
+    def labels(path):
+        table = pd.read_csv(path, header=None, skip_blank_lines=False)
+        if table.shape != (1, len(ids)) or not all(pd.api.types.is_integer_dtype(dtype) for dtype in table.dtypes):
+            raise ValueError("Each transformer label file needs one row with one integer per customer.")
+        values = table.to_numpy(dtype=np.int64)
+        if (values < 0).any():
+            raise ValueError("Negative labels are reserved for new transformer groups.")
+        return values
+
+    current = labels(labelPath)
+    verified = labels(verifiedPath) if verifiedPath is not None else None
+
+    def measurements(path):
+        values = pd.read_csv(path, header=None, dtype=float, skip_blank_lines=False).to_numpy()
+        if np.isinf(values).any():
+            raise ValueError(f"Measurements in {Path(path).name} cannot be infinite.")
+        return values
+
+    voltage = measurements(voltagePath)
+    # AMI can report zero volts during an outage. These samples have no usable P/V or Q/V.
+    voltage = np.where(voltage == 0, np.nan, voltage)
+    if voltage.shape[1] != len(ids) or len(voltage) < 385:
+        raise ValueError("Voltage data needs one column per customer and at least 385 rows for 384 voltage differences.")
+    power = measurements(powerPath)
+    if power.shape != voltage.shape:
+        raise ValueError("Real power and voltage files must have the same dimensions.")
+    if reactivePath is not None:
+        extra = measurements(reactivePath)
+        if extra.shape != voltage.shape:
+            raise ValueError("Reactive power and voltage files must have the same dimensions.")
+    else:
+        extra = measurements(coordinatePath)
+        if extra.shape != (len(ids), 2) or not np.isfinite(extra).all():
+            raise ValueError("Provide one pair of finite coordinates per customer.")
+    return voltage, power, extra, ids, current, verified
+
+
 def ImprovementAnalysis(saveResultsPath, predictedTransLabels, transLabelsErrors, transLabelsTrue, custIDInput):
     """
     Perform improvement analysis processing for the wrapped solver workflow.
@@ -937,7 +1007,7 @@ def ImprovementAnalysis(saveResultsPath, predictedTransLabels, transLabelsErrors
     incorrectTrans, incorrectPairedIndices, incorrectPairedIDs = CalcTransPredErrors(predictedTransLabels,transLabelsTrue,custIDInput,singleCustMarker=-999)
     incorrectTransOrg, incorrectPairedIndicesOrg, incorrectPairedIDsOrg = CalcTransPredErrors(transLabelsErrors,transLabelsTrue,custIDInput, singleCustMarker=-999)
     improvementNum = (len(incorrectTransOrg) - len(incorrectTrans))
-    improvementPercent = np.round(((improvementNum  / len(incorrectTransOrg)) * 100),decimals=2)
+    improvementPercent = round(100 * improvementNum / len(incorrectTransOrg), 2) if incorrectTransOrg else "N/A"
 
     stats = {
         'Num of incorrect transformers before': len(incorrectTransOrg),

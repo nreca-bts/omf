@@ -22,6 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
   "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -29,6 +30,7 @@ dependencies = [
   "numpy>=1.20,<2",
   "numpy-financial",
   "Flask>=2.0.0",
+  "Werkzeug>=2.3",  # Enforce MAX_CONTENT_LENGTH while reading chunked requests.
   "Markdown>=3.3",
   "boto3",
   "networkx",
@@ -37,27 +39,34 @@ dependencies = [
   "requests>=2.20",
   "pandas>=0.24.2",
   "pytz",
-  "pulp>=1.6.8",
+  "pulp>=1.6.8,<4",  # VB dispatch uses LpVariable.dicts and the bundled CBC solver.
   "scipy>=1.4.1",
   "plotly>=4.0.0",
   "scikit-learn>=0.23.0",
   "pyproj",
   "gunicorn",
-  "OpenDSSDirect.py[extras]",
+  "OpenDSSDirect.py[extras]==0.9.4",
   "seaborn",
   "pandapower>=3.1.2,<3.2",
-  "matpowercaseframes",
+  "PYPOWER>=5.1.18",
   "openpyxl",
   "shapely",
   "nrel-pysam>=7.0.0",
   "imageio-ffmpeg",
   "access-parser",
+  # Run markers need process start times, so Cancel never signals a later process that reused a PID. Linux reads /proc.
+  "psutil; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
 ml = [
   "tensorflow",
+  "keras!=3.16.0",  # HDF5 export in 3.16.0 passes copy=None to NumPy 1.x.
   "prophet",
+]
+geoip = [
+  "maxminddb",
+  "maxminddb-geolite2",
 ]
 
 [project.urls]

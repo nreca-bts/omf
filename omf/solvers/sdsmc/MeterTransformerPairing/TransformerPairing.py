@@ -91,16 +91,9 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Data pre-processing
     # Convert CSV input files to numpy arrays
     # Open customerIDs file -> List
-    voltageInput = M2TUtils.ConvertCSVtoNPY( voltageData_AMI )
-    pDataInput = M2TUtils.ConvertCSVtoNPY( realPowerData_AMI )
-    qDataInput = M2TUtils.ConvertCSVtoNPY( reactivePowerData_AMI )
-    with open(customerIDs_AMI, 'r') as file:
-        custIDInput = [x.rstrip() for x in file]
-
-    transLabelsErrors = M2TUtils.ConvertCSVtoNPY( transLabelsErrors_csv )
-
-    if useTrueLabels:
-        transLabelsTrue = M2TUtils.ConvertCSVtoNPY(transLabelsTrue_csv)
+    voltageInput, pDataInput, qDataInput, custIDInput, transLabelsErrors, transLabelsTrue = M2TUtils.ReadPairingInputs(
+        voltageData_AMI, realPowerData_AMI, customerIDs_AMI, transLabelsErrors_csv,
+        transLabelsTrue_csv if useTrueLabels else None, reactivePath=reactivePowerData_AMI)
 
     ###############################################################################
 
@@ -108,6 +101,8 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Data pre-processing
     # Convert the raw voltage measurements into per unit and difference (delta voltage) representation
     vPU = M2TUtils.ConvertToPerUnit_Voltage(voltageInput)
+    if np.isscalar(vPU):
+        raise ValueError("Check the AMI voltage units and nominal levels. Supply readings in volts.")
     vDV = M2TUtils.CalcDeltaVoltage(vPU)
 
 
@@ -116,7 +111,7 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     #        Error Flagging Section - Correlation Coefficient Analysis
 
     # Calculate CC Matrix
-    ccMatrix,noVotesIndex,noVotesIDs = M2TUtils.CC_EnsMedian(vDV,windowSize=384,custID=custIDInput)
+    ccMatrix = M2TUtils.PairingCorrelation(vDV, custIDInput)
 
     # The function CC_EnsMedian takes the median CC across windows in the dataset. 
     # This is mainly done to deal with the issue of missing measurements in the dataset
@@ -124,7 +119,7 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
 
 
     # Do a sweep of possible CC Thresholds and rank the flagged results
-    notMemberVector = [0.25,0.26,0.27,0.28,0.29,0.30,0.31,0.32,0.33,0.34,0.35,0.36,0.37,0.38,0.39,0.4,0.41,0.42,0.43,0.44,0.45,0.46,0.47,0.48,0.49,0.50,0.51,0.52,0.53,0.54,0.55,0.56,0.57,0.58,0.59,0.60,0.61,0.62,0.63,0.64,0.65,0.66,0.67,0.68,0.69,0.70,0.71,0.72,0.73,0.74,0.75,0.76,0.78,0.79,0.80,0.81,0.82,0.83,0.84,0.85,0.86,0.87,0.88,0.90,0.91]
+    notMemberVector = np.arange(25, 92) / 100
     allFlaggedTrans, allNumFlagged, rankedFlaggedTrans, rankedTransThresholds = M2TFuncs.RankFlaggingBySweepingThreshold(transLabelsErrors,notMemberVector,ccMatrix)
     # Plot the number of flagged transformers for all threshold values
     M2TUtils.PlotNumFlaggedTrans_ThresholdSweep(notMemberVector,allNumFlagged,transLabelsErrors,savePath=saveResultsPath)
@@ -149,9 +144,8 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     # Alternatively you could set the mse threshold manually
     #mseThreshold = 0.3
 
-    # Plot CDF for adjusted reactance distance
-    replacementValue = np.max(np.max(xDist))
-    xDistAdjusted = M2TFuncs.AdjustDistFromThreshold(mseMatrix,xDist,mseThreshold, replacementValue)
+    # Rejected pairs must remain outside the physical reactance threshold even on short services.
+    xDistAdjusted = M2TFuncs.AdjustDistFromThreshold(mseMatrix,xDist,mseThreshold, np.inf)
 
 
     # Select a particular set of ranked results using a correlation coefficient threshold
@@ -198,7 +192,9 @@ def run( voltageData_AMI: str, realPowerData_AMI: str, reactivePowerData_AMI: st
     #print('Predicted transformer labels written to outputs_PredictedTransformerLabels.csv')
 
     df = pd.DataFrame()
-    df['Ranked Flagged Transformers'] = flaggedTrans
+    df['Ranked Flagged Transformers'] = [label for label, threshold in
+                                        zip(rankedFlaggedTrans, rankedTransThresholds)
+                                        if threshold <= notMemberThreshold]
     df.to_csv(Path(saveResultsPath,'outputs_RankedFlaggedTransformers.csv'))
     #print('Flagged and ranked transformers written to outputs_RankedFlaggedTransformers.csv')
 

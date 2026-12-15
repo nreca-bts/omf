@@ -1,0 +1,6 @@
+name,type,MW,forced_outage_pct,cost_per_MWh,fixed_cost_per_kW_yr,online_year,retire_year,duration_h,efficiency_pct,profile
+Steam unit 3,thermal,30,4,45,,1,4,,,
+Peaker 1,thermal,20,3,90,,1,8,,,
+Wind farm,wind,40,,,,2,,,,wind_pu
+Solar farm,solar,30,,,,1,,,,renewable_pu
+Battery 1,storage,20,3,,,3,,4,85,

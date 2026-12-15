@@ -9,9 +9,10 @@ import { LeafletLayer } from './leafletLayer.js';
 import { Nav } from './nav.js';
 import { SearchModal } from './searchModal.js';
 import { TopTab } from './topTab.js';
-import { ClusterControlClass } from './clusterControl.js';
-import { MultiselectControlClass } from './multiselectControl.js';
+import { ClusterControlClass, clusterByDefault, opensWithResultColoring } from './clusterControl.js';
+import { MultiselectControl } from './multiselectControl.js';
 import { ZoomControlClass } from './zoomControl.js';
+import { createUndoControl } from './undoControl.js';
 import { ColorModal } from './colorModal.js';
 
 function main() {
@@ -58,6 +59,35 @@ function main() {
  * @param {Nav} nav - a Nav instance
  * @returns {undefined}
  */
+/**
+ * - Describe the simulation engine for the top bar: the engine the model runs, or the engine the feeder was built for, and a warning
+ *   when the model does not take feeders of that format: the formats it lists, else its engine's. gModelEngine, gModelFormats and
+ *   gFeederFormat are set by the /displayMap route; other pages that load this script lack them.
+ * @returns {string}
+ */
+function getEngineLabel() {
+    const modelEngine = typeof gModelEngine === 'undefined' ? null : gModelEngine;
+    const modelFormats = typeof gModelFormats === 'undefined' || gModelFormats === null ? [] : gModelFormats;
+    const feederFormat = typeof gFeederFormat === 'undefined' ? null : gFeederFormat;
+    if (modelEngine && feederFormat) {
+        const formats = modelFormats.length ? modelFormats : [modelEngine];
+        if (!formats.includes(feederFormat)) {
+            const takes = formats.includes(modelEngine) ? `runs ${modelEngine}` : `takes ${formats.join(' or ')} feeders`;
+            return ` (model ${takes}, but this feeder is in ${feederFormat} format)`;
+        }
+        if (modelEngine !== feederFormat) {
+            return ` (model runs ${modelEngine} and converts this ${feederFormat} feeder)`;
+        }
+    }
+    if (modelEngine) {
+        return ` (${modelEngine})`;
+    }
+    if (feederFormat) {
+        return ` (${feederFormat} feeder)`;
+    }
+    return '';
+}
+
 function setupNav(controller, nav) {
     if (!(controller instanceof FeatureController)) {
         throw TypeError('The "controller" argument must be instanceof FeatureController.');
@@ -67,7 +97,7 @@ function setupNav(controller, nav) {
     }
     const header = document.getElementsByTagName('header')[0];
     if (gIsOnline) {
-        nav.topNav.setHomepageName(`"${gThisFeederName}" from ${gThisModelName}`);
+        nav.topNav.setHomepageName(`"${gThisFeederName}" from ${gThisModelName}${getEngineLabel()}`);
     } else {
         nav.topNav.setHomepageName('');
     }
@@ -92,14 +122,14 @@ function setupMap(controller, nav) {
     var esri_satellite_layer = L.esri.basemapLayer('Imagery', {
         maxZoom: maxZoom
     });
-    const mapbox_layer = L.mapboxGL({
-        attribution: "",
-        // - Odd behavior: maxboxGL will let the user keep zooming in past maxZoom, but the tiles won't change. No other layers do this
+    // - Esri street and topographic tiles stop at zoom 19; past that, Leaflet enlarges them instead of showing blank tiles
+    const esri_streets_layer = L.esri.basemapLayer('Streets', {
         maxZoom: maxZoom,
-        style: 'https://api.maptiler.com/maps/basic/style.json?key=WOwRKyy0L6AwPBuM4Ggj'
+        maxNativeZoom: 19
     });
-    const esri_topography_layer = L.esri.basemapLayer('Streets', {
-        maxZoom: maxZoom
+    const esri_topography_layer = L.esri.basemapLayer('Topographic', {
+        maxZoom: maxZoom,
+        maxNativeZoom: 19
     });
     const blank_layer = L.tileLayer('', {
         maxZoom: maxZoom
@@ -136,7 +166,7 @@ function setupMap(controller, nav) {
     });
     const baseMaps = {
         'Satellite': esri_satellite_layer,
-        'Streets': mapbox_layer,
+        'Streets': esri_streets_layer,
         'Topo': esri_topography_layer,
         'Blank': blank_layer
     };
@@ -148,10 +178,12 @@ function setupMap(controller, nav) {
     });
     LeafletLayer.control.addTo(LeafletLayer.map);
     // - I have to add the cluster control before LeafletLayer instances are created. I have no choice
+    // - 2024-09-03: the cluster control was turned off, with no reason recorded. Its toggle lost track of node layers, so a node deleted after a
+    //   toggle came back. ClusterControlClass now moves each node's LeafletLayer group instead of the markers inside it
     const clusterControl = new ClusterControlClass(controller);
-    // - 2024-09-03: disabled the cluster control
-    //LeafletLayer.map.addControl(clusterControl);
+    LeafletLayer.map.addControl(clusterControl);
     LeafletLayer.clusterControl = clusterControl;
+    LeafletLayer.map.addLayer(LeafletLayer.nodeClusterLayers);
     // - Create layers for all visible objects
     controller.observableGraph.getObservables().forEach(ob => {
         if (!ob.isConfigurationObject()) {
@@ -160,6 +192,11 @@ function setupMap(controller, nav) {
         }
     });
     LeafletLayer.map.fitBounds(LeafletLayer.nodeLayers.getBounds());
+    // - Large feeders start with nearby nodes grouped into clusters, unless the map opens colored by a result, such as the result maps that models
+    //   build with omf.solvers.geo.map_omd: a cluster would hide the colors of its nodes
+    const omd = controller.observableGraph.getObservable('omd');
+    const attachments = omd.hasProperty('attachments', 'meta') ? omd.getProperty('attachments', 'meta') : {};
+    clusterControl.setClustering(clusterByDefault(LeafletLayer.nodeLayers.getLayers().length, opensWithResultColoring(attachments)));
     // - Disable the following annoying default Leaflet keyboard shortcuts:
     //  - TODO: do a better job and stop the event(s) from propagating in text inputs instead
     document.getElementById('map').onkeydown = function(e) {
@@ -234,10 +271,6 @@ function createSearchModal(controller, nav, topTab) {
     const legendInsert = document.createElement('div');
     legendInsert.id = 'legendInsert';
     document.getElementsByTagName('main')[0].appendChild(legendInsert);
-    // - Add multiselect insert
-    const multiselectInsert = document.createElement('div');
-    multiselectInsert.id = 'multiselectInsert';
-    document.getElementsByTagName('main')[0].appendChild(multiselectInsert);
 }
 
 /**
@@ -249,8 +282,8 @@ function setupControls(controller) {
     }
     addCustomRadioControl(controller);
     addZoomControl(controller);
-    // - 2024-09-03: disabled the multiselection control
-    //addMultiselectControl(controller);
+    createUndoControl(controller, LeafletLayer.map);
+    controller.selection = new MultiselectControl(controller, LeafletLayer.map);
     addRuler();
     addGeocoding();
     // - Prevent mouse events from propagating from controls to the map
@@ -325,14 +358,6 @@ function addZoomControl(controller) {
     LeafletLayer.map.addControl(zoomControl);
 }
 
-function addMultiselectControl(controller) {
-    if (!(controller instanceof FeatureController)) {
-        throw Error('The "controller" argument must be instanceof controller.');
-    }
-    const multiselectControl = new MultiselectControlClass(controller);
-    LeafletLayer.map.addControl(multiselectControl);
-}
-
 function addRuler() {
     var options = {
         position: 'topleft',
@@ -353,23 +378,29 @@ function addRuler() {
 }
 
 function addGeocoding() {
-    const provider = new GeoSearch.OpenStreetMapProvider();
     const search = new GeoSearch.GeoSearchControl({
-        provider: provider,
+        provider: new GeoSearch.OpenStreetMapProvider(),
         position: 'topleft',
-        updateMap: false // - don't update the map because we don't like the default zoom level
-    });
-    // - Custom zoom behavior
-    LeafletLayer.map.on('geosearch/showlocation', function(e) {
-        // - The max zoom level without losing the map is 19
-        LeafletLayer.map.flyTo([e.location.y, e.location.x], 19, {duration: .3});
+        // Public Nominatim does not support search-as-you-type requests.
+        autoComplete: false,
+        searchLabel: 'Enter address and press Enter',
+        showResultListOnSubmit: true,
+        notFoundMessage: 'No locations found',
+        zoomToBounds: false,
+        zoomLevel: 19,
+        flyTo: {duration: 0.3}
     });
     LeafletLayer.map.addControl(search);
 }
 
 function createHelpMenu() {
     const anchor = document.createElement('a');
-    anchor.href = 'https://github.com/dpinney/omf/wiki/Tools-~-gridEdit';
+    // - A standalone map from omf.solvers.geo.map_omd opens from disk, where the app's /docs pages do not exist
+    if (location.protocol.startsWith('http')) {
+        anchor.href = '/docs/Other-~-gridEdit';
+    } else {
+        anchor.href = 'https://github.com/dpinney/omf2/blob/master/omf/docs/Other-~-gridEdit.md';
+    }
     anchor.textContent = 'Help';
     anchor.target = '_blank';
     const button = new IconLabelButton({text: anchor});
@@ -495,6 +526,7 @@ function createFileMenu(controller) {
     dropdownDiv.insertElement({element: getGridlabdButton(controller)});
     dropdownDiv.insertElement({element: getCymdistButton(controller)});
     dropdownDiv.insertElement({element: getOpendssButton(controller)});
+    dropdownDiv.insertElement({element: getOpendssButton(controller, true)});
     document.getElementById('menuInsert').append(dropdownDiv.div);
 }
 

@@ -1,14 +1,7 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-		<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-		<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-		<div>
-			<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-			<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-		</div>
-	{%- endmacro %}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -22,7 +15,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -49,21 +42,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Customer Information (.csv file)<span class="classic">Please see the documentation at the help link for the required format</span></label>
-				<input id="customerFile" type="file" style="display:none" onchange="handle_files(this.files,'customerData','customerFileName')">
-				<input id="customerData" name="customerData" value='{{allInputDataDict.customerData}}' type="hidden">
-				<div>
-					<label for="customerFile" class="fileButton">Choose File</label>
-					<input id="customerFileName" name="customerFileName" value="{{allInputDataDict.customerFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('customerFile', 'customerFileName', data_file_name_id='customerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Equipment Lifetime (.csv file)<span class="classic">Please see the documentation at the help link for the required format. To exclude all equipment lifetime info, upload a csv file with just headers and no column data to this field.</span></label>
-				<input id="equipLifeFile" type="file" style="display:none" onchange="handle_files(this.files,'equipLifeData','equipLifeFileName')">
-				<input id="equipLifeData" name="equipLifeData" value='{{allInputDataDict.equipLifeData}}' type="hidden">
-				<div>
-					<label for="equipLifeFile" class="fileButton">Choose File</label>
-					<input id="equipLifeFileName" name="equipLifeFileName" value="{{allInputDataDict.equipLifeFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('equipLifeFile', 'equipLifeFileName', data_file_name_id='equipLifeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Feeder Map Coloring By<span class="classic">Determines coloring of loads and equipment on the circuit.<br><br>To change coloring after running the model, go to the top right of the output map and click &quot;Edit&quot; -> &quot;Color circuit&quot;.</span></label>
@@ -144,7 +127,7 @@
 			] %}
 			{% for row in custVarList %}
 			<div class="shortInput">
-				<label class="tooltip">{{ row[0] }}<span class="classic">{{ row[1] }}</span></label>
+				<label class="tooltip">{{ row[0] }}<span class="classic">{{ row[1] | safe }}</span></label>
 			</div>
 			<div class="medInput", style="display:inline-flex; align-items:center; gap:8px;">
 				<label class="tooltip">Weight<span class="classic">Weight of each property relative to each other. To exclude a property, set this to 0.</span></label>

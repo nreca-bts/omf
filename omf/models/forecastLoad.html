@@ -1,25 +1,25 @@
+{# Saved forecastTool models, an alias of this model, have no mode and ran the peak likelihood forecast. #}
+{% set peak = allInputDataDict.get('mode', 'peakLikelihood' if allInputDataDict.modelType == 'forecastTool' else 'backtest') == 'peakLikelihood' %}
+{% set scenario = allInputDataDict.get('mode') == 'netLoad' %}
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<style>
-		table {width: 80%;margin-left:auto; margin-right:auto;}
-		td {padding:2px; text-align: center;border-top: 1px solid #ccc;}
-		th {padding:2px; text-align: center}
-	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	{% if peak %}<script src="{{pathPrefix}}/static/vendor/highcharts/4.2.7/highcharts-more.src.js"></script>{% endif %}
 </head>
-<body onload="hideProphet()">
+<body>
 	{{ omfModelTitle }}
 	<p class="reportTitle">Model Input</p>
 	<div id="input" class="content">
-		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
 			<!-- Required Inputs -->
 			<div class="shortInput">
 				<label>Model Type <a href="/docs/Models-~-forecastLoad" target="_blank">Help?</a></label>
-				<input type="text" id="modelType" name="modelType" value="{{allInputDataDict.modelType}}" value="{{modelName}}" readonly/>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -33,273 +33,325 @@
 				<label>Run Time</label>
 				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
+			<div class="shortInput">
+				<label class="tooltip">Mode<span class="classic">Backtest compares several day-ahead forecasting methods with the actual load over your history. Peak Likelihood forecasts the three days after your history with neural networks and compares tomorrow’s peak with the month so far and any later forecast days in the same month. Net Load Scenarios compares annual growth, other load changes and solar generation hour by hour.</span></label>
+				<select id="mode" name="mode" onchange="showMode()">
+					<option value="backtest">Backtest</option>
+					<option value="netLoad" {% if scenario %}selected{% endif %}>Net Load Scenarios</option>
+					<option value="peakLikelihood" {% if peak %}selected{% endif %}>Peak Likelihood</option>
+				</select>
+			</div>
 			<!-- Model Specific Inputs -->
-			<div class="wideInput">
-				<p class="inputSectionHeader">Simulation Specs</p>
-			</div>
-			<hr>
-			<div class="shortInput">
-				<label class="tooltip">Demand and Temp Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandTempFile" type="file" style="display:none" onchange="handle_files(this.files,'demandTemp','fileName')">
-				<input id="demandTemp" name="demandTemp" value="{{allInputDataDict.demandTemp}}" type="hidden">
-				<div>
-					<label for="demandTempFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
+			{# Inputs that a saved model of the other mode lacks get a new model's defaults, so it can switch modes. #}
+			<div class="backtest">
+				<div class="wideInput">
+					<p class="inputSectionHeader">Simulation Specs</p>
+				</div>
+				<hr>
+				<div class="shortInput">
+					<label class="tooltip">Demand and Temp Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+					{{ file_chooser('demandTempFile', 'fileName', data_file_name_id='demandTempDataFileName', accept='.csv') }}
+				</div>
+				<div class="shortInput">
+					<label class="tooltip">Neural Net Long-Term Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+					{{ file_chooser('nnFile', 'nnFileName', data_file_name_id='nnDataFileName', accept='.csv') }}
+				</div>
+				<div class="shortInput">
+					<label>Number of partitions for Prophet training<span class="classic">If 0 then don't run prophet. Otherwise this is the number of hours ahead the forecast will be for (up to 24).</span></label>
+					<input type="number" id="prophet" name="prophet" value="{{allInputDataDict.prophet|default(0)}}" min=0 max=24 required="required">
+				</div>
+				<div class="shortInput">
+					<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Simulation Start Date (YYYY-MM-DD)</span></label>
+					<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate|default('2002-01-01')}}" pattern="^\d\d\d\d-\d\d-\d\d$" required="required">
+				</div>
+				<div class="shortInput">
+					<label class="tooltip">ML Specifications (.json file, optional)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+					{{ file_chooser('katSpecFile', 'katSpecFileName', data_file_name_id='katSpecDataFileName', accept='.json') }}
+				</div>
+				<div class="wideInput">
+					<p class="inputSectionHeader">Exponential Forecast Specs</p>
+				</div>
+				<hr>
+				<div class="shortInput">
+					<label>Alpha</label>
+					<input type="text" id="alpha" name="alpha" value="{{allInputDataDict.alpha|default(0.95)}}" required="required">
+				</div>
+				<div class="shortInput">
+					<label>Beta</label>
+					<input type="text" id="beta" name="beta" value="{{allInputDataDict.beta|default(0.05)}}" required="required">
+				</div>
+				<div class="wideInput">
+					<p class="inputSectionHeader">Rolling Forecast Specs</p>
+				</div>
+				<hr>
+				<div class="shortInput">
+					<label>Lower Bound</label>
+					<input type="text" id="lowBound" name="lowBound" value="{{allInputDataDict.lowBound|default(0.95)}}" required="required">
+				</div>
+				<div class="shortInput">
+					<label>Upper Bound</label>
+					<input type="text" id="upBound" name="upBound" value="{{allInputDataDict.upBound|default(1.05)}}" required="required">
+				</div>
+				<div class="shortInput">
+					<label>Rolling Window (number of weeks)</label>
+					<input type="number" min="2" step="1" id="rollingWindow" name="rollingWindow" value="{{allInputDataDict.rollingWindow|default(4)}}" required="required">
 				</div>
 			</div>
-			<div class="shortInput">
-				<label class="tooltip">Neural Net Long-Term Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="nnFile" type="file" style="display:none" onchange="handle_files(this.files,'nn','fileName')">
-				<input id="nn" name="nn" value="{{allInputDataDict.nn}}" type="hidden">
-				<div>
-					<label for="nnFile" class="fileButton">Choose File</label>
-					<input id="nnFileName" name="nnFileName" value="{{allInputDataDict.nnFileName}}" value='' readonly class="uploadFileName">
+			<div class="peakLikelihood">
+				<div class="wideInput">
+					<p class="inputSectionHeader">Peak Likelihood Specs</p>
 				</div>
-			</div>
-			<div class="shortInput">
-				<label>Number of partitions for Prophet training<span class="classic">If 0 then don't run prophet. Otherwise this is the number of hours ahead the forecast will be for (up to 24).</span></label>
-				<input type="number" id="prophet" name="prophet" value="{{allInputDataDict.prophet}}" min=0 max=24 required="required">
-			</div>
-			<div class="shortInput">
-				<label class="tooltip">Simulation Start Date (YYYY-MM-DD)<span class="classic">Simulation Start Date (YYYY-MM-DD)</span></label>
-				<input type="text" id="simStartDate" name="simStartDate" value="{{allInputDataDict.simStartDate}}" pattern="^\d\d\d\d-\d\d-\d\d$" required="required">
-			</div>
-			<div class="shortInput">
-				<label class="tooltip">ML Specifications (.json file, optional)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="katSpecFile" type="file" style="display:none" onchange="handle_files(this.files,'katSpec','katSpecFileName')">
-				<input id="katSpec" name="katSpec" value="{{allInputDataDict.katSpec}}" type="hidden">
-				<div>
-					<label for="katSpecFile" class="fileButton">Choose File</label>
-					<input id="katSpecFileName" name="katSpecFileName" value="{{allInputDataDict.katSpecFileName}}" value='' readonly class="uploadFileName">
+				<hr>
+				<div class="shortInput">
+					<label class="tooltip">Historical Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+					{{ file_chooser('histCurveFile', 'histFileName', data_file_name_id='histCurveDataFileName', accept='.csv') }}
 				</div>
+				<div class="shortInput">
+					<label class="tooltip">Weather Forecast (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
+					{{ file_chooser('tempCurveFile', 'tempFileName', data_file_name_id='tempCurveDataFileName', accept='.csv') }}
+				</div>
+				<div class="shortInput">
+					<label class="tooltip">Epochs<span class="classic">How many times the training iterates over the history when New Model? is True. Approximately 1 minute per 10 epochs.</span></label>
+					<input type="text" id="epochs" name="epochs" value="{{allInputDataDict.epochs|default('20')}}">
+				</div>
+				<div class="shortInput">
+					<label class="tooltip">New Model?<span class="classic">Would you like to run new neural net models (True) or use the model loaded?</span></label>
+					<select id="newModel" name="newModel">
+						<option value="True" {{ 'selected' if allInputDataDict.newModel == 'True' }}>True</option>
+						<option value="False" {{ 'selected' if allInputDataDict.newModel != 'True' }}>False</option>
+					</select>
+				</div>
+				{% for day in ['one', 'two', 'three'] %}
+				<div class="shortInput">
+					<label class="tooltip">{{day|capitalize}}-day model upload<span class="classic">.h5 file of neural network</span></label>
+					{{ file_chooser(day ~ '_modelFile', day ~ '_day_model_filename', data_file_name_id=day ~ '_day_modelDataFileName', accept='.h5') }}
+				</div>
+				{% endfor %}
 			</div>
-			<div class="wideInput">
-				<p class="inputSectionHeader">Exponential Forecast Specs</p>
+			<div class="netLoad">
+				<div class="wideInput">
+					<p class="inputSectionHeader">Long-term net load</p>
+					<p style="margin-top:10px; line-height:1.4">Start with one year of hourly demand, PV and load change profiles. Each year after year 0 adds the same PV and load increments. Enter a negative load change for efficiency savings.</p>
+				</div>
+				<hr>
+				<div class="shortInput">
+					<label class="tooltip">Hourly profiles (.csv)<span class="classic">Use hour,load_kW,pv_pu,change_pu as the header. Supply hours 1–8760, demand in kW and both fractions from 0 to 1. The example uses illustrative solar and evening loads.</span></label>
+					{{ file_chooser('scenarioProfilesFile', 'scenarioProfilesFileName', data_file_name_id='scenarioProfilesDataFileName', accept='.csv') }}
+				</div>
+				{% for key, label, example in [('scenarioYears', 'Planning years (1–50)', 10), ('annualGrowthPct', 'Annual demand growth (%)', 1.5), ('annualPvKW', 'PV added each year (kW)', 500), ('annualChangeKW', 'Other load change per year (kW)', 200)] %}
+				<div class="shortInput">
+					<label for="{{key}}">{{label}}</label>
+					<input type="number" id="{{key}}" name="{{key}}" value="{{allInputDataDict.get(key, example)}}" required
+						{% if key == 'scenarioYears' %}min="1" max="50" step="1"{% else %}step="any"{% endif %}
+						{% if key == 'annualGrowthPct' %}min="-100"{% elif key == 'annualPvKW' %}min="0"{% endif %}>
+				</div>
+				{% endfor %}
 			</div>
-			<hr>
-			<div class="shortInput   ">
-				<label>Alpha</label>
-				<input type="text" id="alpha" name="alpha" value="{{allInputDataDict.alpha}}" required="required">
-			</div>
-			<div class="shortInput   ">
-				<label>Beta</label>
-				<input type="text" id="beta" name="beta" value="{{allInputDataDict.beta}}" required="required">
-			</div>
-			<div class="wideInput">
-				<p class="inputSectionHeader">Rolling Forecast Specs</p>
-			</div>
-			<hr>
-			<div class="shortInput   ">
-				<label>Lower Bound</label>
-				<input type="text" id="lowBound" name="lowBound" value="{{allInputDataDict.lowBound}}" required="required">
-			</div>
-			<div class="shortInput   ">
-				<label>Upper Bound</label>
-				<input type="text" id="upBound" name="upBound" value="{{allInputDataDict.upBound}}" required="required">
-			</div>
-			<div class="shortInput   ">
-				<label>Rolling Window (number of weeks)</label>
-				<input type="text" id="rollingWindow" name="rollingWindow" value="{{allInputDataDict.rollingWindow}}" pattern="[1-9][0-9]{0,8}" required="required">
-			</div>
+			<script type="text/javascript">
+				function showMode() {
+					const mode = gebi('mode').value
+					for (const section of ['backtest', 'peakLikelihood', 'netLoad']) {
+						showInputs('.' + section, mode === section)
+						// A hidden numeric input can also fail min, max or step validation.
+						document.querySelectorAll('.' + section + ' input[type=number]').forEach(input => {
+							input.readOnly = mode !== section
+						})
+					}
+				}
+				showMode()
+			</script>
 			{{ omfModelButtons }}
 		</form>
 	</div>
 	{{ omfRunDebugBlock }}
-	{% if modelStatus == 'finished' %}
-	<p class="reportTitle" style="page-break-before:always">Neural Network Forecast</p>	
-	<div id="kevinPlot" class="tightContent">
+	{% if modelStatus == 'finished' and scenario %}
+	{% set years = allOutputDataDict.netLoadScenarios %}
+	<p class="reportTitle">Annual peak demand</p>
+	<div class="tightContent">
+		<div id="scenarioPeaks"></div>
+		<a id="netLoadDownload" style="display:inline-block; margin:8px 14px 14px" download="netLoadYear{{years[-1].year}}.csv">Download hourly net load for year {{years[-1].year}} (kW, CSV)</a>
+		<script>
+			const years = allOutputData.netLoadScenarios
+			const netCSV = new Blob([allOutputData.finalYearNetKW.join('\n') + '\n'], {type: 'text/csv'})
+			gebi('netLoadDownload').href = URL.createObjectURL(netCSV)
+			new Highcharts.Chart({
+				chart: {renderTo: 'scenarioPeaks', height: 330},
+				plotOptions: {series: {animation: false}},
+				title: {text: null}, credits: {enabled: false},
+				xAxis: {title: {text: 'Planning year'}, allowDecimals: false},
+				yAxis: {title: {text: 'Peak demand (kW)'}},
+				tooltip: {shared: true, valueDecimals: 1, valueSuffix: ' kW'},
+				series: [
+					{name: 'Growth alone', data: years.map(y => y.referencePeakKW), color: '#555555', dashStyle: 'Dash'},
+					{name: 'With other load changes', data: years.map(y => y.grossPeakKW), color: '#195a91'},
+					{name: 'Net of PV', data: years.map(y => y.netPeakKW), color: '#24804b'}
+				]
+			})
+		</script>
+	</div>
+	<style>
+		.scenarioTable {width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums}
+		.scenarioTable th, .scenarioTable td {padding: 7px; text-align: right; border-bottom: 1px solid #ddd}
+		.scenarioTable thead {background: #eef4f2}
+		.scenarioTable tr {break-inside: avoid}
+	</style>
+	<p class="reportTitle">Peak timing and coincident power (kW)</p>
+	<div class="content detailsContainer">
+		<p>Gross demand includes growth and other load changes. PV can move the net peak to another hour, so the peak reduction can differ from PV output at the net peak.</p>
+		<table class="scenarioTable">
+			<thead><tr><th>Year</th><th>Gross peak</th><th>Net peak</th><th>Net peak time</th><th>Other change<br>at net peak</th><th>PV at<br>net peak</th><th>Peak reduction</th></tr></thead>
+			<tbody>{% for row in years %}
+				<tr><th scope="row">{{row.year}}</th><td>{{"{:,.2f}".format(row.grossPeakKW)}}</td><td>{{"{:,.2f}".format(row.netPeakKW)}}</td><td>{{row.netPeakTime}}</td>
+				{% for key in ['changeAtPeakKW', 'pvAtPeakKW', 'peakReductionKW'] %}<td>{{"{:,.2f}".format(row[key])}}</td>{% endfor %}</tr>
+			{% endfor %}</tbody>
+		</table>
+	</div>
+	<p class="reportTitle">Annual energy (MWh)</p>
+	<div class="content detailsContainer">
+		<table class="scenarioTable">
+			<thead><tr><th>Year</th><th>Growth alone</th><th>Other change</th><th>Gross load</th><th>PV output</th><th>Net load</th><th>Exports</th></tr></thead>
+			<tbody>{% for row in years %}
+				<tr><th scope="row">{{row.year}}</th>
+				{% for key in ['referenceMWh', 'changeMWh', 'grossMWh', 'pvMWh', 'netMWh', 'exportMWh'] %}<td>{{"{:,.2f}".format(row[key])}}</td>{% endfor %}</tr>
+			{% endfor %}</tbody>
+		</table>
+	</div>
+	{{ rawOutputFiles }}
+	{% elif modelStatus == 'finished' and peak %}
+	<p class="reportTitle" style="page-break-before:always; font-weight: bold; text-align: center;">Showing predictions starting {{allOutputDataDict.forecast_start}}</p>
+	<p class="reportTitle" style="page-break-before:always;">Load forecast</p>
+	<div class="tightContent">
+		<div id="loadPredictions"></div>
+		<script>
+			// These are fixed 24-hour days. Local daylight saving changes must not shift them.
+			// Older results store a display date rather than an ISO date.
+			const month = allOutputData.month_start
+			const monthStart = Date.parse(/^\d{4}-/.test(month) ? month : month + ' UTC')
+			Highcharts.setOptions({global:{useUTC:true}})
+			new Highcharts.Chart({"credits":{"enabled":false},
+				"plotOptions":{
+					"series":{"animation":false, "shadow":false, "pointStart":monthStart, "pointInterval":3600000},
+					"line":{"marker":{"enabled":false}},
+					"area":{"stacking":true, "lineWidth":0, "shadow":false, "marker":{"enabled":false}, "enableMouseTracking":false, "showInLegend":false}},
+				"xAxis":{"tickColor":"#D3D3D3", "lineColor":"gray", "type":"datetime", "dateTimeLabelFormats":{"month":'%b', "year":''}},
+				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto"},
+				"title":{"text":null},
+				"series":allOutputData.previous_months,
+				"chart":{"marginBottom":55, "zoomType":"x", "renderTo":"loadPredictions", "type":"area", "marginRight":20, "height":350, "width":1000},
+				"tooltip":{"valueDecimals":1},
+				"legend":{"verticalAlign":"top", "align":"top", "borderWidth":0, "x":50, "y":-10, "layout":"horizontal"}
+			}, function(chart){ const base = chart.get('transparent'); if (base) base.area.hide(); })
+		</script>
+	</div>
+	<p class="reportTitle" style="page-break-before:always">Peak forecast</p>
+	<div class="tightContent">
+		<div id="peakPredictions"></div>
+		<script>
+			new Highcharts.Chart({"credits":{"enabled":false},
+				"xAxis":{"tickColor":"#D3D3D3", "lineColor":"gray", "categories":["historical distribution", "highest peak this month", "tomorrow's predicted peak", "2-day predicted peak", "3-day predicted peak"]},
+				"yAxis":{"title":{"text":"Power (kW)", "style":{"color":"gray"}}, "minorTickColor":"gray", "minorTickInterval":"auto"},
+				"title":{"text":null},
+				"series":[
+					{"name":"peak forecast", "color":'grey', "type":'column', "data":allOutputData.predicted_peak},
+					{"name":'peak uncertainty', "type":'errorbar', "data":allOutputData.predicted_peak_limits}],
+				"chart":{"marginBottom":35, "zoomType":"x", "renderTo":"peakPredictions", "marginRight":20, "height":350, "width":1000},
+				"tooltip":{"valueDecimals":1},
+				"legend":{"verticalAlign":"top", "align":"top", "borderWidth":0, "x":50, "y":-10, "layout":"horizontal"}})
+		</script>
+	</div>
+	<div class="content detailsContainer" style="margin-top:0px">
+		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">{{allOutputDataDict.peak_percent_chance}}% chance that tomorrow sets a new peak for the month through {{allOutputDataDict.peak_comparison_end|default("the forecast window")}}.</p>
+	</div>
+	<div class="content detailsContainer" style="margin-top:0px">
+		<p class="reportTitle" style="page-break-before:always; margin-top: 0px; text-align: center;">Tomorrow's forecast exceeds {{allOutputDataDict.quantile}}% of historical daily peaks for this month.</p>
+	</div>
+	<p class="reportTitle" style="page-break-before:always">Mean Absolute Percentage Error (MAPE)</p>
+	<div class="content detailsContainer" style="margin-top:0px">
+		<table style="width: 100%">
+			<tr style="font-weight: bold;">
+				<td style="border-bottom: 1px solid black; border-right: 1px solid black;"></td>
+				{% for column in ['1-Day Forecast', '2-Day Forecast', '3-Day Forecast'] %}<td style="border-bottom: 1px solid black">{{column}}</td>{% endfor %}
+			</tr>
+			{% for row in ['Train', 'Test'] %}
+			<tr>
+				<td style="font-weight: bold; border-right: 1px solid black; text-align: center;">{{row}}</td>
+				{% for network in ['tomorrow', 'two_day_peak', 'three_day_peak'] %}<td>{{allOutputDataDict[network ~ '_' ~ row|lower ~ '_accuracy']}}%</td>{% endfor %}
+			</tr>
+			{% endfor %}
+		</table>
+	</div>
+	<p class="reportTitle" style="page-break-before:always">Note</p>
+	<div class="content detailsContainer" style="margin-top:0px">
+		<p>To see the model's effectiveness over the course of an entire year, consider viewing <a href="javascript:post_to_url('{{pathPrefix}}/newModel/storagePeakShave/fromForecastLoad')">storagePeakShave.py</a>.</p>
+	</div>
+	{{ rawOutputFiles }}
+	{% elif modelStatus == 'finished' %}
+	<script>
+		function hourlyChart(renderTo, series, title, startDate = allOutputData.startDate) {
+			new Highcharts.Chart({"credits":{"enabled":false},
+				"plotOptions":{
+					"series":{"animation":false, "pointStart":Date.parse(startDate), "shadow":false, "pointInterval":3600000},
+					"line":{"marker":{"enabled":false}}},
+				"xAxis":{"maxZoom":108000000, "tickColor":"gray", "dateTimeLabelFormats":{"month":'%b %e'}, "type":"datetime", "lineColor":"gray"},
+				"yAxis":{"title":{"enabled":false}},
+				"title":{"text":title, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"black", "fontSize":"18px"}},
+				"series":series,
+				"chart":{"marginBottom":35, "zoomType":"x", "renderTo":renderTo, "type":"line", "marginRight":20, "height":500, "width":1000},
+				"tooltip":false,
+				"legend":{"verticalAlign":"top", "align":"top", "borderWidth":0, "x":50, "y":-10, "layout":"horizontal"}})
+		}
+		// A method's forecast in blue and the actual load in red.
+		function forecastAndActual(forecast, actual) {
+			return [{"name":"Forecasted Data (kW)", "marker":{"enabled":false}, "color":"blue", "data":forecast},
+				{"name":"Actual Data (kW)", "marker":{"enabled":false}, "color":"red", "data":actual}]
+		}
+	</script>
+	<p class="reportTitle" style="page-break-before:always">Neural Network Forecast</p>
+	<div class="tightContent">
 		<div id="kevinChart"></div>
 		<script>
-			new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"pointStart":Date.parse(allOutputData.startDate),
-							"shadow":false,
-							"pointInterval":3600000},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
-					},
-					"title":{"text": "MAPE = " + allOutputData.MAPE_nn, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"black", "fontSize":"18px"}},
-					"series":[
-						{"name":"Forecasted Data (kW)","marker":{"enabled":false},"color":"blue","data":allOutputData.neuralNet},
-						{"name":"Actual Data (kW)","marker":{"enabled":false},"color":"red","data":allOutputData.actual_nn}
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"kevinChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+			const neuralSeries = forecastAndActual(allOutputData.neuralNet, allOutputData.actual_nn)
+			if (allOutputData.timestamps_nn) {
+				for (const series of neuralSeries) {
+					series.data = series.data.map((value, i) => [allOutputData.timestamps_nn[i], value])
+				}
+			}
+			hourlyChart("kevinChart", neuralSeries, "MAPE = " + allOutputData.MAPE_nn, allOutputData.startDate_nn)
 		</script>
 	</div>
-	<p class="reportTitle" style="page-break-before:always">Doubly Exponentially Smoothed Forecast Plot</p>	
-	<div id="holtPlot" class="tightContent">
+	<p class="reportTitle" style="page-break-before:always">Doubly Exponentially Smoothed Forecast Plot</p>
+	<div class="tightContent">
 		<div id="holtChart"></div>
-		<script>
-			new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"pointStart":Date.parse(allOutputData.startDate),
-							"shadow":false,
-							"pointInterval":3600000},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
-					},
-					"title":{"text": "MAPE = " + allOutputData.MAPE_exp, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"black", "fontSize":"18px"}},
-					"series":[
-						{"name":"Forecasted Data (kW)","marker":{"enabled":false},"color":"blue","data":allOutputData.doubleExp},
-						{"name":"Actual Data (kW)","marker":{"enabled":false},"color":"red","data":allOutputData.actual}
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"holtChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
-		</script>
+		<script>hourlyChart("holtChart", forecastAndActual(allOutputData.doubleExp, allOutputData.actual), "MAPE = " + allOutputData.MAPE_exp)</script>
 	</div>
-	<p class="reportTitle" style="page-break-before:always">Hourly Day-of-Week Rolling Forecast</p>	
-	<div id="dylanPlot" class="tightContent">
+	<p class="reportTitle" style="page-break-before:always">Hourly Day-of-Week Rolling Forecast</p>
+	<div class="tightContent">
 		<div id="dylanChart"></div>
-		<script>
-			new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"pointStart":Date.parse(allOutputData.startDate),
-							"shadow":false,
-							"pointInterval":3600000},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
-					},
-					"title":{"text": "MAPE = " + allOutputData.MAPE, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"black", "fontSize":"18px"}},
-					"series":[
-						{"name":"Forecasted Data (kW)","marker":{"enabled":false},"color":"blue","data":allOutputData.forecasted},
-						{"name":"Actual Data (kW)","marker":{"enabled":false},"color":"red","data":allOutputData.actual}
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"dylanChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
-		</script>
+		<script>hourlyChart("dylanChart", forecastAndActual(allOutputData.forecasted, allOutputData.actual), "MAPE = " + allOutputData.MAPE)</script>
 	</div>
-	<p class="reportTitle" style="page-break-before:always">Daily Peak Demand Forecasted Plot</p>	
-	<div id="katPlot" class="tightContent">
+	<p class="reportTitle" style="page-break-before:always">Daily Peak Demand Forecasted Plot</p>
+	<div class="tightContent">
 		<div id="katChart"></div>
 		<script>
-			for (var i = 0; i < allOutputData.peakDemand.length; i++) { //casting these to Highcharts-friendly formats
-				v = new Date(allOutputData.peakDemand[i][0]);
-				allOutputData.peakDemand[i][0] = Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours() - 1, v.getMinutes()) 
-				allOutputData.peakDemand[i][1] = parseFloat(allOutputData.peakDemand[i][1]);
-			}
-			new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"shadow":false},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
-					},
-					"title":{"text":undefined},
-					"series":[
-						{"name":"Actual Data (kW)",
-							"marker":{"enabled":false},
-							"color":"red",
-							"data":allOutputData.actual,
-							"type": "line",
-							"pointStart": Date.parse(allOutputData.startDate),
-							"pointInterval": 1000*60*60},
-						{"name":"Predicted Peaks (kW)",
-							"color":"blue",
-							"data":allOutputData.peakDemand,
-							"type": "scatter"}
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"katChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+			// Plot the same hourly clock as the input series, regardless of browser timezone.
+			const predictedPeaks = allOutputData.peakDemand.map(([time, load]) =>
+				[Date.parse(time + 'Z'), Number(load)])
+			hourlyChart("katChart", [{"name":"Actual Data (kW)", "marker":{"enabled":false}, "color":"red", "data":allOutputData.actual},
+				{"name":"Predicted Peaks (kW)", "color":"blue", "data":predictedPeaks, "type":"scatter"}])
 		</script>
 	</div>
-	<p class="reportTitle prophetPlot" style="page-break-before:always">Prophet Forecasted Plot</p>
-		<script>
-			function hideProphet() {
-				if(!("prophet" in allOutputData)) {
-					$(".prophetPlot").css("display","none");
-				}
-			}
-		</script>
-	<div id="prophetPlot" class="prophetPlot tightContent">
+	{% if 'prophet' in allOutputDataDict %}
+	<p class="reportTitle" style="page-break-before:always">Prophet Forecasted Plot</p>
+	<div class="tightContent">
 		<div id="prophetChart"></div>
 		<script>
-			if("prophet" in allOutputData){
-				for (var i = allOutputData.prophet.length; i < allOutputData.actual.length; i++) {
-					allOutputData.prophet.unshift(null)
-				}
+			for (var i = allOutputData.prophet.length; i < allOutputData.actual.length; i++) {
+				allOutputData.prophet.unshift(null)
 			}
-			new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{
-						"series":{
-							"animation":false,
-							"pointStart":Date.parse(allOutputData.startDate),
-							"shadow":false,
-							"pointInterval":3600000},
-						"line":{"marker":{"enabled":false}}},
-					"xAxis":{
-						"maxZoom":108000000,
-						"tickColor":"gray",
-						"dateTimeLabelFormats":{
-							"month": '%b %e'
-						},
-						"type":"datetime",
-						"lineColor":"gray"
-					},
-					"yAxis":{
-						"title":{"enabled":false},// "title":{"text":"Unit","style":{"color":"gray"}},
-					},
-					"title":{"text": undefined, "verticalAlign":"bottom", "align":"right", "y":-400, "x":-150, "style":{"color":"black", "fontSize":"18px"}},
-					"series":[
-						{"name":"Forecasted Data (kW)","marker":{"enabled":false},"color":"blue","data":allOutputData.prophet},
-						{"name":"Actual Data (kW)","marker":{"enabled":false},"color":"red","data":allOutputData.actual}
-					],
-					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"prophetChart","type":"line","marginRight":20, "height":500,"width":1000},
-					"tooltip":false,
-					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
+			hourlyChart("prophetChart", forecastAndActual(allOutputData.prophet, allOutputData.actual))
 		</script>
 	</div>
+	{% endif %}
 	{{ rawOutputFiles }}
 	{% endif %}
 </body>

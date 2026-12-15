@@ -1,30 +1,24 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Include Highcharts -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 	<!-- Include Plotly -->
-	<!-- onload function ensures plotly is loaded to display graphs -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script> 
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
 			Plotly.newPlot(graphTitle, JSON.parse(graphData), JSON.parse(graphLayout) || {} )
 		}
 	</script>
-	<!-- Add Plotly plots -->
+	<!-- Add Plotly plots, which exist only once the model has run -->
+	{% if allOutputDataDict %}
 	<script type="text/javascript">	
 		$(window).on('pageshow',function(){
 			plotGraph('newDemandData', allOutputData['newDemandData'], allOutputData['newDemandLayout'] );
 			plotGraph('derOverviewData', allOutputData['derOverviewData'], allOutputData['derOverviewLayout'] );
 		});
 	</script>
-
-	<!-- Continue adding Plotly plots -->
-	<script type="text/javascript">	
-		$(window).on('pageshow',function(){
-			plotGraph('resiliencePlotly', allOutputData['resilienceData'], allOutputData['resilienceLayout']);
-			plotGraph('resilienceProbPlotly', allOutputData['resilienceProbData'], allOutputData['resilienceProbLayout']);
-	});
-	</script>
+	{% endif %}
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -39,7 +33,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}"pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -61,37 +55,8 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="demandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'demandCurve','fileName')">
-				<input id="demandCurve" name="demandCurve" value="{{allInputDataDict.demandCurve}}" type="hidden">
-				<div>
-					<label for="demandCurveFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
 			</div>
-
-			<!--Very basic implementation of consumer demand info
-			<div class="shortInput">
-				<label class="tooltip">Consumer Demand Curve (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="consumerDemandCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'consumerDemandCurve','consumerDemandFileName')">
-				<input id="consumerDemandCurve" name="consumerDemandCurve" value="{{allInputDataDict.consumerDemandCurve}}" type="hidden">
-				<div>
-					<label for="consumerDemandCurveFile" class="fileButton">Choose File</label>
-					<input id="consumerDemandFileName" name="demandFileName" value="{{allInputDataDict.consumerDemandFileName}}" value='' readonly class="uploadFileName">
-				</div>
-			</div>
-			-->
-
-			<!-- Keeping in case we want to reintroduce temperature later
-			<div class="shortInput">
-				<label class="tooltip">Temperature Curve in &degF (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example temperature file.</span></label>
-				<input id="temperatureCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'temperatureCurve','temperatureFileName')">
-				<input id="temperatureCurve" name="temperatureCurve" value="{{allInputDataDict.temperatureCurve}}" type="hidden">
-				<div>
-					<label for="temperatureCurveFile" class="fileButton">Choose File</label>
-					<input id="temperatureFileName" name="temperatureFileName" value="{{allInputDataDict.temperatureFileName}}" value='' readonly class="uploadFileName">
-				</div>
-			</div>
-			-->
 			<div class="shortInput">
 				<label class="tooltip">Year<span class="classic">Specify the year that corresponds with the Demand Curve.</span></label>
 				<input type="text" id="year" name="year" value="{{allInputDataDict.year}}" pattern="^\d{4}$" required="required"/>
@@ -102,11 +67,11 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Specify the longitude of the load/grid.</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Use the user-provided random numbers?<span class="classic">If 'Yes' model will use all user-provided inputs for the Random Seeds (GEN). If 'No' the model will generate all numbers needed and save them in the model outputs. Please see the documentation at the help link for more information.</span></label>
@@ -123,38 +88,23 @@
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
 				<label class="tooltip">Use Wholesale Energy & Demand Rate Structure (.json) file?<span class="classic">If checked, the model will use only the (.json) Wholesale Energy Rate Structure file in lieu of the two optional (.csv) inputs: Wholesale Energy Rate Curve and Monthly Demand Charges.</span></label>
-				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool %} checked {% endif %}/>
+				<input type="checkbox" id="useWholesaleJSONBool" name="useWholesaleJSONBool" {% if allInputDataDict.useWholesaleJSONBool|string|trim|lower in ['true','on','yes','1'] %} checked {% endif %}/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wholesale Energy & Demand Rate Structure (.json file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate structure.</span></label>
-				<input id="wholesaleRateStructureFile" type="file" style="display:none" onchange="handle_files(this.files,'wholesaleRateStructure','wholesaleRateStructureFileName')">
-				<input id="wholesaleRateStructure" name="wholesaleRateStructure" value="{{allInputDataDict.wholesaleRateStructure}}" type="hidden">
-				<div>
-					<label for="wholesaleRateStructureFile" class="fileButton">Choose File</label>
-					<input id="wholesaleRateStructureFileName" name="wholesaleRateStructureFileName" value="{{allInputDataDict.wholesaleRateStructureFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('wholesaleRateStructureFile', 'wholesaleRateStructureFileName', data_file_name_id='wholesaleRateStructureDataFileName', accept='.json') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Wholesale Energy Rate Curve (.csv file)<span class="classic">Please see the documentation at the help link for the required format and an example wholesale energy rate curve.</span></label>
-				<input id="wholesaleRateCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'wholesaleRateCurve','wholesaleRateCurveFileName')">
-				<input id="wholesaleRateCurve" name="wholesaleRateCurve" value="{{allInputDataDict.wholesaleRateCurve}}" type="hidden">
-				<div>
-					<label for="wholesaleRateCurveFile" class="fileButton">Choose File</label>
-					<input id="wholesaleRateCurveFileName" name="wholesaleRateCurveFileName" value="{{allInputDataDict.wholesaleRateCurveFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('wholesaleRateCurveFile', 'wholesaleRateCurveFileName', data_file_name_id='wholesaleRateCurveDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">(Optional) Monthly Demand Charges (.csv file)<span class="classic">A CSV file containing the monthly demand charges ($/kW) that the utility pays to the service provider for the full year (total of 12).</span></label>
-				<input id="monthlyDemandChargesFile" type="file" style="display:none" onchange="handle_files(this.files,'monthlyDemandCharges','monthlyDemandChargesFileName')">
-				<input id="monthlyDemandCharges" name="monthlyDemandCharges" value="{{allInputDataDict.monthlyDemandCharges}}" type="hidden">
-				<div>
-					<label for="monthlyDemandChargesFile" class="fileButton">Choose File</label>
-					<input id="monthlyDemandChargesFileName" name="monthlyDemandChargesFileName" value="{{allInputDataDict.monthlyDemandChargesFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				{{ file_chooser('monthlyDemandChargesFile', 'monthlyDemandChargesFileName', data_file_name_id='monthlyDemandChargesDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Financial Projection Length (years)<span class="classic">Number of years to project out estimated savings. Must be between 1 and 75 years.</span></label>
-				<input type="text" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" step="1" min="1" max="75" required="required">
+				<input type="number" id="projectionLength" name="projectionLength" value="{{allInputDataDict.projectionLength}}" step="1" min="1" max="75" required="required">
 			</div>
 			<!-- 
 			<div class="shortInput">
@@ -164,7 +114,7 @@
 			-->
 			<div class="shortInput">
 				<label class="tooltip">Discount Rate (%)<span class="classic">Discount rate used in financial analysis.</span></label>
-				<input type="text" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" pattern="[1-9][0-9]{0,2}" required="required">
+				<input type="number" id="discountRate" name="discountRate" value="{{allInputDataDict.discountRate}}" min="0" step="any" required="required">
 			</div>
 
 			<!-- WTE Financial Inputs -->
@@ -215,11 +165,11 @@
 			</div>
 		-->
 			<div class="shortInput">
-				<label class="tooltip">Compensation - Per Dispatch/Event ($)<span class="classic">foobar</span></label>
+				<label class="tooltip">Compensation - Per Dispatch/Event ($)<span class="classic">Payment per hour of positive generator output.</span></label>
 				<input type="text" id="compensation_perEvent" name="compensation_perEvent" value="{{allInputDataDict.compensation_perEvent}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Energy Compensation Rate ($/kWh)<span class="classic">foobar</span></label>
+				<label class="tooltip">Energy Compensation Rate ($/kWh)<span class="classic">Payment per kWh the generator supplies to the load.</span></label>
 				<input type="text" id="compensation_rateEnergy" name="compensation_rateEnergy" value="{{allInputDataDict.compensation_rateEnergy}}" pattern="^\d+\.?\d*?$" required="required"/>
 			</div>
 			<!--
@@ -297,15 +247,6 @@
 				</div>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Changes in Feedstock Component Ratios Over Time (.csv file)<span class="classic">foobar</span></label>
-				<input id="foobar" type="file" style="display:none" onchange="handle_files(this.files,'foobar','foobar')">
-				<input id="foobar" name="foobar" value="foobar" type="hidden">
-				<div>
-					<label for="foobar" class="fileButton">Choose File</label>
-					<input id="foobar" name="foobar" value="foobar" value='' readonly class="uploadFileName">
-				</div>
-			</div>
-			<div class="shortInput">
 				<label class="tooltip">Pre-Processing Features<span class="classic">foobar</span></label>
 				<select id="foobar" name="foobar" value="" multiple>
 					<option value='Autoclaving'>Autoclaving</option>
@@ -315,13 +256,8 @@
 			</div>
 			-->
 			<div class="shortInput">
-				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">Please see the documentation at the green 'Help?' link above for the required format and an example file.</span></label>
-				<input id="gasProductionCurveFile" type="file" style="display:none" onchange="handle_files(this.files,'gasProductionCurve','fileName')">
-				<input id="gasProductionCurve" name="gasProductionCurve" value="{{allInputDataDict.gasProductionCurve}}" type="hidden">
-				<div>
-					<label for="gasProductionCurveFile" class="fileButton">Choose File</label>
-					<input id="gasProductionFileName" name="gasProductionFileName" value="{{allInputDataDict.gasProductionFileName}}" value='' readonly class="uploadFileName">
-				</div>
+				<label class="tooltip">Gas Production Curve (cubic ft/hr) (.csv file)<span class="classic">The sum of 8,760 hourly values supplies the annual fuel budget. Dispatch assumes stored gas can be used at any time during the year.</span></label>
+				{{ file_chooser('gasProductionCurveFile', 'gasProductionFileName', data_file_name_id='gasProductionCurveDataFileName', accept='.csv') }}
 			</div>
 
 			<!-- Conversion Inputs -->
@@ -330,23 +266,15 @@
 			</div>
 			<hr style="border-style: solid; border-color: #196b12; margin-top: 10px;">
 			<div class="shortInput">
-				<label class="tooltip">Conversion Type<span class="classic">Type of WTE conversion used.</span></label>
-				<select id="conversion_type" onchange="loadDefaultParameters()" name="conversion_type">
-				<script type="text/javascript">
-					function loadDefaultParameters(){
-						var x = gebi('conversion_type').value;
-						if (x == 1){ // Anaerobic Digestion (Biogas Product)
-							gebi('fuel_cost').value = '0.00386'; // units: $/cubic ft
-							gebi('fuel_avail').value = '1000'; // units: cubic ft
-						} else if (x == 2){ // Plasma Gasification (Syngas Product)
-							gebi('fuel_cost').value = '2.70'; // units: $/gal
-							gebi('fuel_avail').value = '1000'; // units: gallons
-						}
-					}
-				</script>
+				<label class="tooltip">Conversion Type<span class="classic">Records the conversion process. Both options use the same generic generator model.</span></label>
+				<select id="conversion_type" name="conversion_type">
 					<option value="1" {{ 'selected' if allInputDataDict.conversion_type == "1" }}>Anaerobic Digestion (Biogas Product)</option>
 					<option value="2" {{ 'selected' if allInputDataDict.conversion_type == "2" }}>Plasma Gasification (Syngas Product)</option>
 				</select>
+			</div>
+			<div class="shortInput">
+				<label for="gasHeatingValue" class="tooltip">Gas HHV (Btu/ft³)<span class="classic">Enter the higher heating value of your gas. The 600 Btu/ft³ example is for biogas. Set this value for your feedstock, especially for syngas.</span></label>
+				<input type="number" id="gasHeatingValue" name="gasHeatingValue" value="{{allInputDataDict.gasHeatingValue|default(600)}}" min="0" step="any" required="required"/>
 			</div>
 			<!--
 			<div class="shortInput">
@@ -355,8 +283,8 @@
 			</div>
 			-->
 			<div class="shortInput">
-				<label class="tooltip">Rated Generator Power Capacity (kW)<span class="classic">Specify the operating power of the generator.</span></label>
-				<input type="text" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
+				<label class="tooltip">Rated Generator Power Capacity (kW)<span class="classic">Specify the generator rating. Enter 0 kW for a grid-only comparison.</span></label>
+				<input type="number" min="0" step="any" id="existing_gen_kw" name="existing_gen_kw" value="{{allInputDataDict.existing_gen_kw}}" required="required"/>
 			</div>
 			<!--
 			<div class="shortInput">
@@ -414,7 +342,7 @@
 						newRow.insertCell().innerHTML = "<div id=\"metric\">" + name + "</div>"
 						for (i=0; i<vector.length; i++) {
 							cell = newRow.insertCell()
-							cell.innerHTML = delimitNumbers(vector[i].toFixed(0))
+							cell.innerHTML = delimitNumbers(vector[i].toFixed(2))
 						}
 					}
 				</script>
@@ -429,6 +357,10 @@
 					insertMetric("monthlySummaryTable","Energy Cost ($)", allOutputData.monthlyEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Adjusted Energy Cost ($)", allOutputData.monthlyAdjustedEnergyConsumptionCost)
 					insertMetric("monthlySummaryTable","Energy Cost Savings ($)", allOutputData.monthlyEnergyConsumptionSavings)
+					if (allOutputData.monthlyOtherTariffCharges && (allOutputData.monthlyOtherTariffCharges.some(v => v !== 0) || allOutputData.monthlyAdjustedOtherTariffCharges.some(v => v !== 0))) {
+						insertMetric("monthlySummaryTable","Fixed and Minimum Bill Charges ($)", allOutputData.monthlyOtherTariffCharges)
+						insertMetric("monthlySummaryTable","Adjusted Fixed and Minimum Bill Charges ($)", allOutputData.monthlyAdjustedOtherTariffCharges)
+					}
 					insertMetric("monthlySummaryTable","Total Cost of Service ($)", allOutputData.monthlyTotalCostService)
 					insertMetric("monthlySummaryTable","Adjusted Total Cost of Service ($)", allOutputData.monthlyTotalCostAdjustedService)
 					insertMetric("monthlySummaryTable","Total Consumer Compensation ($)", allOutputData.totalCost_paidToConsumer)
@@ -447,9 +379,9 @@
 			<div id="cashFlowChartDiv"></div>
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
+					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false,"pointStart":1},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
-					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + allOutputData.SPP.toFixed(3), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
+					"title":{"text":"NPV: $" + allOutputData.NPV.toFixed(0) + ", SPP: " + (allOutputData.SPP == null ? "No payback" : allOutputData.SPP.toFixed(3) + " years"), "verticalAlign":"top", "align":"right", "y":20, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
 						{"name":"Utility Savings", "data": allOutputData.savingsAllYears, "color": "rgb(41,94,17)"},
 						{"name":"Utility Costs", "data": allOutputData.costsAllYears, "color": "rgb(88,9,79)"},
@@ -466,12 +398,12 @@
 			<div id="cashFlowChartDiv2"></div>
 			{% if allOutputDataDict.techCheck == 0 %}
 			<script type="text/javascript">	
-				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;No DER technologies were specified or built by the model.</p>")
+				$("#cashFlowChartDiv2").html("<p>&#160;&#160;&#160;The generator supplied no energy to the load.</p>")
 			</script>
 			{% else %}
 			<script>
 				new Highcharts.Chart({"credits":{"enabled":false},
-					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"spline":{"animation":false,"shadow":false}},
+					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false,"pointStart":1},"spline":{"animation":false,"shadow":false}},
 					"xAxis":{"title":{"text":"Year After Installation","style":{"color":"gray"}},"type":"linear","tickColor":"gray","tickInterval":1,"lineColor":"gray","minorTickColor":"gray", "minorTickInterval":5},
 					"title":{"text":"", "verticalAlign":"top", "align":"right", "y":35, "x":-10, "style":{"color":"#333333", "fontSize":"12px"}},
 					"series":[
@@ -479,6 +411,8 @@
 						//{"name":"Total Utility Savings", "data": allOutputData.savingsAllYears, "color": "green"},
 						{"name":"Generator Demand Savings", "data": allOutputData.savings_peakDemand_GEN_allyears, "color": "rgba(139,195,27,1)"},
 						{"name":"Generator Consumption Savings", "data": allOutputData.savings_consumption_GEN_allyears, "color": "rgba(139,195,27,0.5)"},
+						...(allOutputData.savings_otherTariffCharges_allyears?.some(value => value !== 0)
+							? [{"name":"Change in Minimum Bill Charges","data":allOutputData.savings_otherTariffCharges_allyears}] : []),
 						//{"name":"Generator Incentives", "data": allOutputData.totalCosts_GEN_allyears, "color": "rgb(195,164,207)"},
 						{"name":"PPA Compensation", "data": allOutputData.totalCosts_GEN_allyears, "color": "rgb(195,164,207)"},
 						//{"name":"Peak Shift Savings", "data": allOutputData.timeshift_savings_allTech_allyears, "color": "rgb(152,251,152)"},

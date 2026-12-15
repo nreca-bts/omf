@@ -201,21 +201,18 @@ def empirical_voltage_statistics_model(
         exceed_hours : ndarray (N,)
             Number of hours where voltage > v_threshold for each node.
         avg_overvoltage : ndarray (N,)
-            Average overvoltage amount above the threshold for exceed hours:
-            mean(max(V - v_threshold, 0)).
-            (This is averaged over all hours, so it reflects both frequency and severity.)
+            Mean of max(V - v_threshold, 0) over finite observations.
+            Nodes with no observations have zero exceedance hours and NaN statistics.
     """
 
-    p5 = np.percentile(voltage_matrix, 5, axis=0)
-    p95 = np.percentile(voltage_matrix, 95, axis=0)
-
-    exceed_mask = voltage_matrix > v_threshold
-    exceed_hours = np.sum(exceed_mask, axis=0)
-    prob_exceed = np.mean(exceed_mask, axis=0)
-
-    # Overvoltage magnitude above threshold (0 if not exceeding)
-    overvoltage = np.maximum(voltage_matrix - v_threshold, 0.0)
-    avg_overvoltage = np.mean(overvoltage, axis=0)
+    # Match the GMM sample set at each node. Missing readings are neither
+    # violations nor evidence of normal voltage. Keep empty nodes aligned.
+    voltage = pd.DataFrame(voltage_matrix, dtype=float).replace([np.inf, -np.inf], np.nan)
+    p5, p95 = voltage.quantile([0.05, 0.95]).to_numpy()
+    exceed_hours = (voltage > v_threshold).sum().to_numpy()
+    counts = voltage.count().to_numpy()
+    prob_exceed = exceed_hours / np.where(counts > 0, counts, np.nan)
+    avg_overvoltage = (voltage - v_threshold).clip(lower=0.0).mean().to_numpy()
 
     return {
         "p5": p5,
@@ -713,18 +710,20 @@ def thermal_evaluation_metric(
     Calculate service-transformer loading summary and threshold risk metrics.
 
     Each column is one transformer and each row is one timestamp.
+    Use only finite readings for each transformer, including in its sample count.
     """
     if loading_pct_df is None or len(loading_pct_df) == 0:
         return pd.DataFrame()
 
     df = pd.DataFrame(loading_pct_df).copy()
     df = df.drop(columns=["timestep"], errors="ignore")
-    df = df.apply(pd.to_numeric, errors="coerce")
+    df = df.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     df = df.dropna(axis=1, how="all")
     if df.empty:
         return pd.DataFrame()
 
-    over_limit = df > threshold_pct
+    counts = df.count()
+    hours_over_limit = (df > threshold_pct).sum(axis=0)
     violation = (df - threshold_pct).clip(lower=0.0)
     metrics_df = pd.DataFrame({
         "mean_loading_pct": df.mean(axis=0),
@@ -734,9 +733,9 @@ def thermal_evaluation_metric(
         "max_loading_pct": df.max(axis=0),
         "min_loading_pct": df.min(axis=0),
         "std_loading_pct": df.std(axis=0),
-        "n_samples": int(df.shape[0]),
-        "hours_over_limit": over_limit.sum(axis=0),
-        "prob_over_limit": over_limit.mean(axis=0),
+        "n_samples": counts,
+        "hours_over_limit": hours_over_limit,
+        "prob_over_limit": hours_over_limit / counts,
         "avg_violation_pct": violation.mean(axis=0),
         "max_violation_pct": violation.max(axis=0),
         "p95_violation_pct": violation.quantile(0.95, axis=0),

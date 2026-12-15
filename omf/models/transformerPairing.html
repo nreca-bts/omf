@@ -1,20 +1,9 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
 	<!-- Library Imports -->
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
 
-	<!-- 
-			file_upload('fileInputID', 'userInputVoltage', 'voltageDataFileName')
-			<input> line 1: input for the actual file.
-			the name of the file the user is using/inputting in. We wanna save this for display. Originally it's set as the default.
-			This is hidden. This is the name of the file we want always = .csv name <- default naming convention 
-		-->
-	{% macro file_upload(fileInputID, userFileDisplayNameID, dataFileNameID) -%}
-    <input type="file" id="{{fileInputID}}" name="{{ allInputDataDict[dataFileNameID] }}" accept=".csv" class="fileButton" onchange="updateFileNameDisplay('{{fileInputID}}', '{{userFileDisplayNameID}}', '{{dataFileNameID}}')" style="display:none"><br>
-    <label for="{{fileInputID}}" class="fileButton">Choose File</label>
-    <input id="{{userFileDisplayNameID}}" name="{{userFileDisplayNameID}}" value="{{ allInputDataDict[userFileDisplayNameID] }}" readonly class="uploadFileName">
-    <input id="{{dataFileNameID}}" name= {{dataFileNameID}} type="hidden" value="{{ allInputDataDict[dataFileNameID] }}">
-	{% endmacro %}
 
 </head>
 <body>
@@ -28,7 +17,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required" readonly>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
 			</div>
 			<div class="shortInput ">
 				<label>Created</label>
@@ -41,22 +30,22 @@
 			{% if modelStatus == 'finished' %}
 			<div class="shortInput">
 				<label>Run Time</label>
-				<input type="text" id="runTime" name="runTime" value={{allInputDataDict.runTime}} readonly/>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
 			</div>
 			{% endif %}
 			<!-- Model Specific Inputs -->
 			<br>
 			<div class="shortInput">
 				<label class="tooltip">Voltage AMI - Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('voltageDataFile', 'userInputVoltageDisplayName', 'voltageDataFileName' )}}</div>
+				{{ file_chooser('voltageDataFile', 'userInputVoltageDisplayName', data_file_name_id='voltageDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Real Power - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('realPowerDataFile', 'userInputRealDisplayName', 'realPowerDataFileName') }}</div>
+				{{ file_chooser('realPowerDataFile', 'userInputRealDisplayName', data_file_name_id='realPowerDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput"> 
 				<label class="tooltip">Customer ID Data - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('customerIDDataFile', 'userInputCustIDDisplayName', 'customerIDDataFileName') }}</div>
+				{{ file_chooser('customerIDDataFile', 'userInputCustIDDisplayName', data_file_name_id='customerIDDataFileName', accept='.csv') }}
 			</div>
 			<br>
 			<div class="shortInput">
@@ -68,13 +57,23 @@
 			</div>
 			<br>
 			<div class="shortInput" id="customerLatLong"> 
-				<label class="tooltip">Customer Latitude & Longitutde - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('customerLatLongDataFile', 'userInputCustLatLongDisplayName', 'customerLatLongDataFileName') }}</div>
+				<label class="tooltip">Customer Coordinates - AMI Data Input File <span class="classic">File type: .csv</span></label>
+				{{ file_chooser('customerLatLongDataFile', 'userInputCustLatLongDisplayName', data_file_name_id='customerLatLongDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput" id="reactivePower"> 
 				<label class="tooltip">Reactive Power - AMI Data Input File <span class="classic">File type: .csv</span></label>
-				<div>{{ file_upload('reactivePowerDataFile', 'userInputReactiveDisplayName', 'reactivePowerDataFileName') }}</div>
+				{{ file_chooser('reactivePowerDataFile', 'userInputReactiveDisplayName', data_file_name_id='reactivePowerDataFileName', accept='.csv') }}
 			</div>	
+			<br>
+			<div class="shortInput">
+				<label class="tooltip">Current Transformer Labels<span class="classic">One row of integer labels in customer order. Required for custom AMI data.</span></label>
+				{{ file_chooser('transformerLabelsFile', 'transformerLabelsName', data_file_name_id='transformerLabelsDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Verified Labels (optional)<span class="classic">One row of verified labels in the same order, for scoring only.</span></label>
+				{{ file_chooser('verifiedLabelsFile', 'verifiedLabelsName', data_file_name_id='verifiedLabelsDataFileName', accept='.csv') }}
+			</div>
+			<p class="wideInput">For your own data, upload current transformer labels. Leave both label fields blank to run the unchanged example.</p>
 			<hr>
 			{{ omfModelButtons }}
 		</form>
@@ -85,6 +84,7 @@
 	<style>td, th {padding:7 0 5 20;text-align: left;font-size:0.8em; border: 1px solid #cccccc;} </style>
 	<div id="output">
 		<p class="reportTitle">Meter to Transformer Pairing Algorithm Results</p>
+		{% if allOutputDataDict.demoLabels %}<p>Using example transformer assignments.</p>{% endif %}
 		<div id="correlationCoefficient" class="tightContent">
 			<img id="correlationCoefficientPNG" style="width:1000px;" src="data:image/png;base64,{{allOutputDataDict.correlationCoefficientPic}}" style="border-radius:8px" />
 		</div>
@@ -100,7 +100,7 @@
 				{% for values in allOutputDataDict["customerTableValues"] %}
 				<tr>
 					{% for val in values %}
-					<td>{{ val }}</td>
+					<td>{{ val | e }}</td>
 					{% endfor %}
 				</tr>
 				{% endfor %}
@@ -119,12 +119,14 @@
 					{% for values in allOutputDataDict["improvementTableValues"] %}
 					<tr>
 						{% for val in values %}
-						<td>{{ val }}</td>
+						<td>{{ val | e }}</td>
 						{% endfor %}
 					</tr>
 					{% endfor %}
 				</table> 
 			</div>
+		{% else %}
+			<p>Upload verified labels to measure the change in grouping accuracy.</p>
 		{% endif %}
 		{{ rawOutputFiles }}
 	</div>

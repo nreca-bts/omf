@@ -1,0 +1,12 @@
+[deps]
+HiGHS = "87dc4568-4c63-4d18-b0c0-bb2238e4078b"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+PowerModelsDistribution = "d7431456-977f-11e9-2de3-97ff7677985e"
+PowerModelsONM = "25264005-a304-4053-a338-565045d392ac"
+
+[compat]
+HiGHS = "1.5.2"
+JSON = "0.21"
+PowerModelsDistribution = "0.16"
+PowerModelsONM = "~4.0"
+julia = "1.9"

@@ -2,15 +2,16 @@
 Convert feeder models between OpenDSS, GridLAB-D, and OMF tree representations.
 """
 
-# Prereq: `pip install 'git+https://github.com/NREL/ditto.git@master#egg=ditto[all]'`
+# cyme_to_dss and dss_to_gld need NREL's ditto: `pip install 'git+https://github.com/NatLabRockies/ditto.git@master#egg=ditto[all]'`
 import os
+import re
 import json
 import warnings
 import random
 import math
 import tempfile
 import networkx as nx
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 
 # Wireframe for new OMD objects:
 newFeederWireframe = {
@@ -37,16 +38,11 @@ def cyme_to_dss(cyme_dir, out_path, inter_dir=None):
 	dss_to_clean_via_save(f'{tdir}/Master.dss', out_path)
 
 def gld_to_dss(glm_path, out_path, inter_dir=None):
-	''' Converts GridLAB-D files to opendss with nrel/ditto'''
-	if inter_dir:
-		tdir = inter_dir
-	else:
-		tdir = tempfile.mkdtemp()
-	print('Ditto Conversion Dir:', tdir)
-	root = os.path.abspath(glm_path)
-	cmd = f'ditto-cli convert --from glm --input "{root}" --to opendss --output {tdir}'
-	os.system(cmd)
-	dss_to_clean_via_save(f'{tdir}/Master.dss', out_path)
+	''' Convert a GridLAB-D .glm to an OpenDSS file with gldToDss.gldTreeToDss and return its {gridlabdNodeName:
+	dssBusName} map. inter_dir is unused. '''
+	from omf.solvers.gridlabd import feeder # Imported here because feeder imports this module.
+	from omf.solvers.opendss.gldToDss import gldTreeToDss
+	return gldTreeToDss(feeder.load(glm_path)['tree'], out_path)
 
 def dss_to_gld(opendss_path, out_path, inter_dir=None):
 	''' Converts opendss files to GridLAB-D with nrel/ditto'''
@@ -187,17 +183,23 @@ def _dss_to_clean_via_save_toBeTested(dss_file, clean_out_path, add_pf_syntax=Tr
 	Updated function for OpenDSS v1.7.4 which does everything differently from earlier versions...
 	Converts raw OpenDSS circuit definition files to the *.clean.dss syntax required by OMF.
 	This version uses the opendss save functionality to better preserve dss syntax.'''
-	# Execute opendss's save command reliably on a circuit. opendssdirect fails at this.
-	import os, re, shutil, subprocess
-	dirname = os.path.dirname(dss_file)
+	import shutil, subprocess, sys
+	dirname = os.path.dirname(os.path.abspath(dss_file))
 	shutil.rmtree(f'{dirname}/SAVED_DSS', ignore_errors=True)
-	# Make a dss file that can reliably save a dang circuit.
-	contents = open(dss_file,'r').read()
-	contents += '\nsave circuit dir=SAVED_DSS'
+	with open(dss_file) as source:
+		contents = source.read()
 	with open(f'{dirname}/saver.dss','w') as saver_file:
-		saver_file.write(contents)
-	# Run that saver file.
-	subprocess.run(['opendsscmd', 'saver.dss'], cwd=dirname)
+		saver_file.write(contents + '\nsave circuit dir=SAVED_DSS\n')
+	# Keep the active circuit and working directory isolated from the rest of OMF.
+	# OpenDSSDirect is installed with OMF, whereas opendsscmd requires a separate install.
+	# Import the solver outside the study directory, which can contain uploaded files.
+	subprocess.run([sys.executable, '-c',
+		'import os, sys, opendssdirect as dss\n'
+		'os.chdir(sys.argv[1])\n'
+		'dss.Basic.AllowDOScmd(False)\n'
+		'dss.Basic.AllowEditor(False)\n'
+		'dss.Text.Command("redirect saver.dss")', dirname],
+		cwd=os.path.dirname(__file__), check=True)
 	dss_folder_path = f'{dirname}/SAVED_DSS'
 	# Get the object file paths
 	ob_files = os.listdir(f'{dss_folder_path}')
@@ -299,70 +301,105 @@ def _dss_to_clean_via_save_toBeTested(dss_file, clean_out_path, add_pf_syntax=Tr
 	with open(clean_out_path, 'w') as out_file:
 		out_file.write(clean_out)
 
+_DSS_ARGUMENT = re.compile(r"""(?:([^\s=]+?)\s*=\s*)?(\[[^\]]*\]|\([^)]*\)|"[^"]*"|'[^']*'|[^\s]+)""")
+_DSS_COMMENT = re.compile(r"""("[^"]*"|'[^']*')|!.*|(?<!\S)//.*""")
+
+def _dss_name(value):
+	"""Quote an object or terminal name as one DSS token."""
+	if any(ch.isspace() or ch == ',' for ch in value) and value[:1] not in ('"', "'"):
+		return f'"{value}"'
+	return value
+
+def _dss_command_rows(line):
+	"""Read the named parameters used by OMF, including native positional object targets."""
+	parts = line.split(None, 1)
+	command = parts[0].lower()
+	base = {'!CMD': command}
+	row = base
+	windings = []
+	positional = {
+		'new': ('object',), 'edit': ('object',), 'open': ('object', 'term', 'cond'),
+		'close': ('object', 'term', 'cond'), 'enable': ('object',), 'disable': ('object',)
+	}.get(command, ())
+	for index, match in enumerate(_DSS_ARGUMENT.finditer(parts[1] if len(parts) > 1 else '')):
+		key, value = match.groups()
+		if key is None:
+			if index >= len(positional):
+				raise ValueError(f'Expected a named OpenDSS parameter at {value!r}.')
+			key = positional[index]
+		key = key.lower()
+		# DSS identifiers are case-insensitive. Paths used by shape data can be case-sensitive.
+		if not key.endswith('file') and '=' not in value:
+			value = value.lower()
+		if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+			value = value.strip('"\'')
+		if key == 'wdg' and command in ('new', 'edit') and base.get('object', '').startswith(('transformer.', 'autotrans.', 'xfmrcode.')):
+			row = {'!CMD': 'edit', 'object': base['object']}
+			windings.append(row)
+		row[key] = value
+
+	if windings and command == 'new' and 'buses' not in base:
+		# Lift the winding bus names into the editable transformer's topology.
+		# Keep the other winding assignments in their original order as DSS edits.
+		buses = {int(row['wdg']): row['bus'] for row in windings if 'bus' in row}
+		count = int(base.get('windings', 2))
+		if len(buses) == count and all(i in buses for i in range(1, count + 1)):
+			base['buses'] = '[' + ','.join(_dss_name(buses[i]) for i in range(1, count + 1)) + ']'
+			for row in windings:
+				row.pop('bus', None)
+	if windings and command == 'edit' and len(base) == 2:
+		return windings
+	return [base, *windings]
+
+
 def dssToTree(pathToDssOrString, is_path=True):
-	''' Convert a .dss file to an in-memory, OMF-compatible 'tree' object.
-	Note that we only support a VERY specifically-formatted DSS file.'''
-	# TODO: Consider removing the handling for 'wdg=' syntax within this block, as we will not support it in an input file. 
-	# Ingest file.
+	"""Convert a single DSS file or string to an ordered list of circuit commands."""
 	if is_path:
-		with open(pathToDssOrString, 'r') as dssFile:
-			contents = dssFile.readlines()
+		with open(pathToDssOrString, encoding='utf-8-sig') as dss_file:
+			lines = dss_file.readlines()
 	else:
-		contents = pathToDssOrString.splitlines()
-	# Lowercase everything. OpenDSS is case insensitive.
-	contents = [x.lower() for x in contents]
-	# Clean up the file.
-	for i, line in enumerate(contents):
-		# Remove whitespace.
-		contents[i] = line.strip()
-		# Comment removal
-		bangLoc = line.find('!') #NOTE: we don't remove // style quotes, which is a BUG but is also a feature if it's a single line comment and it's still structured as a valid DSS object in our style.
-		if bangLoc != -1:
-			contents[i] = line[:bangLoc]
-		# Join using the tilde (~) syntax
+		lines = pathToDssOrString.splitlines()
+	commands = {}
+	previous = None
+	for number, raw in enumerate(lines, 1):
+		line = _DSS_COMMENT.sub(lambda match: match.group(1) or '', raw).strip()
+		if not line:
+			continue
 		if line.startswith('~'):
-			# Look back to find the first line with content.
-			for j in range(i - 1, 0, -1):
-				if contents[j] != '':
-					contents[j] = contents[j] + contents[i].replace('~', ' ')
-					contents[i] = ''
-					break
-	# Capture original line numbers and drop blanks
-	contents = dict([(c,x) for (c, x) in enumerate(contents) if x != ''])
-	# Lex it
-	for i, line in contents.items():
-		jpos = 0
+			if previous is None:
+				raise ValueError(f'OpenDSS continuation on line {number} has no preceding command.')
+			commands[previous] += ' ' + line[1:].lstrip()
+		else:
+			commands[number] = line
+			previous = number
+	tree = []
+	for number, line in commands.items():
 		try:
-			#HACK: only support white space separation of attributes.
-			contents[i] = line.split()
-			#HACK: only support = assignment of values.
-			ob = OrderedDict() 
-			ob['!CMD'] = contents[i][0]
-			if len(contents[i]) > 1:
-				for j in range(1, len(contents[i])):
-					jpos = j
-					k,v = contents[i][j].split('=')
-					ob[k] = v
-			contents[i] = ob
-		except:
-			raise Exception(f'Error encountered in group (space delimited) #{jpos+1} of line {i + 1}: {line}')
-		contents[i] = ob
-	return list(contents.values())
+			tree.extend(_dss_command_rows(line))
+		except ValueError as err:
+			raise ValueError(f'OpenDSS line {number}: {err}') from err
+	return tree
+
+
+def dssLines(treeObject):
+	"""Yield circuit commands in execution order, quoting object names that contain spaces."""
+	for ob in treeObject:
+		fields = [ob['!CMD']]
+		for key, value in ob.items():
+			if key == '!TEST':
+				fields.append(value)
+			elif not key.startswith('!'):
+				if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
+					value = _dss_name(value)
+				fields.append(f'{key}={value}')
+		yield ' '.join(fields) + '\n'
+
 
 def treeToDss(treeObject, outputPath):
-	"""
-	Perform tree to dss processing for the wrapped solver workflow.
-	"""
-	outFile = open(outputPath, 'w')
-	for ob in treeObject:
-		line = ob['!CMD']
-		for key in ob:
-			if not key.startswith('!'):
-				line = f"{line} {key}={ob[key]}"
-			if key.startswith('!TEST'):
-				line = f"{line} {ob['!TEST']}"
-		outFile.write(line + '\n')
-	outFile.close()
+	"""Write a circuit to a native OpenDSS file."""
+	with open(outputPath, 'w') as outFile:
+		outFile.writelines(dssLines(treeObject))
+
 
 def _treeToDss_toBeTested(treeObject, outputPath):
 	''' Contains clearly marked additions that have not been rigorously tested yet.'''
@@ -392,6 +429,17 @@ def _extend_with_exc(from_d, to_d, exclude_list):
 	good_items = {k: from_d[k] for k in from_d if k not in exclude_list}
 	to_d.update(good_items)
 
+def _busConnections(value):
+	"""Read a DSS bus array without splitting quoted bus names at spaces or commas."""
+	return re.findall(r""""[^"]*"|'[^']*'|[^,\s]+""", value.strip('[]() '))
+
+
+def _splitBus(connection):
+	"""Keep the optional node suffix intact, including an explicit grounded neutral."""
+	bus, dot, nodes = connection.strip('"\'').partition('.')
+	return bus, dot + nodes
+
+
 def evilDssTreeToGldTree(dssTree):
 	''' World's worst and ugliest converter. Hence evil. 
 	We built this to do quick-and-dirty viz of openDSS files. '''
@@ -412,69 +460,64 @@ def evilDssTreeToGldTree(dssTree):
 				}
 				bus_with_coords.append(ob['bus'])
 			elif ob['!CMD'] == 'new':
-				obtype, name = ob['object'].split('.')
+				obtype, name = ob['object'].split('.', 1)
 				if 'bus1' in ob and 'bus2' in ob:
 					# line-like object. includes reactors.
-					fro, froCode = ob['bus1'].split('.', maxsplit=1)
-					to, toCode = ob['bus2'].split('.', maxsplit=1)
+					fro, froCode = _splitBus(ob['bus1'])
+					to, toCode = _splitBus(ob['bus2'])
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'from': fro,
 						'to': to,
-						'!FROCODE': '.' + froCode,
-						'!TOCODE': '.' + toCode
+						'!FROCODE': froCode,
+						'!TOCODE': toCode
 					}
 					bus_names.extend([fro, to])
 					stuff = gldTree[str(g_id)]
 					_extend_with_exc(ob, stuff, ['object','bus1','bus2','!CMD'])
 				elif 'buses' in ob:
 					#transformer-like object.
-					bb = ob['buses']
-					bb = bb.replace(']','').replace('[','').split(',')
+					bb = _busConnections(ob['buses'])
 					b1 = bb[0]
-					fro, froCode = b1.split('.', maxsplit=1)
-					ob['!FROCODE'] = '.' + froCode
+					fro, froCode = _splitBus(b1)
 					b2 = bb[1]
-					to, toCode = b2.split('.', maxsplit=1)
-					ob['!TOCODE'] = '.' + toCode
+					to, toCode = _splitBus(b2)
 					gldobj = {
 						'object': obtype,
 						'name': name,
 						'from': fro,
-						'to': to
+						'to': to,
+						'!FROCODE': froCode, '!TOCODE': toCode
 					}
 					bus_names.extend([fro, to])
-					if len(bb)==3:
-						b3 = bb[2]
-						to2, to2Code = b3.split('.', maxsplit=1)
-						ob['!TO2CODE'] = '.' + to2Code
-						gldobj['to2'] = to2
-						bus_names.append(to2)
+					# Each additional winding has its own terminal and node suffix.
+					for i, terminal in enumerate(bb[2:], 2):
+						bus, nodes = _splitBus(terminal)
+						gldobj[f'to{i}'] = bus
+						gldobj[f'!TO{i}CODE'] = nodes
+						bus_names.append(bus)
 					gldTree[str(g_id)] = gldobj
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','buses','!CMD'])
 				elif 'bus' in ob:
 					#load-like object.
-					bus_root, connCode = ob['bus'].split('.', maxsplit=1)
+					bus_root, connCode = _splitBus(ob['bus'])
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'parent': bus_root,
-						'!CONNCODE': '.' + connCode
+						'!CONNCODE': connCode
 					}
 					bus_names.append(bus_root)
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus','!CMD'])
 				elif 'bus1' in ob and 'bus2' not in ob:
 					#load-like object, alternate syntax
-					try:
-						bus_root, connCode = ob['bus1'].split('.', maxsplit=1)
-						ob['!CONNCODE'] = '.' + connCode
-					except:
-						bus_root = ob['bus1'] # this shoudln't happen if the .clean syntax guide is followed.
+					bus_root, connCode = _splitBus(ob['bus1'])
 					gldTree[str(g_id)] = {
 						'object': obtype,
 						'name': name,
 						'parent': bus_root,
+						'!CONNCODE': connCode
 					}
 					bus_names.append(bus_root)
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus1','!CMD'])
@@ -500,28 +543,27 @@ def evilDssTreeToGldTree(dssTree):
 						'name': name
 					}
 					_extend_with_exc(ob, gldTree[str(g_id)], ['object','!CMD'])
-			elif ob.get('object','').split('.')[0]=='vsource':
-				obtype, name = ob['object'].split('.')
-				conn, connCode = ob.get('bus1').split('.', maxsplit=1)
+			elif ob.get('object','').split('.')[0]=='vsource' and 'bus1' in ob:
+				obtype, name = ob['object'].split('.', 1)
+				conn, connCode = _splitBus(ob.get('bus1'))
 				gldTree[str(g_id)] = {
 					'object': obtype,
 					'name': name,
 					'parent': conn,
-					'!CONNCODE': '.' + connCode
+					'!CONNCODE': connCode
 				}
 				_extend_with_exc(ob, gldTree[str(g_id)], ['object','bus1'])
-			elif ob['!CMD'] in ['edit','open','close']:
-				#TODO: handle edited objects? maybe just extend the 'new' block (excluding vsource) because the functionality is basically the same.
-				warnings.warn(f"Ignored 'edit' command: {ob}")
-			elif ob['!CMD'] not in ['new', 'setbusxy', 'edit']:
+			else:
 				#command-like objects.
 				gldTree[str(g_id)] = {
 					'object': '!CMD',
 					'name': ob['!CMD']
 				}
+				# 'object' identifies the OMD row type. Keep the command's DSS
+				# target separately so edits and switch operations retain their order.
+				if 'object' in ob:
+					gldTree[str(g_id)]['!TARGET'] = ob['object']
 				_extend_with_exc(ob, gldTree[str(g_id)], ['!CMD', 'object', 'name'])
-			else:
-				warnings.warn(f"Ignored {ob}")
 			g_id += 1
 		except:
 			raise Exception(f"\n\nError encountered on parsing object {ob}\n")
@@ -715,6 +757,19 @@ def _evilDssTreeToGldTree_toBeTested(dssTree):
 		#warnings.warn(f"Buses without coordinates:{no_coord_buses}")
 	return gldTree
 
+_ELEMENT_CONTROLS = ('capcontrol', 'energymeter', 'monitor', 'sensor', 'storagecontroller', 'gendispatcher')
+
+
+def _windingEnds(ob):
+	"""OMD terminal names and their optional DSS node suffixes in winding order."""
+	ends = [('from', '!FROCODE'), ('to', '!TOCODE')]
+	i = 2
+	while ob.get(f'to{i}'):
+		ends.append((f'to{i}', f'!TO{i}CODE'))
+		i += 1
+	return ends
+
+
 def evilGldTreeToDssTree(evil_gld_tree):
 	''' Inverse frontend to DSS converter. Still evil. '''
 	dssTree = []
@@ -732,7 +787,7 @@ def evilGldTreeToDssTree(evil_gld_tree):
 					'y': ob['latitude']
 				}
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'line':
+			elif 'from' in ob and 'to' in ob and ob.get('object') not in ('transformer', 'autotrans'):
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],
@@ -741,15 +796,11 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				}
 				_extend_with_exc(ob, new_ob, ['!CMD','from','to','name','object','latitude','longitude','!FROCODE', '!TOCODE'])
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'transformer':
-				buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')}]" # for 2-winding xfrmrs
-				exclist = ['!CMD','from','to','to2','name','object','latitude','longitude','!FROCODE','!TOCODE','windings']
-				if ob.get('to2'): # for 3-winding xfrmrs
-					exclist.extend(['to2','!TO2CODE'])
-					buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')},{ob['to2']}{ob.get('!TO2CODE','')}]"
-				#if ob.get('to3'): # for 4-winding xfrmrs (rare)
-				#	exclist.extend(['to3','!TO3CODE'])
-				#	buses = f"[{ob['from']}{ob.get('!FROCODE','')},{ob['to']}{ob.get('!TOCODE','')},{ob['to2']}{ob.get('!TO2CODE','')},{ob['to3']}{ob.get('!TO3CODE','')}]"
+			elif ob.get('object') in ('transformer', 'autotrans') and 'from' in ob:
+				ends = _windingEnds(ob)
+				buses = '[' + ','.join(_dss_name(ob[bus] + ob.get(code, '')) for bus, code in ends) + ']'
+				exclist = ['!CMD','name','object','latitude','longitude','windings']
+				exclist.extend(field for end in ends for field in end)
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob['name'],
@@ -759,46 +810,17 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				new_ob['buses'] = buses # 'buses' must come after 'windings', if existing.
 				_extend_with_exc(ob, new_ob, exclist)
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'reactor':
-				#TODO: this block of code is same as for 'line' above. Consider combining.
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob['name'],
-					'bus1': ob['from'] + ob.get('!FROCODE',''),
-					'bus2': ob['to']+ ob.get('!TOCODE',''),
-				}
-				_extend_with_exc(ob, new_ob, ['!CMD','from','to','name','object','latitude','longitude','!FROCODE', '!TOCODE'])
-				dssTree.append(new_ob)
 			elif ob.get('object') == 'regcontrol':
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob.get('name',''),
 				}
 				if ob.get('parent','NP')!='NP':
-					if ob.get('!CONNCODE','NCC')=='NCC':
-						new_ob['!CONNCODE'] = '.1' # If no node info is specified, then it defaults to one-phase.
-					new_ob['bus'] = ob['parent'] + ob['!CONNCODE']
+					new_ob['bus'] = ob['parent'] + ob.get('!CONNCODE', '')
 				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
 				dssTree.append(new_ob)
-			elif ob.get('object') == 'capcontrol':
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob.get('name',''),
-					'element': ob['parent'] + ob.get('!CONNCODE', '')
-				}
-				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
-				dssTree.append(new_ob)
-			elif ob.get('object') == 'energymeter':
-				#TODO this block of code is the same as 'capcontrol' above. Consider combining.
-				new_ob = {
-					'!CMD': 'new',
-					'object': ob['object'] + '.' + ob.get('name',''),
-					'element': ob['parent'] + ob.get('!CONNCODE', '')
-				}
-				_extend_with_exc(ob, new_ob, ['parent','name','object','latitude','longitude','!CONNCODE'])
-				dssTree.append(new_ob)
-			elif ob.get('object') == 'monitor':
-				#TODO this block of code is the same as 'capcontrol' above. Consider combining.
+			elif ob.get('object') in _ELEMENT_CONTROLS and 'parent' in ob:
+				# These devices reference a circuit element, not a bus.
 				new_ob = {
 					'!CMD': 'new',
 					'object': ob['object'] + '.' + ob.get('name',''),
@@ -826,7 +848,9 @@ def evilGldTreeToDssTree(evil_gld_tree):
 				new_ob = {
 					'!CMD': ob['name'],
 				}
-				_extend_with_exc(ob, new_ob, ['!CMD', 'name', 'object','latitude','longitude'])
+				if '!TARGET' in ob:
+					new_ob['object'] = ob['!TARGET']
+				_extend_with_exc(ob, new_ob, ['!CMD', '!TARGET', 'name', 'object','latitude','longitude'])
 				dssTree.append(new_ob)
 			else:
 				print(f"Unprocessed object: {ob}")
@@ -861,48 +885,27 @@ def dssToOmd(dssFilePath, omdFilePath, RADIUS=0.0002, write_out=True):
 	#TODO: derive sensible RADIUS from lat/lon numbers.
 	tree = dssToTree(dssFilePath)
 	evil_glm = evilDssTreeToGldTree(tree)
-	name_map = _name_to_key(evil_glm)
-	# print(name_map)
+	# A bus, a line, and a meter may all have the same DSS name.
+	objects = {(row['object'], row['name']): row for row in evil_glm.values()}
 	for ob in evil_glm.values():
-		ob_name = ob.get('name','')
-		ob_type = ob.get('object','')
-		if 'parent' in ob:
-			parent_name = ob['parent']
-			if ob_type == 'capcontrol':
-				cap_name = ob['capacitor']
-				cap_id = name_map[cap_name]
-				if 'parent' in evil_glm[cap_id]:
-					parent_name = evil_glm[cap_id]['parent']
-				else:
-					parent_name = ob['parent']
-			if ob_type == 'energymeter':
-				short_parent_name = parent_name.split('.')[1]
-				parent_id = name_map[short_parent_name]
-				if 'parent' in evil_glm[parent_id]:
-					parent_name = evil_glm[parent_id]['parent']
-				elif evil_glm[parent_id].get('object','') == 'line':
-					from_name = evil_glm[parent_id].get('from', None)
-					to_name = evil_glm[parent_id].get('from', None)
-					if from_name is not None:
-						parent_name = from_name
-					elif to_name is not None:
-						parent_name = to_name
-					else:
-						parent_name = ob['parent']
-			# Only do child movement if RADIUS > 0.
-			if RADIUS > 0:
-				if name_map.get(parent_name): # Dss files without explicity set bus coords will break on this function without this line.
-					# get location of parent object.
-					parent_loc = name_map[parent_name]
-					parent_ob = evil_glm[parent_loc]
-					parent_lat = parent_ob.get('latitude', None)
-					parent_lon = parent_ob.get('longitude', None)
-					# place randomly on circle around parent.
-					angle = random.random()*3.14159265*2;
-					x = math.cos(angle)*RADIUS;
-					y = math.sin(angle)*RADIUS;
-					ob['latitude'] = str(float(parent_lat) + x)
-					ob['longitude'] = str(float(parent_lon) + y)
+		if RADIUS <= 0 or 'parent' not in ob:
+			continue
+		parent = ob['parent']
+		if ob['object'] == 'capcontrol':
+			capacitor = objects.get(('capacitor', ob['capacitor']), {})
+			parent = capacitor.get('parent', capacitor.get('from'))
+		elif ob['object'] in _ELEMENT_CONTROLS:
+			target = objects.get(tuple(parent.split('.', 1)), {})
+			terminal = str(ob.get('terminal', '1'))
+			endpoint = {'1': 'from', '2': 'to'}.get(terminal)
+			if terminal.isdigit() and int(terminal) >= 3:
+				endpoint = f'to{int(terminal) - 1}'
+			parent = target.get(endpoint, target.get('parent'))
+		bus = objects.get(('bus', parent))
+		if bus is not None:
+			angle = random.random() * 2 * math.pi
+			ob['latitude'] = str(float(bus['latitude']) + math.cos(angle) * RADIUS)
+			ob['longitude'] = str(float(bus['longitude']) + math.sin(angle) * RADIUS)
 	if write_out:
 		evilToOmd(evil_glm, omdFilePath)
 	return evil_glm
@@ -980,19 +983,21 @@ def _dssToOmd_toBeTested(dssFilePath, omdFilePath, RADIUS=0.0002, write_out=True
 
 def omdToTree(omdFilePath):
 	''' Get a nice opendss tree in memory from an OMD. '''
-	omd = json.load(open(omdFilePath))
+	with open(omdFilePath) as file:
+		omd = json.load(file)
 	evil_tree = omd.get('tree',{})
 	dss_tree = evilGldTreeToDssTree(evil_tree)
 	return dss_tree
 
 def dss_to_networkx(dssFilePath, tree=None, omd=None):
 	''' Return a networkx directed graph from a dss file. If tree is provided, build graph from that instead of the file. '''
-	if tree == None:
+	if omd is None and tree is None:
 		tree = dssToTree(dssFilePath)
-	if omd == None:
+	if omd is None:
 		omd = evilDssTreeToGldTree(tree)
 	# Gather edges, leave out source and circuit objects
-	edges = [(ob['from'],ob['to']) for ob in omd.values() if 'from' in ob and 'to' in ob]
+	edges = [(ob['from'], ob[end]) for ob in omd.values() if 'from' in ob and 'to' in ob
+		for end, _ in _windingEnds(ob)[1:]]
 	edges_sub = [
 		(ob['parent'],ob['name']) for ob in omd.values()
 		if 'name' in ob and 'parent' in ob and ob.get('object') not in ['circuit', 'vsource']
@@ -1071,7 +1076,7 @@ def _testsFull():
 	"""
 	from omf.solvers.opendss import getVoltages, voltageCompare
 	import pandas as pd
-	from omf import distNetViz
+	from omf.solvers import distNetViz
 	import omf
 	rpt_key_lines = [
 		'new object=transformer.t86066_a phases=1 windings=2 xhl=2 buses=[pc-59734.1.0,t86066.1.0] conns=[wye,wye] kvs=[7.2,0.12] kvas=[15,15] taps=[1,1] wdg=1 %r=0 rdcohms=0 wdg=2 %r=0 rdcohms=0',

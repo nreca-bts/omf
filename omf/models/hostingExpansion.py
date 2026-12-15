@@ -7,47 +7,141 @@ Estimate distribution hosting-capacity expansion options
 import shutil
 import datetime
 import json
+import math
 import os
+import warnings
+from functools import lru_cache
+import numpy as np
 import pandas as pd
 from pathlib import Path
 import logging
-import plotly.utils as pu
 import plotly.graph_objects as go
 
 # OMF imports
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
-from omf import weather
+from omf.solvers import weather
 from omf.solvers import opendss
 from omf.solvers import pysam
 from omf.solvers import decaf_cl
 
 # Model metadata
 modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
 hidden = False
 
-def checkCircuitSolar(modelDir, inputDict: dict):
-	'''
-	Reviews any pvsystems or batteries in the circuit and sums up their kW values
-	'''
-	returningKW = 0
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	inputDict['feederName1'] = feederName[:-4]
-	pathToOmd = Path(modelDir, feederName)
-	tree = opendss.dssConvert.omdToTree(pathToOmd)
-	pvsystems = [x for x in tree if x.get('object', 'N/A').startswith('pvsystem.')]
-	batteries = [x for x in tree if x.get('object', 'N/A').startswith('battery.')]
-	if len(pvsystems) == 0 and len(batteries) == 0:
-		return returningKW
-	if len(pvsystems) != 0:
-		kwFromPV = [x['kw'] for x in pvsystems if 'kw' in x]
-		for item in kwFromPV:
-			returningKW += float(item)
-	if len(batteries) != 0:
-		kwFromBattery = [x['kw'] for x in batteries if 'kw' in x]
-		for item in kwFromBattery:
-			returningKW += float(item)
-	return returningKW
+def _storageRating(tree):
+	"""Sum explicit power ratings in kW for enabled storage elements."""
+	rating = 0.
+	for element in opendss._activeDevices(tree):
+		kind = element.get('object', '').lower().split('.')[0]
+		if kind == 'storage':
+			# OpenDSS kW is a dispatch setting. Only kWrated gives the power rating.
+			rating += abs(float(element.get('kwrated', 0)))
+		elif kind == 'battery':
+			rating += abs(float(element.get('kwrated', element.get('kw', 0))))
+	return rating
+
+
+def _hourlyLoad(path, year):
+	"""Return total AMI load in watts, indexed by its UTC hour."""
+	# Prevent pandas from treating the hour as an implicit index or dropping extra meter fields.
+	with warnings.catch_warnings():
+		warnings.simplefilter('error', pd.errors.ParserWarning)
+		try:
+			ami = pd.read_csv(path, skip_blank_lines=False, index_col=False)
+		except pd.errors.ParserWarning as error:
+			raise ValueError('AMI rows must have the same number of fields as the header.') from error
+	if ami.empty or ami.shape[1] < 2:
+		raise ValueError('AMI data needs an hour column and at least one column of hourly kW.')
+	readings = ami.iloc[:, 1:].apply(pd.to_numeric, errors='coerce')
+	if not np.isfinite(readings.to_numpy(dtype=float)).all():
+		raise ValueError('AMI readings must be finite numbers in kW for every meter and hour.')
+
+	# NSRDB supplies a year without leap day. The example numbers these hours from 1.
+	raw = ami.iloc[:, 0]
+	hours = pd.to_numeric(raw, errors='coerce')
+	if hours.notna().all():
+		calendar = pd.date_range(f'{year}-01-01', f'{year}-12-31 23:00', freq='h')
+		calendar = calendar[~((calendar.month == 2) & (calendar.day == 29))]
+		positions = hours if (hours == 0).any() else hours - 1
+		if not (positions.between(0, len(calendar) - 1) & (positions % 1 == 0)).all():
+			raise ValueError('AMI hour numbers must be integers in 1–8760 or 0–8759.')
+		index = calendar[positions.to_numpy(dtype=int)]
+	else:
+		index = pd.DatetimeIndex(pd.to_datetime(raw, errors='coerce', utc=True)).tz_localize(None)
+		if index.hasnans or not index.equals(index.floor('h')) or (index.year != year).any():
+			raise ValueError('Use UTC timestamps on the hour in the selected year or integer AMI hours.')
+		if ((index.month == 2) & (index.day == 29)).any():
+			raise ValueError('Remove February 29 from AMI data to match the solar weather calendar.')
+	if index.has_duplicates:
+		raise ValueError('AMI hours must be unique.')
+	return pd.Series(readings.sum(axis=1).to_numpy() * 1000, index=index, name='total_load').sort_index()
+
+
+def _hourlySolar(data, hours):
+	"""Average equal-duration AC power samples within each UTC hour."""
+	ac = data['ac'].sort_index()
+	if ac.index.has_duplicates or not np.isfinite(ac.to_numpy()).all():
+		raise ValueError('Solar samples must be unique and finite.')
+	grouped = ac.groupby(ac.index.floor('h'))
+	counts = grouped.size()
+	if counts.empty or not counts.reindex(hours).eq(counts.max()).all():
+		raise ValueError('Solar weather data does not cover every AMI hour completely.')
+	return grouped.mean().reindex(hours)
+
+
+# DECAF's upgrade planner is simulation-free: it solves over neural-network models and sensitivities
+# built offline for the Iowa 240-bus test system (icnn_hc/data/iowa240_runtime_data.npz). It takes
+# no circuit, so it can only describe a circuit that is Iowa 240.
+IOWA240_FEEDER = Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240.clean.dss.omd')
+DECAF_STUDY = "DECAF's Iowa 240-bus study"
+
+
+@lru_cache(maxsize=1)
+def _iowa240Buses():
+	"""Bus names of the Iowa 240-bus feeder that OMF ships, in lower case as OpenDSS compares them."""
+	return frozenset(bus.lower() for bus in opendss._busNames(opendss.dssConvert.omdToTree(IOWA240_FEEDER)))
+
+
+def _circuitBuses(tree):
+	return {bus.lower() for bus in opendss._busNames(tree)}
+
+
+def _iowa240Mismatch(buses):
+	"""Describe how a circuit's bus set differs from Iowa 240, or return '' when it is the same set."""
+	reference = _iowa240Buses()
+	missing, extra = reference - buses, buses - reference
+	if not missing and not extra:
+		return ''
+	return (f'The circuit has {len(buses)} buses. {len(missing)} of the {len(reference)} Iowa 240 buses are missing'
+		f' and {len(extra)} of its buses are not in Iowa 240.')
+
+
+def _decafSite(buses, siteID, targetHCMW):
+	"""Check the site and target on Iowa 240 before any download, as DECAF names them."""
+	from omf.solvers.decaf_cl.icnn_hc.data import load_runtime_data
+	site = str(siteID or '').strip().lower()
+	if site not in buses:
+		raise ValueError(f'Site ID {siteID!r} is not a bus in this circuit. Enter an Iowa 240 bus such as bus3131.')
+	sites = set(load_runtime_data()['sites']['id'].astype(str))
+	if site not in sites:
+		raise ValueError(f'{DECAF_STUDY} has no site at bus {site}. Enter a primary bus such as bus3131. '
+			'Secondary, source and substation buses are not sites.')
+	try:
+		target = float(targetHCMW)
+	except (TypeError, ValueError):
+		target = math.nan
+	if not math.isfinite(target) or target <= 0:
+		raise ValueError('Target Hosting Capacity must be a positive number of MW.')
+	return site, target
+
+
+def _upgradePlanFile(site, target):
+	"""Name the saved planner result after the site and target that produced it."""
+	kilowatts = format(target * 1000, '.10g')
+	return f'decaf-iowa240-{site}-upgrade-plan-{kilowatts}-kw.json'
 
 
 def processOptimalUpgrades(results: dict) -> dict:
@@ -223,21 +317,36 @@ def processOptimalUpgrades(results: dict) -> dict:
 			"x": 1
 		}
 	)
-	outData["optUpg_hcFigure"] = json.dumps(hcFigure, cls=pu.PlotlyJSONEncoder)
+	outData["optUpg_hcFigure"] = plotlyJson(hcFigure)
 	return outData
 
 
 def work(modelDir, inputDict: dict) -> dict:
 	''' Run the model in its directory. '''
-	# Delete output file every run if it exists
 	outData = {}
-	# Model operations goes here.
+	# Earlier runs can leave planner results for another site or target.
+	for stale in [*Path(modelDir).glob('decaf-iowa240-*-upgrade-plan-*-kw.json'), Path(modelDir, 'bus-3131-upgrade-plan-1200-kw.json')]:
+		stale.unlink(missing_ok=True)
+	feeders = [x for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1', '') + '.omd'
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single feeder for hosting expansion.')
+		feederName = feeders[0]
+	inputDict['feederName1'] = feederName[:-4]
+	tree = opendss.dssConvert.omdToTree(Path(modelDir, feederName))
+	# Match the circuit by its buses, not its name, and check the upgrade inputs before the downloads.
+	buses = _circuitBuses(tree)
+	mismatch = _iowa240Mismatch(buses)
+	if not mismatch:
+		site, target = _decafSite(buses, inputDict.get('siteID'), inputDict.get('targetHCMW'))
 	lat = float( inputDict['latitude'] )
 	long = float( inputDict['longitude'] )
 	year = int( inputDict['year'] )
+	load = _hourlyLoad(Path(modelDir, inputDict['AmiDataFileName']), year)
 	sys_design = pysam._pysam_sysDesignSetup(inputDict, lat, long)
 	attributes = ['dni,dhi,ghi,wind_speed,air_temperature']
-	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes, filename=Path(modelDir,"output_aggregated_data.csv"))
+	nrlAPIResponse = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key=pysam.NLR_KEY, attributes=attributes, filename=Path(modelDir,"output_aggregated_data.csv"))
 	requestSuccess = True if nrlAPIResponse.status_code == 200 else False
 	if requestSuccess:
 		pvwatts_model, pvwatts_data = pysam.run_pvwatts(
@@ -247,38 +356,28 @@ def work(modelDir, inputDict: dict) -> dict:
 		)
 	else:
 		raise Exception("hostingExpansion.py: API request 1 Failed")
-	# For Max Solar - Set tilt = latitude
-	inputDict['tilt'] = lat
-	sys_design_max = pysam._pysam_sysDesignSetup(inputDict, lat, long)
+	# Use absolute latitude for clear sky without overwriting the user's design.
+	sys_design_max = pysam._pysam_sysDesignSetup(inputDict | {'tilt': '-'}, lat, long)
 	attributes_clearsky = ['clearsky_dhi', 'clearsky_dni', 'clearsky_ghi']
-	nrlAPIResponse_clearsky = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key="rnvNJxNENljf60SBKGxkGVwkXls4IAKs1M8uZl56", attributes=attributes_clearsky, filename=Path(modelDir,"output_aggregated_clearsky_data.csv"))
+	nrlAPIResponse_clearsky = weather.nlr_get_nsrdb_data(data_set="goes_aggregated", longitude=long, latitude=lat, year=year, api_key=pysam.NLR_KEY, attributes=attributes_clearsky, filename=Path(modelDir,"output_aggregated_clearsky_data.csv"))
 	requestSuccess = True if nrlAPIResponse_clearsky.status_code == 200 else False
 	if requestSuccess:
 		maxSolar_model, maxSolar_data = pysam.run_pvwatts_historical_max(modelDir=modelDir, sys_design=sys_design_max, dataFile="output_aggregated_clearsky_data.csv")
 	else:
 		raise Exception("hostingExpansion.py: API request 2 Failed")
-	amiData = pd.read_csv( Path(modelDir, inputDict["AmiDataFileName"]) )
-	# Determine the length of available data (use load data length, should be max 1 year)
-	data_length = len(amiData)
-	# Slice solar data to match load data length
-	pvwatts_data_sliced = pvwatts_data.iloc[:data_length]
-	maxSolar_data_sliced = maxSolar_data.iloc[:data_length]
-	# Get existing storage capacity on circuit
-	storage_output = checkCircuitSolar(modelDir, inputDict)
 	full_df = pd.DataFrame({
-			'hour': pvwatts_data_sliced.index,
-			'total_load': amiData.iloc[:, 1:].sum(axis=1)*1000,  # Convert kW to W
-			'pysam_ac_watts': pvwatts_data_sliced['ac'].values,
-			'storage_output_w': storage_output * 1000,  # Convert kW to W
-			'dc_nameplate_w': float(inputDict["systemCapacity"])*1000,  # kW to W
-			'max_solar_ac_watts': maxSolar_data_sliced['ac'].values
-	})
+			'total_load': load,
+			'pysam_ac_watts': _hourlySolar(pvwatts_data, load.index),
+			'storage_rating_w': _storageRating(tree) * 1000,
+			'dc_nameplate_w': float(inputDict["systemCapacity"]) * 1000,
+			'max_solar_ac_watts': _hourlySolar(maxSolar_data, load.index),
+	}).rename_axis('hour').reset_index()
 	full_df.to_csv(Path(modelDir, "output_LoadvsPySAM.csv"), index=False)
 	scatterFigure = go.Figure()
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['storage_output_w'],
-		name='Storage Output (W)',
+		y=full_df['storage_rating_w'],
+		name='Storage Rating (W)',
 		fill='tozeroy',
 		fillcolor='rgba(0, 200, 0, 0.3)',
 		line=dict(color='darkgreen', width=2),
@@ -286,7 +385,7 @@ def work(modelDir, inputDict: dict) -> dict:
 	))
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['pysam_ac_watts'] + full_df['storage_output_w'],
+		y=full_df['pysam_ac_watts'],
 		name='Solar Output (W)',
 		line=dict(color='darkgreen', width=2),
 		mode='lines'
@@ -308,15 +407,15 @@ def work(modelDir, inputDict: dict) -> dict:
 	# Add max solar output
 	scatterFigure.add_trace(go.Scatter(
 		x=full_df['hour'],
-		y=full_df['max_solar_ac_watts'] + full_df['storage_output_w'],
-		name='Max Solar Output (W)',
+		y=full_df['max_solar_ac_watts'],
+		name='Clear-Sky Solar Output (W)',
 		line=dict(color='darkgreen', width=2, dash='dash'),
 		mode='lines'
 	))
 	scatterFigure.update_layout(
 	title=None,
-		xaxis_title=None,
-		yaxis_title=None,
+		xaxis_title='Time (UTC)',
+		yaxis_title='Power (W)',
 		hovermode='x unified',
 		legend={
 			"orientation": "h",
@@ -326,21 +425,25 @@ def work(modelDir, inputDict: dict) -> dict:
 			"x": 1
 		}
 	)
-	outData['scatterFigure'] = json.dumps( scatterFigure, cls=pu.PlotlyJSONEncoder )
-	feederName = [x for x in os.listdir(modelDir) if x.endswith('.omd')][0]
-	pathToOmd = Path(modelDir, feederName)
-	tree = opendss.dssConvert.omdToTree(pathToOmd)
+	outData['scatterFigure'] = plotlyJson(scatterFigure)
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 
-	#TODO: Check if the site_id is an actual bus in the circuit before we call optimal_upgrades
-	site_id = inputDict.get("siteID")
-	target_hc_mw = float(inputDict.get("targetHCMW"))
-	optimalUpgradesResults = decaf_cl.ia_toplevel.optimal_upgrades(site_id=site_id, target_hc_mw=target_hc_mw)
-	optiUpgradesFile = Path(modelDir, 'output_optiUpgrResults.json')
-	with open(optiUpgradesFile, 'w') as fp:
-		json.dump(optimalUpgradesResults, fp)
-
-	outData.update( processOptimalUpgrades( json.load(open(optiUpgradesFile)) ) )
+	if mismatch:
+		outData['optUpg_skipped'] = True
+		outData['optUpg_skipReason'] = (f'Upgrade planning did not run. {DECAF_STUDY} covers only the Iowa 240-bus '
+			f'test circuit, and this circuit is not Iowa 240. {mismatch} The load vs. solar chart above still ran; '
+			'it uses this circuit only for the storage rating.')
+	else:
+		# DECAF returns its plan without writing a file. Save it under this run's site and target,
+		# and build the page from the saved copy so the two always agree.
+		planFile = Path(modelDir, _upgradePlanFile(site, target))
+		with open(planFile, 'w') as fp:
+			json.dump(decaf_cl.ia_toplevel.optimal_upgrades(site_id=site, target_hc_mw=target), fp)
+		with open(planFile) as fp:
+			outData.update(processOptimalUpgrades(json.load(fp)))
+		outData['optUpg_file'] = planFile.name
+		outData['optUpg_skipped'] = False
+		outData['optUpg_study'] = DECAF_STUDY
 
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
@@ -350,14 +453,10 @@ def work(modelDir, inputDict: dict) -> dict:
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	amiFileName = "input_mackelroy.csv"
-	amiFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', amiFileName)
-	ScadaFileName = "input_ScadaData.csv"
-	ScadaFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', ScadaFileName)
-	derPipelineFileName = "input_derPipelineData.csv"
-	derPipelineFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', derPipelineFileName)
-	newInterconnFileName = "input_newInterconnData.csv"
-	newInterconnFilePath = Path(omf.omfDir,'static','testFiles', 'hostingExpansion', newInterconnFileName)
+	amiFileName = "mackelroy-hourly-loads-kw.csv"
+	ScadaFileName = "three-phase-scada-template.csv"
+	derPipelineFileName = "der-pipeline-template.csv"
+	newInterconnFileName = "interconnection-requests-template.csv"
 
 	defaultInputs = {
 		"user": "admin",
@@ -365,13 +464,13 @@ def new(modelDir):
 		"created": str(datetime.datetime.now()),
 		"feederName1": 'iowa240.clean.dss',
 		"AmiUIDisplay": amiFileName,
-		"AmiDataFileName": amiFileName,
+		"AmiDataFileName": "input_mackelroy.csv",
 		"ScadaUIDisplay": ScadaFileName,
-		"ScadaDataFileName": ScadaFileName,
+		"ScadaDataFileName": "input_ScadaData.csv",
 		"derPipelineUIDisplay": derPipelineFileName,
-		"derPipelineDataFileName": derPipelineFileName,
+		"derPipelineDataFileName": "input_derPipelineData.csv",
 		"newInterconnUIDisplay": newInterconnFileName,
-		"newInterconnDataFileName": newInterconnFileName,
+		"newInterconnDataFileName": "input_newInterconnData.csv",
 		"longitude": "-94.67",
 		"latitude": "39.10",
 		"year": "2024",
@@ -383,16 +482,15 @@ def new(modelDir):
 		"targetHCMW": 1.20
 	}
 
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	# Copy files from the test directory ( or respective places ) and put them in the model for use
+	creationCode = __neoMetaModel__.new(modelDir, defaultInputs, files={
+		'AmiDataFileName': 'hosting-expansion/' + amiFileName,
+		'ScadaDataFileName': 'hosting-expansion/' + ScadaFileName,
+		'derPipelineDataFileName': 'hosting-expansion/' + derPipelineFileName,
+		'newInterconnDataFileName': 'hosting-expansion/' + newInterconnFileName})
 	try:
 		shutil.copyfile(
 			Path(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'),
 			Path(modelDir, defaultInputs["feederName1"]+'.omd'))
-		shutil.copyfile( amiFilePath, Path(modelDir, amiFileName) )
-		shutil.copyfile( ScadaFilePath, Path(modelDir, ScadaFileName) )
-		shutil.copyfile( derPipelineFilePath, Path(modelDir, derPipelineFileName))
-		shutil.copyfile( newInterconnFilePath, Path(modelDir, newInterconnFileName))
 	except:
 		return False
 	return creationCode
@@ -415,7 +513,15 @@ def _tests():
 	# Pre-run.
 	__neoMetaModel__.renderAndShow(modelLoc)
 	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
+	from unittest.mock import patch
+	with patch.object(weather, 'nlr_get_nsrdb_data', side_effect=weather._write_nsrdb_test_response):
+		__neoMetaModel__.runForeground(modelLoc)
+	hours = pd.read_csv(modelLoc / 'output_LoadvsPySAM.csv', parse_dates=['hour'])['hour']
+	assert len(hours) == 8760 and hours.iloc[-1] == pd.Timestamp('2024-12-31 23:00')
+	assert json.loads((modelLoc / 'allInputData.json').read_text())['tilt'] == 45
+	outputs = json.loads((modelLoc / 'allOutputData.json').read_text())
+	assert outputs['optUpg_study'] == DECAF_STUDY and outputs['optUpg_file'] == 'decaf-iowa240-bus3131-upgrade-plan-1200-kw.json'
+	assert json.loads((modelLoc / outputs['optUpg_file']).read_text())['site_id'] == 'bus3131'
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 

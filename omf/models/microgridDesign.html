@@ -1,14 +1,33 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
+	{% macro yes_no_options(value) -%}
+		<option value="true" {{ 'selected' if value|string|lower == 'true' }}>Yes</option>
+		<option value="false" {{ 'selected' if value|string|lower == 'false' }}>No</option>
+	{%- endmacro %}
 	{{ omfHeaders }}
-	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js" onload="plotGraph()"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script type="text/javascript">
 
 		function populateTables() {
 			var list = document.getElementsByTagName("td");
 			for (var i = 0; i < list.length; i++) {
 				let id = list[i].id;
-				let data = allOutputData[id];
-				int_data = parseFloat(data); //parseInt(data);
+				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
+				let data = id in allOutputData ? allOutputData[id] : '';
+				// Older runs added first-year PV to annual averages for wind and diesel.
+				if (id.startsWith("totalElectricityProduced")) {
+					const site = id.slice("totalElectricityProduced".length);
+					const pv = allOutputData["pvAnnualEnergyProduced" + site];
+					if (Number.isFinite(pv)) {
+						data = pv + (allOutputData["windAnnualEnergyProduced" + site] ?? 0)
+							+ (allOutputData["dieselAnnualEnergyProduced" + site] ?? 0);
+					}
+				}
+				if (id.startsWith("paybackYears") && data === null) data = "No payback";
+				if (id.startsWith("irr") && typeof data === "number") data *= 100;
+				if (data === null) data = "N/A";
+				if (id.startsWith("degradationRatePVFraction") && data !== '') data *= 100;
+				const int_data = parseFloat(data);
 				if (!isNaN(int_data)) {
 					list[i].innerHTML = int_data.toLocaleString();
 				} else {
@@ -48,14 +67,14 @@
 						'<tr>'+
 							'<th></th>'+
 							'<th>Total Savings ($ over analysis period)</th>'+
-							'<th>Average Load (kWh)</th>'+
+							'<th>Average Load (kW)</th>'+
 							'<th class="solarDisplay">Total Solar (kW)</th>'+
 							'<th class="windDisplay">Total Wind (kW)</th>'+
 							'<th class="batteryDisplay">Total Battery Power (kW)</th>'+
 							'<th class="batteryDisplay">Total Battery Capacity (kWh)</th>'+
 							'<th>Total Fossil Generation (kW)</th>'+
 							'<th>Average length of survived Outage (hours)</th>'+
-							'<th>Fossil Fuel consumed during specified Outage (diesel gal equiv)</th>'+
+							'<th>Annual generator fuel consumption (gal)</th>'+
 						'</tr>';
 
 			for (var i = 0; i < numCols ; i++) {
@@ -109,8 +128,6 @@
 
 				if (i==0) {
 					content += '<div class="building' + indexString + ' firstTab tabContent ">';
-				} else if (i == numCols-1) {
-					content += '<div class="building' + indexString + ' tabContent ">';
 				} else {
 					content += '<div class="building' + indexString + ' tabContent ">';
 				}
@@ -258,20 +275,28 @@
 								'<th colspan="2">ANNUAL RESULTS</th>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Business as Usual electric utility bill ($/year)</th>'+
+								'<th>Year 1 business-as-usual utility bill before tax ($)</th>'+
 								'<td id="yearOneBillBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Business as Usual export credits ($/year)</th>'+
+								'<th>Year 1 business-as-usual export credits before tax ($)</th>'+
 								'<td id="yearOneExportBenefitBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Optimal electric utility bill($/year)</th>'+
+								'<th>Year 1 optimal utility bill before tax ($)</th>'+
 								'<td id="yearOneBill' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Present value of annual Optimal export credits ($/year)</th>'+
+								'<th>Year 1 optimal export credits before tax ($)</th>'+
 								'<td id="yearOneExportBenefit' + indexString + '"></td>'+
+							'</tr>'+
+							'<tr>'+
+								'<th>Year 1 business-as-usual bill after export credits ($)</th>'+
+								'<td id="netYearOneBillBAU' + indexString + '"></td>'+
+							'</tr>'+
+							'<tr>'+
+								'<th>Year 1 optimal bill after export credits ($)</th>'+
+								'<td id="netYearOneBill' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
 								'<th>Existing PV electricity produced (kWh), Year 1</th>'+
@@ -295,41 +320,41 @@
 							'</tr>'+
 							//skipping CHP, steam turbine
 							'<tr>'+
-								'<th>Total optimal electricity produced (kWh/year)</th>'+
+								'<th>Average annual optimal electricity produced (kWh/year)</th>'+
 								'<td id="totalElectricityProduced' + indexString + '"></td>'+ 
 							'</tr>'+
 							//skipping boiler, CHP, steam turbine
 							'<tr>'+
-								'<th>Percent electricity from on-site renewable resources</th>'+
+								'<th>Percent of load served by on-site and grid renewables</th>'+
 								'<td id="yearOnePercentRenewable' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Percent reduction in annual electricity bill</th>'+
+								'<th>Year 1 utility bill reduction (%)</th>'+
 								'<td id="reductionElectricBillFraction' + indexString + '"></td>'+ 
 							'</tr>'+
 							//skipping fuels bill (summation of boiler & chp bills)
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions BAU (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 						'</table>'+
@@ -453,6 +478,9 @@
 			$(".firstTab").css('display', 'block');
 			populateTables();
 
+			// The saved layouts set no hovermode. Keep the hover they had with plotly.js 1, every series at the
+			// hovered time, rather than plotly.js 2's closest point.
+			const plotlyLayout = key => ({hovermode: 'x', ...JSON.parse(allOutputData[key])})
 			for (var i = 0; i < numCols ; i++) {
 
 				indexString = '' + (i+1);
@@ -461,21 +489,22 @@
 				//#a = gebi('performa' + indexString);
 				//a.href = link;
 				
-				Plotly.newPlot('powerGenerationPlotly' + indexString, JSON.parse(allOutputData['powerGenerationData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('solarPlotly' + indexString, JSON.parse(allOutputData['solarData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), JSON.parse(allOutputData['plotlyLayout']) || {});
-				Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), JSON.parse(allOutputData['batteryChargeLayout' + indexString ]) || {});
-				Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), JSON.parse(allOutputData['resilienceLayout' + indexString]) || {});
-				Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), JSON.parse(allOutputData['resilienceProbLayout' + indexString]) || {});
+				Plotly.newPlot('powerGenerationPlotly' + indexString, JSON.parse(allOutputData['powerGenerationData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('solarPlotly' + indexString, JSON.parse(allOutputData['solarData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('windPlotly' + indexString, JSON.parse(allOutputData['windData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('dieselPlotly' + indexString, JSON.parse(allOutputData['dieselData' + indexString]), plotlyLayout('plotlyLayout'));
+				Plotly.newPlot('batteryPlotly' + indexString, JSON.parse(allOutputData['batteryData' + indexString]), plotlyLayout('plotlyLayout'));
+				// Battery charge and resilience results exist only when the run has storage and an outage.
+				if (allOutputData['batteryChargeData' + indexString]) Plotly.newPlot('batteryChargePlotly' + indexString, JSON.parse(allOutputData['batteryChargeData' + indexString]), plotlyLayout('batteryChargeLayout' + indexString ));
+				if (allOutputData['resilienceData' + indexString]) Plotly.newPlot('resiliencePlotly' + indexString, JSON.parse(allOutputData['resilienceData' + indexString]), plotlyLayout('resilienceLayout' + indexString));
+				if (allOutputData['resilienceProbData' + indexString]) Plotly.newPlot('resilienceProbPlotly' + indexString, JSON.parse(allOutputData['resilienceProbData' + indexString]), plotlyLayout('resilienceProbLayout' + indexString));
 
 			}
 
 		}
 
 		$(window).on('pageshow',function(){
-			loadContent();
+			if (allOutputData) loadContent();
 		});
 
 	</script>
@@ -528,11 +557,11 @@
 		}
 
 		.tab button.active {
-			background-color: seagreen;
+			background-color: #216e46;
 			color: white;
 		}
 
-		.tabcontent {
+		.tabContent {
 			display: none;
 		}
 	</style>
@@ -550,7 +579,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -569,21 +598,16 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Please enter the name of a .csv file representing the hourly load shape.</span></label>
-				<input id="loadShapeFile" type="file" style="display:none" onchange="handle_files(this.files,'loadShape','fileName')">
-				<input id="loadShape" name="loadShape" value="{{allInputDataDict.loadShape}}" type="hidden">
-				<div>
-					<label for="loadShapeFile" class="fileButton">Choose File</label>
-					<input id="fileName" name="fileName" value="{{allInputDataDict.fileName}}" readonly class="uploadFileName">	
-				</div>
+				<label class="tooltip">Hourly Load Shape (.csv file)<span class="classic">Enter gross hourly site demand in kW before subtracting existing generation.</span></label>
+				{{ file_chooser('loadShapeFile', 'fileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Latitude<span class="classic">Specify the latitude of the load/grid.</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Longitude<span class="classic">Specify the longitude of the load/grid.</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required"/>
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Year<span class="classic">Specify the year to which the load shape values corresond.</span></label>
@@ -612,8 +636,7 @@
 			<div class="shortInput">
 				<label class="tooltip">Use URDB Rate?<span class="classic">Utilizing a rate from the Utility Rate Database overrides Cost of Energy and Cost of Demand rates above. See https://openei.org/services/<br>doc/rest/util_rates/</span></label>
 				<select id="urdbLabelSwitch" name="urdbLabelSwitch">
-					<option value="true" {{ 'selected' if allInputDataDict.urdbLabelSwitch == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.urdbLabelSwitch == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.urdbLabelSwitch) }}
 				</select>
 			</div>
 			<div class="shortInput">
@@ -643,22 +666,19 @@
 			<div class="shortInput">
 				<label class="tooltip">Solar<span class="classic">Include solar in the microgrid design?</span></label>
 				<select id="solar" name="solar">
-					<option value='true' {{ 'selected' if allInputDataDict.solar == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solar == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solar) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Wind<span class="classic">Include wind in the microgrid design?</span></label>
 				<select id="wind" name="wind">
-					<option value="true" {{ 'selected' if allInputDataDict.wind == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.wind == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.wind) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Battery<span class="classic">Include batteries in the microgrid design?</span></label>
 				<select id="battery" name="battery">
-					<option value="true" {{ 'selected' if allInputDataDict.battery == True }}>Yes</option>
-					<option value="false" {{ 'selected' if allInputDataDict.battery == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.battery) }}
 				</select>
 			</div>
 			<div class="shortInput solarDisplayInput">
@@ -680,23 +700,21 @@
 			<div class="shortInput">
 				<label class="tooltip">Solar power can be curtailed?<span class="classic">Allows for excess solar power to be automatically curtailed.</span></label>
 				<select id="solarCanCurtail" name="solarCanCurtail">
-					<option value='true' {{ 'selected' if allInputDataDict.solarCanCurtail == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solarCanCurtail == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solarCanCurtail) }}
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Solar power can be exported?<span class="classic">Allows for excess solar power to be sold back to the grid.</span></label>
+				<label class="tooltip">Solar power can be exported?<span class="classic">Allows PV and wind to export under net metering or wholesale rates.</span></label>
 				<select id="solarCanExport" name="solarCanExport">
-					<option value='true' {{ 'selected' if allInputDataDict.solarCanExport == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.solarCanExport == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.solarCanExport) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="solarMacrsOptionYears" name="solarMacrsOptionYears" value="{{allInputDataDict.solarMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.solarMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.solarMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -718,9 +736,9 @@
 			<div class="shortInput">
 				<label class="tooltip">Wind MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="windMacrsOptionYears" name="windMacrsOptionYears" value="{{allInputDataDict.windMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.windMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.windMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -752,15 +770,15 @@
 				<input type="text" id="batteryCapacityMax" name="batteryCapacityMax" value="{{allInputDataDict.batteryCapacityMax}}" required="required"/>
 			</div>
 			<div class="shortInput BatteryDisplayInput">
-				<label class="tooltip">Battery Min State of Charge (0–1)<span class="classic">Minimum state of charge (SOC) that REopt maintains in the battery at all times during an outage, expressed as a fraction (0–1). The default of 0.2 reflects real-world depth-of-discharge limits for lithium-ion batteries, which degrade faster with deep cycling. Set to 0.0 for storage technologies that support full discharge, such as pumped hydro, compressed air energy storage (CAES), or iron-air batteries.</span></label>
+				<label class="tooltip">Battery Min State of Charge (0–1)<span class="classic">The annual optimization keeps at least this fraction of battery capacity in reserve, including during the specified outage. For example, 0.2 reserves 20%. The resilience charts simulate outages starting each hour and allow the battery to use that reserve.</span></label>
 				<input type="number" id="batterySocMinFraction" name="batterySocMinFraction" value="{{allInputDataDict.batterySocMinFraction}}" step="0.01" min="0.0" max="1.0" required="required"/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Battery MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="batteryMacrsOptionYears" name="batteryMacrsOptionYears" value="{{allInputDataDict.batteryMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.batteryMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			<div class="shortInput">
@@ -788,7 +806,7 @@
 			</div>
 			<hr>
 			<div class="shortInput">
-				<label class="tooltip">Outage Start Hour<span class="classic">A major outage is added starting at this hour. Specify an hour greater than 0 but less than 8760 to trigger optimization for resilience and include fossil generation. If 0 is entered, the model will run an economic optimization without fossil generation.</span></label>
+				<label class="tooltip">Outage Start Hour<span class="classic">Enter 1 through 8760 to model an outage starting at that hour. Enter 0 for no outage. The generator can still run if allowed outside outages.</span></label>
 				<input type="number" id="outage_start_hour" name="outage_start_hour" value="{{allInputDataDict.outage_start_hour}}" min="0" max="8760" required="required"/>
 			</div>
 			<div class="shortInput">
@@ -798,18 +816,12 @@
 			<div class="shortInput">
 				<label class="tooltip">User-supplied Critical Load Shape (.csv)?<span class="classic">Check "Yes" if user uploads Optional Critical Load Shape (.csv). Else, indicate "Critical Load Factor"</span></label>
 				<select id="userCriticalLoadShape" name="userCriticalLoadShape">
-					<option value='true' {{ 'selected' if allInputDataDict.userCriticalLoadShape == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.userCriticalLoadShape == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.userCriticalLoadShape) }}
 				</select>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Optional: Please enter the name of a .csv file representing the hourly critical load shape. Number of columns much match LoadShape file. Overrides "Critical Load Factor" if present.</span></label>
-				<input id="criticalLoadShapeFile" type="file" style="display:none" onchange="handle_files(this.files,'criticalLoadShape','criticalFileName')">
-				<input id="criticalLoadShape" name="criticalLoadShape" value="{{allInputDataDict.criticalLoadShape}}" type="hidden">
-				<div>
-					<label for="criticalLoadShapeFile" class="fileButton">Choose File</label>
-					<input id="criticalFileName" name="criticalFileName" value="{{allInputDataDict.criticalFileName}}" readonly class="uploadFileName">
-				</div>
+				<label class="tooltip">Optional Critical Load Shape (.csv) <span class="classic">Choose Yes above to use this file. Supply one column per site in the same order as the load file.</span></label>
+				{{ file_chooser('criticalLoadShapeFile', 'criticalFileName', data_file_name_id='criticalLoadShapeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Critical Load Factor<span class="classic">Please enter a number 0-1 for the fraction of total typical load that must be met during a grid outage. Format 0.XX</span></label>
@@ -858,16 +870,15 @@
 			<div class="shortInput">
 				<label class="tooltip">Fossil gen only runs during outage?<span class="classic">"No" signifies that fossil generator is enabled to run at any point in the year.</span></label>
 				<select id="dieselOnlyRunsDuringOutage" name="dieselOnlyRunsDuringOutage">
-					<option value='true' {{ 'selected' if allInputDataDict.dieselOnlyRunsDuringOutage == True }}>Yes</option>
-					<option value='false' {{ 'selected' if allInputDataDict.dieselOnlyRunsDuringOutage == False }}>No</option>
+					{{ yes_no_options(allInputDataDict.dieselOnlyRunsDuringOutage) }}
 				</select>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Fossil MACRS Years<span class="classic">MACRS schedule for financial analysis. Possible inputs are 0, 5 and 7 years. Set to zero to disable accelerated depreciation accounting for solar.</span></label>
 				<select id="dieselMacrsOptionYears" name="dieselMacrsOptionYears" value="{{allInputDataDict.dieselMacrsOptionYears}}"/>
-					<option value="0" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '0' }}>0</option>
-					<option value="5" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '5' }}>5</option>
-					<option value="7" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears == '7' }}>7</option>
+					<option value="0" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '0' }}>0</option>
+					<option value="5" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '5' }}>5</option>
+					<option value="7" {{ 'selected' if allInputDataDict.dieselMacrsOptionYears|string == '7' }}>7</option>
 				</select>
 			</div>
 			{{ omfModelButtons }}

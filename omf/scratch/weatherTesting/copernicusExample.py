@@ -1,4 +1,4 @@
-from omf import weather
+from omf.solvers import weather
 from omf.models import __neoMetaModel__
 from pathlib import Path
 from omf.solvers import pysam

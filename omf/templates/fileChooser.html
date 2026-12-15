@@ -1,0 +1,36 @@
+{#
+Shared file chooser for model input pages.
+
+Import it with the page's context so the macro can read allInputDataDict:
+	{% from 'fileChooser.html' import file_chooser with context %}
+
+Every model file input uses it:
+	{{ file_chooser('demandCurveFile', 'fileName', data_file_name_id='demandCurveDataFileName', accept='.csv') }}
+
+The chosen file is posted with the form and saved in the model folder under the name held in the input
+<x>DataFileName, which new() writes (normally input_<x> plus the accept extension, input_demandCurve.csv),
+copying the default file there if there is one; work() opens it. name_id shows the name of the user's own file.
+A model saved before x became an upload has no such key, so the page uses input_<x> plus the accept extension,
+shows it in name_id when the model kept the file's text (under x or xData) but no name, and runModel writes that
+text there on the next Run. View, Edit and Clear let the user check, change or remove the file before Run.
+Find omfFileChooser in static/js/omf.js and its styles in static/css/omf.css.
+#}
+{% macro file_chooser(file_input_id, name_id, data_file_name_id, accept='.csv') -%}
+{%- set stored = allInputDataDict[data_file_name_id] or 'input_' ~ data_file_name_id | replace('DataFileName', accept) -%}
+{%- set x = data_file_name_id[:-12] -%}
+{%- set legacy = allInputDataDict.get(x, allInputDataDict.get(x ~ 'Data')) -%}
+{%- set name = allInputDataDict[name_id] or (not allInputDataDict[data_file_name_id] and legacy is not none and legacy != '' and stored) or '' -%}
+<div class="omfFileChooser" data-file-input-id="{{ file_input_id }}" data-name-id="{{ name_id }}" data-data-file-name-id="{{ data_file_name_id }}">
+	<input id="{{ file_input_id }}" name="{{ stored }}" type="file" accept="{{ accept }}" style="display:none" onchange="omfFileChooser.choose(this)">
+	<button type="button" class="omfFileChooserToggle" popovertarget="{{ file_input_id }}-actions" aria-describedby="{{ name_id }}">File</button>
+	<div class="omfFileChooserActions" id="{{ file_input_id }}-actions" popover>
+		<button type="button" data-action="browse">Choose File…</button>
+		<button type="button" data-action="view">View</button>
+		<button type="button" data-action="edit">Edit</button>
+		<button type="button" data-action="clear">Clear</button>
+	</div>
+	<input id="{{ name_id }}" name="{{ name_id }}" value="{{ name }}" readonly class="uploadFileName" placeholder="No file chosen" aria-label="File name">
+	<span class="omfFileChooserEdited" hidden>edited</span>
+	<input id="{{ data_file_name_id }}" name="{{ data_file_name_id }}" value="{{ stored }}" type="hidden">
+</div>
+{%- endmacro %}

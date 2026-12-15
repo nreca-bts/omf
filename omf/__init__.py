@@ -7,29 +7,24 @@ __version__ = 0.2
 
 # Helper Imports
 import os as _os
+import warnings as _warnings
 
 # Our OMF location
 omfDir = _os.path.dirname(__file__)
 
-# OMF module mports
-from omf import milToGridlab
-from omf import cosim
-from omf import anomalyDetection
-from omf import loadModeling
-from omf import cymeToGridlab
-from omf import distNetViz
+# An apt python3-matplotlib's older mpl_toolkits package overrides pip's, so matplotlib warns it can't import Axes3D. OMF draws no 3D plots.
+import matplotlib as _matplotlib # Import first: catch_warnings() would discard the warning filters numpy adds as it loads.
+with _warnings.catch_warnings():
+	_warnings.filterwarnings('ignore', 'Unable to import Axes3D', UserWarning)
+	import matplotlib.projections as _projections
+
+# Old module names, such as omf.feeder, give the current module with a DeprecationWarning. See omf/_aliases.py.
+from omf import _aliases
+__getattr__ = _aliases.packageGetattr(__name__)
+
+# OMF module imports
 from omf import runAllTests
-from omf import weather
-from omf import loadModelingScada
-from omf import feeder
-from omf import comms
 from omf import omfStats
-from omf import geo
-from omf import loadModelingAmi
-from omf import transmission
-from omf import cyberAttack
-from omf import forecast
-from omf import anonymization
 
 # OMF package imports
 from omf import solvers

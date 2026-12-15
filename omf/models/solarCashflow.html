@@ -7,9 +7,9 @@
 		text {font-size:10pt}
 		.inVal {text-decoration:underline}
 	</style>
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script src="{{pathPrefix}}/static/heatmap.src.js"></script>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/heatmap.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -22,7 +22,7 @@
 			</div>
 			<div class="shortInput">
 				<label>Model Name</label>
-				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s\d\.-]+$" required="required">
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required">
 			</div>
 			<div class="shortInput">
 				<label>User</label>
@@ -42,19 +42,19 @@
 			<hr>
 			<div class="shorterInput">
 				<label class="tooltip">Latitude<span class="classic">Latitude</span></label>
-				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="latitude" name="latitude" value="{{allInputDataDict.latitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Longitude<span class="classic">Longitude</span></label>
-				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^\-?\d+\.?\d*?$" required="required">
+				<input type="text" id="longitude" name="longitude" value="{{allInputDataDict.longitude}}" pattern="^-?\d+\.?\d*?$" required="required">
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">System Size (kWp-DC)<span class="classic">Average residential PV system size in your service territory, in kilowatts-DC.</span></label>
+				<label class="tooltip">System Size (kWp-DC)<span class="classic">Average residential rooftop PV system size in your service territory, in kilowatts-DC. The model uses a fixed roof mount.</span></label>
 				<input type="text" id="systemSize" name="systemSize" value="{{allInputDataDict.systemSize}}" pattern="^\d+\.?\d*$" required="required">
 			</div>
 			<div class="shorterInput">
 				<label class="tooltip">Residential Customers With Solar (%)<span class="classic">Percentage of residential customers who own PV systems. A value of five percent is entered as a "5".</span></label>
-				<input type="text" id="resPenetration" name="resPenetration" value="{{allInputDataDict.resPenetration}}" pattern="^(100|\d\d|\d)(\.\d+)?$" required="required">
+				<input type="number" id="resPenetration" name="resPenetration" value="{{allInputDataDict.resPenetration}}" min="0" max="100" step="any" required="required">
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Financial Variables</p>
@@ -65,8 +65,8 @@
 				<input type="text" id="retailCost" name="retailCost" value="{{allInputDataDict.retailCost}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="shortInput">
-				<label class="tooltip">Average Cost of Purchased Power ($/kWh)<span class="classic">Automatically calculated from other inputs as: Form 7 R.17.m/R.15.m.</span></label>
-				<input type="text" id="costofPower" name="costofPower" value="{{allInputDataDict.costofPower}}" value = "0.081" readonly/>
+				<label class="tooltip">Average Cost of Purchased Power ($/kWh)<span class="classic">Form 7 A.3.b Cost of Purchased Power divided by L.5.c Total kWh Purchased.</span></label>
+				<input type="text" id="costofPower" name="costofPower" value="{{allInputDataDict.costofPower}}" readonly/>
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Solar Service Charge ($/month)<span class="classic">Monthly charge for residential customers with solar installed.</span></label>
@@ -335,8 +335,8 @@
 					"plotOptions":{"column":{"stacking":'normal'},"series":{"animation":false,"shadow":false},"line":{"marker":{"enabled":false}}},
 					"xAxis":{"type":"category","tickColor":"gray","lineColor":"gray"},
 					"title":{"text":null},
-					"series":[{"name":"From Solar", "color":"orange", "data":allOutputData.monthlySolarkWhGenerated, "dataLabels":{"enabled":false}},{"name":"From G&T", "color":"green", "data":allOutputData.totalsolarmonthly, "dataLabels":{"enabled":false}}],
-					"yAxis":[{"title":{"text":"Energy (Wh)","style":{"color":"gray"}}}],
+					"series":[{"name":"From Solar", "color":"orange", "data":allOutputData.monthlySolarkWhGenerated, "dataLabels":{"enabled":false}},{"name":"Net from G&T", "color":"green", "data":allOutputData.totalsolarmonthly, "dataLabels":{"enabled":false}}],
+					"yAxis":[{"title":{"text":"Energy (kWh)","style":{"color":"gray"}}}],
 					"chart":{"marginBottom":40,"zoomType":"disabled","renderTo":"monthlyPerformanceDiv","type":"column","marginRight":20,"height":250,"width":1000},
 					"tooltip":{"valueDecimals":1},
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
@@ -347,10 +347,10 @@
 			<svg width="1000px" height="520px" viewBox="0.00 0.00 1000.00 500.00">
 				<g id="graph0" class="graph">
 					<defs>
-						<marker id="greenArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto" markerUnits="strokeWidth">
+						<marker id="greenArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto-start-reverse" markerUnits="strokeWidth">
 							<path d="M0,0 L10,5 L0,10 Z" style="fill:green"/>
 						</marker>
-						<marker id="orangeArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto" markerUnits="strokeWidth">
+						<marker id="orangeArrow" viewBox="0 0 10 10" refX="0" refY="5" markerWidth="2" markerHeight="2" orient="auto-start-reverse" markerUnits="strokeWidth">
 							<path d="M0,0 L10,5 L0,10 Z" style="fill:orange"/>
 						</marker>
 					</defs>
@@ -363,6 +363,18 @@
 					<g id="solarConNode" class="node"><rect x="750" y="120" width="200" height="90"></rect><text x="850" y="165" text-anchor="middle">Solar Res. Consumers</text></g>
 					<g id="nonSolarConNode" class="node"><rect x="750" y="240" width="200" height="90"></rect><text x="850" y="285" text-anchor="middle">Non-Solar Res. Consumers</text></g>
 					<g id="commConNode" class="node"><rect x="750" y="350" width="200" height="90"></rect><text x="850" y="395" text-anchor="middle">C&amp;I Consumers</text></g>
+					<g id="otherRevenueNode" class="node">
+						<rect x="590" y="25" width="180" height="50"></rect>
+						<text x="680" y="55" text-anchor="middle">Other Electric Revenue</text>
+						<path id="otherRevenueCashLink" class="link" d="M625,80 L585,130" style="stroke:green; marker-end:url(#greenArrow)"/>
+						<text id="otherRevenueCashLabel" fill="green" x="630" y="100" text-anchor="start"></text>
+					</g>
+					<g id="productionNode" class="node">
+						<rect x="405" y="425" width="190" height="50"></rect>
+						<text x="500" y="455" text-anchor="middle">Power Production Expense</text>
+						<path id="productionCashLink" class="link" d="M500,355 L500,405" style="stroke:green; marker-end:url(#greenArrow)"/>
+						<text id="productionCashLabel" fill="green" x="490" y="390" text-anchor="end"></text>
+					</g>
 					<path id="patronageCashLink" class="link" d="M500,140 L500,120" style="stroke:green; marker-end:url(#greenArrow)"/>
 					<path id="lossesEnergyLink" class="link" d="M395,145 L310,90" style="stroke:orange; marker-end:url(#orangeArrow)"/>
 					<path id="vendorCashLink" class="link" d="M395,355 L310,420" style="stroke:green; marker-end:url(#greenArrow)"/>
@@ -389,41 +401,57 @@
 					<text id="commConCashLabel" fill="green" x="710" y="410" text-anchor="end"></text>
 					<text id="panelsEnergyLabel" fill="orange" x="870" y="95" text-anchor="start"></text>
 					<text id="panelsCashLabel" fill="green" x="830" y="95" text-anchor="end"></text>
-					<text id="avgNonSolarBill" fill="darkgray" x="850" y="305" text-anchor="middle"></text>
-					<text id="avgSolarBill" fill="darkgray" x="850" y="185" text-anchor="middle"></text>
-					<text id="currentRate" fill="darkgray" x="500" y="280" text-anchor="middle"></text>
-					<text id="costofService" fill="darkgray" x="500" y="300" text-anchor="middle"></text>
+					<text id="avgNonSolarBill" fill="#333" x="850" y="305" text-anchor="middle"></text>
+					<text id="avgSolarBill" fill="#333" x="850" y="185" text-anchor="middle"></text>
+					<text id="currentRate" fill="#333" x="500" y="280" text-anchor="middle"></text>
+					<text id="costofService" fill="#333" x="500" y="300" text-anchor="middle"></text>
 					<script type="text/javascript">
-						function convertunits(nStr, places){
-							// Divide nStr by 10^places and return the integer.
-							nStr += ''
-							x = nStr.split('.')
-							x1 = x[0]
-							xint = parseInt(x1) / (Math.pow(10, places))
-							return xint
+						function showFlow(id, value) {
+							const link = gebi(id + "Link")
+							if (value < 0) {
+								link.style.markerStart = link.style.markerEnd
+								link.style.markerEnd = "none"
+							} else if (value === 0) {
+								link.style.display = "none"
+							}
+							gebi(id + "Label").textContent = id.endsWith("Energy")
+								? delimitNumbers((value / 1000).toFixed(0)) + " MWh"
+								: (value < 0 ? "-$" : "$") + delimitNumbers(Math.abs(value).toFixed(0))
 						}
-						gebi("patronageCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.patCapital.toFixed(0))
-						gebi("lossesEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.losses, 3).toFixed(0)) +" MWh"
-						gebi("vendorCashLabel").textContent = "$" + delimitNumbers(allOutputData.BAU.nonPowerCosts.toFixed(0))
-						gebi("gtEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.totalKWhPurchased, 3).toFixed(0)) + " MWh"
-						gebi("gtCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.costPurchasedPower.toFixed(0))
-						gebi("vendorCashLabel").textContent = "$" + delimitNumbers(allOutputData.BAU.nonPowerCosts.toFixed(0))
-						gebi("solarConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.solarResSold, 3).toFixed(0)) + " MWh"
-						gebi("solarConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.solarResRev.toFixed(0))
-						gebi("nonSolarConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.resNonSolarKWhSold, 3).toFixed(0)) + " MWh"
-						gebi("nonSolarConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.resNonSolarRev.toFixed(0))
-						gebi("commConEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.nonResKWhSold, 3).toFixed(0)) + " MWh"
-						gebi("commConCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.nonResRev.toFixed(0))
-						gebi("panelsEnergyLabel").textContent = delimitNumbers(convertunits(allOutputData.Solar.annualSolarGen, 3).toFixed(0)) + " MWh"
-						gebi("panelsCashLabel").textContent = "$" + delimitNumbers(allOutputData.Solar.costSolarGen.toFixed(0))
-						gebi("avgNonSolarBill").textContent = "Avg Bill " + delimitNumbers(allOutputData.Solar.avgMonthlyBillNonSolarCus.toFixed(0)) + " $/Month"
-						gebi("avgSolarBill").textContent = "Avg Bill " + delimitNumbers(allOutputData.Solar.avgMonthlyBillSolarCus.toFixed(0)) + " $/Month"
+						function formatMetric(value, decimals, unit){
+							return value == null ? "N/A" : delimitNumbers(value.toFixed(decimals)) + " " + unit
+						}
+						const solar = allOutputData.Solar
+						showFlow("patronageCash", solar.patCapital)
+						showFlow("lossesEnergy", solar.losses)
+						showFlow("vendorCash", allOutputData.BAU.nonPowerCosts)
+						if (solar.powerProExpense) showFlow("productionCash", solar.powerProExpense)
+						else gebi("productionNode").style.display = "none"
+						showFlow("gtEnergy", solar.totalKWhPurchased)
+						showFlow("gtCash", solar.costPurchasedPower)
+						showFlow("solarConEnergy", solar.solarResSold)
+						showFlow("solarConCash", solar.solarResRev)
+						showFlow("nonSolarConEnergy", solar.resNonSolarKWhSold)
+						showFlow("nonSolarConCash", solar.resNonSolarRev)
+						showFlow("commConEnergy", solar.nonResKWhSold)
+						if (solar.otherElecRevenue) showFlow("otherRevenueCash", solar.otherElecRevenue)
+						else gebi("otherRevenueNode").style.display = "none"
+						showFlow("commConCash", solar.nonResRev)
+						showFlow("panelsEnergy", solar.annualSolarGen)
+						showFlow("panelsCash", solar.costSolarGen)
+						gebi("avgNonSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillNonSolarCus, 0, "$/Month")
+						gebi("avgSolarBill").textContent = "Avg Bill " + formatMetric(allOutputData.Solar.avgMonthlyBillSolarCus, 0, "$/Month")
 						gebi("currentRate").textContent = "BAU Costs " + delimitNumbers(allOutputData.BAU.costofService.toFixed(3)) + " $/kWh"
-						gebi("costofService").textContent = "Solar Costs " + delimitNumbers(allOutputData.Solar.costofService.toFixed(3)) + " $/kWh"
+						gebi("costofService").textContent = "Solar Costs " + formatMetric(allOutputData.Solar.costofService, 3, "$/kWh")
 					</script>
 				</g>
 			</svg>
 		</div>
+		{% if allOutputDataDict.Solar.get('dollarAllBal', 0)|abs >= 0.01 %}
+		<p class="content">The residential rate and service charge imply ${{ "{:,.2f}".format(allOutputDataDict.Solar.dollarAllBal|abs) }}
+			{{ 'less' if allOutputDataDict.Solar.dollarAllBal < 0 else 'more' }} annual revenue than the entered residential sales revenue.
+			The diagram uses the modeled bills. The Form 7 totals below use the entered revenue as their starting point.</p>
+		{% endif %}
 		<p class="reportTitle">Form 7.A Statement of Operations - Business as Usual Versus Residential Solar</p>
 		<div id="tableReport" class="tightContent tableReport">
 			<table id="bauVersusSolarTable">
@@ -496,7 +524,7 @@
 			<script>
 				irradianceSeriesData = [
 					{"name":"Plane of Array Irradiance","marker":{"enabled":false},"color":"gold","data":allOutputData.climate["Plane of Array Irradiance (W/m^2)"],"visible":true},
-					{"name":"Global Horizontal Irradiance","marker":{"enabled":false},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Irradiance (W/m^2)"],"visible":true} ]
+					{"name":"Global Horizontal Irradiance","marker":{"enabled":false},"color":"goldenrod","data":allOutputData.climate["Global Horizontal Radiation (W/m^2)"] || allOutputData.climate["Global Horizontal Irradiance (W/m^2)"],"visible":true} ]
 				new Highcharts.Chart({"credits":{"enabled":false},
 					"plotOptions":{"series":{"animation": false, "pointStart":pointStart,"shadow":false,"pointInterval":pointInterval},"line":{"marker":{"enabled":true}}},
 					"xAxis":{"maxZoom":108000000,"tickColor":"gray","type":"datetime","lineColor":"gray",
@@ -523,7 +551,7 @@
 						"dateTimeLabelFormats":{ month: '%b', year: ''}},
 					"title":{"text":null},
 					"series":climateSeriesData,
-					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}, "min":0},
+					"yAxis":{"title":{"text":"Climate Units","style":{"color":"gray"}}},
 					"chart":{"marginBottom":35,"zoomType":"x","renderTo":"climateChartDiv","type":"line","marginRight":20, "height":250,"width":1000},
 					"tooltip":false,
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})

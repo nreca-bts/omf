@@ -1,6 +1,7 @@
 export { FeatureGraph, FeatureNotFoundError };
 import { Feature, ObserverError, UnsupportedOperationError } from './feature.js';
 import { Validity } from '../v4/mvc/models/validity/validity.js';
+import { isOpenGridlabdDevice, getOpenDssElements, isOpenDssLine } from './switchState.js';
 
 class FeatureGraph {
 
@@ -8,6 +9,7 @@ class FeatureGraph {
     #keyToFeature;  // - Graphology graphs allow nodes and lines to have the same key. This is great for representing lines with children, but is annoying when trying to retrieve a feature by its key
     #nameToKey;     // - Names are not unique, so I potentially need to map one name to multiple keys
     #observers;     // - A FeatureGraph implements ObservableInterface
+    #history;       // - An optional EditHistory that records every change for undo and redo
 
     /**
      * - Create an empty graph that will connect all Feature instances (regular features, components, parent-child lines, etc.) as Observables and
@@ -28,6 +30,7 @@ class FeatureGraph {
         this.#keyToFeature = {};
         this.#nameToKey = {};
         this.#observers = [];
+        this.#history = null;
     }
 
     // *********************************
@@ -97,6 +100,47 @@ class FeatureGraph {
             return Object.values(this.#keyToFeature).filter(f => func(f));
         }
         return Object.values(this.#keyToFeature);
+    }
+
+    /**
+     * Follow the recorded line orientation, including parent-to-child links.
+     * Lines are vertices too, so a trace can start on a line or reach its children.
+     * By default this is a structural trace, independent of switching states and power flow. With respectSwitches, a line that is open on every
+     * phase it has (see switchState.js) joins the trace, with anything attached to it, but the trace does not cross it. That includes the line
+     * the trace starts on. The open lines that stopped the trace are added to the stoppedAt set, if one is given.
+     */
+    trace(start, direction, {respectSwitches = false, stoppedAt = null} = {}) {
+        if (!['upstream', 'downstream'].includes(direction)) {
+            throw Error('Choose upstream or downstream.');
+        }
+        const [entry, exit] = direction === 'downstream' ? ['from', 'to'] : ['to', 'from'];
+        const openDssElements = respectSwitches ? getOpenDssElements(this.getObservables()) : null;
+        const isOpen = line => {
+            if (!respectSwitches || line.isParentChildLine()) {
+                return false;
+            }
+            const props = line.getProperties('treeProps');
+            return isOpenGridlabdDevice(props) || isOpenDssLine(props, openDssElements);
+        };
+        const reached = new Set([start]);
+        // Set iteration also visits newly added features. Loops and parallel lines need no recursion.
+        for (const feature of reached) {
+            const key = feature.getProperty('treeKey', 'meta');
+            if (feature.isLine()) {
+                if (isOpen(feature)) {
+                    stoppedAt?.add(feature);
+                } else {
+                    reached.add(this.getObservable(this.getKey(feature.getProperty(exit), key)));
+                }
+            }
+            for (const neighbor of this.#graph.neighbors(key)) {
+                const line = this.getObservable(neighbor);
+                if (line.isLine() && this.getKey(line.getProperty(entry), neighbor) === key) {
+                    reached.add(line);
+                }
+            }
+        }
+        return reached;
     }
 
     getObservers() {
@@ -586,6 +630,7 @@ class FeatureGraph {
         if (!(observable instanceof Feature)) {
             throw TypeError('The "observable" argument must be an instance of Feature class.');
         }
+        this.#history?.touch(observable);
         this.#insertObservableIntoKeyToFeature(observable);
         const observableKey = observable.getProperty('treeKey', 'meta');
         this.#graph.addNode(observableKey);
@@ -605,7 +650,8 @@ class FeatureGraph {
         //   "CMD_command" property whose value replaces the "name" property value on export
         if (observable.hasProperty('object')) {
             const object = observable.getProperty('object');
-            if (object === '!CMD') {
+            // - A !CMD object that undo or redo puts back already has its "CMD_command" property
+            if (object === '!CMD' && !observable.hasProperty('CMD_command')) {
                 observable.setProperty('CMD_command', observable.getProperty('name'));
                 const name = `${object}:${observableKey}:addedName`;
                 observable.setProperty('name', name);
@@ -656,6 +702,62 @@ class FeatureGraph {
         this.#graph.forEachNode((node, attrs) => {
             this.#graph.setNodeAttribute(node, 'visited', false);
         });
+    }
+
+    /**
+     * - Mark the nodes whose keys pass the test as visited. Deleting a feature does not delete visited neighbors, so EditHistory uses this to
+     *   remove features one by one. Call markNodesAsUnvisited() afterward
+     * @param {Function} test - takes a key and returns a boolean
+     * @returns {undefined}
+     */
+    markNodesAsVisited(test) {
+        this.#graph.forEachNode(node => {
+            if (test(node)) {
+                this.#graph.setNodeAttribute(node, 'visited', true);
+            }
+        });
+    }
+
+    /**
+     * @param {string} key
+     * @returns {boolean} whether this graph has a feature with the key
+     */
+    hasObservable(key) {
+        return this.#keyToFeature.hasOwnProperty(key);
+    }
+
+    /**
+     * @param {string} key
+     * @returns {Array} the keys of the features joined to this one in the graph, once per connection and sorted, such as a line's two nodes
+     */
+    getConnectedKeys(key) {
+        return this.#graph.edges(key).map(edgeKey => this.#getObserverKey(key, edgeKey)).sort();
+    }
+
+    /**
+     * @param {string} name
+     * @returns {boolean} whether some feature in this graph has the name
+     */
+    hasName(name) {
+        return typeof name === 'string' && this.#nameToKey.hasOwnProperty(name) && this.#nameToKey[name].length > 0;
+    }
+
+    /**
+     * - Record every change to the features in this graph in an undo history. EditHistory calls this
+     * @param {Object} history - an EditHistory instance
+     * @returns {undefined}
+     */
+    setHistory(history) {
+        this.#history = history;
+    }
+
+    /**
+     * - A feature in this graph calls this just before it changes or is deleted
+     * @param {Feature} observable
+     * @returns {undefined}
+     */
+    recordChange(observable) {
+        this.#history?.touch(observable);
     }
 
     /**

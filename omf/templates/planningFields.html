@@ -1,0 +1,19 @@
+{% macro study_fields() %}
+	{% for key,label in [('modelType','Model Type'),('modelName','Model Name'),('user','User'),('created','Created'),('runTime','Run Time')] %}
+	<div class="shortInput">
+		<label for="{{key}}">{{label}}</label>
+		{% if key == 'modelType' %}<a href="/docs/Models-~-{{ modelName }}" target="_blank">Help</a>{% endif %}
+		<input id="{{key}}" name="{{key}}" value="{{allInputDataDict.get(key,'')}}" type="text" readonly>
+	</div>
+	{% endfor %}
+{% endmacro %}
+{% macro number_fields(fields, sections) %}
+	{% for key,(label,default,minimum,maximum,integer) in fields.items() %}
+	{% if key in sections %}<div class="wideInput"><p class="inputSectionHeader">{{ sections[key] }}</p></div><hr>{% endif %}
+	<div class="shortInput">
+		<label for="{{ key }}">{{ label }}</label>
+		<input type="number" min="{{ minimum }}" max="{{ maximum }}" step="{{ '1' if integer else 'any' }}"
+			id="{{ key }}" name="{{ key }}" value="{{ allInputDataDict.get(key,default) }}" required>
+	</div>
+	{% endfor %}
+{% endmacro %}

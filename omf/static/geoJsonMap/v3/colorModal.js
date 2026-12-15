@@ -9,6 +9,7 @@ import { LoadingSpan } from '../v4/ui-components/loading-span/loading-span.js';
 // - Use voltDumpOlinBarre.csv, currDumpOlinBarre.csv and Olin Barre Fault.omd as examples
 
 class ColorModal { // implements ModalInterface, ObserverInterface
+    #overlaySelect;
     #colorFiles;            // - Object of ColorFiles
     #selectedColorFilename; // - The name of the file that contains the information for the currently applied coloring
     #selectedColorMapIndex; // - The 0-based index of the column in the color file for the currently applied coloring
@@ -37,6 +38,20 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#observables = observables;
         this.#observables.forEach(ob => ob.registerObserver(this));
         this.#removed = false;
+        // Let study maps switch between attached CSV results without changing the saved default.
+        const label = document.createElement('label');
+        label.className = 'resultOverlay';
+        this.#overlaySelect = document.createElement('select');
+        label.append('Result overlay', this.#overlaySelect);
+        document.querySelector('section.leaflet-control-layers-list').append(label);
+        this.#overlaySelect.addEventListener('change', () => {
+            if (!this.#overlaySelect.value) return this.#resetColors();
+            const [filename, index] = JSON.parse(this.#overlaySelect.value);
+            const file = this.#colorFiles[filename];
+            this.#applyColorMap(file, file.getColorMaps()[index]);
+        });
+        // - Features that undo, redo or Add new objects draw later get the selected overlay too
+        controller.onFeatureDrawn(feature => this.applySelectedColoring([feature]));
         this.renderContent();
         this.refreshContent();
     }
@@ -140,6 +155,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
      * @returns {undefined}
      */
     refreshContent() {
+        this.#overlaySelect.replaceChildren(new Option('Off', ''));
         const fileListTable = new PropTable();
         fileListTable.div.classList.add('fileListTable');
         if (Object.values(this.#colorFiles).length > 0) {
@@ -153,6 +169,8 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                 option.text = `${cm.getColumnName()} (column ${idx})`;
                 option.value = idx;
                 select.add(option);
+                const id = JSON.stringify([colorFile.getFilename(), cm.getColumnIndex()]);
+                this.#overlaySelect.add(new Option(cm.getColumnName() + ' — ' + colorFile.getFilename(), id));
             }
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
@@ -200,8 +218,6 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             colorButton.button.addEventListener('click', () => {
                 const colorMap = colorFile.getColorMaps()[select.value];
                 this.#applyColorMap(colorFile, colorMap);
-                this.#selectedColorFilename = colorFile.getFilename();
-                this.#selectedColorMapIndex = colorMap.getColumnIndex();
             });
             const removeButton = new IconLabelButton({text: 'Remove'});
             removeButton.button.classList.add('-red');
@@ -209,17 +225,20 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             removeButton.button.addEventListener('click', () => {
                 if (attachments.hasOwnProperty('coloringFiles')) {
                     const filename = colorFile.getFilename();
+                    if (this.#selectedColorFilename === filename) this.#resetColors();
                     delete attachments.coloringFiles[filename];
                     delete this.#colorFiles[filename];
                     this.refreshContent();
                     if (Object.keys(attachments.coloringFiles).length === 0) {
                         delete attachments.coloringFiles;
                     }
-                    this.#selectedColorFilename = null;
-                    this.#selectedColorMapIndex = null;
                 }
             });
             fileListTable.insertTBodyRow({elements: [colorFile.getFilename(), select, checkbox, colorButton.button, removeButton.button]});
+        }
+        this.#overlaySelect.parentElement.style.display = this.#overlaySelect.length > 1 ? 'block' : 'none';
+        if (this.#selectedColorFilename !== null) {
+            this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         }
         const existingRow = this.#propTable.div.getElementsByClassName('proptablediv');
         // - There was NOT already a fileListTable in place, so insert this fileListTable
@@ -238,6 +257,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         if (!this.#removed) {
             this.#observables.forEach(ob => ob.removeObserver(this));
             this.#observables = null;
+            this.#overlaySelect.parentElement.remove();
             this.#propTable.div.remove();
             this.#removed = true;
         }
@@ -277,6 +297,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             if (!attachments.hasOwnProperty('coloringFiles')) {
                 attachments.coloringFiles = {};
             }
+            if (that.#selectedColorFilename === file.name) that.#resetColors();
             attachments.coloringFiles[file.name] = {
                 csv: Papa.unparse(results.data)
                 // - colorOnLoadColumnIndex should specify a column index if the interface should color on load by a column, otherwise it shouldn't
@@ -315,8 +336,6 @@ class ColorModal { // implements ModalInterface, ObserverInterface
                     // - This if-statement is just in case the colorOnLoadColumnIndex value is invalid for some reason
                     if (colorMap instanceof ColorMap) {
                         this.#applyColorMap(colorFile, colorMap);
-                        this.#selectedColorFilename = colorFile.getFilename();
-                        this.#selectedColorMapIndex = colorMap.getColumnIndex();
                     }
                 }
             }
@@ -339,6 +358,58 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         return this.#colorFiles;
     }
 
+    /**
+     * - Paint features that were drawn after the selected result overlay was applied, such as features that undo or redo put back, so that they do
+     *   not read as "not in the result file". Only these features are painted: the rest of the map already has the overlay
+     * @param {Array} observables - Feature instances that have just been drawn
+     * @returns {undefined}
+     */
+    applySelectedColoring(observables) {
+        if (this.#removed || this.#selectedColorFilename === null || this.#selectedColorMapIndex === null) {
+            return;
+        }
+        const colorMap = this.#colorFiles[this.#selectedColorFilename]?.getColorMaps()[this.#selectedColorMapIndex];
+        if (!(colorMap instanceof ColorMap)) {
+            return;
+        }
+        const nodeMarkers = ColorModal.paintFeatures(observables, this.#controller.observableGraph, colorMap);
+        // - A node that joined a cluster was drawn in the cluster's icon before it was painted
+        if (nodeMarkers.length > 0) {
+            LeafletLayer.clusterControl?.refreshIcons(nodeMarkers);
+        }
+    }
+
+    /**
+     * - Paint some features with one column of a result file, as #applyColorMap paints the whole map: a feature that a name in the file finds gets
+     *   the color of its value and a tooltip with the value, and any other drawn feature is gray
+     * @param {Array} observables - Feature instances
+     * @param {FeatureGraph} graph - the graph that holds them
+     * @param {ColorMap} colorMap - the column to color by
+     * @returns {Array} the circle markers of the nodes that were painted
+     */
+    static paintFeatures(observables, graph, colorMap) {
+        const mapping = colorMap.getColorMapping();
+        const nodeMarkers = [];
+        for (const observable of observables) {
+            const name = observable.hasProperty('name') ? String(observable.getProperty('name')) : null;
+            // - #applyColorMap colors the feature that graph.getKeyForComponent() finds for each name, so do the same here
+            const found = name !== null && mapping.hasOwnProperty(name) && graph.hasName(name) &&
+                graph.getKeyForComponent(name) === observable.getProperty('treeKey', 'meta');
+            for (const ll of observable.getObservers().filter(observer => observer instanceof LeafletLayer)) {
+                const path = Object.values(ll.getLayer()._layers)[0];
+                if (found) {
+                    ColorModal.#paint(observable, path, ColorModal.#hex(mapping[name]), ColorModal.#reading(name, colorMap, mapping[name]));
+                } else {
+                    ColorModal.#paint(observable, path, 'gray');
+                }
+                if (observable.isNode()) {
+                    nodeMarkers.push(path);
+                }
+            }
+        }
+        return nodeMarkers;
+    }
+
     // *********************
     // ** Private methods **
     // *********************
@@ -359,53 +430,18 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         // - Color everything gray to get rid of default colors
         for (const observable of this.#controller.observableGraph.getObservables()) {
             observable.getObservers().filter(observer => observer instanceof LeafletLayer).forEach(ll => {
-                const path = Object.values(ll.getLayer()._layers)[0];
-                if (observable.isNode()) {
-                    if (!path.options.hasOwnProperty('originalFillColor')) {
-                        path.options.originalFillColor = path.options.fillColor;
-                    }
-                    path.setStyle({
-                        fillColor: 'gray'
-                    });
-                } else if (observable.isLine()) {
-                    if (!path.options.hasOwnProperty('originalColor')) {
-                        path.options.originalColor = path.options.color;
-                    }
-                    if (!path.options.hasOwnProperty('colorModalColor')) {
-                        path.options.colorModalColor = 'gray';
-                    }
-                    // - The line is highlighted
-                    if (path.options.color === '#7FFF00') {
-                        // - pass
-                    } else {
-                        path.setStyle({
-                            color: 'gray'
-                        });
-                    }
-                }
+                ColorModal.#paint(observable, Object.values(ll.getLayer()._layers)[0], 'gray');
             });
         }
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
-        // - Actually apply colors from color map (only nodes supported right now, I don't have a CSV with lines to color)
+        // - Actually apply colors from color map
         for (const [name, obj] of Object.entries(colorMap.getColorMapping())) {
             try {
                 const key = this.#controller.observableGraph.getKeyForComponent(name);
                 const observable = this.#controller.observableGraph.getObservable(key);
                 observable.getObservers().filter(ob => ob instanceof LeafletLayer).forEach(ll => {
-                    const path = Object.values(ll.getLayer()._layers)[0];
-                    const hex = ColorModal.rgbToHex(obj.color._rgb[0], obj.color._rgb[1], obj.color._rgb[2]);
-                    if (observable.isNode()) {
-                        path.setStyle({
-                            fillColor: hex
-                        });
-                    }
-                    if (observable.isLine()) {
-                        observable.options.colorModalColor = hex;
-                        path.setStyle({
-                            color: hex
-                        });
-                    }
+                    ColorModal.#paint(observable, Object.values(ll.getLayer()._layers)[0], ColorModal.#hex(obj), ColorModal.#reading(name, colorMap, obj));
                 });
             } catch (e) {
                 notFound.push(name);
@@ -414,8 +450,66 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         if (notFound.length > 0) {
             console.log(`The following names in the CSV did not match any visible object in the circuit: ${notFound}.`);
         }
+        this.#selectedColorFilename = colorFile.getFilename();
+        this.#selectedColorMapIndex = colorMap.getColumnIndex();
+        this.#overlaySelect.value = JSON.stringify([this.#selectedColorFilename, this.#selectedColorMapIndex]);
         // - Display legend
         colorMap.displayLegend(colorFile.getFilename());
+        LeafletLayer.clusterControl?.setResultOverlay(true);
+    }
+
+    /**
+     * - Paint one drawn feature with a result overlay color. The first time, remember the feature's own color, so that #resetColors can put it back
+     * @param {Feature} observable
+     * @param {Object} path - the feature's Leaflet path
+     * @param {string} color
+     * @param {(HTMLElement|null)} [reading=null] - a tooltip with the feature's value, or null when the result file has no value for it
+     * @returns {undefined}
+     */
+    static #paint(observable, path, color, reading = null) {
+        if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
+        if (reading !== null) path.bindTooltip(reading, {className: 'resultReading', sticky: true});
+        if (observable.isNode()) {
+            if (!path.options.hasOwnProperty('originalFillColor')) {
+                path.options.originalFillColor = path.options.fillColor;
+            }
+            path.setStyle({
+                fillColor: color
+            });
+        } else if (observable.isLine()) {
+            if (!path.options.hasOwnProperty('originalColor')) {
+                path.options.originalColor = path.options.color;
+            }
+            path.options.colorModalColor = color;
+            // - The line is highlighted
+            if (path.options.color === '#7FFF00') {
+                // - pass
+            } else {
+                path.setStyle({
+                    color: color
+                });
+            }
+        }
+    }
+
+    /**
+     * @param {Object} value - a value of ColorMap.getColorMapping(): {color, value}
+     * @returns {string}
+     */
+    static #hex(value) {
+        return ColorModal.rgbToHex(value.color._rgb[0], value.color._rgb[1], value.color._rgb[2]);
+    }
+
+    /**
+     * @param {string} name - the name in the result file
+     * @param {ColorMap} colorMap
+     * @param {Object} value - a value of ColorMap.getColorMapping(): {color, value}
+     * @returns {HTMLElement} the text of a feature's result tooltip
+     */
+    static #reading(name, colorMap, value) {
+        const reading = document.createElement('span');
+        reading.textContent = name + ' · ' + colorMap.getColumnName() + ' = ' + value.value;
+        return reading;
     }
 
     /**
@@ -427,8 +521,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             throw TypeError('"file" argument must be instanceof File.');
         }
         return new Promise(function(resolve, reject) {
-            Papa.parse(file, {
-                dynamicTyping: true,
+            ColorFile.parseCsv(file, {
                 complete: function(results, file) {
                     resolve(results);
                 },
@@ -471,6 +564,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         this.#controller.observableGraph.getObservables().forEach(observable => {
             observable.getObservers().filter(observer => observer instanceof LeafletLayer).forEach(ll => {
                 const path = Object.values(ll.getLayer()._layers)[0];
+                if (path.getTooltip()?.options.className === 'resultReading') path.unbindTooltip();
                 if (observable.isNode() && path.options.hasOwnProperty('originalFillColor')) {
                     path.setStyle({
                         fillColor: path.options.originalFillColor
@@ -492,8 +586,11 @@ class ColorModal { // implements ModalInterface, ObserverInterface
         });
         this.#selectedColorFilename = null;
         this.#selectedColorMapIndex = null;
+        this.#overlaySelect.value = '';
+        document.getElementById('legendInsert').replaceChildren();
         // - Force refresh the map so that the lines change color
         LeafletLayer.map.setZoom(LeafletLayer.map.getZoom());
+        LeafletLayer.clusterControl?.setResultOverlay(false);
     }
 
     static rgbToHex(r, g, b) {
@@ -508,6 +605,15 @@ class ColorFile {
 
     #colorMaps;
     #filename;
+
+    static parseCsv(input, callbacks = {}) {
+        return Papa.parse(input, {
+            // A final blank row can prevent delimiter detection on short two-column files.
+            skipEmptyLines: true,
+            dynamicTyping: column => column !== 0,
+            ...callbacks
+        });
+    }
 
     /**
      * @param {string} filename - the filename of the CSV
@@ -528,7 +634,7 @@ class ColorFile {
         if (typeof text !== 'string') {
             throw TypeError('The "text" argument must be typeof string.');
         }
-        const results = Papa.parse(text, {dynamicTyping: true});
+        const results = ColorFile.parseCsv(text);
         const headerRow = results.data[0];
         // - i = 1 because the first column contains names, not numeric values
         for (let i = 1; i < headerRow.length; i++) {
@@ -538,7 +644,9 @@ class ColorFile {
         for (let i = 1; i < results.data.length; i++) {
             const row = results.data[i];
             for (let j = 1; j < row.length; j++) {
-                this.#colorMaps[j].mapNameToValue(row[0].toString(), {color: null, value: row[j]});
+                if (row[j] !== null && row[j] !== '') {
+                    this.#colorMaps[j].mapNameToValue(row[0], {color: null, value: row[j]});
+                }
             }
         }
         Object.values(this.#colorMaps).forEach(cm => cm.generateColorsFromValues());

@@ -1,12 +1,9 @@
 <head>
+	{% from 'fileChooser.html' import file_chooser with context %}
 	{{ omfHeaders }}
-	<script src="{{pathPrefix}}/static/highcharts4.src.js"></script>
-	<script src="{{pathPrefix}}/static/d3.v3.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<script type="text/javascript">
-		function editDSS(modelName, fileName) {
-			studyUser = "{{allInputDataDict.user}}"
-			window.open("/rawTextEdit/" + studyUser + "/" + modelName + "/" + fileName,  "_blank")
-		}
 		// Code to make the toggles work:
 		$(document).ready(function(){
 			$(".toggle").click(function(){
@@ -14,14 +11,6 @@
 			})
 		})
 	</script>
-	{% macro insert_file_upload_block(fileName, dataVariableName) -%}
-		<input id="{{dataVariableName}}Handler" type="file" style="display:none" onchange="handle_files(this.files,'{{dataVariableName}}','{{fileName}}')">
-		<input id="{{dataVariableName}}" name="{{dataVariableName}}" value="{{allInputDataDict[dataVariableName]}}" type="hidden">
-		<div>
-			<label for="{{dataVariableName}}Handler" class="fileButton">Choose File</label>
-			<input id="{{fileName}}" name="{{fileName}}" value="{{allInputDataDict[fileName]}}" readonly class="uploadFileName">    
-		</div>
-	{%- endmacro %}
 </head>
 <body>
 	{{ omfModelTitle }}
@@ -81,37 +70,28 @@
 					<option value="False" {% if allInputDataDict.batteryStatus == 'False' %}selected{% endif %}>No</option>
 				</select>
 			</div>
-<!--TODO: make circuitFileNameDSS also update when a file is uploaded through distNetViz-->
 			<div class="shortInput">
 				<label class="tooltip">Circuit Editor<span class="classic">Use a visual interface to upload, view, and manipulate a .dss circuit file.</span></label>
-				<button id="feederButton" type="button" onclick="editFeeder('{{allInputDataDict.modelName}}',1)" style="display:block;width:125px;">Open Editor</button>
+				<button id="feederButton" type="button" onclick="javascript:editFeeder(allInputData.modelName,1);" style="display:block;width:125px;">Open Editor</button>
 			</div>
 			<div class="shortInput" style="display:none"><!--HACK:pass feeder name back and forth to backend.-->
 				<input type="text" id="feederName1" name="feederName1" value="{{allInputDataDict.feederName1}}">
 			</div>
-<!--TODO: make feederName1 also update when a file is uploaded through distText-->
-			<!--<div class="shortInput">
-				<label class="tooltip">Circuit Editor - Text<span class="classic">Manipulate a .dss circuit file directly in the definition file.</span></label>
-				<button id="OpenDSSButton" type="button" onclick="editDSS('{{allInputDataDict.modelName}}','{{allInputDataDict.circuitFileNameDSS}}')" style="display:block;width:125px;">Open Editor</button>
-			</div>
-			<div class="shortInput" style="display:none">
-				<input type="text" id="circuitFileNameDSS" name="circuitFileNameDSS" value="{{allInputDataDict.circuitFileNameDSS}}">
-			</div>-->
 			<div class="shortInput">
 				<label class="tooltip">Time-Series Data File Input<span class="classic">Import a .csv file that describes the power output of all loads and PV as well as the control schedules for batteries and switches.</span></label>
-				<div>{{ insert_file_upload_block('loadSolarFilename', 'loadSolarFile') }}</div>
+				{{ file_chooser('loadSolarFileHandler', 'loadSolarFilename', data_file_name_id='loadSolarDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Breakpoints File Input<span class="classic">Import a .csv file containing the breakpoints that describe the volt-var curve of each inverter.</span></label>
-				<div>{{ insert_file_upload_block('breakpointsFilename', 'breakpointsFile') }}</div>
+				{{ file_chooser('breakpointsFileHandler', 'breakpointsFilename', data_file_name_id='breakpointsDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Miscellaneous File Input<span class="classic">Import a .csv file that contains hyperparameters for the model. </span></label>
-				<div>{{ insert_file_upload_block('miscInputsFilename', 'miscInputsFile') }}</div>
+				{{ file_chooser('miscInputsFileHandler', 'miscInputsFilename', data_file_name_id='miscInputsDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Device File Input<span class="classic">Import a .txt file that describes the characteristics of any switches and battery energy storage systems to be controlled during the simulation.</span></label>
-				<div>{{ insert_file_upload_block('deviceInputsFilename', 'deviceInputsFile') }}</div>
+				{{ file_chooser('deviceInputsFileHandler', 'deviceInputsFilename', data_file_name_id='deviceInputsDataFileName', accept='.txt') }}
 			</div>
 			<div class="wideInput">
 				<p class="inputSectionHeader">Cyber Attack Specifications</p>
@@ -119,15 +99,15 @@
 			<hr>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Node Data File<span class="classic">Import a .csv file that contains hack parameters for nodes in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackNodeDataFilename', 'attackNodeDataFile') }}</div>
+				{{ file_chooser('attackNodeFileHandler', 'attackNodeFilename', data_file_name_id='attackNodeDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Switch Data File<span class="classic">Import a .csv file that contains hack parameters for switches in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackSwitchDataFilename', 'attackSwitchDataFile') }}</div>
+				{{ file_chooser('attackSwitchFileHandler', 'attackSwitchFilename', data_file_name_id='attackSwitchDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Attack Agent Regulator Data File<span class="classic">Import a .csv file that contains hack parameters for capacitors and regulators in the circuit.</span></label>
-				<div>{{ insert_file_upload_block('attackDeviceDataFilename', 'attackDeviceDataFile') }}</div>
+				{{ file_chooser('attackDeviceFileHandler', 'attackDeviceFilename', data_file_name_id='attackDeviceDataFileName', accept='.csv') }}
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Defense Agent Variable<span class="classic">Select trained defense agent from the list, or select 'None' and run a training simulation to create one.</span></label>
@@ -169,10 +149,10 @@
 		<script>
 			// Global setting of Highcharts
 			Highcharts.setOptions({global: {useUTC: true}})
-			// Clean up the non-ISO date strings we get.
-			function dateOb(inStr) {return Date.parse(inStr.replace(/-/g,"/"))}
-			pointStart = dateOb("{{allOutputDataDict.timeStamps[0]}}")
-			pointInterval = dateOb("{{allOutputDataDict.timeStamps[1]}}") - pointStart
+			// Convert the saved YYYY-MM-DD HH:mm:ss±HHMM timestamp to ISO 8601.
+			const firstStamp = {{allOutputDataDict.timeStamps[0]|tojson}}
+			const pointStart = Date.parse(firstStamp.replace(" ", "T").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))
+			const pointInterval = 1000 // PyCIGAR reports one sample per second.
 			highChartsTemplate = {
 				"chart":{"renderTo":"", "marginRight":20, "marginBottom":35, "zoomType":"x", "width":1000, "height":150},
 				"title":{"text":null},
@@ -187,23 +167,16 @@
 		<p class="reportTitle">Energy Balance <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="newEnergyBalanceReport" class="tightContent">
 			<script type="text/javascript">
-				function arrSum(arr) {
-					myVal = eval(arr.join("+"))
-					if (typeof myVal == "undefined") {return 0} else {return myVal}
+				// Integrate the one-second power readings into watt-hours.
+				const power = {{allOutputDataDict.Consumption.realPower|tojson}}
+				function wattHours(samples) {
+					return samples.reduce((sum, watts) => sum + watts, 0) * pointInterval / 3600000
 				}
-				tPower = eval({{allOutputDataDict.Consumption.realPower}}.join("+"))
-				tLosses = eval({{allOutputDataDict.Consumption.losses}}.join("+"))
-				tDG = eval({{allOutputDataDict.Consumption.realDG}}.join("+"))
-				tLoads = tPower + tDG - tLosses 
-				dgExported = []
-				fromGrid = []
-				for (i = 0; i < {{allOutputDataDict.Consumption.realPower}}.length; i++) {
-					curVal = {{allOutputDataDict.Consumption.realPower}}[i]
-					if (curVal < 0) {dgExported.push(curVal)} else {fromGrid.push(curVal)}
-				}
-				tDGExported = arrSum(dgExported)
-				tFromGrid = arrSum(fromGrid)
-				tDGDirect = tLoads + tLosses - tFromGrid
+				const tLosses = wattHours({{allOutputDataDict.Consumption.losses|tojson}})
+				const tDG = wattHours({{allOutputDataDict.Consumption.realDG|tojson}})
+				const tFromGrid = wattHours(power.filter(watts => watts > 0))
+				const tDGExported = -wattHours(power.filter(watts => watts < 0))
+				const tLoads = tFromGrid + tDG - tDGExported - tLosses
 				// Series formatting.
 				tLossesSeries = {
 					"pointWidth": 40,  
@@ -222,7 +195,7 @@
 				tDGSeries = {
 					"pointWidth": 40, 
 					"color":"seagreen", 
-					"data":[tDG], 
+					"data":[tDG,0],
 					"type":"bar", 
 					"name":"Generated"
 				}
@@ -233,17 +206,10 @@
 					"type":"bar", 
 					"name":"Imported"
 				}
-				tDGDirectSeries = {
-					"pointWidth": 40, 
-					"color":"RoyalBlue", 
-					"data":[tDGDirect,0], 
-					"type":"bar", 
-					"name":"DG Direct Use"
-				}
 				tDGExportedSeries = {
 					"pointWidth": 40, 
 					"color":"LightSeaGreen", 
-					"data":[tDGExported,0], 
+					"data":[0,tDGExported],
 					"type":"bar", 
 					"name":"DG Exported"
 				}
@@ -252,7 +218,7 @@
 				localHighChart["chart"]["inverted"] = false
 				localHighChart["chart"]["height"] = 250
 				localHighChart["chart"]["marginBottom"] = 50
-				localHighChart["series"] = [tFromGridSeries,tDGDirectSeries,tDGExportedSeries,tLossesSeries,tLoadsSeries]
+				localHighChart["series"] = [tFromGridSeries,tDGSeries,tDGExportedSeries,tLossesSeries,tLoadsSeries]
 				localHighChart["xAxis"] = {
 					"categories":["Source","Destination"]
 					}
@@ -273,11 +239,11 @@
 			<div id="powerTimeSeries"></div>
 			<script type="text/javascript">
 				// power series data
-				apparentPower = {{allOutputDataDict.Consumption.apparentPower}}
-				realPower = {{allOutputDataDict.Consumption.realPower}}
-				reactivePower = {{allOutputDataDict.Consumption.reactivePower}}
-				losses = {{allOutputDataDict.Consumption.losses}}
-				realDG = {{allOutputDataDict.Consumption.realDG}}
+				apparentPower = {{allOutputDataDict.Consumption.apparentPower|tojson}}
+				realPower = {{allOutputDataDict.Consumption.realPower|tojson}}
+				reactivePower = {{allOutputDataDict.Consumption.reactivePower|tojson}}
+				losses = {{allOutputDataDict.Consumption.losses|tojson}}
+				realDG = {{allOutputDataDict.Consumption.realDG|tojson}}
 				//reactiveDG = {{allOutputDataDict.Consumption.reactiveDG}}
 				apparentPowerSeries = {
 					"marker":{"enabled":false},
@@ -326,8 +292,8 @@
 		<div id="swingVoltageReport" class="tightContent">
 			<div id="voltageTimeSeries"></div>
 			<script type="text/javascript">
-				swingVoltage = {{allOutputDataDict.swingVoltage}}
-				downlineNodeVolts = {{allOutputDataDict.downlineNodeVolts}}
+				swingVoltage = {{allOutputDataDict.swingVoltage|tojson}}
+				downlineNodeVolts = {{allOutputDataDict.downlineNodeVolts|tojson}}
 				var swingVoltageSeries = {
 					"marker":{"enabled":false},
 					"color":"blue",
@@ -353,12 +319,12 @@
 						"color":'gray', 
 						"dashStyle":'ShortDash', 
 						"width":2, 
-						"value":114
+						"value":0.95
 					},{
 						"color":'gray', 
 						"dashStyle":'ShortDash', 
 						"width":2, 
-						"value":126
+						"value":1.05
 					}]
 				}]
 				new Highcharts.Chart(localHighChart);
@@ -368,7 +334,7 @@
 		<div id="substationPowerFactorReport" class="tightContent">
 			<div id="powerFactorTimeSeries"></div>
 			<script type="text/javascript">
-				swingPf = {{allOutputDataDict.powerFactor}}
+				swingPf = {{allOutputDataDict.powerFactor|default([])|tojson}}
 				var swingPfSeries = {
 					"marker":{"enabled":false},
 					"color":"blue",
@@ -400,7 +366,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [regname, regitems] of Object.entries({{allOutputDataDict.Regulator_Outputs|tojson}})) {
+			for (let [regname, regitems] of Object.entries({{allOutputDataDict.Regulator_Outputs|default({})|tojson}})) {
 				$("<div/>").appendTo("#newRegulatorReport")
 					.attr("class", "regContainer")
 					.attr("id", regname)
@@ -449,7 +415,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [capname, capitems] of Object.entries({{allOutputDataDict.Capacitor_Outputs|tojson}})) {
+			for (let [capname, capitems] of Object.entries({{allOutputDataDict.Capacitor_Outputs|default({})|tojson}})) {
 				$("<div/>").appendTo("#newCapbankReport")
 					.attr("class", "capContainer")
 					.attr("id", capname)
@@ -488,7 +454,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-				for (let [Name, state] of Object.entries({{allOutputDataDict.switchStates|tojson}})) {
+				for (let [Name, state] of Object.entries({{allOutputDataDict.switchStates|default({})|tojson}})) {
 					$("<div/>").appendTo("#newSwitchReport")
 						.attr("class", "switchContainer")
 						.attr("id", Name)
@@ -532,7 +498,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.voltageImbalances|default({})|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -556,7 +522,7 @@
 			localHighChart["chart"]["height"] = 200
 			localHighChart["chart"]["type"] = "line"
 			localHighChart["yAxis"] = {"title":{"text":"Imbalance (%)"}}
-			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage}})) {
+			for (let [busName,imbalseries] of Object.entries({{allOutputDataDict.oscillation_kpi_bus_oscillation_voltage|default({})|tojson}})) {
 				localHighChart["series"].push({
 					"marker": {"enabled":false}, 
 					"color": "rgba(128,128,128,0.15)",
@@ -574,19 +540,19 @@
 				triplexMin = {
 					"marker": {"enabled":false}, 
 					"color":"skyblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Min}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Min|tojson}},
 					"name":"Min"
 				}
 				triplexMean = {
 					"marker":{"enabled":false}, 
 					"color":"royalblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Mean}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Mean|tojson}},
 					"name":"Mean"
 				}
 				triplexMax = {
 					"marker":{"enabled":false}, 
 					"color":"steelblue", 
-					"data":{{allOutputDataDict.allMeterVoltages.Max}}, 
+					"data":{{allOutputDataDict.allMeterVoltages.Max|tojson}},
 					"name":"Max"
 				}
 				var localHighChart = JSON.parse(JSON.stringify(highChartsTemplate))
@@ -620,7 +586,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [busName,phsVolts] of Object.entries({{allOutputDataDict.Bus_Voltages|tojson}})) {
+			for (let [busName,phsVolts] of Object.entries({{allOutputDataDict.Bus_Voltages|default({})|tojson}})) {
 				$("<div/>").appendTo("#voltageImbalancesByBusReport")
 					.attr("class", "busContainer")
 					.attr("id", busName)
@@ -665,7 +631,7 @@
 			</script>
 			{% endif %}
 			<script type="text/javascript">
-			for (let [invname, invitems] of Object.entries({{allOutputDataDict.Inverter_Outputs|tojson}})) {
+			for (let [invname, invitems] of Object.entries({{allOutputDataDict.Inverter_Outputs|default({})|tojson}})) {
 				invVoltage = invitems["Voltage"]
 				invPowerReal = invitems["Power_Real"]
 				invPowerImag = invitems["Power_Imag"]
@@ -748,7 +714,7 @@
 			<script type="text/javascript">	
 			//var dodFactor = parseFloat(allInputData.dodFactor) //We need an output for this from pyCigar, as it will be contained in the battery control spec
 			//dodFactor = 90 // hardcode allowable discharge
-			for (let [battName, battDat] of Object.entries({{allOutputDataDict.Battery_Outputs|tojson}})) {
+			for (let [battName, battDat] of Object.entries({{allOutputDataDict.Battery_Outputs|default({})|tojson}})) {
 				battSOC = battDat["SOC"]
 				battStatus = battDat["Charge_Status"]
 				battCycles = battDat["Cycles"]
@@ -879,7 +845,7 @@
 					.attr("height", height)
 				group = svg.append("g")
 				group.attr("transorm", "scale(.2, .2)")
-				d3.json("{{pathPrefix}}/static/state_boundaries.json", function(collection) {
+				d3.json("{{pathPrefix}}/static/data/geography/us-state-boundaries.json", function(collection) {
 					group.selectAll('path')
 						.data(collection.features)
 						.enter().append('path')
@@ -888,7 +854,7 @@
 						.style('fill', 'gray')
 						.style('stroke', 'white')
 						.style('stroke-width', 1)})
-				d3.json("{{pathPrefix}}/static/city_locations.json", function(new_us_places){
+				d3.json("{{pathPrefix}}/static/data/geography/us-city-locations.json", function(new_us_places){
 					climate = allInputData.climateName
 					ST_NAME = climate.split("-")
 					ST = ST_NAME[0]

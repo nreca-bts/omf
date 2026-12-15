@@ -6,15 +6,14 @@ optimization is performed using the NREL reOpt API
 """
 import warnings, csv, json
 from io import StringIO
-from pathlib import Path
 import numpy as np
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Border, Font, PatternFill, Side
 import time
+from pathlib import Path
 import plotly
 import plotly.graph_objs as go
-import omf
 import omf.solvers.reopt_jl as reopt_jl
 from omf.models import __neoMetaModel__
 from omf.models.__neoMetaModel__ import *
@@ -25,6 +24,29 @@ from omf.models.__neoMetaModel__ import *
 modelName, template = __neoMetaModel__.metadata(__file__)
 tooltip = "The microGridDesign model uses a 1yr load profile to determine the most economical combination of solar, wind, and storage technologies to use in a microgrid. The model also provides basic resiliency analysis."
 hidden = False
+
+def _project_returns(financial):
+	"""Compare the single owner's cash flows against continuing business as usual."""
+	optimal = financial['offtaker_annual_free_cashflows']
+	baseline = financial['offtaker_annual_free_cashflows_bau']
+	# REopt reports both series to cents. Use cents for exact break-even tests.
+	flows = np.rint(np.subtract(optimal, baseline) * 100).astype(np.int64)
+	balance = flows.cumsum()
+	# REopt 0.59.2 stops before the final cash flow and uses zero for no payback.
+	# Count through the last deficit, including any later replacement costs.
+	deficits = np.flatnonzero(balance < 0)
+	payback = 0
+	if balance[-1] < 0:
+		payback = None
+	elif len(deficits):
+		i = int(deficits[-1])
+		payback = round(i - int(balance[i]) / int(flows[i + 1]), 2)
+	irr = financial['internal_rate_of_return']
+	# A solver zero can also mean no root was found. A real 0% IRR breaks even.
+	if irr == 0 and (balance[-1] != 0 or not flows.any()):
+		irr = None
+	return (flows / 100).tolist(), payback, irr
+
 
 def work(modelDir, inputDict):
 	''' Run the model in its directory. '''
@@ -46,18 +68,27 @@ def work(modelDir, inputDict):
 	outData['battery'] = inputDict['battery']
 	outData['year'] = inputDict['year']
 	outData['urdbLabelSwitch'] = inputDict['urdbLabelSwitch']
-    # - Write loadShape.csv
-	load_df = pd.read_csv(StringIO(inputDict['loadShape']), header=None)
-	if load_df.shape[0] != 8760:
-		raise Exception("Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
-	with (Path(modelDir).resolve(True) / 'loadShape.csv').open('w') as f:
-		f.write(inputDict['loadShape'])
-    # - Write criticalLoadShape.csv
-	critical_load_df = pd.read_csv(StringIO(inputDict['criticalLoadShape']), header=None)
-	if critical_load_df.shape[0] != 8760:
-		raise Exception("Critical Loadshape CSV file is incorrect format. Please see valid format definition at <a target='_blank' href='https://github.com/dpinney/omf/wiki/Models-~-demandResponse#walkthrough'>OMF Wiki demandResponse</a>")
-	with (Path(modelDir).resolve(True) / 'criticalLoadShape.csv').open('w') as f:
-		f.write(inputDict['criticalLoadShape'])
+	# MicrogridUP still passes its load shapes as text in loadShape and criticalLoadShape. Until it names its files in
+	# loadShapeDataFileName and criticalLoadShapeDataFileName, that text wins over the stored files.
+	def read_load(text, label):
+		# Check every site before starting the first solve. pandas skips
+		# blank lines by default, shifting all subsequent outage hours.
+		frame = pd.read_csv(StringIO(text), header=None, skip_blank_lines=False, dtype=float)
+		if len(frame) != 8760 or not np.isfinite(frame.to_numpy()).all():
+			raise ValueError(f"{label} CSV needs 8760 finite hourly readings per site.")
+		return frame
+
+	load_df = read_load(inputDict.get('loadShape') or inputText(modelDir, inputDict, 'loadShapeDataFileName'), "Load")
+	if inputDict.get('userCriticalLoadShape', True):
+		critical_load_df = read_load(inputDict.get('criticalLoadShape') or inputText(modelDir, inputDict, 'criticalLoadShapeDataFileName'), "Critical load")
+		if critical_load_df.shape[1] < load_df.shape[1]:
+			raise ValueError("The critical load CSV needs a column for each load site.")
+	else:
+		factor = float(inputDict['criticalLoadFactor'])
+		if not 0 <= factor <= 1:
+			raise ValueError("Critical Load Factor must be between 0 and 1.")
+		critical_load_df = load_df * factor
+
 	latitude = float(inputDict['latitude'])
 	longitude = float(inputDict['longitude'])
 	energyCost = float(inputDict['energyCost'])
@@ -93,10 +124,10 @@ def work(modelDir, inputDict):
 	batteryPowerReplaceYear = float(inputDict['batteryPowerReplaceYear'])
 	batteryCapacityReplaceYear = float(inputDict['batteryCapacityReplaceYear'])
 	dieselGenCost = float(inputDict['dieselGenCost'])
-	solarMin = float(inputDict['solarMin'])
-	windMin = float(inputDict['windMin'])
-	batteryPowerMin = float(inputDict['batteryPowerMin'])
-	batteryCapacityMin = float(inputDict['batteryCapacityMin'])
+	solarMin = float(inputDict['solarMin']) if solar else 0
+	windMin = float(inputDict['windMin']) if wind else 0
+	batteryPowerMin = float(inputDict['batteryPowerMin']) if battery else 0
+	batteryCapacityMin = float(inputDict['batteryCapacityMin']) if battery else 0
 	solarMax = float(inputDict['solarMax'])
 	windMax = float(inputDict['windMax'])
 	batteryPowerMax = float(inputDict['batteryPowerMax'])
@@ -108,21 +139,13 @@ def work(modelDir, inputDict):
 	minGenLoading = float(inputDict['minGenLoading'])
 	outage_start_hour = int(inputDict['outage_start_hour'])
 	outage_duration = int(inputDict['outageDuration'])
-	outage_end_hour = outage_start_hour + outage_duration - 1  # REopt end_time_step is inclusive: [start, end] = duration steps
-	if outage_end_hour > 8759:
-		outage_end_hour = 8759
+	# REopt uses inclusive, one-based hours. Zero disables outage modeling.
+	if not 0 <= outage_start_hour <= 8760 or (outage_start_hour and not 1 <= outage_duration <= 8760):
+		raise ValueError('Use an outage start of 0 to 8760 and duration of 1 to 8760 hours.')
+	outage_end_hour = min(8760, outage_start_hour + outage_duration - 1) if outage_start_hour else 0
 	value_of_lost_load = float(inputDict['value_of_lost_load'])
-	solarCanExport = inputDict['solarCanExport']
-	solarCanCurtail = inputDict['solarCanCurtail']
-	# explicitly convert string inputs from microgridDesign.html into usable boolean for REopt Scenario
-	if inputDict['solarCanExport']:
-		solarCanExport = True
-	else:
-		solarCanExport = False
-	if inputDict['solarCanCurtail']:
-		solarCanCurtail = True
-	else:
-		solarCanCurtail = False
+	solarCanExport = bool(inputDict['solarCanExport'])
+	solarCanCurtail = bool(inputDict['solarCanCurtail'])
 	dieselMax = float(inputDict['dieselMax'])
 	dieselMin = float(inputDict['dieselMin'])
 	dieselFuelCostGal = float(inputDict['dieselFuelCostGal'])
@@ -135,10 +158,12 @@ def work(modelDir, inputDict):
 	criticalLoadShape = np.array(critical_load_df)
 	numRows = loadShape.shape[0]
 	numCols = loadShape.shape[1]
-	outData['numScenarios'] = numCols+1
+	outData['numScenarios'] = numCols + 1 if numCols > 1 else 1
 	totalLoad = np.zeros(numRows)
 	totalCriticalLoad = np.zeros(numRows)
-	for i in range(0,1+numCols):
+	workbook = Workbook()
+	workbook.active.title = "Results Summary and Inputs"
+	for i in range(outData['numScenarios']):
 		indexString = str(i+1)
 		if i == numCols:
 			load = totalLoad
@@ -172,6 +197,7 @@ def work(modelDir, inputDict):
 				},
 				"ElectricLoad": { #"LoadProfile": {
 					"loads_kw": jsonifiableLoad,
+					"loads_kw_is_net": False,
 					"year": year
 				},
 				"Financial": {
@@ -187,6 +213,8 @@ def work(modelDir, inputDict):
 					"installed_cost_per_kw": solarCost,
 					#"installed_cost_us_dollars_per_kw": solarCost,
 					"min_kw": solarMin,
+					"can_net_meter": solarCanExport,
+					"can_wholesale": solarCanExport,
 					"can_export_beyond_nem_limit": solarCanExport,
 					#"can_export_beyond_site_load": solarCanExport,
 					"can_curtail": solarCanCurtail,
@@ -214,6 +242,8 @@ def work(modelDir, inputDict):
 				"Wind": {
 					"installed_cost_per_kw": windCost,
 					#"installed_cost_us_dollars_per_kw": windCost,
+					"can_net_meter": solarCanExport,
+					"can_wholesale": solarCanExport,
 					"can_export_beyond_nem_limit": solarCanExport,
 					"can_curtail": solarCanCurtail,
 					"min_kw": windMin,
@@ -241,20 +271,12 @@ def work(modelDir, inputDict):
 		# solar and battery have default 'max_kw' == 1000000000; Wind has default 'max_kw' == 0 and thus must be set explicitly; Check https://developer.nlr.gov/docs/energy-optimization/reopt/v3/ for updates
 		
 		scenario['PV']['existing_kw'] = solarExisting
-		if not solar:
-			scenario['PV']['max_kw'] = 0
-		else:
-			scenario['PV']['max_kw'] = solarMax
-			scenario['ElectricLoad']['loads_kw_is_net'] = False
-			# To turn off energy export/net-metering, set wholesaleCost to "0" and excess PV gen will be curtailed
-			if not solarCanExport:
-				#scenario['Scenario']['ElectricTariff']["wholesale_rate_above_site_load_us_dollars_per_kwh"] = 0
-				scenario['ElectricTariff']['wholesale_rate'] = 0
-				#["wholesale_rate_us_dollars_per_kwh"] = 0
+		scenario['PV']['max_kw'] = solarMax if solar else 0
 		# REopt.jl's Wind struct does not support existing_kw (unlike PV which does).
 		# To give REopt the correct ceiling, manually add windExisting to windMax here, mirroring the effect of PV's existing_kw which REopt adds to max_kw internally
+		# Wind and Battery 'No' allow no new capacity beyond what exists, as Solar 'No' does.
 		windExistingVal = float(inputDict.get('windExisting', 0))
-		scenario['Wind']['max_kw'] = windMax + windExistingVal
+		scenario['Wind']['max_kw'] = (windMax if wind else 0) + windExistingVal
 		wind_mps = inputDict.get('windMetersPerSec')
 		if wind_mps:
 			scenario['Wind']['wind_meters_per_sec'] = wind_mps
@@ -267,14 +289,11 @@ def work(modelDir, inputDict):
 				scenario['Wind']['temperature_celsius'] = wind_temp
 			if wind_press:
 				scenario['Wind']['pressure_atmospheres'] = wind_press
-		scenario['ElectricStorage']['max_kw'] = batteryPowerMax
-		scenario['ElectricStorage']['max_kwh'] = batteryCapacityMax
+		scenario['ElectricStorage']['max_kw'] = batteryPowerMax if battery else float(inputDict.get('batteryKwExisting', 0))
+		scenario['ElectricStorage']['max_kwh'] = batteryCapacityMax if battery else float(inputDict.get('batteryKwhExisting', 0))
 		scenario['ElectricStorage']['soc_min_fraction'] = batterySocMinFraction
 		# if outage_start_hour is > 0, a resiliency optimization that includes diesel is triggered
-		run_outages = True if outage_start_hour != 0 else False
-		if outage_start_hour == 0:
-			outage_end_hour = 0
-		#scenario['Scenario']['LoadProfile']['outage_is_major_event'] = True
+		run_outages = outage_start_hour > 0
 		scenario['ElectricUtility'] = {}
 		scenario['ElectricUtility']['outage_start_time_step'] = outage_start_hour
 		#['LoadProfile']['outage_start_time_step'] = outage_start_hour
@@ -322,8 +341,11 @@ def work(modelDir, inputDict):
 			json.dump(scenario, jsonFile)
 
 		# Run REopt API script *** => switched to REopt.jl
+		# Never combine inputs or outage results from different buildings or runs.
+		for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
+			Path(modelDir, filename).unlink(missing_ok=True)
+		output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 		try:
-			output = reopt_jl.run_reopt_jl(modelDir, "Scenario_test_POST.json", outages=run_outages, max_runtime_s = max_runtime, tolerance = tolerance)
 			with open(pJoin(modelDir, 'results.json')) as jsonFile:
 				results = json.load(jsonFile)
 		except FileNotFoundError:
@@ -376,30 +398,23 @@ def work(modelDir, inputDict):
 		outData['analysisYears' + indexString] = analysisYears
 		outData['discountRate' + indexString] = discountRate
 
-		# outputs to be used in microgridup.py
-		# outData['yearOneEmissionsLbsBau' + indexString] = resultsSubset['year_one_emissions_bau_lb_C02']
-		# outData['yearOneEmissionsLbs' + indexString] = resultsSubset['year_one_emissions_lb_C02']
-		# outData['yearOneEmissionsTons' + indexString] = round((outData['yearOneEmissionsLbs' + indexString])/2205,0)
-		# outData['yearOneEmissionsReducedTons' + indexString] = round((resultsSubset['year_one_emissions_bau_lb_C02'] - resultsSubset['year_one_emissions_lb_C02'])/2205,0)
-		# outData['yearOneEmissionsReducedPercent' + indexString] = round((resultsSubset['year_one_emissions_bau_lb_C02'] - resultsSubset['year_one_emissions_lb_C02'])/resultsSubset['year_one_emissions_bau_lb_C02']*100,0)		
-		# outData['yearOnePercentRenewable' + indexString] = round(resultsSubset['renewable_electricity_energy_pct']*100,0)
-		
+		# REopt reports metric tonnes. Keep the same precision for the
+		# optimal and baseline site as for their utility and fuel components.
 		y1_emissions = results['Site']['annual_emissions_tonnes_CO2']
 		y1_emissions_bau = results['Site']['annual_emissions_tonnes_CO2_bau']
-		outData['yearOneEmissionsTons' + indexString] = round(y1_emissions)#['year_one_emissions_tCO2'])
-		outData['yearOneEmissionsReducedTons' + indexString] = round(y1_emissions_bau - y1_emissions)
-		#['year_one_emissions_tCO2_bau'] - resultsSubset['year_one_emissions_tCO2'])
+		outData['yearOneEmissionsTons' + indexString] = y1_emissions
+		outData['yearOneEmissionsReducedTons' + indexString] = y1_emissions_bau - y1_emissions
 		if y1_emissions_bau != 0:
-			outData['yearOneEmissionsReducedPercent' + indexString] = round((y1_emissions_bau - y1_emissions)/y1_emissions_bau*100,0)
-		#(resultsSubset['year_one_emissions_tCO2_bau'] - resultsSubset['year_one_emissions_tCO2'])/resultsSubset['year_one_emissions_tCO2_bau']*100,0)
-		outData['yearOnePercentRenewable' + indexString] = round(results['Site']['onsite_and_grid_renewable_energy_fraction_of_total_load']*100,0)
-		#['annual_renewable_electricity_pct']*100,0)
+			outData['yearOneEmissionsReducedPercent' + indexString] = (y1_emissions_bau - y1_emissions) / y1_emissions_bau * 100
+		outData['yearOnePercentRenewable' + indexString] = results['Site']['onsite_and_grid_renewable_energy_fraction_of_total_load'] * 100
 		outData['yearOneOMCostsBeforeTax' + indexString] = round(results['Financial']['year_one_om_costs_before_tax'])
 		#['year_one_om_costs_before_tax_us_dollars'],0)
 		
 		#getting extra data for reopt.jl proforma analysis
-		outData['irr' + indexString] = results['Financial']['internal_rate_of_return']
-		outData['paybackYears' + indexString] = results['Financial']['simple_payback_years']
+		projectFlows, payback, irr = _project_returns(results['Financial'])
+		outData['projectFreeCashFlows' + indexString] = projectFlows
+		outData['irr' + indexString] = irr
+		outData['paybackYears' + indexString] = payback
 
 		yearOneBill = results['ElectricTariff']['year_one_bill_before_tax']
 		yearOneBillBAU = results['ElectricTariff']['year_one_bill_before_tax_bau']
@@ -410,7 +425,12 @@ def work(modelDir, inputDict):
 		outData['totalElectricityProduced' + indexString] = 0
 
 		outData['totalRenewableEnergyProduced' + indexString] = results['Site']['annual_onsite_renewable_electricity_kwh']
-		outData['reductionElectricBillFraction' + indexString] = (yearOneBillBAU - yearOneBill) / yearOneBillBAU * 100
+		# REopt reports export credits separately from the before-tax charges.
+		netBase = yearOneBillBAU - outData['yearOneExportBenefitBAU' + indexString]
+		netBill = yearOneBill - outData['yearOneExportBenefit' + indexString]
+		outData['netYearOneBillBAU' + indexString] = netBase
+		outData['netYearOneBill' + indexString] = netBill
+		outData['reductionElectricBillFraction' + indexString] = (netBase - netBill) / netBase * 100 if netBase > 0 else None
 		outData['yearOneEmissionsTonsBAU' + indexString] = y1_emissions_bau
 		outData['utilityYearOneEmissionsTons' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2']
 		outData['utilityYearOneEmissionsTonsBAU' + indexString] = results['ElectricUtility']['annual_emissions_tonnes_CO2_bau']
@@ -451,7 +471,7 @@ def work(modelDir, inputDict):
 			if solarExisting != 0:
 				outData['pvYearOneEnergyProducedBAU' + indexString] = results['PV']['year_one_energy_produced_kwh_bau']
 			outData['pvYearOneEnergyProduced' + indexString] = results['PV']['year_one_energy_produced_kwh']
-			outData['totalElectricityProduced' + indexString] += results['PV']['year_one_energy_produced_kwh']
+			outData['totalElectricityProduced' + indexString] += results['PV']['annual_energy_produced_kwh']
 			outData['pvAnnualEnergyProduced' + indexString] = results['PV']['annual_energy_produced_kwh']
 			outData['pvOMCosts' + indexString] = reopt_inputs['s']['pvs'][0]['om_cost_per_kw']
 			outData['pvITCFraction' + indexString] = solarItcPercent
@@ -502,19 +522,12 @@ def work(modelDir, inputDict):
 			outData['batteryKwhExisting' + indexString] = float(inputDict.get('batteryKwhExisting',0))
 			
 			#adding for ProForma analysis
-			powerBatteryInstalled = results['ElectricStorage']['size_kw']
-			if outData['batteryKwExisting' + indexString] > 0:
-				powerBatteryInstalled -= outData['batteryKwExisting' + indexString]
-			powerBatteryInstalledCost = powerBatteryInstalled * outData['batteryPowerCost' + indexString]
-
-			capacityBatteryInstalled = results['ElectricStorage']['size_kwh']
-			if outData['batteryKwhExisting' + indexString] > 0:
-				capacityBatteryInstalled -= outData['batteryKwhExisting' + indexString] #save battery(Kw/Kwh)Existing at top to reduce lookups?
-			capacityBatteryInstalledCost = capacityBatteryInstalled * outData['batteryCapacityCost' + indexString] 
-
-			outData['batteryInstalledCost' + indexString] = powerBatteryInstalledCost + capacityBatteryInstalledCost
-
-			#getting extra data from reopt.jl inputs (default values) to include in analysis results
+			# MicrogridUP may make more equipment available than REopt selects.
+			# Unused existing capacity earns no resale credit. Power and energy
+			# additions are independent (e.g. reusing an oversized inverter).
+			newPower = max(0, results['ElectricStorage']['size_kw'] - outData['batteryKwExisting' + indexString])
+			newEnergy = max(0, results['ElectricStorage']['size_kwh'] - outData['batteryKwhExisting' + indexString])
+			outData['batteryInstalledCost' + indexString] = newPower * batteryPowerCost + newEnergy * batteryCapacityCost
 			outData['batteryMacrsBonusFraction' + indexString] = reopt_inputs['s']['storage']['attr']['ElectricStorage']['macrs_bonus_fraction']
 			outData['degradationRateBatteryFraction' + indexString] = 0 #default: model_degradation == False for battery
 			#reopt_inputs['s']['storage']['attr']['ElectricStorage']['degradation_fraction']
@@ -551,7 +564,7 @@ def work(modelDir, inputDict):
 			# windExisting is a pass through variables used in microgridUp project
 			windExisting = float(inputDict.get('windExisting',0))
 			outData['windExisting' + indexString] = windExisting
-			outData['windPurchased' + indexString] = outData['sizeWind' + indexString] - windExisting
+			outData['windPurchased' + indexString] = max(0, outData['sizeWind' + indexString] - windExisting)
 
 			outData['windInstalledCost' + indexString] = outData['windPurchased' + indexString] * windCost
 
@@ -638,9 +651,8 @@ def work(modelDir, inputDict):
 
 		#todo: decide on ProForma output type (excel, html, or both)
 
-		workbook = Workbook()
-		worksheet = workbook.active
-		worksheet.title = "Results Summary and Inputs"
+		# Keep the combined scenario on the original summary sheet for existing workbook users.
+		worksheet = workbook.active if numCols == 1 or i == numCols else workbook.create_sheet("Building " + indexString)
 
 		thin_side = Side(style='thin', color='000000')
 		cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
@@ -663,7 +675,7 @@ def work(modelDir, inputDict):
 			rows = len(table)
 			if rows == 0: 
 				return 0
-			cols = len(table[0])
+			cols = max(len(row) for row in table)
 			if cols == 0:
 				return
 			#writing single header if name given
@@ -688,7 +700,7 @@ def work(modelDir, inputDict):
 		proforma_system_design = [
 			['PV Nameplate capacity (kW), purchased', outData.get('sizePVPurchased' + indexString,0)],
 			['PV Nameplate capacity (kW), existing', outData.get('sizePVExisting' + indexString,0)],
-			['PV degradation rate (%/year)', outData.get('degradationRatePVFraction' + indexString,0)],
+			['PV degradation rate (%/year)', 100 * outData.get('degradationRatePVFraction' + indexString,0)],
 			['PV LCOE of New Capacity ($/kWh), nominal', outData.get('lcoePV' + indexString,0)],
 			['Wind Nameplate capacity (kW), purchased', outData.get('windPurchased' + indexString, 0)],
 			['Wind LCOE ($/kWh), nominal', outData.get('lcoeWind' + indexString,0)],
@@ -706,8 +718,8 @@ def work(modelDir, inputDict):
 			['Business as usual LCC, $', outData.get('totalCostBAU' + indexString,0)],
 			['Optimal LCC, $', outData.get('totalCost' + indexString,0)],
 			['NPV, $', outData.get('savings' + indexString,0)],
-			['IRR, %', outData.get('irr' + indexString,0)],
-			['Simple Payback Period, years', outData.get('paybackYears' + indexString,0)]
+			['IRR, %', 100 * irr if irr is not None else 'N/A'],
+			['Simple Payback Period, years', payback if payback is not None else 'No payback']
 		]
 
 		write_table(proforma_results,"RESULTS",excel_row,excel_col)
@@ -715,23 +727,26 @@ def work(modelDir, inputDict):
 		excel_col -= results_col
 
 		proforma_annual_results = [
-			['Present value of annual Business as Usual electric utility bill ($/year)', outData.get('yearOneBillBAU' + indexString,0)], 
-			['Present value of annual Business as Usual export credits ($/year)', outData.get('yearOneExportBenefitBAU' + indexString,0)],
-			['Present value of annual Optimal electric utility bill($/year)', outData.get('yearOneBill' + indexString,0)],
-			['Present value of annual Optimal export credits ($/year)', outData.get('yearOneExportBenefit' + indexString,0)],
+			['Year 1 business-as-usual utility bill before tax ($)', outData.get('yearOneBillBAU' + indexString,0)],
+			['Year 1 business-as-usual export credits before tax ($)', outData.get('yearOneExportBenefitBAU' + indexString,0)],
+			['Year 1 optimal utility bill before tax ($)', outData.get('yearOneBill' + indexString,0)],
+			['Year 1 optimal export credits before tax ($)', outData.get('yearOneExportBenefit' + indexString,0)],
+			['Year 1 business-as-usual bill after export credits ($)', netBase],
+			['Year 1 optimal bill after export credits ($)', netBill],
 			['Existing PV electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProducedBAU' + indexString,0)],
 			['Total PV optimal electricity produced (kWh), Year 1', outData.get('pvYearOneEnergyProduced' + indexString,0)],
+			['PV optimal electricity produced (kWh), Annual Average', outData.get('pvAnnualEnergyProduced' + indexString,0)],
 			['Nominal annual optimal wind electricity produced (kWh/year)', outData.get('windAnnualEnergyProduced' + indexString,0)],
 			['Nominal annual optimal backup generator electricity produced (kWh/year)', outData.get('dieselAnnualEnergyProduced' + indexString,0)],
-			['Total optimal electricity produced (kWh/year)', outData.get('totalElectricityProduced' + indexString,0)],
-			['Percent electricity from on-site renewable resources', outData.get('yearOnePercentRenewable' + indexString,0)],
-			['Percent reduction in annual electricity bill', outData.get('reductionElectricBillFraction' + indexString,0)],
-			['Year one total site carbon dioxide emissions (ton CO2)', outData.get('yearOneEmissionsTons' + indexString,0)],
-			['Year one total site carbon dioxide emissions BAU (ton CO2)', outData.get('yearOneEmissionsTonsBAU' + indexString,0)],
-			['Year one total carbon dioxide emissions from electric utility purchases (ton CO2)', outData.get('utilityYearOneEmissionsTons' + indexString,0)],
-			['Year one total carbon dioxide emissions from electric utility purchases BAU (ton CO2)', outData.get('utilityYearOneEmissionsTonsBAU' + indexString,0)],
-			['Year one total carbon dioxide emissions from on-site fuel burn (ton CO2)', outData.get('yearOneEmissionsFromFuelburnTons' + indexString,0)],
-			['Year one total carbon dioxide emissions from on-site fuel burn BAU (ton CO2)', outData.get('yearOneEmissionsFromFuelburnTonsBAU' + indexString,0)]
+			['Average annual optimal electricity produced (kWh/year)', outData.get('totalElectricityProduced' + indexString,0)],
+			['Percent of load served by on-site and grid renewables', outData.get('yearOnePercentRenewable' + indexString,0)],
+			['Year 1 utility bill reduction (%)', outData['reductionElectricBillFraction' + indexString] if netBase > 0 else 'N/A'],
+			['Year one total site carbon dioxide emissions (metric tonnes CO2)', outData.get('yearOneEmissionsTons' + indexString,0)],
+			['Year one total site carbon dioxide emissions BAU (metric tonnes CO2)', outData.get('yearOneEmissionsTonsBAU' + indexString,0)],
+			['Year one total carbon dioxide emissions from electric utility purchases (metric tonnes CO2)', outData.get('utilityYearOneEmissionsTons' + indexString,0)],
+			['Year one total carbon dioxide emissions from electric utility purchases BAU (metric tonnes CO2)', outData.get('utilityYearOneEmissionsTonsBAU' + indexString,0)],
+			['Year one total carbon dioxide emissions from on-site fuel burn (metric tonnes CO2)', outData.get('yearOneEmissionsFromFuelburnTons' + indexString,0)],
+			['Year one total carbon dioxide emissions from on-site fuel burn BAU (metric tonnes CO2)', outData.get('yearOneEmissionsFromFuelburnTonsBAU' + indexString,0)]
 		]
 
 		write_table(proforma_annual_results,"ANNUAL RESULTS",excel_row,excel_col)
@@ -785,7 +800,7 @@ def work(modelDir, inputDict):
 				#note: removing values from table that are not included in reopt.jl calculations
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', solarItcPercent ]
+                ['Federal', 100 * solarItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'PV TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
@@ -793,14 +808,14 @@ def work(modelDir, inputDict):
 			proforma_cash_incentives = [
 				['Investment based incentive (IBI)', '', '' ],
 				['As percentage', '%', 'Maximum ($)'],
-				['State (% of total installed cost)', outData['pvStateIbiFraction' + indexString], 
+				['State (% of total installed cost)', 100 * outData['pvStateIbiFraction' + indexString],
 	 				outData['pvStateIbiMax' + indexString]], 
-				['Utility (% of total installed cost)', outData['pvUtilityIbiFraction' + indexString], 
+				['Utility (% of total installed cost)', 100 * outData['pvUtilityIbiFraction' + indexString],
 	 				outData['pvUtilityIbiMax' + indexString]],
-				['Capacity based incentive (CBI)', 'Amount ($/W)', 'Maximum ($)'],
-				['Federal ($/W)', outData['pvFederalCbi' + indexString], '' ],
-				['State  ($/W)', outData['pvStateCbi' + indexString], outData['pvStateCbiMax' + indexString]],
-				['Utility  ($/W)', outData['pvUtilityCbi' + indexString], outData['pvUtilityCbiMax' + indexString]],
+				['Capacity based incentive (CBI)', 'Amount ($/kW)', 'Maximum ($)'],
+				['Federal ($/kW)', outData['pvFederalCbi' + indexString], '' ],
+				['State  ($/kW)', outData['pvStateCbi' + indexString], outData['pvStateCbiMax' + indexString]],
+				['Utility  ($/kW)', outData['pvUtilityCbi' + indexString], outData['pvUtilityCbiMax' + indexString]],
 				['Production based incentive (PBI)', 'Amount ($/kWh)', 'Maximum ($/year)', 'Term (years)', 
 	 				'System Size Limit (kW)'],
 				['Combined ($/kWh)', outData['pvPbi' + indexString], outData['pvPbiMax' + indexString], 
@@ -813,7 +828,7 @@ def work(modelDir, inputDict):
 			proforma_tax_credits = [
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', windItcPercent ]
+                ['Federal', 100 * windItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'WIND TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
@@ -821,12 +836,12 @@ def work(modelDir, inputDict):
 			proforma_cash_incentives = [
 				['Investment based incentive (IBI)', '', ''],
 				['As percentage', '%', 'Maximum ($)'],
-				['State (% of total installed cost)',  outData['windStateIbiFraction' + indexString], outData['windStateIbiMax' + indexString]],
-				['Utility (% of total installed cost)', outData['windUtilityIbiFraction' + indexString], outData['windUtilityIbiMax' + indexString]],
-				['Capacity based incentive (CBI)', 'Amount ($/W)', 'Maximum ($)'],
-				['Federal ($/W)', outData['windFederalCbi' + indexString] ],
-				['State  ($/W)', outData['windStateCbi' + indexString], outData['windStateCbiMax' + indexString] ],
-				['Utility  ($/W)', outData['windUtilityCbi' + indexString], outData['windUtilityCbiMax' + indexString]],
+				['State (% of total installed cost)',  100 * outData['windStateIbiFraction' + indexString], outData['windStateIbiMax' + indexString]],
+				['Utility (% of total installed cost)', 100 * outData['windUtilityIbiFraction' + indexString], outData['windUtilityIbiMax' + indexString]],
+				['Capacity based incentive (CBI)', 'Amount ($/kW)', 'Maximum ($)'],
+				['Federal ($/kW)', outData['windFederalCbi' + indexString] ],
+				['State  ($/kW)', outData['windStateCbi' + indexString], outData['windStateCbiMax' + indexString] ],
+				['Utility  ($/kW)', outData['windUtilityCbi' + indexString], outData['windUtilityCbiMax' + indexString]],
 				['Production based incentive (PBI)', 'Amount ($/kWh)', 'Maximum ($/year)', 'Term (years)', 'System Size Limit (kW)'],
 				['Combined ($/kWh)', outData['windPbi' + indexString], outData['windPbiMax' + indexString], 
 	 				outData['windPbiYears' + indexString], outData['windPbiMaxKw' + indexString]]
@@ -838,15 +853,15 @@ def work(modelDir, inputDict):
 			proforma_tax_credits = [
 				['Investment tax credit (ITC)', '' ],
                 ['As percentage', '%' ],
-                ['Federal', batteryItcPercent ]
+                ['Federal', 100 * batteryItcPercent ]
 			]
 			write_table(proforma_tax_credits, 'BATTERY TAX CREDITS', excel_row, excel_col)
 			excel_row += len(proforma_tax_credits) + 2
 
 			proforma_cash_incentives = [
 				['Capacity based incentive (CBI)', 'Amount'],
-				['Total ($/W)', outData['batteryCbiKw' + indexString] ],
-				['Total  ($/Wh)', outData['batteryCbiKwh' + indexString] ]
+				['Total ($/kW)', outData['batteryCbiKw' + indexString] ],
+				['Total  ($/kWh)', outData['batteryCbiKwh' + indexString] ]
 			]
 			write_table(proforma_cash_incentives, 'BATTERY DIRECT CASH INCENTIVES',excel_row,excel_col)
 			excel_row += len(proforma_cash_incentives) + 2
@@ -897,25 +912,25 @@ def work(modelDir, inputDict):
 			['PV Federal depreciation percentages (fraction)'],
 			['Wind Federal depreciation percentages (fraction)'],
 			['Battery Federal depreciation percentages (fraction)'],
-			['Free Cash Flow'],
-			['Cumulative Free Cash Flow']
+			['Optimal Site Free Cash Flow'] + outData['freeCashFlows' + indexString],
+			['Business as Usual Free Cash Flow'] + results['Financial']['offtaker_annual_free_cashflows_bau'],
+			['Project Free Cash Flow'] + projectFlows,
+			['Cumulative Project Free Cash Flow'] + np.cumsum(projectFlows).round(2).tolist()
 		]
 
 		def get_macrs(i, macrs):
-			if i > macrs or i == 0:
-				return "0"
-			elif macrs == 5:
-				return macrs_proforma[1][i]
-			elif macrs == 7:
-				return macrs_proforma[2][i]
-			else:
-				return "0"
-			
-		def get_energy_produced(energy_type, degradation_type, i):
-			return str(outData.get(energy_type + indexString,0) * pow(1 - outData.get(degradation_type + indexString,0),i))
+			# The 5- and 7-year schedules include a final partial year.
+			schedule = {5: macrs_proforma[1], 7: macrs_proforma[2]}.get(macrs, [])
+			return schedule[i] if 0 < i < len(schedule) else 0
 
-		for i in range(analysisYears):
-			annual_values_proforma[0].append(str(i))
+		def get_energy_produced(energy_type, degradation_type, i):
+			if i == 0:
+				return 0
+			return outData.get(energy_type + indexString, 0) * (1 - outData.get(degradation_type + indexString, 0)) ** (i - 1)
+
+		# Year zero records the investment. Include every operating year through the final cash flow.
+		for i in range(analysisYears + 1):
+			annual_values_proforma[0].append(i)
 			annual_values_proforma[1].append(get_energy_produced('pvYearOneEnergyProduced','degradationRatePVFraction',i))
 			annual_values_proforma[2].append(get_energy_produced('pvYearOneEnergyProducedBAU','degradationRatePVFraction',i))
 			annual_values_proforma[3].append(get_energy_produced('windAnnualEnergyProduced','degradationRateWindFraction',i))
@@ -924,13 +939,9 @@ def work(modelDir, inputDict):
 			annual_values_proforma[6].append(get_macrs(i, windMacrsOptionYears))
 			annual_values_proforma[7].append(get_macrs(i, batteryMacrsOptionYears))
 
-		annual_values_proforma[8].extend(outData['freeCashFlows' + indexString])
-		annual_values_proforma[9].extend(np.cumsum(outData['freeCashFlows' + indexString]))
-
 		write_table(annual_values_proforma,"",excel_row,excel_col)
 		excel_row += len(annual_values_proforma) + 1
 
-		workbook.save(os.path.join(modelDir,"ProForma.xlsx"))
 
 		#helper function for generating output graphs
 		def makeGridLine(x,y,color,name):
@@ -1011,6 +1022,8 @@ def work(modelDir, inputDict):
 		if 'Wind' in results:
 			powerWindToLoad = makeGridLine(x_values,outData['powerWindToLoad' + indexString],'purple','Wind used to meet Load')
 			plotData.append(powerWindToLoad)
+			plotData.append(makeGridLine(x_values, outData['powerWindToGrid' + indexString], 'blue', 'Wind exported to Grid'))
+			plotData.append(makeGridLine(x_values, outData['powerWindCurtailed' + indexString], 'red', 'Wind power curtailed'))
 
 			if 'ElectricStorage' in results:
 				powerWindToBattery = makeGridLine(x_values,outData['powerWindToBattery' + indexString],'gray','Wind used to charge Battery')
@@ -1067,7 +1080,7 @@ def work(modelDir, inputDict):
 		if 'ElectricStorage' in results:
 			chargeLevelBattery = go.Scatter(
 				x=pd.to_datetime(x, unit = 'h', origin = pd.Timestamp(f'{year}-01-01')),
-				y=outData['chargeLevelBattery' + indexString],
+				y=[100 * fraction for fraction in outData['chargeLevelBattery' + indexString]],
 				line=dict( color=('red') )
 			)
 			plotData.append(chargeLevelBattery)
@@ -1079,8 +1092,8 @@ def work(modelDir, inputDict):
 		if run_outages: #'resilience_by_timestep' in resultsResilience['outage_sim_results']:
 			plotData = []
 			resilience = go.Scatter(
-				x=x,
-				y=outData['resilience'+ indexString],
+				x=list(range(1, len(outData['resilience' + indexString]) + 1)),
+				y=outData['resilience' + indexString],
 				line=dict( color=('red') ),
 			)
 			plotData.append(resilience)
@@ -1099,10 +1112,8 @@ def work(modelDir, inputDict):
 			plotlyLayout['xaxis'].update(title='Outage Length (Hours)')
 			outData["resilienceProbData" + indexString] = json.dumps(plotData, cls=plotly.utils.PlotlyJSONEncoder)
 			outData["resilienceProbLayout"  + indexString] = json.dumps(plotlyLayout, cls=plotly.utils.PlotlyJSONEncoder)
-		if numCols == 1:
-			#todo: test reopt.jl updates with multiple loads
-			break # if we only have a single load, don't run an additional combined load shape run.
 
+	workbook.save(os.path.join(modelDir, "ProForma.xlsx"))
 	return outData
 
 def runtimeEstimate(modelDir):
@@ -1111,18 +1122,13 @@ def runtimeEstimate(modelDir):
 
 def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
-	# fName = "input - col 1 commercial 120 kW per day, col 2 residential  30 kWh per day.csv"
-	fName = "input - 200 Employee Office, Springfield Illinois, 2001.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", fName)) as f:
-		load_shape = f.read()
-	cfName = "critical_load_test.csv"
-	with open(pJoin(omf.omfDir, "static", "testFiles", cfName)) as f:
-		crit_load_shape = f.read()
+	fName = "springfield-il-200-employee-office-2001.csv"
+	cfName = "critical-hourly-kw.csv"
 	defaultInputs = {
 		"modelType": modelName,
 		"runTime": "",
-		"loadShape" : load_shape,
-		"criticalLoadShape" : crit_load_shape,
+		"loadShapeDataFileName" : "input_loadShape.csv",
+		"criticalLoadShapeDataFileName" : "input_criticalLoadShape.csv",
 		"solar" : True,
 		"wind" : False,
 		"battery" : True,
@@ -1189,14 +1195,10 @@ def new(modelDir):
 		"solarCanCurtail": True,
 		"solarCanExport": True,
 		"dieselOnlyRunsDuringOutage": True,
+		"userCriticalLoadShape": True,
 		"criticalLoadFactor": "0.5"
 	}
-	creationCode = __neoMetaModel__.new(modelDir, defaultInputs)
-	try:
-		shutil.copyfile(pJoin(__neoMetaModel__._omfDir, "static", "publicFeeders", defaultInputs["feederName1"]+'.omd'), pJoin(modelDir, defaultInputs["feederName1"]+'.omd'))
-	except:
-		return False
-	return creationCode
+	return __neoMetaModel__.new(modelDir, defaultInputs, files={"loadShapeDataFileName": 'loads/springfield-il-200-employee-office-2001.csv', "criticalLoadShapeDataFileName": 'loads/critical-hourly-kw.csv'})
 
 @neoMetaModel_test_setup
 def _tests():
@@ -1208,15 +1210,48 @@ def _tests():
 	# Blow away old test results if necessary.
 	try:
 		shutil.rmtree(modelLoc)
-	except: 
+	except:
 		# No previous test results.
-		pass 
+		pass
 	# Create New.
 	new(modelLoc)
 	# Pre-run.
 	renderAndShow(modelLoc)
-	# Run the model.
-	__neoMetaModel__.runForeground(modelLoc)
+	# Use fixed resource inputs for the integration solve.
+	from unittest.mock import patch
+	solve = reopt_jl.run_reopt_jl
+	def solve_with_fixed_resources(model_dir, input_file, **options):
+		scenario_path = pJoin(model_dir, input_file)
+		with open(scenario_path) as f:
+			scenario = json.load(f)
+		day = [0] * 6 + [0.1, 0.25, 0.45, 0.65, 0.8, 0.9, 0.9, 0.8, 0.65, 0.45, 0.25, 0.1] + [0] * 6
+		scenario['PV']['production_factor_series'] = day * 365
+		# REopt otherwise requests these grid profiles from Cambium.
+		scenario['ElectricUtility']['emissions_factor_series_lb_CO2_per_kwh'] = [1.0]
+		scenario['ElectricUtility']['renewable_energy_fraction_series'] = [0.2]
+		with open(scenario_path, 'w') as f:
+			json.dump(scenario, f)
+		return solve(model_dir, input_file, **options)
+
+	with patch.object(reopt_jl, 'run_reopt_jl', solve_with_fixed_resources):
+		__neoMetaModel__.runForeground(modelLoc)
+	with open(pJoin(modelLoc, 'allOutputData.json')) as f:
+		report = json.load(f)
+	assert len(report['powerPV1']) == 8760
+	assert report['pvYearOneEnergyProduced1'] > 0
+	np.testing.assert_allclose(report['totalElectricityProduced1'], report['pvAnnualEnergyProduced1']
+		+ report.get('windAnnualEnergyProduced1', 0) + report.get('dieselAnnualEnergyProduced1', 0))
+	assert json.loads(report['resilienceData1'])[0]['x'] == list(range(1, 8761))
+	# Check the actual Julia solver output against the published project cash flows.
+	with open(pJoin(modelLoc, 'results.json')) as f:
+		financial = json.load(f)['Financial']
+	project = np.subtract(financial['offtaker_annual_free_cashflows'], financial['offtaker_annual_free_cashflows_bau'])
+	assert len(project) == report['analysisYears1'] + 1
+	np.testing.assert_allclose(report['projectFreeCashFlows1'], project, atol=0.005, rtol=0)
+	from openpyxl import load_workbook
+	sheet = load_workbook(pJoin(modelLoc, 'ProForma.xlsx'), data_only=True).active
+	row = next(r for r in sheet.values if r[0] == 'Cumulative Project Free Cash Flow')
+	np.testing.assert_allclose(row[1:len(project) + 1], np.cumsum(project), atol=0.005, rtol=0)
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 

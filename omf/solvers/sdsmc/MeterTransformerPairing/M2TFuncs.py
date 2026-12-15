@@ -47,6 +47,7 @@ AdjustDistFromThresholdCompMatrix_Distance     - CorrectFlaggedTransErrors
 
 
 
+import networkx as nx
 import numpy as np
 from copy import deepcopy
 
@@ -102,7 +103,7 @@ def RankFlaggingBySweepingThreshold(transLabelsInput,notMemberThresholdVector,cc
         currFlagging = set(currFlagging)
         # Remove transformers that were previously flagged and then update the ranked list with the newly flagged transformers
         currFlagging.difference_update(set(rankedFlaggedTrans))
-        currFlagging = list(currFlagging)
+        currFlagging = sorted(currFlagging)
         for newCtr in range(0,len(currFlagging)):
             rankedFlaggedTrans.append(currFlagging[newCtr])
             rankedTransThresholds.append(notMemberThresholdVector[thresholdCtr])
@@ -194,7 +195,7 @@ def AdjustDistFromThreshold(compMatrix,matrix2Adjust,threshold,replacementValue)
     adjustedMatrix = deepcopy(matrix2Adjust)
     for rowCtr in range(0,compMatrix.shape[0]):
         for colCtr in range(0,compMatrix.shape[0]):
-            if compMatrix[rowCtr,colCtr] > threshold:
+            if not np.isfinite(compMatrix[rowCtr,colCtr]) or compMatrix[rowCtr,colCtr] > threshold:
                 adjustedMatrix[rowCtr,colCtr] =  replacementValue               
             if adjustedMatrix[rowCtr,colCtr] < 0:
                 adjustedMatrix[rowCtr,colCtr] = replacementValue
@@ -207,6 +208,17 @@ def AdjustDistFromThreshold(compMatrix,matrix2Adjust,threshold,replacementValue)
 ###############################################################################
 #
 #           CorrectFlaggedTransErrors
+
+def _requireFits(flagged, mse, ids):
+    """A meter with no estimable pair cannot be identified as a singleton."""
+    usable = np.isfinite(mse)
+    np.fill_diagonal(usable, False)
+    missing = np.flatnonzero(flagged & ~usable.any(axis=1))
+    if len(missing):
+        raise ValueError("No usable pairwise power regression for " +
+                         ", ".join(ids[i] for i in missing[:10]) +
+                         ". Check overlapping power readings and reactive current variation.")
+
 
 def CorrectFlaggedTransErrors(flaggedTrans,transLabelsInput,custIDInput,
                               ccMatrix,notMemberThreshold, mseMatrix,
@@ -254,6 +266,7 @@ def CorrectFlaggedTransErrors(flaggedTrans,transLabelsInput,custIDInput,
                 
             """    
             
+    _requireFits(np.isin(transLabelsInput[0], flaggedTrans), mseMatrix, custIDInput)
     newTransLabel = -1
     predictedTransLabels = deepcopy(transLabelsInput)
     allChangedIndices = []
@@ -263,64 +276,33 @@ def CorrectFlaggedTransErrors(flaggedTrans,transLabelsInput,custIDInput,
     for flaggedCtr in range(0,len(flaggedTrans)):
         currentTrans = flaggedTrans[flaggedCtr]
         flaggedIndices = np.where(transLabelsInput == currentTrans)[1]
-        pupMatrix = np.zeros((len(flaggedIndices),len(flaggedIndices)),dtype=int)
-        
-        # Loop through each customer in the transformer and create a paired/unpaired matrix for the transformer
-        for custCtr in range(0,len(flaggedIndices)):
-            currentIndex=flaggedIndices[custCtr]
-            for colCtr in range(0,len(flaggedIndices)):
-                if custCtr == colCtr:
-                    pupMatrix[custCtr,colCtr] = 1
-                else:
-                    if ccMatrix[flaggedIndices[custCtr],flaggedIndices[colCtr]] < notMemberThreshold:
-                        pupMatrix[custCtr,colCtr] = 0
-                    else:
-                        pupMatrix[custCtr,colCtr] = 1
-                        
+        correlations = ccMatrix[np.ix_(flaggedIndices, flaggedIndices)]
+        pupMatrix = correlations >= notMemberThreshold
+
         # Evaluate each customer and assign a predicted transformer label
         for custCtr in range(0,len(flaggedIndices)):
             # If the predicted label is negative, then this customer has already been dealt with
             if predictedTransLabels[0,flaggedIndices[custCtr]] < 0:
                 continue
-            pairedIndices = np.where(pupMatrix[custCtr,:] == 1)[0]
-            sortedXDist = np.sort(xDistAdjusted[flaggedIndices[custCtr],:])
-            argsortedXDist = np.argsort(xDistAdjusted[flaggedIndices[custCtr],:])
+            # Do not treat unavailable neighbors as either matches or mismatches.
+            observed = np.count_nonzero(np.isfinite(correlations[custCtr]))
+            if observed <= 1:
+                continue
+            pairedIndices = np.flatnonzero(pupMatrix[custCtr])
+            distances = xDistAdjusted[flaggedIndices[custCtr], :]
+            nearby = np.flatnonzero(distances < reactanceThreshold)
             
-            #If the customer is not paired with any of the customers on the transformer it was originally labeled on
             if len(pairedIndices) == 1:
-                
-                # This is the case where this customer is given its own single-customer transformer
-                if sortedXDist[1] >= reactanceThreshold:
-                    predictedTransLabels[0,flaggedIndices[custCtr]] = newTransLabel
-                    newTransLabel = newTransLabel - 1
-                
-                # This is the case where this customer is moved to the closest fit transformer label
+                # The diagonal includes the customer itself.
+                predictedTransLabels[0, nearby] = newTransLabel
+                newTransLabel -= 1
+            elif len(pairedIndices) <= observed / 2:
+                if np.any(transLabelsInput[0, nearby] != currentTrans):
+                    group = nearby
                 else:
-                    allPossibleMatchIndices = np.where(xDistAdjusted[flaggedIndices[custCtr],:]<reactanceThreshold)[0]
-                    #pairedIndex = argsortedXDist[1]
-                    predictedTransLabels[0,allPossibleMatchIndices] = newTransLabel
-                    newTransLabel = newTransLabel - 1
-                    
-            # This is the case where the customer is paired with other customers on that transformer but they are in the minority
-            # In the majority case we do nothing
-            elif len(pairedIndices) <= (len(flaggedIndices)/2):
-                continueFlag = True
-                ctr = 1
-                while continueFlag:
-                    if argsortedXDist[ctr] not in set(flaggedIndices):
-                        continueFlag = False
-                        # If there is not another customer (not labeled on this transformer) which pairs well with the current customer
-                        # Thus the paired, minority, customers on this transformer are given a new transformer label
-                        if sortedXDist[ctr] >= reactanceThreshold:
-                            predictedTransLabels[0,flaggedIndices[pairedIndices]] = newTransLabel
-                            newTransLabel = newTransLabel-1
-                        # If there is another customer (not labeled on this transformer) which pairs well with the current customer
-                        # Thus the paired, minority customers on this transformer are given the transformer label of the closest paired customer
-                        else:
-                            allPossibleMatchIndices = np.where(xDistAdjusted[flaggedIndices[custCtr],:]<reactanceThreshold)[0]
-                            predictedTransLabels[0,allPossibleMatchIndices] = newTransLabel
-                            newTransLabel = newTransLabel - 1
-                    ctr = ctr + 1
+                    group = flaggedIndices[pairedIndices]
+                predictedTransLabels[0, group] = newTransLabel
+                newTransLabel -= 1
         changeIndices = np.where(predictedTransLabels != transLabelsInput)[1]
         allChangedIndices.append(changeIndices)
         allChangedOrgTrans.append(transLabelsInput[0,changeIndices])
@@ -349,9 +331,8 @@ def CorrectFlaggedTransformers_WithDist(mseMatrixInput, ccMatrix,
     """ This function takes a list of flagged transformers and a pairwise mse
             matrix.  Customers on flagged transformers are paired with the
             customer/transformer dictated by the minimum pairwise MSE value 
-            for each customer.  The distance between the original transformer
-            and the new transformer is calculated using the haversine 
-            distance.  A list of the new predicted transformer labels is returned.
+            for each customer. Distance limits apply to individual matches.
+            Resolve the final groups after finding all matches.
             
             Parameters
             ---------
@@ -400,91 +381,71 @@ def CorrectFlaggedTransformers_WithDist(mseMatrixInput, ccMatrix,
                     transformer labels in str form
             """      
     
-    minMSEList = []
-    minCustIndices = []
-    minCustID = []
-    minMSECCList = []
-    orgFlagIDs = []
-    orgCustIndices = []
-    orgTrans= []
-    orgStrTrans = []
-    minTrans = []
-    minStrTrans= []
-    dist2NewTrans = []
-    maxMSE = np.max(mseMatrixInput)
-    currNewLabel = -1
-    predictedTransLabels = deepcopy(transLabelsOriginal)
+    labels = transLabelsOriginal[0]
+    flagged = np.isin(labels, flaggedTransInput)
+    # A transformer can be flagged by a different pair. Don't move a meter
+    # for which none of the original neighbors were observed.
+    unknown = np.zeros(len(labels), dtype=bool)
+    for index in np.flatnonzero(flagged):
+        neighbors = labels == labels[index]
+        neighbors[index] = False
+        unknown[index] = neighbors.any() and not np.isfinite(ccMatrix[index, neighbors]).any()
+    _requireFits(flagged & ~unknown, mseMatrixInput, custIDInput)
+    peers = nx.Graph()
+    internal = {}
+    for index in np.flatnonzero(flagged & ~unknown):
+        peers.add_node(index)
+        mse = mseMatrixInput[index]
+        eligible = ~unknown & np.isfinite(mse) & (ccMatrix[index] >= ccThresh)
+        eligible[index] = False
+        if useDistFlag:
+            eligible &= distMatrix[index] <= distThreshold
+        candidates = np.flatnonzero(eligible)
+        if len(candidates):
+            best = min(candidates, key=lambda i: (mse[i], custIDInput[i]))
+            peers.add_edge(index, best)
+            if labels[index] == labels[best]:
+                internal[index] = candidates[labels[candidates] == labels[index]]
+
+    # Compatible meters that both favor their original transformer can stay
+    # together even when they have different nearest neighbors.
+    # Restrict that step to groups wholly on the original transformer so
+    # that it cannot merge two matches pointing to different transformers.
+    staying = set()
+    for group in nx.connected_components(peers):
+        if group.issubset(internal):
+            staying.update(group)
+    for index in staying:
+        peers.add_edges_from((index, i) for i in internal[index] if i in staying)
+
+    # Resolve each chain of matches as a unit. Copying a neighbor's label
+    # during the search would leave stale assignments if it moved later.
+    predicted = transLabelsOriginal.copy()
+    groups = sorted(nx.connected_components(peers),
+                    key=lambda group: (-len(group), min(custIDInput[i] for i in group)))
+    claimed = set()
+    newLabel = -1
+    for group in groups:
+        members = sorted(group)
+        anchors = [i for i in members if not flagged[i]]
+        if anchors:
+            # An unflagged peer keeps its existing transformer.
+            label = labels[anchors[0]]
+        else:
+            # Disconnected groups cannot all retain the same incorrect label.
+            options, counts = np.unique(labels[members], return_counts=True)
+            available = [(n, label) for n, label in zip(counts, options) if label not in claimed]
+            if available:
+                label = max(available)[1]
+                claimed.add(label)
+            else:
+                label = newLabel
+                newLabel -= 1
+        predicted[0, members] = label
+
+    predictedStr = -1
     if type(transStrInput) != int:
-        predictedTransStrLabels = np.array(deepcopy(transStrInput))
-    else:
-        predictedTransStrLabels = -1
-
-    # Loop through flagged transformers/customers and assign a new label        
-    for flagCtr in range(0,len(flaggedTransInput)):
-        currentIndices = np.where(transLabelsOriginal == flaggedTransInput[flagCtr])[1]
-        currTrans = flaggedTransInput[flagCtr]
-        
-        for custCtr in range(0,len(currentIndices)):
-            currentIndex = currentIndices[custCtr]
-            orgCustIndices.append(currentIndex)
-            orgFlagIDs.append(custIDInput[currentIndex])
-            orgTrans.append(transLabelsOriginal[0,currentIndex])
-            
-            # Find customer with the minimum mse
-            currMSE = deepcopy(mseMatrixInput[currentIndex,:])
-            currMSE[currentIndex] = maxMSE
-            minIndex=np.argmin(currMSE)
-            minMSEList.append(np.min(currMSE))
-            minCustIndices.append(np.argmin(currMSE))
-            minCustID.append(custIDInput[minIndex])
-            #currMinTrans = transLabelsOriginal[0,minIndex]
-            currMinTrans = predictedTransLabels[0,minIndex]
-            minTrans.append(currMinTrans)
-            
-            # Find the CC for the min mse customer
-            minMSECC = np.round(ccMatrix[currentIndex,minIndex],decimals=3)
-            minMSECCList.append(minMSECC)
-            if type(transStrInput) != int:
-                minStrTrans.append(transStrInput[minIndex])
-                orgStrTrans.append(transStrInput[currentIndex])
-                
-            # Find the distance between the current transformer and the min mse transformer
-            if useDistFlag:
-                #if type(transStrInput) != int:
-                #    transLoc1 = transLatLon[transStrInput[currentIndex]]
-                #    transLoc2 = transLatLon[transStrInput[minIndex]]
-                #else:
-                #    transLoc1 = transLatLon[transLabelsOriginal[currentIndex]]
-                #    transLoc2 = transLatLon[transLabelsOriginal[minIndex]]                
-                #distance = np.round(M2TUtils._haversine_distance(transLoc1,transLoc2,units='m'),decimals=2)
-                distance = distMatrix[currentIndex,minIndex]
-                dist2NewTrans.append(distance)                
-                
-            sctFlag = False
-            if minMSECC < ccThresh: # check if the new transformer violates the CC Threshold
-                #print('The minMSE customer would violate the CC threshold -> this customer was give a new label (single customer transformer) ' + str(currentIndex) )
-                sctFlag = True
-            elif useDistFlag and (distance > distThreshold): # check if the new transformer violates the distance threshold
-                sctFlag = True    
-                
-            if sctFlag:
-                # Check if the current customer is the only remaining customer on the transformer (i.e. all other customers were already re-assigned)
-                    # In this case this customer retains the original transformer label   
-                currTransIndices = np.where(predictedTransLabels==currTrans)[1]
-                if len(currTransIndices) > 1:
-                    predictedTransLabels[0,currentIndex] = currNewLabel
-                    if type(transStrInput) != int:
-                        predictedTransStrLabels[currentIndex] = currNewLabel
-                    currNewLabel = currNewLabel - 1                
-                
-            else: # Otherwise assign the new transformer label based on the label of the customer with the minimum MSE
-                #predictedTransLabels[0,currentIndex] = transLabelsOriginal[0,minIndex]
-                predictedTransLabels[0,currentIndex] = predictedTransLabels[0,minIndex]
-                if type(transStrInput) != int:
-                    predictedTransStrLabels[currentIndex] = predictedTransStrLabels[minIndex]
-        # End of custCtr for loop
-    # End of flagCtr for loop
- 
-
-    return predictedTransLabels, predictedTransStrLabels
+        names = dict(zip(labels, transStrInput))
+        predictedStr = np.array([names.get(label, str(label)) for label in predicted[0]])
+    return predicted, predictedStr
 # End of CorrectFlaggedTransformers_WithDist
