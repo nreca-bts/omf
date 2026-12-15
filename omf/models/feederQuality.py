@@ -42,6 +42,7 @@ _SETTINGS = {
 	'fuse': ('MonitoredObj', 'MonitoredTerm', 'FuseCurve', 'RatedCurrent', 'Delay'),
 	'swtcontrol': ('SwitchedObj',),
 }
+_NOT_OVERCURRENT = frozenset({'voltage', 'reversepower', '47', 'generic'})
 _CURVES = {'relay': ('phasecurve', 'groundcurve'), 'recloser': ('phasefast', 'phasedelayed', 'groundfast', 'grounddelayed'),
 	'fuse': ('fusecurve',), 'swtcontrol': ()}
 # OpenDSS creates these curves in every circuit. Their points are generic, not manufacturer data, so a device
@@ -396,12 +397,17 @@ def _devices(ctx, defined):
 			ctx.Circuit.SetActiveElement(f'{kind}.{name}')
 			raw = {p.lower(): ctx.Properties.Value(p).strip() for p in _SETTINGS[kind]}
 			device = dict(name=f'{kind}.{name.lower()}', kind=kind, label=label, enabled=bool(ctx.CktElement.Enabled()),
-				element=(raw.pop('monitoredobj', '') or raw.pop('switchedobj', '')).lower(), settings={}, curves={}, problem=None)
+				element=(raw.pop('monitoredobj', '') or raw.pop('switchedobj', '')).lower(), settings={}, curves={}, problem=None,
+				overcurrent=True)
 			problems = []
 			if kind == 'swtcontrol':
+				device['overcurrent'] = False
 				problems.append('Switch controls have no time-current curve.')
 			elif kind == 'relay' and raw['type'].lower() != 'current':
-				problems.append(f'{raw["type"]} relays are not time-overcurrent relays.')
+				# Voltage, reverse power and negative-sequence voltage relays do not clear faults by overcurrent, so
+				# they take no part in the pairs. Other relay types (46, distance, TD21, DOC) do, but are not modeled.
+				device['overcurrent'] = raw['type'].lower() not in _NOT_OVERCURRENT
+				problems.append(f'{raw["type"]} relays are not modeled; only time-overcurrent (Type=Current) relays are.')
 			else:
 				for key, value in raw.items():
 					if key in _CURVES[kind] or key == 'type':
@@ -677,8 +683,9 @@ def _protection(study, margin, display):
 		if not faults:
 			row['status'] = 'No fault data'
 			continue
-		# Switch controls are traced but have no curve to coordinate.
-		path = [i for i in path if devices[i]['kind'] != 'swtcontrol']
+		# Switch controls and relays that do not respond to fault overcurrent are traced but have no curve to coordinate,
+		# so the devices on either side of them form the pair.
+		path = [i for i in path if devices[i]['overcurrent']]
 		if not path:
 			row['status'] = 'No devices'
 			continue

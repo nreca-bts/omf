@@ -204,6 +204,33 @@ class QualityTests(TestCase):
         self.assertEqual([r['bus'] for r in selected['busResults'] if r['selected']], ['b4'])
         self.assertEqual({p['bus'] for p in selected['pairs']}, {'b4'})
 
+    def test_relays_that_do_not_clear_overcurrent_leave_the_pairs(self):
+        # A voltage relay sits between a C37.112 relay and the recloser. It is listed with its reason but the pair
+        # across it is still checked. A distance relay is not modeled either, so a pair through it is incomplete.
+        tree = small_feeder()
+        tree['90'] = dict(object='relay', name='head', monitoredobj='line.main', monitoredterm='1', type='current',
+            phasecurve='very_inv', phasetrip='400', tdphase='0.5')
+        tree['91'] = dict(object='relay', name='volts', monitoredobj='line.main', monitoredterm='1', type='voltage')
+        tree['92'] = dict(object='relay', name='zone', monitoredobj='line.lat2', monitoredterm='1', type='distance')
+        (self.folder/'ieee37.dss.omd').unlink()
+        (self.folder/'small.omd').write_text(json.dumps({'syntax': 'DSS', 'tree': tree}))
+        out = model.work(self.folder, dict(self.params, feederName1='small', bus='b2'))
+        devices = {d['name']: d for d in out['devices']}
+        self.assertIn('Voltage relays are not modeled', devices['relay.volts']['problem'])
+        self.assertIn('Distance relays are not modeled', devices['relay.zone']['problem'])
+        buses = {r['bus']: r for r in out['busResults']}
+        self.assertEqual(buses['B1']['path'], ['relay.head', 'relay.volts', 'recloser.r1'])
+        self.assertEqual(buses['B1']['coordination'], 'Coordinated')
+        self.assertEqual(buses['B1']['pair'], 'relay.head over recloser.r1 (selectivity)')
+        # Hand check at the three-phase current: TD 0.5 very inverse over the slow curve 1 s at 1x to 0.1 s at 100x.
+        with (self.folder/'output_coordination.csv').open() as f:
+            (row,) = [r for r in csv.DictReader(f) if r['bus'] == 'B1']
+        amps = float(row['amps'])
+        relay = .5 * (19.61 / ((amps / 400) ** 2 - 1) + .491)
+        self.assertAlmostEqual(float(row['gap_ms']), 1000 * (relay - loglog(amps / 100, (1, 100), (1, .1))), delta=.1)
+        self.assertEqual(buses['b3']['coordination'], 'Incomplete')
+        self.assertEqual(buses['b2']['coordination'], 'Miscoordinated')
+
     def test_coordination_margins_match_hand_computation(self):
         fast, slow, fuseCurve = curve((1, 10), (.1, .01)), curve((1, 10), (1, .1)), curve((1, 10), (.5, .02))
         recloser = device('recloser', 'r', dict(phasefast=fast, phasedelayed=slow, groundfast=None, grounddelayed=None),
