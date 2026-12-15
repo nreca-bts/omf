@@ -464,6 +464,9 @@ class ResourceAdequacyTests(TestCase):
         names = [{line[0] for line in item['resources']} for item in out['portfolios']['selected']]
         self.assertEqual([y for y, n in enumerate(names, 1) if 'Steam unit 3' in n], [1, 2, 3])
         self.assertEqual([y for y, n in enumerate(names, 1) if 'Peaker 1' in n], list(range(1, 8)))
+        # The solar farm is online from year 1 and the wind farm from year 2, as the model's documentation says.
+        self.assertEqual([y for y, n in enumerate(names, 1) if 'Solar farm' in n], list(range(1, len(names) + 1)))
+        self.assertEqual([y for y, n in enumerate(names, 1) if 'Wind farm' in n], list(range(2, len(names) + 1)))
         self.assertGreater(out['selected'][7]['firmMW'], 0)
         self.assertEqual(out['selected'][6]['firmMW'], 0)
         battery = [e for e in out['elcc'] if e['resource'] == 'Battery 1']
