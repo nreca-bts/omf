@@ -376,45 +376,41 @@ def _first(risk, level, low, high, tolerance):
 	return high
 
 
-def _elcc(withRisk, withoutRisk, nameplate, criterion):
-	"""Effective load carrying capability of a resource, by the preferred method of A. Keane et al., "Capacity Value of
-	Wind Power", IEEE Trans. Power Systems 26(2):564-572, 2011, Sec. II-A, after L. L. Garver, "Effective Load Carrying
-	Capability of Generating Units", IEEE Trans. PAS-85(8):910-919, 1966. Both risks give expected shortage hours with
-	a uniform load increase in every hour. Step 1: adjust load until the system without the resource is at the
-	criterion (when it is positive). Steps 2 and 3: add the resource and find the load increase that brings back the
-	same expected shortage hours. Both searches are bisections. Return None when there is no shortage risk to match."""
-	scale = max(1., float(nameplate))
-	shift = 0.
-	if criterion > 0:
-		low = high = 0.
-		for power in range(64):
-			if withoutRisk(high) >= criterion:
-				break
-			low, high = high, 2. ** power
-		else:
-			return None
-		step = 1.
-		while withoutRisk(low) >= criterion:
-			high, low, step = low, low - step, 2 * step
-		shift = _first(withoutRisk, criterion, low, high, 1e-9 * scale)
-	target = withoutRisk(shift) * (1 - 1e-9)
-	if target <= 1e-9:
-		return None
-	low, high = shift, shift + float(nameplate)
-	if withRisk(low) >= target:
-		if withRisk(low) <= target * (1 + 2e-9):
-			return 0.
-		# Charging storage can add more risk than its discharge removes.
-		low, high = shift - float(nameplate), shift
-		if withRisk(low) >= target:
-			return -float(nameplate)
-	for _ in range(10):
-		if withRisk(high) >= target:
+def _crossing(risk, level, guess, step, tolerance):
+	"""Smallest load increase at which the nondecreasing risk reaches level (level > 0): search out from guess in steps
+	that double, then bisect. None if the risk never reaches level."""
+	low = high = guess
+	for power in range(64):
+		if risk(high) >= level:
 			break
-		low, high = high, high + float(nameplate)
+		low, high = high, guess + step * 2. ** power
 	else:
 		return None
-	return _first(withRisk, target, low, high, 1e-6 * scale) - shift
+	# Risk falls to zero as load falls, so this ends.
+	while risk(low) >= level:
+		high, low, step = low, low - step, 2 * step
+	return _first(risk, level, low, high, tolerance)
+
+
+def _elcc(withRisk, withoutRisk, nameplate, criterion):
+	"""Effective load carrying capability of a resource by the preferred method of A. Keane et al., "Capacity Value of
+	Wind Power", IEEE Trans. Power Systems 26(2):564-572, 2011, Sec. II-A, after L. L. Garver, "Effective Load Carrying
+	Capability of Generating Units", IEEE Trans. Power Apparatus and Systems 85(8):910-919, 1966. Both risks give
+	expected shortage hours as a function of a load increase applied equally in every hour. Step 1: move the load until
+	the system without the resource just reaches the reliability target. Steps 2 and 3: add the resource and increase the
+	load until the target is reached again. ELCC is the difference between the two load increases, each found by
+	bisection. The target is the shortage limit, or with a limit of zero the expected shortage hours of the system
+	without the resource at the study's own load. Return None when there is no shortage risk to match."""
+	mw = float(nameplate)
+	tolerance = 1e-7 * max(1., mw)
+	target = criterion if criterion > 0 else withoutRisk(0.)
+	if target <= 1e-9:
+		return None
+	shift = _crossing(withoutRisk, target, 0., max(1., mw), tolerance)
+	# A resource lowers net load by at most its MW in any hour, so the second search starts one nameplate higher.
+	# Charging storage can raise risk, and then the result is negative.
+	reach = None if shift is None else _crossing(withRisk, target, shift + mw, max(1., mw), tolerance)
+	return None if reach is None else reach - shift
 
 
 class _Engine:

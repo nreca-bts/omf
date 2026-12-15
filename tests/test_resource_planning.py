@@ -189,14 +189,28 @@ class ResourceAdequacyTests(TestCase):
         elcc = {e['resource']: e['elccMW'] for e in m.work(self.root, self.inputs)['elcc']}
         engine = self.engine()
         without, present = engine.risk(1, 0, 0, 0), engine.risk(1, 0, 0)
-        # Step 1: the load increase at which the system without A first reaches 2.4 expected shortage hours.
+        # Step 1: the load increase at which the system without A first reaches the 2.4 h target.
         low, high = -100., 100.
         while high - low > 1e-9:
             low, high = ((low + high) / 2, high) if without((low + high) / 2) < 2.4 else (low, (low + high) / 2)
         self.assertGreaterEqual(without(high), 2.4)
-        # Steps 2 and 3: with A, ELCC more load gives the same shortage hours, and slightly less load gives fewer.
-        self.assertGreaterEqual(present(high + elcc['A']), without(high) * (1 - 1e-6))
-        self.assertLess(present(high + elcc['A'] - 1e-3), without(high))
+        # Steps 2 and 3: with A, ELCC more load reaches the target again, and slightly less does not. Both searches stop
+        # within 2e-6 MW.
+        self.assertGreaterEqual(present(high + elcc['A'] + 1e-5), 2.4)
+        self.assertLess(present(high + elcc['A'] - 1e-3), 2.4)
+
+    def test_elcc_matches_the_target_not_the_jump_in_a_grouped_profile(self):
+        # 100 h at 100 MW and 8,660 h at 20 MW. Without A, the perfect 10 MW unit alone goes from 0 to 100 shortage hours
+        # once load rises by more than -90 MW. With A (100 MW, 1% forced outage) the 100 peak hours give 1 h until the
+        # 8,660 base hours, short whenever A is out, add 86.6 h once load rises by more than -10 MW. So A carries 80 MW
+        # more at the 2.4 h target. Matching the 100 h after the jump instead would credit A with all 100 MW.
+        self.profile.write_text('hours,demand_MW,renewable_pu\n100,100,0\n8660,20,0\n')
+        self.resources('P10,thermal,10,0,,,,,,,', 'A,thermal,100,1,,,,,,,')
+        self.inputs['target'] = 2.4
+        elcc = {e['resource']: e['elccMW'] for e in m.work(self.root, self.inputs)['elcc']}
+        self.assertAlmostEqual(elcc['A'], 80, delta=1e-4)
+        # Without P10, A alone reaches the target at -20 MW (1 h, then 87.6 h); P10 moves that to -10 MW.
+        self.assertAlmostEqual(elcc['P10'], 10, delta=1e-4)
 
     def test_elcc_is_undefined_without_shortage_risk(self):
         # With a zero shortage limit ELCC is measured at the study's own load, and no unit can fail here.
