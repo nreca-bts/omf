@@ -44,13 +44,27 @@ def hourlyWeatherYear(year, observations):
 	return values
 
 
+# Seconds pullAsos waits for the Iowa Environmental Mesonet to accept the connection, and then for each part of its answer.
+# The server takes several seconds to start answering a one-year request. Without a limit, a server that accepts the
+# connection and then stalls would hang the model run until a user cancels it.
+ASOS_TIMEOUT_SECONDS = 60
+
 def pullAsos(year, station, datatype):
 	"""Fetch numeric hourly ASOS observations from the Iowa Environmental Mesonet in UTC."""
 	if datatype in ('skyc1', 'skyc2', 'skyc3', 'presentwx', 'asos'):
 		raise ValueError("Choose a numeric ASOS variable for hourly output.")
-	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
-		'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
-		'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
+	try:
+		r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
+			'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
+			'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]},
+			timeout=ASOS_TIMEOUT_SECONDS)
+	except requests.Timeout:
+		raise RuntimeError(f'The Iowa Environmental Mesonet did not send ASOS data for station {station}, {year}, '
+			f'within {ASOS_TIMEOUT_SECONDS} seconds. Try again later.') from None
+	except requests.RequestException as error:
+		# Connection refused or reset, DNS failure, or a connection dropped mid-download.
+		raise RuntimeError(f'Unable to download ASOS data for station {station}, {year}, from the Iowa Environmental '
+			f'Mesonet ({type(error).__name__}). Try again later.') from None
 	if r.status_code != 200:
 		raise RuntimeError(f"ASOS request failed with status {r.status_code}.")
 	rows = csv.DictReader(line for line in r.text.splitlines() if line and not line.startswith('#'))

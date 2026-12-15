@@ -235,7 +235,11 @@ def _asosTemperature(station, start, end, zone, warnings):
 		overlap = min(last, yearStart.replace(year=year + 1)) - max(first, yearStart)
 		if overlap < pd.Timedelta(days=1):
 			continue
-		values = np.asarray(weather.pullAsos(year, station, 'tmpf'), dtype=float)
+		try:
+			values = np.asarray(weather.pullAsos(year, station, 'tmpf'), dtype=float)
+		except RuntimeError as error:
+			# A timeout, a failed connection or an error status from the archive.
+			raise RuntimeError(f'{error} To run without the download, choose Temperature file as the temperature source and upload temperatures.') from None
 		pieces.append(pd.Series(values, index=pd.date_range(yearStart, periods=len(values), freq='h')))
 	series = pd.concat(pieces)
 	series = series.mask(series == -9999)

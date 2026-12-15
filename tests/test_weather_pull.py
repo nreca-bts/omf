@@ -1,7 +1,9 @@
 import json
 import os
 import re
+import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +44,70 @@ ABC,2021-01-01 00:20,123"""
         ordinary, _ = self.download('ASOS', payload, year='2019', **options)
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
+
+    def test_asos_request_has_a_timeout_and_clear_errors(self):
+        response = SimpleNamespace(status_code=200, text='station,valid,tmpc\nABC,2020-01-01 00:10,5')
+        with patch.object(weather.requests, 'get', return_value=response) as get:
+            self.assertEqual(weather.pullAsos(2020, 'ABC', 'tmpc')[0], 5)
+        self.assertEqual(get.call_args.kwargs['timeout'], weather.ASOS_TIMEOUT_SECONDS)
+        waited = f'did not send ASOS data for station ABC, 2020, within {weather.ASOS_TIMEOUT_SECONDS} seconds. Try again later.'
+        for error, message in [(weather.requests.ReadTimeout('Read timed out.'), waited),
+                               (weather.requests.ConnectTimeout('Connect timed out.'), waited),
+                               (weather.requests.ConnectionError('Connection refused'),
+                                'Unable to download ASOS data for station ABC, 2020, from the Iowa Environmental Mesonet '
+                                '(ConnectionError). Try again later.')]:
+            with self.subTest(error=type(error).__name__), patch.object(weather.requests, 'get', side_effect=error), \
+                    self.assertRaises(RuntimeError) as raised:
+                weather.pullAsos(2020, 'ABC', 'tmpc')
+            self.assertIn(message, str(raised.exception))
+            # The model's error page shows the traceback, so leave out the requests and urllib3 chain.
+            self.assertTrue(raised.exception.__suppress_context__)
+
+    def test_asos_download_from_a_stalled_server_stops(self):
+        # A local server that accepts the connection and never answers stands in for a stalled Mesonet server.
+        listener = socket.create_server(('127.0.0.1', 0))
+        listener.settimeout(0.1)
+        held, stop = [], threading.Event()
+
+        def accept():
+            while not stop.is_set():
+                try:
+                    held.append(listener.accept()[0])
+                except OSError:
+                    pass
+
+        acceptor = threading.Thread(target=accept, daemon=True)
+        acceptor.start()
+
+        def close():
+            stop.set()
+            acceptor.join(5)
+            listener.close()
+            for connection in held:
+                connection.close()
+
+        self.addCleanup(close)
+        url = f'http://127.0.0.1:{listener.getsockname()[1]}/cgi-bin/request/asos.py'
+        session = weather.requests.Session()
+        session.trust_env = False  # Ignore any proxy settings.
+        self.addCleanup(session.close)
+        outcome = {}
+
+        def pull():
+            try:
+                weather.pullAsos(2020, 'ABC', 'tmpc')
+            except Exception as error:
+                outcome['error'] = error
+
+        # create=True lets this test show the old code, which had no timeout, waiting on the server.
+        with patch.object(weather, 'ASOS_TIMEOUT_SECONDS', 0.5, create=True), \
+                patch.object(weather.requests, 'get', side_effect=lambda _, **kwargs: session.get(url, **kwargs)):
+            worker = threading.Thread(target=pull, daemon=True)
+            worker.start()
+            worker.join(15)
+            self.assertFalse(worker.is_alive(), 'pullAsos was still waiting for the stalled server after 15 seconds.')
+        self.assertIsInstance(outcome.get('error'), RuntimeError)
+        self.assertIn('within 0.5 seconds', str(outcome['error']))
 
     def test_uscrn_feeder_csv_uses_requested_year_for_partial_records(self):
         # Stop just after Feb 28 so the record count cannot identify a leap year.

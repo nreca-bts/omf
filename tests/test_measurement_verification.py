@@ -368,7 +368,8 @@ class InputTests(unittest.TestCase):
         days = pd.date_range('2022-01-01', '2023-12-31', freq='D')
         T = pd.Series(np.round(daily_temperature(len(days)), 3), index=days)
 
-        def asos(url, params):
+        def asos(url, params, timeout):
+            self.assertEqual(timeout, weather.ASOS_TIMEOUT_SECONDS)
             year = params['year1']
             hours = pd.date_range(f'{year}-01-01', f'{year}-12-31 23:00', freq='h', tz='UTC')
             local = hours.tz_convert('America/Chicago').tz_localize(None).normalize()
@@ -387,6 +388,26 @@ class InputTests(unittest.TestCase):
         with patch.object(weather.requests, 'get', side_effect=asos) as get:
             study.run(temperatureSource='asos', asosStation='DSM', reportingEnd='2999-12-31')
         self.assertEqual(sorted(call.kwargs['params']['year1'] for call in get.call_args_list), [2022, 2023])
+
+    def test_asos_timeout_stops_the_run_with_a_clear_error(self):
+        # Before requests.get had a timeout, a Mesonet server that accepted the connection and then stalled hung the run.
+        study = StudyFolder(self)
+        study.daily()
+        inputs = dict(study.inputs, temperatureSource='asos', asosStation='DSM')
+        (study.path / 'allInputData.json').write_text(json.dumps(inputs))
+        timeout = weather.requests.ReadTimeout("HTTPSConnectionPool(host='mesonet.agron.iastate.edu', port=443): Read timed out.")
+        with patch.object(weather.requests, 'get', side_effect=timeout) as get:
+            # test_mode=False, as in a real run: save the error instead of raising it. Some model tests make test_mode=True
+            # the default for the rest of the process.
+            __neoMetaModel__.heavyProcessing(str(study.path), test_mode=False)
+        self.assertFalse((study.path / 'allOutputData.json').exists())
+        error = json.loads((study.path / 'allInputData.json').read_text())['stderr']
+        self.assertEqual(error.strip().splitlines()[-1], 'RuntimeError: The Iowa Environmental Mesonet did not send ASOS data for '
+                         'station DSM, 2022, within 60 seconds. Try again later. To run without the download, choose '
+                         'Temperature file as the temperature source and upload temperatures.')
+        self.assertNotIn('ReadTimeout', error)
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args.kwargs['timeout'], 60)
 
 
 class PageTests(unittest.TestCase):
