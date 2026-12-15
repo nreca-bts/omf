@@ -30,9 +30,10 @@ CASE9 = Path(omf.omfDir, 'static', 'examples', 'transmission', 'case9.m')
 EXAMPLE_SHAPE = Path(omf.omfDir, 'static', 'examples', 'large-load', 'data-center-and-feeder-hourly.csv')
 
 
-def ieee13(kw=0, bus='675', pf=0.95, edits=()):
-    """Solve the original IEEE 13 OpenDSS file with an added load, without the model's code. Return per-node voltages
-    in pu, transformer loading in percent of nameplate and line loading in percent of normamps."""
+def ieee13(kw=0, bus='675', pf=0.95, edits=(), multiplier=1):
+    """Solve the original IEEE 13 OpenDSS file with an added load, without the model's code. multiplier scales the
+    feeder's own loads, as an hour of an hourly shape does. Return per-node voltages in pu, transformer loading in
+    percent of nameplate and line loading in percent of normamps."""
     cwd = os.getcwd()
     try:
         dss.Text.Command('clear')
@@ -40,6 +41,12 @@ def ieee13(kw=0, bus='675', pf=0.95, edits=()):
         dss.Text.Command('calcvoltagebases')
         for command in edits:
             dss.Text.Command(command)
+        if multiplier != 1:
+            # A snapshot solution scales only loads whose status is variable.
+            for name in dss.Loads.AllNames():
+                dss.Loads.Name(name)
+                dss.Loads.Status(0)
+            dss.Text.Command(f'set loadmult={multiplier!r}')
         if kw:
             dss.Circuit.SetActiveBus(bus)
             nodes = [n for n in dss.Bus.Nodes() if 1 <= n <= 3]
@@ -78,13 +85,53 @@ def ieee13(kw=0, bus='675', pf=0.95, edits=()):
         os.chdir(cwd)
 
 
-def study(folder, **inputs):
-    """Create the example study and run it with changed inputs."""
+def study(folder, shape=None, **inputs):
+    """Create the example study and run it with changed inputs, and with an hourly shape's text if given."""
     path = Path(folder, 'study')
     assert model.new(path)
     values = json.loads(Path(path, 'allInputData.json').read_text())
+    if shape is not None:
+        Path(path, values['loadShapeDataFileName']).write_text(shape)
     values.update(inputs)
     return model.work(str(path), values), path
+
+
+# Checks outside their limits with no added load at the IEEE 13 feeder's peak: the regulator output bus and the 500 kVA
+# transformer. The model reports them and does not screen them.
+IEEE13_EXISTING = {('Overvoltage', 'rg60'), ('Transformer', 'xfm1')}
+
+
+def ieee13_new_violations(kw, bus, multiplier):
+    """The checks the model's search counts at one load level, from independent IEEE 13 power flows: outside their
+    limits with the added load, but not with no added load at the same feeder load, and not one of IEEE13_EXISTING.
+    The IEEE 13 file states no line ratings, so lines are not checked."""
+    def outside(volts, transformers):
+        found = {('Transformer', name) for name, pct in transformers.items() if pct > 100}
+        for node, pu in volts.items():
+            if pu < 0.95:
+                found.add(('Undervoltage', node.split('.')[0]))
+            if pu > 1.05:
+                found.add(('Overvoltage', node.split('.')[0]))
+        return found
+    loaded = outside(*ieee13(kw, bus=bus, multiplier=multiplier)[:2]) - IEEE13_EXISTING
+    if not loaded:
+        return set()
+    return loaded - outside(*ieee13(0, bus=bus, multiplier=multiplier)[:2])
+
+
+# 25 rows of the example file, from hours 4265 and 4792 (the feeder peak), which are the two on the frontier, and July
+# afternoons off it. At bus 611 regulator reg3's taps make some July hours undervoltage at sizes the frontier passes.
+SHORT_HOURS = [4265, 4792, 4767, 4768, 4769, 4790, 4815, 4817, 4864, 4865, 4866, 4887] + list(range(4700, 4713))
+
+
+def short_shape():
+    """The text of the 25-row shape and its rows as (feeder multiplier, facility share), each divided by its column's
+    maximum as the model does."""
+    rows = list(csv.DictReader(EXAMPLE_SHAPE.open()))
+    loads = [(float(rows[hour - 1]['feeder']), float(rows[hour - 1]['facility'])) for hour in SHORT_HOURS]
+    text = 'facility,feeder\n' + ''.join(f"{rows[hour - 1]['facility']},{rows[hour - 1]['feeder']}\n" for hour in SHORT_HOURS)
+    feederPeak, facilityPeak = max(f for f, _ in loads), max(a for _, a in loads)
+    return text, [(f / feederPeak, a / facilityPeak) for f, a in loads]
 
 
 class DistributionTests(unittest.TestCase):
@@ -137,6 +184,9 @@ class DistributionTests(unittest.TestCase):
         self.assertTrue(all(r['voltageMargin'] >= 0 and r['thermalMargin'] >= 0 for r in margins))
         # The saved results are strict JSON: no infinite or missing numbers.
         json.dumps(self.out, allow_nan=False)
+        # A flat load has no hours to check, so it has no all-hours check.
+        self.assertNotIn('verification', self.result)
+        self.assertNotIn('verified', row)
 
     def test_page_lists_violations_at_the_requested_size(self):
         requested = [(v['check'], v['element']) for v in self.result['requestedViolations']]
@@ -250,7 +300,17 @@ class DistributionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(model._Feeder, 'connection', connection):
             out, path = study(folder, runTransmission='no', screenAllBuses='yes', loadShape='hourly')
             lines = Path(path, 'largeLoadBuses.csv').read_text().splitlines()
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
         result = out['distribution']
+        # At bus 675 every hour of the example file passes at the limit the two frontier hours give.
+        check = result['verification']
+        self.assertEqual((check['verified'], check['rounds'], check['added'], check['limitBeforeMW']), (True, 1, [], result['limitMW']))
+        self.assertEqual((check['hours'], check['requested']['passed'], check['requested']['hoursFailed']), (8760, False, 196))
+        self.assertIn('Limit checked in every hour', page)
+        # The other buses' limits are not.
+        self.assertIn('Each bus is searched with the same 2 load point(s) as the candidate bus, and these limits are not checked in every hour.', page)
+        self.assertIn('so a limit here can be too high', page)
         buses = {row['bus']: row for row in result['allBuses']}
         self.assertNotIn('634', buses)  # 480 V
         self.assertNotIn('sourcebus', buses)  # 115 kV
@@ -296,14 +356,18 @@ class DistributionTests(unittest.TestCase):
             page = lifecycle.renderTemplate(str(path))
             # A result saved before the bound, without its counts, still renders.
             old = copy.deepcopy(out)
-            for key in ('hoursChecked', 'frontierHours', 'hoursDominated', 'hoursMerged', 'mergedPoints', 'mergeExcess', 'maxHoursChecked'):
+            for key in ('hoursChecked', 'frontierHours', 'hoursDominated', 'hoursMerged', 'mergedPoints', 'mergeExcess', 'maxHoursChecked', 'verification'):
                 del old['distribution'][key]
             for row in old['distribution']['hours']:
                 del row['covers']
             Path(path, 'allOutputData.json').write_text(json.dumps(old))
             oldPage = lifecycle.renderTemplate(str(path))
-        # Each size solves each checked point once, plus one no-load pass: at most 50 solves per size.
+        # Each size solves each checked point once, plus one no-load pass: at most 50 solves per size. The all-hours
+        # check solves through _Feeder.solveHours instead, and at bus 675 it finds no hour that fails at the limit.
         self.assertEqual((result['frontierHours'], result['hoursDominated']), (8633, 127))
+        check = result['verification']
+        # Two of the 8,760 hours have the same loads, so 8,759 load levels are solved.
+        self.assertEqual((check['verified'], check['rounds'], check['added'], check['levels']), (True, 1, [], 8759))
         self.assertLessEqual(result['hoursChecked'], 50)
         self.assertEqual(len(result['hours']), result['hoursChecked'])
         self.assertEqual(len(solves), result['hoursChecked'] * (len(sizes) + 1))
@@ -328,9 +392,11 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('The frontier has 8633 hours, more than the 50 load points', page)
         self.assertIn('labeled by the hour in its run with the highest feeder load', page)
         self.assertIn('Regulator taps and switched capacitors break this', page)
+        self.assertIn('At bus 675, the all-hours check below solves each of those hours at the limit.', page)
         self.assertIn('Load points checked at each size', page)
         self.assertIn('Distribution screen', oldPage)
         self.assertNotIn('The frontier has', oldPage)
+        self.assertIn('The limit was not checked in every hour of the shape.', oldPage)
 
     def test_frontier_of_at_most_50_hours_is_checked_as_it_is(self):
         rows = [(1 + i, 100 - i) for i in range(50)] + [(1, 1)] * 10
@@ -373,11 +439,11 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(model._violationText(violation), 'Transformer reg3: 100.20% of rating at the merged point for hour 17 and 11 other frontier hours')
 
     def test_hours_not_checked_can_fail_at_the_limit_found(self):
-        # The limit the page and the docs state, with the docs' two examples at bus 611, where regulator reg3's taps break
-        # the assumption that more load is worse. With the example file, hour 4864 is off the frontier but is undervoltage
-        # at the frontier's limit of 0.140625 MW (checking every hour gives 0.1171875 MW, in about 20 minutes). With the shape that sheds at the feeder peak, the merged point for hour
-        # 4769 has more feeder and facility load than that hour, but at the merged limit of 0.1953125 MW it moves reg3 up
-        # one tap and passes, while hour 4769 is undervoltage.
+        # Why the all-hours check is needed, with the docs' two examples at bus 611, where regulator reg3's taps break the
+        # assumption that more load is worse. With the example file, hour 4864 is off the frontier but is undervoltage at
+        # the frontier's limit of 0.140625 MW. With the shape that sheds at the feeder peak, the merged point for hour 4769
+        # has more feeder and facility load than that hour, but at the merged limit of 0.1953125 MW it moves reg3 up one
+        # tap and passes, while hour 4769 is undervoltage. The all-hours check adds both hours at the candidate bus.
         rows = list(csv.DictReader(EXAMPLE_SHAPE.open()))
         feeder = [float(row['feeder']) for row in rows]
         low, high = min(feeder), max(feeder)
@@ -461,6 +527,206 @@ class DistributionTests(unittest.TestCase):
                 ('facility\n' + '0\n' * 30, 'positive')]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 model._readShape(text)
+
+
+class AllHoursCheckTests(unittest.TestCase):
+    """The candidate bus's limit with an hourly shape is solved in every hour of the shape, and searched again below if
+    an hour fails. The 25-row shape at bus 611 runs in about a second."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.text, cls.rows = short_shape()
+        cls.inputs = dict(runTransmission='no', loadShape='hourly', candidateBus='611', requestedMW='0.05', maxTestMW='1')
+        cls.out, cls.path = study(cls.folder.name, cls.text, **cls.inputs)
+        cls.result = cls.out['distribution']
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def failing(self, mw):
+        """{row: new violations} for the rows of the shape that fail at mw, from independent power flows."""
+        found = {}
+        for row, (multiplier, share) in enumerate(self.rows, 1):
+            violations = ieee13_new_violations(1000 * mw * share, '611', multiplier)
+            if violations:
+                found[row] = violations
+        return found
+
+    def page(self, out):
+        Path(self.path, 'allOutputData.json').write_text(json.dumps(out))
+        return lifecycle.renderTemplate(str(self.path))
+
+    def test_limit_passes_every_hour_and_the_next_size_fails_one(self):
+        # Regression: the search checks rows 1 and 2, the frontier, and stopped at 0.1419 MW, where four July hours are
+        # undervoltage at bus 611. Checked first, so that without the all-hours check this fails here.
+        result = self.result
+        self.assertEqual(self.failing(result['limitMW']), {})
+        self.assertEqual({(v['check'], v['element']) for v in result['preexisting']}, IEEE13_EXISTING)
+        check = result['verification']
+        self.assertEqual((check['verified'], check['rounds'], check['maxRounds'], check['hours'], check['levels']), (True, 4, 5, 25, 25))
+        self.assertAlmostEqual(check['limitBeforeMW'], 0.14192708333333331)
+        self.assertAlmostEqual(result['limitMW'], 0.12239583333333333)
+        self.assertLess(result['limitMW'], check['limitBeforeMW'])
+        # The search's own limit fails in the rows the first all-hours check added, at bus 611.
+        before = self.failing(check['limitBeforeMW'])
+        self.assertEqual(sorted(before), [3, 9, 11, 12])
+        self.assertEqual([(row['hour'], row['round']) for row in check['added'] if row['round'] == 1], [(3, 1), (9, 1), (11, 1), (12, 1)])
+        self.assertTrue(all(found == {('Undervoltage', '611')} for found in before.values()))
+        # Each added row fails, independently, at the size the check that added it solved.
+        for row in check['added']:
+            with self.subTest(row=row['hour']):
+                self.assertIn(row['hour'], self.failing(row['mw']))
+                self.assertEqual((row['feeder'], row['facility']), self.rows[row['hour'] - 1])
+        self.assertEqual(sorted(row['hour'] for row in check['added']), [3, 4, 5, 6, 7, 9, 10, 11, 12])
+        # The next size tested fails in a row, at the binding constraint, within the search's resolution.
+        self.assertLessEqual(result['failMW'] - result['limitMW'], result['resolutionMW'])
+        failed = self.failing(result['failMW'])
+        self.assertEqual((result['binding']['check'], result['binding']['element'], result['binding']['hour']), ('Undervoltage', '611', 7))
+        self.assertIn(('Undervoltage', '611'), failed[7])
+        multiplier, share = self.rows[6]
+        volts = ieee13(1000 * result['failMW'] * share, bus='611', multiplier=multiplier)[0]
+        self.assertAlmostEqual(volts['611.3'], result['binding']['value'], places=6)
+        # The added hours are load points, never merged, and the summary row reports the check.
+        self.assertEqual([(row['hour'], row['covers'], row.get('added')) for row in result['hours'][2:]],
+            [(row['hour'], 1, row['round']) for row in check['added']])
+        self.assertEqual(result['hoursChecked'], 11)
+        self.assertIs(self.out['summary'][0]['verified'], True)
+        # The requested 0.05 MW passes every hour.
+        self.assertEqual((check['requested']['passed'], check['requested']['hoursFailed'], check['requested']['failedRanges']), (True, 0, []))
+        self.assertTrue(result['fits'])
+        json.dumps(self.out, allow_nan=False)
+
+    def test_page_reports_the_check_and_escapes_it(self):
+        page = self.page(self.out)
+        self.assertIn('0.122<br>checked in every hour', page)
+        self.assertIn('Limit checked in every hour', page)
+        self.assertIn('Yes: no new violation in any of the 25 hours', page)
+        self.assertIn('<td class="text">Limit before the all-hours check</td><td>0.142 MW</td>', page)
+        self.assertIn('Requested 0.050 MW in every hour', page)
+        self.assertIn('All-hours check 1, at 0.142 MW, failed in 4 load level(s), each added as a load point: hours 3, 9, 11, 12.', page)
+        self.assertIn('4 all-hours checks and', page)
+        self.assertIn('added by all-hours check 3', page)
+        # The caveat that hours not checked can fail is replaced at the candidate bus.
+        self.assertNotIn('hours are not checked: another hour has at least as much', page)
+        self.assertNotIn('The limit was not checked in every hour', page)
+        out = copy.deepcopy(self.out)
+        out['distribution']['verification']['added'][0]['text'] = '<b>added</b>'
+        out['distribution']['verification']['requested']['violations'] = [dict(check='<i>check</i>', element='e', value=None, limit=None, hour=1)]
+        page = self.page(out)
+        self.assertNotIn('<b>added</b>', page)
+        self.assertIn('&lt;b&gt;added&lt;/b&gt;', page)
+        self.assertNotIn('<i>check</i>', page)
+        self.assertIn('&lt;i&gt;check&lt;/i&gt;', page)
+
+    def test_limit_not_checked_within_the_round_cap(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(model, '_MAX_ROUNDS', 1):
+            out, path = study(folder, self.text, **self.inputs)
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        result, check = out['distribution'], out['distribution']['verification']
+        self.assertEqual((check['verified'], check['rounds'], check['maxRounds']), (False, 1, 1))
+        self.assertEqual(sorted(row['hour'] for row in check['added']), [3, 9, 11, 12])
+        self.assertIs(out['summary'][0]['verified'], False)
+        # The search ran again with the added hours, and its limit passes them, but it fails other hours: it is
+        # rightly reported as not checked.
+        self.assertLess(result['limitMW'], check['limitBeforeMW'])
+        failed = self.failing(result['limitMW'])
+        self.assertTrue(failed)
+        self.assertFalse(set(failed) & {1, 2, 3, 9, 11, 12})
+        self.assertIn('<span class="flag">not checked in every hour</span>', page)
+        self.assertIn('No: an hour still failed after 1 all-hours check<', page)
+        self.assertIn('the limit then found was not checked again', page)
+        json.dumps(out, allow_nan=False)
+
+    def test_check_turned_off_keeps_the_search_limit_and_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, path = study(folder, self.text, verifyHours='no', **self.inputs)
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        result = out['distribution']
+        self.assertNotIn('verification', result)
+        self.assertNotIn('verified', out['summary'][0])
+        self.assertEqual(result['limitMW'], self.result['verification']['limitBeforeMW'])
+        self.assertEqual(result['hoursChecked'], 2)
+        self.assertIn('The limit was not checked in every hour of the shape.', page)
+        self.assertIn('The other 23 hours are not checked: another hour has at least as much', page)
+        self.assertNotIn('checked in every hour<', page)
+
+    def test_requested_size_is_checked_in_every_hour(self):
+        # 0.13 MW passes rows 1 and 2, the frontier, but not every hour: the requested load does not fit. Rows 3, 9, 11 and 12
+        # fail at 0.142 MW, but not at 0.13 MW, where rows 4, 5, 6 and 10 do.
+        self.assertEqual(sorted(self.failing(0.13)), [4, 5, 6, 10])
+        with tempfile.TemporaryDirectory() as folder:
+            out, path = study(folder, self.text, **dict(self.inputs, requestedMW='0.13'))
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        result = out['distribution']
+        requested = result['verification']['requested']
+        self.assertEqual((requested['passed'], requested['hoursFailed'], requested['failedRanges']), (False, 4, [[4, 6], [10, 10]]))
+        self.assertEqual(sorted({v['hour'] for v in requested['violations']}), [4, 5, 6, 10])
+        self.assertEqual({(v['check'], v['element']) for v in requested['violations']}, {('Undervoltage', '611')})
+        self.assertEqual((result['requestedPasses'], result['fits'], out['fits']), (False, False, False))
+        self.assertIn('New violations in 4 of 25 hours', page)
+        self.assertIn('New violations at the requested 0.130 MW, in every hour', page)
+        self.assertIn('Hours where the requested 0.130 MW has a new violation: 4–6, 10.', page)
+
+
+class SolveHoursTests(unittest.TestCase):
+    """_Feeder.solveHours gives the same measurements, to the last bit, as solving each load level from a fresh compile."""
+
+    def feeder(self, folder, extra):
+        path = Path(folder, 'study')
+        assert model.new(path)
+        values = json.loads(Path(path, 'allInputData.json').read_text())
+        _, _, commands, tree = model._feederPaths(str(path), values)
+        return model._Feeder(commands + '\n' + '\n'.join(extra), tree, 0.95, 1.05, path)
+
+    def levels(self, mw, step):
+        rows = list(csv.DictReader(EXAMPLE_SHAPE.open()))
+        feeder = [float(row['feeder']) for row in rows]
+        facility = [float(row['facility']) for row in rows]
+        levels = [(1000 * mw * facility[i] / max(facility), feeder[i] / max(feeder)) for i in range(0, len(rows), step)]
+        # Alternate light and heavy load, and add levels with no added load, so each level starts from a different state.
+        levels = levels[::2] + levels[1::2][::-1]
+        half = len(levels) // 2
+        return levels[:half] + [(0, levels[half][1]), (0, 1.0)] + levels[half:]
+
+    def test_capacitor_controls_switch_and_every_level_matches_a_fresh_compile(self):
+        controls = ['new capcontrol.cc1 capacitor=cap1 element=line.692675 terminal=2 type=voltage on=117 off=119 ptratio=20 delay=1 delayoff=1',
+            'new capcontrol.cc2 capacitor=cap2 element=line.684611 terminal=1 type=voltage on=117 off=119.5 ptratio=20 delay=2 delayoff=2']
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = self.feeder(folder, controls)
+            self.assertTrue(feeder.oneCompile)
+            connection = feeder.connection('675')
+            # Every 13th hour, so the levels fall at every hour of the day.
+            levels = self.levels(0.3, 13)
+            fast = feeder.solveHours(connection, levels, 0.95)
+            fresh, states = [], set()
+            for kw, multiplier in levels:
+                fresh.append(feeder.solve(connection, kw, 0.95, multiplier))
+                for name in ('cap1', 'cap2'):
+                    feeder.ctx.Capacitors.Name(name)
+                    states.add((name, tuple(feeder.ctx.Capacitors.States())))
+        # Both controls switch their capacitor off at some levels and leave it on at others.
+        self.assertEqual(states, {('cap1', (0,)), ('cap1', (1,)), ('cap2', (0,)), ('cap2', (1,))})
+        self.assertEqual(len(fast), len(levels))
+        self.assertTrue(all(result is not None for result in fresh))
+        self.assertEqual([i for i, (a, b) in enumerate(zip(fast, fresh)) if a != b], [])
+
+    def test_other_elements_compile_for_every_level(self):
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = self.feeder(folder, ['new generator.omftest bus1=675.1.2.3 phases=3 kv=4.16 kw=100 pf=1'])
+            self.assertFalse(feeder.oneCompile)
+            connection = feeder.connection('675')
+            levels = self.levels(0.3, 400)
+            compiles = []
+            original = feeder._compile
+            with patch.object(feeder, '_compile', lambda: compiles.append(1) or original()):
+                fast = feeder.solveHours(connection, levels, 0.95)
+            self.assertEqual(len(compiles), len(levels))
+            self.assertEqual(fast, [feeder.solve(connection, kw, 0.95, multiplier) for kw, multiplier in levels])
 
 
 def case_with_load(mw, bus=7):
@@ -674,7 +940,7 @@ class InputTests(unittest.TestCase):
         for change, message in [(dict(requestedMW='0'), 'greater than zero'), (dict(powerFactor='0.2'), 'magnitude'),
                 (dict(maxTestMW='0.5'), 'at least the requested'), (dict(minVoltage='1.06'), 'Minimum voltage'),
                 (dict(runDistribution='no', runTransmission='no'), 'or both'), (dict(transmissionDispatch='AC'), 'DC optimal'),
-                (dict(loadShape='weekly'), 'flat or hourly')]:
+                (dict(loadShape='weekly'), 'flat or hourly'), (dict(verifyHours='maybe'), 'verifyHours must be yes or no')]:
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
                 model._settings(dict(model._DEFAULTS, **change))
 
@@ -708,7 +974,11 @@ class InputTests(unittest.TestCase):
             Path(path, 'allInputData.json').write_text(json.dumps(dict(minimal, loadShape='hourly', runTransmission='no')))
             lifecycle.runForeground(str(path))
             self.assertFalse(Path(path, 'stderr.txt').exists())
-            self.assertEqual(len(json.loads(Path(path, 'allOutputData.json').read_text())['distribution']['hours']), 2)
+            result = json.loads(Path(path, 'allOutputData.json').read_text())['distribution']
+            self.assertEqual(len(result['hours']), 2)
+            # A study saved without the newer verifyHours input checks the limit in every hour, the default.
+            self.assertTrue(result['verification']['verified'])
+            self.assertIn('Limit checked in every hour', lifecycle.renderTemplate(str(path)))
 
     def test_page_escapes_feeder_names(self):
         with tempfile.TemporaryDirectory() as folder:

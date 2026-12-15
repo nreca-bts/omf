@@ -58,6 +58,10 @@ _DEFAULTS = {
 	'loadShape': 'flat',
 	'loadShapeFileName': 'data-center-and-feeder-hourly.csv',
 	'loadShapeDataFileName': 'input_loadShape.csv',
+	# Check the candidate bus's limit in every hour of an hourly shape (see _verifyLimit). On a large feeder this can take
+	# far longer than the search: about 46 minutes for each all-hours check on the IEEE 8500 node feeder, against 14
+	# seconds for the search (Models-~-largeLoad.md, Run time), so it can be turned off.
+	'verifyHours': 'yes',
 	'runTransmission': 'yes',
 	'transmissionCaseFileName': 'case9.m',
 	'transmissionCaseDataFileName': 'input_transmissionCase.m',
@@ -81,6 +85,14 @@ _UNSOLVED = 'The feeder does not solve in OpenDSS without the added load. Check 
 # hourly run to this many times the solves of a flat one. A longer frontier, such as that of a facility that sheds load as
 # feeder load rises, is merged into this many points (see _boundHours).
 _MAX_HOURS = 50
+# Most all-hours checks of the candidate bus's limit with an hourly shape. Each check that fails adds its failing hours as
+# load points and searches again below the limit; a limit not checked within this many rounds is reported as not verified.
+_MAX_ROUNDS = 5
+# OpenDSS classes for which _Feeder.solveHours can solve many load levels on one compiled circuit: regulator controls and
+# capacitor controls, whose taps and steps it resets before each level, and elements that keep no state from one snapshot
+# solution to the next. A circuit with any other class, such as relays, fuses, switch controls, inverter controls,
+# generators, PV systems or storage, is compiled for every level instead, as _Feeder.solve does.
+_ONE_COMPILE = {'vsource', 'line', 'load', 'transformer', 'capacitor', 'reactor', 'regcontrol', 'capcontrol', 'energymeter', 'monitor'}
 
 
 def new(modelDir):
@@ -114,7 +126,7 @@ def _settings(inputs):
 	number('powerFactor', -1, 1, 'Power factor')
 	if abs(values['powerFactor']) < 0.5:
 		raise ValueError('Enter a power factor magnitude from 0.5 to 1. A negative value means leading.')
-	for key in ('runDistribution', 'runTransmission', 'screenAllBuses'):
+	for key in ('runDistribution', 'runTransmission', 'screenAllBuses', 'verifyHours'):
 		if values[key] not in ('yes', 'no'):
 			raise ValueError(f'{key} must be yes or no.')
 	if values['runDistribution'] == 'no' and values['runTransmission'] == 'no':
@@ -160,7 +172,8 @@ def _busName(text):
 def _readShape(text):
 	"""Return the load points to check: (feeder multiplier, facility share, hour) for every hour that no other hour
 	exceeds in both feeder load and facility load, merged into at most _MAX_HOURS points by _boundHours, with the
-	frontier hours each point stands for. Each column is divided by its own maximum."""
+	frontier hours each point stands for, and every hour of the shape, for the all-hours check of the limit. Each column
+	is divided by its own maximum."""
 	rows = list(csv.reader(io.StringIO(text)))
 	rows = [row for row in rows if any(cell.strip() for cell in row)]
 	if not rows:
@@ -195,7 +208,9 @@ def _readShape(text):
 			hours.append((float(feeder[i]), float(facility[i]), i + 1))
 			best = facility[i]
 	points, covers, excess = _boundHours(hours)
-	return dict(hours=points, covers=covers, excess=excess, frontier=len(hours), rows=len(values), hasFeeder=table.shape[1] > 1)
+	every = [(float(feeder[i]), float(facility[i]), i + 1) for i in range(len(table))]
+	return dict(hours=points, covers=covers, excess=excess, frontier=len(hours), rows=len(values), hasFeeder=table.shape[1] > 1,
+		every=every)
 
 
 def _boundHours(frontier, limit=_MAX_HOURS):
@@ -238,9 +253,10 @@ def _boundHours(frontier, limit=_MAX_HOURS):
 
 
 class _Feeder:
-	"""One OpenDSS circuit in a private engine, compiled fresh for every solve so regulator taps and switched capacitors
-	never carry over from another load level. OpenDSS's error text can quote a file it read, so no error passes it on:
-	each names the line of the circuit or the step that failed instead."""
+	"""One OpenDSS circuit in a private engine. Every load level starts from the circuit as compiled, so regulator taps and
+	switched capacitors never carry over from another load level: solve compiles it fresh, and solveHours resets what
+	controls change. OpenDSS's error text can quote a file it read, so no error passes it on: each names the line of the
+	circuit or the step that failed instead."""
 
 	def __init__(self, commands, tree, minVoltage, maxVoltage, folder):
 		self.commands = commands
@@ -277,6 +293,9 @@ class _Feeder:
 		self.newLoad = _NEW_LOAD
 		while self.newLoad in self.loadNames:
 			self.newLoad += '_'
+		self.oneCompile = {element.split('.', 1)[0].lower() for element in dss.Circuit.AllElementNames()} <= _ONE_COMPILE
+		# Power flows solved, for the run time the page reports.
+		self.solves = 0
 
 	def _run(self, text, problem):
 		"""Run OpenDSS commands. On an error, raise problem without OpenDSS's own message, which stays out of the traceback."""
@@ -340,10 +359,92 @@ class _Feeder:
 				dss.Loads.Status(0)
 			self._run(f'set loadmult={multiplier!r}', 'OpenDSS could not scale the feeder\'s loads.')
 		if kw > 0:
-			# Constant power through the study range. status=fixed keeps it out of the multiplier.
-			self._run(f'new load.{self.newLoad} bus1={connection["terminal"]} phases={connection["phases"]} '
-				f'conn={connection["conn"]} kv={connection["kv"]!r} kw={float(kw)!r} pf={float(pf)!r} model=1 '
-				'status=fixed vminpu=0.7 vmaxpu=1.3', f'OpenDSS could not add the load at bus {connection["bus"]}.')
+			self._addLoad(connection, kw, pf)
+		return self._measure(self._ratings())
+
+	def solveHours(self, connection, levels, pf):
+		"""Solve many load levels, [(kw, feeder multiplier)], and return each one's measurements, or None where the power
+		flow does not converge, as solve gives them. Compiling dominates a solve (about 4 of 5 ms on IEEE 13), so a circuit
+		of the _ONE_COMPILE classes is compiled once. Before each level, the transformer taps that regulator controls set
+		and the capacitor steps that capacitor controls set are put back as compiled, and setting the snapshot mode again
+		makes OpenDSS start the power flow from its own initial solution, as after a compile. The results were checked
+		equal, to the last bit, to a fresh compile for every level (tests/test_large_load.py). After a power flow that does
+		not converge, the circuit is compiled again. Any other circuit is compiled for every level."""
+		if not self.oneCompile:
+			return [self.solve(connection, kw, pf, multiplier) for kw, multiplier in levels]
+		dss = self.ctx
+		results, compiled = [], False
+		for kw, multiplier in levels:
+			if not compiled:
+				self._compile()
+				ratings, taps, steps = self._ratings(), [], []
+				for transformer in sorted({control.Transformer().lower() for control in dss.RegControls}):
+					dss.Transformers.Name(transformer)
+					for winding in range(1, dss.Transformers.NumWindings() + 1):
+						dss.Transformers.Wdg(winding)
+						taps.append((transformer, winding, dss.Transformers.Tap()))
+				for capacitor in sorted({control.Capacitor().lower() for control in dss.CapControls}):
+					dss.Capacitors.Name(capacitor)
+					steps.append((capacitor, dss.Capacitors.States()))
+				for name in self.loadNames:
+					dss.Loads.Name(name)
+					dss.Loads.Status(0)
+				compiled, added, enabled = True, False, False
+			for transformer, winding, tap in taps:
+				dss.Transformers.Name(transformer)
+				dss.Transformers.Wdg(winding)
+				dss.Transformers.Tap(tap)
+			for capacitor, states in steps:
+				dss.Capacitors.Name(capacitor)
+				dss.Capacitors.States(states)
+			self._run('set mode=snapshot', 'OpenDSS could not set up the snapshot solution.')
+			self._run(f'set loadmult={multiplier!r}', 'OpenDSS could not scale the feeder\'s loads.')
+			if kw > 0 and not added:
+				self._addLoad(connection, kw, pf)
+				added = enabled = True
+			elif kw > 0:
+				self._run(f'edit load.{self.newLoad} kw={float(kw)!r}' + ('' if enabled else ' enabled=yes'),
+					f'OpenDSS could not change the load at bus {connection["bus"]}.')
+				enabled = True
+			elif added and enabled:
+				self._run(f'edit load.{self.newLoad} enabled=no', f'OpenDSS could not change the load at bus {connection["bus"]}.')
+				enabled = False
+			measured = self._measure(ratings)
+			compiled = measured is not None
+			results.append(measured)
+		return results
+
+	def _addLoad(self, connection, kw, pf):
+		# Constant power through the study range. status=fixed keeps it out of the multiplier.
+		self._run(f'new load.{self.newLoad} bus1={connection["terminal"]} phases={connection["phases"]} '
+			f'conn={connection["conn"]} kv={connection["kv"]!r} kw={float(kw)!r} pf={float(pf)!r} model=1 '
+			'status=fixed vminpu=0.7 vmaxpu=1.3', f'OpenDSS could not add the load at bus {connection["bus"]}.')
+
+	def _ratings(self):
+		"""Each transformer's winding 1 current at its nameplate kVA, and its phases, where it has a kVA and a normal rating.
+		OpenDSS's own normal rating defaults to 110% of nameplate, so its normal amps are scaled back to the kVA. These do
+		not change from one solve of a compiled circuit to the next."""
+		dss = self.ctx
+		ratings = {}
+		for name in [transformer.Name() for transformer in dss.Transformers]:
+			# Select the transformer in both interfaces: its winding data and its terminal currents.
+			dss.Transformers.Name(name)
+			dss.Circuit.SetActiveElement('transformer.' + name)
+			dss.Transformers.Wdg(1)
+			kva = dss.Transformers.kVA()
+			try:
+				normal = float(dss.Properties.Value('normhkva'))
+			except ValueError:
+				normal = 0
+			amps = dss.CktElement.NormalAmps()
+			if kva > 0 and normal > 0 and amps > 0:
+				ratings[name] = (amps * kva / normal, dss.CktElement.NumPhases())
+		return ratings
+
+	def _measure(self, ratings):
+		"""Solve the circuit as it stands. Return the measurements, or None if the power flow does not converge."""
+		dss = self.ctx
+		self.solves += 1
 		try:
 			dss.Text.Command('solve')
 			converged = dss.Solution.Converged()
@@ -366,23 +467,11 @@ class _Feeder:
 			if kind == 'line' and name in self.rated:
 				lines[name] = percent
 		transformers = {}
-		for name in [transformer.Name() for transformer in dss.Transformers]:
-			# Select the transformer in both interfaces: its winding data and its terminal currents.
-			dss.Transformers.Name(name)
+		for name, (rated, phases) in ratings.items():
+			# The highest winding 1 phase current in percent of the nameplate kVA current.
 			dss.Circuit.SetActiveElement('transformer.' + name)
-			dss.Transformers.Wdg(1)
-			kva = dss.Transformers.kVA()
-			try:
-				normal = float(dss.Properties.Value('normhkva'))
-			except ValueError:
-				normal = 0
-			amps = dss.CktElement.NormalAmps()
-			if kva > 0 and normal > 0 and amps > 0:
-				# The highest winding 1 phase current in percent of the nameplate kVA current. OpenDSS's own
-				# normal rating defaults to 110% of nameplate, so scale its normal amps back to the kVA.
-				phases = dss.CktElement.NumPhases()
-				current = max(dss.CktElement.CurrentsMagAng()[:2 * phases:2])
-				transformers[name.lower()] = 100 * current / (amps * kva / normal)
+			current = max(dss.CktElement.CurrentsMagAng()[:2 * phases:2])
+			transformers[name.lower()] = 100 * current / rated
 		return dict(voltages=voltages, lines=lines, transformers=transformers)
 
 	def violations(self, measured):
@@ -412,19 +501,30 @@ def _exceedance(check, value, limit):
 def _distributionTrial(feeder, connection, settings, hours, existing, mw):
 	"""Solve every checked hour at one size. A check (check, element) in existing fails in some hour with no added load.
 	It is reported, not screened, in every hour: an element that is already out of range at one load level cannot set
-	the limit, for example when a regulator tap step moves its output bus across the limit at another level."""
+	the limit, for example when a regulator tap step moves its output bus across the limit at another level. Each load
+	point is (feeder multiplier, facility share, hour) and, for a merged point, the number of frontier hours it stands
+	for."""
+	measured = (feeder.solve(connection, 1000 * mw * point[1], settings['powerFactor'], point[0]) for point in hours)
+	return _trialResult(feeder, hours, existing, mw, measured)
+
+
+def _trialResult(feeder, hours, existing, mw, measurements):
+	"""A trial's result from the measurements at each load point, in order."""
 	result = dict(mw=mw, converged=True, violations=[], voltageMargin=None, thermalMargin=None, minPu=None, maxPu=None,
 		maxLoading=None, buses={}, elements={})
-	for multiplier, share, hour in hours:
-		measured = feeder.solve(connection, 1000 * mw * share, settings['powerFactor'], multiplier)
+	for point, measured in zip(hours, measurements):
+		hour = point[2]
+		# Mark violations found at a merged point, so the page does not present them as found in its labeled hour.
+		merged = dict(merged=point[3]) if len(point) > 3 and point[3] > 1 else {}
 		if measured is None:
 			result['converged'] = False
-			result['violations'].append(dict(check='Power flow', element='did not converge', value=None, limit=None, hour=hour, exceedance=math.inf))
+			result['violations'].append(dict(check='Power flow', element='did not converge', value=None, limit=None, hour=hour,
+				exceedance=math.inf, **merged))
 			continue
 		for (check, element), (value, limit) in feeder.violations(measured).items():
 			if (check, element) not in existing:
 				result['violations'].append(dict(check=check, element=element, value=value, limit=limit, hour=hour,
-					exceedance=_exceedance(check, value, limit)))
+					exceedance=_exceedance(check, value, limit), **merged))
 		voltages = measured['voltages'].items()
 		margins = [100 * (low - feeder.minVoltage) for bus, (low, high) in voltages if ('Undervoltage', bus) not in existing]
 		margins += [100 * (feeder.maxVoltage - high) for bus, (low, high) in voltages if ('Overvoltage', bus) not in existing]
@@ -449,6 +549,30 @@ def _distributionTrial(feeder, connection, settings, hours, existing, mw):
 	return result
 
 
+def _severity(violation):
+	"""The sort key a trial gives a violation: how far past its limit it is, infinite for a power flow that did not solve."""
+	return math.inf if violation['value'] is None else _exceedance(violation['check'], violation['value'], violation['limit'])
+
+
+def _combine(first, second):
+	"""One trial's result at a size over the load points of two trials at that size, as a trial of all the points would
+	give it."""
+	result = dict(first, converged=first['converged'] and second['converged'], buses=dict(first['buses']),
+		elements=dict(first['elements']))
+	# Each list is sorted the worst first, and the sort is stable, so this is the order of a trial over all the points.
+	result['violations'] = sorted(first['violations'] + second['violations'], key=lambda v: -_severity(v))
+	for key, pick in (('voltageMargin', min), ('thermalMargin', min), ('minPu', min), ('maxPu', max), ('maxLoading', max)):
+		values = [row[key] for row in (first, second) if row[key] is not None]
+		result[key] = pick(values) if values else None
+	for bus, (low, high) in second['buses'].items():
+		old = result['buses'].get(bus, (low, high))
+		result['buses'][bus] = (min(old[0], low), max(old[1], high))
+	for key, pct in second['elements'].items():
+		result['elements'][key] = max(pct, result['elements'].get(key, pct))
+	result['passed'] = not result['violations']
+	return result
+
+
 def _requestedFits(requestedMW, passed, limit, high):
 	"""Whether the requested size fits, and whether its own test contradicts the search. The search passed the limit and
 	failed the first failing size; it did not test the sizes between the two, so either result is consistent there."""
@@ -467,8 +591,12 @@ def _bisect(trial, maxMW, points):
 		return evaluated[-1], None, evaluated
 	if failed == 0:
 		return None, evaluated[0], evaluated
-	low, high = evaluated[failed - 1], evaluated[failed]
-	step = maxMW / _RESOLUTION
+	return _narrow(trial, evaluated[failed - 1], evaluated[failed], maxMW / _RESOLUTION, evaluated)
+
+
+def _narrow(trial, low, high, step, evaluated):
+	"""Bisect from a passing size to a failing one until they are at most step apart, then check one step below the limit,
+	as _bisect describes. evaluated holds every trial so far and gains the new ones."""
 	while True:
 		while high['mw'] - low['mw'] > step:
 			middle = trial((low['mw'] + high['mw']) / 2)
@@ -489,6 +617,105 @@ def _bisect(trial, maxMW, points):
 		low = max((row for row in evaluated if row['passed'] and row['mw'] < below['mw']), key=lambda row: row['mw'])
 	evaluated.sort(key=lambda row: row['mw'])
 	return low, high, evaluated
+
+
+def _everyHour(feeder, connection, settings, levels, existing, noLoad, mw):
+	"""Solve every hour of an hourly shape at mw. levels maps each (feeder multiplier, facility share) to the hours that
+	have it, so hours with the same loads are solved once. Return {level: its violations, the worst first} for the levels
+	that fail. A violation fails an hour if the search would count it were that hour one of its load points: its check is
+	not in existing, and it does not fail in that hour with no added load. noLoad holds each feeder multiplier's violations
+	with no added load, solved where a level has a violation not in existing."""
+	pf = settings['powerFactor']
+	keys = list(levels)
+	found = {}
+	for key, measured in zip(keys, feeder.solveHours(connection, [(1000 * mw * share, multiplier) for multiplier, share in keys], pf)):
+		if measured is None:
+			found[key] = {('Power flow', 'did not converge'): (None, None)}
+			continue
+		violations = {k: v for k, v in feeder.violations(measured).items() if k not in existing}
+		if violations:
+			found[key] = violations
+	need = sorted({multiplier for multiplier, _ in found} - set(noLoad))
+	for multiplier, measured in zip(need, feeder.solveHours(connection, [(0, multiplier) for multiplier in need], pf)):
+		if measured is None:
+			# Had this hour been a load point, the search's pass with no added load would stop the same way.
+			hour = min(levels[key][0] for key in found if key[0] == multiplier)
+			raise ValueError(f'The feeder does not solve in OpenDSS without the added load in hour {hour}.')
+		noLoad[multiplier] = feeder.violations(measured)
+	failing = {}
+	for key, violations in found.items():
+		rows = [dict(check=check, element=element, value=value, limit=limit, hour=levels[key][0])
+			for (check, element), (value, limit) in violations.items() if (check, element) not in noLoad[key[0]]]
+		if rows:
+			failing[key] = sorted(rows, key=lambda v: -_severity(v))
+	return failing
+
+
+def _verifyLimit(feeder, connection, settings, levels, noLoad, points, existing, low, high, evaluated):
+	"""Check the candidate bus's limit in every hour of an hourly shape. The bounded search checks only its load points,
+	and regulator taps and switched capacitors can make an hour it does not check fail at its limit. If any hour fails,
+	each failing level becomes a load point of its own, and the search runs again below the limit: every size already
+	tested is checked at the new points, the highest that passes them is the new low end, and the bisection and the check
+	one step below the limit run as before. If an added hour fails a check with no added load that no load point failed
+	before, that check leaves the screen as _distributionTrial says, so the search starts again from the sweep instead.
+	Repeat for at most _MAX_ROUNDS all-hours checks; a limit not checked by then is reported as not verified. existing gains
+	the added hours' checks that fail with no added load. Return the verification record and the new points, low, high
+	and evaluated."""
+	pf, step = settings['powerFactor'], settings['maxTestMW'] / _RESOLUTION
+	start, before, added, rounds, verified = feeder.solves, low['mw'] if low else 0.0, [], 0, True
+
+	def trial(hours, keys):
+		"""The trials' check of these load points, solved on one compiled circuit."""
+		return lambda mw: _trialResult(feeder, hours, keys, mw,
+			feeder.solveHours(connection, [(1000 * mw * point[1], point[0]) for point in hours], pf))
+
+	# A limit of zero adds no load, so it cannot add a violation in any hour.
+	while low is not None and low['mw'] > 0:
+		if rounds == _MAX_ROUNDS:
+			verified = False
+			break
+		rounds += 1
+		checked = low['mw']
+		failing = _everyHour(feeder, connection, settings, levels, set(existing), noLoad, checked)
+		if not failing:
+			break
+		screened = set(existing)
+		new = []
+		for (multiplier, share), violations in sorted(failing.items(), key=lambda item: levels[item[0]][0]):
+			hour = levels[(multiplier, share)][0]
+			new.append((multiplier, share, hour, 1))
+			added.append(dict(hour=hour, round=rounds, mw=checked, feeder=multiplier, facility=share,
+				sameLoads=len(levels[(multiplier, share)]), text=_violationText(violations[0])))
+			for key, (value, limit) in noLoad[multiplier].items():
+				if key not in existing or _exceedance(key[0], value, limit) > _exceedance(key[0], *existing[key][:2]):
+					existing[key] = (value, limit, hour)
+		points = points + new
+		keys = set(existing)
+		if keys != screened:
+			low, high, evaluated = _bisect(trial(points, keys), settings['maxTestMW'], _SWEEP_POINTS)
+			continue
+		# Each failing hour has a violation the search counts, so the size just checked fails at the new points.
+		evaluated = [_combine(row, trial(new, keys)(row['mw'])) for row in evaluated]
+		failed = next(row for row in evaluated if row['mw'] == checked)
+		passing = [row for row in evaluated if row['passed'] and row['mw'] < checked]
+		if not passing:
+			low, high = None, min((row for row in evaluated if not row['passed']), key=lambda row: row['mw'])
+			continue
+		low, high, evaluated = _narrow(trial(points, keys), max(passing, key=lambda row: row['mw']), failed, step, evaluated)
+	record = dict(verified=verified, rounds=rounds, maxRounds=_MAX_ROUNDS, solves=feeder.solves - start,
+		hours=sum(map(len, levels.values())), levels=len(levels), added=added, limitBeforeMW=before)
+	return record, points, low, high, evaluated
+
+
+def _ranges(hours):
+	"""Sorted hours as [first, last] runs of consecutive hours."""
+	runs = []
+	for hour in sorted(hours):
+		if runs and hour == runs[-1][1] + 1:
+			runs[-1][1] = hour
+		else:
+			runs.append([hour, hour])
+	return runs
 
 
 def _feederPaths(modelDir, inputDict):
@@ -536,26 +763,16 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 			raise ValueError('Upload an hourly load shape file, or choose a flat load shape.')
 		shape = _readShape(text)
 	else:
-		shape = dict(hours=[(1.0, 1.0, None)], covers=[[None]], excess=0.0, frontier=1, rows=0, hasFeeder=False)
-	hours = shape['hours']
-	# Merged points by their label, the run's hour with the highest feeder load, with the number of frontier hours each
-	# stands for.
-	merged = {hour: len(covered) for (_, _, hour), covered in zip(hours, shape['covers']) if len(covered) > 1}
-
-	def marked(violations):
-		"""Mark violations found at a merged point, so the page does not present them as found in the run's first hour."""
-		for violation in violations:
-			if violation.get('hour') in merged:
-				violation['merged'] = merged[violation['hour']]
-		return violations
-
+		shape = dict(hours=[(1.0, 1.0, None)], covers=[[None]], excess=0.0, frontier=1, rows=0, hasFeeder=False, every=[])
+	# Each load point, with the number of frontier hours it stands for, so a violation at a merged point says so.
+	hours = [(m, f, h, len(covered)) for (m, f, h), covered in zip(shape['hours'], shape['covers'])]
 	feeder = _Feeder(commands, tree, settings['minVoltage'], settings['maxVoltage'], modelDir)
 
 	def screen(busName, points):
 		connection = feeder.connection(busName)
 		# Checks already outside their limits with no added load, in any hour: {(check, element): (worst value, limit, hour)}.
 		existing = {}
-		for multiplier, share, hour in hours:
+		for multiplier, share, hour, _ in hours:
 			measured = feeder.solve(connection, 0, settings['powerFactor'], multiplier)
 			if measured is None:
 				raise ValueError('The feeder does not solve in OpenDSS without the added load' + (f' in hour {hour}.' if hour else '.'))
@@ -568,10 +785,29 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 
 	candidate = settings['candidateBus']
 	connection, existing, low, high, evaluated, trial = screen(candidate, _SWEEP_POINTS)
+	points, verification = hours, None
+	if shape['rows'] and settings['verifyHours'] == 'yes':
+		levels, noLoad = {}, {}
+		for multiplier, share, hour in shape['every']:
+			levels.setdefault((multiplier, share), []).append(hour)
+		verification, points, low, high, evaluated = _verifyLimit(feeder, connection, settings, levels, noLoad, hours,
+			existing, low, high, evaluated)
+		if points is not hours:
+			trial = lambda mw: _distributionTrial(feeder, connection, settings, points, set(existing), mw)
 	requested = trial(settings['requestedMW'])
+	requestedPasses = requested['passed']
+	if verification:
+		# The requested size in every hour: once every hour is checked, the merged points, which stand above the hours
+		# they cover, no longer decide whether it fits.
+		start = feeder.solves
+		failing = _everyHour(feeder, connection, settings, levels, set(existing), noLoad, settings['requestedMW'])
+		failedHours = [hour for key in failing for hour in levels[key]]
+		requestedPasses = not failing
+		verification['requested'] = dict(passed=requestedPasses, hoursFailed=len(failedHours), failedRanges=_ranges(failedHours),
+			violations=sorted((v for rows in failing.values() for v in rows), key=lambda v: (-_severity(v), v['hour']))[:10],
+			solves=feeder.solves - start)
 	base = evaluated[0]
 	limit = low['mw'] if low else 0.0
-	marked(requested['violations'][:10] + (high or {}).get('violations', [])[:10])
 	binding = high['violations'][0] if high else None
 	# Pre-existing violations, with their value at the limit to show whether the load makes them worse.
 	atLimit = low or base
@@ -583,25 +819,30 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 		else:
 			after = atLimit['elements'].get((check, element))
 		preexisting.append(dict(check=check, element=element, hour=hour, base=value, atLimit=after, limit=limitValue))
+	merged = [covers for _, _, _, covers in hours if covers > 1]
+	addedHours = {row['hour']: row['round'] for row in verification['added']} if verification else {}
 	result = dict(
 		feeder=feederName, bus=connection['bus'], phases=len(connection['nodes']), connection=connection['conn'],
 		kv=connection['kv'], limitMW=limit, failMW=high['mw'] if high else None, reachedMax=high is None,
 		binding=binding, bindingText=_violationText(binding), bindingAll=(high or {}).get('violations', [])[:10],
-		requestedPasses=requested['passed'], requestedViolations=requested['violations'][:10],
+		requestedPasses=requestedPasses, requestedViolations=requested['violations'][:10],
 		resolutionMW=settings['maxTestMW'] / _RESOLUTION, maxTestMW=settings['maxTestMW'],
 		preexisting=preexisting, unratedLines=sorted(feeder.unrated), ratedLines=sorted(feeder.rated),
 		checkedBuses=len(feeder.checked),
-		hours=[dict(hour=h, feeder=m, facility=f, covers=len(covered)) for (m, f, h), covered in zip(hours, shape['covers'])],
+		hours=[dict(hour=h, feeder=m, facility=f, covers=covers, **({'added': addedHours[h]} if i >= len(hours) else {}))
+			for i, (m, f, h, covers) in enumerate(points)],
 		shapeRows=shape['rows'], shapeHasFeeder=shape['hasFeeder'], loadShape=settings['loadShape'],
 		# How many hours were checked, and why the others were not: an hour that another hour matches or exceeds in both
 		# feeder and facility load is dominated, and a frontier hour in a merged point is checked at or above its loads.
-		hoursChecked=len(hours), frontierHours=shape['frontier'], hoursDominated=shape['rows'] - shape['frontier'] if shape['rows'] else 0,
-		hoursMerged=sum(merged.values()), mergedPoints=len(merged), mergeExcess=shape['excess'], maxHoursChecked=_MAX_HOURS,
+		hoursChecked=len(points), frontierHours=shape['frontier'], hoursDominated=shape['rows'] - shape['frontier'] if shape['rows'] else 0,
+		hoursMerged=sum(merged), mergedPoints=len(merged), mergeExcess=shape['excess'], maxHoursChecked=_MAX_HOURS,
 		minVoltage=settings['minVoltage'], maxVoltage=settings['maxVoltage'],
 		sweep=[dict(mw=row['mw'], voltageMargin=row['voltageMargin'], thermalMargin=row['thermalMargin'],
 			minPu=row['minPu'], maxPu=row['maxPu'], maxLoading=row['maxLoading'], passed=row['passed']) for row in evaluated],
 	)
-	result['fits'], result['nonMonotonic'] = _requestedFits(settings['requestedMW'], requested['passed'], limit, high)
+	if verification:
+		result['verification'] = verification
+	result['fits'], result['nonMonotonic'] = _requestedFits(settings['requestedMW'], requestedPasses, limit, high)
 	# Per-bus results in the map's coloring file format: bus name first, then values.
 	busRows = {bus: dict(minPu=v[0], maxPu=v[1]) for bus, v in atLimit['buses'].items()}
 	if settings['screenAllBuses'] == 'yes':
@@ -616,7 +857,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 				continue
 			busLimit = busLow['mw'] if busLow else 0.0
 			allBuses.append(dict(bus=bus, limitMW=busLimit, reachedMax=busHigh is None,
-				binding=_violationText(marked(busHigh['violations'][:1])[0]) if busHigh else ''))
+				binding=_violationText(busHigh['violations'][0]) if busHigh else ''))
 			busRows.setdefault(bus, {})['limitMW'] = busLimit
 		result['allBuses'] = allBuses
 	outData['distribution'] = result
@@ -808,7 +1049,9 @@ def work(modelDir, inputDict):
 			row = outData[key]
 			where = f"bus {row['bus']} of {row['feeder']}" if key == 'distribution' else f"bus {row['bus']}, {row['dispatchText']}"
 			outData['summary'].append(dict(screen=label, where=where, requestedMW=settings['requestedMW'], limitMW=row['limitMW'],
-				reachedMax=row['reachedMax'], binding=row['bindingText'] or f"No violation up to {row['maxTestMW']:g} MW", fits=row['fits']))
+				reachedMax=row['reachedMax'], binding=row['bindingText'] or f"No violation up to {row['maxTestMW']:g} MW", fits=row['fits'],
+				# Whether the limit was checked in every hour of an hourly shape, where that check ran.
+				**({'verified': row['verification']['verified']} if row.get('verification') else {})))
 	outData['fits'] = all(row['fits'] for row in outData['summary'])
 	outData['stdout'] = 'Success'
 	outData['stderr'] = ''
