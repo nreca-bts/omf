@@ -1,0 +1,702 @@
+"""
+Screen a proposed large load, such as a data center, for interconnection. A distribution screen finds by
+bisection the largest load at a feeder bus that keeps voltages and line and transformer loadings within
+limits in OpenDSS. An optional transmission screen finds the largest load at a MATPOWER bus before the
+first DC N-1 overload, using the transmission model's DC power flow, optimal flow and outage screen.
+This is a steady-state screening study: no dynamics, short circuit or stability analysis.
+"""
+
+import copy
+import csv
+import io
+import json
+import math
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+import networkx as nx
+import numpy as np
+from pypower.idx_brch import PF, RATE_A
+from pypower.idx_bus import NONE
+from pypower.idx_gen import GEN_BUS, PG, PMAX, PMIN
+
+from omf.models import __neoMetaModel__
+from omf.models.__neoMetaModel__ import *
+from omf.models import transmission as transmissionModel
+from omf.solvers import geo, opendss
+from omf.solvers import transmission as network
+
+# Model metadata:
+modelName, template = __neoMetaModel__.metadata(__file__)
+# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+feederEngine = 'OpenDSS'
+tooltip = 'Screen a large new load, such as a data center, for feeder voltage and thermal limits and transmission N-1 overloads.'
+hidden = False
+
+_DEFAULTS = {
+	'modelType': modelName,
+	'requestedMW': '1',
+	'powerFactor': '0.95',
+	'runDistribution': 'yes',
+	'feederName1': 'ieee13',
+	'candidateBus': '675',
+	'screenAllBuses': 'no',
+	'maxTestMW': '3',
+	# ANSI C84.1-2020, Table 1, Range A service voltage for 120-600 V systems: 114 V to 126 V on a 120 V base,
+	# that is 95% to 105% of nominal. For service above 600 V, Range A's minimum is 97.5% and its maximum 105%.
+	# The standard is not freely available. These limits were checked against utility publications that
+	# reproduce it: Con Edison specification EO-2096 (2024), section 7.0, which follows ANSI C84.1-2020
+	# (13,200 V: 12,870 V to 13,860 V), and PG&E's Voltage Tolerance guide (120 V: 114 V to 126 V).
+	'minVoltage': '0.95',
+	'maxVoltage': '1.05',
+	'loadShape': 'flat',
+	'loadShapeFileName': 'data-center-and-feeder-hourly.csv',
+	'loadShapeDataFileName': 'input_loadShape.csv',
+	'runTransmission': 'yes',
+	'transmissionCaseFileName': 'case9.m',
+	'transmissionCaseDataFileName': 'input_transmissionCase.m',
+	'transmissionBus': '7',
+	'transmissionDispatch': 'DC-N1',
+	'transmissionMaxTestMW': '200',
+}
+_DISPATCH = {'DC-N1': 'DC power flow, slack bus supplies the load', 'DC-OPF-N1': 'DC optimal power flow'}
+# Points in the coarse sweep that brackets the first violation and draws the margin chart. The screen of every
+# primary bus uses fewer. Bisection then narrows the bracket to 1/1000 of the largest load tested.
+_SWEEP_POINTS, _ALL_BUS_POINTS, _RESOLUTION = 12, 6, 1000
+# Distribution voltages are checked up to the 34.5 kV class, whose line-to-neutral base is 19.92 kV.
+_MAX_CHECKED_KV_LN = 34.5 / math.sqrt(3) * 1.001
+# A primary bus has a nominal line-to-line voltage above 1 kV and at most 34.5 kV.
+_PRIMARY_KV_LN = (1 / math.sqrt(3), _MAX_CHECKED_KV_LN)
+_BUS_NAME = re.compile(r'[^\s"\'\[\]=.,!()]+')
+_NEW_LOAD = 'omf_largeload'
+
+
+def new(modelDir):
+	"""Start from the IEEE 13 bus feeder in OpenDSS format and the MATPOWER case9 network."""
+	if Path(modelDir).exists():
+		return False
+	created = __neoMetaModel__.new(modelDir, _DEFAULTS.copy(), files={
+		'loadShapeDataFileName': 'large-load/data-center-and-feeder-hourly.csv',
+		'transmissionCaseDataFileName': 'transmission/case9.m'})
+	if not created:
+		return False
+	shutil.copyfile(Path(__neoMetaModel__._omfDir, 'static', 'examples', 'large-load', 'ieee13-opendss.omd'),
+		Path(modelDir, _DEFAULTS['feederName1'] + '.omd'))
+	return True
+
+
+def _settings(inputs):
+	"""Validate the inputs. Saved studies without newer inputs take the defaults."""
+	values = {**_DEFAULTS, **{k: v for k, v in inputs.items() if v is not None}}
+	def number(key, low, high, label):
+		try:
+			value = float(values[key])
+		except (TypeError, ValueError):
+			value = math.nan
+		if not low <= value <= high:
+			raise ValueError(f'{label} must be a number from {low:g} to {high:g}.')
+		values[key] = value
+	number('requestedMW', 0, 100000, 'Requested load (MW)')
+	if values['requestedMW'] <= 0:
+		raise ValueError('Requested load (MW) must be greater than zero.')
+	number('powerFactor', -1, 1, 'Power factor')
+	if abs(values['powerFactor']) < 0.5:
+		raise ValueError('Enter a power factor magnitude from 0.5 to 1. A negative value means leading.')
+	for key in ('runDistribution', 'runTransmission', 'screenAllBuses'):
+		if values[key] not in ('yes', 'no'):
+			raise ValueError(f'{key} must be yes or no.')
+	if values['runDistribution'] == 'no' and values['runTransmission'] == 'no':
+		raise ValueError('Choose the distribution screen, the transmission screen or both.')
+	if values['runDistribution'] == 'yes':
+		number('maxTestMW', 0, 100000, 'Largest load to test on the feeder (MW)')
+		number('minVoltage', 0.8, 1, 'Minimum voltage (pu)')
+		number('maxVoltage', 1, 1.2, 'Maximum voltage (pu)')
+		if values['minVoltage'] >= values['maxVoltage']:
+			raise ValueError('The minimum voltage must be below the maximum voltage.')
+		if values['maxTestMW'] < values['requestedMW']:
+			raise ValueError('The largest load to test on the feeder must be at least the requested load.')
+		if values['loadShape'] not in ('flat', 'hourly'):
+			raise ValueError('Choose a flat or hourly load shape.')
+		values['candidateBus'] = _busName(values['candidateBus'])
+	if values['runTransmission'] == 'yes':
+		number('transmissionMaxTestMW', 0, 1000000, 'Largest load to test on the transmission case (MW)')
+		if values['transmissionMaxTestMW'] < values['requestedMW']:
+			raise ValueError('The largest load to test on the transmission case must be at least the requested load.')
+		if values['transmissionDispatch'] not in _DISPATCH:
+			raise ValueError('Choose DC power flow or DC optimal power flow for the transmission screen.')
+		try:
+			bus = float(values['transmissionBus'])
+		except (TypeError, ValueError):
+			bus = math.nan
+		if not math.isfinite(bus) or not bus.is_integer() or bus < 0:
+			raise ValueError(f'Transmission bus "{values["transmissionBus"]}" must be a whole MATPOWER bus number.')
+		values['transmissionBus'] = int(bus)
+	return values
+
+
+def _busName(text):
+	"""A plain OpenDSS bus name: no phase suffix, spaces, quotes or other command syntax."""
+	name = str(text or '').strip()
+	if not name:
+		raise ValueError('Enter the feeder bus where the load would connect.')
+	if not _BUS_NAME.fullmatch(name):
+		raise ValueError(f'Bus "{name}" is not a valid bus name. Enter the bus name only, without phase numbers '
+			'such as .1.2.3, spaces, quotes, brackets or equals signs.')
+	return name.lower()
+
+
+def _readShape(text):
+	"""Return the hours to check: (feeder multiplier, facility share, hour) for every hour that no other hour
+	exceeds in both feeder load and facility load. Each column is divided by its own maximum."""
+	rows = list(csv.reader(io.StringIO(text)))
+	rows = [row for row in rows if any(cell.strip() for cell in row)]
+	if not rows:
+		raise ValueError('The hourly load shape file is empty. Upload a CSV file with a facility column, or choose a flat load.')
+	header = [cell.strip().lower() for cell in rows[0]]
+	if 'facility' not in header:
+		raise ValueError('The hourly load shape file needs a header row with a facility column and, optionally, a feeder column.')
+	columns = [header.index('facility')] + ([header.index('feeder')] if 'feeder' in header else [])
+	values = []
+	for number, row in enumerate(rows[1:], 2):
+		try:
+			cells = [float(row[i]) for i in columns]
+		except (IndexError, ValueError):
+			raise ValueError(f'Row {number} of the hourly load shape needs a number in each column.') from None
+		if not all(math.isfinite(x) and x >= 0 for x in cells):
+			raise ValueError(f'Row {number} of the hourly load shape has a negative or nonfinite value.')
+		values.append(cells)
+	if not 24 <= len(values) <= 8784:
+		raise ValueError(f'The hourly load shape needs 24 to 8784 rows of hourly values, not {len(values)}.')
+	table = np.array(values)
+	peaks = table.max(axis=0)
+	if (peaks <= 0).any():
+		raise ValueError('Each load shape column needs at least one positive value.')
+	table = table / peaks
+	facility = table[:, 0]
+	feeder = table[:, 1] if table.shape[1] > 1 else np.ones(len(table))
+	# Voltage drop and loading increase with both the feeder load and the facility load, so the worst hour
+	# lies on this frontier. Scan from the highest feeder load and keep each hour that raises the facility load.
+	hours, best = [], -1
+	for i in sorted(range(len(table)), key=lambda i: (-feeder[i], -facility[i], i)):
+		if facility[i] > best:
+			hours.append((float(feeder[i]), float(facility[i]), i + 1))
+			best = facility[i]
+	return dict(hours=hours, rows=len(values), hasFeeder=table.shape[1] > 1)
+
+
+class _Feeder:
+	"""One OpenDSS circuit, compiled fresh for every solve so regulator taps and switched capacitors never
+	carry over from another load level."""
+
+	def __init__(self, dssPath, tree, minVoltage, maxVoltage):
+		self.path = Path(dssPath).resolve()
+		self.minVoltage, self.maxVoltage = minVoltage, maxVoltage
+		self._compile()
+		dss = opendss.dss
+		opendss.runDssCommand('solve', strict=True)
+		if not dss.Solution.Converged():
+			raise ValueError('The feeder does not solve in OpenDSS without the added load. Check it in the circuit editor.')
+		self.bases = {}
+		for bus in dss.Circuit.AllBusNames():
+			dss.Circuit.SetActiveBus(bus)
+			self.bases[bus.lower()] = dss.Bus.kVBase()
+		self.checked = {bus for bus, kv in self.bases.items() if 0 < kv <= _MAX_CHECKED_KV_LN}
+		stated = {row.get('object', '').lower() for row in tree if 'normamps' in row}
+		self.rated, self.unrated = set(), []
+		for line in dss.Lines:
+			name = line.Name().lower()
+			if line.IsSwitch():
+				continue
+			if f'line.{name}' in stated or f'linecode.{line.LineCode().lower()}' in stated:
+				self.rated.add(name)
+			else:
+				self.unrated.append(name)
+		self.loadNames = {name.lower() for name in dss.Loads.AllNames()}
+		self.newLoad = _NEW_LOAD
+		while self.newLoad in self.loadNames:
+			self.newLoad += '_'
+
+	def _compile(self):
+		for command in ('clear', f'set datapath="{self.path.parent}"', f'redirect "{self.path}"', 'set mode=snapshot', 'set year=0'):
+			opendss.runDssCommand(command, strict=True)
+		opendss.fill_voltage_bases(strict=True)
+
+	def connection(self, name):
+		"""How the new load connects at a bus: three-phase delta, single-phase line to line, or line to neutral."""
+		dss = opendss.dss
+		self._compile()
+		opendss.runDssCommand('solve', strict=True)
+		if dss.Circuit.SetActiveBus(name) < 0:
+			buses = sorted(self.bases)
+			listed = ', '.join(buses[:25]) + (', ...' if len(buses) > 25 else '')
+			raise ValueError(f'Bus "{name}" is not in the feeder. Feeder buses: {listed}')
+		base = dss.Bus.kVBase()
+		nodes = [node for node, pu in zip(dss.Bus.Nodes(), dss.Bus.puVmagAngle()[::2]) if 1 <= node <= 3 and pu > 0.1]
+		if base <= 0 or not nodes:
+			raise ValueError(f'Bus "{name}" has no energized phase or no voltage base.')
+		if base > _MAX_CHECKED_KV_LN:
+			raise ValueError(f'Bus "{name}" is above 34.5 kV. Choose a distribution bus.')
+		bus = dss.Bus.Name()
+		terminal = opendss.dssConvert._dss_name(bus + ''.join(f'.{n}' for n in nodes))
+		if len(nodes) == 3:
+			# A large three-phase customer is normally served through its own delta-primary transformer.
+			spec = dict(phases=3, conn='delta', kv=base * math.sqrt(3))
+		elif len(nodes) == 2:
+			spec = dict(phases=1, conn='delta', kv=base * math.sqrt(3))
+		else:
+			spec = dict(phases=1, conn='wye', kv=base)
+		return dict(bus=bus, terminal=terminal, nodes=nodes, kvBase=base, **spec)
+
+	def solve(self, connection, kw, pf, multiplier):
+		"""Solve one load level. Return the measurements, or None if the power flow does not converge."""
+		dss = opendss.dss
+		self._compile()
+		if multiplier != 1:
+			# Snapshot solutions skip the multiplier for fixed loads. Scale every existing load.
+			for name in self.loadNames:
+				dss.Loads.Name(name)
+				dss.Loads.Status(0)
+			opendss.runDssCommand(f'set loadmult={multiplier!r}', strict=True)
+		if kw > 0:
+			# Constant power through the study range. status=fixed keeps it out of the multiplier.
+			opendss.runDssCommand(f'new load.{self.newLoad} bus1={connection["terminal"]} phases={connection["phases"]} '
+				f'conn={connection["conn"]} kv={connection["kv"]!r} kw={float(kw)!r} pf={float(pf)!r} model=1 '
+				'status=fixed vminpu=0.7 vmaxpu=1.3', strict=True)
+		try:
+			opendss.runDssCommand('solve', strict=True)
+			converged = dss.Solution.Converged()
+		except Exception:
+			converged = False
+		if not converged:
+			return None
+		voltages = {}
+		for node, pu in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu()):
+			bus, _, phase = node.lower().partition('.')
+			# Skip neutrals, dead phases and buses above the distribution class.
+			if phase not in ('1', '2', '3') or not pu > 0.1 or bus not in self.checked:
+				continue
+			low, high = voltages.get(bus, (pu, pu))
+			voltages[bus] = (min(low, pu), max(high, pu))
+		lines = {name: pct for name, pct in opendss.line_loading_percent().items() if name in self.rated}
+		transformers = {}
+		for name in [transformer.Name() for transformer in dss.Transformers]:
+			# Select the transformer in both interfaces: its winding data and its terminal currents.
+			dss.Transformers.Name(name)
+			dss.Circuit.SetActiveElement('transformer.' + name)
+			dss.Transformers.Wdg(1)
+			kva = dss.Transformers.kVA()
+			try:
+				normal = float(dss.Properties.Value('normhkva'))
+			except ValueError:
+				normal = 0
+			amps = dss.CktElement.NormalAmps()
+			if kva > 0 and normal > 0 and amps > 0:
+				# The highest winding 1 phase current in percent of the nameplate kVA current. OpenDSS's own
+				# normal rating defaults to 110% of nameplate, so scale its normal amps back to the kVA.
+				phases = dss.CktElement.NumPhases()
+				current = max(dss.CktElement.CurrentsMagAng()[:2 * phases:2])
+				transformers[name.lower()] = 100 * current / (amps * kva / normal)
+		return dict(voltages=voltages, lines=lines, transformers=transformers)
+
+	def violations(self, measured):
+		"""Every check outside its limit, as {(check, element): (value, limit)}."""
+		found = {}
+		for bus, (low, high) in measured['voltages'].items():
+			if low < self.minVoltage:
+				found[('Undervoltage', bus)] = (low, self.minVoltage)
+			if high > self.maxVoltage:
+				found[('Overvoltage', bus)] = (high, self.maxVoltage)
+		for kind, values in (('Line', measured['lines']), ('Transformer', measured['transformers'])):
+			for name, percent in values.items():
+				if percent > 100:
+					found[(kind, name)] = (percent, 100.0)
+		return found
+
+
+def _exceedance(check, value, limit):
+	"""How far a check is past its limit, in percent of nominal voltage or of rating."""
+	if check == 'Undervoltage':
+		return 100 * (limit - value)
+	if check == 'Overvoltage':
+		return 100 * (value - limit)
+	return value - limit
+
+
+def _distributionTrial(feeder, connection, settings, hours, existing, mw):
+	"""Solve every checked hour at one size. A check (check, element) in existing fails in some hour with no added load.
+	It is reported, not screened, in every hour: an element that is already out of range at one load level cannot set
+	the limit, for example when a regulator tap step moves its output bus across the limit at another level."""
+	result = dict(mw=mw, converged=True, violations=[], voltageMargin=None, thermalMargin=None, minPu=None, maxPu=None,
+		maxLoading=None, buses={}, elements={})
+	for multiplier, share, hour in hours:
+		measured = feeder.solve(connection, 1000 * mw * share, settings['powerFactor'], multiplier)
+		if measured is None:
+			result['converged'] = False
+			result['violations'].append(dict(check='Power flow', element='did not converge', value=None, limit=None, hour=hour, exceedance=math.inf))
+			continue
+		for (check, element), (value, limit) in feeder.violations(measured).items():
+			if (check, element) not in existing:
+				result['violations'].append(dict(check=check, element=element, value=value, limit=limit, hour=hour,
+					exceedance=_exceedance(check, value, limit)))
+		voltages = measured['voltages'].items()
+		margins = [100 * (low - feeder.minVoltage) for bus, (low, high) in voltages if ('Undervoltage', bus) not in existing]
+		margins += [100 * (feeder.maxVoltage - high) for bus, (low, high) in voltages if ('Overvoltage', bus) not in existing]
+		loadings = {(kind, name): pct for kind, values in (('Line', measured['lines']), ('Transformer', measured['transformers']))
+			for name, pct in values.items()}
+		thermal = [100 - pct for key, pct in loadings.items() if key not in existing]
+		for key, values, pick in (('voltageMargin', margins, min), ('thermalMargin', thermal, min),
+				('minPu', [v[0] for _, v in voltages], min), ('maxPu', [v[1] for _, v in voltages], max),
+				('maxLoading', list(loadings.values()), max)):
+			if values:
+				result[key] = pick(values) if result[key] is None else pick(result[key], pick(values))
+		for bus, (low, high) in voltages:
+			old = result['buses'].get(bus, (low, high))
+			result['buses'][bus] = (min(old[0], low), max(old[1], high))
+		for key, pct in loadings.items():
+			result['elements'][key] = max(pct, result['elements'].get(key, pct))
+	# The worst first. Then drop the sort key: an unsolved case has infinite exceedance, which is not valid JSON.
+	result['violations'].sort(key=lambda v: -v['exceedance'])
+	for violation in result['violations']:
+		del violation['exceedance']
+	result['passed'] = not result['violations']
+	return result
+
+
+def _bisect(trial, maxMW, points):
+	"""Sweep evenly from zero to maxMW, then bisect the first interval that ends in a violation.
+	Returns the last passing trial, the first failing trial (None when every size passes) and all trials."""
+	evaluated = [trial(maxMW * i / points) for i in range(points + 1)]
+	failed = next((i for i, row in enumerate(evaluated) if not row['passed']), None)
+	if failed is None:
+		return evaluated[-1], None, evaluated
+	if failed == 0:
+		return None, evaluated[0], evaluated
+	low, high = evaluated[failed - 1], evaluated[failed]
+	while high['mw'] - low['mw'] > maxMW / _RESOLUTION:
+		middle = trial((low['mw'] + high['mw']) / 2)
+		evaluated.append(middle)
+		if middle['passed']:
+			low = middle
+		else:
+			high = middle
+	evaluated.sort(key=lambda row: row['mw'])
+	return low, high, evaluated
+
+
+def _feederPaths(modelDir, inputDict):
+	"""Write the selected feeder as OpenDSS. Drop export, show and plot commands, which write report files or
+	open a viewer. This does not make a hostile feeder safe: OpenDSS has other commands that write files."""
+	name = selectedFeederName(modelDir, inputDict)
+	omdPath = Path(modelDir, name + '.omd')
+	tree = [row for row in opendss.dssConvert.omdToTree(omdPath) if str(row.get('!CMD')).lower() not in ('export', 'show', 'plot')]
+	dssPath = Path(modelDir, 'largeLoadCircuit.dss')
+	opendss.dssConvert.treeToDss(tree, dssPath)
+	return name, omdPath, dssPath, tree
+
+
+def _violationText(violation):
+	"""One line for the binding constraint, in plain words."""
+	if violation is None:
+		return ''
+	check, element, value = violation['check'], violation['element'], violation['value']
+	hour = f' in hour {violation["hour"]}' if violation.get('hour') else ''
+	if check == 'Power flow':
+		return f'OpenDSS power flow did not converge{hour}'
+	if check in ('Undervoltage', 'Overvoltage'):
+		return f'{check} at bus {element}: {value:.4f} pu (limit {violation["limit"]:g} pu){hour}'
+	return f'{check} {element}: {value:.2f}% of rating{hour}'
+
+
+def _distributionScreen(modelDir, inputDict, settings, outData):
+	"""Find the largest load at the candidate bus, and optionally at every primary bus."""
+	feederName, omdPath, dssPath, tree = _feederPaths(modelDir, inputDict)
+	if settings['loadShape'] == 'hourly':
+		text = inputText(modelDir, inputDict, 'loadShapeDataFileName')
+		if not text:
+			raise ValueError('Upload an hourly load shape file, or choose a flat load shape.')
+		shape = _readShape(text)
+	else:
+		shape = dict(hours=[(1.0, 1.0, None)], rows=0, hasFeeder=False)
+	hours = shape['hours']
+	feeder = _Feeder(dssPath, tree, settings['minVoltage'], settings['maxVoltage'])
+
+	def screen(busName, points):
+		connection = feeder.connection(busName)
+		# Checks already outside their limits with no added load, in any hour: {(check, element): (worst value, limit, hour)}.
+		existing = {}
+		for multiplier, share, hour in hours:
+			measured = feeder.solve(connection, 0, settings['powerFactor'], multiplier)
+			if measured is None:
+				raise ValueError('The feeder does not solve in OpenDSS without the added load' + (f' in hour {hour}.' if hour else '.'))
+			for key, (value, limit) in feeder.violations(measured).items():
+				if key not in existing or _exceedance(key[0], value, limit) > _exceedance(key[0], *existing[key][:2]):
+					existing[key] = (value, limit, hour)
+		trial = lambda mw: _distributionTrial(feeder, connection, settings, hours, set(existing), mw)
+		low, high, evaluated = _bisect(trial, settings['maxTestMW'], points)
+		return connection, existing, low, high, evaluated, trial
+
+	candidate = settings['candidateBus']
+	connection, existing, low, high, evaluated, trial = screen(candidate, _SWEEP_POINTS)
+	requested = trial(settings['requestedMW'])
+	base = evaluated[0]
+	limit = low['mw'] if low else 0.0
+	binding = high['violations'][0] if high else None
+	# Pre-existing violations, with their value at the limit to show whether the load makes them worse.
+	atLimit = low or base
+	preexisting = []
+	for (check, element), (value, limitValue, hour) in sorted(existing.items()):
+		if check in ('Undervoltage', 'Overvoltage'):
+			later = atLimit['buses'].get(element)
+			after = None if later is None else later[0] if check == 'Undervoltage' else later[1]
+		else:
+			after = atLimit['elements'].get((check, element))
+		preexisting.append(dict(check=check, element=element, hour=hour, base=value, atLimit=after, limit=limitValue))
+	result = dict(
+		feeder=feederName, bus=connection['bus'], phases=len(connection['nodes']), connection=connection['conn'],
+		kv=connection['kv'], limitMW=limit, failMW=high['mw'] if high else None, reachedMax=high is None,
+		binding=binding, bindingText=_violationText(binding), bindingAll=(high or {}).get('violations', [])[:10],
+		requestedPasses=requested['passed'], requestedViolations=requested['violations'][:10],
+		fits=requested['passed'] and settings['requestedMW'] <= (limit if high else settings['maxTestMW']),
+		resolutionMW=settings['maxTestMW'] / _RESOLUTION, maxTestMW=settings['maxTestMW'],
+		preexisting=preexisting, unratedLines=sorted(feeder.unrated), ratedLines=sorted(feeder.rated),
+		checkedBuses=len(feeder.checked), hours=[dict(hour=h, feeder=m, facility=f) for m, f, h in hours],
+		shapeRows=shape['rows'], shapeHasFeeder=shape['hasFeeder'], loadShape=settings['loadShape'],
+		minVoltage=settings['minVoltage'], maxVoltage=settings['maxVoltage'],
+		sweep=[dict(mw=row['mw'], voltageMargin=row['voltageMargin'], thermalMargin=row['thermalMargin'],
+			minPu=row['minPu'], maxPu=row['maxPu'], maxLoading=row['maxLoading'], passed=row['passed']) for row in evaluated],
+	)
+	result['nonMonotonic'] = requested['passed'] != (settings['requestedMW'] <= limit or high is None)
+	# Per-bus results in the map's coloring file format: bus name first, then values.
+	busRows = {bus: dict(minPu=v[0], maxPu=v[1]) for bus, v in atLimit['buses'].items()}
+	if settings['screenAllBuses'] == 'yes':
+		primary = sorted(bus for bus, kv in feeder.bases.items() if _PRIMARY_KV_LN[0] < kv <= _PRIMARY_KV_LN[1])
+		allBuses = []
+		for bus in primary:
+			try:
+				_, _, busLow, busHigh, _, _ = screen(bus, _ALL_BUS_POINTS)
+			except ValueError as error:
+				# For example a bus that an open switch de-energizes. Keep the other buses' results.
+				allBuses.append(dict(bus=bus, limitMW=None, reachedMax=False, binding=f'Not screened: {error}'))
+				continue
+			busLimit = busLow['mw'] if busLow else 0.0
+			allBuses.append(dict(bus=bus, limitMW=busLimit, reachedMax=busHigh is None,
+				binding=_violationText(busHigh['violations'][0]) if busHigh else ''))
+			busRows.setdefault(bus, {})['limitMW'] = busLimit
+		result['allBuses'] = allBuses
+	outData['distribution'] = result
+	_writeBusCsv(modelDir, busRows, settings['screenAllBuses'] == 'yes')
+	_busMap(modelDir, omdPath, outData)
+
+
+_BUS_CSV = 'largeLoadBuses.csv'
+
+
+def _writeBusCsv(modelDir, rows, withLimits):
+	"""Write per-bus results in the coloring file format of the feeder map: a header, then the bus name and values."""
+	columns = ['minimum voltage at limit (pu)', 'maximum voltage at limit (pu)'] + (['load limit (MW)'] if withLimits else [])
+	with open(Path(modelDir, _BUS_CSV), 'w', newline='') as f:
+		writer = csv.writer(f)
+		writer.writerow(['bus'] + columns)
+		for bus in sorted(rows):
+			row = rows[bus]
+			cells = [row.get('minPu'), row.get('maxPu')] + ([row.get('limitMW')] if withLimits else [])
+			writer.writerow([bus] + ['' if value is None else f'{value:.6g}' for value in cells])
+
+
+def _busMap(modelDir, omdPath, outData):
+	"""Color the feeder map by the per-bus results. Build it in a temporary folder so the model folder gets no extra files."""
+	omd = json.loads(Path(omdPath).read_text())
+	text = Path(modelDir, _BUS_CSV).read_text()
+	# The map matches the first column to object names, which keep the feeder's capitalization.
+	names = {str(row.get('name', '')).lower(): row['name'] for row in omd.get('tree', {}).values()
+		if isinstance(row, dict) and row.get('object') == 'bus' and 'name' in row}
+	rows = list(csv.reader(io.StringIO(text)))
+	for row in rows[1:]:
+		row[0] = names.get(row[0], row[0])
+	out = io.StringIO()
+	csv.writer(out, lineterminator='\n').writerows(rows)
+	column = '3' if len(rows[0]) > 3 else '1'
+	omd['attachments'] = {'coloringFiles': {_BUS_CSV: {'csv': out.getvalue(), 'colorOnLoadColumnIndex': column}}}
+	with tempfile.TemporaryDirectory() as folder:
+		path = Path(folder, 'color.omd')
+		path.write_text(json.dumps(omd))
+		geo.map_omd(path, folder, open_browser=False)
+		outData['busMap'] = Path(folder, 'geoJson_offline.html').read_text()
+
+
+def _readCase(modelDir, inputDict):
+	"""Read the uploaded MATPOWER version 2 case, or an OMF network (.omt) JSON file, without executing code."""
+	text = inputText(modelDir, inputDict, 'transmissionCaseDataFileName')
+	if not text.strip():
+		raise ValueError('Upload a transmission case (MATPOWER .m file), or turn off the transmission screen.')
+	try:
+		if text.lstrip().startswith('{'):
+			case = json.loads(text)
+			if not isinstance(case, dict) or not all(isinstance(case.get(table), dict) for table in ('bus', 'gen', 'branch')):
+				raise ValueError('An OMF network file needs bus, gen and branch tables.')
+			network.netToPpc(case)
+		else:
+			case = network.parse(text, filePath=False)
+	except (ValueError, KeyError, TypeError, AttributeError) as error:
+		raise ValueError(f'The transmission case could not be read: {error}') from None
+	return case
+
+
+def _transmissionTrial(case, busKey, dispatch, mw):
+	"""Add load at one bus, solve the DC base case, then trip each branch with the transmission model's outage screen."""
+	net = copy.deepcopy(case)
+	net['bus'][busKey]['Pd'] = repr(float(net['bus'][busKey]['Pd']) + mw)
+	ppc = network.netToPpc(net)
+	options, _ = transmissionModel._solverOptions({'model': dispatch})
+	graph, lines, units = transmissionModel._planningNetwork(ppc)
+	result = dict(mw=mw, violations=[], contingencies=[], baseLoading=None, worstLoading=None, generators=[])
+	try:
+		if dispatch == 'DC-OPF-N1':
+			solved, _ = transmissionModel._optimalFlow(ppc, net['gen'], units, options)
+		else:
+			solved, _ = transmissionModel._solve(ppc, nx.Graph(graph), options, 0)
+	except ValueError as error:
+		result['violations'].append(dict(key=('Base case', 'not solved'), outage=None, branches=[], loading=None, text=str(error)))
+		result['passed'] = False
+		return result
+	keys = list(net['branch'])
+	branch = solved['branch']
+	rated = [i for i in lines if branch[i, RATE_A] > 0]
+	loading = {keys[i]: 100 * abs(branch[i, PF]) / branch[i, RATE_A] for i in rated}
+	result['baseLoading'] = max(loading.values(), default=None)
+	for key, percent in loading.items():
+		if percent > 100 + 1e-6:
+			result['violations'].append(dict(key=('Base case', key), outage=None, branches=[key], loading=percent,
+				text=f'Branch {_branchName(net, key)} at {percent:.1f}% of rateA with all branches in service'))
+	rows = transmissionModel._screenOutages(net, solved, graph, lines, options)
+	result['contingencies'] = rows
+	worst = [row['loading'] for row in rows if row.get('loading') is not None]
+	result['worstLoading'] = max(worst, default=None)
+	for row in rows:
+		if row['status'] == 'Did not converge':
+			result['violations'].append(dict(key=(row['id'], 'not solved'), outage=row['id'], branches=[], loading=None,
+				text=f'Outage of branch {_branchName(net, row["id"])} did not solve'))
+		for key in row.get('overloaded', []):
+			result['violations'].append(dict(key=(row['id'], key), outage=row['id'], branches=[key], loading=row['loading'],
+				text=f'Outage of branch {_branchName(net, row["id"])} overloads branch {_branchName(net, key)}'))
+	gen = solved['gen']
+	genKeys = list(net['gen'])
+	result['generators'] = [dict(id=genKeys[i], bus=int(gen[i, GEN_BUS]), mw=float(gen[i, PG]), minimum=float(ppc['gen'][i, PMIN]),
+		maximum=float(ppc['gen'][i, PMAX])) for i in units]
+	return result
+
+
+def _branchName(net, key):
+	"""A branch by its record number and end buses, as the transmission model's tables show it."""
+	row = net['branch'][key]
+	return f'{key} ({row["fbus"]}–{row["tbus"]})'
+
+
+def _transmissionScreen(modelDir, inputDict, settings, outData):
+	"""Find the largest load at a MATPOWER bus before the first DC N-1 overload."""
+	case = _readCase(modelDir, inputDict)
+	number = settings['transmissionBus']
+	matches = [key for key, row in case['bus'].items() if float(row['bus_i']) == number]
+	if not matches:
+		buses = sorted(int(float(row['bus_i'])) for row in case['bus'].values())
+		listed = ', '.join(map(str, buses[:30])) + (', ...' if len(buses) > 30 else '')
+		raise ValueError(f'Transmission bus {number} is not in the case. Case buses: {listed}')
+	busKey = matches[0]
+	if float(case['bus'][busKey]['type']) == NONE:
+		raise ValueError(f'Transmission bus {number} is isolated (type 4). Choose an in-service bus.')
+	dispatch = settings['transmissionDispatch']
+	base = _transmissionTrial(case, busKey, dispatch, 0)
+	if any(v['key'][1] == 'not solved' and v['outage'] is None for v in base['violations']):
+		raise ValueError('The transmission case does not solve without the added load: ' + base['violations'][0]['text'])
+	existing = {v['key'] for v in base['violations']}
+
+	def trial(mw):
+		row = base if mw == 0 else _transmissionTrial(case, busKey, dispatch, mw)
+		new = [v for v in row['violations'] if v['key'] not in existing]
+		# The highest loading first. An unsolved case is the most severe.
+		new.sort(key=lambda v: -(v['loading'] if v['loading'] is not None else math.inf))
+		return dict(row, passed=not new, newViolations=new)
+
+	maxMW = settings['transmissionMaxTestMW']
+	low, high, evaluated = _bisect(trial, maxMW, _SWEEP_POINTS)
+	requested = trial(settings['requestedMW'])
+	limit = low['mw'] if low else 0.0
+	binding = high['newViolations'][0] if high else None
+	atLimit = low or evaluated[0]
+	net = case
+	result = dict(
+		bus=number, dispatch=dispatch, dispatchText=_DISPATCH[dispatch], limitMW=limit, failMW=high['mw'] if high else None,
+		reachedMax=high is None, binding=_jsonViolation(binding), bindingText=binding['text'] if binding else '',
+		bindingAll=[_jsonViolation(v) for v in (high or {}).get('newViolations', [])[:10]],
+		requestedPasses=requested['passed'], requestedViolations=[_jsonViolation(v) for v in requested['newViolations'][:10]],
+		fits=requested['passed'] and settings['requestedMW'] <= (limit if high else maxMW),
+		resolutionMW=maxMW / _RESOLUTION, maxTestMW=maxMW,
+		preexisting=[_jsonViolation(v) for v in base['violations']],
+		islanding=[row['id'] for row in base['contingencies'] if row['status'] == 'Islanded'],
+		contingencies=[dict(id=row['id'], start=row['start'], end=row['end'], status=row['status'], worst=row.get('worst'),
+			loading=row.get('loading'), overloaded=row.get('overloaded', [])) for row in atLimit['contingencies']],
+		generators=atLimit['generators'],
+		sweep=[dict(mw=row['mw'], baseLoading=row['baseLoading'], worstLoading=row['worstLoading'], passed=row['passed']) for row in evaluated],
+	)
+	result['generatorLimits'] = [g['id'] for g in atLimit['generators'] if not g['minimum'] - 1e-4 <= g['mw'] <= g['maximum'] + 1e-4]
+	result['nonMonotonic'] = requested['passed'] != (settings['requestedMW'] <= limit or high is None)
+	outData['transmission'] = result
+
+
+def _jsonViolation(violation):
+	if violation is None:
+		return None
+	return dict(outage=violation['outage'], branches=violation['branches'], loading=violation['loading'], text=violation['text'])
+
+
+def work(modelDir, inputDict):
+	"""Run the selected screens and summarize the limits against the requested load."""
+	settings = _settings(inputDict)
+	modelDir, cwd = os.path.abspath(modelDir), os.getcwd()
+	outData = dict(requestedMW=settings['requestedMW'], powerFactor=settings['powerFactor'], summary=[])
+	try:
+		if settings['runDistribution'] == 'yes':
+			_distributionScreen(modelDir, inputDict, settings, outData)
+	finally:
+		# OpenDSS changes the working directory when it sets its data path.
+		os.chdir(cwd)
+	if settings['runTransmission'] == 'yes':
+		_transmissionScreen(modelDir, inputDict, settings, outData)
+	for key, label in (('distribution', 'Distribution'), ('transmission', 'Transmission N-1')):
+		if key in outData:
+			row = outData[key]
+			where = f"bus {row['bus']} of {row['feeder']}" if key == 'distribution' else f"bus {row['bus']}, {row['dispatchText']}"
+			outData['summary'].append(dict(screen=label, where=where, requestedMW=settings['requestedMW'], limitMW=row['limitMW'],
+				reachedMax=row['reachedMax'], binding=row['bindingText'] or f"No violation up to {row['maxTestMW']:g} MW", fits=row['fits']))
+	outData['fits'] = all(row['fits'] for row in outData['summary'])
+	outData['stdout'] = 'Success'
+	outData['stderr'] = ''
+	return outData
+
+
+def runtimeEstimate(modelDir):
+	''' Estimated runtime of model in minutes. '''
+	return 1.0
+
+
+@neoMetaModel_test_setup
+def _tests():
+	"""Run both screens on the bundled IEEE 13 feeder and case9 network, offline."""
+	modelLoc = Path(__neoMetaModel__._omfDir, 'data', 'Model', 'admin', 'Automated Testing of ' + modelName)
+	shutil.rmtree(modelLoc, ignore_errors=True)
+	assert new(modelLoc)
+	__neoMetaModel__.renderAndShow(modelLoc)
+	__neoMetaModel__.runForeground(modelLoc)
+	with open(Path(modelLoc, 'allOutputData.json')) as f:
+		out = json.load(f)
+	assert 0 < out['distribution']['limitMW'] < out['distribution']['maxTestMW'], out['distribution']['limitMW']
+	assert out['distribution']['binding'] is not None
+	assert 49.5 < out['transmission']['limitMW'] < 50.5, out['transmission']['limitMW']
+	__neoMetaModel__.renderAndShow(modelLoc)
+
+
+if __name__ == '__main__':
+	_tests()

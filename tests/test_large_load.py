@@ -1,0 +1,429 @@
+"""Large load screen: bisection limits checked by independent power flows, input errors and saved-study defaults."""
+import copy
+import json
+import math
+import os
+import shutil
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import networkx as nx
+import numpy as np
+import opendssdirect as dss
+from pypower.api import ppoption, rundcopf, rundcpf
+from pypower.idx_brch import BR_STATUS, F_BUS, PF, RATE_A, T_BUS
+from pypower.idx_bus import BUS_I, PD
+from pypower.idx_gen import PG
+
+import omf
+from omf.models import __neoMetaModel__ as lifecycle, largeLoad as model
+from omf.solvers import transmission as network
+
+IEEE13 = Path(omf.omfDir, 'solvers', 'opendss', 'ieee13.clean.dss')
+CASE9 = Path(omf.omfDir, 'static', 'examples', 'transmission', 'case9.m')
+
+
+def ieee13(kw=0, bus='675', pf=0.95, edits=()):
+    """Solve the original IEEE 13 OpenDSS file with an added load, without the model's code. Return per-node voltages
+    in pu, transformer loading in percent of nameplate and line loading in percent of normamps."""
+    cwd = os.getcwd()
+    try:
+        dss.Text.Command('clear')
+        dss.Text.Command(f'redirect "{IEEE13}"')
+        dss.Text.Command('calcvoltagebases')
+        for command in edits:
+            dss.Text.Command(command)
+        if kw:
+            dss.Circuit.SetActiveBus(bus)
+            nodes = [n for n in dss.Bus.Nodes() if 1 <= n <= 3]
+            terminal = bus + ''.join(f'.{n}' for n in nodes)
+            if len(nodes) == 3:
+                spec = f'phases=3 conn=delta kv={dss.Bus.kVBase() * math.sqrt(3)}'
+            else:
+                spec = f'phases=1 conn=wye kv={dss.Bus.kVBase()}'
+            dss.Text.Command(f'new load.independent bus1={terminal} {spec} kw={kw} pf={pf} model=1 status=fixed vminpu=0.7 vmaxpu=1.3')
+        dss.Text.Command('solve')
+        assert dss.Solution.Converged()
+        volts = {}
+        for node, pu in zip(dss.Circuit.AllNodeNames(), dss.Circuit.AllBusMagPu()):
+            name, phase = node.split('.')
+            if not name.startswith('sourcebus') and phase in '123':
+                volts[node] = pu
+        transformers = {}
+        for name in dss.Transformers.AllNames():
+            dss.Transformers.Name(name)
+            dss.Circuit.SetActiveElement(f'transformer.{name}')
+            dss.Transformers.Wdg(1)
+            phases = dss.CktElement.NumPhases()
+            rated = dss.Transformers.kVA() / dss.Transformers.kV() / (math.sqrt(3) if phases == 3 else 1)
+            current = max(dss.CktElement.CurrentsMagAng()[:2 * phases:2])
+            transformers[name] = 100 * current / rated
+        lines = {}
+        for name in dss.Lines.AllNames():
+            dss.Lines.Name(name)
+            dss.Circuit.SetActiveElement(f'line.{name}')
+            phases, conductors = dss.CktElement.NumPhases(), dss.CktElement.NumConductors()
+            mags = dss.CktElement.CurrentsMagAng()[::2]
+            current = max(mags[:phases] + mags[conductors:conductors + phases])
+            lines[name] = 100 * current / dss.Lines.NormAmps()
+        return volts, transformers, lines
+    finally:
+        os.chdir(cwd)
+
+
+def study(folder, **inputs):
+    """Create the example study and run it with changed inputs."""
+    path = Path(folder, 'study')
+    assert model.new(path)
+    values = json.loads(Path(path, 'allInputData.json').read_text())
+    values.update(inputs)
+    return model.work(str(path), values), path
+
+
+class DistributionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.out, cls.path = study(cls.folder.name, runTransmission='no')
+        cls.result = cls.out['distribution']
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def test_bisection_limit_is_bracketed_by_independent_power_flows(self):
+        result = self.result
+        self.assertEqual(result['binding']['check'], 'Transformer')
+        self.assertEqual(result['binding']['element'], 'reg3')
+        limit, fail = result['limitMW'], result['failMW']
+        self.assertGreater(limit, 0.1)
+        self.assertLessEqual(fail - limit, result['resolutionMW'] + 1e-12)
+        epsilon = result['resolutionMW']
+        # The same violations exist with no added load: regulator output overvoltage and the 500 kVA transformer.
+        base_volts, base_xfmr, _ = ieee13()
+        self.assertGreater(max(base_volts[f'rg60.{p}'] for p in '123'), 1.05)
+        self.assertGreater(base_xfmr['xfm1'], 100)
+        self.assertEqual({(v['check'], v['element']) for v in result['preexisting']}, {('Overvoltage', 'rg60'), ('Transformer', 'xfm1')})
+        for mw in (limit - epsilon, limit):
+            volts, transformers, _ = ieee13(1000 * mw)
+            with self.subTest(mw=mw):
+                self.assertLessEqual(transformers['reg3'], 100)
+                self.assertTrue(all(pct <= 100 for name, pct in transformers.items() if name != 'xfm1'))
+                self.assertTrue(all(.95 <= pu <= 1.05 for node, pu in volts.items() if not node.startswith('rg60')))
+        volts, transformers, _ = ieee13(1000 * fail)
+        self.assertGreater(transformers['reg3'], 100)
+        self.assertAlmostEqual(transformers['reg3'], result['binding']['value'], delta=0.01)
+        # One resolution step above the limit, the independent power flow overloads the same regulator.
+        _, transformers, _ = ieee13(1000 * (limit + epsilon))
+        self.assertGreater(transformers['reg3'], 100)
+
+    def test_requested_load_and_summary(self):
+        self.assertFalse(self.result['requestedPasses'])
+        self.assertFalse(self.out['fits'])
+        row = self.out['summary'][0]
+        self.assertEqual((row['screen'], row['fits']), ('Distribution', False))
+        self.assertIn('reg3', row['binding'])
+        self.assertEqual(self.result['connection'], 'delta')
+        self.assertEqual(self.result['phases'], 3)
+        self.assertTrue(self.result['unratedLines'])
+        margins = [r for r in self.result['sweep'] if r['passed']]
+        self.assertTrue(all(r['voltageMargin'] >= 0 and r['thermalMargin'] >= 0 for r in margins))
+        # The saved results are strict JSON: no infinite or missing numbers.
+        json.dumps(self.out, allow_nan=False)
+
+    def test_page_lists_violations_at_the_requested_size(self):
+        requested = [(v['check'], v['element']) for v in self.result['requestedViolations']]
+        self.assertIn(('Transformer', 'reg3'), requested)
+        Path(self.path, 'allOutputData.json').write_text(json.dumps(self.out))
+        page = lifecycle.renderTemplate(str(self.path))
+        self.assertIn('New violations at the requested 1.000 MW', page)
+        self.assertIn('the first size above the limit', page)
+        self.assertIn('id="distributionChart"', page)
+
+    def test_bus_results_use_the_map_coloring_format(self):
+        lines = Path(self.path, 'largeLoadBuses.csv').read_text().splitlines()
+        self.assertEqual(lines[0], 'bus,minimum voltage at limit (pu),maximum voltage at limit (pu)')
+        rows = {line.split(',')[0]: line.split(',')[1:] for line in lines[1:]}
+        self.assertIn('675', rows)
+        self.assertNotIn('sourcebus', rows)
+        volts, _, _ = ieee13(1000 * self.result['limitMW'])
+        self.assertAlmostEqual(float(rows['675'][0]), min(volts[f'675.{p}'] for p in '123'), places=4)
+        self.assertIn('largeLoadBuses.csv', self.out['busMap'])
+        self.assertIn('colorOnLoadColumnIndex', self.out['busMap'])
+
+    def test_voltage_binding_at_a_single_phase_bus(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, _ = study(folder, runTransmission='no', candidateBus='611', requestedMW='0.05', maxTestMW='1')
+        result = out['distribution']
+        self.assertEqual((result['binding']['check'], result['binding']['element']), ('Undervoltage', '611'))
+        self.assertEqual((result['phases'], result['connection']), (1, 'wye'))
+        self.assertTrue(result['fits'])
+        below, _, _ = ieee13(1000 * result['limitMW'], bus='611')
+        above, _, _ = ieee13(1000 * result['failMW'], bus='611')
+        self.assertGreaterEqual(below['611.3'], 0.95)
+        self.assertLess(above['611.3'], 0.95)
+
+    def test_line_ampacity_binding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            feeder = Path(path, 'ieee13.omd')
+            omd = json.loads(feeder.read_text())
+            for row in omd['tree'].values():
+                if row.get('object') == 'linecode' and row.get('name') == 'mtx606':
+                    row['normamps'] = '240'
+            feeder.write_text(json.dumps(omd))
+            values = json.loads(Path(path, 'allInputData.json').read_text())
+            values['runTransmission'] = 'no'
+            result = model.work(str(path), values)['distribution']
+        self.assertEqual(result['ratedLines'], ['692675'])
+        self.assertEqual((result['binding']['check'], result['binding']['element']), ('Line', '692675'))
+        edit = ['edit line.692675 normamps=240']
+        _, _, below = ieee13(1000 * result['limitMW'], edits=edit)
+        _, _, above = ieee13(1000 * result['failMW'], edits=edit)
+        self.assertLessEqual(below['692675'], 100)
+        self.assertGreater(above['692675'], 100)
+
+    def test_every_primary_bus_and_hourly_shape(self):
+        original = model._Feeder.connection
+        def connection(feeder, name):
+            # One bus that cannot be screened must not stop the others.
+            if name == '646':
+                raise ValueError('Bus "646" has no energized phase or no voltage base.')
+            return original(feeder, name)
+        with tempfile.TemporaryDirectory() as folder, patch.object(model._Feeder, 'connection', connection):
+            out, path = study(folder, runTransmission='no', screenAllBuses='yes', loadShape='hourly')
+            lines = Path(path, 'largeLoadBuses.csv').read_text().splitlines()
+        result = out['distribution']
+        buses = {row['bus']: row for row in result['allBuses']}
+        self.assertNotIn('634', buses)  # 480 V
+        self.assertNotIn('sourcebus', buses)  # 115 kV
+        self.assertAlmostEqual(buses['675']['limitMW'], result['limitMW'], delta=result['resolutionMW'])
+        self.assertEqual((buses['646']['limitMW'], buses['646']['binding']), (None, 'Not screened: Bus "646" has no energized phase or no voltage base.'))
+        self.assertGreater(buses['645']['limitMW'], 0)
+        self.assertTrue(lines[0].endswith(',load limit (MW)'))
+        self.assertTrue(next(line for line in lines if line.startswith('646,')).endswith(','))
+        # The example facility curtails to 75% in the feeder's highest hours. Two hours are on the frontier.
+        self.assertEqual([(h['feeder'], h['facility']) for h in result['hours']][0], (1.0, 0.75))
+        self.assertEqual(len(result['hours']), 2)
+        self.assertAlmostEqual(result['limitMW'] * 0.75, self.result['limitMW'], delta=2 * self.result['resolutionMW'])
+
+    def test_facility_column_alone_checks_its_peak_at_the_feeder_peak(self):
+        shape = model._readShape('facility\n' + '\n'.join(['0.5'] * 23 + ['2']))
+        self.assertEqual(shape['hours'], [(1.0, 1.0, 24)])
+        self.assertFalse(shape['hasFeeder'])
+
+    def test_shape_frontier(self):
+        rows = [(1, 10), (3, 9), (5, 8), (4, 4), (2, 8)] + [(1, 1)] * 19
+        shape = model._readShape('hour,facility,feeder\n' + '\n'.join(f'{i},{f},{m}' for i, (f, m) in enumerate(rows)))
+        # Hours 4 and 5 are dominated: hour 3 has at least as much feeder load and more facility load.
+        self.assertEqual(shape['hours'], [(1.0, 0.2, 1), (0.9, 0.6, 2), (0.8, 1.0, 3)])
+
+    def test_violations_already_present_are_reported_not_screened(self):
+        class Feeder:
+            minVoltage, maxVoltage = 0.95, 1.05
+            violations = model._Feeder.violations
+            def solve(self, connection, kw, pf, multiplier):
+                # With no added load, bus x is at 0.94 pu at the feeder peak and 0.96 pu at half load. Bus y is at 0.97 pu.
+                low = {1.0: 0.94, 0.5: 0.96}[multiplier] - kw * 1e-4
+                return dict(voltages={'x': (low, low + 0.01), 'y': (0.97 - kw * 1e-4, 0.98)}, lines={}, transformers={})
+        hours = [(1.0, 1.0, 1), (0.5, 1.0, 2)]
+        existing = {('Undervoltage', 'x')}
+        # Bus x stays out of the screen in both hours. Bus y sets the result.
+        passing = model._distributionTrial(Feeder(), None, dict(powerFactor=0.95), hours, existing, 0.15)
+        self.assertTrue(passing['passed'])
+        self.assertAlmostEqual(passing['voltageMargin'], 0.5)
+        self.assertAlmostEqual(passing['buses']['x'][0], 0.925)
+        failing = model._distributionTrial(Feeder(), None, dict(powerFactor=0.95), hours, existing, 0.25)
+        self.assertEqual([(v['check'], v['element']) for v in failing['violations']], [('Undervoltage', 'y')] * 2)
+        self.assertAlmostEqual(failing['violations'][0]['value'], 0.945)
+
+    def test_unsolved_trial_fails_and_stays_valid_json(self):
+        class Feeder:
+            minVoltage, maxVoltage = 0.95, 1.05
+            violations = model._Feeder.violations
+            def solve(self, connection, kw, pf, multiplier):
+                return None if kw else dict(voltages={'x': (1.0, 1.0)}, lines={}, transformers={})
+        result = model._distributionTrial(Feeder(), None, dict(powerFactor=0.95), [(1.0, 1.0, None)], set(), 1)
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['violations'][0]['check'], 'Power flow')
+        self.assertEqual(model._violationText(result['violations'][0]), 'OpenDSS power flow did not converge')
+        json.dumps(result, allow_nan=False)
+
+    def test_shape_errors(self):
+        for text, message in [('', 'empty'), ('load\n1', 'facility column'), ('facility\n' + '1\n' * 10, '24 to 8784'),
+                ('facility\n-1\n' + '1\n' * 30, 'negative'), ('facility,feeder\n' + '1,x\n' * 30, 'number'),
+                ('facility\n' + '0\n' * 30, 'positive')]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                model._readShape(text)
+
+
+def case_with_load(mw, bus=7):
+    """The case9 example as PYPOWER arrays with load added at one MATPOWER bus."""
+    ppc = network.netToPpc(network.parse(str(CASE9)))
+    ppc['bus'][ppc['bus'][:, BUS_I] == bus, PD] += mw
+    return ppc
+
+
+def outage_loadings(ppc, solved):
+    """Branch loading after each single branch outage, at the base dispatch, from PYPOWER's DC power flow directly.
+    Returns {(outage index, branch index): percent of rateA}, skipping outages that split the network."""
+    options = ppoption(VERBOSE=0, OUT_ALL=0)
+    loadings = {}
+    for k in range(len(ppc['branch'])):
+        graph = nx.MultiGraph()
+        graph.add_nodes_from(int(b) for b in ppc['bus'][:, BUS_I])
+        graph.add_edges_from((int(r[F_BUS]), int(r[T_BUS])) for i, r in enumerate(ppc['branch']) if i != k)
+        if not nx.is_connected(graph):
+            continue
+        trial = copy.deepcopy(ppc)
+        trial['branch'][k, BR_STATUS] = 0
+        trial['gen'][:, PG] = solved['gen'][:, PG]
+        result, success = rundcpf(trial, options)
+        assert success
+        for i, row in enumerate(result['branch']):
+            if i != k:
+                loadings[(k, i)] = 100 * abs(row[PF]) / row[RATE_A]
+    return loadings
+
+
+class TransmissionTests(unittest.TestCase):
+    def test_dc_power_flow_n1_limit_is_bracketed_by_independent_power_flows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, _ = study(folder, runDistribution='no')
+        result = out['transmission']
+        # Opening branch 6 (7-8) overloads branch 5 (6-7).
+        self.assertEqual(result['binding']['outage'], '6')
+        self.assertEqual(result['binding']['branches'], ['5'])
+        self.assertLessEqual(result['failMW'] - result['limitMW'], result['resolutionMW'] + 1e-12)
+        self.assertEqual(result['islanding'], ['1', '4', '7'])
+        options = ppoption(VERBOSE=0, OUT_ALL=0)
+        for mw in (result['limitMW'] - result['resolutionMW'], result['limitMW']):
+            ppc = case_with_load(mw)
+            solved, _ = rundcpf(ppc, options)
+            with self.subTest(mw=mw):
+                self.assertTrue(all(abs(r[PF]) <= r[RATE_A] for r in solved['branch']))
+                self.assertLessEqual(max(outage_loadings(ppc, solved).values()), 100 + 1e-6)
+        for mw in (result['failMW'], result['limitMW'] + result['resolutionMW']):
+            ppc = case_with_load(mw)
+            solved, _ = rundcpf(ppc, options)
+            with self.subTest(mw=mw):
+                self.assertGreater(outage_loadings(ppc, solved)[(5, 4)], 100)
+        self.assertTrue(out['fits'])
+        self.assertEqual(out['summary'][0]['screen'], 'Transmission N-1')
+
+    def test_requested_load_above_the_limit_lists_post_contingency_overloads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, path = study(folder, runDistribution='no', requestedMW='60')
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        result = out['transmission']
+        self.assertFalse(result['requestedPasses'])
+        self.assertFalse(out['fits'])
+        overloads = {(v['outage'], tuple(v['branches'])) for v in result['requestedViolations']}
+        self.assertIn(('6', ('5',)), overloads)
+        # The independent power flow agrees: at 60 MW, opening branch 6 overloads branch 5.
+        ppc = case_with_load(60)
+        solved, _ = rundcpf(ppc, ppoption(VERBOSE=0, OUT_ALL=0))
+        self.assertGreater(outage_loadings(ppc, solved)[(5, 4)], 100)
+        self.assertIn('New post-contingency overloads at the requested 60.000 MW', page)
+        self.assertIn('Outage of branch 6 (7–8) overloads branch 5 (6–7)', page)
+        json.dumps(out, allow_nan=False)
+
+    def test_dc_optimal_flow_limit_is_bracketed_by_independent_optimal_flows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, _ = study(folder, runDistribution='no', transmissionBus='5', transmissionDispatch='DC-OPF-N1')
+        result = out['transmission']
+        parsed = network.parse(str(CASE9))
+        costs = np.array([[float(x) for x in g['gencost'].split()] for g in parsed['gen'].values()])
+        options = ppoption(VERBOSE=0, OUT_ALL=0, OPF_ALG_DC=200)
+        def worst(mw):
+            ppc = dict(case_with_load(mw, bus=5), gencost=costs)
+            solved = rundcopf(ppc, options)
+            self.assertTrue(solved['success'])
+            return outage_loadings(ppc, solved)
+        self.assertLessEqual(max(worst(result['limitMW']).values()), 100 + 1e-4)
+        overloaded = {k for k, v in worst(result['failMW']).items() if v > 100 + 1e-4}
+        outage, branch = int(result['binding']['outage']) - 1, int(result['binding']['branches'][0]) - 1
+        self.assertIn((outage, branch), overloaded)
+
+
+class InputTests(unittest.TestCase):
+    def test_invalid_bus_names_give_clear_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            values = json.loads(Path(path, 'allInputData.json').read_text())
+            cases = [
+                (dict(candidateBus='nosuchbus', runTransmission='no'), r'Bus "nosuchbus" is not in the feeder\. Feeder buses: 611, 632'),
+                (dict(candidateBus='675.1.2.3', runTransmission='no'), 'without phase numbers'),
+                (dict(candidateBus='675 kw=1', runTransmission='no'), 'not a valid bus name'),
+                (dict(candidateBus='  ', runTransmission='no'), 'Enter the feeder bus'),
+                (dict(candidateBus='sourcebus', runTransmission='no'), 'above 34.5 kV'),
+                (dict(transmissionBus='99', runDistribution='no'), r'Transmission bus 99 is not in the case\. Case buses: 1, 2, 3'),
+                (dict(transmissionBus='bus7', runDistribution='no'), 'whole MATPOWER bus number'),
+                (dict(transmissionBus='7.5', runDistribution='no'), 'whole MATPOWER bus number'),
+            ]
+            for change, message in cases:
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                    model.work(str(path), dict(values, **change))
+
+    def test_other_input_errors(self):
+        for change, message in [(dict(requestedMW='0'), 'greater than zero'), (dict(powerFactor='0.2'), 'magnitude'),
+                (dict(maxTestMW='0.5'), 'at least the requested'), (dict(minVoltage='1.06'), 'Minimum voltage'),
+                (dict(runDistribution='no', runTransmission='no'), 'or both'), (dict(transmissionDispatch='AC'), 'DC optimal'),
+                (dict(loadShape='weekly'), 'flat or hourly')]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                model._settings(dict(model._DEFAULTS, **change))
+
+    def test_unreadable_transmission_case(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            values = json.loads(Path(path, 'allInputData.json').read_text())
+            for text, message in [('mpc.bus = [1 3;];', 'could not be read'), ('{"bus": []}', 'bus, gen and branch'), ('', 'Upload a transmission case')]:
+                Path(path, 'input_transmissionCase.m').write_text(text)
+                with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
+                    model.work(str(path), dict(values, runDistribution='no'))
+
+    def test_saved_study_without_newer_inputs_uses_defaults(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            minimal = {'modelType': 'largeLoad', 'created': '2026-01-01 00:00:00', 'feederName1': 'ieee13',
+                'transmissionCaseDataFileName': 'input_transmissionCase.m'}
+            Path(path, 'allInputData.json').write_text(json.dumps(minimal))
+            lifecycle.runForeground(str(path))
+            self.assertFalse(Path(path, 'stderr.txt').exists())
+            out = json.loads(Path(path, 'allOutputData.json').read_text())
+            self.assertEqual(out['requestedMW'], 1.0)
+            self.assertEqual([row['screen'] for row in out['summary']], ['Distribution', 'Transmission N-1'])
+            page = lifecycle.renderTemplate(str(path))
+            self.assertIn('Screening summary', page)
+            self.assertIn('Transformer reg3', page)
+
+    def test_page_escapes_feeder_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, path = study(folder, runTransmission='no')
+            out['distribution']['feeder'] = '<script>alert(1)</script>'
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        self.assertNotIn('<script>alert(1)</script>', page)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', page)
+
+    def test_model_tests_run_offline(self):
+        def refuse(*args, **kwargs):
+            raise OSError('network access is disabled in this test')
+        location = Path(lifecycle._omfDir, 'data', 'Model', 'admin', 'Automated Testing of largeLoad')
+        self.addCleanup(shutil.rmtree, location, True)
+        with patch.object(socket.socket, 'connect', refuse), patch('socket.create_connection', refuse), \
+                patch('webbrowser.open', return_value=True):
+            model._tests()
+        self.assertTrue(Path(location, 'allOutputData.json').is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

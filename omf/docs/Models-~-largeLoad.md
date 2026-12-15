@@ -1,0 +1,111 @@
+## Large load interconnection screen
+
+Use **largeLoad** when a customer such as a data center asks to connect a large new load at a feeder bus and you want a first answer: how many MW fit there before a voltage or thermal limit is reached, which element sets that limit, and whether the requested size fits. An optional transmission screen asks the same question of a MATPOWER case under single branch outages.
+
+This is a steady-state screening study. It does not model dynamics, motor starting or flicker, short-circuit current or protection, harmonics, or voltage, transient or small-signal stability, and it does not size upgrades. A passing result identifies a candidate for a detailed system impact study, not firm capacity.
+
+### Run the example
+
+1. Open **New Model → largeLoad**. The example screens a 1 MW load at power factor 0.95 at bus `675` of the IEEE 13 node feeder, searching from 0 to 3 MW. It also screens the same load at bus 7 of the MATPOWER `case9` network, searching from 0 to 200 MW. The feeder is `omf/static/examples/large-load/ieee13-opendss.omd`, converted from `omf/solvers/opendss/ieee13.clean.dss`. The network is `omf/static/examples/transmission/case9.m`.
+2. Click **Run Model**. The summary gives:
+   - **Distribution:** a limit of about 0.408 MW. At 0.410 MW the regulator transformer `reg3` reaches 100.02% of its 1,666 kVA rating, so the requested 1 MW does not fit. The table of violations with no added load lists the regulator output bus `rg60` at 1.056 pu and transformer `xfm1` at 118% of its 500 kVA rating. These fail before any load is added, so they are reported, not screened.
+   - **Transmission N-1:** a limit of about 50.0 MW. Above it, opening branch 6 (buses 7–8) overloads branch 5 (buses 6–7, 150 MW rateA). Outages of branches 1, 4 and 7 split the network and are not screened.
+3. To use an hourly shape, choose **Hourly file** under **Load shape** and run again. The example file `data-center-and-feeder-hourly.csv` has a `feeder` column copied from `omf/static/examples/loads/texas-hourly-demand.csv` and an illustrative `facility` column: full load in every hour except 75% in the feeder's 50 highest hours. Two hours are checked: hour 4792 (feeder peak, facility 75%) and hour 4265 (feeder 92%, facility 100%). The limit rises to about 0.545 MW of facility peak, again set by `reg3`, in hour 4792.
+
+### Inputs
+
+| Input | Field | Default | Behavior |
+| --- | --- | --- | --- |
+| Requested load (MW) | `requestedMW` | 1 | Peak real power of the facility. Both screens test it. |
+| Power factor | `powerFactor` | 0.95 | Magnitude 0.5 to 1. Positive is lagging, negative leading. Used by the distribution screen only. |
+| Screen the feeder | `runDistribution` | yes | Turn off to run only the transmission screen. |
+| Feeder | `feederName1` | ieee13 | An OpenDSS feeder. **Edit** opens it in the circuit editor. |
+| Candidate bus | `candidateBus` | 675 | OpenDSS bus name without phase numbers such as `.1.2.3`. |
+| Largest load to test (MW) | `maxTestMW` | 3 | Upper end of the feeder search. At least the requested load. |
+| Minimum and maximum voltage (pu) | `minVoltage`, `maxVoltage` | 0.95, 1.05 | Applied at every checked bus. See [Voltage limits](#voltage-limits). |
+| Screen every primary bus | `screenAllBuses` | no | Also find the limit at every bus from 1 kV to 34.5 kV and color the map by it. Slower. |
+| Load shape | `loadShape` | flat | **Flat** checks the requested load at the feeder peak. **Hourly file** reads the CSV below. |
+| Hourly load shape (.csv) | `loadShapeDataFileName` | the example file | A header row with a `facility` column and, optionally, a `feeder` column, then 24 to 8784 hourly rows of nonnegative numbers. Other columns are ignored. Each column is divided by its own maximum. |
+| Screen a transmission case | `runTransmission` | yes | Turn off to run only the distribution screen. |
+| Transmission case (.m) | `transmissionCaseDataFileName` | case9.m | A MATPOWER version 2 case with literal tables, or an OMF network (`.omt`) file. |
+| Transmission bus | `transmissionBus` | 7 | MATPOWER bus number where the load connects. |
+| Dispatch | `transmissionDispatch` | DC-N1 | **DC power flow** (the slack bus supplies the added load) or **DC optimal power flow** (needs a `gencost` row for every online generator). |
+| Largest load to test (MW) | `transmissionMaxTestMW` | 200 | Upper end of the transmission search. At least the requested load. |
+
+A saved study that lacks any of these inputs runs with the defaults above.
+
+### Distribution screen
+
+The model writes the selected feeder to OpenDSS with the OMF converter (`omf.solvers.opendss.dssConvert`), leaving out `export`, `show` and `plot` commands. It compiles the circuit again for every solve, so regulator taps and switched capacitors start from the same state at every size. Regulators and capacitor controls then act as in an OpenDSS snapshot solution.
+
+The new load is a constant-power load (OpenDSS `model=1`) with `status=fixed`, held at constant power from 0.7 to 1.3 pu. At a three-phase bus it is a three-phase delta load, as a large customer is normally served through its own transformer. At a two-phase bus it is connected line to line, and at a single-phase bus line to neutral. A two-phase bus is assumed to be two phases of a three-phase system, so a split-phase 120/240 V secondary is not supported.
+
+Each solve checks:
+
+- **Voltage** at every energized phase node of every bus whose nominal voltage is at most the 34.5 kV class, including secondary buses.
+- **Line loading** as the higher terminal current in percent of `normamps`, but only for lines whose `normamps` is stated on the line or on its linecode. OpenDSS gives other lines a default of 400 A, which is not a rating, so the page lists those lines as unchecked. Switches are not checked. The IEEE 13 example states no line ratings.
+- **Transformer loading** as the highest winding 1 phase current in percent of the nameplate kVA current. Transformers that model regulators are checked the same way.
+
+A check that already fails with no added load, in any checked hour, cannot set the limit. It is listed separately with its value with no added load and at the limit, so you can see whether the load makes it worse. This also keeps a regulator tap step at a bus that is already out of range from setting the limit.
+
+#### Voltage limits
+
+The defaults are ANSI C84.1-2020 Range A service voltage limits for 120–600 V systems: 114 V to 126 V on a 120 V base, or 95% to 105% of nominal. Applied at primary buses, they stand in for the service voltage of customers served through distribution transformers. For service above 600 V, Range A is 97.5% to 105% of nominal: 12,870 V to 13,860 V for a 13,200 V system. If the facility takes primary service, enter 0.975 as the minimum. It then applies at every checked bus. The standard is not freely available. These limits were checked against utility publications that reproduce it: Con Edison specification EO-2096 (2024), section 7.0, and PG&E's Voltage Tolerance Boundary guide.
+
+#### Search
+
+The model solves 13 evenly spaced sizes from 0 to the largest load to test. It then bisects the interval that ends in the first violation until the bracket is narrower than 1/1000 of the largest load tested. The limit is the largest size tested with no new violation. The page shows the first failing size and the binding constraint, which is the violation farthest past its limit at that size: voltage in percent of nominal, loading in percent of rating.
+
+The search assumes violations, once they appear, persist at larger sizes. Regulator tap changes can break that assumption. A violation that appears and clears between two of the evenly spaced sizes is missed. The model also tests the requested size directly, and the page warns when that result disagrees with the limit. Review the margin chart in that case.
+
+#### Hourly shapes
+
+The feeder model's loads are taken as the feeder peak. In each checked hour the model scales every existing load by the `feeder` column (with OpenDSS `loadmult`) and sets the new load to the requested size times the `facility` column. Without a `feeder` column, the facility peak is checked at the feeder peak.
+
+Rather than solve all 8,760 hours, the model checks only the hours that no other hour exceeds in both feeder load and facility load. Voltage drop and loading increase with both loads, so the worst hour is one of these. Capacitor or regulator controls can make a different hour worse. The limit is in MW of facility peak.
+
+#### Every primary bus
+
+With **Screen every primary bus**, each bus from 1 kV to 34.5 kV is screened with 7 evenly spaced sizes and the same bisection. A bus that cannot be screened, for example one with no energized phase, is listed with the reason, and the others are still screened.
+
+### Transmission screen
+
+The model reads the case with `omf.solvers.transmission`: a MATPOWER version 2 file with literal tables, without executing any MATLAB code, or an OMF `.omt` network. To use a CGMES/CIM network, import it in the [transmission](Models-~-transmission.md) model's editor and download the `.omt` file.
+
+The requested MW is added to the bus's real power demand. The model then runs the [transmission](Models-~-transmission.md) model's DC planning code without changing it:
+
+- **DC power flow** solves the DC base case. The slack generator supplies the added load, whatever its `Pmax`. The page flags generators outside their MW limits at the screen's limit.
+- **DC optimal power flow** dispatches generators at least cost with PYPOWER's interior point solver, within generator limits and branch `rateA`. When no feasible dispatch exists, that size fails.
+- The **N−1 screen** opens each in-service branch in turn at the base dispatch, with no corrective redispatch. It compares absolute DC flow with `rateA` on the remaining rated branches. Outages that split the network are listed and not screened, and branches with no rating are not checked.
+
+The same search finds the largest load before the first new overload, with all branches in service or after an outage. Overloads present with no added load are listed and not screened.
+
+### Outputs
+
+- **Screening summary:** for each screen, the location, requested MW, limit, binding constraint and whether the requested load fits. A limit shown as ≥ means no violation was found up to the largest load tested.
+- **Distribution screen:** the connection used, the limit and first failing size, a chart of the voltage and thermal margins against added load, the new violations at the first failing size and at the requested size, the violations with no added load, and the lines that state no rating. With every primary bus screened, a table of the limit at each bus.
+- **Map:** the feeder colored by each bus's minimum voltage at the limit, or by its load limit when every primary bus is screened. The same values are in `largeLoadBuses.csv` in the feeder editor's color file format: a header row, then one row per bus with its name in the first column:
+
+  ```csv
+  bus,minimum voltage at limit (pu),maximum voltage at limit (pu),load limit (MW)
+  675,0.958992,1.042,0.544922
+  ```
+
+  The last column appears only when every primary bus is screened. To load the file into another copy of the feeder, use **Edit > Color circuit...** in the circuit editor.
+- **Transmission screen:** the limit and first failing size, a chart of the highest branch loading with all branches in service and after the worst outage against added load, the new overloads at the first failing size and at the requested size, and the result of every outage at the limit.
+- `largeLoadCircuit.dss` is the feeder as written for OpenDSS.
+
+### Assumptions and limitations
+
+- Each screen solves single snapshots: the feeder peak, or the checked hours of an hourly shape. It does not simulate a year, load growth, or other queued projects.
+- The two screens are separate. The transmission case does not include the feeder, and the feeder's source is an ideal voltage source behind its stated impedance.
+- The new load draws constant power at a fixed power factor. It has no motor, inverter or harmonic model.
+- The DC approximation ignores losses, voltage and reactive power. The N−1 screen covers branch outages only, uses `rateA` only, and does not redispatch after an outage.
+- Lines without a stated ampacity are not checked. Check their ratings before relying on a feeder result.
+- Results depend on the regulator, capacitor and source data in the feeder. Compare the base voltages with field measurements before using a limit.
+
+### Related Models
+
+- [hostingCapacity](Models-~-hostingCapacity.md): the corresponding screen for generation added at feeder buses.
+- [transmission](Models-~-transmission.md): AC and DC power flow, DC optimal dispatch and the N−1 branch screen this model reuses, plus a single-size check of an added load.
+- [workPlan](Models-~-workPlan.md): schedules feeder upgrades for load growth and new loads.
