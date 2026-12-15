@@ -121,7 +121,7 @@
 			</table>
 			{% endif %}
 			<p>Download output_resourceDetail.csv for capacity and energy by resource, year and case, and output_resourceElcc.csv for ELCC.</p>
-			<p><strong>Screening limits.</strong> This is a single-area adequacy screen. Firm units fail independently and their outage table is computed exactly (no Monte Carlo sampling). There is no transmission, unit commitment, ramping, minimum run, maintenance schedule, correlated or weather-driven outage, or construction lead time. Storage follows one daily peak-shaving and valley-filling schedule in every outage state; it does not respond to particular unit outages. Results are only as good as the one weather and load profile supplied.</p>
+			<p><strong>Screening limits.</strong> This is a single-area adequacy screen. Firm units fail independently and their outage table is computed exactly (no Monte Carlo sampling). There is no transmission, unit commitment, ramping, minimum run, maintenance schedule, correlated or weather-driven outage, or construction lead time. Storage follows one daily peak-shaving and valley-filling schedule in every outage state; it does not respond to particular unit outages, and each day it recharges only the energy that day's schedule plans to use. Results are only as good as the one weather and load profile supplied.</p>
 		</div>
 		<script>
 		(function () {

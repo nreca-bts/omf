@@ -277,6 +277,18 @@ class ResourceAdequacyTests(TestCase):
         np.testing.assert_allclose(charge[1:, 2:], 0, atol=1e-9)
         self.assertTrue(np.all(stored <= 10))
 
+    def test_storage_recharges_only_the_energy_each_day_plans_to_use(self):
+        # The flat first day has no hours below its discharge level, so the unit spends all 20 MWh and cannot recharge.
+        # Each later day plans 5 MWh at its peak and takes back only that, 5/23 MWh an hour after losses. Day 2 has
+        # just its 17 morning hours, 85/23 MWh, for the peak. From day 3 on the unit holds 5 MWh before each peak and
+        # never refills, as the guide states.
+        day = [10.] * 17 + [20.] + [10.] * 6
+        charge, discharge, stored = m._dispatch(np.r_[[20.] * 24, np.tile(day, 364)], 5, 20, .9)
+        self.assertAlmostEqual(stored[23], 0)
+        self.assertAlmostEqual(discharge[24 + 17], 85 / 23)
+        np.testing.assert_allclose(discharge.reshape(365, 24)[2:, 17], 5)
+        self.assertAlmostEqual(stored[48:].max(), 5)
+
     def test_storage_outages_weight_the_load_cases(self):
         self.profile.write_text(hourly(([37.] * 17 + [55.] + [37.] * 6) * 365))
         self.inputs.update(units=6, unitMW=10, outage=10)

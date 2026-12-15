@@ -343,9 +343,11 @@ def _dispatch(net, mw, mwh, efficiency):
 	power, below that level, would take back the energy that discharge uses, divided by the round-trip efficiency. It
 	never exceeds the discharge level. Hour by hour, the unit discharges above the discharge level as far as its stored
 	energy allows and charges below the charge level as far as its free capacity allows. Hours of surplus, where net load
-	is negative, are the lowest, so charging uses them first. All of the round-trip loss is taken on charging. The levels
-	come from net load alone, so the schedule is the same in every outage state of the other units. Return the hourly
-	charge and discharge MW and the stored MWh at the end of each hour."""
+	is negative, are the lowest, so charging uses them first. All of the round-trip loss is taken on charging. The charge
+	level ignores the energy stored at the start of the day, so a unit that ends a day below full is not refilled beyond
+	what each later day plans to discharge. The levels come from net load alone, so the schedule is the same in every
+	outage state of the other units. Return the hourly charge and discharge MW and the stored MWh at the end of each
+	hour."""
 	days = net.reshape(-1, 24)
 	peak = _least(lambda level: np.maximum(days - level[:, None], 0).sum(1) <= mwh, days.max(1) - mw, days.max(1))
 	need = np.maximum(days - peak[:, None], 0).sum(1) / efficiency
