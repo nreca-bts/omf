@@ -365,6 +365,15 @@ def _distributionTrial(feeder, connection, settings, hours, existing, mw):
 	return result
 
 
+def _requestedFits(requestedMW, passed, limit, high):
+	"""Whether the requested size fits, and whether its own test contradicts the search. The search passed every size up to
+	the limit and failed the first failing size; it did not test the sizes between the two, so either result is consistent there."""
+	failMW = high['mw'] if high else None
+	fits = passed and (failMW is None or requestedMW < failMW)
+	contradicts = (passed and failMW is not None and requestedMW >= failMW) or (not passed and requestedMW <= limit)
+	return fits, contradicts
+
+
 def _bisect(trial, maxMW, points):
 	"""Sweep evenly from zero to maxMW, then bisect the first interval that ends in a violation.
 	Returns the last passing trial, the first failing trial (None when every size passes) and all trials."""
@@ -459,7 +468,6 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 		kv=connection['kv'], limitMW=limit, failMW=high['mw'] if high else None, reachedMax=high is None,
 		binding=binding, bindingText=_violationText(binding), bindingAll=(high or {}).get('violations', [])[:10],
 		requestedPasses=requested['passed'], requestedViolations=requested['violations'][:10],
-		fits=requested['passed'] and settings['requestedMW'] <= (limit if high else settings['maxTestMW']),
 		resolutionMW=settings['maxTestMW'] / _RESOLUTION, maxTestMW=settings['maxTestMW'],
 		preexisting=preexisting, unratedLines=sorted(feeder.unrated), ratedLines=sorted(feeder.rated),
 		checkedBuses=len(feeder.checked), hours=[dict(hour=h, feeder=m, facility=f) for m, f, h in hours],
@@ -468,7 +476,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 		sweep=[dict(mw=row['mw'], voltageMargin=row['voltageMargin'], thermalMargin=row['thermalMargin'],
 			minPu=row['minPu'], maxPu=row['maxPu'], maxLoading=row['maxLoading'], passed=row['passed']) for row in evaluated],
 	)
-	result['nonMonotonic'] = requested['passed'] != (settings['requestedMW'] <= limit or high is None)
+	result['fits'], result['nonMonotonic'] = _requestedFits(settings['requestedMW'], requested['passed'], limit, high)
 	# Per-bus results in the map's coloring file format: bus name first, then values.
 	busRows = {bus: dict(minPu=v[0], maxPu=v[1]) for bus, v in atLimit['buses'].items()}
 	if settings['screenAllBuses'] == 'yes':
@@ -637,7 +645,6 @@ def _transmissionScreen(modelDir, inputDict, settings, outData):
 		reachedMax=high is None, binding=_jsonViolation(binding), bindingText=binding['text'] if binding else '',
 		bindingAll=[_jsonViolation(v) for v in (high or {}).get('newViolations', [])[:10]],
 		requestedPasses=requested['passed'], requestedViolations=[_jsonViolation(v) for v in requested['newViolations'][:10]],
-		fits=requested['passed'] and settings['requestedMW'] <= (limit if high else maxMW),
 		resolutionMW=maxMW / _RESOLUTION, maxTestMW=maxMW,
 		preexisting=[_jsonViolation(v) for v in base['violations']],
 		islanding=[row['id'] for row in base['contingencies'] if row['status'] == 'Islanded'],
@@ -648,7 +655,7 @@ def _transmissionScreen(modelDir, inputDict, settings, outData):
 		sweep=[dict(mw=row['mw'], baseLoading=row['baseLoading'], worstLoading=row['worstLoading'], passed=row['passed']) for row in evaluated],
 	)
 	result['generatorLimits'] = [g['id'] for g in atLimit['generators'] if not g['minimum'] - 1e-4 <= g['mw'] <= g['maximum'] + 1e-4]
-	result['nonMonotonic'] = requested['passed'] != (settings['requestedMW'] <= limit or high is None)
+	result['fits'], result['nonMonotonic'] = _requestedFits(settings['requestedMW'], requested['passed'], limit, high)
 	outData['transmission'] = result
 
 

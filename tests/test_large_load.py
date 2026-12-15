@@ -154,6 +154,26 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('largeLoadBuses.csv', self.out['busMap'])
         self.assertIn('colorOnLoadColumnIndex', self.out['busMap'])
 
+    def test_requested_size_between_the_limit_and_the_first_failing_size(self):
+        # The search did not test sizes between the limit and the first failing size, so the requested size's own
+        # power flow decides. Here it passes (confirmed independently), so it fits and nothing contradicts the search.
+        requested = self.result['limitMW'] + (self.result['failMW'] - self.result['limitMW']) / 4
+        _, transformers, _ = ieee13(1000 * requested)
+        self.assertLessEqual(transformers['reg3'], 100)
+        with tempfile.TemporaryDirectory() as folder:
+            out, _ = study(folder, runTransmission='no', requestedMW=repr(requested))
+        result = out['distribution']
+        self.assertEqual((result['limitMW'], result['failMW']), (self.result['limitMW'], self.result['failMW']))
+        self.assertEqual((result['requestedPasses'], result['fits'], result['nonMonotonic']), (True, True, False))
+        self.assertTrue(out['fits'])
+        # Only a result on the wrong side of the bracket contradicts it.
+        high = dict(mw=2.0)
+        self.assertEqual(model._requestedFits(1.5, True, 1.0, high), (True, False))
+        self.assertEqual(model._requestedFits(1.5, False, 1.0, high), (False, False))
+        self.assertEqual(model._requestedFits(2.5, True, 1.0, high), (False, True))
+        self.assertEqual(model._requestedFits(0.5, False, 1.0, high), (False, True))
+        self.assertEqual(model._requestedFits(0.5, True, 1.0, None), (True, False))
+
     def test_voltage_binding_at_a_single_phase_bus(self):
         with tempfile.TemporaryDirectory() as folder:
             out, _ = study(folder, runTransmission='no', candidateBus='611', requestedMW='0.05', maxTestMW='1')

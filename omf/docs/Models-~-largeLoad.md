@@ -56,7 +56,7 @@ The defaults are ANSI C84.1-2020 Range A service voltage limits for 120–600 V 
 
 The model solves 13 evenly spaced sizes from 0 to the largest load to test. It then bisects the interval that ends in the first violation until the bracket is narrower than 1/1000 of the largest load tested. The limit is the largest size tested with no new violation. The page shows the first failing size and the binding constraint, which is the violation farthest past its limit at that size: voltage in percent of nominal, loading in percent of rating.
 
-The search assumes violations, once they appear, persist at larger sizes. Regulator tap changes can break that assumption. A violation that appears and clears between two of the evenly spaced sizes is missed. The model also tests the requested size directly, and the page warns when that result disagrees with the limit. Review the margin chart in that case.
+The search assumes violations, once they appear, persist at larger sizes. Regulator tap changes can break that assumption. A violation that appears and clears between two of the evenly spaced sizes is missed. The model also tests the requested size directly. The page warns when that test contradicts the search: the requested size fails although it is at or below the limit, or passes although it is at or above the first failing size. Review the margin chart in that case. A requested size between the limit and the first failing size was not decided by the search, so its own test decides whether it fits.
 
 #### Hourly shapes
 
