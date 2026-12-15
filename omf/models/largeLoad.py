@@ -1,8 +1,10 @@
 """
 Screen a proposed large load, such as a data center, for interconnection. A distribution screen finds by
-bisection the largest load at a feeder bus that keeps voltages and line and transformer loadings within
-limits in OpenDSS. An optional transmission screen finds the largest load at a MATPOWER bus before the
-first DC N-1 overload, using the transmission model's DC power flow, optimal flow and outage screen.
+bisection a limit at a feeder bus: a size that adds no voltage, line or transformer loading violation in
+OpenDSS, while the next size tested above it does. An optional transmission screen finds a limit the same way
+at a MATPOWER bus against new DC N-1 overloads, using the transmission model's DC power flow, optimal flow and
+outage screen. The search does not test every size: regulator tap steps on the feeder, and redispatch in DC
+optimal power flow, can make sizes below a limit fail.
 This is a steady-state screening study: no dynamics, short circuit or stability analysis.
 """
 
@@ -477,7 +479,7 @@ def _violationText(violation):
 
 
 def _distributionScreen(modelDir, inputDict, settings, outData):
-	"""Find the largest load at the candidate bus, and optionally at every primary bus."""
+	"""Find the limit by bisection at the candidate bus, and optionally at every primary bus."""
 	feederName, omdPath, commands, tree = _feederPaths(modelDir, inputDict)
 	if settings['loadShape'] == 'hourly':
 		# The settings hold the default file name for a saved study that lacks it.
@@ -663,7 +665,7 @@ def _branchName(net, key):
 
 
 def _transmissionScreen(modelDir, inputDict, settings, outData):
-	"""Find the largest load at a MATPOWER bus before the first DC N-1 overload."""
+	"""Find the limit by bisection at a MATPOWER bus against new DC N-1 overloads."""
 	case = _readCase(modelDir, settings)
 	number = settings['transmissionBus']
 	matches = [key for key, row in case['bus'].items() if float(row['bus_i']) == number]

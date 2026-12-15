@@ -144,6 +144,11 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('New violations at the requested 1.000 MW', page)
         self.assertIn('the first size above the limit', page)
         self.assertIn('id="distributionChart"', page)
+        # The search does not test every size, so the page does not call the limit the largest load without a violation.
+        self.assertIn('Limit: a size with no new violation', page)
+        self.assertIn('It does not test every size, and regulator tap steps can make other sizes below the limit fail.', page)
+        self.assertNotIn('Largest load without a new violation', page)
+        self.assertNotIn('the largest load that adds no voltage or thermal violation', page)
 
     def test_bus_results_use_the_map_coloring_format(self):
         lines = Path(self.path, 'largeLoadBuses.csv').read_text().splitlines()
@@ -377,7 +382,59 @@ class TransmissionTests(unittest.TestCase):
         self.assertGreater(outage_loadings(ppc, solved)[(5, 4)], 100)
         self.assertIn('New post-contingency overloads at the requested 60.000 MW', page)
         self.assertIn('Outage of branch 6 (7–8) overloads branch 5 (6–7)', page)
+        self.assertIn('Limit: a size with no new overload', page)
+        self.assertNotIn('Largest load before a new overload', page)
+        self.assertNotIn('Bisection finds the largest load', page)
         json.dumps(out, allow_nan=False)
+
+    def test_dc_optimal_flow_overloads_can_clear_as_the_load_grows(self):
+        # case9 with linear costs (bus 3's generator cheapest, then bus 1's), no generator minimums and branch 3 (5-6) rated
+        # 60 MW. With load at bus 5, optimal flow overloads branch 3 after the outage of branch 9 (9-4) from about 64 MW, and
+        # redispatch clears it again at about 100 MW. Sizes 50 MW apart miss that window, so the limit lies above a size that
+        # fails: the page cannot call the limit the largest load before an overload, and it warns.
+        omt = json.loads(Path(CASE9.parent, 'case9.omt').read_text())
+        for key, cost in zip(['1', '2', '3'], [20, 30, 10]):
+            omt['gen'][key].update(gencost=f'2 0 0 2 {cost} 0', Pmin='0')
+        omt['branch']['3']['rateA'] = '60'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'study')
+            assert model.new(path)
+            Path(path, 'input_transmissionCase.m').write_text(json.dumps(omt))
+            values = dict(json.loads(Path(path, 'allInputData.json').read_text()), runDistribution='no', requestedMW='80',
+                transmissionBus='5', transmissionDispatch='DC-OPF-N1', transmissionMaxTestMW='600')
+            out = model.work(str(path), values)
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+        result = out['transmission']
+        self.assertGreater(result['limitMW'], 100)
+        self.assertFalse(result['requestedPasses'])
+        self.assertTrue(result['nonMonotonic'])
+        self.assertIn(('9', ['3']), [(v['outage'], v['branches']) for v in result['requestedViolations']])
+        self.assertIn('Redispatch makes overloads come and go as the load grows', page)
+        self.assertIn('With DC optimal power flow, redispatch can make an overload appear and clear again', page)
+        # PYPOWER's DC optimal power flow and outage power flows agree: 80 MW fails and the limit passes. The .omt file
+        # lists generators and branches out of number order, and the arrays follow its order.
+        ppc = network.netToPpc(omt)
+        ppc['gencost'] = np.array([[float(x) for x in g['gencost'].split()] for g in omt['gen'].values()])
+        options = ppoption(VERBOSE=0, OUT_ALL=0, OPF_ALG_DC=200)
+        loadings = {}
+        for mw in (0, 80, result['limitMW']):
+            trial = copy.deepcopy(ppc)
+            trial['bus'][trial['bus'][:, BUS_I] == 5, PD] += mw
+            solved = rundcopf(trial, options)
+            self.assertTrue(solved['success'])
+            loadings[mw] = outage_loadings(trial, solved)
+        new = {mw: {k for k, v in found.items() if v > 100 + 1e-4 and loadings[0][k] <= 100 + 1e-4} for mw, found in loadings.items()}
+        keys = list(omt['branch'])
+        self.assertIn((keys.index('9'), keys.index('3')), new[80])
+        self.assertEqual(new[result['limitMW']], set())
+        # With DC power flow, every flow changes in proportion to the added load: once a size fails, every larger one fails.
+        bus = next(key for key, row in omt['bus'].items() if float(row['bus_i']) == 5)
+        existing = {v['key'] for v in model._transmissionTrial(omt, bus, 'DC-N1', 0)['violations']}
+        failed = [any(v['key'] not in existing for v in model._transmissionTrial(omt, bus, 'DC-N1', mw)['violations'])
+            for mw in range(0, 301, 3)]
+        self.assertTrue(any(failed))
+        self.assertEqual(failed, sorted(failed))
 
     def test_an_overload_with_all_branches_in_service_binds_before_the_same_overload_after_outages(self):
         # Bus 4 is fed from the slack generator over radial branch 1 (1-4), whose flow is the same in every outage.

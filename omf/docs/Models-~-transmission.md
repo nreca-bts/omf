@@ -58,7 +58,7 @@ The model solves the original and proposed cases without editing the network fil
 
 This is a steady-state screen at one demand level. It does not size upgrades, establish firm interconnection capacity or estimate construction costs. Check voltage, reactive demand, available fault current and protection separately.
 
-To find the largest load before the first N−1 overload, and to screen a feeder bus for the same load, use [largeLoad](Models-~-largeLoad.md).
+To find a load limit at a bus against new N−1 overloads, and to screen a feeder bus for the same load, use [largeLoad](Models-~-largeLoad.md).
 
 ### Outputs
 

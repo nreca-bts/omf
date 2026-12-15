@@ -47,7 +47,7 @@
 			{{ number('requestedMW', 'Requested load (MW)', 0, 100000, 'Peak real power demand of the facility.') }}
 			{{ number('powerFactor', 'Power factor', -1, 1, 'Power factor of the facility. Positive values are lagging, negative values leading.') }}
 			<p class="inputSectionHeader">Distribution screen</p>
-			<p class="note">OpenDSS adds the load at the bus as a constant-power load: three-phase delta at a three-phase bus, line to line at a two-phase bus, otherwise line to neutral. Bisection finds the largest load that adds no voltage or thermal violation. Voltage limits default to ANSI C84.1 Range A service voltage for 120–600 V systems (95% to 105% of nominal). For service above 600 V, Range A's minimum is 97.5%.</p>
+			<p class="note">OpenDSS adds the load at the bus as a constant-power load: three-phase delta at a three-phase bus, line to line at a two-phase bus, otherwise line to neutral. Bisection finds a limit: a size that adds no voltage or thermal violation, while the next size it tests above it does. It does not test every size, and regulator tap steps can make other sizes below the limit fail. Voltage limits default to ANSI C84.1 Range A service voltage for 120–600 V systems (95% to 105% of nominal). For service above 600 V, Range A's minimum is 97.5%.</p>
 			{{ choice('runDistribution', 'Screen the feeder', [('yes','Yes'), ('no','No')], 'Turn off to run only the transmission screen.') }}
 			<div class="shortInput">
 				<label for="feederButton">Feeder</label>
@@ -68,7 +68,7 @@
 				{{ file_chooser('loadShapeFile', 'loadShapeFileName', data_file_name_id='loadShapeDataFileName', accept='.csv') }}
 			</div>
 			<p class="inputSectionHeader">Transmission screen</p>
-			<p class="note">Adds the load at a MATPOWER bus and runs the transmission model's DC base case and branch N-1 screen. Bisection finds the largest load before the first new post-contingency overload of a branch's rateA.</p>
+			<p class="note">Adds the load at a MATPOWER bus and runs the transmission model's DC base case and branch N-1 screen. Bisection finds a limit: a size with no new overload of a branch's rateA, with all branches in service or after a branch outage, while the next size it tests above it has one. With DC power flow, the added load changes every flow in proportion, so an overload, once it appears, stays at larger sizes. With DC optimal power flow, redispatch can make an overload appear and clear again as the load grows, so sizes below the limit can fail.</p>
 			{{ choice('runTransmission', 'Screen a transmission case', [('yes','Yes'), ('no','No')], 'Turn off to run only the distribution screen.') }}
 			<div class="shortInput">
 				<label class="tooltip">Transmission case (.m file)<span class="classic">MATPOWER version 2 case with literal tables, or an OMF network (.omt) file.</span></label>
@@ -102,7 +102,7 @@
 				</tbody>
 			</table>
 			<p class="note">{% if out.fits %}The requested {{mw(out.requestedMW)}} MW passes every screen that ran.{% else %}The requested {{mw(out.requestedMW)}} MW does not pass every screen that ran.{% endif %}
-				A limit is a size with no new violation. The next size tested is above it by at most 1/1000 of the largest load tested and fails, and the size that far below it passes. Regulator tap steps can still make other sizes below the limit fail; the search does not test every size. Passing a screen identifies a candidate for detailed study, not firm capacity.</p>
+				A limit is a size with no new violation. The next size tested is above it by at most 1/1000 of the largest load tested and fails, and the size that far below it passes. Regulator tap steps on the feeder, and redispatch with DC optimal power flow, can still make other sizes below the limit fail; the search does not test every size. Passing a screen identifies a candidate for detailed study, not firm capacity.</p>
 		</div>
 		{% if out.distribution %}
 		{% set d = out.distribution %}
@@ -113,7 +113,7 @@
 				{% if d.loadShape == 'hourly' %}Hourly shape of {{d.shapeRows}} rows: {{d.hours|length}} hour(s) checked{% if not d.shapeHasFeeder %}; with no feeder column, the facility peak is checked at the feeder peak{% endif %}.{% else %}Flat load at the feeder peak.{% endif %}</p>
 			<table>
 				<tr><th class="text">Result</th><th></th></tr>
-				<tr><td class="text">Largest load without a new violation</td><td>{% if d.reachedMax %}≥ {% endif %}{{mw(d.limitMW)}} MW</td></tr>
+				<tr><td class="text">Limit: a size with no new violation</td><td>{% if d.reachedMax %}≥ {% endif %}{{mw(d.limitMW)}} MW</td></tr>
 				<tr><td class="text">First size with a violation</td><td>{{mw(d.failMW)}} MW</td></tr>
 				<tr><td class="text">Binding constraint</td><td>{{d.bindingText or 'None up to the largest load tested'}}</td></tr>
 				<tr><td class="text">Requested {{mw(out.requestedMW)}} MW</td><td class="{{'ok' if d.requestedPasses else 'flag'}}">{{'No new violations' if d.requestedPasses else 'New violations'}}</td></tr>
@@ -174,7 +174,7 @@
 			<p class="note">MATPOWER bus {{t.bus}}, {{t.dispatchText}}. Each in-service branch is opened in turn at the base dispatch, with no corrective redispatch. Loading compares absolute DC flow with rateA.</p>
 			<table>
 				<tr><th class="text">Result</th><th></th></tr>
-				<tr><td class="text">Largest load before a new overload</td><td>{% if t.reachedMax %}≥ {% endif %}{{mw(t.limitMW)}} MW</td></tr>
+				<tr><td class="text">Limit: a size with no new overload</td><td>{% if t.reachedMax %}≥ {% endif %}{{mw(t.limitMW)}} MW</td></tr>
 				<tr><td class="text">First size with an overload</td><td>{{mw(t.failMW)}} MW</td></tr>
 				<tr><td class="text">Binding constraint</td><td>{{t.bindingText or 'None up to the largest load tested'}}</td></tr>
 				<tr><td class="text">Requested {{mw(out.requestedMW)}} MW</td><td class="{{'ok' if t.requestedPasses else 'flag'}}">{{'No new overloads' if t.requestedPasses else 'New overloads'}}</td></tr>
