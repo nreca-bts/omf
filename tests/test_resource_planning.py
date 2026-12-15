@@ -212,6 +212,26 @@ class ResourceAdequacyTests(TestCase):
         # Without P10, A alone reaches the target at -20 MW (1 h, then 87.6 h); P10 moves that to -10 MW.
         self.assertAlmostEqual(elcc['P10'], 10, delta=1e-4)
 
+    def test_elcc_reuses_only_what_a_dropped_resource_leaves_unchanged(self):
+        # The system without a resource is built once and not cached. Dropping the fleet or a thermal unit reuses the
+        # cached load cases, and dropping solar, storage or existing renewables reuses the cached outage table. Each
+        # risk must still equal the one built from scratch without that resource.
+        self.profile.write_text(hourly(([30.] * 10 + [36.] * 7 + [52.] + [30.] * 6) * 365,
+                                       ([0.] * 8 + [.6] * 8 + [0.] * 8) * 365))
+        self.inputs.update(units=4, unitMW=10, outage=5, existingPV=5, target=2.4)
+        self.resources('T,thermal,15,5,,,,,,,', 'PV,solar,10,,,,,,,,', 'Battery,storage,5,10,,,,,2,90,')
+        engine = self.engine()
+        for drop in ('fleet', 'renewable', 0, 1, 2):
+            with self.subTest(drop=drop):
+                cases = engine._makeLoads(1, 0, drop)['cases']
+                levels, chance = engine._makeTables(1, 0, drop)[1][-1]
+                risk = engine.risk(1, 0, 0, drop)
+                for shift in (-25, -8, 0, 6):
+                    want = sum(c[0] * float(chance @ c[1](levels - shift)[0]) for c in cases)
+                    self.assertAlmostEqual(risk(shift), want, delta=1e-12 * max(1, want))
+        self.assertTrue(all(e['elccMW'] is not None for e in engine.elcc(1, 0, 0)))
+        self.assertTrue(all(key[2] is None for key in [*engine._loads, *engine._tables]))
+
     def test_elcc_is_undefined_without_shortage_risk(self):
         # With a zero shortage limit ELCC is measured at the study's own load, and no unit can fail here.
         self.profile.write_text('hours,demand_MW,renewable_pu\n8760,10,0\n')

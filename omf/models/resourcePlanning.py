@@ -548,9 +548,16 @@ class _Engine:
 			curtailmentMWh=row['curtailmentMWh'])
 
 	def risk(self, year, firm, renew, drop=None):
-		"""Expected shortage hours as a function of extra load in every hour. Storage schedules shift with the load."""
-		cases = self.loads(year, renew, drop)['cases']
-		levels, chance = self.tables(year, firm, drop)[1][-1]
+		"""Expected shortage hours as a function of extra load in every hour. A uniform load change moves each day's
+		storage levels with it, so the storage schedules stay the same.
+
+		The system without a dropped resource is needed once, so its outage table and load cases are not cached.
+		Dropping the fleet or a thermal unit leaves the load cases as they are, and dropping any other resource leaves
+		the outage table as it is."""
+		thermal = drop == 'fleet' or (isinstance(drop, int) and self.study['resources'][drop]['type'] == 'thermal')
+		loads = self._makeLoads(year, renew, drop) if drop is not None and not thermal else self.loads(year, renew)
+		tables = self._makeTables(year, firm, drop) if thermal else self.tables(year, firm)
+		cases, (levels, chance) = loads['cases'], tables[1][-1]
 		return lambda shift: sum(c[0] * float(chance @ c[1](levels - shift)[0]) for c in cases)
 
 	def elcc(self, year, firm, renew):
