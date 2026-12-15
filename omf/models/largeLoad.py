@@ -366,8 +366,8 @@ def _distributionTrial(feeder, connection, settings, hours, existing, mw):
 
 
 def _requestedFits(requestedMW, passed, limit, high):
-	"""Whether the requested size fits, and whether its own test contradicts the search. The search passed every size up to
-	the limit and failed the first failing size; it did not test the sizes between the two, so either result is consistent there."""
+	"""Whether the requested size fits, and whether its own test contradicts the search. The search passed the limit and
+	failed the first failing size; it did not test the sizes between the two, so either result is consistent there."""
 	failMW = high['mw'] if high else None
 	fits = passed and (failMW is None or requestedMW < failMW)
 	contradicts = (passed and failMW is not None and requestedMW >= failMW) or (not passed and requestedMW <= limit)
