@@ -54,6 +54,8 @@ dependencies = [
   "nrel-pysam>=7.0.0",
   "imageio-ffmpeg",
   "access-parser",
+  # Run markers need process start times, so Cancel never signals a later process that reused a PID. Linux reads /proc.
+  "psutil; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

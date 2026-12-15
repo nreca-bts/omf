@@ -468,9 +468,12 @@ def plotlyJson(ob):
 
 def cancel(modelDir):
 	''' Stop the run, its solver and an import, and remove their markers (PPID.txt, PID.txt, ZPID.txt), so a killed
-	worker cannot leave the study locked. Only a process that is alive and started before its marker was written is
-	signalled, never a later process that reuses its PID. A marker stays only while its process still runs: the
-	signal was refused, or the run is in the foreground of another process, which cancel never signals. A late
+	worker cannot leave the study locked. A process is signalled only when it is alive and its start time, read from
+	psutil or, on Linux, /proc, shows that it started before its marker was written, so a later process that reuses
+	the PID is never signalled. Where the start time cannot be read (Windows or macOS without psutil, or a process
+	psutil may not inspect), that process is not signalled and its marker stays while the PID may be alive (always, on
+	Windows without psutil): it must be stopped by hand, and the cancel route says so. A marker also stays while a
+	signal is refused, or while the run is in the foreground of another process, which cancel never signals. A late
 	cancellation keeps finished results. '''
 	modelPath = pathlib.Path(modelDir)
 	# A study deleted in another tab has nothing left to stop. Its folder cannot be locked.
@@ -482,6 +485,9 @@ def cancel(modelDir):
 		for name in ['PPID.txt', 'PID.txt', 'ZPID.txt']:
 			path = modelPath / name
 			marker = web._marker_state(path)
+			if marker.state == 'unverified':
+				print(f'CANCEL did not signal process {marker.pid} ({name}): its start time cannot be checked.')
+				continue
 			if marker.state in ('live', 'foreground'):
 				result = web._signal_marker(marker)
 				if result == 'running':

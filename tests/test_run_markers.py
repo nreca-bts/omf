@@ -15,6 +15,11 @@ from unittest.mock import patch
 from omf import omfDir, web
 from omf.models import __neoMetaModel__ as lifecycle
 
+try:
+    import psutil as installed_psutil
+except ImportError:
+    installed_psutil = None
+
 
 class InlineProcess:
     '''Run a background job in the test process, so the test can check the files it leaves.'''
@@ -47,6 +52,25 @@ def age(path, seconds):
 
 
 PROC = sys.platform.startswith('linux') and os.path.isdir('/proc/self')
+
+
+def psutil_or_stand_in(started):
+    '''psutil when it is installed. Otherwise a stand-in that knows only the processes in started, which maps each PID
+    to the time it started, so the psutil code path also runs where psutil is not installed (as on Linux CI).'''
+    if installed_psutil is not None:
+        return installed_psutil
+    class NoSuchProcess(Exception):
+        pass
+    class Process:
+        def __init__(self, pid):
+            if pid not in started:
+                raise NoSuchProcess(pid)
+            self.pid = pid
+        def status(self):
+            return 'sleeping'
+        def create_time(self):
+            return started[self.pid]
+    return types.SimpleNamespace(Process=Process, NoSuchProcess=NoSuchProcess, Error=Exception, STATUS_ZOMBIE='zombie')
 
 
 def lock_is_held(directory):
@@ -252,6 +276,24 @@ class MarkerStateTests(unittest.TestCase):
         age(self.marker, 1)
         self.assertEqual(self.state(), 'live')
 
+    def test_proc_and_psutil_each_tell_a_run_from_a_later_process(self):
+        # Linux reads /proc unless psutil is installed, and psutil is a dependency only on Windows and macOS. Force each.
+        for source in ('/proc', 'psutil'):
+            with self.subTest(source=source):
+                if source == '/proc' and not PROC:
+                    self.skipTest('Only Linux has /proc.')
+                started = time.time()
+                worker = sleeping_process(self)
+                module = None if source == '/proc' else psutil_or_stand_in({worker.pid: started})
+                with patch.object(web, 'psutil', module):
+                    self.assertIsNotNone(web._process_start(worker.pid)[1])
+                    self.marker.write_text(str(worker.pid))
+                    self.assertEqual(self.state(), 'live')
+                    age(self.marker, 3600)
+                    self.assertEqual(self.state(), 'stale')
+                    self.marker.write_text(str(exited_pid()))
+                    self.assertEqual(self.state(), 'stale')
+
     def test_psutil_is_used_when_installed(self):
         class NoSuchProcess(Exception):
             pass
@@ -290,8 +332,8 @@ class MarkerStateTests(unittest.TestCase):
             self.assertFalse(self.marker.exists())
 
     def test_cancel_clears_a_marker_that_windows_reports_as_gone(self):
-        # Windows without psutil counts every numeric marker as live, and os.kill then reports a missing process
-        # as ERROR_INVALID_PARAMETER. Any other refusal keeps the marker.
+        # Windows reports a process that exited after its marker was checked as ERROR_INVALID_PARAMETER. Any other
+        # refusal keeps the marker.
         worker = sleeping_process(self)
         marker = self.model / 'PPID.txt'
         for winerror, kept in [(5, True), (87, False)]:
@@ -442,6 +484,88 @@ class StaleMarkerRouteTests(StudyTestCase):
             lifecycle.runForeground(self.model)
         self.assertEqual(seen, [('foreground', os.getpid())])
         self.assertFalse((self.model / 'PPID.txt').exists())
+
+
+class UncheckedStartTimeTests(StudyTestCase):
+    '''Windows and macOS give process start times only through psutil. Without it, a marker's PID may have been
+    reused by a later process, so the process must never be signalled.'''
+    def test_without_start_times_no_marked_process_is_signalled(self):
+        worker = sleeping_process(self)
+        dead = exited_pid()
+        for platform in ('darwin', 'win32'):
+            with self.subTest(platform=platform):
+                # PPID.txt predates the worker, as when a later process reused a dead run's PID, and PID.txt does not.
+                # Without start times the two cannot be told apart.
+                (self.model / 'PPID.txt').write_text(str(worker.pid))
+                age(self.model / 'PPID.txt', 3600)
+                (self.model / 'PID.txt').write_text(str(worker.pid))
+                (self.model / 'ZPID.txt').write_text(str(dead))
+                # macOS can still tell that a process has exited. Windows cannot without psutil.
+                dead_state = 'stale' if platform == 'darwin' else 'unverified'
+                with patch.object(web.sys, 'platform', platform), patch.object(web, 'psutil', None), \
+                        patch.object(web.os, 'kill', wraps=os.kill) as kill:
+                    states = [web._marker_state(self.model / name).state for name in ('PPID.txt', 'PID.txt', 'ZPID.txt')]
+                    self.assertEqual(states, ['unverified', 'unverified', dead_state])
+                    self.assertEqual(lifecycle.getStatus(self.model), 'running')
+                    lifecycle.cancel(self.model)
+                    self.assertEqual(web._cancel_pid_processes(self.model), platform == 'darwin')
+                # The only calls are macOS's os.kill(pid, 0), which checks that a process exists and sends nothing.
+                self.assertEqual([call.args for call in kill.call_args_list if call.args[1] != 0], [])
+                self.assertIsNone(worker.poll())
+                self.assertTrue((self.model / 'PPID.txt').exists())
+                self.assertTrue((self.model / 'PID.txt').exists())
+                self.assertEqual((self.model / 'ZPID.txt').exists(), platform == 'win32')
+
+    def test_cancel_and_saves_say_that_the_process_must_be_stopped_by_hand(self):
+        worker = sleeping_process(self)
+        form = {'user': 'owner', 'modelName': 'tx', 'modelType': 'transmission'}
+        class AccessDenied(Exception):
+            pass
+        def denied(pid):
+            raise AccessDenied(pid)
+        denying = types.SimpleNamespace(Process=denied, NoSuchProcess=LookupError, Error=AccessDenied,
+                                        STATUS_ZOMBIE='zombie')
+        for label, module, advice in [('absent', None, True), ('access denied', denying, False)]:
+            with self.subTest(psutil=label), patch.object(web.sys, 'platform', 'darwin'), \
+                    patch.object(web, 'psutil', module):
+                (self.model / 'PPID.txt').write_text(str(worker.pid))
+                response = self.post('/cancelModel/', form)
+                self.assertEqual(response.status_code, 409)
+                self.assertIn(f'OMF did not stop process {worker.pid}:'.encode(), response.data)
+                self.assertEqual(b'With psutil installed' in response.data, advice)
+                self.assertIsNone(worker.poll())
+                self.assertTrue((self.model / 'PPID.txt').exists())
+                # An import's marker is kept too, and the save that would cancel the import says why.
+                (self.model / 'PPID.txt').unlink()
+                (self.model / 'ZPID.txt').write_text(str(worker.pid))
+                response = self.post('/saveFile/owner/tx/notes.txt', {'fileContents': 'edit'})
+                self.assertEqual(response.status_code, 423)
+                self.assertIn(f'OMF did not stop process {worker.pid}:'.encode(), response.data)
+                self.assertIsNone(worker.poll())
+                self.assertTrue((self.model / 'ZPID.txt').exists())
+                self.assertFalse((self.model / 'notes.txt').exists())
+                (self.model / 'ZPID.txt').unlink()
+
+    def test_with_psutil_windows_and_macos_cancel_a_run_but_never_a_later_process(self):
+        for platform in ('win32', 'darwin'):
+            with self.subTest(platform=platform):
+                started = time.time()
+                run, later = sleeping_process(self), sleeping_process(self)
+                (self.model / 'allOutputData.json').write_text('{}')
+                (self.model / 'PPID.txt').write_text(str(run.pid))
+                # The solver's marker predates this process, which therefore took the PID of an earlier solver.
+                (self.model / 'PID.txt').write_text(str(later.pid))
+                age(self.model / 'PID.txt', 3600)
+                # A killed import's marker is stale at once, so it no longer locks the study.
+                (self.model / 'ZPID.txt').write_text(str(exited_pid()))
+                with patch.object(web.sys, 'platform', platform), \
+                        patch.object(web, 'psutil', psutil_or_stand_in({run.pid: started, later.pid: started})):
+                    states = [web._marker_state(self.model / name).state for name in ('PPID.txt', 'PID.txt', 'ZPID.txt')]
+                    self.assertEqual(states, ['live', 'stale', 'stale'])
+                    lifecycle.cancel(self.model)
+                self.assertEqual(run.wait(10), -web.signal.SIGTERM)
+                self.assertIsNone(later.poll())
+                self.assertEqual(sorted(p.name for p in self.model.iterdir()), ['allInputData.json', 'case9.omt'])
 
 
 class CircuitSlotTests(StudyTestCase):

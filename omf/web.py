@@ -31,7 +31,8 @@ except:
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
 try:
-	# Optional, not a declared dependency. Without it the run markers read /proc on Linux.
+	# A dependency on Windows and macOS (pyproject.toml), where it gives the run markers process start times. Linux reads
+	# /proc instead. Without either, a marker's process is never signalled (see _marker_state).
 	import psutil
 except ImportError:
 	psutil = None
@@ -1728,7 +1729,7 @@ def _process_start(pid):
 			return True, boot + int(fields[19]) / os.sysconf('SC_CLK_TCK')
 		except (OSError, StopIteration, IndexError, ValueError):
 			return True, None
-	if os.name == 'posix':
+	if sys.platform != 'win32':
 		try:
 			os.kill(pid, 0)
 		except ProcessLookupError:
@@ -1736,15 +1737,18 @@ def _process_start(pid):
 		except PermissionError:
 			pass
 		return True, None
-	# On Windows os.kill would end the process, so without psutil the marker counts, as it always did.
+	# On Windows os.kill(pid, 0) would end the process, so without psutil the process counts as alive.
 	return True, None
 
 
 def _marker_state(path):
 	"""Read a run or conversion marker. state is 'missing'; 'live' when it names a running process that started before
-	the marker was written; 'foreground' for a live run that must not be signalled (runForeground writes its PID
-	negated); 'starting' while a marker with no PID is younger than _MARKER_GRACE_SECONDS; or 'stale'. A marker that
-	cannot be read counts as live, with no PID to signal. identity lets _remove_marker keep a marker rewritten since."""
+	the marker was written; 'unverified' when it names a process that is running, or may be, whose start time cannot
+	be read (no psutil outside Linux, or psutil or /proc could not read it), so the PID may now belong to a later
+	process; 'foreground' for a running process that must not be signalled (runForeground writes its PID
+	negated); 'starting' while a marker with no PID is younger than _MARKER_GRACE_SECONDS; or 'stale'. All but
+	'missing' and 'stale' keep the model reserved. A marker that cannot be read counts as live, with no PID to signal.
+	identity lets _remove_marker keep a marker rewritten since."""
 	try:
 		with locked_open(path, 'rb') as f:
 			token = f.read(32).strip()
@@ -1764,7 +1768,9 @@ def _marker_state(path):
 	# OverflowError for a larger one.
 	if 1 < pid < 2 ** 31:
 		alive, started = _process_start(pid)
-		if alive and (started is None or started <= info.st_mtime + _MARKER_START_TOLERANCE_SECONDS):
+		if alive and started is None:
+			return _Marker('foreground' if number < 0 else 'unverified', pid, identity)
+		if alive and started <= info.st_mtime + _MARKER_START_TOLERANCE_SECONDS:
 			return _Marker('foreground' if number < 0 else 'live', pid, identity)
 	return _Marker('stale', pid, identity)
 
@@ -1774,7 +1780,7 @@ def _marker_active(path, clean=False):
 	marker = _marker_state(path)
 	if clean and marker.state == 'stale':
 		_remove_marker(path, marker)
-	return marker.state in ('live', 'foreground', 'starting')
+	return marker.state in ('live', 'unverified', 'foreground', 'starting')
 
 
 def _remove_marker(path, marker):
@@ -1788,9 +1794,11 @@ def _remove_marker(path, marker):
 
 
 def _signal_marker(marker):
-	"""Send SIGTERM to the process that a live or foreground marker names. Return 'signalled', 'exited' (it ended after
-	the marker was read) or 'running' when it cannot be stopped from here: a foreground run, this process itself, an
-	unreadable marker or a refused signal. Only _marker_state's checked PIDs are ever signalled."""
+	"""Send SIGTERM to the process that a 'live' marker names: one that _marker_state found running, with a start
+	time, read from psutil or Linux /proc, before the marker was written. Return 'signalled', 'exited' (it ended after
+	the marker was read) or 'running' when it is not stopped from here: a marker in any other state (unverified or
+	foreground), an unreadable marker (no PID), this process itself or a refused signal. No other process is ever
+	signalled."""
 	if marker.state != 'live' or marker.pid in (None, os.getpid()):
 		return 'running'
 	try:
@@ -1798,8 +1806,8 @@ def _signal_marker(marker):
 	except ProcessLookupError:
 		return 'exited'
 	except OSError as error:
-		# Windows without psutil cannot check a PID first. Its os.kill reports a process that no longer exists as
-		# ERROR_INVALID_PARAMETER (87), so cancel can still clear the marker of a dead run there.
+		# Windows reports a process that exited after _marker_state checked it as ERROR_INVALID_PARAMETER (87), so
+		# cancel can still clear the marker of a run that has just ended.
 		return 'exited' if getattr(error, 'winerror', None) == 87 else 'running'
 	return 'signalled'
 
@@ -1880,7 +1888,11 @@ def cancelModel():
 	''' Cancel an already running model. '''
 	pData = request.form.to_dict()
 	modelModule = _get_model_module(pData["modelType"])
-	modelModule.cancel(path_manager.join("data", "Model", pData["user"], pData["modelName"]))
+	model_dir = path_manager.join("data", "Model", pData["user"], pData["modelName"])
+	modelModule.cancel(model_dir)
+	note = _unchecked_note(model_dir, ('PPID.txt', 'PID.txt', 'ZPID.txt'))
+	if note:
+		return 'Cancel is incomplete.' + note, 409
 	return redirect(url_for('showModel', owner=pData["user"], modelName=pData["modelName"]))
 
 
@@ -2939,7 +2951,9 @@ def _modelFileName(name):
 
 def _cancel_pid_processes(model_dir):
 	"""Cancel known editor workers. Return False while an import still owns a reservation.
-	Callers hold the submission lock. Markers of exited or reused PIDs are removed without a signal."""
+	Callers hold the submission lock. Only a 'live' marker's process is signalled (see _signal_marker). Markers of
+	exited or reused PIDs are removed without a signal. A starting, unverified or foreground marker stays, and so does a
+	live one whose signal was refused."""
 	for name in _CONVERSION_MARKERS:
 		pid_path = Path(model_dir, name)
 		marker = _marker_state(pid_path)
@@ -2950,6 +2964,18 @@ def _cancel_pid_processes(model_dir):
 			continue
 		_remove_marker(pid_path, marker)
 	return not _conversion_pending(model_dir)
+
+
+def _unchecked_note(model_dir, names):
+	"""Explain, for a refusal or a cancel, which of these markers' processes OMF left running because it cannot read
+	their start times, so cannot tell them from later processes that reused their PIDs. '' when there are none."""
+	markers = [_marker_state(Path(model_dir, name)) for name in names]
+	pids = [str(marker.pid) for marker in markers if marker.state == 'unverified']
+	if not pids:
+		return ''
+	note = (f' OMF did not stop process {", ".join(pids)}: it cannot check that the process belongs to this study and not'
+		' to a later program that reused its ID. Stop it by hand if it belongs to this study.')
+	return note + (' With psutil installed, OMF can check.' if psutil is None else '')
 
 
 def _editor_data(field):
@@ -3078,7 +3104,8 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 		payload = geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
 	if not _cancel_pid_processes(model_dir):
-		return 'Wait for the input conversion to finish before saving changes.', 423
+		note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+		return 'Wait for the input conversion to finish before saving changes.' + note, 423
 	_cleanup_error_files(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
@@ -3105,7 +3132,8 @@ def saveFile(owner, modelName, fileName):
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	if not _cancel_pid_processes(model_dir):
-		return 'Wait for the input conversion to finish before saving changes.', 423
+		note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+		return 'Wait for the input conversion to finish before saving changes.' + note, 423
 	_cleanup_error_files(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode, newline='') as f:
@@ -3848,7 +3876,8 @@ def delete(objectType, objectName, owner):
 				if busy:
 					return 'Cancel the run before deleting this model', 409
 				if not _cancel_pid_processes(model_dir):
-					return 'Wait for the input conversion to finish before deleting this model.', 423
+					note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+					return 'Wait for the input conversion to finish before deleting this model.' + note, 423
 				model_metadata = _get_model_metadata(owner, objectName)
 				old_viewers = model_metadata.get("viewers")
 				if old_viewers is not None:
