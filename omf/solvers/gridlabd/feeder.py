@@ -61,7 +61,7 @@ def write(inTree):
 	outside the GLM forms that _dictToString checks. '''
 	output = ''
 	for key in inTree:
-		output += _dictToString(inTree[key]) + '\n'
+		output += _entryText(inTree[key]) + '\n'
 	return output
 
 
@@ -78,7 +78,7 @@ def sortedWrite(inTree):
 	sortedKeys = sorted(inTree.keys(), key=int)
 	output = ''
 	for key in sortedKeys:
-		output += _dictToString(inTree[key]) + '\n'
+		output += _entryText(inTree[key]) + '\n'
 	return output
 
 
@@ -175,8 +175,14 @@ def checkIncludedFiles(tree, directory):
 		path = root / name
 		if not path.is_file():
 			continue
-		text = path.read_text(errors='replace')
+		# Read the line ends as they are: GridLAB-D does not treat a lone carriage return as one.
+		with open(path, errors='replace', newline='') as handle:
+			text = handle.read()
 		label = f'included file {name!r}'
+		if _LINE_BREAKS.search(text.replace('\r\n', '\n')):
+			_refuse(label, 'it holds a control character or a line break other than a newline, where GridLAB-D and OMF would '
+				'see different lines')
+		_checkLines(label, text)
 		# GridLAB-D acts on a macro at the start of any line, so check the raw lines as well as the parsed statements.
 		for line in text.splitlines():
 			stripped = line.strip()
@@ -788,6 +794,14 @@ _DOUBLE_QUOTED = re.compile(r'"[^"\n]*"')
 _ENDS_STATEMENT = re.compile(r'[";{}]')
 # Control characters (a line break starts a new statement or macro), backslashes and the $ of ${...}. Tabs are fine.
 _UNSAFE_CHARACTERS = re.compile(r'[\x00-\x08\x0a-\x1f\x7f\\$]')
+# GridLAB-D reads a GLM, and each file it includes, in pieces of at most 10239 bytes and handles each piece as a line of its
+# own: it acts on a piece that starts with # as a macro, and a // comment ends with its piece. A long line without # or //,
+# such as a large schedule's rules, reads the same in pieces. The longest line in the GLMs OMF ships is under 4000 bytes.
+_MAX_LINE_BYTES = 10000
+# Characters other than the newline at which OMF's reader of an included file (str.splitlines) ends a line, and the NUL at
+# which GridLAB-D's copy of a line ends. GridLAB-D ends a line only at a newline, so the two readers would disagree about
+# where a // comment ends. A carriage return just before a newline is fine.
+_LINE_BREAKS = re.compile('[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]')
 _FILE_PROPERTY = re.compile(r'file|path|dir|folder', re.I)
 # The modules OMF's feeders and models load. GridLAB-D also ships modules that reach databases, MATLAB or other programs.
 _MODULES = frozenset({'assert', 'climate', 'commercial', 'generators', 'gismo', 'market', 'powerflow', 'reliability',
@@ -920,6 +934,23 @@ def _checkPath(inDict, key, text, typed=False):
 	if typed and ':' in text and text.replace('"', '').split(':')[0].strip() != 'file':
 		_refuse(inDict, f'{key} {_brief(text)} starts with an output type other than file:; OMF lets tape objects write '
 			'and read only plain files')
+
+
+def _checkLines(entry, text):
+	''' Refuse a line longer than _MAX_LINE_BYTES that holds # or //, which GridLAB-D would read in pieces as if each were a
+	line of its own. '''
+	for line in text.split('\n'):
+		size = len(line.encode('utf-8', 'replace'))
+		if size > _MAX_LINE_BYTES and ('#' in line or '//' in line):
+			_refuse(entry, f'its line {_brief(line.strip())} is {size} bytes long and holds # or //. GridLAB-D reads a long line '
+				f'in pieces, so a line that holds # or // may be at most {_MAX_LINE_BYTES} bytes long')
+
+
+def _entryText(inDict):
+	''' The GLM text of one tree entry, with _checkLines applied to it. '''
+	text = _dictToString(inDict)
+	_checkLines(inDict, text)
+	return text
 
 
 def _checkKey(inDict, key):

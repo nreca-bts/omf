@@ -268,16 +268,36 @@ class GlmWriterSafetyTests(unittest.TestCase):
             self.assertRefused({'1': _node(groupid=value)}, "named 'n1'.*groupid .* backtick")
         self.assertRefused({'1': {'object': 'recorder', 'name': 'r1', 'file': '`x.csv`'}}, "named 'r1'.*file .* backtick")
 
+    def test_long_lines_with_a_macro_sign_or_comment_are_refused(self):
+        # GridLAB-D reads a line in pieces of at most 10239 bytes and handles each piece as a line of its own.
+        for extra in ({'groupid': 'a' * 10000 + '#'}, {'groupid': '#' + 'a' * 10000}, {'groupid': 'a' * 10000 + '//b'},
+                      {'k' * 10000: '#'}, {'comment': '// ' + 'a' * 10000}):
+            self.assertRefused({'1': _node(**extra)}, "named 'n1'.* bytes long and holds # or //")
+        self.assertRefused({'1': {'omftype': '#set', 'argument': 'dateformat=' + 'a' * 10000 + '#'}}, 'bytes long')
+        # Shorter lines, and long lines without # or //, such as a large schedule's rules, read the same in pieces.
+        self.assertIn('\tgroupid a#b;', feeder.sortedWrite({'1': _node(groupid='a#b')}))
+        self.assertIn('\tgroupid ' + 'a' * 9980 + '#;', feeder.sortedWrite({'1': _node(groupid='a' * 9980 + '#')}))
+        rules = ' '.join(['* * * * * 1;'] * 1000)
+        self.assertIn(rules, feeder.sortedWrite({'1': {'object': 'schedule', 'name': 's', 'cron': rules}}))
+
     def test_included_files_are_checked_before_a_run(self):
         tree = {'1': {'omftype': '#include', 'argument': '"inc.glm"'}, '2': _node()}
         good = '#set relax_naming_rules=1\nschedule s {\n* * * * * 1;\n}\nclass player {\n\tdouble value;\n};\n'
         with tempfile.TemporaryDirectory() as folder:
             feeder.writeAttachments(folder, {'inc.glm': good}, tree)
+            # Windows line ends are fine.
+            feeder.writeAttachments(folder, {'inc.glm': good.replace('\n', '\r\n')}, tree)
             for text, pattern in (('#system true\n', "the line '#system true'"),
                                   ('script on_init true;\n', "omftype 'script'"),
                                   ('object node { name n2; groupid a\\; };\n', 'backslash'),
                                   ('object node { name ${HOME}; };\n', r'\$'),
                                   ('object node { name n2; groupid `a`; };\n', 'backtick'),
+                                  # GridLAB-D ends a line only at a newline; OMF's reader also at these.
+                                  ('// a\rb\n', 'control character or a line break'),
+                                  ('// a\x0cb\n', 'control character or a line break'),
+                                  ('// a\x1eb\n', 'control character or a line break'),
+                                  ('object node { name n2; groupid a\x00b; };\n', 'control character'),
+                                  ('object node { name n2; groupid ' + 'a' * 10000 + '; }; // x\n', 'bytes long'),
                                   ('object node { name n2; groupid "a; b"; };\n', 'quotes'),
                                   ("object node { name n2; groupid 'a'; };\n", 'quotes'),
                                   ('#include "../x.glm"\n', '#include'),
