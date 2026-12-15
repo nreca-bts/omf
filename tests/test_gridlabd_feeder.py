@@ -208,6 +208,65 @@ class GlmWriterSafetyTests(unittest.TestCase):
         self.assertRefused({'1': {'module': 'powerflow', 'NR_matrix_file': '/tmp/m.txt'}}, 'NR_matrix_file')
         for name in ('x.csv', 'sub/x.csv', '"climate.tmy2"', 'trip37 xVoltDump.csv', 'Regulator_r(a:b).csv'):
             self.assertIn(name, feeder.sortedWrite({'1': {'object': 'recorder', 'file': name}}))
+        # GridLAB-D reads (condition) ? name : name as a choice between the two names.
+        for name in ('(1) ? x.csv : y.csv', 'x?.csv'):
+            self.assertRefused({'1': {'object': 'recorder', 'name': 'r1', 'file': name}}, r"named 'r1'.*file.*holds \?")
+        # Properties that name a file without saying so in their names.
+        for kind, key in (('violation_recorder', 'summary'), ('evcharger', 'demand_profile'),
+                          ('windturb_dg', 'power_curve_csv')):
+            for name in ('/tmp/x.csv', '../x.csv'):
+                self.assertRefused({'1': {'object': kind, 'name': 'o1', key: name}}, f"named 'o1'.*{key}.*outside")
+            self.assertIn(f'\t{key} x.csv;', feeder.sortedWrite({'1': {'object': kind, key: 'x.csv'}}))
+
+    def test_module_blocks_change_only_simulation_settings(self):
+        # GridLAB-D hands every name and value in a module block to the module, and some settings name a library.
+        for module, key in (('powerflow', 'lu_solver'), ('powerflow', 'deltamode_extra_function'), ('powerflow', 'x'),
+                            ('tape', 'library'), ('climate', 'solver_method')):
+            self.assertRefused({'1': {'module': module, key: 'x'}}, f"module '{module}'.*'{key}' is not a {module} setting")
+        # The settings that the bundled feeders and OMF's models change, GridLAB-D's own module statements, and the
+        # circuit editor's coordinates, which the writer leaves out.
+        allowed = {'1': {'module': 'powerflow', 'solver_method': 'NR', 'NR_iteration_limit': '50',
+                         'convergence_error_handling': '1', 'default_maximum_voltage_error': '1e-6',
+                         'line_capacitance': 'true', 'line_limits': 'false', 'maximum_voltage_error': '1e-6',
+                         'NR_matrix_file': 'm.txt'},
+                   '2': {'module': 'reliability', 'maximum_event_length': '18000', 'report_event_log': 'false'},
+                   '3': {'module': 'residential', 'implicit_enduses': 'NONE', 'major': '4', 'minor': '0'},
+                   '4': {'module': 'tape', 'latitude': '1', 'longitude': '2'}}
+        self.assertEqual(feeder.sortedWrite(allowed), (
+            'module powerflow {\n\tsolver_method NR;\n\tNR_iteration_limit 50;\n\tconvergence_error_handling 1;\n'
+            '\tdefault_maximum_voltage_error 1e-6;\n\tline_capacitance true;\n\tline_limits false;\n'
+            '\tmaximum_voltage_error 1e-6;\n\tNR_matrix_file m.txt;\n};\n\n'
+            'module reliability {\n\tmaximum_event_length 18000;\n\treport_event_log false;\n};\n\n'
+            'module residential {\n\timplicit_enduses NONE;\n\tmajor 4;\n\tminor 0;\n};\n\n'
+            'module tape {\n};\n\n'))
+
+    def test_tape_objects_write_only_plain_files(self):
+        # A tape object's mode, or the type before a collector's file name, picks a library; plot starts gnuplot.
+        for kind in ('recorder', 'tape.recorder', 'recorder:3', 'player', 'shaper', 'histogram', 'multi_recorder'):
+            for mode in ('plot', '"plot"', 'memory', '(1) ? plot : file', ''):
+                self.assertRefused({'1': {'object': kind, 'name': 'r1', 'mode': mode}}, "named 'r1'.*mode .* is not file")
+        self.assertRefused({'1': dict(_node(), recorder={'omfEmbeddedConfigObject': 'x object recorder', 'mode': 'plot'})},
+                           'mode .* is not file')
+        for kind in ('collector', 'multi_recorder'):
+            for name in ('plot:x.csv', '"plot":x.csv', ' plot :x.csv', 'memory:x.csv', ':x.csv'):
+                self.assertRefused({'1': {'object': kind, 'name': 'c1', 'file': name}}, "named 'c1'.*file.*output type")
+        allowed = {'1': {'object': 'recorder', 'mode': 'file', 'file': 'a:b.csv'},
+                   '2': {'object': 'player', 'mode': '"file"', 'file': 'p.player'},
+                   '3': {'object': 'collector', 'file': 'file:c.csv'}, '4': {'object': 'collector', 'file': 'c.csv'},
+                   '5': {'object': 'voltdump', 'mode': 'rect'}, '6': {'object': 'currdump', 'mode': 'polar'},
+                   '7': {'object': '!CMD', 'mode': 'snap'}}
+        self.assertEqual(feeder.sortedWrite(allowed), (
+            'object recorder {\n\tmode file;\n\tfile a:b.csv;\n};\n\n'
+            'object player {\n\tmode "file";\n\tfile p.player;\n};\n\n'
+            'object collector {\n\tfile file:c.csv;\n};\n\nobject collector {\n\tfile c.csv;\n};\n\n'
+            'object voltdump {\n\tmode rect;\n};\n\nobject currdump {\n\tmode polar;\n};\n\n'
+            'object !CMD {\n\tmode snap;\n};\n\n'))
+
+    def test_values_that_gridlabd_expands_are_refused(self):
+        # GridLAB-D replaces {name} between backticks with a global or property and drops the backticks.
+        for value in ('`x`', 'a`b'):
+            self.assertRefused({'1': _node(groupid=value)}, "named 'n1'.*groupid .* backtick")
+        self.assertRefused({'1': {'object': 'recorder', 'name': 'r1', 'file': '`x.csv`'}}, "named 'r1'.*file .* backtick")
 
     def test_included_files_are_checked_before_a_run(self):
         tree = {'1': {'omftype': '#include', 'argument': '"inc.glm"'}, '2': _node()}
@@ -218,6 +277,7 @@ class GlmWriterSafetyTests(unittest.TestCase):
                                   ('script on_init true;\n', "omftype 'script'"),
                                   ('object node { name n2; groupid a\\; };\n', 'backslash'),
                                   ('object node { name ${HOME}; };\n', r'\$'),
+                                  ('object node { name n2; groupid `a`; };\n', 'backtick'),
                                   ('object node { name n2; groupid "a; b"; };\n', 'quotes'),
                                   ("object node { name n2; groupid 'a'; };\n", 'quotes'),
                                   ('#include "../x.glm"\n', '#include'),

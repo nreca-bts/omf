@@ -186,8 +186,8 @@ def checkIncludedFiles(tree, directory):
 				# OMF's reader treats quotes differently from GridLAB-D's, which could see statements that OMF's does not.
 				_refuse(label, 'it holds quotes outside #include; an included file may hold only schedules and other '
 					'statements without them')
-		if '$' in text or '\\' in text:
-			_refuse(label, 'it holds $ or a backslash, which GridLAB-D would expand')
+		if '$' in text or '\\' in text or '`' in text:
+			_refuse(label, 'it holds $, a backslash or a backtick, which GridLAB-D would expand')
 		try:
 			included = parse(text, False)
 		except Exception as error:
@@ -806,6 +806,42 @@ _FILE_GLOBALS = frozenset({'savefile'})
 _FORMAT_GLOBALS = frozenset({'complex_format', 'double_format'})
 # Properties that configure gnuplot, which the tape module can start.
 _PROGRAM_PROPERTIES = frozenset({'gnuplot_path', 'plotcommands'})
+# Properties that name a file although their names do not say so: violation_recorder's summary, evcharger's demand_profile
+# and windturb_dg's power_curve_csv.
+_FILE_NAMED_PROPERTIES = frozenset({'summary', 'demand_profile', 'power_curve_csv'})
+# Tape classes whose mode picks the tape library that handles their file, and those whose file can start with the name of
+# that library and a colon, as in file:volts.csv. GridLAB-D installs the file and plot libraries, and plot starts gnuplot.
+_TAPE_MODE_CLASSES = frozenset({'histogram', 'multi_recorder', 'player', 'recorder', 'shaper'})
+_TAPE_TYPE_CLASSES = frozenset({'collector', 'multi_recorder'})
+# The settings a module block may change: those each module defines in GridLAB-D 4.0 or 6, the module statements major, minor
+# and class, and convergence_error_handling, which a bundled feeder sets. Left out are the settings that name a solver library
+# or a function (powerflow's lu_solver and deltamode_extra_function) or a program (tape's gnuplot_path). NR_matrix_file gets
+# the file-name check; market_price_name and rootnode name an object.
+_MODULE_STATEMENTS = frozenset({'class', 'major', 'minor'})
+_MODULE_SETTINGS = {
+	'commercial': frozenset({'warn_control', 'warn_high_temp', 'warn_low_temp'}),
+	'generators': frozenset({'all_generator_delta', 'default_line_voltage', 'default_temperature_value', 'deltamode_timestep',
+		'enable_subsecond_models'}),
+	'market': frozenset({'bid_offset'}),
+	'powerflow': frozenset({'NR_admit_change', 'NR_deltamode_iteration_limit', 'NR_island_failure_handled',
+		'NR_iteration_limit', 'NR_matrix_file', 'NR_matrix_output_interval', 'NR_matrix_output_references',
+		'NR_matrix_output_rhs', 'NR_solver_algorithm', 'NR_superLU_procs', 'all_frequency_measure_default',
+		'all_powerflow_delta', 'convergence_error_handling', 'current_frequency', 'default_maximum_power_error',
+		'default_maximum_voltage_error', 'default_resistance', 'delta_initialize_iterations', 'deltamode_timestep',
+		'enable_frequency_dependence', 'enable_impedance_conversion', 'enable_inrush', 'enable_mesh_fault_current',
+		'enable_subsecond_models', 'fault_impedance', 'geographic_degree', 'ground_impedance', 'inrush_integration',
+		'line_capacitance', 'line_limits', 'low_voltage_impedance_level', 'market_price_name', 'master_frequency_update',
+		'maximum_voltage_error', 'nominal_frequency', 'primary_voltage_ratio', 'require_voltage_control', 'rootnode',
+		'show_matrix_values', 'solver_method', 'warning_overfrequency', 'warning_overvoltage', 'warning_underfrequency',
+		'warning_undervoltage', 'warning_voltageangle'}),
+	'reliability': frozenset({'deltamode_timestep', 'enable_subsecond_models', 'maximum_event_length', 'report_event_log'}),
+	'residential': frozenset({'ANSI_voltage_check', 'all_residential_delta', 'aux_cutin_temperature', 'default_etp_iterations',
+		'default_grid_frequency', 'default_horizontal_solar', 'default_humidity', 'default_line_current',
+		'default_line_voltage', 'default_outdoor_temperature', 'default_solar', 'deltamode_timestep',
+		'enable_subsecond_models', 'house_high_temperature_warning', 'house_low_temperature_warning',
+		'implicit_enduse_source', 'implicit_enduses', 'system_dwell_time', 'thermostat_control_warning'}),
+	'tape': frozenset({'csv_data_only', 'csv_keep_clean', 'delta_mode_needed', 'flush_interval'}),
+}
 # Property types a class block may declare. GridLAB-D compiles and runs a class block that holds code.
 _CLASS_TYPES = frozenset({'bool', 'char8', 'char32', 'char256', 'char1024', 'complex', 'double', 'enduse', 'int16', 'int32',
 	'int64', 'loadshape', 'object', 'randomvar', 'timestamp'})
@@ -843,24 +879,47 @@ def _entryKind(inDict):
 	return 'class player' if inDict.get('class') == 'player' else None
 
 
+def _className(inDict):
+	''' The class of an object or embedded object entry, without its module, object id or quotes, or None. '''
+	if isinstance(inDict.get('object'), str):
+		kind = inDict['object']
+	elif isinstance(inDict.get('omfEmbeddedConfigObject'), str) and inDict['omfEmbeddedConfigObject'].split():
+		kind = inDict['omfEmbeddedConfigObject'].split()[-1]
+	else:
+		return None
+	return kind.strip('"').lstrip('!').split(':')[0].rsplit('.', 1)[-1]
+
+
 def _checkValue(inDict, key, value):
-	''' Refuse a property value that could end its statement, start a macro or name a file outside the run's folder. '''
+	''' Refuse a property value that could end its statement, start a macro, change as GridLAB-D reads it, name a file
+	outside the run's folder or make the tape module load a library other than its file library. '''
 	text = str(value)
 	if _UNSAFE_CHARACTERS.search(text):
 		_refuse(inDict, f'{key} holds a line break, control character, backslash or $')
+	if '`' in text:
+		_refuse(inDict, f'{key} {_brief(text)} holds a backtick; GridLAB-D would expand the text between backticks')
 	if _ENDS_STATEMENT.search(_DOUBLE_QUOTED.sub('', text) if '"' in text else text):
 		_refuse(inDict, f'{key} {_brief(text)} could end its statement; only text in matching double quotes may hold ; {{ or }}')
-	if _FILE_PROPERTY.search(key):
-		_checkPath(inDict, key, text)
+	kind = _className(inDict)
+	if key == 'mode' and kind in _TAPE_MODE_CLASSES and text.replace('"', '').strip() != 'file':
+		_refuse(inDict, f'mode {_brief(text)} is not file; OMF lets tape objects write and read only plain files')
+	if _FILE_PROPERTY.search(key) or key in _FILE_NAMED_PROPERTIES:
+		_checkPath(inDict, key, text, kind in _TAPE_TYPE_CLASSES)
 
 
-def _checkPath(inDict, key, text):
-	''' Refuse a file name that leaves the run's folder. GridLAB-D drops quotes inside a value, and a tape file name can
-	start with a type and a colon, as in plot:volts.csv. Subfolders are fine. '''
+def _checkPath(inDict, key, text, typed=False):
+	''' Refuse a file name that leaves the run's folder. GridLAB-D drops quotes inside a value, and the value can be a
+	choice between two names, written (condition) ? name : name. A collector's or multi_recorder's file name can start with
+	its output type and a colon, as in file:volts.csv, and only the file type is allowed. Subfolders are fine. '''
+	if '?' in text:
+		_refuse(inDict, f'{key} {_brief(text)} holds ?, which GridLAB-D reads as a choice between two values')
 	for part in text.replace('"', '').split(':'):
 		part = part.strip()
 		if part.startswith(('/', '~')) or '..' in part.split('/'):
 			_refuse(inDict, f'{key} {_brief(text)} names a file outside the run folder; use a relative name without ..')
+	if typed and ':' in text and text.replace('"', '').split(':')[0].strip() != 'file':
+		_refuse(inDict, f'{key} {_brief(text)} starts with an output type other than file:; OMF lets tape objects write '
+			'and read only plain files')
 
 
 def _checkKey(inDict, key):
@@ -887,6 +946,19 @@ def _checkGlobal(entry, argument):
 def _checkModule(entry, name):
 	if not isinstance(name, str) or name not in _MODULES:
 		_refuse(entry, f'{_brief(name)} is not a GridLAB-D module that OMF loads (' + ', '.join(sorted(_MODULES)) + ')')
+
+
+def _checkModuleSettings(inDict):
+	''' Allow a module block to change only the settings in _MODULE_SETTINGS. GridLAB-D passes any other name and value in a
+	module block to the module, and some of its settings name a library or function that the module loads or calls. '''
+	name = inDict['module']
+	allowed = _MODULE_SETTINGS.get(name, frozenset()) | _MODULE_STATEMENTS
+	for key, value in inDict.items():
+		if key in ('module', 'latitude', 'longitude', 'comment') or type(value) is dict or key in allowed:
+			continue
+		_refuse(inDict, f'{_brief(key)} is not a {name} setting that OMF lets a feeder change. A module block may change the '
+			'simulation settings of the module, such as numbers, flags and solver_method, but not settings that name a library, '
+			'function or program')
 
 
 def _checkIncludeName(entry, name):
@@ -1000,7 +1072,9 @@ def _dictToString(inDict):
 	elif 'module' in inDict:
 		_checkModule(inDict, inDict['module'])
 		# GridLAB-D stops on a module block that holds latitude or longitude, which the circuit editor gives module entries.
-		return 'module ' + inDict['module'] + ' {\n' + _gatherKeyValues({k: v for k, v in inDict.items() if k not in ('latitude', 'longitude')}, 'module') + '};\n'
+		body = _gatherKeyValues({k: v for k, v in inDict.items() if k not in ('latitude', 'longitude')}, 'module')
+		_checkModuleSettings(inDict)
+		return 'module ' + inDict['module'] + ' {\n' + body + '};\n'
 	elif 'clock' in inDict:
 		## This object has known property order issues writing it out explicitly
 		clock_string = 'clock {\n'
