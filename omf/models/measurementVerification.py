@@ -490,6 +490,14 @@ def predictTowt(model, index, temperature):
 	return X @ model['beta']
 
 
+def _flagExtremes(usage, unit, warnings):
+	''' CalTRACK 2.3.6: flag baseline use more than three interquartile ranges above the median for review. '''
+	q1, median, q3 = np.percentile(usage, [25, 50, 75])
+	extreme = int((usage > median + 3 * (q3 - q1)).sum())
+	if extreme:
+		warnings.append(f'{extreme} baseline {unit} use more than the median plus three interquartile ranges. Review them (CalTRACK 2.3.6).')
+
+
 def _baselineWindow(p):
 	''' CalTRACK 3.1.3: the 365 days immediately before the intervention, within the entered baseline. '''
 	start = max(p['baselineStart'], p['baselineEnd'] - pd.Timedelta(days=BASELINE_DAYS - 1))
@@ -521,10 +529,7 @@ def _runDaily(p, meter, meterResolution, temperature, temperatureResolution, war
 	used = base[valid]
 	residualSeries = (base['usage'] - frame.loc[start:end, 'fitted']).to_numpy()
 	fit = fitStatistics(used['usage'], frame.loc[used.index, 'fitted'], model['c'], residualSeries)
-	q1, median, q3 = np.percentile(used['usage'], [25, 50, 75])
-	extreme = int((used['usage'] > median + 3 * (q3 - q1)).sum())
-	if extreme:
-		warnings.append(f'{extreme} baseline days use more than the median plus three interquartile ranges. Review them (CalTRACK 2.3.6).')
+	_flagExtremes(used['usage'], 'days', warnings)
 	description = {'intercept_only': 'Intercept only', 'hdd_only': 'Heating degree days (HDD) only',
 		'cdd_only': 'Cooling degree days (CDD) only', 'hdd_cdd': 'Heating and cooling degree days (HDD + CDD)'}[model['type']]
 	labels = {'intercept': 'Base load (kWh/day)', 'beta_hdd': 'Heating slope (kWh per HDD)', 'beta_cdd': 'Cooling slope (kWh per CDD)'}
@@ -566,6 +571,7 @@ def _runHourly(p, meter, meterResolution, temperature, temperatureResolution, wa
 		raise ValueError(f'The baseline has data for 90% or fewer of the hours in {names}. The CalTRACK hourly method needs more '
 			'than 90% of the hours in each reporting month and the months on either side, within the 365 days before the '
 			'reporting period (CalTRACK 2.2.1.2).')
+	_flagExtremes(frame.loc[inBaseline, 'usage'].dropna(), 'hours', warnings)
 	frame['fitted'] = np.nan
 	ssRes = dfTotal = 0.0
 	monthly = []

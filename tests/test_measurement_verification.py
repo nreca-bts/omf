@@ -258,6 +258,17 @@ class HourlyMethodTests(unittest.TestCase):
         _, out = self.run_hourly(hours, T, actual, reportingStart='2023-07-01', reportingEnd='2023-08-31')
         self.assertEqual([m['month'] for m in out['model']['months']], ['Jul', 'Aug'])
 
+    def test_extreme_hourly_readings_are_flagged(self):
+        hours, T, _, actual = hourly_data()
+        _, out = self.run_hourly(hours, T, actual)
+        self.assertFalse(any('interquartile' in warning for warning in out['warnings']))
+        actual = actual.copy()
+        actual[[100, 2000, 5000]] = 500.0  # Baseline hours far above the rest: CalTRACK 2.3.6.
+        actual[9000] = 500.0  # A reporting hour is not part of the baseline check.
+        _, out = self.run_hourly(hours, T, actual)
+        self.assertIn('3 baseline hours use more than the median plus three interquartile ranges. Review them (CalTRACK 2.3.6).',
+                      out['warnings'])
+
     def test_hourly_method_needs_hourly_data(self):
         study = StudyFolder(self)
         study.daily()

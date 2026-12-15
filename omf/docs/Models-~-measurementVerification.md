@@ -28,7 +28,7 @@ This is a **screening M&V estimate**, not a settlement-grade M&V report. Read [L
 * Each hour of the week is marked occupied or unoccupied from a weighted fit on heating and cooling degree hours at 50 °F and 65 °F: an hour is occupied if that fit underpredicts more than 65% of its baseline hours (3.8).
 * Temperature bins have endpoints at 30, 45, 55, 65, 75 and 90 °F. Bins with fewer than 20 hours are merged (3.9). The model fits 168 hour-of-week terms and the bin terms by weighted least squares, separately for occupied and unoccupied hours when both occur (3.10, 3.11).
 
-Both methods flag duplicate readings with different values, negative readings and readings above the median plus three times the interquartile range (2.3.2.1, 2.3.5, 2.3.6). Flags appear as warnings. The run does not drop the flagged readings.
+Both methods flag duplicate readings with different values, negative readings and baseline readings (days for the daily method, hours for the hourly method) above the median plus three times the interquartile range (2.3.2.1, 2.3.5, 2.3.6). Flags appear as warnings. The run does not drop the flagged readings.
 
 ### Outputs
 
