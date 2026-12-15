@@ -83,9 +83,11 @@ _BUS_NAME = re.compile(r'[^\s"\'\[\]=.,!()]+')
 _NEW_LOAD = 'omf_largeload'
 _CIRCUIT_FILE = 'largeLoadCircuit.dss'
 _UNSOLVED = 'The feeder does not solve in OpenDSS without the added load. Check it in the circuit editor.'
-# Most load points an hourly shape checks at each size. Each point is one OpenDSS solve per size tested, so this bounds an
-# hourly run to this many times the solves of a flat one. A longer frontier, such as that of a facility that sheds load as
-# feeder load rises, is merged into this many points (see _boundHours).
+# Most frontier load points an hourly shape's search checks at each size. Each point is one OpenDSS solve per size tested,
+# so this bounds the search to this many times the solves of a flat one. A longer frontier, such as that of a facility that
+# sheds load as feeder load rises, is merged into this many points (see _boundHours). The all-hours check (_verifyLimit)
+# solves every hour of the shape in each of up to _MAX_ROUNDS checks and adds the hours that fail as more load points,
+# beyond this bound.
 _MAX_HOURS = 50
 # Most all-hours checks of the candidate bus's limit with an hourly shape. Each check that fails adds its failing hours as
 # load points and searches again below the limit; a limit not checked within this many rounds is reported as not verified.

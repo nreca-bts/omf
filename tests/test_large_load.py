@@ -302,6 +302,11 @@ class DistributionTests(unittest.TestCase):
             lines = Path(path, 'largeLoadBuses.csv').read_text().splitlines()
             Path(path, 'allOutputData.json').write_text(json.dumps(out))
             page = lifecycle.renderTemplate(str(path))
+            old = copy.deepcopy(out)
+            for key in ('hoursChecked', 'frontierHours', 'hoursDominated', 'hoursMerged', 'mergedPoints', 'mergeExcess', 'maxHoursChecked', 'verification'):
+                del old['distribution'][key]
+            Path(path, 'allOutputData.json').write_text(json.dumps(old))
+            oldPage = lifecycle.renderTemplate(str(path))
         result = out['distribution']
         # At bus 675 every hour of the example file passes at the limit the two frontier hours give.
         check = result['verification']
@@ -311,6 +316,9 @@ class DistributionTests(unittest.TestCase):
         # The other buses' limits are not.
         self.assertIn('Each bus is searched with the same 2 load point(s) as the candidate bus, and these limits are not checked in every hour.', page)
         self.assertIn('so a limit here can be too high', page)
+        # A study saved before hoursChecked and the all-hours check still renders the table of limits.
+        self.assertIn('Each bus is searched with the same 2 load point(s) as the candidate bus, and these limits are not checked in every hour.', oldPage)
+        self.assertIn('Limit at every primary bus', oldPage)
         buses = {row['bus']: row for row in result['allBuses']}
         self.assertNotIn('634', buses)  # 480 V
         self.assertNotIn('sourcebus', buses)  # 115 kV
@@ -362,6 +370,15 @@ class DistributionTests(unittest.TestCase):
                 del row['covers']
             Path(path, 'allOutputData.json').write_text(json.dumps(old))
             oldPage = lifecycle.renderTemplate(str(path))
+            # Hours an all-hours check adds are counted once, apart from the merged frontier's points.
+            withAdded = copy.deepcopy(out)
+            d = withAdded['distribution']
+            for hour in (100, 200):
+                d['hours'].append(dict(d['hours'][0], hour=hour, covers=1, added=1))
+                d['verification']['added'].append(dict(hour=hour, round=1, mw=d['limitMW'], feeder=1.0, facility=0.5, sameLoads=1, text='Undervoltage at bus 675'))
+            d['hoursChecked'] += 2
+            Path(path, 'allOutputData.json').write_text(json.dumps(withAdded))
+            addedPage = lifecycle.renderTemplate(str(path))
         # Each size solves each checked point once, plus one no-load pass: at most 50 solves per size. The all-hours
         # check solves through _Feeder.solveHours instead, and at bus 675 it finds no hour that fails at the limit.
         self.assertEqual((result['frontierHours'], result['hoursDominated']), (8633, 127))
@@ -397,6 +414,14 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('Distribution screen', oldPage)
         self.assertNotIn('The frontier has', oldPage)
         self.assertIn('The limit was not checked in every hour of the shape.', oldPage)
+        checked, merged = result['hoursChecked'], result['mergedPoints']
+        self.assertIn(f"{checked} load points checked at each size, standing for the 8633 hours", addedPage)
+        self.assertIn(', and 2 more that the all-hours check added.', addedPage)
+        if checked - merged > 2:
+            self.assertIn(f'{checked - merged} points are single frontier hours', addedPage)
+        else:
+            self.assertIn('The feeder peak hour and the facility peak hour are checked as they are.', addedPage)
+        self.assertIn('added by all-hours check 1', addedPage)
 
     def test_frontier_of_at_most_50_hours_is_checked_as_it_is(self):
         rows = [(1 + i, 100 - i) for i in range(50)] + [(1, 1)] * 10
