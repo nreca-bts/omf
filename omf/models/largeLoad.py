@@ -59,8 +59,10 @@ _DEFAULTS = {
 	'loadShapeFileName': 'data-center-and-feeder-hourly.csv',
 	'loadShapeDataFileName': 'input_loadShape.csv',
 	# Check the candidate bus's limit in every hour of an hourly shape (see _verifyLimit). On a large feeder this can take
-	# far longer than the search: about 46 minutes for each all-hours check on the IEEE 8500 node feeder, against 14
-	# seconds for the search (Models-~-largeLoad.md, Run time), so it can be turned off.
+	# far longer than the search: on the IEEE 8500 node feeder, which has a relay and so is compiled for every hour, about
+	# 314 ms for each hour that solves, or 46 minutes for each all-hours check, against 14 seconds for the search. That
+	# feeder also does not solve in most hours of the example file, which stops the check (Models-~-largeLoad.md, Run
+	# time). So it can be turned off.
 	'verifyHours': 'yes',
 	'runTransmission': 'yes',
 	'transmissionCaseFileName': 'case9.m',
@@ -638,9 +640,12 @@ def _everyHour(feeder, connection, settings, levels, existing, noLoad, mw):
 	need = sorted({multiplier for multiplier, _ in found} - set(noLoad))
 	for multiplier, measured in zip(need, feeder.solveHours(connection, [(0, multiplier) for multiplier in need], pf)):
 		if measured is None:
-			# Had this hour been a load point, the search's pass with no added load would stop the same way.
+			# Had this hour been a load point, the search's pass with no added load would stop the same way. Say how to run
+			# without the all-hours check, which can reach this only after solving every hour.
 			hour = min(levels[key][0] for key in found if key[0] == multiplier)
-			raise ValueError(f'The feeder does not solve in OpenDSS without the added load in hour {hour}.')
+			raise ValueError(f'The feeder does not solve in OpenDSS without the added load in hour {hour}, an hour that the '
+				'all-hours check solves. Check the feeder at that hour\'s load in the circuit editor, or turn off Check the '
+				'limit in every hour.')
 		noLoad[multiplier] = feeder.violations(measured)
 	failing = {}
 	for key, violations in found.items():

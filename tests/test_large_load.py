@@ -619,6 +619,34 @@ class AllHoursCheckTests(unittest.TestCase):
         self.assertIn('&lt;b&gt;added&lt;/b&gt;', page)
         self.assertNotIn('<i>check</i>', page)
         self.assertIn('&lt;i&gt;check&lt;/i&gt;', page)
+        # Sizes below the limit were tested at the load points only. The search does not always test one step below it.
+        self.assertIn('Sizes below the limit were tested only at the load points, not in every hour.', page)
+        self.assertNotIn('The size one step below the limit passes', page)
+        # A limit of zero adds no load, so no all-hours check runs (rounds 0), and the page does not say it was solved.
+        out = copy.deepcopy(self.out)
+        out['distribution']['limitMW'] = 0.0
+        out['distribution']['verification'].update(rounds=0, added=[], solves=0, limitBeforeMW=0.0)
+        page = self.page(out)
+        self.assertIn('A limit of zero adds no load, so it adds no new violation in any hour, and no all-hours check was needed.', page)
+        self.assertNotIn('The limit was solved in every hour', page)
+        self.assertNotIn('Sizes below the limit were tested', page)
+
+    def test_hour_that_does_not_solve_without_the_added_load_stops_the_run(self):
+        # Row 3 fails at the search's limit, so the all-hours check solves it again with no added load. Where that does not
+        # solve either, the hour cannot be screened: the run stops, names the hour and says how to run without the check,
+        # as the IEEE 8500 node feeder does at light load (Models-~-largeLoad.md, All-hours check).
+        target = self.rows[2][0]
+        self.assertEqual([multiplier for multiplier, _ in self.rows].count(target), 1)
+        original = model._Feeder.solveHours
+
+        def solveHours(feeder, connection, levels, pf):
+            results = original(feeder, connection, levels, pf)
+            return [None if kw == 0 and multiplier == target else result for (kw, multiplier), result in zip(levels, results)]
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(model._Feeder, 'solveHours', solveHours):
+            with self.assertRaisesRegex(ValueError, r'^The feeder does not solve in OpenDSS without the added load in hour 3, an '
+                    r'hour that the all-hours check solves\. .* or turn off Check the limit in every hour\.$'):
+                study(folder, self.text, **self.inputs)
 
     def test_limit_not_checked_within_the_round_cap(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(model, '_MAX_ROUNDS', 1):
