@@ -196,10 +196,13 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual((result['binding']['check'], result['binding']['element']), ('Undervoltage', '611'))
         self.assertEqual((result['phases'], result['connection']), (1, 'wye'))
         self.assertTrue(result['fits'])
-        below, _, _ = ieee13(1000 * result['limitMW'], bus='611')
-        above, _, _ = ieee13(1000 * result['failMW'], bus='611')
-        self.assertGreaterEqual(below['611.3'], 0.95)
-        self.assertLess(above['611.3'], 0.95)
+        epsilon = result['resolutionMW']
+        for mw in (result['limitMW'] - epsilon, result['limitMW']):
+            with self.subTest(mw=mw):
+                self.assertGreaterEqual(ieee13(1000 * mw, bus='611')[0]['611.3'], 0.95)
+        for mw in (result['failMW'], result['limitMW'] + epsilon):
+            with self.subTest(mw=mw):
+                self.assertLess(ieee13(1000 * mw, bus='611')[0]['611.3'], 0.95)
 
     def test_line_ampacity_binding(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -217,10 +220,16 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(result['ratedLines'], ['692675'])
         self.assertEqual((result['binding']['check'], result['binding']['element']), ('Line', '692675'))
         edit = ['edit line.692675 normamps=240']
-        _, _, below = ieee13(1000 * result['limitMW'], edits=edit)
-        _, _, above = ieee13(1000 * result['failMW'], edits=edit)
-        self.assertLessEqual(below['692675'], 100)
-        self.assertGreater(above['692675'], 100)
+        # The line first overloads near 0.225 MW. A reg1 tap step near 0.234 MW lowers its current below the rating
+        # again for a few kW, so plain bisection reported about 0.234 MW, where 0.231 MW overloads the line.
+        epsilon = result['resolutionMW']
+        self.assertLess(result['limitMW'], 0.2265)
+        for mw in (result['limitMW'] - epsilon, result['limitMW']):
+            with self.subTest(mw=mw):
+                self.assertLessEqual(ieee13(1000 * mw, edits=edit)[2]['692675'], 100)
+        for mw in (result['failMW'], result['limitMW'] + epsilon):
+            with self.subTest(mw=mw):
+                self.assertGreater(ieee13(1000 * mw, edits=edit)[2]['692675'], 100)
 
     def test_every_primary_bus_and_hourly_shape(self):
         original = model._Feeder.connection

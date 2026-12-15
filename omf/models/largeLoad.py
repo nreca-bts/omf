@@ -384,13 +384,25 @@ def _bisect(trial, maxMW, points):
 	if failed == 0:
 		return None, evaluated[0], evaluated
 	low, high = evaluated[failed - 1], evaluated[failed]
-	while high['mw'] - low['mw'] > maxMW / _RESOLUTION:
-		middle = trial((low['mw'] + high['mw']) / 2)
-		evaluated.append(middle)
-		if middle['passed']:
-			low = middle
-		else:
-			high = middle
+	step = maxMW / _RESOLUTION
+	while True:
+		while high['mw'] - low['mw'] > step:
+			middle = trial((low['mw'] + high['mw']) / 2)
+			evaluated.append(middle)
+			if middle['passed']:
+				low = middle
+			else:
+				high = middle
+		# Bisection finds a size where a violation appears, not necessarily the first. A regulator tap step can clear a
+		# violation for a narrow range of sizes, so check one step below the limit and search again below it if that fails.
+		if low['mw'] <= step:
+			break
+		below = trial(low['mw'] - step)
+		evaluated.append(below)
+		if below['passed']:
+			break
+		high = below
+		low = max((row for row in evaluated if row['passed'] and row['mw'] < below['mw']), key=lambda row: row['mw'])
 	evaluated.sort(key=lambda row: row['mw'])
 	return low, high, evaluated
 

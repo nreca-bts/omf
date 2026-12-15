@@ -102,7 +102,7 @@
 				</tbody>
 			</table>
 			<p class="note">{% if out.fits %}The requested {{mw(out.requestedMW)}} MW passes every screen that ran.{% else %}The requested {{mw(out.requestedMW)}} MW does not pass every screen that ran.{% endif %}
-				A limit is the largest size tested without a new violation. The next size tested is above it by at most 1/1000 of the largest load tested. Passing a screen identifies a candidate for detailed study, not firm capacity.</p>
+				A limit is a size with no new violation. The next size tested is above it by at most 1/1000 of the largest load tested and fails, and the size that far below it passes. Regulator tap steps can still make other sizes below the limit fail; the search does not test every size. Passing a screen identifies a candidate for detailed study, not firm capacity.</p>
 		</div>
 		{% if out.distribution %}
 		{% set d = out.distribution %}
