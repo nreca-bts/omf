@@ -36,6 +36,8 @@ The study solves a static OpenDSS circuit. It is a screen, not a protection stud
 | PCC buses | blank (the detail bus) | Buses for the current distortion check. |
 | PCC maximum demand | blank (from the load data) | One current in amps per PCC bus, separated by commas. |
 
+The feeder goes through the same checks as [feederFlexibility](Models-~-feederFlexibility.md#scope-and-checks): only object definitions with inline data, the voltage bases and the base frequency reach OpenDSS, and a feeder that uses script commands, files, user models or property names OpenDSS does not have stops the run.
+
 Studies saved before these inputs existed still run: they study every bus, use the detail bus as the PCC, take demand from the load data and use the order fields for every load.
 
 ### Protective devices and paths
