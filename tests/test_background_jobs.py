@@ -362,6 +362,20 @@ class BackgroundJobTests(unittest.TestCase):
                 self.assertFalse((self.model / 'new.omd').exists())
                 self.assertFalse((self.model / 'ZPID.txt').exists())
 
+    def test_import_refuses_a_glm_that_the_writer_would_refuse(self):
+        # The import stores nothing that runs a command when a model writes the feeder back out for GridLAB-D.
+        inputs = self.model / 'allInputData.json'
+        prior = inputs.read_text()
+        for content in (b'#system true;\nobject node {name a; phases ABC;}',
+                        b'object node {name a; phases ABC; groupid ${HOME};}'):
+            with self.subTest(content=content):
+                result = self.post('/gridlabdImport/owner', {'modelName': 'tx', 'feederNameG': 'new',
+                    'glmFile': (io.BytesIO(content), 'new.glm')})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': 'glmError'})
+                self.assertEqual(inputs.read_text(), prior)
+                self.assertFalse((self.model / 'new.omd').exists())
+
     def test_import_replaces_one_slot_and_keeps_shared_feeders(self):
         inputs = self.model / 'allInputData.json'
         inputs.write_text('{"modelType":"gridlabMulti","feederName1":"same","feederName2":"same"}')

@@ -57,25 +57,28 @@ def parse(inputStr, filePath=True):
 
 
 def write(inTree):
-	''' Turn a feeder tree object into a GLM-formatted string. '''
+	''' Turn a feeder tree object into a GLM-formatted string. Raises ValueError, naming the object and property, for anything
+	outside the GLM forms that _dictToString checks. '''
 	output = ''
 	for key in inTree:
 		output += _dictToString(inTree[key]) + '\n'
 	return output
 
 
+def checkTree(inTree):
+	''' Raise ValueError, as write would, when the tree holds anything that the GLM writer refuses, so that an import can
+	refuse a feeder before it is stored. '''
+	write(inTree)
+
+
 def sortedWrite(inTree):
-	''' Write out a GLM from a tree, and order all tree objects by their key. 
-	Sometimes Gridlab breaks if you rearrange a GLM.
+	''' Write out a GLM from a tree, and order all tree objects by their key.
+	Sometimes Gridlab breaks if you rearrange a GLM. Raises ValueError, as write does.
 	'''
 	sortedKeys = sorted(inTree.keys(), key=int)
 	output = ''
-	try:
-		for key in sortedKeys:
-			# print inTree[key]
-			output += _dictToString(inTree[key]) + '\n'
-	except ValueError:
-		raise Exception
+	for key in sortedKeys:
+		output += _dictToString(inTree[key]) + '\n'
 	return output
 
 
@@ -117,7 +120,10 @@ def resolveAmiAttachments(tree, attachments):
 
 
 def writeAttachments(directory, attachments, tree=None):
-	"""Write simulator text files. Saved map layers are structured data inside the OMD."""
+	"""Write simulator text files. Saved map layers are structured data inside the OMD.
+	An attachment may not have the name of a file that GridLAB-D reads on its own from the folder it runs in. With a tree, the
+	directory is about to run it, so also check that the directory holds no such file and check every GLM file the tree
+	#includes from it, since GridLAB-D runs that as part of the model. Raises ValueError naming the file."""
 	if tree is not None:
 		attachments = resolveAmiAttachments(tree, attachments)
 	root = Path(directory).resolve()
@@ -128,10 +134,69 @@ def writeAttachments(directory, attachments, tree=None):
 		path = (root / name).resolve()
 		if Path(name).is_absolute() or path == root or not path.is_relative_to(root):
 			raise ValueError(f'Invalid feeder attachment path: {name!r}')
+		if _ENGINE_FILE.fullmatch(path.name):
+			raise ValueError(f'Refusing feeder attachment {name!r}: GridLAB-D would read a file with that name as its own '
+				'configuration, library or table.')
 		paths[name] = path
 	for name, path in paths.items():
 		path.parent.mkdir(parents=True, exist_ok=True)
 		path.write_text(attachments[name])
+	if tree is not None:
+		checkRunFolder(root)
+		checkIncludedFiles(tree, root)
+
+
+def checkRunFolder(directory):
+	''' Raise ValueError if the folder that GridLAB-D is about to run in, or a folder in it, holds a file with the name of one
+	that GridLAB-D reads on its own, such as a gridlabd.conf whose macros GridLAB-D 4.0 runs or a module library. A model's
+	folder can hold files that its users uploaded or saved. '''
+	for folder, _, names in os.walk(directory):
+		for name in names:
+			if _ENGINE_FILE.fullmatch(name):
+				found = os.path.relpath(os.path.join(folder, name), directory)
+				raise ValueError(f'Refusing to run GridLAB-D in a folder that holds {found!r}: GridLAB-D would read a file with '
+					'that name as its own configuration, library or table. Remove it from the model.')
+
+
+def checkIncludedFiles(tree, directory):
+	''' Check each GLM file that the tree's #include statements, and theirs in turn, name in the directory, such as a feeder's
+	schedules.glm attachment. GridLAB-D reads an included file as part of the model, so it must hold only what the GLM writer
+	itself would write. Raises ValueError naming the file and the statement. A file the directory lacks is GridLAB-D's own
+	library file or a missing one, which GridLAB-D reports. '''
+	root = Path(directory).resolve()
+	pending = [('the feeder', name) for name in _includedNames(tree)]
+	seen = set()
+	while pending:
+		source, name = pending.pop()
+		_checkIncludeName(f'#include in {source}', name)
+		if name in seen:
+			continue
+		seen.add(name)
+		path = root / name
+		if not path.is_file():
+			continue
+		text = path.read_text(errors='replace')
+		label = f'included file {name!r}'
+		# GridLAB-D acts on a macro at the start of any line, so check the raw lines as well as the parsed statements.
+		for line in text.splitlines():
+			stripped = line.strip()
+			if stripped.startswith('#'):
+				_checkDirectiveLine(label, stripped)
+			elif '"' in line or "'" in line:
+				# OMF's reader treats quotes differently from GridLAB-D's, which could see statements that OMF's does not.
+				_refuse(label, 'it holds quotes outside #include; an included file may hold only schedules and other '
+					'statements without them')
+		if '$' in text or '\\' in text:
+			_refuse(label, 'it holds $ or a backslash, which GridLAB-D would expand')
+		try:
+			included = parse(text, False)
+		except Exception as error:
+			_refuse(label, f'it is not a GLM file OMF can check ({error})')
+		try:
+			write(included)
+		except ValueError as error:
+			raise ValueError(f'In {label}: {error}') from None
+		pending.extend((label, child) for child in _includedNames(included))
 
 
 def omdToGlm(omdPath, outDir):
@@ -692,20 +757,232 @@ def _parseTokenList(tokenList):
 	return tree
 
 
+# GridLAB-D runs a GLM as a program. A macro such as #system or #start runs a shell command, GridLAB-D 4.0 runs the command in
+# a script statement, #include reads more GLM, #set and #define can point globals such as savefile at any path, a class body
+# can hold code to compile, and ${...} expands environment variables. A stored feeder tree can come from any GLM upload or
+# editor save, so the writer emits only the statements below, with names and values that cannot end their statement or start
+# another, and raises ValueError for anything else. These are the forms in the feeders and GLM files OMF ships and its models
+# write, plus a few simulation settings.
+_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# Property names, with dotted parts such as panel.energy. OpenDSS trees, which OMF stores in the same form, also use the !
+# and % of !CMD and %r, and a few bundled trees have a key with a space. None of these characters can end a statement.
+_PROPERTY = re.compile(r'[A-Za-z_%!][A-Za-z0-9_.%!]*(?: [A-Za-z0-9_.%!]+)*')
+# A class, optionally after its module and with an object id, as in node:76. An OpenDSS tree's !CMD and double-quoted types
+# are a syntax error to GridLAB-D, which then stops before it runs anything.
+_OBJECT_TYPE = re.compile(r'(")?!?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?(?::[0-9.]*)?(?(1)")')
+_EMBEDDED = re.compile(r'[A-Za-z_][A-Za-z0-9_.]* object [A-Za-z_][A-Za-z0-9_]*(?::[0-9.]*)?')
+_SCHEDULE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.:-]*')
+_CRON = re.compile(r'[A-Za-z0-9_ \t*,./;{}+-]*')
+# Only .glm files: GridLAB-D also lists an included .c, .cpp, .h or extensionless file as source for the classes it compiles.
+_INCLUDE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_. +-]*\.glm')
+_GLOBAL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9_.+%#=, -]*)')
+# GridLAB-D formats numbers with printf and these globals, so allow only number and character conversions with short widths.
+_FORMAT_CONVERSION = re.compile(r'%(?:%|[-+ 0#]*[0-9]{0,2}(?:\.[0-9]{0,2})?[lL]?[eEfFgGc])')
+_CLASS = re.compile(r'class [A-Za-z_][A-Za-z0-9_]*')
+_CLASS_FIELD = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s+[A-Za-z_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_/*^.+ -]*\])?\s*')
+_DIRECTIVE_LINE = re.compile(r'(#set|#define|#include)[ \t]+(.*?)[ \t]*;?[ \t]*')
+# GridLAB-D keeps ; { and } inside double quotes, but single quotes are ordinary characters to it. It ends a value at a line
+# break even inside double quotes, and a // in a value starts a comment that takes the statement's ; with it, so GridLAB-D then
+# stops with a syntax error.
+_DOUBLE_QUOTED = re.compile(r'"[^"\n]*"')
+_ENDS_STATEMENT = re.compile(r'[";{}]')
+# Control characters (a line break starts a new statement or macro), backslashes and the $ of ${...}. Tabs are fine.
+_UNSAFE_CHARACTERS = re.compile(r'[\x00-\x08\x0a-\x1f\x7f\\$]')
+_FILE_PROPERTY = re.compile(r'file|path|dir|folder', re.I)
+# The modules OMF's feeders and models load. GridLAB-D also ships modules that reach databases, MATLAB or other programs.
+_MODULES = frozenset({'assert', 'climate', 'commercial', 'generators', 'gismo', 'market', 'powerflow', 'reliability',
+	'residential', 'tape'})
+# Files GridLAB-D reads from the folder it runs in without being asked: GridLAB-D 4.0 runs the macros in a gridlabd.conf there
+# and in the .conf files that its own gridlabd.conf includes, both versions look there first for a module's library, and they
+# read their time zone and unit tables from there. A run folder holds none of these.
+_ENGINE_FILE = re.compile(r'.*\.(?:conf|so(?:\.[0-9]+)*|dll|dylib)|tzinfo\.txt|unitfile\.txt', re.I)
+# Simulation settings that #set and #define may change. Other globals name files, programs, servers or search paths, and
+# #define can change an existing global as #set does.
+_GLOBALS = frozenset({'complex_format', 'dateformat', 'deltamode_iteration_limit', 'deltamode_maximumtime',
+	'deltamode_timestep', 'double_format', 'iteration_limit', 'maximum_synctime', 'minimum_timestep', 'profiler', 'quiet',
+	'randomseed', 'relax_naming_rules', 'strictnames', 'suppress_repeat_messages', 'threadcount', 'verbose', 'warn'})
+# Globals that name a file, which must stay in the run's folder. voltageDrop saves the solved model with savefile.
+_FILE_GLOBALS = frozenset({'savefile'})
+_FORMAT_GLOBALS = frozenset({'complex_format', 'double_format'})
+# Properties that configure gnuplot, which the tape module can start.
+_PROGRAM_PROPERTIES = frozenset({'gnuplot_path', 'plotcommands'})
+# Property types a class block may declare. GridLAB-D compiles and runs a class block that holds code.
+_CLASS_TYPES = frozenset({'bool', 'char8', 'char32', 'char256', 'char1024', 'complex', 'double', 'enduse', 'int16', 'int32',
+	'int64', 'loadshape', 'object', 'randomvar', 'timestamp'})
+
+
+def _brief(value):
+	''' A short quoted form of a tree name or value for error messages. '''
+	text = str(value)
+	return repr(text if len(text) <= 60 else text[:57] + '...')
+
+
+def _refuse(entry, problem):
+	''' Raise the ValueError that names the tree entry, or the file, and what is wrong with it. '''
+	if isinstance(entry, dict):
+		kind = next((key for key in ('object', 'module', 'clock', 'omftype', 'omfEmbeddedConfigObject', '#include', '#define',
+			'#set', 'class') if key in entry), None)
+		label = f'{kind} {_brief(entry[kind])}' if kind else 'an entry with keys ' + _brief(', '.join(map(str, entry)))
+		if 'name' in entry:
+			label += ' named ' + _brief(entry['name'])
+	else:
+		label = str(entry)
+	raise ValueError(f'Refusing {label} in a GLM: {problem}.')
+
+
+def _entryKind(inDict):
+	''' The statement that _dictToString writes for a tree entry, in its order of checks. '''
+	for key in ('omftype', 'module', 'clock'):
+		if key in inDict:
+			return key
+	if 'object' in inDict:
+		return 'schedule' if inDict['object'] == 'schedule' else 'object'
+	for key in ('omfEmbeddedConfigObject', '#include', '#define', '#set'):
+		if key in inDict:
+			return key
+	return 'class player' if inDict.get('class') == 'player' else None
+
+
+def _checkValue(inDict, key, value):
+	''' Refuse a property value that could end its statement, start a macro or name a file outside the run's folder. '''
+	text = str(value)
+	if _UNSAFE_CHARACTERS.search(text):
+		_refuse(inDict, f'{key} holds a line break, control character, backslash or $')
+	if _ENDS_STATEMENT.search(_DOUBLE_QUOTED.sub('', text) if '"' in text else text):
+		_refuse(inDict, f'{key} {_brief(text)} could end its statement; only text in matching double quotes may hold ; {{ or }}')
+	if _FILE_PROPERTY.search(key):
+		_checkPath(inDict, key, text)
+
+
+def _checkPath(inDict, key, text):
+	''' Refuse a file name that leaves the run's folder. GridLAB-D drops quotes inside a value, and a tape file name can
+	start with a type and a colon, as in plot:volts.csv. Subfolders are fine. '''
+	for part in text.replace('"', '').split(':'):
+		part = part.strip()
+		if part.startswith(('/', '~')) or '..' in part.split('/'):
+			_refuse(inDict, f'{key} {_brief(text)} names a file outside the run folder; use a relative name without ..')
+
+
+def _checkKey(inDict, key):
+	if not isinstance(key, str) or not _PROPERTY.fullmatch(key):
+		_refuse(inDict, f'{_brief(key)} is not a GridLAB-D property name')
+	if key in _PROGRAM_PROPERTIES:
+		_refuse(inDict, f'{key} configures a program that GridLAB-D would start')
+
+
+def _checkGlobal(entry, argument):
+	''' Allow #set and #define only for the simulation settings in _GLOBALS and _FILE_GLOBALS. '''
+	match = _GLOBAL.fullmatch(argument) if isinstance(argument, str) else None
+	if not match or match.group(1) not in _GLOBALS | _FILE_GLOBALS:
+		_refuse(entry, f'{_brief(argument)} is not name=value for a GridLAB-D global that OMF lets a feeder set ('
+			+ ', '.join(sorted(_GLOBALS | _FILE_GLOBALS)) + '), with a value of letters, digits, spaces and _.+%#=,-')
+	name, value = match.groups()
+	if name in _FILE_GLOBALS:
+		_checkPath(entry, name, value)
+	if name in _FORMAT_GLOBALS and (len(value) > 100 or len(_FORMAT_CONVERSION.findall(value)) > 4
+			or '%' in _FORMAT_CONVERSION.sub('', value)):
+		_refuse(entry, f'{name} {_brief(value)} may hold only up to four number or character conversions, such as %+.12lg')
+
+
+def _checkModule(entry, name):
+	if not isinstance(name, str) or name not in _MODULES:
+		_refuse(entry, f'{_brief(name)} is not a GridLAB-D module that OMF loads (' + ', '.join(sorted(_MODULES)) + ')')
+
+
+def _checkIncludeName(entry, name):
+	if not isinstance(name, str) or not _INCLUDE.fullmatch(name) or '..' in name:
+		_refuse(entry, f'#include {_brief(name)} must name a .glm file in the run folder, in double quotes and without a path')
+
+
+def _checkDirectiveLine(label, line):
+	''' Check a raw GLM line that starts with #, as GridLAB-D reads it, against the macros the writer allows. '''
+	match = _DIRECTIVE_LINE.fullmatch(line)
+	if not match:
+		_refuse(label, f'the line {_brief(line)} is not a #set, #define or #include that OMF allows')
+	if match.group(1) == '#include':
+		argument = match.group(2)
+		if not (len(argument) >= 2 and argument[0] == argument[-1] == '"'):
+			_refuse(label, f'#include {_brief(argument)} must name a file in double quotes')
+		_checkIncludeName(label, argument[1:-1])
+	else:
+		_checkGlobal(label, match.group(2))
+
+
+def _includedNames(tree):
+	''' The file names that a tree's #include statements name. '''
+	for entry in tree.values():
+		if not isinstance(entry, dict):
+			continue
+		kind = _entryKind(entry)
+		if kind == 'omftype' and entry['omftype'] == '#include':
+			argument = str(entry.get('argument', ''))
+			yield argument[1:-1] if len(argument) >= 2 and argument[0] == argument[-1] == '"' else argument
+		elif kind == '#include':
+			yield entry['#include']
+
+
+def _checkDirective(inDict):
+	''' Allow the top-level statements in the omftype form: module, class blocks that only declare properties, #set and
+	#define of the allowed globals, and #include of a file in the run folder. '''
+	kind, argument = inDict['omftype'], inDict['argument']
+	if kind in ('#set', '#define'):
+		_checkGlobal(inDict, argument)
+	elif kind == '#include':
+		if not (isinstance(argument, str) and len(argument) >= 2 and argument[0] == argument[-1] == '"'):
+			_refuse(inDict, f'#include {_brief(argument)} must name a file in double quotes')
+		_checkIncludeName(inDict, argument[1:-1])
+	elif kind == 'module':
+		_checkModule(inDict, argument)
+	elif isinstance(kind, str) and _CLASS.fullmatch(kind):
+		body = argument.strip() if isinstance(argument, str) else ''
+		fields = body[1:-1].split(';') if body.startswith('{') and body.endswith('}') else None
+		matches = [_CLASS_FIELD.fullmatch(field) for field in fields[:-1]] if fields else []
+		if fields is None or fields[-1].strip() or not all(match and match.group(1) in _CLASS_TYPES for match in matches):
+			_refuse(inDict, 'a class block may only declare properties, such as { double value; }, of the types '
+				+ ', '.join(sorted(_CLASS_TYPES)))
+	else:
+		_refuse(inDict, f'{_brief(kind)} is not a statement OMF writes. Besides objects, schedules and the clock it writes only '
+			'module, class blocks that declare properties, #set and #define of simulation settings, and #include of a file in '
+			'the run folder')
+
+
+def _checkCron(inDict, cron):
+	text = cron if isinstance(cron, str) else str(cron)
+	depth = 0
+	for character in text:
+		depth += {'{': 1, '}': -1}.get(character, 0)
+		if depth < 0:
+			break
+	if depth or not _CRON.fullmatch(text) or '//' in text:
+		_refuse(inDict, 'a schedule may hold only numbers, words, *, ranges, lists, ; and balanced braces on one line')
+
+
 def _gatherKeyValues(inDict, keyToAvoid):
 	''' Helper function: put key/value pairs for objects into the format Gridlab needs. '''
 	otherKeyValues = ''
 	for key in inDict:
 		if type(inDict[key]) is dict:
+			# Only embedded objects and configurations nest inside an object.
+			if _entryKind(inDict[key]) not in ('object', 'schedule', 'omfEmbeddedConfigObject'):
+				_refuse(inDict, f'its entry {_brief(key)} is not an embedded object')
 			# WARNING: RECURSION HERE
 			otherKeyValues += _dictToString(inDict[key])
 		elif key != keyToAvoid:
+			_checkKey(inDict, key)
 			if key == 'comment':
+				# The writer puts a comment on its own line, so it must be a GLM comment.
+				comment = inDict[key]
+				if not isinstance(comment, str) or _UNSAFE_CHARACTERS.search(comment) or not comment.lstrip().startswith('//'):
+					_refuse(inDict, 'a comment must be one line that starts with //')
 				otherKeyValues += (inDict[key] + '\n')
-			elif key == 'name' or key == 'parent':
+				continue
+			_checkValue(inDict, key, inDict[key])
+			if key == 'name' or key == 'parent':
 				if len(inDict[key]) <= 62:
 					otherKeyValues += ('\t' + key + ' ' + str(inDict[key]) + ';\n')
 				else:
+					# The cut must not split a double-quoted part of the value.
+					_checkValue(inDict, key, str(inDict[key])[0:62])
 					warnings.warn("{:s} argument is longer that 64 characters. Truncating.".format(key), RuntimeWarning)
 					otherKeyValues += ('\t' + key + ' ' + str(inDict[key])[0:62] + '; // truncated from {:s}\n'.format(inDict[key]))
 			else:
@@ -714,11 +991,14 @@ def _gatherKeyValues(inDict, keyToAvoid):
 
 
 def _dictToString(inDict):
-	''' Helper function: given a single dict representing a GLM object, concatenate it into a string. '''
+	''' Helper function: given a single dict representing a GLM object, concatenate it into a string.
+	Raises ValueError for anything outside the forms checked above. '''
 	# Handle the different types of dictionaries that are leafs of the tree root:
 	if 'omftype' in inDict:
+		_checkDirective(inDict)
 		return inDict['omftype'] + ' ' + inDict['argument'] + ';'
 	elif 'module' in inDict:
+		_checkModule(inDict, inDict['module'])
 		# GridLAB-D stops on a module block that holds latitude or longitude, which the circuit editor gives module entries.
 		return 'module ' + inDict['module'] + ' {\n' + _gatherKeyValues({k: v for k, v in inDict.items() if k not in ('latitude', 'longitude')}, 'module') + '};\n'
 	elif 'clock' in inDict:
@@ -726,25 +1006,37 @@ def _dictToString(inDict):
 		clock_string = 'clock {\n'
 		timezone = inDict.get('timezone')
 		if timezone is not None:
+			_checkValue(inDict, 'timezone', timezone)
 			clock_string += '\ttimezone ' + timezone + ';\n'
 		else:
 			warnings.warn('clock object did not have a timezone property', RuntimeWarning)
 		start = 'starttime' if 'starttime' in inDict else 'timestamp'
 		for key in (start, 'stoptime'):
 			if key in inDict:
+				_checkValue(inDict, key, inDict[key])
 				clock_string += f'\t{key} {inDict[key]};\n'
 		return clock_string + '};\n'
 	elif 'object' in inDict and inDict['object'] == 'schedule':
+		if not isinstance(inDict['name'], str) or not _SCHEDULE_NAME.fullmatch(inDict['name']):
+			_refuse(inDict, 'that is not a schedule name')
+		_checkCron(inDict, inDict['cron'])
 		return 'schedule ' + inDict['name'] + ' {\n' + inDict['cron'] + '\n};\n'
 	elif 'object' in inDict:
+		if not isinstance(inDict['object'], str) or not _OBJECT_TYPE.fullmatch(inDict['object']):
+			_refuse(inDict, 'that is not a GridLAB-D object type')
 		return 'object ' + inDict['object'] + ' {\n' + _gatherKeyValues(inDict, 'object') + '};\n'
 	elif 'omfEmbeddedConfigObject' in inDict:
+		if not isinstance(inDict['omfEmbeddedConfigObject'], str) or not _EMBEDDED.fullmatch(inDict['omfEmbeddedConfigObject']):
+			_refuse(inDict, 'that is not a property name, "object" and an object type')
 		return inDict['omfEmbeddedConfigObject'] + ' {\n' + _gatherKeyValues(inDict, 'omfEmbeddedConfigObject') + '};\n'
 	elif '#include' in inDict:
+		_checkIncludeName(inDict, inDict['#include'])
 		return '#include ' + '"' + inDict['#include'] + '"' + '\n'
 	elif '#define' in inDict:
+		_checkGlobal(inDict, inDict['#define'])
 		return '#define ' + inDict['#define'] + '\n'
 	elif '#set' in inDict:
+		_checkGlobal(inDict, inDict['#set'])
 		return '#set ' + inDict['#set'] + '\n'
 	elif inDict.get('class') == 'player':
 		# Older calibrated OMDs store one type and name per declared property.
@@ -754,10 +1046,13 @@ def _dictToString(inDict):
 			types, names = inDict.get('variable_types'), inDict.get('variable_names')
 			if not isinstance(types, list) or not isinstance(names, list) or not types or len(types) != len(names):
 				raise ValueError('A player class needs a type and name for each property.')
-			fields = zip(types, names)
+			fields = list(zip(types, names))
+		if not all(kind in _CLASS_TYPES and isinstance(name, str) and _NAME.fullmatch(name) for kind, name in fields):
+			_refuse(inDict, 'a player class may only declare properties of the types ' + ', '.join(sorted(_CLASS_TYPES)))
 		return 'class player {\n' + ''.join(f'\t{kind} {name};\n' for kind, name in fields) + '};\n'
 	# elif 'collector' in inDict and 'group' in inDict and inDict['group'] =='class=ZIPload':
 	# 	return 'object' + ' ' + inDict['object'] + ' {\n' + '	' + 'name' + ' ' + 'collector_ZIPloads' + ';'+'\n' +'group' + ' ' + inDict['group']+';'+'\n'+'property' +' '+inDict['property']+';'+'\n'+'interval'+' '+inDict['interval']+';'+'\n'+'file'+' '+inDict['file']+'\n};\n'
+	_refuse(inDict, 'that is not a GridLAB-D statement OMF writes')
 
 
 def _deEmbedOnce(glmTree):

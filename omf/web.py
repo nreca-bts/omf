@@ -2503,6 +2503,8 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			glmString = glmFile.read()
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = feeder.parse(glmString, False)
+		# Refuse a GLM with statements that OMF would not write back out, such as macros that run commands.
+		feeder.checkTree(newFeeder["tree"])
 		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(os.path.join(_omfDir, 'static', 'templates/schedules.glm')) as schedFile:

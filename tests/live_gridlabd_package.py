@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from omf.solvers import gridlabd
 from omf.solvers.gridlabd import feeder
+from test_gridlabd_feeder import assertCommandsDoNotRun
 from test_gridlabd_runner import RUNNER, _snapshot_tree
 
 
@@ -63,6 +64,10 @@ class GridlabPackageRunTests(unittest.TestCase):
             out = gridlabd.runInFilesystem(tree, workDir=folder)
         self.assertIn('ERROR: GridLAB-D exited with status 2', out['stderr'])
         self.assertNotIn('taps.csv', out)
+
+    def test_commands_in_a_stored_feeder_do_not_run(self):
+        """GridLAB-D 6 also runs #system and #start, so the GLM writer's refusals hold for this runner too."""
+        assertCommandsDoNotRun(self)
 
     def test_bad_model_is_an_error(self):
         tree = {'1': {'module': 'powerflow'}, '2': {'object': 'node', 'name': 'n1', 'not_a_property': '1'}}
