@@ -280,6 +280,17 @@ class HourlyMethodTests(unittest.TestCase):
         self.assertIn('3 baseline hours use more than the median plus three interquartile ranges. Review them (CalTRACK 2.3.6).',
                       out['warnings'])
 
+    def test_reporting_temperatures_beyond_the_baseline_range_are_flagged(self):
+        hours, T, _, actual = hourly_data()
+        _, out = self.run_hourly(hours, T, actual)
+        self.assertFalse(any('3.7.5.2' in warning for warning in out['warnings']))
+        T = T.copy()
+        baseline = hours < pd.Timestamp('2023-01-01')
+        span = T[baseline].max() - T[baseline].min()
+        T[hours == pd.Timestamp('2023-07-20 15:00')] = T[baseline].max() + 0.11 * span
+        _, out = self.run_hourly(hours, T, actual)
+        self.assertTrue(any('CalTRACK 3.7.5.2' in warning for warning in out['warnings']))
+
     def test_hourly_method_needs_hourly_data(self):
         study = StudyFolder(self)
         study.daily()

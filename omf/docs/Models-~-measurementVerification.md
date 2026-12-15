@@ -26,6 +26,7 @@ This is a **screening M&V estimate**, not a settlement-grade M&V report. Read [L
 * Temperature gaps of up to six hours are filled by linear interpolation (2.2.4.1).
 * Each reporting month gets its own model, fitted to the baseline with weight 1 for the same calendar month and 0.5 for the months before and after (3.7.5). The run stops if any of those three baseline months has data for 90% or fewer of its hours (2.2.1.2).
 * Each hour of the week is marked occupied or unoccupied from a weighted fit on heating and cooling degree hours at 50 °F and 65 °F: an hour is occupied if that fit underpredicts more than 65% of its baseline hours (3.8).
+* If reporting temperatures go more than 10% of the baseline temperature range below the baseline minimum or above its maximum, the page warns that the month models extrapolate (3.7.5.2).
 * Temperature bins have endpoints at 30, 45, 55, 65, 75 and 90 °F. Bins with fewer than 20 hours are merged (3.9). The model fits 168 hour-of-week terms and the bin terms by weighted least squares, separately for occupied and unoccupied hours when both occur (3.10, 3.11).
 
 Both methods flag duplicate readings with different values, negative readings and baseline readings (days for the daily method, hours for the hourly method) above the median plus three times the interquartile range (2.3.2.1, 2.3.5, 2.3.6). Flags appear as warnings. The run does not drop the flagged readings.
@@ -89,6 +90,6 @@ The methods were checked against OpenEEmeter 2.10.11, run on the example in a se
 * It makes **no non-routine adjustments**. Changes in occupancy, operating hours, equipment or use other than the project are counted as savings or losses.
 * It models **electricity** only, and treats zero readings as missing.
 * It reports savings as metered for the reporting period and does not annualize them.
-* The hourly method stops when the baseline lacks hours for a reporting month. It does not implement the single-model fallbacks of CalTRACK 3.7.5.1 and 3.7.5.2.
+* The hourly method stops when the baseline lacks hours for a reporting month (2.2.1.2). CalTRACK 3.7.5.1 and 3.7.5.2 allow a single 365-day model in place of the month models when no more than two baseline months have an NMBE above 1% (3.7.5.1), or when reporting temperatures go more than 10% of the baseline range beyond it (3.7.5.2). The model does not fit that single model. It warns when the 3.7.5.2 temperature condition holds.
 * Temperature is the only explanatory variable. There are no calendar, holiday or production terms.
 * The uncertainty band assumes the baseline model stays valid in the reporting period. It does not cover meter error or temperature station error.

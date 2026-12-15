@@ -578,6 +578,7 @@ def _runHourly(p, meter, meterResolution, temperature, temperatureResolution, wa
 			'than 90% of the hours in each reporting month and the months on either side, within the 365 days before the '
 			'reporting period (CalTRACK 2.2.1.2).')
 	_flagExtremes(frame.loc[inBaseline, 'usage'].dropna(), 'hours', warnings)
+	_flagTemperatureCoverage(frame.loc[valid, 'temperature'], frame.loc[frame.index >= p['reportingStart'], 'temperature'].dropna(), warnings)
 	frame['fitted'] = np.nan
 	ssRes = dfTotal = 0.0
 	monthly = []
@@ -607,6 +608,19 @@ def _runHourly(p, meter, meterResolution, temperature, temperatureResolution, wa
 		warnings.append(f'Baseline statistics cover the {len(months)} calendar months of the reporting period, each predicted by its own month model.')
 	summary = {'type': 'towt', 'label': 'Time-of-week and temperature, one model per calendar month', 'months': monthly}
 	return frame, fit, dfTotal, summary, sufficiency
+
+
+def _flagTemperatureCoverage(baseline, reporting, warnings):
+	''' CalTRACK 3.7.5.2: reporting temperatures more than 10% of the baseline range beyond the baseline minimum or
+	maximum. CalTRACK then allows a single 365-day model; this model keeps the month-by-month models and says so. '''
+	if not len(baseline) or not len(reporting):
+		return
+	low, high = float(baseline.min()), float(baseline.max())
+	margin = 0.1 * (high - low)
+	if reporting.min() < low - margin or reporting.max() > high + margin:
+		warnings.append(f'Reporting temperatures run from {reporting.min():.0f} to {reporting.max():.0f} °F and baseline temperatures from '
+			f'{low:.0f} to {high:.0f} °F. The reporting ones go more than 10% of the baseline range beyond it, so the month models '
+			'extrapolate. CalTRACK 3.7.5.2 allows a single 365-day model in this case; this model does not fit one.')
 
 
 def _neighbors(month):
