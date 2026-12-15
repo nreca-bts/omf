@@ -77,6 +77,10 @@ _BUS_NAME = re.compile(r'[^\s"\'\[\]=.,!()]+')
 _NEW_LOAD = 'omf_largeload'
 _CIRCUIT_FILE = 'largeLoadCircuit.dss'
 _UNSOLVED = 'The feeder does not solve in OpenDSS without the added load. Check it in the circuit editor.'
+# Most load points an hourly shape checks at each size. Each point is one OpenDSS solve per size tested, so this bounds an
+# hourly run to this many times the solves of a flat one. A longer frontier, such as that of a facility that sheds load as
+# feeder load rises, is merged into this many points (see _boundHours).
+_MAX_HOURS = 50
 
 
 def new(modelDir):
@@ -154,8 +158,9 @@ def _busName(text):
 
 
 def _readShape(text):
-	"""Return the hours to check: (feeder multiplier, facility share, hour) for every hour that no other hour
-	exceeds in both feeder load and facility load. Each column is divided by its own maximum."""
+	"""Return the load points to check: (feeder multiplier, facility share, hour) for every hour that no other hour
+	exceeds in both feeder load and facility load, merged into at most _MAX_HOURS points by _boundHours, with the
+	frontier hours each point stands for. Each column is divided by its own maximum."""
 	rows = list(csv.reader(io.StringIO(text)))
 	rows = [row for row in rows if any(cell.strip() for cell in row)]
 	if not rows:
@@ -189,7 +194,47 @@ def _readShape(text):
 		if facility[i] > best:
 			hours.append((float(feeder[i]), float(facility[i]), i + 1))
 			best = facility[i]
-	return dict(hours=hours, rows=len(values), hasFeeder=table.shape[1] > 1)
+	points, covers, excess = _boundHours(hours)
+	return dict(hours=points, covers=covers, excess=excess, frontier=len(hours), rows=len(values), hasFeeder=table.shape[1] > 1)
+
+
+def _boundHours(frontier, limit=_MAX_HOURS):
+	"""Cover the frontier with at most limit load points (feeder multiplier, facility share, hour). Return the points, the
+	frontier hours each one stands for, and the most by which a point exceeds an hour it stands for, in per unit of the
+	column's peak. Along the frontier, from the feeder peak hour to the facility peak hour, feeder load falls and facility
+	load rises. A frontier of at most limit hours is checked as it is. Otherwise both end hours are still checked as they
+	are, and the hours between are split into the fewest runs of neighbors whose feeder load and facility load each vary by
+	at most a tolerance: the smallest multiple of 0.1% of peak that leaves at most limit points. Each run is checked once,
+	at its first hour's feeder load and its last hour's facility load, the highest of each in the run, and is labeled by its
+	first hour. That point is at or above every hour in the run in both loads. Where voltage drop and loading rise with load,
+	as the frontier already assumes, a size that passes the point passes each hour in the run, so merging can lower the
+	limit but not raise it."""
+	if len(frontier) <= limit:
+		return list(frontier), [[hour] for _, _, hour in frontier], 0.0
+	middle = frontier[1:-1]
+
+	def runs(tolerance):
+		found, start = [], 0
+		for i in range(1, len(middle) + 1):
+			# The small allowance keeps rounding in the per-unit values from splitting a run.
+			if i == len(middle) or middle[start][0] - middle[i][0] > tolerance + 1e-9 or middle[i][1] - middle[start][1] > tolerance + 1e-9:
+				found.append(middle[start:i])
+				start = i
+		return found
+
+	# Greedy runs are the fewest for a tolerance, and their number falls as the tolerance grows. At 100% of peak every
+	# hour between the two ends is one run, so the search always ends.
+	low, high = 0, 1000
+	while low < high:
+		step = (low + high) // 2
+		if len(runs(step / 1000)) <= limit - 2:
+			high = step
+		else:
+			low = step + 1
+	groups = [[frontier[0]]] + runs(high / 1000) + [[frontier[-1]]]
+	points = [(group[0][0], group[-1][1], group[0][2]) for group in groups]
+	excess = max(max(group[0][0] - group[-1][0], group[-1][1] - group[0][1]) for group in groups)
+	return points, [[hour for _, _, hour in group] for group in groups], excess
 
 
 class _Feeder:
@@ -471,6 +516,8 @@ def _violationText(violation):
 		return ''
 	check, element, value = violation['check'], violation['element'], violation['value']
 	hour = f' in hour {violation["hour"]}' if violation.get('hour') else ''
+	if violation.get('merged'):
+		hour = f' at the merged point for {violation["merged"]} frontier hours from hour {violation["hour"]}'
 	if check == 'Power flow':
 		return f'OpenDSS power flow did not converge{hour}'
 	if check in ('Undervoltage', 'Overvoltage'):
@@ -488,8 +535,18 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 			raise ValueError('Upload an hourly load shape file, or choose a flat load shape.')
 		shape = _readShape(text)
 	else:
-		shape = dict(hours=[(1.0, 1.0, None)], rows=0, hasFeeder=False)
+		shape = dict(hours=[(1.0, 1.0, None)], covers=[[None]], excess=0.0, frontier=1, rows=0, hasFeeder=False)
 	hours = shape['hours']
+	# Merged points by their label, the first hour of the run, with the number of frontier hours each stands for.
+	merged = {hour: len(covered) for (_, _, hour), covered in zip(hours, shape['covers']) if len(covered) > 1}
+
+	def marked(violations):
+		"""Mark violations found at a merged point, so the page does not present them as found in the run's first hour."""
+		for violation in violations:
+			if violation.get('hour') in merged:
+				violation['merged'] = merged[violation['hour']]
+		return violations
+
 	feeder = _Feeder(commands, tree, settings['minVoltage'], settings['maxVoltage'], modelDir)
 
 	def screen(busName, points):
@@ -512,6 +569,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 	requested = trial(settings['requestedMW'])
 	base = evaluated[0]
 	limit = low['mw'] if low else 0.0
+	marked(requested['violations'][:10] + (high or {}).get('violations', [])[:10])
 	binding = high['violations'][0] if high else None
 	# Pre-existing violations, with their value at the limit to show whether the load makes them worse.
 	atLimit = low or base
@@ -530,8 +588,13 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 		requestedPasses=requested['passed'], requestedViolations=requested['violations'][:10],
 		resolutionMW=settings['maxTestMW'] / _RESOLUTION, maxTestMW=settings['maxTestMW'],
 		preexisting=preexisting, unratedLines=sorted(feeder.unrated), ratedLines=sorted(feeder.rated),
-		checkedBuses=len(feeder.checked), hours=[dict(hour=h, feeder=m, facility=f) for m, f, h in hours],
+		checkedBuses=len(feeder.checked),
+		hours=[dict(hour=h, feeder=m, facility=f, covers=len(covered)) for (m, f, h), covered in zip(hours, shape['covers'])],
 		shapeRows=shape['rows'], shapeHasFeeder=shape['hasFeeder'], loadShape=settings['loadShape'],
+		# How many hours were checked, and why the others were not: an hour that another hour matches or exceeds in both
+		# feeder and facility load is dominated, and a frontier hour in a merged point is checked at or above its loads.
+		hoursChecked=len(hours), frontierHours=shape['frontier'], hoursDominated=shape['rows'] - shape['frontier'] if shape['rows'] else 0,
+		hoursMerged=sum(merged.values()), mergedPoints=len(merged), mergeExcess=shape['excess'], maxHoursChecked=_MAX_HOURS,
 		minVoltage=settings['minVoltage'], maxVoltage=settings['maxVoltage'],
 		sweep=[dict(mw=row['mw'], voltageMargin=row['voltageMargin'], thermalMargin=row['thermalMargin'],
 			minPu=row['minPu'], maxPu=row['maxPu'], maxLoading=row['maxLoading'], passed=row['passed']) for row in evaluated],
@@ -551,7 +614,7 @@ def _distributionScreen(modelDir, inputDict, settings, outData):
 				continue
 			busLimit = busLow['mw'] if busLow else 0.0
 			allBuses.append(dict(bus=bus, limitMW=busLimit, reachedMax=busHigh is None,
-				binding=_violationText(busHigh['violations'][0]) if busHigh else ''))
+				binding=_violationText(marked(busHigh['violations'][:1])[0]) if busHigh else ''))
 			busRows.setdefault(bus, {})['limitMW'] = busLimit
 		result['allBuses'] = allBuses
 	outData['distribution'] = result

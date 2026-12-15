@@ -1,6 +1,7 @@
 """Large load screen: bisection limits checked by independent power flows, input errors and saved-study defaults."""
 import contextlib
 import copy
+import csv
 import io
 import json
 import math
@@ -26,6 +27,7 @@ from omf.solvers import transmission as network
 
 IEEE13 = Path(omf.omfDir, 'solvers', 'opendss', 'ieee13.clean.dss')
 CASE9 = Path(omf.omfDir, 'static', 'examples', 'transmission', 'case9.m')
+EXAMPLE_SHAPE = Path(omf.omfDir, 'static', 'examples', 'large-load', 'data-center-and-feeder-hourly.csv')
 
 
 def ieee13(kw=0, bus='675', pf=0.95, edits=()):
@@ -260,7 +262,105 @@ class DistributionTests(unittest.TestCase):
         # The example facility curtails to 75% in the feeder's highest hours. Two hours are on the frontier.
         self.assertEqual([(h['feeder'], h['facility']) for h in result['hours']][0], (1.0, 0.75))
         self.assertEqual(len(result['hours']), 2)
+        self.assertEqual((result['hoursChecked'], result['frontierHours'], result['hoursDominated'], result['hoursMerged']), (2, 2, 8758, 0))
         self.assertAlmostEqual(result['limitMW'] * 0.75, self.result['limitMW'], delta=2 * self.result['resolutionMW'])
+
+    def test_shape_that_sheds_at_the_feeder_peak_checks_at_most_50_points(self):
+        # A flexible load that sheds as feeder load rises, from full load at the feeder minimum to half load at its peak, with
+        # the example's feeder column. Written to six decimals, 8,633 of the 8,760 hours are on the frontier. Checking every one
+        # of them took 17 to 20 minutes on this feeder and found a limit of 0.81640625 MW, in a full run before the bound.
+        feeder = [float(row['feeder']) for row in csv.DictReader(EXAMPLE_SHAPE.open())]
+        low, high = min(feeder), max(feeder)
+        text = 'facility,feeder\n' + ''.join(f'{1 - 0.5 * (f - low) / (high - low):.6f},{f}\n' for f in feeder)
+        solves, sizes = [], []
+        solve, trial = model._Feeder.solve, model._distributionTrial
+        def counted_solve(feeder, *args):
+            solves.append(args)
+            # Fail at once, not after many minutes, when the no-load pass covers more than 50 load points.
+            self.assertTrue(sizes or len(solves) <= 50, 'more than 50 load points checked')
+            return solve(feeder, *args)
+        def counted_trial(feeder, connection, settings, hours, existing, mw):
+            self.assertLessEqual(len(hours), 50)
+            sizes.append(mw)
+            return trial(feeder, connection, settings, hours, existing, mw)
+        with tempfile.TemporaryDirectory() as folder, patch.object(model._Feeder, 'solve', counted_solve), \
+                patch.object(model, '_distributionTrial', counted_trial):
+            path = Path(folder, 'study')
+            assert model.new(path)
+            values = json.loads(Path(path, 'allInputData.json').read_text())
+            Path(path, values['loadShapeDataFileName']).write_text(text)
+            values.update(loadShape='hourly', runTransmission='no')
+            out = model.work(str(path), values)
+            result = out['distribution']
+            Path(path, 'allOutputData.json').write_text(json.dumps(out))
+            page = lifecycle.renderTemplate(str(path))
+            # A result saved before the bound, without its counts, still renders.
+            old = copy.deepcopy(out)
+            for key in ('hoursChecked', 'frontierHours', 'hoursDominated', 'hoursMerged', 'mergedPoints', 'mergeExcess', 'maxHoursChecked'):
+                del old['distribution'][key]
+            for row in old['distribution']['hours']:
+                del row['covers']
+            Path(path, 'allOutputData.json').write_text(json.dumps(old))
+            oldPage = lifecycle.renderTemplate(str(path))
+        # Each size solves each checked point once, plus one no-load pass: at most 50 solves per size.
+        self.assertEqual((result['frontierHours'], result['hoursDominated']), (8633, 127))
+        self.assertLessEqual(result['hoursChecked'], 50)
+        self.assertEqual(len(result['hours']), result['hoursChecked'])
+        self.assertEqual(len(solves), result['hoursChecked'] * (len(sizes) + 1))
+        self.assertEqual(len(sizes), len(result['sweep']) + 1)
+        self.assertEqual(result['hoursMerged'] + result['hoursChecked'] - result['mergedPoints'], 8633)
+        self.assertEqual(sum(row['covers'] for row in result['hours']), 8633)
+        # The feeder peak hour and the facility peak hour are checked as they are.
+        self.assertEqual((result['hours'][0]['feeder'], result['hours'][0]['facility'], result['hours'][0]['covers']), (1.0, 0.5, 1))
+        self.assertEqual((result['hours'][-1]['facility'], result['hours'][-1]['covers']), (1.0, 1))
+        self.assertGreater(result['mergeExcess'], 0)
+        self.assertLess(result['mergeExcess'], 0.02)
+        # Merging checks points at or above the hours they stand for, so the limit is no higher than the full frontier's,
+        # and close to it.
+        self.assertLessEqual(result['limitMW'], 0.81640625)
+        self.assertGreater(result['limitMW'], 0.97 * 0.81640625)
+        json.dumps(out, allow_nan=False)
+        self.assertIn('The frontier has 8633 hours, more than the 50 load points', page)
+        self.assertIn('Load points checked at each size', page)
+        self.assertIn('Distribution screen', oldPage)
+        self.assertNotIn('The frontier has', oldPage)
+
+    def test_frontier_of_at_most_50_hours_is_checked_as_it_is(self):
+        rows = [(1 + i, 100 - i) for i in range(50)] + [(1, 1)] * 10
+        shape = model._readShape('facility,feeder\n' + '\n'.join(f'{f},{m}' for f, m in rows))
+        self.assertEqual(len(shape['hours']), 50)
+        self.assertEqual(shape['covers'], [[hour] for hour in range(1, 51)])
+        self.assertEqual((shape['frontier'], shape['excess']), (50, 0.0))
+        # One more frontier hour merges the hours between the two ends, which stay as they are.
+        rows = [(1 + i, 100 - i) for i in range(51)]
+        shape = model._readShape('facility,feeder\n' + '\n'.join(f'{f},{m}' for f, m in rows))
+        self.assertLessEqual(len(shape['hours']), 50)
+        self.assertEqual((shape['hours'][0], shape['hours'][-1]), ((1.0, 1 / 51, 1), (50 / 100, 1.0, 51)))
+        self.assertEqual(sum(map(len, shape['covers'])), 51)
+
+    def test_merged_points_cover_every_hour_from_at_or_above(self):
+        # Facility load falls as feeder load rises, so every hour is on the frontier.
+        feeder = np.random.default_rng(1).uniform(0.3, 1, 8760)
+        facility = 1 - 0.5 * (feeder - 0.3) / 0.7
+        shape = model._readShape('facility,feeder\n' + ''.join(f'{f!r},{m!r}\n' for f, m in zip(facility, feeder)))
+        self.assertLessEqual(len(shape['hours']), 50)
+        self.assertEqual(shape['frontier'], 8760)
+        table = np.column_stack([feeder / feeder.max(), facility / facility.max()])
+        points = np.array([(m, f) for m, f, _ in shape['hours']])
+        # Every hour has a checked point at or above it in both loads, at most the stated excess above it.
+        above = (points[None, :, 0] >= table[:, None, 0]) & (points[None, :, 1] >= table[:, None, 1])
+        self.assertTrue(above.any(axis=1).all())
+        excess = np.where(above, np.maximum(points[None, :, 0] - table[:, None, 0], points[None, :, 1] - table[:, None, 1]), np.inf)
+        self.assertLessEqual(excess.min(axis=1).max(), shape['excess'] + 1e-12)
+        self.assertLess(shape['excess'], 0.03)
+        # The two peak hours are checked as they are, and each frontier hour is in exactly one point.
+        peakFeeder, peakFacility = int(feeder.argmax()), int(facility.argmax())
+        self.assertEqual(shape['hours'][0], (1.0, table[peakFeeder, 1], peakFeeder + 1))
+        self.assertEqual(shape['hours'][-1], (table[peakFacility, 0], 1.0, peakFacility + 1))
+        self.assertEqual(sorted(hour for covered in shape['covers'] for hour in covered), list(range(1, 8761)))
+        # A violation at a merged point names the run, not only its first hour.
+        violation = dict(check='Transformer', element='reg3', value=100.2, limit=100.0, hour=17, merged=12)
+        self.assertEqual(model._violationText(violation), 'Transformer reg3: 100.20% of rating at the merged point for 12 frontier hours from hour 17')
 
     def test_facility_column_alone_checks_its_peak_at_the_feeder_peak(self):
         shape = model._readShape('facility\n' + '\n'.join(['0.5'] * 23 + ['2']))

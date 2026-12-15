@@ -23,9 +23,9 @@ This is a steady-state screening study. It does not model dynamics, motor starti
 | Candidate bus | `candidateBus` | 675 | OpenDSS bus name without phase numbers such as `.1.2.3`. |
 | Largest load to test (MW) | `maxTestMW` | 3 | Upper end of the feeder search. At least the requested load. |
 | Minimum and maximum voltage (pu) | `minVoltage`, `maxVoltage` | 0.95, 1.05 | Applied at every checked bus. See [Voltage limits](#voltage-limits). |
-| Screen every primary bus | `screenAllBuses` | no | Also find the limit at every bus from 1 kV to 34.5 kV and color the map by it. Slower. |
+| Screen every primary bus | `screenAllBuses` | no | Also find the limit at every bus from 1 kV to 34.5 kV and color the map by it. Slower: each primary bus adds about 17 sizes to the search. See [Run time](#run-time). |
 | Load shape | `loadShape` | flat | **Flat** checks the requested load at the feeder peak. **Hourly file** reads the CSV below. |
-| Hourly load shape (.csv) | `loadShapeDataFileName` | the example file | A header row with a `facility` column and, optionally, a `feeder` column, then 24 to 8784 hourly rows of nonnegative numbers. Other columns are ignored. Each column is divided by its own maximum. |
+| Hourly load shape (.csv) | `loadShapeDataFileName` | the example file | A header row with a `facility` column and, optionally, a `feeder` column, then 24 to 8784 hourly rows of nonnegative numbers. Other columns are ignored. Each column is divided by its own maximum. At most 50 load points are checked at each size; see [Hourly shapes](#hourly-shapes). |
 | Screen a transmission case | `runTransmission` | yes | Turn off to run only the distribution screen. |
 | Transmission case (.m) | `transmissionCaseDataFileName` | case9.m | A MATPOWER version 2 case with literal tables, or an OMF network (`.omt`) file. |
 | Transmission bus | `transmissionBus` | 7 | MATPOWER bus number where the load connects. |
@@ -62,11 +62,36 @@ Bisection assumes violations, once they appear, persist at larger sizes. Regulat
 
 The feeder model's loads are taken as the feeder peak. In each checked hour the model scales every existing load by the `feeder` column (with OpenDSS `loadmult`) and sets the new load to the requested size times the `facility` column. Without a `feeder` column, the facility peak is checked at the feeder peak.
 
-Rather than solve all 8,760 hours, the model checks only the hours that no other hour exceeds in both feeder load and facility load. Voltage drop and loading increase with both loads, so the worst hour is one of these. Capacitor or regulator controls can make a different hour worse. The limit is in MW of facility peak.
+Rather than solve all 8,760 hours, the model checks only the hours that no other hour exceeds in both feeder load and facility load: the frontier. Voltage drop and loading increase with both loads, so the worst hour is one of these. Capacitor or regulator controls can make a different hour worse. The limit is in MW of facility peak.
+
+The frontier is short when the facility's highest hours coincide with the feeder's: the example file has two frontier hours. It is long when the facility sheds load as feeder load rises, as a flexible data center or crypto-mining load on demand response does. Then nearly every hour is on it. To bound the run time, the model checks at most 50 load points at each size:
+
+- A frontier of 50 hours or fewer is checked hour by hour.
+- A longer frontier is merged. The feeder peak hour and the facility peak hour are still checked as they are. The frontier hours between them are split into the fewest runs of neighboring frontier hours whose feeder load and facility load each vary by at most a tolerance: the smallest multiple of 0.1% of peak that leaves at most 50 points. Each run is checked once, at the highest feeder load and the highest facility load in the run, and is labeled by its first hour. That point is at or above every hour in the run in both loads. Where voltage drop and loading rise with load, as the frontier already assumes, merging can lower the limit but not raise it. How much it can lower it depends on the excess: a merged point has up to that much more feeder load and facility load than an hour it stands for. A violation found at a merged point is reported as at the merged point, with the number of frontier hours it stands for.
+
+The page and `allOutputData.json` (under `distribution`) give the number of rows (`shapeRows`), frontier hours (`frontierHours`), hours not checked because another hour matches or exceeds them in both loads (`hoursDominated`), load points checked at each size (`hoursChecked`), merged points (`mergedPoints`) and the frontier hours they stand for (`hoursMerged`), and the most a merged point exceeds an hour it stands for, in per unit of each column's peak (`mergeExcess`). `hours` lists each checked point with the number of frontier hours it stands for (`covers`).
+
+For example, take the example file's `feeder` column with a facility that falls from full load at the feeder minimum to half load at the feeder peak, written to six decimals. 8,633 of the 8,760 hours are on the frontier. Solving each of them at every size took 17 to 20 minutes on the IEEE 13 node feeder. The model instead checks 48 points, merged with an excess of at most 1.5% of peak, in 6 to 10 seconds. It finds the same limit, 0.816 MW of facility peak, set by `reg3` in the feeder peak hour, which is checked as it is.
 
 #### Every primary bus
 
-With **Screen every primary bus**, each bus from 1 kV to 34.5 kV is screened with 7 evenly spaced sizes and the same bisection. A bus that cannot be screened, for example one with no energized phase, is listed with the reason, and the others are still screened.
+With **Screen every primary bus**, each bus from 1 kV to 34.5 kV is screened with 7 evenly spaced sizes, the same bisection and the same load points as the candidate bus. A bus that cannot be screened, for example one with no energized phase, is listed with the reason, and the others are still screened.
+
+#### Run time
+
+Each size tested solves one OpenDSS power flow for each load point: one for a flat load, up to 50 for an hourly shape. The circuit is compiled again for every solve. The candidate bus takes about 23 sizes: 13 sweep sizes, about 7 bisection steps, the check one step below the limit, the requested size and a pass with no added load. With **Screen every primary bus**, each primary bus adds about 17: 7 sweep sizes, about 8 bisection steps, the check one step below and a pass with no added load. The number of solves is about
+
+load points × (23 + 17 × primary buses)
+
+and the run time is that number times the time of one solve, which grows with the size of the feeder. Measured on the IEEE 13 node feeder, which has 14 primary buses, on a shared 4-core test machine, at about 5 to 11 ms per solve:
+
+| Load shape | Load points | Candidate bus only | Every primary bus |
+| --- | --- | --- | --- |
+| Flat | 1 | 23 solves, under 1 second | 261 solves, about 2 seconds |
+| The example hourly file | 2 | 46 solves, under 1 second | 522 solves, about 4 seconds |
+| A facility that sheds load at the feeder peak (above) | 48 | 1,104 solves, 6 to 10 seconds | 12,528 solves, about 85 seconds |
+
+A larger feeder takes proportionally longer. For example, with 300 primary buses, 50 load points and 50 ms per solve, screening every primary bus would take about 3.5 hours, and the study shows as running until it ends. Screen the candidate bus first, and screen every primary bus with a flat load or with an hourly shape whose frontier is short.
 
 ### Transmission screen
 
@@ -83,7 +108,7 @@ The same search finds a limit: a size with no new overload, with all branches in
 ### Outputs
 
 - **Screening summary:** for each screen, the location, requested MW, limit, binding constraint and whether the requested load fits. A limit shown as ≥ means no violation was found up to the largest load tested.
-- **Distribution screen:** the connection used, the limit and first failing size, a chart of the voltage and thermal margins against added load, the new violations at the first failing size and at the requested size, the violations with no added load, and the lines that state no rating. With every primary bus screened, a table of the limit at each bus.
+- **Distribution screen:** the connection used, the limit and first failing size, a chart of the voltage and thermal margins against added load, the new violations at the first failing size and at the requested size, the violations with no added load, and the lines that state no rating. With an hourly shape, the number of hours checked and why the others were not, and a table of the load points checked with the number of frontier hours each stands for. With every primary bus screened, a table of the limit at each bus.
 - **Map:** the feeder colored by each bus's minimum voltage at the limit, or by its load limit when every primary bus is screened. The same values are in `largeLoadBuses.csv` in the feeder editor's color file format: a header row, then one row per bus with its name in the first column:
 
   ```csv
@@ -97,7 +122,7 @@ The same search finds a limit: a size with no new overload, with all branches in
 
 ### Assumptions and limitations
 
-- Each screen solves single snapshots: the feeder peak, or the checked hours of an hourly shape. It does not simulate a year, load growth, or other queued projects.
+- Each screen solves single snapshots: the feeder peak, or at most 50 load points of an hourly shape. It does not simulate a year, load growth, or other queued projects.
 - The two screens are separate. The transmission case does not include the feeder, and the feeder's source is an ideal voltage source behind its stated impedance.
 - The new load draws constant power at a fixed power factor. It has no motor, inverter or harmonic model.
 - The DC approximation ignores losses, voltage and reactive power. The N−1 screen covers branch outages only, uses `rateA` only, and does not redispatch after an outage.
