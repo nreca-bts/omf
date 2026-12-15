@@ -605,11 +605,24 @@ def _clean(values):
 	return [None if value is None or not math.isfinite(value) else round(float(value), 4) for value in values]
 
 
+def _clipReporting(p, meter, warnings):
+	''' End the reporting period at the last meter reading. Days after it have no metered use, so they cannot add
+	avoided energy (CalTRACK 3.5.4.1), and a far-off end date would otherwise size every series and download. '''
+	readings = meter.dropna().index
+	if not len(readings) or readings.max() < p['reportingStart']:
+		raise ValueError(f'The meter data have no readings on or after the reporting start, {p["reportingStart"]:%Y-%m-%d}.')
+	last = readings.max().normalize()
+	if last < p['reportingEnd']:
+		warnings.append(f'The meter data end on {last:%Y-%m-%d}, so the reporting period ends there instead of on {p["reportingEnd"]:%Y-%m-%d}.')
+		p['reportingEnd'] = last
+
+
 def work(modelDir, inputDict):
 	''' Estimate avoided energy use for the reporting period. '''
 	p = _inputs(modelDir, inputDict)
 	warnings = []
 	meter, meterResolution = _readMeter(p['meterPath'], p['zone'], warnings)
+	_clipReporting(p, meter, warnings)
 	if p['source'] == 'csv':
 		temperature, temperatureResolution = _readTemperature(p['temperaturePath'], p['units'], p['zone'], warnings)
 	else:

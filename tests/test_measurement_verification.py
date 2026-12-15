@@ -167,6 +167,19 @@ class DailyMethodTests(unittest.TestCase):
         (study.path / 'input_meter.csv').write_text('\n'.join(lines))
         self.assertEqual(study.run()['sufficiency']['missingMeter'], 1)
 
+    def test_reporting_period_ends_with_the_meter_data(self):
+        study = StudyFolder(self)
+        study.daily()
+        full = study.run()
+        # A far-off end date stops at the last reading instead of sizing every series to it.
+        clipped = study.run(reportingEnd='9999-12-31')
+        self.assertEqual((clipped['reporting']['end'], clipped['reporting']['days']), ('2023-12-31', 365))
+        self.assertEqual(len(clipped['chart']['dates']), len(full['chart']['dates']))
+        self.assertAlmostEqual(clipped['reporting']['avoided'], full['reporting']['avoided'], places=6)
+        self.assertTrue(any('end on 2023-12-31' in warning for warning in clipped['warnings']))
+        with self.assertRaisesRegex(ValueError, 'no readings on or after the reporting start, 2024-01-01'):
+            study.run(reportingStart='2024-01-01', reportingEnd='2024-06-30')
+
     def test_longer_baseline_uses_the_last_365_days(self):
         study = StudyFolder(self)
         study.daily()
@@ -336,6 +349,10 @@ class InputTests(unittest.TestCase):
         self.assertEqual(out['temperatureSource'], 'ASOS station DSM')
         self.assertEqual((out['model']['heatingBalancePointF'], out['model']['coolingBalancePointF']), (HEAT_F, COOL_F))
         self.assertAlmostEqual(out['reporting']['fraction'], SAVINGS, delta=0.005)
+        # The download stops with the meter data, not at a far-off reporting end.
+        with patch.object(weather.requests, 'get', side_effect=asos) as get:
+            study.run(temperatureSource='asos', asosStation='DSM', reportingEnd='2999-12-31')
+        self.assertEqual(sorted(call.kwargs['params']['year1'] for call in get.call_args_list), [2022, 2023])
 
 
 class PageTests(unittest.TestCase):
