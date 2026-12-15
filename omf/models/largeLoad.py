@@ -406,6 +406,12 @@ def _feederPaths(modelDir, inputDict):
 	return name, omdPath, dssPath, tree
 
 
+def _past(value, limit, digits):
+	"""The value with enough decimals, up to two more than digits, that a value just past its limit does not print as the limit."""
+	shown = next((d for d in range(digits, digits + 2) if round(value, d) != round(limit, d)), digits + 2)
+	return f'{value:.{shown}f}'
+
+
 def _violationText(violation):
 	"""One line for the binding constraint, in plain words."""
 	if violation is None:
@@ -415,8 +421,8 @@ def _violationText(violation):
 	if check == 'Power flow':
 		return f'OpenDSS power flow did not converge{hour}'
 	if check in ('Undervoltage', 'Overvoltage'):
-		return f'{check} at bus {element}: {value:.4f} pu (limit {violation["limit"]:g} pu){hour}'
-	return f'{check} {element}: {value:.2f}% of rating{hour}'
+		return f'{check} at bus {element}: {_past(value, violation["limit"], 4)} pu (limit {violation["limit"]:g} pu){hour}'
+	return f'{check} {element}: {_past(value, violation["limit"], 2)}% of rating{hour}'
 
 
 def _distributionScreen(modelDir, inputDict, settings, outData):
@@ -580,7 +586,7 @@ def _transmissionTrial(case, busKey, dispatch, mw):
 	for key, percent in loading.items():
 		if percent > 100 + 1e-6:
 			result['violations'].append(dict(key=('Base case', key), outage=None, branches=[key], loading=percent,
-				text=f'Branch {_branchName(net, key)} at {percent:.1f}% of rateA with all branches in service'))
+				text=f'Branch {_branchName(net, key)} at {_past(percent, 100, 1)}% of rateA with all branches in service'))
 	rows = transmissionModel._screenOutages(net, solved, graph, lines, options)
 	result['contingencies'] = rows
 	worst = [row['loading'] for row in rows if row.get('loading') is not None]
@@ -629,8 +635,9 @@ def _transmissionScreen(modelDir, inputDict, settings, outData):
 	def trial(mw):
 		row = base if mw == 0 else _transmissionTrial(case, busKey, dispatch, mw)
 		new = [v for v in row['violations'] if v['key'] not in existing]
-		# The highest loading first. An unsolved case is the most severe.
-		new.sort(key=lambda v: -(v['loading'] if v['loading'] is not None else math.inf))
+		# The highest loading first. An unsolved case is the most severe. On a tie, such as a radial branch that carries the
+		# same flow in every case, the overload with all branches in service comes first.
+		new.sort(key=lambda v: (-(round(v['loading'], 6) if v['loading'] is not None else math.inf), v['outage'] is not None))
 		return dict(row, passed=not new, newViolations=new)
 
 	maxMW = settings['transmissionMaxTestMW']

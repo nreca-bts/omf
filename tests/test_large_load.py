@@ -353,6 +353,27 @@ class TransmissionTests(unittest.TestCase):
         self.assertIn('Outage of branch 6 (7–8) overloads branch 5 (6–7)', page)
         json.dumps(out, allow_nan=False)
 
+    def test_an_overload_with_all_branches_in_service_binds_before_the_same_overload_after_outages(self):
+        # Bus 4 is fed from the slack generator over radial branch 1 (1-4), whose flow is the same in every outage.
+        with tempfile.TemporaryDirectory() as folder:
+            out, _ = study(folder, runDistribution='no', transmissionBus='4')
+        result = out['transmission']
+        self.assertEqual((result['binding']['outage'], result['binding']['branches']), (None, ['1']))
+        self.assertRegex(result['bindingText'], r'^Branch 1 \(1–4\) at 100\.0[1-9]\d*% of rateA with all branches in service$')
+        options = ppoption(VERBOSE=0, OUT_ALL=0)
+        below, _ = rundcpf(case_with_load(result['limitMW'], bus=4), options)
+        above, _ = rundcpf(case_with_load(result['failMW'], bus=4), options)
+        self.assertLessEqual(abs(below['branch'][0, PF]), below['branch'][0, RATE_A])
+        self.assertGreater(abs(above['branch'][0, PF]), above['branch'][0, RATE_A])
+
+    def test_values_just_past_a_limit_do_not_print_as_the_limit(self):
+        text = model._violationText(dict(check='Overvoltage', element='675', value=1.050004, limit=1.05))
+        self.assertEqual(text, 'Overvoltage at bus 675: 1.050004 pu (limit 1.05 pu)')
+        self.assertEqual(model._violationText(dict(check='Undervoltage', element='611', value=0.94981, limit=0.95)),
+            'Undervoltage at bus 611: 0.9498 pu (limit 0.95 pu)')
+        self.assertEqual(model._violationText(dict(check='Line', element='a', value=100.004, limit=100.0, hour=7)),
+            'Line a: 100.004% of rating in hour 7')
+
     def test_unrated_branches_are_counted_and_a_case_with_none_is_refused(self):
         # MATPOWER reads a rateA of 0 as unlimited. Branch 6 (7-8) unrated: the screen still runs and says so.
         omt = json.loads(Path(CASE9.parent, 'case9.omt').read_text())
