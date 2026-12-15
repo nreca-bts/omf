@@ -76,6 +76,13 @@ With the default inputs, nodes are colored on a 120 V base, so values near 120 a
 
 ![voltageDrop_fault_diagram](images/voltageDrop_fault_diagram.png)
 
+**Voltage Map.** Below the diagram, the OMF's interactive feeder map shows the same feeder, with the per-unit voltages of the run as a result overlay. In the map, open the layer list and choose a column under Result overlay to color the nodes by it; hover over a node to read its value. The columns, from `voltageDropNodes.csv`, are:
+
+- voltage pu: the mean of the node's energized phase voltages, each divided by its base voltage, as in Per-Unit Voltage (Methodology step 4). The map colors by this column when it opens.
+- lowest phase pu and highest phase pu: the lowest and highest of those phases.
+
+A node whose phases are all at 0 V, such as one a fault cuts off, shows 0. Only objects with a base voltage are listed. The map places nodes by their `latitude` and `longitude`, whatever the Layout Algorithm, and gives nodes without them positions from an automatic layout, as the feeder editor does.
+
 **Notes.** Shown above the map: with a fault, a note when it changes nothing or takes no phase (see Methodology); each warning from converting a GridLAB-D feeder to OpenDSS (for example houses, solar panels and other objects with no static OpenDSS equivalent that were left out, or schedules and players taken at 1.0), and each error OpenDSS reported while solving.
 
 **Protective Device Status.** Shown after a run with a fault: a table with one row per fuse, switch, recloser and sectionalizer in the feeder:
@@ -94,9 +101,10 @@ The screenshot comes from an earlier version that listed phases in the order A, 
 
 - `circuit.dss`, the OpenDSS circuit that was solved, converted from the feeder when it is in GridLAB-D format. With a fault, it is the circuit the protective devices leave; there is none when the fault takes every phase off the swing bus. Converted from a GridLAB-D feeder, it leaves out the link phases that no closed path joins to the swing bus (Methodology step 2).
 - With a fault, `statusTable.html`, the Protective Device Status table.
+- `voltageDropNodes.csv`, each node's per-unit voltages, which the Voltage Map shows.
 - The feeder `.omd` file, `output.png`, `allInputData.json` and `allOutputData.json`.
 
-The page itself shows the notes, the map and, with a fault, the status table. For exact numbers, solve `circuit.dss` in OpenDSS.
+The page itself shows the notes, the diagram, the Voltage Map and, with a fault, the status table. For exact numbers, solve `circuit.dss` in OpenDSS.
 
 ## Methodology
 
@@ -154,7 +162,7 @@ With a fault, step 1 operates the protective devices of the GridLAB-D feeder. St
 - Geospatial layout draws longitude horizontally and latitude vertically. Force Directed layout may include isolated configuration objects.
 - Connections from child objects to their parents have no simulated currents. Only nodes with three nonzero phases have a voltage imbalance.
 - The Single Open Conductor options appear twice with identical labels (one for the `OC-` codes and one for the `OC1-` codes).
-- The map is a static image with no zoom or hover values.
+- The Voltage Drop Diagram is a static image with no zoom or hover values. The Voltage Map can be zoomed and shows node values on hover, but colors only nodes, not lines.
 - No internet access or external services are needed.
 
 ## Related Models

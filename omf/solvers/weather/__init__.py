@@ -12,6 +12,7 @@ import datetime as dt
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, quote
 import requests
+from urllib3.exceptions import ReadTimeoutError
 from dateutil.parser import parse as parse_dt
 from omf import omfDir
 from omf.solvers.gridlabd import feeder
@@ -44,13 +45,29 @@ def hourlyWeatherYear(year, observations):
 	return values
 
 
+# Seconds pullAsos waits for the Iowa Environmental Mesonet to accept the connection, and then for each part of its answer.
+# The server takes several seconds to start answering a one-year request. Without a limit, a server that accepts the
+# connection and then stalls would hang the model run until a user cancels it.
+ASOS_TIMEOUT_SECONDS = 60
+
 def pullAsos(year, station, datatype):
 	"""Fetch numeric hourly ASOS observations from the Iowa Environmental Mesonet in UTC."""
 	if datatype in ('skyc1', 'skyc2', 'skyc3', 'presentwx', 'asos'):
 		raise ValueError("Choose a numeric ASOS variable for hourly output.")
-	r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
-		'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
-		'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]})
+	try:
+		r = requests.get('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py', params={'station': station,
+			'data': datatype, 'year1': year, 'month1': 1, 'day1': 1, 'year2': int(year)+1, 'month2': 1, 'day2': 1,
+			'tz': 'Etc/UTC', 'format': 'onlycomma', 'latlon': 'no', 'direct': 'no', 'report_type': [1, 2]},
+			timeout=ASOS_TIMEOUT_SECONDS)
+	except requests.RequestException as error:
+		# requests raises Timeout for a stall before the answer starts, but a ConnectionError that wraps urllib3's
+		# ReadTimeoutError for a stall after the answer has started.
+		if isinstance(error, requests.Timeout) or (error.args and isinstance(error.args[0], ReadTimeoutError)):
+			raise RuntimeError(f'The Iowa Environmental Mesonet did not send ASOS data for station {station}, {year}, '
+				f'within {ASOS_TIMEOUT_SECONDS} seconds. Try again later.') from None
+		# Connection refused or reset, DNS failure, or a connection dropped mid-download.
+		raise RuntimeError(f'Unable to download ASOS data for station {station}, {year}, from the Iowa Environmental '
+			f'Mesonet ({type(error).__name__}). Try again later.') from None
 	if r.status_code != 200:
 		raise RuntimeError(f"ASOS request failed with status {r.status_code}.")
 	rows = csv.DictReader(line for line in r.text.splitlines() if line and not line.startswith('#'))
@@ -1449,6 +1466,12 @@ def nsrbd_latlon_to_wkt(longitude, latitude):
     return f"POINT({lon_str} {lat_str})"
 
 
+# Seconds nlr_get_nsrdb_data waits for the NSRDB API to accept the connection, and then for each part of its answer.
+# pvlib's NSRDB downloads, such as pvlib.iotools.get_nsrdb_psm4_tmy, wait 30 seconds by default; this allows four times
+# that. Without a limit, a server that accepts the connection and then stalls would hang the model run until a user
+# cancels it.
+NSRDB_TIMEOUT_SECONDS = 120
+
 def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: int, api_key, attributes=[], utc='true', leap_day='false', email='admin@omf.coop', interval=None, filename=None):
 	'''Create nsrdb factory and execute query. Optional output to file or return the response object.'''
 	base_url = 'https://developer.nlr.gov'
@@ -1478,7 +1501,7 @@ def nlr_get_nsrdb_data(data_set: str, longitude: float, latitude: float, year: i
 		request_url = f"{base_url}/api/nsrdb_api/solar/spectral_tmy_india_download.csv"
 	elif data_set == 'wind':
 		request_url = f"{base_url}/api/wind-toolkit/v2/wind/wtk-download.csv"
-	data = requests.get( url=request_url, params=params)
+	data = requests.get( url=request_url, params=params, timeout=NSRDB_TIMEOUT_SECONDS)
 	
 	if data.status_code != 200:
 		# This means something went wrong.

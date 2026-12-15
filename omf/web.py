@@ -3,7 +3,7 @@ Serve the OMF web application, including users, feeders, model runs, file manage
 API routes, and deployment utilities.
 """
 
-import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs
+import json, os, hashlib, time, datetime as dt, shutil, csv, sys, platform, errno, io, signal, secrets, base64, hmac, binascii, gzip, codecs, threading
 from contextlib import contextmanager, ExitStack
 from multiprocessing import Process
 from passlib.hash import pbkdf2_sha512
@@ -30,6 +30,13 @@ except:
 		return
 	fcntl.flock = flock
 	(fcntl.LOCK_EX, fcntl.LOCK_SH, fcntl.LOCK_UN, fcntl.LOCK_NB) = (0, 0, 0, 0)
+try:
+	# A dependency on Windows and macOS (pyproject.toml), where it gives the run markers process start times. Without it,
+	# Linux reads /proc. Without either, a marker's process is never signalled (see _marker_state).
+	import psutil
+except ImportError:
+	psutil = None
+from collections import namedtuple
 import omf
 from omf import models, omfStats
 from omf.solvers import anonymization, comms, distNetViz, geo, transmission, weather
@@ -1590,41 +1597,225 @@ def newModel(modelType, modelName):
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
+# Seconds a save, share, delete, import, cancellation or background worker waits for another one to release the
+# submission lock. Each holds it only while it checks and writes the model's files. A run submission does not wait:
+# a second Run gets 409 at once.
+_SUBMISSION_LOCK_WAIT = 30
+_thread_submission_locks = threading.local()
+
+
+def _held_submission_locks():
+	"""The submission locks that this request, or this thread outside a request, holds. A request can call helpers
+	that lock the same model again. A forked worker inherits a copy of the set, so it is keyed by process ID."""
+	owner = request.environ if has_request_context() else _thread_submission_locks.__dict__
+	held = owner.get('omf.submissionLocks')
+	if held is None or held[0] != os.getpid():
+		held = owner['omf.submissionLocks'] = (os.getpid(), set())
+	return held[1]
+
+
 @contextmanager
-def _submission_lock(model_dir):
-	"""Lock the model through worker startup. Process exit releases the lock even after a crash."""
+def _submission_lock(model_dir, wait=0):
+	"""Lock the model through worker startup. Process exit releases the lock even after a crash.
+	Yields whether the lock is held. A caller that already holds it gets it again; others wait up to wait seconds."""
+	held = _held_submission_locks()
+	deadline = time.monotonic() + wait
 	if os.name == 'nt':
 		path = Path(model_dir).resolve()
-		try:
-			fd = os.open(path.with_name('.start-' + path.name), os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
-		except FileExistsError:
-			yield False
+		key = str(path)
+		if key in held:
+			yield True
 			return
+		while True:
+			try:
+				fd = os.open(path.with_name('.start-' + path.name), os.O_CREAT | os.O_EXCL | os.O_TEMPORARY)
+				break
+			except FileExistsError:
+				if time.monotonic() >= deadline:
+					yield False
+					return
+				time.sleep(0.05)
 	else:
 		# The directory stays in place when allInputData.json is replaced.
 		fd = os.open(model_dir, os.O_RDONLY | os.O_DIRECTORY)
-	try:
-		try:
-			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-		except BlockingIOError:
-			yield False
+		info = os.fstat(fd)
+		key = (info.st_dev, info.st_ino)
+		if key in held:
+			os.close(fd)
+			yield True
 			return
+	try:
+		while True:
+			try:
+				fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+				break
+			except BlockingIOError:
+				if time.monotonic() >= deadline:
+					yield False
+					return
+				time.sleep(0.05)
+		held.add(key)
 		try:
 			yield True
 		finally:
+			held.discard(key)
 			fcntl.flock(fd, fcntl.LOCK_UN)
 	finally:
 		os.close(fd)
 
 
+@contextmanager
+def _inputs_lock(model_dir, wait=_SUBMISSION_LOCK_WAIT):
+	"""Hold the submission lock while the caller checks the model's inputs and then changes them, so a run cannot
+	start in between. Yields whether a run, or a submission that kept the lock past wait, still uses the inputs."""
+	with _submission_lock(model_dir, wait) as available:
+		yield not available or _worker_active(model_dir)
+
+
 def _model_inputs_in_use(model_dir):
-	"""Protect the inputs from the start of a submission until the last solver exits."""
-	with _submission_lock(model_dir) as available:
-		return not available or _worker_active(model_dir)
+	"""Protect the inputs from the start of a submission until the last solver exits.
+	This only checks. A caller that then changes the inputs holds _inputs_lock instead."""
+	with _inputs_lock(model_dir, wait=0) as busy:
+		return busy
+
+
+# A run or conversion marker (PPID.txt, PID.txt, ZPID.txt and the other conversion markers) holds the PID of the
+# process that uses the model's inputs. It stays behind when the server restarts or the process is killed, so a marker
+# counts only while its process is alive.
+#
+# A marker can exist for a moment before its PID is written: _conversion_job creates the marker before the route saves
+# the upload and starts the worker, which writes its PID first; GridLAB-D's PID.txt is created before the .glm file is
+# written and the solver started. The slowest case is a worker started with the spawn method (the default on macOS
+# and Windows), which imports omf.web again before it writes its PID: about 4 s on a 4-core Linux machine. A marker
+# with no PID counts as starting for a minute after it was written, a wide margin for a busy server, and is then stale.
+_MARKER_GRACE_SECONDS = 60
+# The marker's process must have started before the marker was written, or its PID belongs to a later process. Allow
+# for file systems that keep modification times to the second (2 s on FAT) and for small clock adjustments.
+_MARKER_START_TOLERANCE_SECONDS = 5
+_Marker = namedtuple('_Marker', 'state pid identity')
+
+
+def _process_start(pid):
+	"""Return (alive, started): whether a process with this PID is running, and when it started, in seconds since the
+	epoch, or None where the platform cannot tell. A zombie (exited but not yet reaped) is not alive."""
+	if psutil is not None:
+		try:
+			process = psutil.Process(pid)
+			if process.status() == psutil.STATUS_ZOMBIE:
+				return False, None
+			return True, process.create_time()
+		except psutil.NoSuchProcess:
+			return False, None
+		except psutil.Error:
+			return True, None
+	stat = None
+	if sys.platform.startswith('linux') and os.path.isdir('/proc/self'):
+		try:
+			with open(f'/proc/{pid}/stat', 'rb') as f:
+				stat = f.read()
+		except (FileNotFoundError, ProcessLookupError):
+			return False, None
+		except OSError:
+			pass
+	if stat:
+		# The command name, in parentheses, can contain spaces. After it come the state, then 18 more fields, then
+		# the start time in clock ticks after boot (proc(5)).
+		fields = stat[stat.rfind(b')') + 2:].split() or [b'']
+		if fields[0] in (b'Z', b'X', b'x'):
+			return False, None
+		try:
+			with open('/proc/stat', 'rb') as f:
+				boot = next(int(line.split()[1]) for line in f if line.startswith(b'btime '))
+			return True, boot + int(fields[19]) / os.sysconf('SC_CLK_TCK')
+		except (OSError, StopIteration, IndexError, ValueError):
+			return True, None
+	if sys.platform != 'win32':
+		try:
+			os.kill(pid, 0)
+		except ProcessLookupError:
+			return False, None
+		except PermissionError:
+			pass
+		return True, None
+	# On Windows os.kill(pid, 0) would end the process, so without psutil the process counts as alive.
+	return True, None
+
+
+def _marker_state(path):
+	"""Read a run or conversion marker. state is 'missing'; 'live' when it names a running process that started before
+	the marker was written or at most _MARKER_START_TOLERANCE_SECONDS after it; 'unverified' when it names a process
+	that is running, or may be, whose start time cannot be read (no psutil outside Linux, or psutil or /proc could not
+	read it), so the PID may now belong to a later process; 'foreground' for a running process that must not be
+	signalled (runForeground writes its PID negated); 'starting' while a marker with no PID is younger than
+	_MARKER_GRACE_SECONDS; or 'stale'. All but 'missing' and 'stale' keep the model reserved. A marker that cannot be
+	read counts as live, with no PID to signal. identity lets _remove_marker keep a marker rewritten since."""
+	try:
+		with locked_open(path, 'rb') as f:
+			token = f.read(32).strip()
+			info = os.fstat(f.fileno())
+	except FileNotFoundError:
+		return _Marker('missing', None, None)
+	except OSError:
+		return _Marker('live', None, None)
+	identity = (info.st_ino, info.st_mtime_ns, info.st_size)
+	number = int(token) if re.fullmatch(rb'-?[0-9]{1,10}', token) else None
+	# Older versions marked every foreground run with -999.
+	if number is None or number == -999:
+		fresh = time.time() - info.st_mtime < _MARKER_GRACE_SECONDS
+		return _Marker('starting' if fresh else 'stale', None, identity)
+	pid = abs(number)
+	# 0 and 1 (init) never name a job, and process IDs are 32-bit signed numbers: os.kill and psutil raise
+	# OverflowError for a larger one.
+	if 1 < pid < 2 ** 31:
+		alive, started = _process_start(pid)
+		if alive and started is None:
+			return _Marker('foreground' if number < 0 else 'unverified', pid, identity)
+		if alive and started <= info.st_mtime + _MARKER_START_TOLERANCE_SECONDS:
+			return _Marker('foreground' if number < 0 else 'live', pid, identity)
+	return _Marker('stale', pid, identity)
+
+
+def _marker_active(path, clean=False):
+	"""Whether a marker still reserves the model. With clean, which needs the submission lock, remove a stale one."""
+	marker = _marker_state(path)
+	if clean and marker.state == 'stale':
+		_remove_marker(path, marker)
+	return marker.state in ('live', 'unverified', 'foreground', 'starting')
+
+
+def _remove_marker(path, marker):
+	"""Remove a marker unless it changed after it was read, as when a starting worker has just written its PID."""
+	try:
+		info = os.stat(path)
+	except FileNotFoundError:
+		return
+	if marker.identity == (info.st_ino, info.st_mtime_ns, info.st_size):
+		Path(path).unlink(missing_ok=True)
+
+
+def _signal_marker(marker):
+	"""Send SIGTERM to the process that a 'live' marker names: one that _marker_state found running, with a start
+	time, read from psutil or Linux /proc, before the marker was written or at most _MARKER_START_TOLERANCE_SECONDS
+	after it. Return 'signalled', 'exited' (it ended after the marker was read) or 'running' when it is not stopped
+	from here: a marker in any other state (unverified or foreground), an unreadable marker (no PID), this process
+	itself or a refused signal. No other process is ever signalled."""
+	if marker.state != 'live' or marker.pid in (None, os.getpid()):
+		return 'running'
+	try:
+		os.kill(marker.pid, signal.SIGTERM)
+	except ProcessLookupError:
+		return 'exited'
+	except OSError as error:
+		# Windows reports a process that exited after _marker_state checked it as ERROR_INVALID_PARAMETER (87), so
+		# cancel can still clear the marker of a run that has just ended.
+		return 'exited' if getattr(error, 'winerror', None) == 87 else 'running'
+	return 'signalled'
 
 
 def _worker_active(model_dir):
-	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
+	"""Whether a run or its solver uses the inputs. Callers hold the submission lock, so stale markers are removed."""
+	# Check both markers, so both are cleaned.
+	return any([_marker_active(Path(model_dir, name), clean=True) for name in ('PPID.txt', 'PID.txt')])
 
 
 def _require_idle_inputs(func=None, *, cancels_conversion=False):
@@ -1635,11 +1826,12 @@ def _require_idle_inputs(func=None, *, cancels_conversion=False):
 	def wrapper(owner, **kwargs):
 		model_name = kwargs.get('modelName') or request.form['modelName']
 		directory = path_manager.join('data', 'Model', owner, model_name)
-		if _model_inputs_in_use(directory):
-			return 'Wait for the model to finish before saving changes.', 409
-		if not cancels_conversion and _conversion_pending(directory):
-			return 'Wait for the input conversion to finish before saving changes.', 423
-		return func(owner=owner, **kwargs)
+		with _inputs_lock(directory) as busy:
+			if busy:
+				return 'Wait for the model to finish before saving changes.', 409
+			if not cancels_conversion and _conversion_pending(directory, clean=True):
+				return 'Wait for the input conversion to finish before saving changes.', 423
+			return func(owner=owner, **kwargs)
 	return wrapper
 
 
@@ -1647,8 +1839,9 @@ def _require_idle_inputs(func=None, *, cancels_conversion=False):
 _CONVERSION_MARKERS = ('ZPID.txt', 'APID.txt', 'WPID.txt', 'NPID.txt', 'CPID.txt')
 
 
-def _conversion_pending(model_dir):
-	return any(Path(model_dir, marker).exists() for marker in _CONVERSION_MARKERS)
+def _conversion_pending(model_dir, clean=False):
+	"""Whether a conversion worker reserves the inputs. With clean, which needs the submission lock, remove stale markers."""
+	return any([_marker_active(Path(model_dir, marker), clean) for marker in _CONVERSION_MARKERS])
 
 
 @app.route("/runModel/", methods=["POST"])
@@ -1669,10 +1862,10 @@ def runModel():
 	if not Path(modelDir, 'allInputData.json').is_file():
 		abort(404)
 	# Reserve the study before an upload, clear or second submission can change its inputs.
-	with _submission_lock(modelDir) as available:
-		if not available or _worker_active(modelDir):
+	with _inputs_lock(modelDir, wait=0) as busy:
+		if busy:
 			return 'The model is already running', 409
-		if _conversion_pending(modelDir):
+		if _conversion_pending(modelDir, clean=True):
 			return 'Wait for the input conversion to finish before running the model.', 423
 		savedInputs = _get_model_metadata(user, modelName)
 		# Only the editor manages circuit slots. A stale form can refer to
@@ -1695,7 +1888,11 @@ def cancelModel():
 	''' Cancel an already running model. '''
 	pData = request.form.to_dict()
 	modelModule = _get_model_module(pData["modelType"])
-	modelModule.cancel(path_manager.join("data", "Model", pData["user"], pData["modelName"]))
+	model_dir = path_manager.join("data", "Model", pData["user"], pData["modelName"])
+	modelModule.cancel(model_dir)
+	note = _unchecked_note(model_dir, ('PPID.txt', 'PID.txt', 'ZPID.txt'))
+	if note:
+		return 'Cancel is incomplete.' + note, 409
 	return redirect(url_for('showModel', owner=pData["user"], modelName=pData["modelName"]))
 
 
@@ -1746,33 +1943,35 @@ def shareModel():
 		if account not in emails:
 			emails.append(account)
 	emails = emails or None
-	# Reject sharing while the model is running
-	if _model_inputs_in_use(path_manager.join('data', 'Model', owner, model_name)):
-		return ("The model cannot be shared while it is running. Please wait until the model finishes running.", 409)
-	# Determine what changed
-	model_metadata = _get_model_metadata(owner, model_name)
-	old_viewers = model_metadata.get("viewers")
-	if emails is None and old_viewers is None:
-		return jsonify(emails), 200
-	# Update the viewers list in metadata
-	if emails is not None:
-		model_metadata["viewers"] = emails
-	else:
-		del model_metadata["viewers"]
-	filepath = path_manager.join('data', 'Model', owner, model_name, 'allInputData.json')
-	serialized = json.dumps(model_metadata, indent=4)
-	with locked_open(filepath, 'r+') as f:
-		f.truncate(0)
-		f.write(serialized)
-	# Revoke access for viewers who were removed
-	if old_viewers is not None:
-		for v in old_viewers:
-			if emails is None or v not in emails:
-				_revoke_viewership(owner, model_name, v)
-	# Grant access for new viewers
-	if emails is not None:
-		for e in emails:
-			_grant_viewership(owner, model_name, e)
+	# Reject sharing while the model is running. Hold the lock until the viewers are saved, so a run or an import
+	# that rewrites the inputs cannot start from the old list.
+	with _inputs_lock(path_manager.join('data', 'Model', owner, model_name)) as busy:
+		if busy:
+			return ("The model cannot be shared while it is running. Please wait until the model finishes running.", 409)
+		# Determine what changed
+		model_metadata = _get_model_metadata(owner, model_name)
+		old_viewers = model_metadata.get("viewers")
+		if emails is None and old_viewers is None:
+			return jsonify(emails), 200
+		# Update the viewers list in metadata
+		if emails is not None:
+			model_metadata["viewers"] = emails
+		else:
+			del model_metadata["viewers"]
+		filepath = path_manager.join('data', 'Model', owner, model_name, 'allInputData.json')
+		serialized = json.dumps(model_metadata, indent=4)
+		with locked_open(filepath, 'r+') as f:
+			f.truncate(0)
+			f.write(serialized)
+		# Revoke access for viewers who were removed
+		if old_viewers is not None:
+			for v in old_viewers:
+				if emails is None or v not in emails:
+					_revoke_viewership(owner, model_name, v)
+		# Grant access for new viewers
+		if emails is not None:
+			for e in emails:
+				_grant_viewership(owner, model_name, e)
 	return jsonify(emails), 200
 
 
@@ -2002,15 +2201,17 @@ def _conversion_job(marker):
 			directory = path_manager.join('data', 'Model', owner, request.form['modelName'])
 			if not os.path.isfile(os.path.join(directory, 'allInputData.json')):
 				abort(404)
-			if _model_inputs_in_use(directory):
-				return 'Wait for the model to finish before importing changes.', 409
-			if _conversion_pending(directory):
-				return 'Another conversion is still running', 423
 			path = Path(directory, marker)
-			try:
-				path.touch(exist_ok=False)
-			except FileExistsError:
-				return 'Another conversion is still running', 423
+			# The marker reserves the inputs once it exists. Hold the lock until then.
+			with _inputs_lock(directory) as busy:
+				if busy:
+					return 'Wait for the model to finish before importing changes.', 409
+				if _conversion_pending(directory, clean=True):
+					return 'Another conversion is still running', 423
+				try:
+					path.touch(exist_ok=False)
+				except FileExistsError:
+					return 'Another conversion is still running', 423
 			started = False
 			try:
 				_cleanup_error_files(directory)
@@ -2096,7 +2297,8 @@ def matpowerImport(owner):
 
 
 def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None, *, rename_from=None):
-	"""Publish a replacement, or clear the slot, before retiring any unreferenced file."""
+	"""Publish a replacement, or clear the slot, before retiring any unreferenced file. The inputs are read again under
+	the submission lock and only the circuit slots change, so a share or other edit saved during a conversion is kept."""
 	import tempfile
 	extension = {'network': '.omt', 'feeder': '.omd'}[kind]
 	if name is not None and rename_from is None:
@@ -2108,42 +2310,70 @@ def _update_circuit_slot(owner, modelName, kind, number, name=None, circuit=None
 			raise ValueError('No network buses were imported.')
 	model_dir = Path(path_manager.join('data', 'Model', owner, modelName))
 	input_path = model_dir / 'allInputData.json'
-	metadata = _get_model_metadata(owner, modelName)
 	prefix = kind + 'Name'
 	key = prefix + str(number)
-	previous = metadata.pop(key, None)
+	if name is not None:
+		destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
 	with tempfile.TemporaryDirectory(dir=model_dir) as staging:
 		if name is not None:
-			destination = Path(path_manager.join('data', 'Model', owner, modelName, name + extension))
 			if rename_from is None:
+				# Write a new circuit before taking the lock. A large one takes a while.
 				converted = Path(staging, 'circuit' + extension)
 				with converted.open('w', encoding='utf-8') as output:
 					json.dump(circuit, output, indent=4)
 			else:
-				# The editor may refer to an old selection in a different tab.
 				converted = Path(path_manager.join('data', 'Model', owner, modelName, rename_from + extension))
-				if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
-					return 'Failure'
-				previous = rename_from
-				for field, value in metadata.items():
-					if field.startswith(prefix) and value == previous:
-						metadata[field] = name
-			metadata[key] = name
-		pending = Path(staging, 'allInputData.json')
-		pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
-		shutil.copymode(input_path, pending)
-		if name is not None:
-			# Don't overwrite a file saved in another tab while conversion was running.
-			os.link(converted, destination)
-		try:
-			os.replace(pending, input_path)
-		except OSError:
+		# Routes that change a slot already hold the lock. Import workers wait for it.
+		with _submission_lock(model_dir, wait=_SUBMISSION_LOCK_WAIT) as locked:
+			if not locked:
+				raise TimeoutError('The model inputs stayed locked.')
+			metadata = _get_model_metadata(owner, modelName)
+			previous = metadata.pop(key, None)
 			if name is not None:
-				destination.unlink()
-			raise
-	if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
-		Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
+				if rename_from is not None:
+					# The editor may refer to an old selection in a different tab.
+					if previous not in (None, rename_from) or not converted.is_file() or destination.exists():
+						return 'Failure'
+					previous = rename_from
+					for field, value in metadata.items():
+						if field.startswith(prefix) and value == previous:
+							metadata[field] = name
+				metadata[key] = name
+			pending = Path(staging, 'allInputData.json')
+			pending.write_text(json.dumps(metadata, indent=4), encoding='utf-8')
+			shutil.copymode(input_path, pending)
+			if name is not None:
+				# Don't overwrite a file saved in another tab while conversion was running.
+				_link_or_copy(converted, destination)
+			try:
+				os.replace(pending, input_path)
+			except OSError:
+				if name is not None:
+					destination.unlink()
+				raise
+			if previous and not any(value == previous for field, value in metadata.items() if field.startswith(prefix)):
+				Path(path_manager.join('data', 'Model', owner, modelName, previous + extension)).unlink(missing_ok=True)
 	return 'Success'
+
+
+def _link_or_copy(source, destination):
+	"""Hard-link source to destination. Where that fails (another file system, one without hard links, or a Windows
+	permission error), copy the file and its metadata as shutil.copy2 does. Like os.link, never replace a destination."""
+	try:
+		os.link(source, destination)
+		return
+	except FileExistsError:
+		raise
+	except OSError:
+		pass
+	with open(source, 'rb') as reader, open(destination, 'xb') as writer:
+		try:
+			shutil.copyfileobj(reader, writer)
+		except BaseException:
+			writer.close()
+			Path(destination).unlink(missing_ok=True)
+			raise
+	shutil.copystat(source, destination)
 
 
 def _mat_import_background(owner, modelName, networkName, networkNum):
@@ -2151,6 +2381,9 @@ def _mat_import_background(owner, modelName, networkName, networkNum):
 	model_dir = path_manager.join('data', 'Model', owner, modelName)
 	network_filepath = path_manager.join('data', 'Model', owner, modelName, networkName + '.m')
 	try:
+		# A killed import then leaves a marker that names a dead process, which the guards remove.
+		with locked_open(os.path.join(model_dir, 'ZPID.txt'), 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		newNet = transmission.parse(network_filepath, filePath=True)
 		transmission.layout(newNet)
 		_update_circuit_slot(owner, modelName, 'network', networkNum, networkName, newNet)
@@ -2229,6 +2462,9 @@ def _cim_import_background(owner, modelName, networkName, networkNum, cgmes_vers
 	pid_filepath = path_manager.join('data', 'Model', owner, modelName, 'ZPID.txt')
 	error_filepath = path_manager.join('data', 'Model', owner, modelName, 'cimError.txt')
 	try:
+		# A killed import then leaves a marker that names a dead process, which the guards remove.
+		with locked_open(pid_filepath, 'w') as pid_file:
+			pid_file.write(str(os.getpid()))
 		newNet = transmission.parseCim(cim_filepaths, cgmes_version=cgmes_version)
 		if not any('latitude' in bus and 'longitude' in bus for bus in newNet.get('bus', {}).values()):
 			transmission.layout(newNet)
@@ -2279,6 +2515,8 @@ def _gridlab_import_background(owner, modelName, feederName, feederNum):
 			glmString = glmFile.read()
 		newFeeder = dict(**feeder.newFeederWireframe)
 		newFeeder["tree"] = feeder.parse(glmString, False)
+		# Refuse a GLM with statements that OMF would not write back out, such as macros that run commands.
+		feeder.checkTree(newFeeder["tree"])
 		if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 			distNetViz.insert_coordinates(newFeeder["tree"])
 		with locked_open(os.path.join(_omfDir, 'static', 'templates/schedules.glm')) as schedFile:
@@ -2712,24 +2950,38 @@ def _modelFileName(name):
 
 
 def _cancel_pid_processes(model_dir):
-	"""Cancel known editor workers. Return False while an import still owns a reservation."""
+	"""Cancel known editor workers. Return False while an import still owns a reservation.
+	Callers hold the submission lock. Only a 'live' marker's process is signalled (see _signal_marker). Markers of
+	exited or reused PIDs are removed without a signal. A starting, unverified or foreground marker stays, and so does a
+	live one whose signal was refused."""
 	for name in _CONVERSION_MARKERS:
-		pid_path = os.path.join(model_dir, name)
-		try:
-			with locked_open(pid_path) as f:
-				token = f.read().strip()
-			# An import can hold a reservation without a signalable worker PID.
-			if token in ('', 'WORKING'):
-				continue
-			pid = int(token)
-			if pid > 1 and pid != os.getpid():
-				os.kill(pid, signal.SIGTERM)
-		except FileNotFoundError:
+		pid_path = Path(model_dir, name)
+		marker = _marker_state(pid_path)
+		# An import can hold a reservation before its worker has written its PID.
+		if marker.state in ('missing', 'starting'):
 			continue
-		except (ProcessLookupError, ValueError, OverflowError):
-			pass
-		Path(pid_path).unlink(missing_ok=True)
+		if marker.state != 'stale' and _signal_marker(marker) == 'running':
+			continue
+		_remove_marker(pid_path, marker)
 	return not _conversion_pending(model_dir)
+
+
+def _unchecked_note(model_dir, names):
+	"""Explain, for a refusal or a cancel, which of these markers' processes OMF left running because it cannot read
+	their start times, so cannot tell them from later processes that reused their PIDs. '' when there are none."""
+	markers = [_marker_state(Path(model_dir, name)) for name in names]
+	pids = [str(marker.pid) for marker in markers if marker.state == 'unverified']
+	if not pids:
+		return ''
+	note = (f' OMF did not stop process {", ".join(pids)}: it cannot check that the process belongs to this study and not'
+		' to a later program that reused its ID. Stop it by hand if it belongs to this study.')
+	if psutil is None:
+		# psutil is imported when OMF starts.
+		note += ' With psutil installed and OMF restarted, OMF can check.'
+		if sys.platform == 'win32':
+			# _process_start counts every PID as alive here, so stopping the process does not free the study.
+			note += ' Until then the study stays locked: without psutil, OMF cannot tell that the process has stopped.'
+	return note
 
 
 def _editor_data(field):
@@ -2858,7 +3110,8 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 		payload = geo.convert_featurecollection_to_omd(payload)
 	serialized = json.dumps(payload, indent=4)
 	if not _cancel_pid_processes(model_dir):
-		return 'Wait for the input conversion to finish before saving changes.', 423
+		note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+		return 'Wait for the input conversion to finish before saving changes.' + note, 423
 	_cleanup_error_files(model_dir)
 	mode = 'r+' if os.path.isfile(feeder_file) else 'w'
 	with locked_open(feeder_file, mode) as f:
@@ -2885,7 +3138,8 @@ def saveFile(owner, modelName, fileName):
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
 	if not _cancel_pid_processes(model_dir):
-		return 'Wait for the input conversion to finish before saving changes.', 423
+		note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+		return 'Wait for the input conversion to finish before saving changes.' + note, 423
 	_cleanup_error_files(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'
 	with locked_open(file_file, mode, newline='') as f:
@@ -3149,14 +3403,15 @@ def _save_anonymized_circuit(path, original, circuit, *, marker=None):
 	"""Reject invalid output or a stale edit before overwriting a circuit."""
 	serialized = json.dumps(circuit, indent=4, allow_nan=False)
 	model_dir = Path(path).parent
-	with locked_open(path, 'r+') as f:
-		if f.read() != original or _model_inputs_in_use(model_dir):
+	# Lock before opening the circuit: every caller takes the submission lock before any file lock.
+	with _inputs_lock(model_dir) as busy, locked_open(path, 'r+') as f:
+		if f.read() != original or busy:
 			raise ValueError('Circuit changed or in use during anonymization.')
 		if marker is not None:
 			# A feeder edit can cancel this job and start another one.
 			if not _owns_worker_marker(marker):
 				return
-		elif _conversion_pending(model_dir):
+		elif _conversion_pending(model_dir, clean=True):
 			raise ValueError('Another circuit conversion is in progress.')
 		f.seek(0)
 		f.write(serialized)
@@ -3263,8 +3518,8 @@ def check_zillow_houses():
 		with locked_open(error_filepath) as f:
 			error_message = f.read()
 		return jsonify(error=error_message), 500
-	pid_filepath = os.path.join(model_dir, "ZPID.txt")
-	if os.path.isfile(pid_filepath):
+	# A marker left by a killed worker does not count, so the page stops waiting and reports the failure.
+	if _marker_active(os.path.join(model_dir, "ZPID.txt")):
 		return ("", 202)
 	payload_filepath = os.path.join(model_dir, "zillow_houses.json")
 	if os.path.isfile(payload_filepath):
@@ -3501,10 +3756,10 @@ def _fast_input_scan(file_path):
 			tail = text[-100:]
 	return keys
 
-def _model_status_from_filenames(file_names):
+def _model_status_from_filenames(file_names, model_dir):
 	'''Return the same status used by the default model getStatus without an extra listdir.'''
 	file_names = set(file_names)
-	if "PPID.txt" in file_names:
+	if any(name in file_names and _marker_active(os.path.join(model_dir, name)) for name in ('PPID.txt', 'PID.txt')):
 		return 'running'
 	elif "allOutputData.json" in file_names:
 		return 'finished'
@@ -3576,7 +3831,7 @@ def root():
 			mod["modelType"] = key_vals.get("modelType","")
 			creation = key_vals.get("created","")
 			mod["created"] = creation.split('.', 1)[0]
-			mod["status"] = _model_status_from_filenames(mod_info['file_names'])
+			mod["status"] = _model_status_from_filenames(mod_info['file_names'], mod_info['path'])
 			safe_models.append(mod)
 	else:
 		for mod in allModels:
@@ -3623,16 +3878,18 @@ def delete(objectType, objectName, owner):
 		model_dir = path_manager.join("data", "Model", owner, objectName)
 		filepath = os.path.join(model_dir, "allInputData.json")
 		if os.path.isfile(filepath):
-			if _model_inputs_in_use(model_dir):
-				return 'Cancel the run before deleting this model', 409
-			if not _cancel_pid_processes(model_dir):
-				return 'Wait for the input conversion to finish before deleting this model.', 423
-			model_metadata = _get_model_metadata(owner, objectName)
-			old_viewers = model_metadata.get("viewers")
-			if old_viewers is not None:
-				for v in old_viewers:
-					_revoke_viewership(owner, objectName, v)
-			shutil.rmtree(model_dir)
+			with _inputs_lock(model_dir) as busy:
+				if busy:
+					return 'Cancel the run before deleting this model', 409
+				if not _cancel_pid_processes(model_dir):
+					note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
+					return 'Wait for the input conversion to finish before deleting this model.' + note, 423
+				model_metadata = _get_model_metadata(owner, objectName)
+				old_viewers = model_metadata.get("viewers")
+				if old_viewers is not None:
+					for v in old_viewers:
+						_revoke_viewership(owner, objectName, v)
+				shutil.rmtree(model_dir)
 	return redirect("/")
 
 

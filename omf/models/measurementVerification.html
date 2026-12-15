@@ -1,0 +1,226 @@
+{% from 'fileChooser.html' import file_chooser with context %}
+<head>
+	{{ omfHeaders }}
+	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
+	<style>
+	.mv table {border-collapse:collapse; width:100%; font-size:.9em; font-variant-numeric:tabular-nums; margin-bottom:1em}
+	.mv td, .mv th {text-align:right; padding:.45em .6em; border-bottom:1px solid #d9e5de}
+	.mv td:first-child, .mv th:first-child, .mv td.text, .mv th.text {text-align:left}
+	.mv thead {background:#f0f6f3; color:#18362e}
+	.mv .fail {color:#a33b00; font-weight:bold}
+	.mv .note {font-size:.9em; color:#444}
+	.mv .screening {background:#fff6e0; border-left:4px solid #d9a400; padding:.6em .8em}
+	</style>
+</head>
+<body>
+	{{ omfModelTitle }}
+	<p class="reportTitle">Model Input</p>
+	<div id="input" class="content">
+		<form name="inputForm" action="/runModel/" onsubmit="event.preventDefault(); return isFormValid();" method="post" enctype="multipart/form-data">
+			<div class="shortInput">
+				<label>Model Type <a href="/docs/Models-~-measurementVerification" target="_blank">Help?</a></label>
+				<input type="text" id="modelType" name="modelType" value="{{modelName}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>Model Name</label>
+				<input type="text" id="modelName" name="modelName" value="{{allInputDataDict.modelName}}" pattern="^[\w\s.\-]+$" required="required" readonly>
+			</div>
+			<div class="shortInput">
+				<label>Created</label>
+				<input type="text" id="created" name="created" value="{{allInputDataDict.created}}" readonly/>
+			</div>
+			<div class="shortInput">
+				<label>User</label>
+				<input type="text" id="user" name="user" value="{{allInputDataDict.user}}" readonly/>
+			</div>
+			{% if modelStatus == 'finished' %}
+			<div class="shortInput">
+				<label>Run Time</label>
+				<input type="text" id="runTime" name="runTime" value="{{allInputDataDict.runTime}}" readonly/>
+			</div>
+			{% endif %}
+			<div class="wideInput"><p class="inputSectionHeader">Meter and method</p></div><hr>
+			<div class="shortInput">
+				<label class="tooltip">Meter data (.csv)<span class="classic">One header row, then a timestamp and the kWh for each day or hour. Daily rows carry the date they cover; hourly rows the start of the hour, in local time. Blank cells are missing data.</span></label>
+				{{ file_chooser('meterFile', 'meterFileName', data_file_name_id='meterDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Method<span class="classic">CalTRACK daily works with daily or hourly meter data. CalTRACK hourly (time-of-week and temperature) needs hourly meter and temperature data.</span></label>
+				<select id="method" name="method">
+					<option value="caltrackDaily" {% if allInputDataDict.method != 'caltrackHourly' %}selected{% endif %}>CalTRACK daily</option>
+					<option value="caltrackHourly" {% if allInputDataDict.method == 'caltrackHourly' %}selected{% endif %}>CalTRACK hourly (TOWT)</option>
+				</select>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Time zone<span class="classic">The local time of the meter data. ASOS temperatures, recorded in UTC, are converted to it, as are timestamps that carry a UTC offset.</span></label>
+				<select id="timeZone" name="timeZone">
+					{% for zone, label in timeZones.items() %}
+					<option value="{{zone}}" {% if allInputDataDict.get('timeZone', 'America/Chicago') == zone %}selected{% endif %}>{{label}}</option>
+					{% endfor %}
+				</select>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Confidence level (%)<span class="classic">For the savings uncertainty band. CalTRACK suggests 90%. The page also reports the ASHRAE Guideline 14 check at 68%.</span></label>
+				<input type="number" id="confidenceLevel" name="confidenceLevel" value="{{allInputDataDict.get('confidenceLevel', '90')}}" min="50" max="99" step="any" required>
+			</div>
+			<div class="wideInput"><p class="inputSectionHeader">Temperature</p></div><hr>
+			<div class="shortInput">
+				<label class="tooltip">Temperature source<span class="classic">Upload hourly or daily temperatures, or download hourly temperatures from an ASOS airport station through the Iowa Environmental Mesonet.</span></label>
+				<select id="temperatureSource" name="temperatureSource">
+					<option value="csv" {% if allInputDataDict.temperatureSource != 'asos' %}selected{% endif %}>Temperature file</option>
+					<option value="asos" {% if allInputDataDict.temperatureSource == 'asos' %}selected{% endif %}>ASOS station</option>
+				</select>
+			</div>
+			<div class="shortInput" data-source="csv">
+				<label class="tooltip">Temperature data (.csv)<span class="classic">One header row, then a timestamp and the outdoor dry-bulb temperature, hourly (or more often) or daily, in the meter's local time.</span></label>
+				{{ file_chooser('temperatureFile', 'temperatureFileName', data_file_name_id='temperatureDataFileName', accept='.csv') }}
+			</div>
+			<div class="shortInput" data-source="csv">
+				<label>Temperature units</label>
+				<select id="temperatureUnits" name="temperatureUnits">
+					<option value="F" {% if allInputDataDict.temperatureUnits != 'C' %}selected{% endif %}>Fahrenheit</option>
+					<option value="C" {% if allInputDataDict.temperatureUnits == 'C' %}selected{% endif %}>Celsius</option>
+				</select>
+			</div>
+			<div class="shortInput" data-source="asos">
+				<label class="tooltip">ASOS station<span class="classic">The three- or four-character identifier of the nearest airport station, such as DSM for Des Moines. CalTRACK 2.4 asks for the closest station in the same climate zone.</span></label>
+				<input type="text" id="asosStation" name="asosStation" value="{{allInputDataDict.asosStation}}" pattern="^[A-Za-z0-9]{3,4}$">
+			</div>
+			<div class="wideInput"><p class="inputSectionHeader">Periods</p></div><hr>
+			<div class="shortInput">
+				<label class="tooltip">Baseline start<span class="classic">The daily method uses the last 365 days of the baseline and needs at least 365.</span></label>
+				<input type="date" id="baselineStart" name="baselineStart" value="{{allInputDataDict.baselineStart}}" required>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Baseline end<span class="classic">The last day before the project started.</span></label>
+				<input type="date" id="baselineEnd" name="baselineEnd" value="{{allInputDataDict.baselineEnd}}" required>
+			</div>
+			<div class="shortInput">
+				<label class="tooltip">Reporting start<span class="classic">The first day after the project was complete. Days between the baseline end and this date are left out.</span></label>
+				<input type="date" id="reportingStart" name="reportingStart" value="{{allInputDataDict.reportingStart}}" required>
+			</div>
+			<div class="shortInput">
+				<label>Reporting end</label>
+				<input type="date" id="reportingEnd" name="reportingEnd" value="{{allInputDataDict.reportingEnd}}" required>
+			</div>
+			<p class="wideInput">A screening M&amp;V estimate for one site. It makes no non-routine adjustments. See Help for its limits.</p>
+			{{ omfModelButtons }}
+		</form>
+		<script>
+			(function () {
+				const source = document.getElementById('temperatureSource')
+				function show() {
+					document.querySelectorAll('[data-source]').forEach(function (div) {
+						div.style.display = div.dataset.source === source.value ? '' : 'none'
+					})
+				}
+				source.addEventListener('change', show)
+				show()
+			})()
+		</script>
+	</div>
+	{{ omfRunDebugBlock }}
+	{% if modelStatus == 'finished' %}
+	{% set out = allOutputDataDict %}
+	{% set r = out.reporting %}
+	{% set pct = out.confidenceLevel * 100 %}
+	<div id="output" class="mv">
+		<p class="reportTitle">Avoided energy use</p>
+		<div class="content">
+			<p class="screening"><strong>Screening M&amp;V estimate.</strong> {{ out.limits }}</p>
+			<p>From {{ r.start }} to {{ r.end }}, the {{ out.methodLabel }} baseline model predicts <strong>{{ '{:,.0f}'.format(r.counterfactual) }} kWh</strong>
+				without the project. The meter recorded {{ '{:,.0f}'.format(r.metered) }} kWh, so the avoided energy use is
+				<strong>{{ '{:,.0f}'.format(r.avoided) }} kWh</strong>{% if r.fraction is not none %} ({{ '{:.1%}'.format(r.fraction) }} of the predicted use){% endif %}.
+				{% if r.band is not none %}At {{ '{:g}'.format(pct) }}% confidence the uncertainty is ±{{ '{:,.0f}'.format(r.band) }} kWh{% if r.fsu is not none %}, a fractional savings uncertainty of {{ '{:.0%}'.format(r.fsu) }}{% endif %}.{% endif %}</p>
+			<p class="note">Totals cover the {{ r.intervals }} reporting {{ r.unit }} with both meter and temperature data; {{ r.missing }} {{ r.unit }} without them are left out (CalTRACK 3.5). Temperatures: {{ out.temperatureSource }}.</p>
+			{% if out.warnings %}
+			<p><strong>Data warnings</strong></p>
+			<ul>{% for warning in out.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+			{% endif %}
+			<div id="savingsChart"></div>
+		</div>
+		<p class="reportTitle">Avoided energy use by month</p>
+		<div class="content">
+			<table>
+				<thead><tr><th scope="col">Month</th><th scope="col">{{ r.unit|capitalize }} used</th><th scope="col">Counterfactual (kWh)</th><th scope="col">Metered (kWh)</th><th scope="col">Avoided (kWh)</th><th scope="col">Savings</th><th scope="col">± kWh at {{ '{:g}'.format(pct) }}%</th><th scope="col">FSU at {{ '{:g}'.format(pct) }}%</th></tr></thead>
+				<tbody>
+				{% for row in out.monthly %}
+				<tr><th scope="row">{{ row.month }}</th><td>{{ row.intervals }}</td><td>{{ '{:,.0f}'.format(row.counterfactual) }}</td><td>{{ '{:,.0f}'.format(row.metered) }}</td><td>{{ '{:,.0f}'.format(row.avoided) }}</td>
+					<td>{% if row.fraction is not none %}{{ '{:.1%}'.format(row.fraction) }}{% endif %}</td><td>{% if row.band is not none %}{{ '{:,.0f}'.format(row.band) }}{% endif %}</td><td>{% if row.fsu is not none %}{{ '{:.0%}'.format(row.fsu) }}{% endif %}</td></tr>
+				{% endfor %}
+				<tr><th scope="row">Total</th><td>{{ r.intervals }}</td><td>{{ '{:,.0f}'.format(r.counterfactual) }}</td><td>{{ '{:,.0f}'.format(r.metered) }}</td><td>{{ '{:,.0f}'.format(r.avoided) }}</td>
+					<td>{% if r.fraction is not none %}{{ '{:.1%}'.format(r.fraction) }}{% endif %}</td><td>{% if r.band is not none %}{{ '{:,.0f}'.format(r.band) }}{% endif %}</td><td>{% if r.fsu is not none %}{{ '{:.0%}'.format(r.fsu) }}{% endif %}</td></tr>
+				</tbody>
+			</table>
+			<p class="note">Monthly totals add up to the reporting period total (CalTRACK 4.1.1). The uncertainty of each month is computed from that month alone, so the monthly bands do not add up to the total band.</p>
+		</div>
+		<p class="reportTitle">Baseline model</p>
+		<div class="content">
+			{% set m = out.model %}
+			<p><strong>{{ m.label }}</strong>, fit to {{ out.sufficiency.valid }} baseline {{ out.sufficiency.unit }} from {{ out.sufficiency.start }} to {{ out.sufficiency.end }}.</p>
+			{% if m.type == 'towt' %}
+			<table>
+				<thead><tr><th scope="col">Month model</th><th scope="col">Training hours</th><th scope="col">Occupied hours of the week</th><th scope="col" class="text">Temperature bin endpoints (°F)</th><th scope="col">Parameters</th></tr></thead>
+				<tbody>{% for row in m.months %}<tr><th scope="row">{{ row.month }}</th><td>{{ row.trainingHours }}</td><td>{{ row.occupiedHours }} of 168</td><td class="text">{{ row.binEndpointsF|join(', ') }}</td><td>{{ row.parameters }}</td></tr>{% endfor %}</tbody>
+			</table>
+			<p class="note">Each month's model is fit by weighted least squares to the baseline hours of that month (weight 1) and the months on either side (weight 0.5), with 168 time-of-week terms and binned temperature slopes for occupied and unoccupied hours (CalTRACK 3.7-3.11).</p>
+			{% else %}
+			{% if m.heatingBalancePointF is not none or m.coolingBalancePointF is not none %}
+			<p>Balance points: {% if m.heatingBalancePointF is not none %}heating {{ m.heatingBalancePointF }} °F{% endif %}{% if m.heatingBalancePointF is not none and m.coolingBalancePointF is not none %}, {% endif %}{% if m.coolingBalancePointF is not none %}cooling {{ m.coolingBalancePointF }} °F{% endif %}.</p>
+			{% endif %}
+			<table>
+				<thead><tr><th scope="col">Coefficient</th><th scope="col">Estimate</th><th scope="col">Standard error</th><th scope="col">p-value</th></tr></thead>
+				<tbody>{% for c in m.coefficients %}<tr><th scope="row">{{ c.name }}</th><td>{{ '{:,.4g}'.format(c.value) }}</td><td>{{ '{:,.3g}'.format(c.se) }}</td><td>{{ '{:.3g}'.format(c.p) }}</td></tr>{% endfor %}</tbody>
+			</table>
+			<p class="note">Candidates: {{ m.candidates.qualified }} qualified, {{ m.candidates.disqualified }} disqualified for a negative coefficient, {{ m.candidates.notAttempted }} not fit for too few degree days. Balance points were searched from 30 to 90 °F in 3 °F steps and the qualified model with the highest adjusted R-squared was kept (CalTRACK 3.2-3.4).</p>
+			{% endif %}
+			<table>
+				<thead><tr><th scope="col">Baseline fit</th><th scope="col">Value</th><th scope="col" class="text">Threshold</th><th scope="col">Meets it</th><th scope="col" class="text">Source</th></tr></thead>
+				<tbody>
+				<tr><th scope="row">R-squared</th><td>{{ '{:.3f}'.format(out.fit.r2) }}</td><td class="text">none set</td><td></td><td class="text"></td></tr>
+				{% for t in out.thresholds %}
+				<tr><th scope="row">{{ t.metric }}</th><td>{% if t.value is not none %}{{ '{:.1%}'.format(t.value) if t.metric != 'NMBE' else '{:.3%}'.format(t.value) }}{% else %}n/a{% endif %}</td><td class="text">{{ t.limit }}</td>
+					<td {% if not t.pass %}class="fail"{% endif %}>{{ 'yes' if t.pass else 'no' }}</td><td class="text">{{ t.source }}</td></tr>
+				{% endfor %}
+				<tr><th scope="row">Residual lag-1 autocorrelation</th><td>{{ '{:.3f}'.format(out.fit.rho) }}</td><td class="text"></td><td></td><td class="text">effective {{ out.sufficiency.unit }} P′ = {{ '{:,.0f}'.format(out.fit.nPrime) }}</td></tr>
+				</tbody>
+			</table>
+			<p class="note">CV(RMSE) = √(Σ(U − Û)² / (P − c)) / Ū and NMBE = Σ(U − Û) / ((P − c) Ū), with P = {{ out.fit.n }} baseline {{ out.sufficiency.unit }} and c = {{ out.fit.parameters }} {% if m.type == 'towt' %}fitted parameters, pooled over the month models{% else %}explanatory variables (CalTRACK 4.3.2.2){% endif %}. {% if m.type == 'towt' %}Each month model is fit with weights to three months, so the pooled NMBE over the baseline is close to zero but not exactly zero.{% else %}Least squares with an intercept makes the baseline NMBE zero, so it checks the arithmetic more than the model.{% endif %}</p>
+			<p class="note">Savings uncertainty: {% if out.method == 'caltrackHourly' %}ASHRAE Guideline 14-2014 Equation 4-7, FSU = t × 1.26 × CV(RMSE) × √((P/P′)(1 + 2/P′)/Q) / F{% else %}CalTRACK 4.3.2.4, FSU = t × (aM² + bM + d) × CV(RMSE) × √((P/P′)(1 + 2/P′)/Q) / F, with its daily coefficients a = −0.00024, b = 0.03535, d = 1.00286 in place of Guideline 14's 1.26{% endif %}. t is the two-sided Student t value for P − c degrees of freedom, P′ = P(1 − ρ)/(1 + ρ) with ρ the residual autocorrelation (taken as 0 if negative), M the months and Q the {{ r.unit }} reported, and F the savings fraction. The ± band is FSU × avoided energy use.</p>
+		</div>
+		<p class="reportTitle">Baseline data sufficiency</p>
+		<div class="content">
+			{% set s = out.sufficiency %}
+			<p>{{ s.valid }} of {{ s.intervals }} baseline {{ s.unit }} have both meter and temperature data. {{ s.missingMeter }} {{ s.unit }} lack meter data (zero readings count as missing for electricity) and {{ s.missingTemperature }} lack temperature.
+			{% if s.allowed is defined %}CalTRACK 2.2.1.2 allows up to {{ s.allowed }} missing days.{% else %}CalTRACK 2.2.1.2 needs more than 90% of the hours in each reporting month and the months on either side.{% endif %}</p>
+			{% if s.coverage is defined %}
+			<table>
+				<thead><tr>{% for c in s.coverage %}<th scope="col">{{ c.month }}</th>{% endfor %}</tr></thead>
+				<tbody><tr>{% for c in s.coverage %}<td>{{ '{:.0%}'.format(c.share) }}</td>{% endfor %}</tr></tbody>
+			</table>
+			{% endif %}
+		</div>
+		<script>
+			(function () {
+				const chart = allOutputData.chart
+				const points = function (values) { return chart.dates.map(function (d, i) { return [Date.parse(d), values[i]] }) }
+				new Highcharts.Chart({
+					credits: {enabled: false},
+					chart: {renderTo: 'savingsChart', type: 'line', zoomType: 'x', height: 420, marginRight: 20},
+					title: {text: null},
+					plotOptions: {series: {animation: false, shadow: false, marker: {enabled: false}, connectNulls: false, lineWidth: 1}},
+					xAxis: {type: 'datetime', plotBands: [{from: Date.parse(chart.reportingStart), to: Date.parse(chart.dates[chart.dates.length - 1]), color: '#f3f7fb', label: {text: 'Reporting period'}}],
+						plotLines: [{value: Date.parse(chart.baselineEnd), color: 'gray', width: 1, dashStyle: 'ShortDash', label: {text: 'Baseline end'}}]},
+					yAxis: {title: {text: 'Energy (kWh/day)'}, min: 0},
+					tooltip: {valueDecimals: 1, valueSuffix: ' kWh'},
+					legend: {verticalAlign: 'top', borderWidth: 0},
+					series: [
+						{name: 'Metered', color: '#555555', data: points(chart.metered)},
+						{name: 'Baseline model (fit, then counterfactual)', color: '#d66400', data: points(chart.model)}]
+				})
+			})()
+		</script>
+		{{ rawOutputFiles }}
+	</div>
+	{% endif %}
+</body>

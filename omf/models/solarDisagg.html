@@ -3,10 +3,12 @@
 	{{ omfHeaders }}
 	<script src="{{pathPrefix}}/static/vendor/d3/3.1.10/d3.v3.js"></script>
 	<!-- Plotly  Import -->
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(container, graphData, graphLayout) {
-			Plotly.newPlot(container, JSON.parse(graphData), JSON.parse(graphLayout))
+			// The saved layouts set no hovermode. Keep the hover they had with plotly.js 1, every series at the
+			// hovered time, rather than plotly.js 2's closest point.
+			Plotly.newPlot(container, JSON.parse(graphData), {hovermode: 'x', ...JSON.parse(graphLayout)})
 		}
 	</script>
 	<!-- Leaflet  Imports -->

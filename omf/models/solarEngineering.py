@@ -1,12 +1,14 @@
 """
 The Solar Engineering model calculates the technical system impacts of solar on a feeder
 including the amount of distributed power generated, regulator tap changes, capacitor
-activation, current flows, and meter voltages. Solar Engineering uses GridLAB-D as the
-engine to calculate these outputs. Comparison mode runs each feeder variant in its own
-folder and compares performance, costs and payback against a selectable baseline.
+activation, current flows, and meter voltages. GridLAB-D is the default engine. A detailed
+study can instead convert the GridLAB-D feeder and solve the same period and step in
+OpenDSS (omf.solvers.opendss.gldTimeSeries). Comparison mode runs each feeder variant in
+GridLAB-D in its own folder and compares performance, costs and payback against a
+selectable baseline.
 """
 
-import json, os, csv, shutil, datetime, math, gc, platform
+import json, os, csv, shutil, datetime, math, gc, platform, statistics
 from os.path import join as pJoin
 from functools import reduce
 import numpy as np
@@ -21,12 +23,14 @@ from omf import web
 from omf.solvers import weather
 from omf.solvers.gridlabd import feeder
 from omf.solvers import gridlabd
+from omf.solvers.opendss import gldTimeSeries, phaseSnapshot
 from omf.models import __neoMetaModel__, voltageDrop
 from omf.models.__neoMetaModel__ import *
 
 # Model metadata:
 modelName, template = __neoMetaModel__.metadata(__file__)
-# Simulation engine whose feeder format this model needs; checked before each run and shown in the feeder map.
+# Feeder format this model needs; checked before each run and shown in the feeder map. Both engines read a GridLAB-D
+# feeder: GridLAB-D (the default) runs it, and the optional OpenDSS engine (powerFlowEngine) converts it.
 feederEngine = 'GridLAB-D'
 # Comparison runs must keep successful feeders even when another feeder is incompatible.
 checksFeedersIndividually = True
@@ -224,9 +228,12 @@ def _attachStudyRecorders(tree):
 
 
 def work(modelDir, inputDict):
-	"""Old gridlabMulti studies have no mode and retain their comparison reports."""
+	"""Old gridlabMulti studies have no mode and retain their comparison reports. Studies saved without an engine run GridLAB-D."""
 	mode = inputDict.get('mode', 'comparison' if inputDict.get('modelType') == 'gridlabMulti' else 'detail')
+	useDss = phaseSnapshot.useOpenDss(inputDict)
 	if mode == 'comparison':
+		if useDss:
+			raise ValueError('The OpenDSS engine runs Detailed feeder studies. Choose GridLAB-D to compare feeders.')
 		return _compareFeeders(modelDir, inputDict)
 	if mode != 'detail' or inputDict.get('simLengthUnits') not in ('minutes', 'hours'):
 		raise ValueError('For a detailed study, select Minutes or Hours.')
@@ -246,8 +253,11 @@ def _detail(modelDir, inputDict):
 		pJoin(modelDir, "climate.tmy2"))
 	with open(pJoin(modelDir, feederName + '.omd')) as f:
 		feederJson = json.load(f)
+	# Both engines take a GridLAB-D feeder. The OpenDSS engine converts it with omf.solvers.opendss.gldToDss.
 	if feederFormat(feederJson) == 'OpenDSS':
 		raise ValueError('Select a GridLAB-D feeder for solar engineering.')
+	if phaseSnapshot.useOpenDss(inputDict):
+		return _detailOpenDss(modelDir, inputDict, feederJson)
 	tree = feederJson["tree"]
 	_attachStudyRecorders(tree)
 	for key in tree:
@@ -372,6 +382,80 @@ def _detail(modelDir, inputDict):
 	elif level=='months':
 		outData['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:7], 'months')
 	return outData
+
+def _detailOpenDss(modelDir, inputDict, feederJson):
+	"""Solve the same period and step in OpenDSS and report the keys the GridLAB-D study does. See gldTimeSeries.run for what the
+	conversion keeps and what it refuses."""
+	tree = feederJson['tree']
+	level = inputDict['simLengthUnits']
+	try:
+		start = datetime.datetime.strptime(inputDict['simStartDate'], '%Y-%m-%d %H:%M:%S')
+	except ValueError:
+		start = datetime.datetime.strptime(inputDict['simStartDate'], '%Y-%m-%d')
+	controls = [ob for ob in tree.values() if ob.get('object') == 'volt_var_control']
+	downLineNode = controls[0]['voltage_measurements'].strip('\'"') if controls else None
+	result = gldTimeSeries.run(tree, feederJson.get('attachments', {}), modelDir, start, 60 if level == 'minutes' else 3600,
+		int(inputDict['simLength']), probes=[downLineNode] if downLineNode else [])
+	stamps = result['stamps']
+	outData = {'powerFlowEngine': 'OpenDSS', 'openDssNotes': result['notes'], 'openDssControls': result['controls'],
+		'stderr': '\n'.join(result['notes']),
+		'stdout': (f'OpenDSS time series of the converted feeder: {len(stamps)} steps of {"1 minute" if level == "minutes" else "1 hour"} '
+			f'from {stamps[0]}.\n{len(result["buses"])} GridLAB-D nodes, {len(result["meters"])} triplex meters, '
+			f'{len(result["regulators"])} regulators and {len(result["capacitors"])} capacitors.\n')}
+	if 'climate' in result:
+		readings = result['climate']
+		outData['climate'] = {'Rain Fall (in/h)': [w['rainfall'] for w in readings],
+			'Wind Speed (m/s)': [w['wind'] * 0.44704 for w in readings],
+			'Temperature (F)': [w['temperature'] for w in readings],
+			'Snow Depth (in)': [w['snow'] for w in readings],
+			'Direct Normal (W/sf)': [w['direct'] for w in readings],
+			'Global Horizontal (W/sm)': [w['global'] * 10.76392 for w in readings]}
+	if result['meters']:
+		# GridLAB-D's collector takes the sample standard deviation of voltage_12 and gives NaN for one meter, which the report shows as 0.
+		volts = result['meterVolts']
+		outData['allMeterVoltages'] = {'timeStamps': stamps, 'Min': [min(v) for v in volts], 'Mean': [statistics.mean(v) for v in volts],
+			'StdDev': [statistics.stdev(v) if len(v) > 1 else 0.0 for v in volts], 'Max': [max(v) for v in volts]}
+	outData['Consumption'] = {'Power': [s.real for s in result['supply']], 'DG': result['dg'], 'Losses': result['losses'], 'timeStamps': stamps}
+	for name, taps in result['regulators'].items():
+		outData['Regulator_' + name] = {'RegTapA': taps['A'], 'RegTapB': taps['B'], 'RegTapC': taps['C'], 'RegPhases': taps['phases']}
+	for name, states in result['capacitors'].items():
+		outData['Capacitor_' + name] = {'Cap1A': states['A'], 'Cap1B': states['B'], 'Cap1C': states['C'], 'CapPhases': states['phases']}
+	outData['timeStamps'] = outData['swingTimestamps'] = stamps
+	outData['swingVoltage'] = next(iter(result['swingVolts'].values()), [])
+	outData['downlineNodeVolts'] = result['nodeVolts'].get(downLineNode, [])
+	outData['powerFactors'] = [abs(s.real) / abs(s) if s else None for s in result['supply']]
+	if controls:
+		outData['minVoltBand'] = [float(ob['minimum_voltages']) for ob in controls]
+		outData['maxVoltBand'] = [float(ob['maximum_voltages']) for ob in controls]
+	latKeys = [key for key in tree if 'latitude' in tree[key]]
+	outData['genTime'], outData['mapTimestamp'] = generateVoltChart(tree, _openDssMapRecords(tree, result), modelDir,
+		neatoLayout=len(latKeys) < 0.25 * len(tree))
+	return outData
+
+
+def _openDssMapRecords(tree, result):
+	"""Arrange OpenDSS's hourly frames as the GridLAB-D map recorders would, for generateVoltChart."""
+	frames = result['frames']
+	stamps = [frame['stamp'] for frame in frames]
+	records = {'subVoltsA.csv': {'# timestamp': stamps}}
+	for filename, (kind, phase) in _VOLTAGE_FILES.items():
+		index = 'ABC'.index(phase) if phase in 'ABC' else int(phase) - 1
+		data = {name: [frame['volts'][name][index] for frame in frames] for name, found in result['classes'].items() if found == kind}
+		if data:
+			records[filename] = {'# timestamp': stamps, **data}
+	ratings = voltageDrop._ratings(tree)
+	lines = {name for name in (frames[0]['currents'] if frames else {})}
+	for kind, prefix in (('overhead_line', 'OH'), ('underground_line', 'UG')):
+		names = [ob.get('name', '').strip("'\"") for ob in tree.values() if ob.get('object') == kind]
+		names = [name for name in names if name in lines]
+		if not names:
+			continue
+		for i, phase in enumerate('ABC'):
+			records[f'{prefix}_line_current_phase{phase}.csv'] = {name: [frame['currents'][name][1][i] for frame in frames] for name in names}
+			records[f'{prefix}_line_current_in_phase{phase}.csv'] = {name: [frame['currents'][name][0][i] for frame in frames] for name in names}
+		records[prefix + '_line_cont_rating.csv'] = {name: [ratings.get(name, 0)] * len(frames) for name in names}
+	return records
+
 
 def _mapVoltages(tree, rawOut):
 	"""Average the recorded phase magnitudes on each node's own 120 V base."""
@@ -693,6 +777,7 @@ def new(modelDir):
 	''' Create a new instance of this model. Returns true on success, false on failure. '''
 	defaultInputs = {
 		"mode": "detail",
+		"powerFlowEngine": "GridLAB-D",
 		"simStartDate": "2012-04-02",
 		"simLengthUnits": "hours",
 		"feederName1": "Olin Barre GH EOL Solar AVolts CapReg",

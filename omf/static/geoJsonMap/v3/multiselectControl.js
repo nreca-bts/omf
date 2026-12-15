@@ -22,10 +22,18 @@ class MultiselectControl {
     #panel;
     #overlay;
     #selected = new Set();
-    #edit = null;
     #applying = false;
+    #stale = false;
+    // - Whether traces stop at open switching devices (see FeatureGraph.trace). On by default, because a trace usually answers "what does this
+    //   device feed?" The choice is kept in the viewer's browser
+    respectSwitches = true;
 
     constructor(controller, map) {
+        try {
+            this.respectSwitches = localStorage.getItem('omfTraceRespectSwitches') !== 'false';
+        } catch {
+            // - No browser storage: keep the default
+        }
         this.#controller = controller;
         this.#map = map;
         this.#overlay = L.featureGroup().addTo(map);
@@ -39,6 +47,14 @@ class MultiselectControl {
         L.DomEvent.disableScrollPropagation(this.#panel);
         this.#panel.addEventListener('keydown', event => event.stopPropagation());
         controller.observableGraph.registerObserver(this);
+        // - Undo and redo change every feature of a step one by one. Redraw the panel once the step is back, not once per feature: redrawing per
+        //   feature made undoing a bulk edit of 18,000 nodes take 40 seconds
+        controller.history?.subscribe(() => {
+            if (this.#stale) {
+                this.#stale = false;
+                this.#render();
+            }
+        });
     }
 
     #button(label, action) {
@@ -50,6 +66,7 @@ class MultiselectControl {
     }
 
     actionsFor(feature) {
+        const wrapper = document.createElement('div');
         const actions = document.createElement('div');
         actions.className = 'circuitActions';
         const toggle = this.#button('± Select', () => {
@@ -60,21 +77,42 @@ class MultiselectControl {
         toggle.title = 'Add or remove this object from the selection';
         actions.append(toggle);
         for (const label of ['Upstream', 'Downstream']) {
-            const button = this.#button(label, () => {
-                const trace = this.#controller.observableGraph.trace(feature, label.toLowerCase());
-                this.select(trace, label + ' from ' + feature.getProperty('name'));
-            });
-            button.title = 'Trace ' + label.toLowerCase() + ' using line direction, regardless of switch state';
+            const button = this.#button(label, () => this.trace(feature, label.toLowerCase()));
+            button.title = 'Trace ' + label.toLowerCase() + ' using line direction';
             actions.append(button);
         }
-        return actions;
+        const option = document.createElement('label');
+        option.className = 'circuitTraceOption';
+        option.title = 'When checked, a trace stops at switches, fuses, reclosers and sectionalizers that are open on every phase, and at ' +
+            'OpenDSS lines that are disabled or opened by a command or switch control. When unchecked, it follows line direction through them.';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = this.respectSwitches;
+        checkbox.addEventListener('change', () => {
+            this.respectSwitches = checkbox.checked;
+            try {
+                localStorage.setItem('omfTraceRespectSwitches', String(checkbox.checked));
+            } catch {
+                // - No browser storage: the choice lasts until the page reloads
+            }
+        });
+        option.append(checkbox, ' Stop at open devices');
+        wrapper.append(actions, option);
+        return wrapper;
     }
 
-    select(features, trace = '') {
+    trace(feature, direction) {
+        const stopped = new Set();
+        const features = this.#controller.observableGraph.trace(feature, direction,
+            {respectSwitches: this.respectSwitches, stoppedAt: stopped});
+        const label = direction[0].toUpperCase() + direction.slice(1) + ' from ' + feature.getProperty('name');
+        this.select(features, label, this.respectSwitches ? stopped : null);
+    }
+
+    select(features, trace = '', stopped = null) {
         this.#map.closePopup();
         this.#overlay.clearLayers();
         this.#selected = new Set();
-        this.#edit = null;
         // Separate, non-interactive paths keep custom colors, search highlights and click targets intact.
         const style = {color: '#00baff', interactive: false, fill: false};
         for (const feature of features) {
@@ -83,14 +121,16 @@ class MultiselectControl {
             if (feature.isNode()) {
                 L.circleMarker(L.GeoJSON.coordsToLatLng(coordinates), {...style, radius: 10, weight: 4}).addTo(this.#overlay);
             } else if (feature.isLine()) {
+                // - Open devices that stopped the trace are drawn in red
                 L.polyline(L.GeoJSON.coordsToLatLngs(coordinates), {...style, weight: 8, opacity: 0.65,
+                    color: stopped?.has(feature) ? '#d7263d' : style.color,
                     dashArray: feature.isParentChildLine() ? '4 8' : null}).addTo(this.#overlay);
             } else {
                 continue;
             }
             if (!feature.isParentChildLine()) this.#selected.add(feature);
         }
-        this.#render(trace);
+        this.#render(trace, stopped);
     }
 
     #clear() {
@@ -98,7 +138,6 @@ class MultiselectControl {
         this.#selected.clear();
         this.#overlay.clearLayers();
         this.#panel.replaceChildren();
-        this.#edit = null;
     }
 
     // Drop stale traces after topology changes, including dragging a node.
@@ -109,13 +148,14 @@ class MultiselectControl {
         if (this.#applying || !this.#selected.size) return;
         if (['name', 'from', 'to', 'parent'].includes(key)) {
             this.#clear();
+        } else if (this.#controller.history?.applying) {
+            this.#stale = true;
         } else {
-            this.#edit = null;
             this.#render();
         }
     }
 
-    #render(trace = '') {
+    #render(trace = '', stopped = null) {
         this.#panel.replaceChildren();
         if (!this.#selected.size) return;
         const items = [...this.#selected];
@@ -130,7 +170,16 @@ class MultiselectControl {
         this.#panel.append(heading, count);
         if (trace) {
             const note = document.createElement('div');
-            note.textContent = 'Follows line direction through open switches.';
+            note.className = 'circuitTraceNote';
+            if (!stopped) {
+                note.textContent = 'Follows line direction through open switches.';
+            } else if (stopped.size === 0) {
+                note.textContent = 'No open device on this path.';
+            } else {
+                const names = [...stopped].map(f => f.getProperty('name'));
+                note.textContent = 'Stopped at ' + names.length + (names.length === 1 ? ' open device (red): ' : ' open devices (red): ') +
+                    names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '');
+            }
             this.#panel.append(note);
         }
         const buttons = document.createElement('div');
@@ -157,30 +206,22 @@ class MultiselectControl {
             field.addEventListener('change', resetInput);
             const apply = this.#button('Apply to ' + items.length, () => {
                 if (!value.reportValidity() || !Number.isFinite(value.valueAsNumber)) return;
-                const key = field.value;
-                const before = items.map(f => f.getProperty(key));
-                const after = before.map(old => typeof old === 'number' ? value.valueAsNumber : value.value);
-                this.#edit = {key, before, after};
-                this.#apply(false);
+                this.#apply(field.value, value);
             });
+            apply.title = 'Change every selected object at once. Undo puts back each old value.';
             this.#panel.append(field, value, apply);
         } else if (!trace && items.length > 1) {
             this.#panel.append('No shared numeric field. Select the same equipment type and units.');
         }
-        if (this.#edit) {
-            const edit = this.#edit;
-            this.#panel.append(this.#button((edit.undone ? 'Redo ' : 'Undo ') + edit.key,
-                () => this.#apply(!edit.undone)));
-        }
     }
 
-    #apply(undo) {
-        const edit = this.#edit;
-        const values = undo ? edit.before : edit.after;
+    // A bulk edit is one step in the editor's undo history. Numbers stay numbers and text stays text.
+    #apply(key, input) {
+        const items = [...this.#selected];
         this.#applying = true;
         try {
-            [...this.#selected].forEach((feature, i) => this.#controller.setProperty([feature], edit.key, values[i]));
-            edit.undone = undo;
+            this.#controller.history.transact(`Edit ${key} of ${items.length} objects`, () => items.forEach(feature =>
+                this.#controller.setProperty([feature], key, typeof feature.getProperty(key) === 'number' ? input.valueAsNumber : input.value)));
         } finally {
             this.#applying = false;
         }

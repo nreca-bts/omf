@@ -2,9 +2,9 @@
 
 This model is experimental and is hidden from the OMF's New Model menu.
 
-The wildfireAnticipation model answers the question: for a chosen forecast day, what fire-weather risk does the National Weather Service forecast for each of my areas of interest? You mark areas on a map of the United States (by drawing, typing coordinates or uploading GeoJSON). For each area the model reports two forecast risk categories from NOAA's National Digital Forecast Database (NDFD): fire weather from temperature, wind and relative humidity, and fire weather from dry thunderstorms. It also overlays the NOAA Storm Prediction Center (SPC) Fire Weather Outlook for the chosen day on the map. It is meant for utilities watching short-term wildfire weather over a service territory, for example ahead of public-safety power shutoff decisions.
+The wildfireAnticipation model answers the question: for a chosen forecast day, what fire-weather risk does the National Weather Service forecast for each of my areas of interest? You mark areas on a map of the United States (by drawing, typing coordinates or uploading GeoJSON). For each area the model reports two forecast risk categories from NOAA's National Digital Forecast Database (NDFD): fire weather from temperature, wind and relative humidity, and fire weather from dry thunderstorms. It also overlays the NOAA Storm Prediction Center (SPC) Fire Weather Outlook for the chosen day on the map, and reports for each area the highest SPC outlook category that overlaps it and how much of the area that category covers. It is meant for utilities watching short-term wildfire weather over a service territory, for example ahead of public-safety power shutoff decisions.
 
-The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.solvers.weather.getSubGridData`, downloads the SPC outlook as a KMZ file, and uses shapely in Python and Leaflet in the browser.
+The model does not use a feeder or run a power-flow engine. It queries the NDFD XML web service through `omf.solvers.weather.getSubGridData`, downloads the SPC outlook as a KMZ file for the map and as GeoJSON for the area table, and uses shapely in Python and Leaflet in the browser.
 
 ## Walkthrough
 
@@ -54,7 +54,13 @@ The repository does not include an example GeoJSON file for this model.
    - Thunderstorm Risk: No Areas, Isolated, Scattered, or Unknown.
 
    Each value is the highest category found anywhere in the area sampled for that shape. Unknown means NDFD returned no recognized category.
-4. **Raw Input and Output Files.** Download links for the model's input and output data.
+4. **SPC Fire Weather Outlook by Area.** Shown after a run with at least one shape. One paragraph per SPC hazard gives the outlook's issue and valid times and any note SPC published instead of areas (for example "No Areas" or "Predictability Too Low"), or a message if that outlook could not be downloaded or read. The table has one row per shape and, for each hazard (wind and relative humidity; dry thunderstorms):
+   - Highest category: the label SPC gives the most severe category that overlaps the shape, such as "Elevated Fire Risk", "Critical Fire Risk" or "Isolated Dry Thunderstorm Risk", or None if no category overlaps it. "Unavailable" means that hazard's outlook could not be read.
+   - Area in it: the percentage of the shape's area inside that category.
+   - Area in any: the percentage of the shape's area inside any category.
+
+   The same results are saved in `allOutputData.json` under `spc_outlook`: `sources` (the GeoJSON URL per hazard), `hazards` (label, `notes` and `times`, or `error`, per hazard) and `areas` (per shape ID and hazard: `category`, `code`, `rank`, `fraction` and `anyFraction`, with fractions from 0 to 1). Outputs saved before this table existed have no `spc_outlook` and show no table.
+5. **Raw Input and Output Files.** Download links for the model's input and output data.
 
 ## Methodology
 
@@ -70,16 +76,30 @@ For each shape:
 3. Match each forecast to its grid point by location key. Keep grid points inside the polygon or on its boundary, excluding the interiors of holes. Match each hazard to its named time layout and rank observations whose starting UTC date matches the selected day. A gap in one series leaves that day missing. Series without a time layout use the Nth value for Day N. No Areas = 0, Elevated Areas = 1, Critical Areas = 2, Extremely Critical Areas = 3 for fire weather; No Areas = 0, Isolated = 1, Scattered = 2 for dry thunderstorms.
 4. Report the highest recognized category for each hazard separately. A missing day or empty value at one point does not discard other points. Unknown means no point in that shape had a recognized value for that hazard and day.
 
-Then download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.gov/products/fire_wx/` (`day1fireotlk.kmz`, `day2fireotlk.kmz` or `day38fireotlk.kmz`) and pass it to the browser for display.
+If there is at least one shape, intersect the shapes with the SPC categorical fire weather outlook for the chosen day:
+
+1. Download the non-layered GeoJSON outlook for each hazard from SPC's GIS products (listed at `https://www.spc.noaa.gov/gis/`), with a 30-second timeout:
+   - Days 1 and 2: `https://www.spc.noaa.gov/products/fire_wx/dayNfw_windrh.nolyr.geojson` and `dayNfw_dryt.nolyr.geojson`.
+   - Days 3 to 7: `https://www.spc.noaa.gov/products/exper/fire_wx/dayNfw_windrhcat.nolyr.geojson` and `dayNfw_drytcat.nolyr.geojson`.
+2. Read each feature's `DN` (category rank: 5 Elevated, 8 Critical, 10 Extremely Critical for wind and relative humidity; 5 Isolated and 8 Scattered for dry thunderstorms), `LABEL` (short code) and `LABEL2` (category name). A feature with `DN` 0 has no area; its `LABEL` is reported as a note. Invalid outlook polygons are repaired with shapely's `make_valid`.
+3. Split every edge of the shapes and outlook polygons into pieces of at most 0.1 degree, then project them onto a cylindrical equal-area plane (x = longitude, y = sine of latitude), so that ratios of planar areas equal ratios of areas on a sphere.
+4. For each shape, intersect it with every category's polygons. Ignore intersections with no area (shapes that only touch a category's boundary). Report the highest-ranked category that remains, the share of the shape's area in that category, and the share in the union of all categories.
+
+If a download fails, returns an HTTP error, or is not a readable outlook, that hazard's results are replaced by a message and the run continues.
+
+Finally, download the SPC outlook KMZ for the chosen day from `https://www.spc.noaa.gov/products/fire_wx/` (`day1fireotlk.kmz`, `day2fireotlk.kmz` or `day38fireotlk.kmz`) and pass it to the browser for display.
 
 ## Assumptions and Limitations
 
 - Requires internet access to the NOAA NDFD and SPC services on the server, and to unpkg.com and the Esri map services in the browser.
 - Forecast only, for areas covered by NDFD (the continental US). No historical or long-term risk.
 - A small or narrow shape may contain no grid points. The code passes the half-extents in decimal degrees as NDFD's `distanceLat` and `distanceLon`; it has not been confirmed that NDFD reads these values as degrees, so the area actually sampled may differ from the box.
-- Days 3 to 7 all show the same SPC Day 3-8 outlook overlay, while the risk table reads the NDFD value for the specific day.
+- Days 3 to 7 all show the same SPC Day 3-8 outlook overlay, while the risk table reads the NDFD value for the specific day and the SPC area table reads SPC's separate outlook for that day.
+- The SPC area table is a screening summary of a forecast, not a measure of fire risk to equipment. It uses the outlook that is current when the model runs; SPC numbers its days from each outlook's issue time, which can differ from the NDFD day used in the risk chart, so check the issue and valid times shown. Running the model again later can give different results as SPC updates its outlooks. Results are not refreshed when a shape is edited until the model is rerun.
+- The Day 3 to 7 outlooks come from SPC's `exper` (experimental) folder. Their categories and labels differ from Days 1 and 2 (for example "Day 3 Critical Risk"); the table reports SPC's label as published.
+- Area shares treat polygon edges as straight lines in longitude and latitude and the Earth as a sphere. This is a screening approximation, not a survey-grade area.
 - Model Name is read-only on this model's page.
-- The NDFD request has no timeout. The separate SPC download has a 30-second request timeout. If the overlay is unavailable, runs with shapes still report the NDFD values and a warning. An overlay-only run requires the SPC download to succeed.
+- The NDFD request has no timeout. The separate SPC downloads each have a 30-second request timeout. If the overlay is unavailable, runs with shapes still report the NDFD values and a warning. If the SPC GeoJSON outlook is unavailable, the area table shows a message and "Unavailable". An overlay-only run requires the SPC KMZ download to succeed.
 - No feeder or asset data is used or shown.
 
 ## Related Models

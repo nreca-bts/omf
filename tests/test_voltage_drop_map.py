@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -159,3 +161,36 @@ class VoltageMapTests(unittest.TestCase):
                 with self.subTest(snapshot=snapshot):
                     (_, _, currents, _, _), _ = model.solveOpenDss({'tree': self.tree}, folder, values=snapshot)
                     self.assertAlmostEqual(currents['line'][0], expected, places=4)
+
+    def test_node_voltage_overlay_csv(self):
+        text = model.nodeVoltageCsv({'a': [118, 120, 122], 'b': [120, 0, 0], 'c': [0, 0, 0], 'd': [100, 100, 100]},
+                                    {'a': 120, 'b': 120, 'c': 7200})
+        self.assertEqual(list(csv.reader(io.StringIO(text))), [
+            ['name', 'voltage pu', 'lowest phase pu', 'highest phase pu'],
+            ['a', '1.0', '0.98333', '1.01667'], ['b', '1.0', '1.0', '1.0'], ['c', '0.0', '0.0', '0.0']])
+
+    def test_run_writes_the_voltage_overlay_map(self):
+        self.tree['1'].update(phases='ABCN', bustype='SWING', nominal_voltage='7200')
+        self.tree['2'].update(phases='ABCN', nominal_voltage='7200')
+        self.tree['3'].update(object='switch')
+        self.tree['4'].update(phases='ABCN', constant_power_A='7200')
+        with tempfile.TemporaryDirectory() as folder, plt.rc_context({'savefig.dpi': 10}):
+            Path(folder, 'circuit.omd').write_text(json.dumps({'tree': self.tree}))
+            inputs = dict(modelType='voltageDrop', feederName1='circuit')
+            Path(folder, 'allInputData.json').write_text(json.dumps(inputs))
+            output = model.work(folder, inputs)
+            rows = {row['name']: row for row in csv.DictReader(io.StringIO(Path(folder, 'voltageDropNodes.csv').read_text()))}
+            self.assertEqual(set(rows), {'a', 'b', 'load'})
+            self.assertAlmostEqual(float(rows['a']['voltage pu']), 1, places=4)
+            for row in rows.values():
+                self.assertLessEqual(float(row['lowest phase pu']), float(row['voltage pu']))
+                self.assertLessEqual(float(row['voltage pu']), float(row['highest phase pu']))
+            # The map embeds the feeder and the CSV, whose columns its Result overlay list offers.
+            self.assertIn('voltageDropNodes.csv', output['voltageMap'])
+            self.assertIn('lowest phase pu', output['voltageMap'])
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()),
+                             ['allInputData.json', 'circuit.dss', 'circuit.omd', 'output.png', 'voltageDropNodes.csv'])
+            Path(folder, 'allOutputData.json').write_text(json.dumps(output))
+            page = model.__neoMetaModel__.renderTemplate(folder)
+            self.assertIn('Voltage Map', page)
+            self.assertIn('allOutputData.voltageMap', page)

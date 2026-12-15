@@ -346,7 +346,7 @@ Peak reduction is the gross maximum minus the net maximum. The two peaks can occ
 - **Random variation.** Results change from run to run, even with stored networks, because random noise is added to temperature. Backtest neural-net and cross-validated SVM results also change because training is random.
 - **Model size.** A new model holds the default files of all three modes, about 39 MB, most of it the three default networks.
 - **Saved forecastTool models.** A saved forecastTool model keeps its inputs and results. Running it again from its page saves it as a forecastLoad model in Peak Likelihood mode; its saved history, weather forecast and networks become the stored files above, and the run gives the results forecastTool gave. Its Historical Curve name shows `texas-hourly-load-temperature-from-2015.csv` when it was made from the defaults, but its data are from `texas-hourly-history-1-pm-cutoff.csv`.
-- **Automated test.** The model's test runs both modes, but OMF's automated test run skips it because the test machines do not install TensorFlow.
+- **Automated test.** The model's test always runs the Net Load Scenarios example. It runs the default backtest and a Peak Likelihood forecast only when TensorFlow is installed. OMF's automated test machines do not install it, so there the test prints that it skipped those two modes.
 
 ### Backtest
 

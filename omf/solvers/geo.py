@@ -637,7 +637,7 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	Create an HTML page of the GeoJSON circuit editor without Flask
 	'''
 	# - Load feeder data
-	with open(omd_path) as f:
+	with open(omd_path, encoding='utf-8') as f:
 		omd = json.load(f)
 	insert_missing_nodes(omd)
 	insert_wgs84_coordinates(omd)
@@ -652,7 +652,7 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	all_js_filepaths.append(main_js_filepath)
 	all_js_file_content = []
 	for filepath in all_js_filepaths:
-		with pathlib.Path(filepath).open() as f:
+		with pathlib.Path(filepath).open(encoding='utf-8') as f:
 			file_content = ''.join(list(filter(lambda line: not re.match(r'^\s*(?:import\s+|export\s+)', line), f.readlines())))
 			file_content = f'<script>\n"use strict";\n{file_content}\n</script>\n'
 			all_js_file_content.append(file_content)
@@ -660,13 +660,13 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	# - Load CSS
 	all_css_file_content = []
 	for filepath in (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.css'):
-		with pathlib.Path(filepath).open() as f:
+		with pathlib.Path(filepath).open(encoding='utf-8') as f:
 			file_content = ''.join(f.readlines())
 			file_content = f'<style>\n{file_content}\n</style>\n'
 			all_css_file_content.append(file_content)
 	css = ''.join(all_css_file_content)
 	# - Write template
-	with (pathlib.Path(omf.omfDir).resolve(True) / 'templates' / 'geoJson_offline.html').open() as f:
+	with (pathlib.Path(omf.omfDir).resolve(True) / 'templates' / 'geoJson_offline.html').open(encoding='utf-8') as f:
 		template = f.read()
 	environment = Environment()
 	environment.policies['json.dumps_kwargs'] = {'sort_keys': False}  # Keep feeder key order, as web.py does.
@@ -695,7 +695,7 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
     # - Copy Gifs
 	for filepath in (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.gif'):
 		shutil.copy2(filepath, output_dir)
-	with open(output_dir / 'geoJson_offline.html', 'w') as f:
+	with open(output_dir / 'geoJson_offline.html', 'w', encoding='utf-8') as f:
 		f.write(rendered)
 	if open_browser:
 		openInBrowser(str(output_dir / 'geoJson_offline.html'))

@@ -14,7 +14,7 @@ import tempfile
 import subprocess
 from copy import deepcopy
 import opendssdirect as dss
-from opendssdirect import run_command, Error
+from opendssdirect import Error, DSSException
 from omf.solvers.opendss import dssConvert
 import multiprocessing
 from functools import partial
@@ -31,11 +31,23 @@ def _newContext():
 		os.chdir(cwd)
 
 
+def _runText(text):
+	'''Run each line of text as an OpenDSS command, as the deprecated run_command() did, and return the last error.'''
+	error = ''
+	for line in text.splitlines():
+		# Text.Command raises the engine error and clears Error.Description(), where run_command() left it.
+		try:
+			dss.Text.Command(line)
+		except DSSException as exc:
+			error = exc.args[1]
+	return error
+
 def runDssCommand(dsscmd, strict=False, logToFile=False, logFilePath=None):
 	'''Execute a single opendsscmd in the current context.'''
-	run_command(dsscmd)
+	command_error = _runText(dsscmd)
 	if not logToFile or strict:
-		latest_error = Error.Description()
+		# With Error.UseExceptions(False), Text.Command raises nothing and leaves the error in Description(), as run_command() did.
+		latest_error = command_error or Error.Description()
 		if latest_error != '':
 			if strict:
 				raise Exception('OpenDSS Error:', latest_error)
@@ -43,9 +55,9 @@ def runDssCommand(dsscmd, strict=False, logToFile=False, logFilePath=None):
 				print('WARNING: OpenDSS Error:', latest_error)
 	if logToFile:
 		if logFilePath != None:
-			run_command(f'export errorlog "{logFilePath}"')
+			_runText(f'export errorlog "{logFilePath}"')
 		else:
-			run_command(f'export errorlog')
+			_runText(f'export errorlog')
 
 def fill_voltage_bases(**command_options):
 	"""Calculate missing bus bases without losing SetkVBase assignments."""

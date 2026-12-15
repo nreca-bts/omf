@@ -16,10 +16,10 @@
 		}
 	</style>
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
+			Plotly.newPlot(graphTitle, JSON.parse(graphData) || {})
 		}
 	</script>
 </head>
@@ -109,14 +109,14 @@
 				<input type="text" id="losses" name="losses" value="{{allInputDataDict.losses}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 			<div class="wideInput">
-				<p class="inputSectionHeader">Optimal Upgrades Specifications</p>
+				<p class="inputSectionHeader">Optimal Upgrades Specifications (Iowa 240 circuit only)</p>
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Site ID<span class="classic">bus name or site id. ex: "bus3131"</span></label>
+				<label class="tooltip">Site ID<span class="classic">Primary bus where the new solar connects, for example bus3131. Upgrade planning uses DECAF's Iowa 240-bus study, so it runs only when the circuit has the same buses as OMF's iowa240.clean.dss feeder. Other circuits skip it.</span></label>
 				<input type="text" id="siteID" name="siteID" value="{{allInputDataDict.siteID}}" pattern="^[a-zA-Z0-9_.\-]*$" required="required">
 			</div>
 			<div class="shorterInput">
-				<label class="tooltip">Target Hosting Capacity (MW) <span class="classic">Target Hosting Capacity in MW.</span></label>
+				<label class="tooltip">Target Hosting Capacity (MW) <span class="classic">Hosting capacity at the site, in MW, that the upgrades should reach. Used only on the Iowa 240 circuit.</span></label>
 				<input type="text" id="targetHCMW" name="targetHCMW" value="{{allInputDataDict.targetHCMW}}" pattern="^\d+\.?\d*$" required="required"/>
 			</div>
 		{{ omfModelButtons }}
@@ -134,24 +134,34 @@
 			</div>
 	<!-- Optimal Upgrades Outputs -->
 	<style>td, th {padding:7 0 5 20;text-align: left;font-size:0.8em; border: 1px solid #cccccc;} </style>
+	{% if allOutputDataDict['optUpg_skipped'] %}
+	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Note</b></p>
+	<div id="optimalUpgradesSkipped" class="tightContent">
+		<p style="font-size: 20px; padding: 8px;"><span style="color:cadetblue; font-weight: bold;">NOTE: </span>{{ allOutputDataDict['optUpg_skipReason'] }}</p>
+	</div>
+	{% else %}
+	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Source</b></p>
+	<div id="optimalUpgradesStudy" class="tightContent">
+		<p style="padding: 8px;">The upgrade results below come from DECAF's Iowa 240-bus study. DECAF plans upgrades with models it built in advance for the Iowa 240-bus test circuit, without a power flow of this circuit, so the results do not reflect changes to its lines, loads or equipment. Treat them as a screening estimate.{% if allOutputDataDict['optUpg_file'] %} The planner's full result is in {{ allOutputDataDict['optUpg_file'] }}.{% endif %}</p>
+	</div>
 	{% if not allOutputDataDict['optUpg_success'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Warning</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Warning</b></p>
 	<div id="optimalUpgradesWarning" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color: red; font-weight: bold;">WARNING: </span> The optimal upgrades analysis did not finish successfully. Reason: {{ allOutputDataDict['optUpg_failureReason'] or 'No reason given.' }}</p>
 	</div>
 	{% elif not allOutputDataDict['optUpg_upgradeRequired'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Note</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Note</b></p>
 	<div id="optimalUpgradesNote" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color:cadetblue; font-weight: bold;">NOTE: </span> No upgrades are needed. Baseline hosting capacity already meets the target.</p>
 	</div>
 	{% elif not allOutputDataDict['optUpg_targetAchieved'] %}
-	<p class="reportTitle" style="page-break-before:always;"><b>Optimal Upgrades Warning</b></p>
+	<p class="reportTitle"><b>Optimal Upgrades Warning</b></p>
 	<div id="optimalUpgradesTargetWarning" class="tightContent">
 		<p style="font-size: 20px; padding: 8px;"><span style="color: red; font-weight: bold;">WARNING: </span> The upgrades below do not reach the target hosting capacity.</p>
 	</div>
 	{% endif %}
 	{% if allOutputDataDict['optUpg_success'] %}
-	<p class="reportTitle" style="page-break-before:always">Optimal Upgrades Summary</p>
+	<p class="reportTitle">Optimal Upgrades Summary</p>
 	<div id="optimalUpgradesSummary" class="tightContent">
 		<table style='margin:5px;width:990px;'>
 			<tr>
@@ -272,6 +282,7 @@
 			{% endfor %}
 		</table>
 	</div>
+	{% endif %}
 	{% endif %}
 	{% endif %}
 	<div id="output">

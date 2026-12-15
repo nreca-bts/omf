@@ -18,10 +18,10 @@
 	</style>
 	<!-- Library Imports -->
 	<script src="{{pathPrefix}}/static/vendor/highcharts/4.0.3/highcharts4.src.js"></script>
-	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-1.50.1.min.js"></script>
+	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
+			Plotly.newPlot(graphTitle, JSON.parse(graphData) || {})
 		}
 	</script>
 </head>

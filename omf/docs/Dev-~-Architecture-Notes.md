@@ -1,9 +1,15 @@
 ## Tests
-Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name).
+Run one module’s `_tests()` function with ```python -m omf.runAllTests omf.solvers.gridlabd.feeder``` (the dotted module name). Name several modules to run each of them and get one report of the failures.
 
-Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory.
+Run the integration suite with `python -m omf.runAllTests`, the Python unit tests with `python -m unittest discover -s tests` and the JavaScript tests with `node --test` from the `tests` directory. Leave a module out of the integration suite with `--exclude` and its dotted name. Every discovered module with a `_tests()` runs in the suite, except on Windows, where the suite leaves out the modules listed in `NO_WINDOWS_SUPPORT` in `omf/runAllTests.py`. A test that needs an optional package, such as TensorFlow for forecastLoad's neural networks or CVXPY for solarDisagg, runs the parts it can and prints what it skipped.
 
-We run all tests on Linux, and smoke tests on Windows, on every push to master and every pull request using GitHub Actions. The macOS smoke tests run only when someone starts the workflow by hand (Actions, OMF Tests, Run workflow). Only the Linux tests can fail the OMF test summary check; Windows and macOS problems show as warnings. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
+GitHub Actions runs the OMF Tests workflow (`.github/workflows/omf-tests.yml`) on every push to master and every pull request:
+
+- **Ubuntu 24.04, Python 3.11:** the Python tests in `tests/` against the installed package, the Node tests, and the full integration suite, including microgridDesign's REopt run with a cached Julia system image.
+- **Ubuntu 24.04, Python 3.12:** the same Python tests and the integration suite without microgridDesign, the only module test that runs REopt.
+- **Windows, Python 3.11:** the `--smoke` check, then the module tests of opendss, gldToDss, voltageDrop, derInterconnection, hostingCapacity, transmission, pvWatts, storagePeakShave, largeLoad, measurementVerification, resourcePlanning, feederQuality, feederFlexibility, workPlan and outageCost, which need no GridLAB-D, SPLAT, Julia or network access. Other models are not run on Windows.
+
+A failure in any job fails the workflow, and the release workflow needs a passing run on the master commit. The macOS job is commented out in the workflow. Python 3.13 is not tested, because OMF requires NumPy 1.x, which has no wheels for Python 3.13. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
 
 ## Static files and model inputs
 
@@ -26,17 +32,23 @@ Run `python -m unittest tests.test_static_assets tests.test_model_catalog` to ch
 
 ## Upgrading Plotly.js
 
-Ten model pages load the local `static/vendor/plotly/plotly-1.50.1.min.js` bundle. Keep `plotlyJson` writing ordinary arrays so a rollback can still read new runs. For saved figures, `parsePlotlyFigure` in `static/js/omf.js` decodes Plotly.py 6+ binary x/y vectors in memory. Leave `allOutputData.json` unchanged.
+Ten model pages draw Plotly charts: `anomalyDetector`, `derUtilityCost`, `hostingCapacity`, `hostingExpansion`, `microgridDesign`, `outageCost`, `restoration`, `smartSwitching`, `solarDisagg` and `wteFeasibility`. Each loads the local `static/vendor/plotly/plotly-2.35.3.min.js` bundle, the last 2.35 patch release. It is copied unchanged from the npm package `plotly.js-dist-min`, and its MIT license is in the same folder. Load the same file on any new Plotly page. `tests/plotlyFigure.test.cjs` checks that every page that calls `Plotly` loads it.
 
-| Model pages | What to compare before switching bundles |
-|---|---|
-| `hostingCapacity`, `hostingExpansion` | Check full figures for histogram counts, grouped bars, bus order, line overlays and hover units. |
-| `smartSwitching`, `outageCost` | Check both distribution subplots, stacked outage timelines, empty results and older trace lists with a separate layout. |
-| `restoration` | Test full figures and separate traces and layouts, including each microgrid's generation stack, outage incidence and histograms. |
-| `anomalyDetector` | Check the bar heights and outlier markers from trace lists without a layout. |
-| `derUtilityCost`, `wteFeasibility`, `microgridDesign`, `solarDisagg` | Pair each trace list with its layout. Check timestamps, stacked generation, secondary axes and optional scenario or meter plots. |
+Models save figures with `plotlyJson` from `__neoMetaModel__.py` or with `json.dumps(..., cls=PlotlyJSONEncoder)`. Both write numbers as plain lists. A study saved by older code can hold the base64 typed arrays (`bdata`) that plotly.py 6 and later write for a whole figure. plotly.js reads those itself from 2.28, so the pages pass saved JSON straight to `Plotly.newPlot`, and `allOutputData.json` stays as it is.
 
-Test a pinned local candidate alongside 1.50.1 using saved and fresh outputs. In Chromium, 4.1.1 dropped plain string chart and axis titles that 1.50.1 displayed. Both versions displayed `{text: "Power (kW)"}`. Normalize legacy titles on read before switching. Run `python -m unittest tests.test_plotly_json` and `node --test tests/plotlyFigure.test.cjs`, then compare rendered values, labels and print views offline on all ten pages. Switch the script paths together and retain the old bundle for rollback.
+These differences from 1.50.1 showed up when all ten pages were compared using fresh outputs. Copies of those outputs with the figures rewritten as typed arrays drew the same data.
+
+| Change in plotly.js 2 | Pages | What OMF does |
+|---|---|---|
+| The chart container's `height: 100%` takes the window's height on a page without a doctype, which is every model page. | All | `omf.css` sets `.js-plotly-plot .plot-container` to `height: auto`, so each chart is as tall as it was with 1.50.1. |
+| Hover picks the closest point, not every trace at the hovered x. Figures built with `go.Figure` or plotly express already chose `closest` through plotly.py's template. | `anomalyDetector`, `microgridDesign` and `solarDisagg`, whose layouts have no template | These pages set `hovermode: 'x'`. Older saved trace lists on other pages, with no template, now hover on the closest point. |
+| Layout settings that 1.50.1 ignored now take effect, such as plotly express legend titles ("variable") and `hovermode: 'x unified'`. | `hostingCapacity`, `hostingExpansion` | Nothing. The charts now show what the figures ask for. |
+| Colorbar titles are larger, and some axis titles sit a few pixels from where they were. | Colorbar: `anomalyDetector`. Axis titles: most pages | Nothing. |
+| The modebar no longer has the spike-line button or the two hover buttons (show closest data, compare data). | All | Nothing. |
+
+plotly.js 3.0 drops string titles such as `title: 'Temperature'`, and the `titlefont`, `titleposition`, `titleside` and `titleoffset` attributes. Models now write `title: {text: ...}` through plotly.py, but older saved layouts can still hold strings, so normalize titles when reading them before moving to 3.x. The drawing test in `tests/plotlyFigure.test.cjs` uses a string title and fails on a bundle that drops it.
+
+To check a new bundle, run `python -m unittest tests.test_plotly_json tests.test_static_assets` and `node --test` in `tests/`. The drawing test needs Playwright and Chromium and is skipped without them, as in CI. Then open all ten pages with fresh and older saved outputs, and compare their charts, titles, axes, legends and console errors with the current bundle's. Remove the old bundle in the change that switches the script tags. Git history keeps it for a rollback.
 
 ## Coding Style Guide
 
@@ -79,6 +91,8 @@ longDict = {
 Import mapping and feeder tools with `from omf.solvers import geo, distNetViz, anonymization`. Use `geo` for coordinates and GeoJSON, `distNetViz` for standalone feeder diagrams and `anonymization` to remove identifying details from circuit data. The `anomalyDetector` model uses `omf.solvers.anomalyDetection` to flag unusual readings. The `outageCost` model uses `omf.solvers.flisr` to plan switching for fault isolation and service restoration.
 
 Import GridLAB-D helpers with `from omf.solvers.gridlabd import feeder`. The same package contains `milToGridlab`, `cymeToGridlab`, `loadModeling`, `loadModelingAmi`, `loadModelingScada`, `cosim` and `cyberAttack`. For the other solver packages, use imports such as `from omf.solvers import weather`. Test discovery runs each package once. Run `python -m omf.runAllTests omf.solvers.forecast` to test forecasting.
+
+Old import paths still work until they are removed after the first tagged OMF release. `import omf.feeder`, `from omf import weather`, `omf.geo` and the other modules that moved into `omf.solvers` give the module at its new path, with a `DeprecationWarning` that names it. The same applies to the module names of merged model types, such as `omf.models.faultAnalysis` (now `omf.models.voltageDrop`) and `omf.models.gridlabMulti` (now `omf.models.solarEngineering`, whose `newComparison()` creates the two-feeder comparison). `omf/_aliases.py` lists every old name. The aliases are not files, so test discovery, `omf.models.MODELS` and the New Model menu do not list them. Update scripts to the new paths.
 
 **/omf/scratch/** - Prototypes and tests for future development.
 

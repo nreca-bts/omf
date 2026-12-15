@@ -392,8 +392,15 @@ def new(modelDir, **inputs):
 
 @neoMetaModel_test_setup
 def _tests():
-	""" Run the default backtest, then the peak likelihood forecast that the retired forecastTool model ran by default. Both need TensorFlow. """
-	for suffix, inputs in [("", {}), (" Peak Likelihood", {"mode": "peakLikelihood"})]:
+	""" Run the Net Load Scenarios example. If TensorFlow is installed, also run the default backtest and the peak likelihood forecast
+	that the retired forecastTool model ran by default. Both train or load Keras networks. Without TensorFlow the test prints that it skipped them. """
+	from importlib.util import find_spec
+	runs = [(" Net Load Scenarios", {"mode": "netLoad"})]
+	if find_spec("tensorflow"):
+		runs += [("", {}), (" Peak Likelihood", {"mode": "peakLikelihood"})]
+	else:
+		print("SKIPPED forecastLoad backtest and Peak Likelihood tests: their neural networks need TensorFlow, from the optional ml extra, which is not installed.")
+	for suffix, inputs in runs:
 		modelLoc = pJoin(__neoMetaModel__._omfDir, "data", "Model", "admin", "Automated Testing of " + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)
@@ -404,7 +411,14 @@ def _tests():
 		__neoMetaModel__.renderAndShow(modelLoc)
 		with open(pJoin(modelLoc, "allOutputData.json")) as f:
 			outData = json.load(f)
-		assert ("peak_percent_chance" if inputs else "MAPE_nn") in outData, "Each mode has its own results."
+		assert {"netLoad": "netLoadScenarios", "peakLikelihood": "peak_percent_chance"}.get(inputs.get("mode"), "MAPE_nn") in outData, "Each mode has its own results."
+		if inputs.get("mode") == "netLoad":
+			# One row for today and each of the 10 default planning years. PV and load changes start after year 0.
+			rows = outData["netLoadScenarios"]
+			assert [row["year"] for row in rows] == list(range(11))
+			assert rows[0]["pvMWh"] == rows[0]["changeMWh"] == 0 and rows[0]["netPeakKW"] == rows[0]["referencePeakKW"]
+			assert abs(rows[-1]["netMWh"] - sum(outData["finalYearNetKW"]) / 1000) < 1e-6
+			assert all(abs(row["netMWh"] - (row["grossMWh"] - row["pvMWh"])) < 1e-6 for row in rows)
 
 
 if __name__ == "__main__":

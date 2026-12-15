@@ -95,7 +95,7 @@ def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 		mapPath = Path(temp, 'color.omd') if reserved else color
 		mapPath.write_text(json.dumps(feeder, indent=4))
 		geo.map_omd(mapPath, modelDir, open_browser=False)
-	outData['hostingCapacityMap'] = Path(modelDir, 'geoJson_offline.html').read_text()
+	outData['hostingCapacityMap'] = Path(modelDir, 'geoJson_offline.html').read_text(encoding='utf-8')
 
 
 def _orientDownline(graph):

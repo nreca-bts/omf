@@ -29,7 +29,7 @@ All inputs are under **Model Specifications**.
 | Generate Random Faults? (`generateRandomFaults`) | Yes (`True`) | - | Yes: generate random faults from the distributions below. No: replay the outages in the CSV file. In that case the distribution inputs, Line for Faults and Maximum Fault Length are not used for the simulation. |
 | Line for Faults (`lineTypeForFaults`) | Underground Lines (`underground_line`) | - | The class of line that random faults can hit: Underground Lines, Overhead Lines or Triplex Lines. Random mode only. |
 | Recloser Location (`recloserLocation`) | `node709-708` | - | Exact name of an existing line in the feeder. In the with-recloser run, that line is removed and replaced by a recloser with the same from node, to node and phases. |
-| Failure Distribution (`failureDistribution`) | Exponential (`EXPONENTIAL`) | - | Distribution of time to failure used by the GridLAB-D `eventgen` object (`failure_dist`). Options: Uniform, Normal, Bernoulli, Lognormal, Pareto, Exponential, Weibull, Gamma, Beta, Triangle. |
+| Failure Distribution (`failureDistribution`) | Exponential (`EXPONENTIAL`) | - | Distribution of time to failure used by the GridLAB-D `eventgen` object (`failure_dist`). Options: Uniform, Normal, Lognormal, Pareto, Exponential, Weibull, Gamma, Triangle. Bernoulli and Beta are not offered; see Retired distributions. |
 | Failure Dist. Param. 1 (`failureDistParam1`) | 3.858e-7 | depends on distribution | `eventgen` `failure_dist_param_1`. For the exponential distribution this is the failure rate per second for each line. 3.858e-7 per second is a mean time to failure of about 30 days. |
 | Failure Dist. Param. 2 (`failureDistParam2`) | 0.0 | depends on distribution | `eventgen` `failure_dist_param_2`. Not used by the exponential distribution. |
 | Restoration Distribution (`restorationDistribution`) | Pareto (`PARETO`) | - | Distribution of outage duration (`restoration_dist`). Same options as above. |
@@ -45,6 +45,11 @@ All inputs are under **Model Specifications**.
 | Sustained Outage Threshold (`sustainedOutageThreshold`) | 60 | seconds | Events longer than this count as sustained interruptions (SAIDI, SAIFI). Events at or below it count as momentary interruptions (MAIFI). |
 
 Enter nonnegative values for the prices, customer load and sustained outage threshold. Fractional seconds are allowed. The four distribution parameters are required.
+
+**Retired distributions.** Earlier versions also offered Bernoulli and Beta. Both draw values between 0 and 1, and the model reads every draw as a time in seconds. As a failure distribution, either one started a new fault every second. OpenDSS stopped with "Over 100,000 events in one year", and GridLAB-D logged about 300,000 events in the first simulated day of the default feeder and kept running. As a restoration distribution, either one made every outage last one second. They are no longer offered for failure or restoration. A saved study that chose one still opens and runs:
+
+- When the page opens, it shows a red notice above the distribution inputs, and the form shows the default distribution for that input with its default parameters: Exponential (3.858e-7, 0.0) for failure, Pareto (1.0, 1.0002778) for restoration.
+- When the study runs, the model uses the distribution in the form (the default, unless you chose another) and saves it as the study's input. A run that does not go through the form, such as one started from the API, uses the default. Either way, the output page shows a warning above the outputs that names the retired distribution and the distribution the run used instead. The form sends the retired choice in a hidden field for this, and the model does not save that field once the run finishes.
 
 ### Input file formats
 
@@ -81,7 +86,7 @@ Index,Annual Event #,Metric Interval Event #,Start,Finish,Object type,Object Nam
 
 *An earlier screenshot of this chart. The current chart has no legend, and the values change on every run.*
 
-**Outage Distribution Data.** Two curves drawn from the distribution inputs, not from the simulation results. The left curve is the failure distribution against "Time to failure (seconds)". The right curve is the restoration distribution against "Time to restoration (seconds)". The chart is drawn even when faults come from the CSV file. Bernoulli shows the probability of each outcome. Continuous curves show density from the 0.1st through 99.9th percentile, except Pareto which stops at the 95th percentile to keep the peak visible. Each plot has a separate vertical scale.
+**Outage Distribution Data.** Two curves drawn from the distribution inputs, not from the simulation results. The left curve is the failure distribution against "Time to failure (seconds)". The right curve is the restoration distribution against "Time to restoration (seconds)". The chart is drawn even when faults come from the CSV file. The curves show probability density from the 0.1st through 99.9th percentile, except Pareto which stops at the 95th percentile to keep the peak visible. Each plot has a separate vertical scale.
 
 ![Failure and restoration distribution charts for the default inputs](images/smartSwitching.image2.png)
 
@@ -118,7 +123,7 @@ On a two-wire delta load, the model connects its synthetic meter to the two supp
    - Sustained means duration > Sustained Outage Threshold. Momentary means duration <= threshold.
 6. **Costs.** Both runs exclude the replaced line. Labor and hardware include momentary events. Sales count only sustained events. For example, five customers interrupted for two hours at 1.5 kW each and $0.25/kWh yield $3.75 in lost sales. With Customer Load blank, the table shows N/A for lost sales and total cost unless sustained customer-hours or the price are zero.
 
-Distribution inputs follow [GridLAB-D random variates](https://github.com/gridlab-d/gridlab-d/blob/master/gldcore/random.cpp). Uniform and Triangle take lower and upper bounds. Normal takes mean and standard deviation. Lognormal takes those values in log space. Bernoulli takes a probability, and Exponential takes a rate. Pareto takes minimum then shape, Weibull scale then shape, Gamma shape then scale, and Beta its two shape parameters.
+Distribution inputs follow [GridLAB-D random variates](https://github.com/gridlab-d/gridlab-d/blob/master/gldcore/random.cpp). Uniform and Triangle take lower and upper bounds. Normal takes mean and standard deviation. Lognormal takes those values in log space. Exponential takes a rate. Pareto takes minimum then shape, Weibull scale then shape, and Gamma shape then scale. The model checks both distributions and their parameters before it starts GridLAB-D or OpenDSS.
 
 ## Assumptions and Limitations
 

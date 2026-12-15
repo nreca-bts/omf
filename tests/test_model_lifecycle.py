@@ -1,6 +1,8 @@
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +10,21 @@ from unittest.mock import MagicMock, patch
 
 from omf import web
 from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching, solarEngineering, voltageDrop
+
+
+def sleeping_process(test):
+    '''Start a process that stays alive during the test, so a run marker can name a live PID.'''
+    process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    return process.pid
+
+
+def exited_pid():
+    '''The PID of a process that has exited, as a killed worker leaves in its marker.'''
+    process = subprocess.Popen([sys.executable, '-c', 'pass'])
+    process.wait()
+    return process.pid
 
 
 class ModelLifecycleTests(unittest.TestCase):
@@ -19,7 +36,6 @@ class ModelLifecycleTests(unittest.TestCase):
         self.outputs = self.model / 'allOutputData.json'
         self.stderr = self.model / 'stderr.txt'
         self.ppid = self.model / 'PPID.txt'
-        self.pid = os.getpid() + 1
         self.inputs.write_text('{"modelType":"modelSkeleton","input1":"2","input2":"3"}')
 
     def test_development_server_starts_a_fresh_opendss_worker(self):
@@ -186,12 +202,16 @@ class ModelLifecycleTests(unittest.TestCase):
     @patch('os.kill')
     def test_late_cancel_keeps_results_and_skips_invalid_pids(self, kill):
         self.outputs.write_text('{}')
-        (self.model / 'PID.txt').write_text('12345')
+        # A solver marker without a run marker is cleaned up, but its exited process is not signalled.
+        (self.model / 'PID.txt').write_text(str(exited_pid()))
         lifecycle.cancel(self.model)
-        self.ppid.write_text('-999')
+        self.assertFalse((self.model / 'PID.txt').exists())
+        # A foreground run in another process is never signalled and keeps its marker.
+        self.ppid.write_text(str(-sleeping_process(self)))
         lifecycle.cancel(self.model)
         self.assertTrue(self.ppid.exists())
-        for pid in ('0', '1', '-1', 'bad', ''):
+        # Older versions wrote -999 for every foreground run. It names no process, so cancel removes it.
+        for pid in ('-999', '0', '1', '-1', 'bad', ''):
             self.ppid.write_text(pid)
             lifecycle.cancel(self.model)
             self.assertEqual(lifecycle.getStatus(self.model), 'finished')
@@ -201,25 +221,33 @@ class ModelLifecycleTests(unittest.TestCase):
     @patch('os.kill', side_effect=ProcessLookupError)
     def test_stale_run_marker_does_not_erase_results(self, kill):
         self.outputs.write_text('{}')
-        self.ppid.write_text(str(self.pid))
-        (self.model / 'PID.txt').write_text('12345')
+        self.ppid.write_text(str(exited_pid()))
+        (self.model / 'PID.txt').write_text(str(exited_pid()))
         lifecycle.cancel(self.model)
-        kill.assert_called_once_with(self.pid, 15)
+        kill.assert_not_called()
+        self.assertEqual(set(self.model.iterdir()), {self.inputs, self.outputs})
+        # The worker can also exit between the check and the signal.
+        pid = sleeping_process(self)
+        self.ppid.write_text(str(pid))
+        lifecycle.cancel(self.model)
+        kill.assert_called_once_with(pid, 15)
         self.assertEqual(lifecycle.getStatus(self.model), 'finished')
 
     @patch('os.kill', side_effect=PermissionError)
     def test_refused_cancellation_keeps_the_run_marker(self, kill):
-        self.ppid.write_text(str(self.pid))
+        pid = sleeping_process(self)
+        self.ppid.write_text(str(pid))
         lifecycle.cancel(self.model)
-        kill.assert_called_once_with(self.pid, 15)
+        kill.assert_called_once_with(pid, 15)
         self.assertEqual(lifecycle.getStatus(self.model), 'running')
 
     @patch('os.kill')
     def test_cancel_running_model_ignores_invalid_solver_pid(self, kill):
-        self.ppid.write_text(str(self.pid))
+        pid = sleeping_process(self)
+        self.ppid.write_text(str(pid))
         (self.model / 'PID.txt').write_text('-1')
         lifecycle.cancel(self.model)
-        kill.assert_called_once_with(self.pid, 15)
+        kill.assert_called_once_with(pid, 15)
         self.assertEqual(set(self.model.iterdir()), {self.inputs})
 
     def test_csv_surplus_fields_cannot_shift_measurements_into_the_index(self):

@@ -441,6 +441,38 @@
                 }
             </script>                
 		</div>
+        {% set spc = allOutputDataDict.get('spc_outlook') %}
+        {% if spc %}
+        <p class="reportTitle">SPC Fire Weather Outlook by Area</p>
+        <div class="tightContent" id="spcOutlook">
+            <p>For each area, the highest category of the Storm Prediction Center's categorical outlook that overlaps it, the share of the area in that category, and the share in any category. This is a screening summary of a forecast for the forecast day you ran. Rerun the model after editing an area or changing the day.</p>
+            {% for hazard, info in spc.hazards.items() %}
+            <p><strong>{{ info.label }}.</strong>
+                {% if info.error %}{{ info.error }} The table shows "Unavailable".
+                {% else %}
+                {% if info.times.get('ISSUE_ISO') %}Issued {{ info.times.ISSUE_ISO }}, valid {{ info.times.get('VALID_ISO', '') }} to {{ info.times.get('EXPIRE_ISO', '') }}.{% endif %}
+                {% if info.notes %}SPC: {{ info.notes | join(', ') }}.{% endif %}
+                {% endif %}</p>
+            {% endfor %}
+            <table>
+                <thead>
+                    <tr><th rowspan="2">Shape ID</th>{% for info in spc.hazards.values() %}<th colspan="3">{{ info.label }}</th>{% endfor %}</tr>
+                    <tr>{% for info in spc.hazards.values() %}<th>Highest category</th><th>Area in it</th><th>Area in any</th>{% endfor %}</tr>
+                </thead>
+                <tbody>
+                {% for shapeId, risks in spc.areas.items() %}
+                <tr><td>{{ shapeId }}</td>
+                    {% for hazard in spc.hazards %}
+                    {% set risk = risks.get(hazard) %}
+                    {% if risk %}<td>{{ risk.category }}</td><td>{{ '%.1f%%' | format(100 * risk.fraction) }}</td><td>{{ '%.1f%%' | format(100 * risk.anyFraction) }}</td>
+                    {% else %}<td>Unavailable</td><td>—</td><td>—</td>{% endif %}
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
         {{ rawOutputFiles }}
     </div>
     {% endif %}

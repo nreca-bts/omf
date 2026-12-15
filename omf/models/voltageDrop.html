@@ -133,6 +133,21 @@
 		<div id="voltageDropDiagram" class="tightContent">
 			<img id="voltageDropChart" style="width:1000px;" src="data:image/png;base64,{{allOutputDataDict.voltageDrop}}" style="border-radius:8px" />
 		</div>
+		{% if allOutputDataDict.voltageMap %}
+		<p class="reportTitle" style="page-break-before:always">Voltage Map</p>
+		<div class="tightContent">
+			<p style="padding:8px;">Choose a column in Result overlay, in the map's layer list, to color the feeder's nodes by their per-unit voltage: the mean of the energized phases, or the lowest or highest phase. A node with no energized phase shows 0. voltageDropNodes.csv holds the same values.</p>
+			<div id="voltageMap"></div>
+			<script>
+				const voltageFrame = document.createElement('iframe')
+				voltageFrame.style = 'width:1000px; height:800px; border-radius:8px;'
+				document.getElementById('voltageMap').appendChild(voltageFrame)
+				voltageFrame.contentWindow.document.open()
+				voltageFrame.contentWindow.document.write(allOutputData.voltageMap)
+				voltageFrame.contentWindow.document.close()
+			</script>
+		</div>
+		{% endif %}
 		{% if allOutputDataDict.tableHtml %}
 		<p class="reportTitle" style="page-break-before:always">Protective Device Status</p>
 		<div id="protDevStatus" class="tightContent">

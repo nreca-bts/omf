@@ -7,8 +7,10 @@ Estimate distribution hosting-capacity expansion options
 import shutil
 import datetime
 import json
+import math
 import os
 import warnings
+from functools import lru_cache
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -88,6 +90,58 @@ def _hourlySolar(data, hours):
 	if counts.empty or not counts.reindex(hours).eq(counts.max()).all():
 		raise ValueError('Solar weather data does not cover every AMI hour completely.')
 	return grouped.mean().reindex(hours)
+
+
+# DECAF's upgrade planner is simulation-free: it solves over neural-network models and sensitivities
+# built offline for the Iowa 240-bus test system (icnn_hc/data/iowa240_runtime_data.npz). It takes
+# no circuit, so it can only describe a circuit that is Iowa 240.
+IOWA240_FEEDER = Path(__neoMetaModel__._omfDir, 'static', 'publicFeeders', 'iowa240.clean.dss.omd')
+DECAF_STUDY = "DECAF's Iowa 240-bus study"
+
+
+@lru_cache(maxsize=1)
+def _iowa240Buses():
+	"""Bus names of the Iowa 240-bus feeder that OMF ships, in lower case as OpenDSS compares them."""
+	return frozenset(bus.lower() for bus in opendss._busNames(opendss.dssConvert.omdToTree(IOWA240_FEEDER)))
+
+
+def _circuitBuses(tree):
+	return {bus.lower() for bus in opendss._busNames(tree)}
+
+
+def _iowa240Mismatch(buses):
+	"""Describe how a circuit's bus set differs from Iowa 240, or return '' when it is the same set."""
+	reference = _iowa240Buses()
+	missing, extra = reference - buses, buses - reference
+	if not missing and not extra:
+		return ''
+	return (f'The circuit has {len(buses)} buses. {len(missing)} of the {len(reference)} Iowa 240 buses are missing'
+		f' and {len(extra)} of its buses are not in Iowa 240.')
+
+
+def _decafSite(buses, siteID, targetHCMW):
+	"""Check the site and target on Iowa 240 before any download, as DECAF names them."""
+	from omf.solvers.decaf_cl.icnn_hc.data import load_runtime_data
+	site = str(siteID or '').strip().lower()
+	if site not in buses:
+		raise ValueError(f'Site ID {siteID!r} is not a bus in this circuit. Enter an Iowa 240 bus such as bus3131.')
+	sites = set(load_runtime_data()['sites']['id'].astype(str))
+	if site not in sites:
+		raise ValueError(f'{DECAF_STUDY} has no site at bus {site}. Enter a primary bus such as bus3131. '
+			'Secondary, source and substation buses are not sites.')
+	try:
+		target = float(targetHCMW)
+	except (TypeError, ValueError):
+		target = math.nan
+	if not math.isfinite(target) or target <= 0:
+		raise ValueError('Target Hosting Capacity must be a positive number of MW.')
+	return site, target
+
+
+def _upgradePlanFile(site, target):
+	"""Name the saved planner result after the site and target that produced it."""
+	kilowatts = format(target * 1000, '.10g')
+	return f'decaf-iowa240-{site}-upgrade-plan-{kilowatts}-kw.json'
 
 
 def processOptimalUpgrades(results: dict) -> dict:
@@ -269,9 +323,23 @@ def processOptimalUpgrades(results: dict) -> dict:
 
 def work(modelDir, inputDict: dict) -> dict:
 	''' Run the model in its directory. '''
-	# Delete output file every run if it exists
 	outData = {}
-	# Model operations goes here.
+	# Earlier runs can leave planner results for another site or target.
+	for stale in [*Path(modelDir).glob('decaf-iowa240-*-upgrade-plan-*-kw.json'), Path(modelDir, 'bus-3131-upgrade-plan-1200-kw.json')]:
+		stale.unlink(missing_ok=True)
+	feeders = [x for x in os.listdir(modelDir) if x.endswith('.omd')]
+	feederName = inputDict.get('feederName1', '') + '.omd'
+	if feederName not in feeders:
+		if len(feeders) != 1:
+			raise ValueError('Select a single feeder for hosting expansion.')
+		feederName = feeders[0]
+	inputDict['feederName1'] = feederName[:-4]
+	tree = opendss.dssConvert.omdToTree(Path(modelDir, feederName))
+	# Match the circuit by its buses, not its name, and check the upgrade inputs before the downloads.
+	buses = _circuitBuses(tree)
+	mismatch = _iowa240Mismatch(buses)
+	if not mismatch:
+		site, target = _decafSite(buses, inputDict.get('siteID'), inputDict.get('targetHCMW'))
 	lat = float( inputDict['latitude'] )
 	long = float( inputDict['longitude'] )
 	year = int( inputDict['year'] )
@@ -297,14 +365,6 @@ def work(modelDir, inputDict: dict) -> dict:
 		maxSolar_model, maxSolar_data = pysam.run_pvwatts_historical_max(modelDir=modelDir, sys_design=sys_design_max, dataFile="output_aggregated_clearsky_data.csv")
 	else:
 		raise Exception("hostingExpansion.py: API request 2 Failed")
-	feeders = [x for x in os.listdir(modelDir) if x.endswith('.omd')]
-	feederName = inputDict.get('feederName1', '') + '.omd'
-	if feederName not in feeders:
-		if len(feeders) != 1:
-			raise ValueError('Select a single feeder for hosting expansion.')
-		feederName = feeders[0]
-	inputDict['feederName1'] = feederName[:-4]
-	tree = opendss.dssConvert.omdToTree(Path(modelDir, feederName))
 	full_df = pd.DataFrame({
 			'total_load': load,
 			'pysam_ac_watts': _hourlySolar(pvwatts_data, load.index),
@@ -368,15 +428,22 @@ def work(modelDir, inputDict: dict) -> dict:
 	outData['scatterFigure'] = plotlyJson(scatterFigure)
 	opendss.dssConvert.treeToDss(tree, Path(modelDir, 'circuit.dss'))
 
-	#TODO: Check if the site_id is an actual bus in the circuit before we call optimal_upgrades
-	site_id = inputDict.get("siteID")
-	target_hc_mw = float(inputDict.get("targetHCMW"))
-	optimalUpgradesResults = decaf_cl.ia_toplevel.optimal_upgrades(site_id=site_id, target_hc_mw=target_hc_mw)
-	optiUpgradesFile = Path(modelDir, 'bus-3131-upgrade-plan-1200-kw.json')
-	with open(optiUpgradesFile, 'w') as fp:
-		json.dump(optimalUpgradesResults, fp)
-
-	outData.update( processOptimalUpgrades( json.load(open(optiUpgradesFile)) ) )
+	if mismatch:
+		outData['optUpg_skipped'] = True
+		outData['optUpg_skipReason'] = (f'Upgrade planning did not run. {DECAF_STUDY} covers only the Iowa 240-bus '
+			f'test circuit, and this circuit is not Iowa 240. {mismatch} The load vs. solar chart above still ran; '
+			'it uses this circuit only for the storage rating.')
+	else:
+		# DECAF returns its plan without writing a file. Save it under this run's site and target,
+		# and build the page from the saved copy so the two always agree.
+		planFile = Path(modelDir, _upgradePlanFile(site, target))
+		with open(planFile, 'w') as fp:
+			json.dump(decaf_cl.ia_toplevel.optimal_upgrades(site_id=site, target_hc_mw=target), fp)
+		with open(planFile) as fp:
+			outData.update(processOptimalUpgrades(json.load(fp)))
+		outData['optUpg_file'] = planFile.name
+		outData['optUpg_skipped'] = False
+		outData['optUpg_study'] = DECAF_STUDY
 
 	# Stdout/stderr.
 	outData["stdout"] = "Success"
@@ -452,6 +519,9 @@ def _tests():
 	hours = pd.read_csv(modelLoc / 'output_LoadvsPySAM.csv', parse_dates=['hour'])['hour']
 	assert len(hours) == 8760 and hours.iloc[-1] == pd.Timestamp('2024-12-31 23:00')
 	assert json.loads((modelLoc / 'allInputData.json').read_text())['tilt'] == 45
+	outputs = json.loads((modelLoc / 'allOutputData.json').read_text())
+	assert outputs['optUpg_study'] == DECAF_STUDY and outputs['optUpg_file'] == 'decaf-iowa240-bus3131-upgrade-plan-1200-kw.json'
+	assert json.loads((modelLoc / outputs['optUpg_file']).read_text())['site_id'] == 'bus3131'
 	# Show the output.
 	__neoMetaModel__.renderAndShow(modelLoc)
 

@@ -192,9 +192,6 @@ def work(modelDir, inputDict, *, parentInputs=None):
 
 	P_lower, P_upper, E_UL = list(P_lower), list(P_upper), list(E_UL)
 
-	for hour in inputDict.get('reservedChargeHours', []):
-		P_upper[hour] = 0
-
 	# The stacked LP reports grid power, while monthly dispatch reports shed load.
 	out["minPowerSeries"] = [-x for x in (P_lower if stacked else P_upper)]
 	out["maxPowerSeries"] = P_upper if stacked else P_lower

@@ -1,5 +1,4 @@
-"""Current modules serve historical study data without installing historical Python imports."""
-from importlib.util import find_spec
+"""Current modules serve historical study data. Old model module names are only deprecated import aliases."""
 import json
 from pathlib import Path
 import tempfile
@@ -13,7 +12,7 @@ from omf.models import __neoMetaModel__ as lifecycle, solarEngineering
 
 
 class ModelResolutionTests(unittest.TestCase):
-    def test_saved_types_resolve_without_import_aliases(self):
+    def test_saved_types_resolve_to_registered_hosts(self):
         for saved, current in (
                 ('faultAnalysis', 'voltageDrop'), ('cvrStatic', 'cvrDynamic'),
                 ('solarSunda', 'solarFinancial'), ('storageArbitrage', 'storagePeakShave'),
@@ -21,8 +20,7 @@ class ModelResolutionTests(unittest.TestCase):
                 ('microgridControl', 'restoration'), ('derConsumer', 'derUtilityCost'),
                 ('vbatStacked', 'vbatDispatch'), ('gridlabMulti', 'solarEngineering')):
             with self.subTest(saved=saved):
-                self.assertIsNone(find_spec('omf.models.' + saved))
-                self.assertFalse(hasattr(models, saved))
+                # tests/test_import_aliases.py checks the deprecated omf.models.<saved> import alias.
                 self.assertNotIn(saved, models.MODELS)
                 model = models.get_model(current)
                 self.assertIs(model, models.MODELS[current])
