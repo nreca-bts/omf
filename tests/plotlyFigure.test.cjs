@@ -18,7 +18,7 @@ test('every page that draws Plotly charts loads the vendored 2.35.3 bundle', () 
 	assert.match(fs.readFileSync(path.join(vendor, bundle), 'utf8').slice(0, 200), /plotly\.js v2\.35\.3\b/)
 	assert.match(fs.readFileSync(path.join(vendor, 'LICENSE'), 'utf8'), /^The MIT License/)
 	const plotting = pages().filter(file => /\bPlotly\./.test(fs.readFileSync(file, 'utf8')))
-	assert.equal(plotting.length, 10, plotting.join('\n'))
+	assert.equal(plotting.length, 11, plotting.join('\n'))
 	for (const file of plotting) {
 		const text = fs.readFileSync(file, 'utf8')
 		const scripts = text.match(/<script[^>]*plotly[^>]*>/gi) || []
