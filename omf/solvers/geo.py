@@ -644,24 +644,67 @@ def map_omd(omd_path, output_dir, open_browser=False, showAddNewObjectsButton=Tr
 	feature_collection = convert_omd_to_featurecollection(omd)
 	components_collection = get_component_featurecollection()
 	# - Load JavaScript
-	main_js_filepath = (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap' / 'v3' / 'main.js').resolve(True)
-	all_js_filepaths = list((pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.js'))
+	#  - Every script under static/geoJsonMap goes into the page with its import and export lines deleted, so each script is pasted after the
+	#    scripts it imports, as the browser orders modules. The scripts are taken in path order, each after the scripts it imports in the order
+	#    it imports them, and main.js goes last. An import that leads back to a script still being placed is passed over, as the browser does
+	#    with a loop of imports, and so is an import of main.js
+	#  - An import of anything but a script under static/geoJsonMap is an error
+	js_dir = pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap'
+	main_js_filepath = (js_dir / 'v3' / 'main.js').resolve(True)
 	# - Filter out .test.js files
-	all_js_filepaths = list(filter(lambda p: not str(p).endswith('.test.js'), all_js_filepaths))
-	all_js_filepaths.remove(main_js_filepath)
-	all_js_filepaths.append(main_js_filepath)
-	all_js_file_content = []
+	all_js_filepaths = sorted(p for p in js_dir.glob('**/*.js') if not str(p).endswith('.test.js'))
+	import_pattern = re.compile(r'''^\s*(?:import|export)\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]''')
+	ordered_js_filepaths = []
+	being_placed = set()
+	def place(filepath):
+		if filepath in ordered_js_filepaths or filepath in being_placed:
+			return
+		being_placed.add(filepath)
+		for line in filepath.read_text(encoding='utf-8').splitlines():
+			match = import_pattern.match(line)
+			if match is None:
+				continue
+			imported = (filepath.parent / match.group(1)).resolve()
+			if imported not in all_js_filepaths:
+				raise Exception(f'The script {filepath} imports "{match.group(1)}", which is not a script under {js_dir}.')
+			if imported != main_js_filepath:
+				place(imported)
+		being_placed.remove(filepath)
+		ordered_js_filepaths.append(filepath)
 	for filepath in all_js_filepaths:
+		if filepath != main_js_filepath:
+			place(filepath)
+	place(main_js_filepath)
+	all_js_file_content = []
+	for filepath in ordered_js_filepaths:
 		with pathlib.Path(filepath).open(encoding='utf-8') as f:
 			file_content = ''.join(list(filter(lambda line: not re.match(r'^\s*(?:import\s+|export\s+)', line), f.readlines())))
 			file_content = f'<script>\n"use strict";\n{file_content}\n</script>\n'
 			all_js_file_content.append(file_content)
 	js = ''.join(all_js_file_content)
 	# - Load CSS
+	#  - Each relative url(...) of a stylesheet becomes a data URL of the file it names, so that the page carries the image itself, since a page
+	#    written into a frame resolves a relative address against the page around the frame and finds no file there. An absolute address, a
+	#    fragment or an address with a scheme, a data URL among them, stays as it is, and a relative address whose file does not exist is an error
+	import base64, mimetypes
+	url_pattern = re.compile(r'''url\(\s*(['"]?)([^'"()]*?)\1\s*\)''')
+	def inline_url(match, filepath):
+		address = match.group(2)
+		if address.startswith(('/', '#')) or re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', address):
+			return match.group(0)
+		url_filepath = filepath.parent / address
+		if not url_filepath.is_file():
+			raise Exception(f'The stylesheet {filepath} names "{address}", which is not a file at {url_filepath}.')
+		mime_type = mimetypes.guess_type(url_filepath.name)[0]
+		if mime_type is None:
+			raise Exception(f'The stylesheet {filepath} names "{address}", whose type its extension does not give.')
+		data = base64.b64encode(url_filepath.read_bytes()).decode('ascii')
+		return f'url({match.group(1)}data:{mime_type};base64,{data}{match.group(1)})'
 	all_css_file_content = []
 	for filepath in (pathlib.Path(omf.omfDir).resolve(True) / 'static' / 'geoJsonMap').glob('**/*.css'):
 		with pathlib.Path(filepath).open(encoding='utf-8') as f:
 			file_content = ''.join(f.readlines())
+			file_content = url_pattern.sub(lambda match: inline_url(match, filepath), file_content)
 			file_content = f'<style>\n{file_content}\n</style>\n'
 			all_css_file_content.append(file_content)
 	css = ''.join(all_css_file_content)
