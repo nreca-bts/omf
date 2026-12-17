@@ -342,8 +342,17 @@ def renderTemplate(modelDir, absolutePaths=False, datastoreNames={}):
 			<div id="triangle-topright"></div>
 		</div>
 		{% endif %}
+		{% if replacement %}
+		<div class="content" role="note">
+			<strong>{{ allInputDataDict.modelType }} is {{ 'retired' if retired else 'deprecated' }}.</strong>
+			You can still run this study with its original model.
+			For new studies, use <a href="/docs/Models-~-{{ replacement }}.md">{{ replacement }}</a>.
+		</div>
+		{% endif %}
 		'''
 	omfModelTitle = _renderBlock(omfModelTitleTemplate,
+		retired=modelType in omf.models.RETIRED,
+		replacement=omf.models.RETIRED.get(modelType) or omf.models.DEPRECATED.get(modelType),
 		allInputDataDict=inJson, showVersionWarning=bool(outJson and outJson.get("oldVersion")))
 	# Generate standard status content.
 	omfModelButtons = _renderBlock(omfModelButtonsTemplate, modelStatus=modelStatus, loggedInUser=loggedInUser, modelOwner=modelOwner)

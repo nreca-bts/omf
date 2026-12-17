@@ -6,7 +6,7 @@ tooling.
 from omf._aliases import packageGetattr as _packageGetattr
 
 # Old model module names, such as omf.models.faultAnalysis, give the host model with a DeprecationWarning.
-# They are not model types: MODELS lists only the modules imported below.
+# MODELS lists current types, including the hidden ones.
 __getattr__ = _packageGetattr(__name__)
 
 from omf.models import rfCoverage
@@ -56,11 +56,13 @@ from omf.models import largeLoad
 from omf.models import measurementVerification
 from omf.models import outageResilience
 
-# Only the models registered above have Python modules and New Model entries.
-# Resolve old names at the data boundary. Keep modelType in the saved inputs
-# so each host can select its historical mode when an explicit mode is absent.
+# Replacements guide new studies. The retired models still need their own
+# runners because their outage files and calculations differ from the replacement.
+RETIRED = {'newResDist': 'outageResilience', 'outageCost': 'outageResilience'}
+DEPRECATED = {'smartSwitching': 'outageResilience'}
 MODELS = {name: module for name, module in globals().items()
 	if not name.startswith('_') and getattr(module, 'modelName', None) == name}
+# Keep modelType in saved inputs so a merged model can select its historical mode.
 _SAVED_TYPES = {
 	'faultAnalysis': voltageDrop,
 	'cvrStatic': cvrDynamic,
@@ -73,6 +75,8 @@ _SAVED_TYPES = {
 	'vbatStacked': vbatDispatch,
 	'gridlabMulti': solarEngineering,
 }
+for _name in RETIRED:
+	_SAVED_TYPES[_name] = MODELS.pop(_name)
 
 
 def get_model(model_type):
@@ -82,7 +86,7 @@ def get_model(model_type):
 
 
 def get_constructor(model_type):
-	"""Older creation forms for feeder comparisons use the original two-feeder example."""
+	"""Accept old creation forms for merged models, but only current runners can start new studies."""
 	model = get_model(model_type)
-	if model is not None:
+	if model is not None and model.modelName in MODELS:
 		return model.newComparison if model_type == 'gridlabMulti' else model.new

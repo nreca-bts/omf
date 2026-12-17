@@ -82,7 +82,9 @@
 						<button name="newModelButton" id="newModelButton" class='pill' onclick='dropPill(this, "New Model")'>New Model ▾</button>
 						<ul class='menu right'>
 							{% for name in modelNames %}
-								<li><button type="button" title="{{ modelTips[name] }}" onclick='createModelName({{ name | tojson }})'>{{ name }}{% if name not in dict(studies) %} <small>Beta</small>{% endif %}</button></li>
+								{% set badge = 'Deprecated' if name in deprecated else 'Beta' if name not in dict(studies) else '' %}
+								<li><button type="button" title="{{ modelTips[name] }}"
+									onclick='createModelName({{ name | tojson }})'>{{ name }}{% if badge %} <small>{{ badge }}</small>{% endif %}</button></li>
 							{% endfor %}
 						</ul>
 					</div>

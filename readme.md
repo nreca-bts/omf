@@ -58,11 +58,9 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 | Model | Question it answers | Inputs | Outputs |
 | --- | --- | --- | --- |
 | [commsBandwidth](./omf/docs/Models-~-commsBandwidth.md) · Beta | Can the communications network carry simultaneous meter traffic? | Feeder, meter packet size, and radio and fiber capacities | Network layout, overloaded collectors or links, and equipment costs |
-| [newResDist](./omf/docs/Models-~-newResDist.md) · Beta | Which lines and critical loads do the recorded outages affect? | Feeder, outage history, critical loads and unit costs | Per-event interruptions, unmatched records and mitigation cost estimates |
-| [outageCost](./omf/docs/Models-~-outageCost.md) | What do outages cost members, and how much could switching help? | Outage records, study period, feeder, ties, customer count and optional flat interruption costs or ICE / LBNL estimates by customer class | Reliability indices, major-event days and estimated interruption costs with and without fault location, isolation and service restoration (FLISR) |
-| [outageResilience](./omf/docs/Models-~-outageResilience.md) · Beta | Which circuit upgrades reduce the cost of outages the most within a budget? | Feeder, outage record or failure rates, upgrade costs, budget, and an optional customer file and custom user upgrades | Reliability indices and outage costs of the existing and upgraded circuit, the upgrades picked with their benefit/cost, and maps of protection zones and restoration times |
+| [outageResilience](./omf/docs/Models-~-outageResilience.md) | Which circuit upgrades could reduce outage costs within our budget? | Feeder, outage record or failure rates, upgrade costs, budget, and optional customer data and proposed upgrades | Reliability indices and outage costs before and after upgrades, benefit-cost ratios, and maps of protection zones and restoration times |
 | [rfCoverage](./omf/docs/Models-~-rfCoverage.md) · Beta | Where might a radio tower provide coverage? | Tower coordinates, height, power, frequency, and terrain | Map of estimated signal coverage |
-| [smartSwitching](./omf/docs/Models-~-smartSwitching.md) · Beta | How much reliability benefit could an added recloser provide? | Feeder, proposed recloser location, and historical or simulated faults | Before/after reliability metrics, outage costs, and feeder graphic |
+| [smartSwitching](./omf/docs/Models-~-smartSwitching.md) · Deprecated | How would adding one recloser change reliability over a year? | Feeder, proposed recloser location, and recorded or randomly generated faults | Before/after reliability metrics, outage costs, and feeder graphic |
 
 ## Compare solar, microgrid and storage investments
 

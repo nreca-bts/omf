@@ -170,6 +170,6 @@ With a fault, step 1 operates the protective devices of the GridLAB-D feeder. St
 - [phaseBalance](Models-~-phaseBalance.md): draws its feeder maps with this model's GridLAB-D power-flow and mapping code.
 - [evInterconnection](Models-~-evInterconnection.md): calls this model's GridLAB-D power-flow and mapping code and its protective device table to show voltages, loading and device states before and after adding EV charging load.
 - [derInterconnection](Models-~-derInterconnection.md): load-flow voltage and fault-current screening for a new DER, with faults (SLG-A, SLG-B, SLG-C, TLG) at its point of interconnection, solved in OpenDSS through the same converter.
-- [smartSwitching](Models-~-smartSwitching.md): compares outage costs and SAIDI/SAIFI/MAIFI with and without an added recloser.
+- [outageResilience](Models-~-outageResilience.md) compares outage costs and reliability before and after adding reclosers or other feeder upgrades.
 - [hostingCapacity](Models-~-hostingCapacity.md): OpenDSS-based voltage and thermal hosting capacity analysis.
 - [solarEngineering](Models-~-solarEngineering.md): time-series GridLAB-D simulation with meter voltages and a voltage map.
