@@ -1,0 +1,141 @@
+/*
+- The legends of outageResilienceColorModal.js, the nested coloring's table, the multicolored shapes' table, the restoration coloring's
+  table and the show/hide table, the title each of them has and the sentence of a legend with no row
+- A file whose entry has "useShowHide" true shows the show/hide table in place of its kind's own legend
+*/
+
+/*
+- The legend of a column of a coloring file whose entry has "useShowHide" true, a table with the headings Show/hide, Color and Value and
+  one row per legend row, with its box, its color and its value
+- Keep the rows compact and the values on one line, left-aligned
+- Draw each row's color as a small bordered box, and a row of several colors as one picture of stripes drawn once inside the border and
+  not repeated (paintColorBox()), so that where a browser draws the border narrower than the layout holds it no end of a repeat shows
+  beside the border
+*/
+
+#legendInsert .showhidelegend {
+    border-collapse: collapse;
+}
+
+#legendInsert .showhidelegend th,
+#legendInsert .showhidelegend td {
+    padding: 2px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+#legendInsert .showhidelegend .legendcolorbox {
+    background-repeat: no-repeat;
+    border: 1px solid #444;
+    height: 16px;
+    width: 30px;
+}
+
+/*
+- The title of each legend of the kinds of outageResilienceColorModal.js (the outageresiliencelegend class), the show/hide table among
+  them, runs as wide as the legend's widest row and no wider, so it stays out of the legend's padding, and wraps past that width between
+  words
+- Its own width is its longest word, so it widens the legend only where a word is wider than every row, as in a legend with no rows, and
+  its least width is the whole of its cell. On these legends it takes the place of the 100 px title box of colorModal.css
+*/
+
+#legendInsert > .proptablediv.outageresiliencelegend > .prop-table > .propthead > .proptr > .propth > .propdiv {
+    min-width: 100%;
+    overflow-wrap: normal;
+    width: min-content;
+}
+
+/*
+- Nested coloring legend (a coloring file with "useNestedColoring" true), a color and value table, one row per zone
+- Keep the rows compact and the zone names on one line, left-aligned
+- Draw each zone's color as a small bordered box
+*/
+
+#legendInsert .nestedlegend {
+    border-collapse: collapse;
+}
+
+#legendInsert .nestedlegend th,
+#legendInsert .nestedlegend td {
+    padding: 2px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+#legendInsert .nestedlegend .legendcolorbox {
+    border: 1px solid #444;
+    height: 16px;
+    width: 30px;
+}
+
+/*
+- Multicolored shapes legend (a coloring file with "useMulticoloredShapes" true), one row per color with its color box and label
+- Keep the rows compact and the labels on one line, left-aligned, and draw each color as a small bordered box, as the nested legend does
+*/
+
+#legendInsert .multicoloredshapeslegend {
+    border-collapse: collapse;
+}
+
+#legendInsert .multicoloredshapeslegend td {
+    padding: 2px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+#legendInsert .multicoloredshapeslegend .legendcolorbox {
+    border: 1px solid #444;
+    height: 16px;
+    width: 30px;
+}
+
+/*
+- Restoration coloring legend (a coloring file with "useRestorationColoring" true), one row per value with its color box and its value, or
+  the viridis bar with its numbers, then an empty row and the special values' boxes
+- Keep the rows compact and the values on one line, left-aligned, and draw each color as a small bordered box, as the nested legend does
+- A box of several colors is one picture of stripes drawn once inside the border and not repeated (paintColorBox()), as in the show/hide
+  table
+- The empty row is as tall as a row of boxes
+- The bar is 350 px tall, ColorMap.displayLegend()'s height for five steps, with its numbers spread from its top to its bottom
+*/
+
+#legendInsert .restorationlegend {
+    border-collapse: collapse;
+}
+
+#legendInsert .restorationlegend td {
+    padding: 2px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+#legendInsert .restorationlegend .legendcolorbox {
+    background-repeat: no-repeat;
+    border: 1px solid #444;
+    height: 16px;
+    width: 30px;
+}
+
+#legendInsert .restorationlegend .restorationlegendgap td {
+    height: 18px;
+}
+
+#legendInsert .restorationlegend .legendgradient {
+    height: 350px;
+}
+
+#legendInsert .restorationlegend .legendlabels {
+    justify-content: space-between;
+}
+
+/*
+- The sentence a legend with no row shows under its title, for a column that its file's entry names in "emptyLegends", in one row with
+  no color box, in place of the legend's empty rows
+- Keep it compact, left-aligned and on one line, as the rows of the other legends are
+*/
+
+#legendInsert .emptylegendsentence {
+    padding: 2px 6px;
+    text-align: left;
+    white-space: nowrap;
+}

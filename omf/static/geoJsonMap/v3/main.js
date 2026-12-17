@@ -468,7 +468,8 @@ function createEditMenu(controller, nav, topTab) {
         dropdownDiv.insertElement({element: getAttachmentsButton(controller)});
     }
     // - ColorModal needs to be shared between the download data button and the color circuit button
-    const colorModal = new ColorModal([controller.observableGraph.getObservable('omd')], controller);
+    //  - ColorModal.create() makes the ColorModal subclass the page needs, or a plain ColorModal, and draws it
+    const colorModal = ColorModal.create([controller.observableGraph.getObservable('omd')], controller);
     dropdownDiv.insertElement({element: getRawDataButton(controller, colorModal)});
     if (gIsOnline) {
         dropdownDiv.insertElement({element: getClimateButton(controller)});
