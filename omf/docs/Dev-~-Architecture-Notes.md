@@ -99,3 +99,5 @@ Old import paths still work until they are removed after the first tagged OMF re
 **/omf/data/** - The main OMF data store. Feeders, users, weather, saved model results, etc., etc. Each data objects is typically a .json file.
 
 **/omf/models/** - Code for each of the models built on top of the framework. Each model is defined in a pair of files: one .html for the frontend, and one .py for the backend.
+
+Use `models.get_constructor(modelType)` to start a study and `models.get_model(modelType)` to open or run a saved one. In `omf/models/__init__.py`, `DEPRECATED` keeps a model available with a notice. `RETIRED` removes it from the active registry and blocks new studies. Both dictionaries name a recommended replacement. Saved `outageCost` and `newResDist` studies keep their original runners because their outage records and calculations differ from `outageResilience`.

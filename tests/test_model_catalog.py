@@ -36,7 +36,8 @@ class ModelCatalogTests(unittest.TestCase):
     def test_public_catalog_lists_every_available_model_and_its_guide(self):
         tables = re.findall(r'<tbody>(.*?)</tbody>', self.catalog, re.S)
         self.assertCountEqual(self.guides(''.join(tables)), self.available)
-        self.assertTrue({'disaggregation', 'newResDist', 'feederFlexibility', 'feederQuality', 'resourcePlanning'} <= self.available)
+        self.assertTrue({'disaggregation', 'outageResilience', 'smartSwitching', 'feederFlexibility',
+                         'feederQuality', 'resourcePlanning'} <= self.available)
         self.assertNotIn('gridlabMulti', self.available)
         for url in set(re.findall(r'(?:href|src)="(/docs/[^"]+)"', self.login)):
             with self.subTest(url=url), self.client.get(url) as response:
@@ -64,7 +65,7 @@ class ModelCatalogTests(unittest.TestCase):
 
     def test_create_and_open_every_registered_study(self):
         studies = self.member()
-        readonly_names = {'resourcePlanning', 'feederQuality', 'feederFlexibility', 'disaggregation', 'newResDist'}
+        readonly_names = {'resourcePlanning', 'feederQuality', 'feederFlexibility', 'disaggregation'}
         # Hidden studies are omitted from the menu but still have working routes.
         for name in sorted(models.MODELS):
             with self.subTest(model=name):
@@ -89,6 +90,58 @@ class ModelCatalogTests(unittest.TestCase):
                     self.assertIn('readonly', field.group())
                 self.assertNotIn('disabled', field.group())
                 self.assertIn('id="runButton"', html)
+                if name == 'smartSwitching':
+                    self.assertIn('smartSwitching is deprecated', html)
+                    self.assertIn('href="/docs/Models-~-outageResilience.md"', html)
+
+    def test_retired_outage_studies_still_open_and_run_but_cannot_be_created(self):
+        studies = self.member()
+        headers = {'Origin': 'http://localhost:5001', 'X-CSRFToken': 'catalog-test'}
+        for model in (models.newResDist, models.outageCost):
+            name = model.modelName
+            with self.subTest(name=name):
+                self.assertNotIn(name, models.MODELS)
+                self.assertIsNone(models.get_constructor(name))
+                self.assertIs(models.get_model(name), model)
+                guide = self.client.get(f'/docs/Models-~-{name}.md')
+                self.assertEqual(guide.status_code, 200)
+                self.assertIn(b'Saved studies only', guide.data)
+                response = self.client.post(f'/newModel/{name}/{name}', headers=headers)
+                self.assertEqual(response.status_code, 410)
+                self.assertIn(b'outageResilience', response.data)
+                folder = studies / name
+                self.assertFalse(folder.exists())
+
+                # Seed a study saved before retirement, including the original feeder and CSV.
+                self.assertTrue(model.new(str(folder)))
+                path = folder / 'allInputData.json'
+                inputs = json.loads(path.read_text())
+                page = self.client.get(f'/model/member/{name}')
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(f'{name} is retired', page.get_data(as_text=True))
+                self.assertIn(b'href="/docs/Models-~-outageResilience.md"', page.data)
+                self.assertIn(b'id="runButton"', page.data)
+                self.assertEqual(json.loads(path.read_text()), inputs)
+                form = dict(inputs, user='member', modelName=name)
+                with patch.object(model, 'run') as run, patch.object(web.time, 'sleep'):
+                    self.assertEqual(self.client.post('/runModel/', data=form, headers=headers).status_code, 302)
+                    run.assert_called_once_with(str(folder))
+                self.assertEqual(json.loads(path.read_text())['modelType'], name)
+
+    def test_run_cannot_change_a_study_to_or_from_a_retired_type(self):
+        folder = self.member() / 'saved'
+        folder.mkdir(parents=True)
+        path = folder / 'allInputData.json'
+        headers = {'Origin': 'http://localhost:5001', 'X-CSRFToken': 'catalog-test'}
+        for saved, submitted in [('outageResilience', 'outageCost'), ('newResDist', 'outageResilience')]:
+            with self.subTest(saved=saved), patch.object(models.get_model(submitted), 'run') as run:
+                original = json.dumps({'modelType': saved})
+                path.write_text(original)
+                form = dict(user='member', modelName='saved', modelType=submitted)
+                response = self.client.post('/runModel/', data=form, headers=headers)
+                self.assertEqual(response.status_code, 409)
+                run.assert_not_called()
+                self.assertEqual(path.read_text(), original)
 
     def test_saved_models_come_first_and_shortcuts_open_for_new_users(self):
         studies = self.member()
@@ -105,9 +158,13 @@ class ModelCatalogTests(unittest.TestCase):
         home = self.client.get('/').get_data(as_text=True)
         featured = self.guides(self.featured)
         self.assertIn(len(set(featured)), range(6, 9))
+        self.assertIn('outageResilience', featured)
+        self.assertNotIn('smartSwitching', featured)
         self.assertEqual(self.guides(home), featured)
         self.assertTrue(set(featured) <= self.available)
-        beta = self.available - set(featured)
+        self.assertEqual(re.findall(r'>(\w+)</a> · Deprecated', self.catalog), ['smartSwitching'])
+        self.assertEqual(re.findall(r'>(\w+) <small>Deprecated</small>', home), ['smartSwitching'])
+        beta = self.available - set(featured) - {'smartSwitching'}
         self.assertCountEqual(re.findall(r'>(\w+)</a> · Beta', self.catalog), beta)
         self.assertCountEqual(re.findall(r'>(\w+) <small>Beta</small>', home), beta)
         # Each featured model has two entry points. The rest must remain available in New Model.
