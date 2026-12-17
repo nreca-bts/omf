@@ -1,0 +1,3 @@
+upgrade_id,description,upgrade,bus1,bus2,up_front_cost
+1,Trimming on the backbone of feeder 3,vegetation,bus3030,bus3053,
+2,Recloser on the backbone of feeder 3,recloser,bus3030,bus3035,

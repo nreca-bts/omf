@@ -32,7 +32,7 @@ Run `python -m unittest tests.test_static_assets tests.test_model_catalog` to ch
 
 ## Upgrading Plotly.js
 
-Ten model pages draw Plotly charts: `anomalyDetector`, `derUtilityCost`, `hostingCapacity`, `hostingExpansion`, `microgridDesign`, `outageCost`, `restoration`, `smartSwitching`, `solarDisagg` and `wteFeasibility`. Each loads the local `static/vendor/plotly/plotly-2.35.3.min.js` bundle, the last 2.35 patch release. It is copied unchanged from the npm package `plotly.js-dist-min`, and its MIT license is in the same folder. Load the same file on any new Plotly page. `tests/plotlyFigure.test.cjs` checks that every page that calls `Plotly` loads it.
+Eleven model pages draw Plotly charts: `anomalyDetector`, `derUtilityCost`, `hostingCapacity`, `hostingExpansion`, `microgridDesign`, `outageCost`, `outageResilience`, `restoration`, `smartSwitching`, `solarDisagg` and `wteFeasibility`. Each loads the local `static/vendor/plotly/plotly-2.35.3.min.js` bundle, the last 2.35 patch release. It is copied unchanged from the npm package `plotly.js-dist-min`, and its MIT license is in the same folder. Load the same file on any new Plotly page. `tests/plotlyFigure.test.cjs` checks that every page that calls `Plotly` loads it.
 
 Models save figures with `plotlyJson` from `__neoMetaModel__.py` or with `json.dumps(..., cls=PlotlyJSONEncoder)`. Both write numbers as plain lists. A study saved by older code can hold the base64 typed arrays (`bdata`) that plotly.py 6 and later write for a whole figure. plotly.js reads those itself from 2.28, so the pages pass saved JSON straight to `Plotly.newPlot`, and `allOutputData.json` stays as it is.
 
@@ -48,7 +48,7 @@ These differences from 1.50.1 showed up when all ten pages were compared using f
 
 plotly.js 3.0 drops string titles such as `title: 'Temperature'`, and the `titlefont`, `titleposition`, `titleside` and `titleoffset` attributes. Models now write `title: {text: ...}` through plotly.py, but older saved layouts can still hold strings, so normalize titles when reading them before moving to 3.x. The drawing test in `tests/plotlyFigure.test.cjs` uses a string title and fails on a bundle that drops it.
 
-To check a new bundle, run `python -m unittest tests.test_plotly_json tests.test_static_assets` and `node --test` in `tests/`. The drawing test needs Playwright and Chromium and is skipped without them, as in CI. Then open all ten pages with fresh and older saved outputs, and compare their charts, titles, axes, legends and console errors with the current bundle's. Remove the old bundle in the change that switches the script tags. Git history keeps it for a rollback.
+To check a new bundle, run `python -m unittest tests.test_plotly_json tests.test_static_assets` and `node --test` in `tests/`. The drawing test needs Playwright and Chromium and is skipped without them, as in CI. Then open all eleven pages with fresh and older saved outputs, and compare their charts, titles, axes, legends and console errors with the current bundle's. Remove the old bundle in the change that switches the script tags. Git history keeps it for a rollback.
 
 ## Coding Style Guide
 

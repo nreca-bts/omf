@@ -1,0 +1,15 @@
+outage_id,component_name,component_type,outage_start,outage_end,cause
+1,l_3038_3039,overhead_line,2023-03-14 05:16:00,2023-03-14 10:11:43,vegetation
+2,l_1005_1006,overhead_line,2023-03-27 20:36:00,2023-03-27 23:15:16,vehicle
+3,t_3052,service_transformer,2023-04-11 03:26:00,2023-04-11 05:13:59,wildlife
+4,l_3019_3020,overhead_line,2023-04-28 08:31:00,2023-04-28 09:40:58,unknown
+5,l_3030_3040,overhead_line,2023-04-30 05:02:00,2023-04-30 05:04:43,lightning
+6,t_3098,service_transformer,2024-11-03 09:25:00,2024-11-03 13:28:59,equipment
+7,l_3030_3040,overhead_line,2024-11-09 01:57:00,2024-11-09 01:59:45,vegetation
+8,l_2026_2027,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
+8,l_2027_2032,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
+9,l_2026_2027,overhead_line,2025-04-27 00:23:00,2025-04-27 06:14:21,wind_ice_heat
+10,l_3030_3035,overhead_line,2025-04-28 17:55:00,2025-04-28 19:33:41,vegetation
+11,t_3132,service_transformer,2025-10-12 03:23:00,2025-10-12 04:57:48,wildlife
+12,l_2024_2025,underground_line,2025-11-09 15:57:00,2025-11-09 22:15:53,equipment
+13,l_2003_2004,overhead_line,2025-11-28 07:57:00,2025-11-28 11:44:43,lightning

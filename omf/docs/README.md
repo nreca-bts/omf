@@ -32,6 +32,7 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 * [microgridDesign](./Models-~-microgridDesign.md) · Beta
 * [newResDist](./Models-~-newResDist.md) · Beta
 * [outageCost](./Models-~-outageCost.md)
+* [outageResilience](./Models-~-outageResilience.md) · Beta
 * [phaseBalance](./Models-~-phaseBalance.md) · Beta
 * [phaseId](./Models-~-phaseId.md) · Beta
 * [pvWatts](./Models-~-pvWatts.md) · Beta

@@ -1,0 +1,6 @@
+outage_id,component_name,component_type,outage_start,outage_end,cause
+1,l_3038_3039,overhead_line,2024-03-14 05:16:00,2024-03-14 10:11:43,vegetation
+2,l_2024_2025,underground_line,2024-11-09 15:57:00,2024-11-09 22:15:53,equipment
+3,l_2026_2027,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
+3,l_2027_2032,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
+4,l_2003_2004,overhead_line,2025-11-28 07:57:00,2025-11-28 12:14:43,lightning
