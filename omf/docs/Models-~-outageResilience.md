@@ -27,7 +27,9 @@ Feeder + Customers + OutageSet + custom user and default model UpgradeSets
   -> the report, the maps and the search's log
 ```
 
-Each step is a small family of classes in `models/outageResilience.py`, so a step can be replaced without touching the others. The model is meant to take over from the outage code of resilientDist, outageCost, smartSwitching, flisr and newResDist, which stay in omf.
+### Moving from an older outage study
+
+Start a new **outageResilience** study to compare feeder upgrades. Saved **newResDist** and **outageCost** studies still open and rerun with their original models. To reuse an outage history, prepare the [Outages File](#outages-file) with the failed components, causes and start and end times. The model determines which loads lose power from the feeder topology. Recorded meter lists and critical-load flags do not transfer automatically.
 
 ## Walkthrough
 
@@ -474,8 +476,9 @@ The search starts from the circuit with the custom user upgrades in. Its first s
 
 ## Related Models
 
-- [outageCost](Models-~-outageCost.md) computes reliability indices and interruption costs from an outage record.
-- [smartSwitching](Models-~-smartSwitching.md) estimates the reliability benefit of one added recloser.
+- [newResDist](Models-~-newResDist.md) (saved studies only) reports interrupted critical loads and unmatched lines for individual outages.
+- [outageCost](Models-~-outageCost.md) (saved studies only) reports recorded meter interruptions, major-event days and estimated switching benefits.
+- [smartSwitching](Models-~-smartSwitching.md) (deprecated) remains available for single-recloser simulations with chronological GridLAB-D faults or OpenDSS snapshots.
 - [restoration](Models-~-restoration.md) computes switching and restoration controls for networked microgrids.
 - [microgridDesign](Models-~-microgridDesign.md) sizes generation and storage for one site.
 

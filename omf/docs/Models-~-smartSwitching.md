@@ -1,5 +1,7 @@
 ## Introduction
 
+**Deprecated.** For new recloser studies, choose [outageResilience](Models-~-outageResilience.md). To evaluate one location, list the recloser in **Custom User Upgrades** and turn **Default Model Upgrades** off. You can still select smartSwitching from **New Model** for chronological GridLAB-D simulations or randomly generated faults.
+
 The smartSwitching model estimates how much a feeder's reliability changes when one existing line segment is replaced by a recloser. It evaluates a year of faults on the feeder twice, once without and once with the new recloser, and compares SAIDI, SAIFI and MAIFI along with a simple outage-cost roll-up.
 
 It is meant for planners screening a candidate recloser location. Faults can be generated randomly from probability distributions, or replayed from a CSV of outage records. The default simulation uses the GridLAB-D powerflow and reliability modules (`eventgen`, `fault_check`, `metrics` and `power_metrics` objects). Alternatively, **OpenDSS snapshots** evaluates the same events independently using a converted GridLAB-D feeder. Post-processing is done in Python, and the charts are drawn with Plotly and matplotlib.
@@ -138,7 +140,7 @@ Distribution inputs follow [GridLAB-D random variates](https://github.com/gridla
 
 ## Related Models
 
-- [outageCost](Models-~-outageCost.md): computes the same reliability indices from historical outage records rather than simulated faults. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
+- [outageCost](Models-~-outageCost.md) (saved studies only) computes reliability indices from recorded meter interruptions. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [derInterconnection](Models-~-derInterconnection.md): also places faults (SLG and TLG) at a new DER's point of interconnection, solved in OpenDSS, to check fault currents and voltages with and without the DER.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.

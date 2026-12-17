@@ -1,12 +1,14 @@
 ## Introduction
 
-`newResDist` is a beta model for screening every outage in a CSV. It lists candidate mitigations from the recorded component type and cause. When the outage matches a feeder line, OpenDSS solves the feeder with that line disabled. The report lists each alternative's cost separately.
+**Saved studies only.** You can still open and rerun an existing newResDist study. For new studies, use [outageResilience](Models-~-outageResilience.md) to compare the costs and benefits of feeder upgrades.
+
+`newResDist` screens every outage in a CSV. It lists candidate mitigations from the recorded component type and cause. When the outage matches a feeder line, OpenDSS solves the feeder with that line disabled. The report lists each alternative's cost separately.
 
 ## Walkthrough
 
 ### Running the example
 
-1. Choose **newResDist** from the beta models and give the study a name.
+1. Open a saved **newResDist** study.
 2. The example includes these inputs.
    - The Iowa 240-bus feeder, copied from `omf/static/publicFeeders/iowa240.clean.dss.omd`.
    - Three synthetic outages on two Iowa lines, copied from `omf/static/examples/distribution-resilience/iowa-240-line-outages.csv`.
@@ -96,6 +98,6 @@ The rule lookup treats `squirrel` as wildlife and `tree` as vegetation contact. 
 
 ## Related Models
 
-- [outageCost](Models-~-outageCost.md): computes SAIDI/SAIFI/MAIFI and an outage timeline and map from an outage-history CSV on a feeder.
-- [smartSwitching](Models-~-smartSwitching.md): estimates the reliability benefit of adding a recloser, one of the mitigations listed here.
+- [outageCost](Models-~-outageCost.md) (saved studies only) computes reliability indices and shows an outage timeline and map.
+- [smartSwitching](Models-~-smartSwitching.md) (deprecated) simulates the effect of adding a recloser.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a fault into a circuit and reports the protective device response and the voltages and currents it leaves.

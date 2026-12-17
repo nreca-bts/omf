@@ -81,4 +81,4 @@ The **Actual Connectivity Graph** shows every recorded connection between distin
 
 - [transformerPairing](Models-~-transformerPairing.md): checks meter-to-transformer connectivity using correlations in AMI voltage and power data.
 - [phaseId](Models-~-phaseId.md): infers each meter's phase from AMI voltage data.
-- [smartSwitching](Models-~-smartSwitching.md): uses the same IEEE 37-node example feeder and similar graph drawing code.
+- [smartSwitching](Models-~-smartSwitching.md) (deprecated) uses the same IEEE 37-node example feeder and similar graph drawing code.

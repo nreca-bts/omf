@@ -30,15 +30,13 @@ The six featured studies cover common co-op decisions. **Beta** studies offer ad
 * [largeLoad](./Models-~-largeLoad.md) · Beta
 * [measurementVerification](./Models-~-measurementVerification.md) · Beta
 * [microgridDesign](./Models-~-microgridDesign.md) · Beta
-* [newResDist](./Models-~-newResDist.md) · Beta
-* [outageCost](./Models-~-outageCost.md)
-* [outageResilience](./Models-~-outageResilience.md) · Beta
+* [outageResilience](./Models-~-outageResilience.md)
 * [phaseBalance](./Models-~-phaseBalance.md) · Beta
 * [phaseId](./Models-~-phaseId.md) · Beta
 * [pvWatts](./Models-~-pvWatts.md) · Beta
 * [resourcePlanning](./Models-~-resourcePlanning.md) · Beta
 * [rfCoverage](./Models-~-rfCoverage.md) · Beta
-* [smartSwitching](./Models-~-smartSwitching.md) · Beta
+* [smartSwitching](./Models-~-smartSwitching.md) · Deprecated
 * [solarCashflow](./Models-~-solarCashflow.md) · Beta
 * [solarConsumer](./Models-~-solarConsumer.md) · Beta
 * [solarEngineering](./Models-~-solarEngineering.md) · Beta
@@ -68,6 +66,8 @@ OMF opens saved studies with the current model listed below. In Python, import t
 | vbatStacked | vbatDispatch |
 
 ### Models outside the New Model menu
+
+**Retired models.** You can still open and rerun saved [newResDist](./Models-~-newResDist.md) and [outageCost](./Models-~-outageCost.md) studies with their original models. For new feeder outage studies, choose [outageResilience](./Models-~-outageResilience.md).
 
 These guides cover existing studies and development work. Some models require additional software or have limited functionality. Check the guide before using their results.
 

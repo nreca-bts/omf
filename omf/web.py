@@ -1576,6 +1576,8 @@ def newModel(modelType, modelName):
 	modelDir = path_manager.join("data", "Model", User.cu(), modelName)
 	create = models.get_constructor(modelType)
 	if create is None:
+		if modelType in models.RETIRED:
+			abort(410, description=f'{modelType} is retired. Choose {models.RETIRED[modelType]} in New Model.')
 		abort(400)
 	# A second tab can submit the same name after the browser's availability check.
 	# Initialize out of sight so a failed setup cannot leave a partial model.
@@ -1868,6 +1870,11 @@ def runModel():
 		if _conversion_pending(modelDir, clean=True):
 			return 'Wait for the input conversion to finish before running the model.', 423
 		savedInputs = _get_model_metadata(user, modelName)
+		# A stale form must not switch a study into or out of a retired runner.
+		savedType = savedInputs.get('modelType')
+		if savedType != pData['modelType'] and (pData['modelType'] in models.RETIRED
+				or isinstance(savedType, str) and savedType in models.RETIRED):
+			return 'The model type has changed. Reopen the saved study before running it.', 409
 		# Only the editor manages circuit slots. A stale form can refer to
 		# renamed or deleted circuits and omit recently imported ones.
 		slot = re.compile(r'(feeder|network)Name[0-9]+')
@@ -3861,7 +3868,10 @@ def root():
 	# Saved model types resolve to their hosts but do not add menu entries.
 	modelNames = sorted(name for name, model in models.MODELS.items() if not getattr(model, 'hidden', False))
 	modelTips = {name: getattr(models.MODELS[name], 'tooltip', '') for name in modelNames}
-	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin, modelNames=modelNames, modelTips=modelTips, releaseLabel=_release_label())
+	for name, replacement in models.DEPRECATED.items():
+		modelTips[name] = f'Use {replacement} for new studies. {modelTips[name]}'
+	return render_template("home.html", models=allModels, current_user=User.cu(), is_admin=isAdmin,
+		modelNames=modelNames, modelTips=modelTips, deprecated=models.DEPRECATED, releaseLabel=_release_label())
 
 
 @app.route("/delete/<objectType>/<owner>/<objectName>", methods=["POST"])

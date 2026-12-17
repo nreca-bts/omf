@@ -1,5 +1,7 @@
 ## Introduction
 
+**Saved studies only.** You can still open and rerun an existing outageCost study. For new studies, use [outageResilience](Models-~-outageResilience.md) to compare feeder upgrades under normal operating conditions. Keep your saved study for recorded meter interruptions and major-event reporting.
+
 The outageCost model compares recorded feeder reliability with a switching estimate for fault location, isolation and service restoration (FLISR). It reports interruption indices, a timeline and a filterable outage map. It can also generate synthetic faults from the historical records.
 
 The model uses the feeder and normally open ties to estimate which affected meters could have service after switching. All indices are per year of a study period, which defaults to the whole calendar years that the outage file spans. The annual report estimates customer interruption costs before and after switching, either from your flat rates or from published interruption cost estimates by customer class and duration (ICE / LBNL). It also compares reliability with and without major-event days.
@@ -8,7 +10,7 @@ The model uses the feeder and normally open ties to estimate which affected mete
 
 ### Running the example
 
-Choose **outageCost** from the New Model menu and give the model a name. The example uses these files.
+Open a saved **outageCost** study. The example uses these files.
 
 - **Feeder:** `omf/static/publicFeeders/Olin Barre Fault Test 2.omd`. It has 192 triplex meters, 330 overhead lines, 93 underground lines, 16 reclosers and one swing bus.
 - **Outage data:** `omf/static/examples/reliability/olin-barre-outages-named-meters.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
@@ -208,6 +210,6 @@ The generated faults are drawn on the map and on their own timeline as set by Da
 
 ## Related Models
 
-- [smartSwitching](Models-~-smartSwitching.md): simulates faults in GridLAB-D or OpenDSS to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
+- [smartSwitching](Models-~-smartSwitching.md) (deprecated) simulates faults in GridLAB-D or OpenDSS to estimate the reliability change from adding one recloser. Its outage CSV uses the same `Start`, `Finish` and `Location` columns.
 - [voltageDrop](Models-~-voltageDrop.md): its fault option injects a single fault and reports the protective device response and the voltages and currents it leaves.
 - [restoration](Models-~-restoration.md): experimental model that computes switching and restoration controls and reliability indices for networked microgrids.
