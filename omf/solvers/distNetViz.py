@@ -7,7 +7,7 @@ import tempfile, os, json, webbrowser, sys, math
 
 import omf
 from omf._viewer import render_viewer
-from omf.solvers._layout import schematic_layout
+from omf.solvers._layout import tree_layout, branch_lengths
 from omf.solvers.gridlabd import feeder
 from omf.solvers.opendss import dssConvert
 
@@ -20,14 +20,31 @@ def _tests():
 
 def insert_coordinates(tree):
 	# type: (dict) -> None
-	"""Insert additional latitude and longitude data into the dictionary."""
+	"""
+	Insert additional latitude and longitude data into the dictionary.
+	The circuit is laid out as a tree from its source, each node at its line's length from the node it hangs from. The numbers are feet on a
+	flat drawing and not a place on Earth, which is the unit that geo.py assumes when it later turns such coordinates into WGS 84.
+	"""
 	_prepare_coordinates(tree)
 	print("Force laying out the graph...")
-	positions = schematic_layout(feeder.treeToNxGraph(tree))
+	graph = feeder.treeToNxGraph(tree)
+	# - Only an OpenDSS tree has command rows, a circuit, a vsource or bus rows. Its lines name their unit, and a GridLAB-D length is in feet.
+	dss = any(item.get('object') in ('!CMD', 'circuit', 'vsource', 'bus') for item in tree.values())
+	short, _ = branch_lengths(graph, 'none' if dss else 'ft')
+	# - The walk starts at the source, which is the bus of the circuit object in OpenDSS and the swing node or substation in GridLAB-D
+	root = None
+	for item in tree.values():
+		if item.get('object') in ('circuit', 'vsource') and item.get('parent') in graph:
+			root = item['parent']
+		elif (item.get('object') == 'substation' or str(item.get('bustype', '')).upper() == 'SWING') and item.get('name') in graph:
+			root = item['name']
+		if root is not None:
+			break
+	positions = tree_layout(graph, root=root, length='meters', default_length=short)
 	for item in tree.values():
 		name = item.get('name', '')
 		if name in positions:
-			item['longitude'], item['latitude'] = positions[name]
+			item['longitude'], item['latitude'] = positions[name][0] / 0.3048, positions[name][1] / 0.3048
 
 
 def _valid_coordinates(item):
