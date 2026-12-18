@@ -350,13 +350,20 @@ class BackgroundJobTests(unittest.TestCase):
         for route, field, name, content, error in [
                 ('gridlabdImport', 'glmFile', 'feederNameG', b'', 'glmError'),
                 ('gridlabdImport', 'glmFile', 'feederNameG', b'module powerflow;', 'glmError'),
-                ('opendssImport', 'dssFile', 'feederNameOpendss', b'', 'dssError'),
-                ('opendssImport', 'dssFile', 'feederNameOpendss', b'clear\nsolve\n', 'dssError')]:
+                ('opendssImport', 'dssFile', 'feederNameOpendss', b'', 'OpenDSS could not read the circuit.'),
+                ('opendssImport', 'dssFile', 'feederNameOpendss', b'clear\nsolve\n', 'OpenDSS could not read the circuit.')]:
             with self.subTest(route=route, content=content):
                 result = self.post('/' + route + '/owner', {'modelName': 'tx', name: 'new',
                     field: (io.BytesIO(content), 'export.txt')})
                 self.assertEqual(result.status_code, 200)
-                self.assertEqual(self.client.get('/checkConversion/tx/owner').get_json(), {'error': error})
+                response = self.client.get('/checkConversion/tx/owner').get_json()
+                if route == 'opendssImport':
+                    # The importer now returns a user-facing diagnostic, not the legacy token.
+                    self.assertEqual(set(response), {'error'})
+                    self.assertTrue(response['error'].startswith(error + ' '), response)
+                    self.assertTrue(response['error'][len(error):].strip(), response)
+                else:
+                    self.assertEqual(response, {'error': error})
                 self.assertEqual(inputs.read_text(), prior)
                 self.assertEqual(old.read_text(), 'original')
                 self.assertFalse((self.model / 'new.omd').exists())
