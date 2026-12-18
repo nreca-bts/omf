@@ -130,12 +130,12 @@ class FeatureGraph {
                 if (isOpen(feature)) {
                     stoppedAt?.add(feature);
                 } else {
-                    reached.add(this.getObservable(this.getKey(feature.getProperty(exit), key)));
+                    reached.add(this.getObservable(this.getLineEndKey(feature, exit)));
                 }
             }
             for (const neighbor of this.#graph.neighbors(key)) {
                 const line = this.getObservable(neighbor);
-                if (line.isLine() && this.getKey(line.getProperty(entry), neighbor) === key) {
+                if (line.isLine() && this.getLineEndKey(line, entry) === key) {
                     reached.add(line);
                 }
             }
@@ -272,10 +272,10 @@ class FeatureGraph {
                 this.#graph.edges(observableKey).forEach(edgeKey => {
                     const observerKey = this.#getObserverKey(observableKey, edgeKey);
                     const observer = this.getObservable(observerKey);
-                    // - If the observable is a parent-child line, delete the child and any attached lines
+                    // - If the observable is a parent-child line, delete the child and any attached lines. The child is found by its key, since
+                    //   the parent can have the child's name
                     if (observable.isParentChildLine()) {
-                        const childName = observable.getProperty('to');
-                        if (observer.getProperty('name') === childName) { 
+                        if (observerKey === this.getLineEndKey(observable, 'to')) {
                             if (this.#graph.getNodeAttribute(observerKey, 'visited') !== true) {
                                 observer.deleteObservable();
                             }
@@ -379,7 +379,9 @@ class FeatureGraph {
                     const observer1Key = this.#getObserverKey(observableKey, edgeKey);
                     const observer1 = this.getObservable(observer1Key);
                     // - If true, observable is a line and observer1 is one of the two nodes that is connected to it
-                    if (['from', 'to'].includes(propertyKey)) {
+                    //  - A parent-child line is left alone here. Its parent end is joined again below, when its child's "parent" changes, and its
+                    //    child end never changes. Its ends can share a name, so the name would not tell them apart
+                    if (['from', 'to'].includes(propertyKey) && !observable.isParentChildLine()) {
                         if (oldPropertyValue === observer1.getProperty('name')) {
                             this.#graph.dropEdge(edgeKey);
                             this.#graph.addEdge(observableKey, this.getKey(observable.getProperty(propertyKey), observableKey));
@@ -399,17 +401,16 @@ class FeatureGraph {
                         if (observer1.isParentChildLine()) {
                             for (const edgeKey2 of this.#graph.edges(observer1Key)) {
                                 const observer2Key = this.#getObserverKey(observer1Key, edgeKey2);
-                                const observer2 = this.getObservable(observer2Key);
-                                // - If true, observer2 is the old parent node
-                                if (oldPropertyValue === observer2.getProperty('name')) {
+                                // - If true, observer2 is the old parent node. It is the end of the line that is not the child, told apart by key,
+                                //   since the parent can have the child's name
+                                if (observer2Key !== observableKey) {
                                     this.#graph.dropEdge(edgeKey2);
-                                    this.#graph.addEdge(observer1Key, this.getKey(observable.getProperty(propertyKey), observer1Key));
-                                    // - I need to update the parent-child line to have the correct "from" and "to" treeProps properties 
-                                    ['from', 'to'].forEach(prop => {
-                                        if (observer1.getProperty(prop) === oldPropertyValue) {
-                                            observer1.setProperty(prop, observable.getProperty(propertyKey));
-                                        }
-                                    });
+                                    this.#graph.addEdge(observer1Key, this.getKey(observable.getProperty(propertyKey), observableKey));
+                                    // - I need to update the parent-child line to have the correct "from" treeProps property. Its "to" is the child's
+                                    //   name, which does not change
+                                    if (observer1.getProperty('from') === oldPropertyValue) {
+                                        observer1.setProperty('from', observable.getProperty(propertyKey));
+                                    }
                                     // - Break in case a node has its own name as a parent and I just changed the "parent" value?
                                     break;
                                 }
@@ -494,6 +495,26 @@ class FeatureGraph {
         } else {
             return keys[0];
         }
+    }
+
+    /**
+     * - Find the feature at one end of a line
+     * - A parent-child line finds its child by the key that it keeps, and its parent by name, the way the child finds its parent. A child can have
+     *   the name of its parent, as an OpenDSS load named after its bus does, and then the name alone gives the bus at both ends
+     * - Any other line finds both ends by name
+     * @param {Feature} line - a line of this graph
+     * @param {string} end - "from" or "to"
+     * @returns {string} the key of the feature at that end of the line
+     */
+    getLineEndKey(line, end) {
+        if (!['from', 'to'].includes(end)) {
+            throw TypeError('The "end" argument must be "from" or "to".');
+        }
+        if (line.isParentChildLine()) {
+            const childKey = line.getProperty('childKey', 'meta');
+            return end === 'to' ? childKey : this.getKey(line.getProperty('from'), childKey);
+        }
+        return this.getKey(line.getProperty(end), line.getProperty('treeKey', 'meta'));
     }
 
     /**
@@ -605,6 +626,9 @@ class FeatureGraph {
             },
             properties: {
                 treeKey: parentChildLineKey,
+                // - The line keeps the key of its child, since a child can have the name of its parent, as an OpenDSS load named after its bus
+                //   does. getLineEndKey() reads it
+                childKey: childKey,
                 treeProps: {
                     object: 'line',
                     name: parentChildLineKey,
@@ -669,12 +693,13 @@ class FeatureGraph {
         //  - E.g. a node and two lines are modeled as three nodes, one of which (the actual node) is connected via edges to the other two (line)
         //    nodes
         if (observable.isLine()) {
-            const sourceName = observable.getProperty('from');
-            const sourceKey = this.getKey(sourceName, observableKey);
+            // - Join the line to the features at its two ends. getLineEndKey() finds them, so that a parent-child line reaches its own child even
+            //   when the child has its parent's name
+            const sourceKey = this.getLineEndKey(observable, 'from');
             // - <Graph>.addEdge() does throw an error for non-existent nodes, which is what I want
             this.#graph.addEdge(sourceKey, observableKey);
             const targetName = observable.getProperty('to');
-            const targetKey = this.getKey(targetName, observableKey);
+            const targetKey = this.getLineEndKey(observable, 'to');
             this.#graph.addEdge(observableKey, targetKey);
             const sourceObservable = this.getObservable(sourceKey);
             //const targetObservable = this.getObservable(targetKey);
