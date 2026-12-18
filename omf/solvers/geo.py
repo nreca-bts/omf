@@ -20,6 +20,7 @@ from matplotlib import pyplot as plt
 import omf
 from omf.solvers import opendss
 from omf.solvers.gridlabd import feeder
+from omf.solvers._layout import tree_layout, branch_lengths, length_in_meters
 
 # Source: https://github.com/fitnr/stateplane/blob/master/stateplane/dicts.py
 # These are NAD83 EPSG identifiers.
@@ -965,6 +966,21 @@ def _is_configuration_or_special_node(tree_properties):
 		re.match(r'($|:)|'.join(CONFIGURATION_OBJECTS) + r'($|:)', tree_properties['object']))
 
 
+def _further_ends(tree_properties):
+	'''
+	:param tree_properties: a dict of an OMD object's properties
+	:type tree_properties: dict
+	:return: the keys of the object's ends beyond "from" and "to" ("to2", "to3" and so on), which an OpenDSS transformer with more than two windings has
+	:rtype: list
+	'''
+	ends = []
+	i = 2
+	while tree_properties.get(f'to{i}'):
+		ends.append(f'to{i}')
+		i += 1
+	return ends
+
+
 def insert_missing_nodes(omd):
 	'''
 	Iterate through an OMD's tree and add any missing "parent" nodes, "from" nodes, or "to" nodes
@@ -977,27 +993,36 @@ def insert_missing_nodes(omd):
 	name_to_treekey = NameToTreeKeyMap(omd)
 	max_tree_key = max([int(k) for k in omd['tree'].keys()], default=0)
 	new_tree = {}
+	# - In an OpenDSS circuit only a bus is a node, and a line, a load or a linecode may carry a bus's name. There a name counts as missing
+	#   unless a bus has it. In a GridLAB-D circuit any object with the name is the node, since a load or a meter is a node.
+	dss = omd.get('syntax') == 'DSS'
+	def missing(name, asker):
+		key = name_to_treekey.get_key(name, asker)
+		return key is None or (dss and key in omd['tree'] and omd['tree'][key].get('object') != 'bus')
 	for k, v in omd['tree'].items():
 		# - Deal with lines that have missing/identical nodes
 		if 'from' in v and 'to' in v:
 			if v['from'] == v['to']:
 				v['geo_py_validation_status'] = 'looped'
-			src_key = name_to_treekey.get_key(v['from'], v)
-			if src_key is None: 
+			if missing(v['from'], v):
 				max_tree_key += 1
 				# - I grepped through all the files and no OMD tree object used "geo_py_validation_status" as a key
 				new_tree[max_tree_key] = {'name': v['from'], 'object': 'bus', 'geo_py_validation_status': 'missing'}
 				name_to_treekey._map[v['from']] = [max_tree_key]
-			dst_key = name_to_treekey.get_key(v['to'], v)
-			if dst_key is None:
+			if missing(v['to'], v):
 				max_tree_key += 1
 				new_tree[max_tree_key] = {'name': v['to'], 'object': 'bus', 'geo_py_validation_status': 'missing'}
 				name_to_treekey._map[v['to']] = [max_tree_key]
+			# - An OpenDSS transformer with more than two windings names its further buses as "to2", "to3" and so on
+			for end in _further_ends(v):
+				if missing(v[end], v):
+					max_tree_key += 1
+					new_tree[max_tree_key] = {'name': v[end], 'object': 'bus', 'geo_py_validation_status': 'missing'}
+					name_to_treekey._map[v[end]] = [max_tree_key]
 		else:
 			# - Deal with child nodes that have missing parents
 			if 'parent' in v:
-				parent_key = name_to_treekey.get_key(v['parent'], v)
-				if parent_key is None:
+				if missing(v['parent'], v):
 					max_tree_key += 1
 					new_tree[max_tree_key] = {'name': v['parent'], 'object': 'bus', 'geo_py_validation_status': 'missing'}
 					name_to_treekey._map[v['parent']] = [max_tree_key]
@@ -1010,17 +1035,17 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	'''
 	- Iterate over an OMD's tree in-place and insert WGS 84 "latitude" and "longitude" property values in decimal degrees.
 		- If a node is missing latitude or longitude properties, or has non-numeric latitude or longitude properties, or has non-state-plane
-		  out-of-bounds coordinates, create new WGS 84 coordinates with a layout algorithm.
-		- If a node has state plane coordinates, convert them into WGS 84 coordinates.
-			- If an EPSG code is given, perform a proper transformation of state plane coordinates into WGS 84 coordinates.
-			- If an EPSG code is not given, convert every state plane coordinate into a WGS 84 coordiante, subtract the minimum latitude from all
-			  latitudes and subtract the minimum longitude from all longitudes to convert the WGS 84 coordinates into offset values, then add the
-			  "center" latitude to every latitude and the "center" longitude to every longitude to shift the coordinates to the desired location.
+		  out-of-bounds coordinates, create new WGS 84 coordinates with the tree walk of omf.solvers._layout.tree_layout(). Each such node is
+		  placed at its line's length from the node it hangs from, and a node with valid coordinates never moves.
+		- A node at exactly (0, 0) counts as having no coordinates, since that is how a file leaves a position unset.
+		- If an EPSG code is given, the coordinates are state plane coordinates, and they are properly transformed into WGS 84 coordinates.
+		- If no EPSG code is given and the coordinates are not latitude and longitude, they are a drawing in a unit that is not known. The drawing
+		  keeps its shape, gets the size of the circuit's own lines, and is centered on "center" (see _place_drawing()).
 	- This function assumes there are no missing nodes. Run the OMD through insert_missing_nodes() first.
 	
 	:param omd: an OMD
 	:type omd: dict
-	:param center: a WGS 84 coordinate pair which will serve as the bottom left corner of the circuit coordinates. If force_layout=True, all nodes
+	:param center: a WGS 84 coordinate pair which a drawing is centered on. If force_layout=True, all nodes
 		will be centered around these coordinates according to some layout algorithm. If no nodes have coordinates, then all nodes will be centered
 		around these coordinates with a layout algorithm regardless of force_layout. If some, but not all, nodes have coordinates and
 		force_layout=False, center is ignored and the existing coordinates will be used to determine coordinates for nodes that lack coordinates.
@@ -1032,79 +1057,77 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	:type spcs_epg: str
 	:param force_layout: whether to insert new coordinates using a layout algorithm regardless of existing coordinates. 
 	:type force_layout: bool
+	:param scale: half the size of the layout in degrees. It is used when force_layout is set, and for a circuit without any valid coordinates
+		whose lines have no length in a known unit. Any other circuit is drawn at its lines' lengths.
+	:type scale: float
 	:rtype: None
 	'''
 	# Explicitly georeferenced imports may be outside the legacy US bounding box.
 	wgs84 = omd.get('coordinateSystem') == 'EPSG:4326' and spcs_epsg is None
 	south, north, west, east = (-90, 90, -180, 180) if wgs84 else (18, 72, -172, -66)
+	# - A position of exactly (0, 0) means that the file never set it, which is how OpenDSS files leave a bus without coordinates. Such a node
+	#   counts as having no coordinates, so that it does not stretch the circuit to the origin
+	if not wgs84:
+		for d in omd['tree'].values():
+			try:
+				unset = float(d['latitude']) == 0 and float(d['longitude']) == 0
+			except (KeyError, TypeError, ValueError) as e:
+				unset = False
+			if unset:
+				del d['latitude']
+				del d['longitude']
 	# - Iterate the first time to find the min/max latitude/longitude to detect state plane coordinates
 	min_lat, max_lat, min_lon, max_lon = _get_min_max_lat_lon(omd)
 	if not wgs84 and max_lat is not None and max_lon is not None:
-		# - If we have huge coordinate values, or the user says we have state plane coordinates, convert existing state plane coordinates into WGS 84
-		#   coordinates
-		if spcs_epsg is not None or max_lat > 72 or max_lon > -66:
-			# - The user knows their EPSG state plane code, so do a proper conversion
-			if spcs_epsg is not None:
-				in_proj = Proj(init=spcs_epsg, preserve_units=True)
-			# - The user did not know their EPSG state plane code, so preserve relative distances between nodes
-			else:
-				# - Convert from "Kansas South NAD 83 State Plane Coordinate System" to the World Geodetic System 1984. It doesn't really matter which
-				#   state plane we use. They should preserve distances between nodes roughly equally
-				#in_proj = Proj(init='EPSG:26978') # - This "Kansas South NAD 83 State Plane Coordinate System" projection uses meters. Nodes will be spaced further apart
-				in_proj = Proj(init='EPSG:3420', preserve_units=True) # - This "Kansas South NAD 83 State Plane Coordinate System" projection uses the US survey foot. Nodes will be closer together
+		# - The user knows their EPSG state plane code, so do a proper conversion
+		if spcs_epsg is not None:
+			in_proj = Proj(init=spcs_epsg, preserve_units=True)
 			out_proj = Proj(init='EPSG:4326')
 			transformer = pyproj.Transformer.from_proj(in_proj, out_proj, always_xy=True)
-			x_subtrahend, y_subtrahend = transformer.transform(min_lon, min_lat)
 			for d in omd['tree'].values():
 				try:
 					easting = float(d['longitude'])
 					northing = float(d['latitude'])
 					x, y = transformer.transform(easting, northing)
-					if spcs_epsg is None:
-						x = (x - x_subtrahend) + center[1]
-						y = (y - y_subtrahend) + center[0]
 					d['longitude'] = x
 					d['latitude'] = y
 				except (KeyError, TypeError, ValueError) as e:
 					pass
+		# - If we have huge coordinate values, the coordinates are a drawing in a unit that the file does not name
+		elif max_lat > 72 or max_lon > -66:
+			_place_drawing(omd, center, scale)
 	name_to_treekey = NameToTreeKeyMap(omd)
 	graph = nx.Graph()
-	# - Iterate a second time to build the graph for the layout algorithm and determine how a node will get new coordinates if it needs them
+	# - Iterate a second time to build the graph for the layout
+	#   - A line carries its length and its unit. OpenDSS writes the unit, and GridLAB-D means feet.
+	#   - A child hangs from its parent. A child of a line hangs from the line's first end, since a line has no position of its own.
+	#   - The walk starts at the source when the circuit names one
+	dss = omd.get('syntax') == 'DSS'
+	root = None
 	for k, v in omd['tree'].items():
 		if 'from' in v and 'to' in v:
-			try:
-				weight = float(v['length'])
-			except (KeyError, ValueError) as e:
-				# - Ignore non-numeric values like "1 mile" for the purposes of graph layout
-				weight = 1
-			graph.add_edge(name_to_treekey.get_key(v['from'], v), name_to_treekey.get_key(v['to'], v), weight=weight)
+			graph.add_edge(name_to_treekey.get_key(v['from'], v), name_to_treekey.get_key(v['to'], v), length=v.get('length'), units=v.get('units'))
+			for end in _further_ends(v):
+				graph.add_edge(name_to_treekey.get_key(v['from'], v), name_to_treekey.get_key(v[end], v))
 		else:
 			if not _is_configuration_or_special_node(v):
 				if 'parent' in v:
 					parent_key = name_to_treekey.get_key(v['parent'], v)
 					parent = omd['tree'][parent_key]
-					graph.add_edge(parent_key, k, weight=1)
-					graph.add_node(k, coordinate_source='parent')
+					if 'from' in parent and 'to' in parent:
+						end_key = name_to_treekey.get_key(parent['from'], parent)
+						if end_key is not None:
+							parent_key = end_key
+					graph.add_edge(parent_key, k)
+					if root is None and v.get('object') in ('circuit', 'vsource'):
+						root = parent_key
 				else:
 					graph.add_node(k)
-	# - Run the layout algorithm to generate coordinates
-	try:
-		scale = float(scale)
-	except:
-		scale = .01
-	if force_layout:
-		# This is really slow. The user must specify force_layout to do this.
-		pos = nx.kamada_kawai_layout(graph, scale=scale)
-	else:
-		pos = nx.circular_layout(graph, scale=scale) # Fast, but ugly!
-	# - Is there a fast tree layout somewhere???? They only work with directed graphs, so we could build a directed graph
-	#pos = nx.spectral_layout(graph) # Too slow
-	#pos = nx.nx_pydot.pydot_layout(graph, prog='neato', root=None) # Requires pydot. Fast, but default looks horrible
-	#pos = nx.nx_pydot.graphviz_layout(graph, prog='neato', root=None) # Requires pydot. Fast, but default looks horrible
-	#pos = nx.shell_layout(graph, scale=0.1) # Could this work?
-	#pos = nx.spring_layout(graph, scale=0.1)
-	#pos = nx.planar_layout(graph, scale=0.1)
-
+					if root is None and (v.get('object') == 'substation' or str(v.get('bustype', '')).upper() == 'SWING'):
+						root = k
+	# - Give every branch a length in meters. A line with a known unit keeps its length, a line without one gets a typical length, and a
+	#   child or a branch without a length gets a short one. A non-numeric length like "1 mile" counts as no length.
+	short, real = branch_lengths(graph, 'none' if dss else 'ft')
 	# - Iterate a third time to find the valid min/max lat/lon to determine if we need to use the "center" parameter or not
 	min_lat, max_lat, min_lon, max_lon = _get_min_max_lat_lon(omd, min_lat=south, max_lat=north, min_lon=west, max_lon=east)
 	avg_lat = center[0]
@@ -1113,6 +1136,38 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	avg_lon = center[1]
 	if min_lon is not None and max_lon is not None:
 		avg_lon = (max_lon + min_lon) / 2
+	if force_layout:
+		avg_lat, avg_lon = center
+	# - The layout works in meters east and north of that point. A node with valid coordinates keeps them, unless force_layout is set.
+	lat_m = 111320.0
+	lon_m = 111320.0 * math.cos(math.radians(avg_lat))
+	def valid(obj):
+		try:
+			lat, lon = float(obj['latitude']), float(obj['longitude'])
+		except (KeyError, TypeError, ValueError) as e:
+			return None
+		return (lat, lon) if south <= lat <= north and west <= lon <= east else None
+	fixed = {}
+	if not force_layout:
+		for k in graph:
+			obj = omd['tree'][k]
+			if 'from' not in obj and 'to' not in obj and not _is_configuration_or_special_node(obj) and valid(obj) is not None:
+				lat, lon = valid(obj)
+				fixed[k] = ((lon - avg_lon) * lon_m, (lat - avg_lat) * lat_m)
+	# - Run the layout algorithm to generate coordinates
+	try:
+		scale = float(scale)
+	except:
+		scale = .01
+	pos = tree_layout(graph, fixed=fixed, root=root, length='meters', default_length=short)
+	if not fixed:
+		# - A circuit without any valid coordinates is centered on the point. It is drawn at its lines' lengths, or fitted into the scale
+		#   when force_layout is set or when no line has a length in a known unit.
+		xs, ys = [p[0] for p in pos.values()], [p[1] for p in pos.values()]
+		mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+		extent = max(max(xs) - min(xs), max(ys) - min(ys))
+		fit = 2 * scale * lat_m / extent if (force_layout or not real) and extent > 0 else 1.0
+		pos = {k: ((p[0] - mid_x) * fit, (p[1] - mid_y) * fit) for k, p in pos.items()}
 	# - Iterate a fourth time to give coordinates to all nodes that need them
 	for k in pos:
 		obj = omd['tree'][k]
@@ -1123,50 +1178,99 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 				obj['geo_py_validation_status'] = 'isolated'
 			else:
 				obj['geo_py_validation_status'] += ' & isolated'
-		if 'from' not in obj and 'to' not in obj and not _is_configuration_or_special_node(obj):
-			if force_layout:
-				omd['tree'][k]['latitude'] = float(pos[k][0]) + center[0]
-				omd['tree'][k]['longitude'] = float(pos[k][1]) + center[1]
-			else:
-				if graph.nodes[k].get('coordinate_source') == 'parent':
-					parent_key = name_to_treekey.get_key(obj['parent'], obj)
-					parent = omd['tree'][parent_key]
-				try:
-					lat = float(obj['latitude'])
-					if not (south <= lat <= north):
-						raise ValueError
-				except (KeyError, TypeError, ValueError) as e:
-					if graph.nodes[k].get('coordinate_source') == 'parent':
-						try:
-							parent_lat = float(parent['latitude'])
-							if not (south <= parent_lat <= north):
-								raise ValueError
-						except (KeyError, TypeError, ValueError) as e:
-							parent_lat = float(pos[parent_key][0]) + avg_lat
-							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
-							if 'from' not in obj and 'to' not in obj:
-								parent['latitude'] = parent_lat
-						obj['latitude'] = parent_lat + round(random.uniform(-.003, .003), 4)
-					else:
-						obj['latitude'] = float(pos[k][0]) + avg_lat
-				try:
-					lon = float(obj['longitude'])
-					if not (west <= lon <= east):
-						raise ValueError
-				except (KeyError, TypeError, ValueError) as e:
-					if graph.nodes[k].get('coordinate_source') == 'parent':
-						try:
-							parent_lon = float(parent['longitude'])
-							if not (west <= parent_lon <= east):
-								raise ValueError
-						except (KeyError, TypeError, ValueError) as e:
-							parent_lon = float(pos[parent_key][1]) + avg_lon
-							# - Lines that are parents can have coordinates for the sake of their children, but they can't have coordinates themselves
-							if 'from' not in obj and 'to' not in obj:
-								parent['longitude'] = parent_lon
-						obj['longitude'] = parent_lon + round(random.uniform(-.003, .003), 4)
-					else:
-						obj['longitude'] = float(pos[k][1]) + avg_lon
+		if 'from' not in obj and 'to' not in obj and not _is_configuration_or_special_node(obj) and k not in fixed:
+			obj['latitude'] = avg_lat + pos[k][1] / lat_m
+			obj['longitude'] = avg_lon + pos[k][0] / lon_m
+
+def _place_drawing(omd, center, scale):
+	'''
+	- Turn coordinates that are a drawing, in a unit that the file does not name, into WGS 84 coordinates centered on the given point
+	- The drawing keeps its shape. Its size comes from the circuit's own lines. Each line with a length in a known unit gives a number of
+	  meters for one unit of the drawing, and the median of those numbers is taken, each one weighted by the line's length in the drawing. So
+	  a drawing in feet, in meters or in no real unit at all comes out at the size of its lines, and the many short lines between buses that
+	  are drawn almost on one point do not decide the size
+	- A drawing without any line of a known length is fitted into the scale
+
+	:param omd: an OMD
+	:type omd: dict
+	:param center: the WGS 84 coordinate pair that the middle of the drawing is put on
+	:type center: tuple
+	:param scale: half the size in degrees of a drawing without any line of a known length
+	:type scale: float
+	:rtype: None
+	'''
+	drawn = {}
+	for k, d in omd['tree'].items():
+		try:
+			x, y = float(d['longitude']), float(d['latitude'])
+		except (KeyError, TypeError, ValueError) as e:
+			continue
+		if math.isfinite(x) and math.isfinite(y):
+			drawn[k] = (x, y)
+	if len(drawn) == 0:
+		return
+	name_to_treekey = NameToTreeKeyMap(omd)
+	dss = omd.get('syntax') == 'DSS'
+	ratios = []
+	for v in omd['tree'].values():
+		if 'from' in v and 'to' in v:
+			length = length_in_meters(v.get('length'), v.get('units') or ('none' if dss else 'ft'))
+			src_key = name_to_treekey.get_key(v['from'], v)
+			dst_key = name_to_treekey.get_key(v['to'], v)
+			if length and src_key in drawn and dst_key in drawn:
+				units = math.dist(drawn[src_key], drawn[dst_key])
+				if units > 0:
+					ratios.append((length / units, units))
+	xs, ys = [p[0] for p in drawn.values()], [p[1] for p in drawn.values()]
+	mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+	extent = max(max(xs) - min(xs), max(ys) - min(ys))
+	try:
+		scale = float(scale)
+	except:
+		scale = .01
+	lat_m = 111320.0
+	lon_m = 111320.0 * math.cos(math.radians(center[0]))
+	if len(ratios) > 0:
+		ratios.sort()
+		half, reached = sum(units for _, units in ratios) / 2, 0.0
+		for per_unit, units in ratios:
+			reached += units
+			if reached >= half:
+				break
+	elif extent > 0:
+		per_unit = 2 * scale * lat_m / extent
+	else:
+		per_unit = 1.0
+	for k, (x, y) in drawn.items():
+		omd['tree'][k]['latitude'] = center[0] + (y - mid_y) * per_unit / lat_m
+		omd['tree'][k]['longitude'] = center[1] + (x - mid_x) * per_unit / lon_m
+
+
+def insert_stored_coordinates(omd, center=(38.92720, -94.95520)):
+	'''
+	- Give every node of a circuit coordinates and leave the OMD fit to be stored, which is what an upload needs
+	- insert_missing_nodes() and insert_wgs84_coordinates() are made for a map. They add a placeholder bus for every missing node, and they
+	  mark objects with "geo_py_validation_status". This function calls both and then takes out what a stored circuit must not hold
+		- In an OpenDSS circuit a placeholder is a real bus when its name has no dot, and its row stays, since a bus row is how an OpenDSS
+		  OMD stores a bus's coordinates. A placeholder with a dot in its name stands for the element that a control watches (such as
+		  "line.l1"). It is removed, since it would be written into the .dss file as a setbusxy line for a bus that does not exist
+		- In a GridLAB-D circuit every placeholder is removed, since GridLAB-D has no bus object
+		- The "geo_py_validation_status" property is removed from every object
+
+	:param omd: an OMD
+	:type omd: dict
+	:param center: a WGS 84 coordinate pair, used as insert_wgs84_coordinates() uses it. A circuit with valid coordinates ignores it
+	:type center: tuple
+	:rtype: None
+	'''
+	insert_missing_nodes(omd)
+	insert_wgs84_coordinates(omd, center=center)
+	dss = omd.get('syntax') == 'DSS'
+	for k in [k for k, v in omd['tree'].items() if str(v.get('geo_py_validation_status', '')).startswith('missing')]:
+		if not dss or '.' in str(omd['tree'][k].get('name', '')):
+			del omd['tree'][k]
+	for v in omd['tree'].values():
+		v.pop('geo_py_validation_status', None)
 
 
 def _get_min_max_lat_lon(omd, min_lat=None, max_lat=None, min_lon=None, max_lon=None):

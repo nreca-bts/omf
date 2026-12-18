@@ -493,8 +493,9 @@ class Feature {
                     throw Error(`The Feature instance "${observableName}" is not connected to the line Feature instance "${thisName}."`);
                 }
             }
-            const fromKey = this.#graph.getKey(fromName, thisKey);
-            const toKey = this.#graph.getKey(toName, thisKey);
+            // - The ends come from getLineEndKey(), so that a parent-child line keeps reaching its child when the child has its parent's name
+            const fromKey = this.#graph.getLineEndKey(this, 'from');
+            const toKey = this.#graph.getLineEndKey(this, 'to');
             const { sourceLat, sourceLon, targetLat, targetLon } = this.#graph.getLineLatLon(fromKey, toKey);
             this.setCoordinates([[sourceLon, sourceLat], [targetLon, targetLat]]);
         } else {
@@ -520,8 +521,16 @@ class Feature {
         if (typeof namespace !== 'string') {
             throw TypeError('The "namespace" argument must be a string.');
         }
-        if (propertyKey === 'name') {
-            ['from', 'to', 'parent'].forEach(k => {
+        // - A feature that was renamed keeps its own "from", "to" and "parent", since none of them names the feature itself. A child can have its
+        //   parent's name, and its "parent" still names the parent after the child is renamed
+        if (propertyKey === 'name' && observable !== this) {
+            // - A parent-child line names its parent in "from" and its child in "to". The child is told apart by the key that the line keeps, since
+            //   the parent can have the child's name
+            let ends = ['from', 'to', 'parent'];
+            if (this.isParentChildLine()) {
+                ends = [observable.getProperty('treeKey', 'meta') === this.getProperty('childKey', 'meta') ? 'to' : 'from'];
+            }
+            ends.forEach(k => {
                 if (this.hasProperty(k) && this.getProperty(k) === oldPropertyValue) {
                     this.setProperty(k, observable.getProperty('name'));
                 }

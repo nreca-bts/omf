@@ -2,6 +2,7 @@
 import ast
 import importlib
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,16 +75,22 @@ class SolverPackageTests(unittest.TestCase):
 
     def test_schematic_layout_keeps_isolated_nodes_in_both_viewers(self):
         tree = {name: dict(object='node', name=name) for name in ('a', 'b', 'island')}
-        tree['link'] = {'name': 'link', 'object': 'overhead_line', 'from': 'a', 'to': 'b'}
+        tree['link'] = {'name': 'link', 'object': 'overhead_line', 'from': 'a', 'to': 'b',
+                        'length': 120}
         graph = feeder.treeToNxGraph(tree)
         network = {'bus': {name: {'bus_i': name} for name in graph}}
         distNetViz.insert_coordinates(tree)
         transmission.latlonToNet(graph, network)
-        self.assertNotEqual((tree['a']['longitude'], tree['a']['latitude']),
-                            (tree['b']['longitude'], tree['b']['latitude']))
-        for name in ('a', 'b', 'island'):
-            for coordinate in ('longitude', 'latitude'):
-                self.assertAlmostEqual(tree[name][coordinate], network['bus'][name][coordinate])
+        # Distribution uses a length-aware tree layout in feet; transmission
+        # retains the unweighted schematic layout. Both must keep every bus.
+        for rows in (tree, network['bus']):
+            points = [(rows[name]['longitude'], rows[name]['latitude'])
+                      for name in ('a', 'b', 'island')]
+            self.assertTrue(all(math.isfinite(coord) for point in points for coord in point))
+            self.assertEqual(len(set(points)), 3)
+        self.assertAlmostEqual(
+            math.dist((tree['a']['longitude'], tree['a']['latitude']),
+                      (tree['b']['longitude'], tree['b']['latitude'])), 120)
 
     def test_web_components_use_the_host_directory_and_locked_reads(self):
         with tempfile.TemporaryDirectory() as folder:
