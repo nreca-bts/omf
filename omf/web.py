@@ -2581,14 +2581,21 @@ def _dss_import_background(owner, modelName, feederName, feederNum, snapshot=Non
 		else:
 			newFeeder = dict(**feeder.newFeederWireframe)
 			newFeeder['syntax'] = 'DSS'
-			dss_tree = dssConvert.dssToTree(directory / (feederName + '.dss'))
+			# Let OpenDSS read the upload and write a clean file beside it in omf's strict form, which omf's reader accepts. A file or a
+			# program outside the upload that the import finds in the text is an error ("reference"), so that the upload is refused with the
+			# import's sentence before OpenDSS reads a file of the server. Every other kind of issue goes into importWarning.txt beside the
+			# clean file, and no coordinates are filled in. A circuit that cannot be imported, such as one that OpenDSS cannot read, raises
+			# DssImportError with its sentence.
+			clean_path = directory / (feederName + '.clean.dss')
+			dssConvert.import_circuit(str(directory / (feederName + '.dss')), str(clean_path), strict=['reference'], fill_coordinates=False)
+			dss_tree = dssConvert.dssToTree(clean_path)
 			newFeeder["tree"] = dssConvert.evilDssTreeToGldTree(dss_tree)
 			if not distNetViz.contains_valid_coordinates(newFeeder["tree"]):
 				distNetViz.insert_coordinates(newFeeder["tree"])
 		_update_circuit_slot(owner, modelName, 'feeder', feederNum, feederName, newFeeder)
 	except Exception as exc:
 		with locked_open(directory / 'gridError.txt', 'w') as errorFile:
-			errorFile.write(str(exc) if isinstance(exc, feederImport.ImportProblem) else 'dssError')
+			errorFile.write(str(exc) if isinstance(exc, (feederImport.ImportProblem, dssConvert.DssImportError)) else 'dssError')
 	finally:
 		marker.unlink(missing_ok=True)
 
@@ -3115,6 +3122,13 @@ def saveFeeder(owner, modelName, feederName, feederNum):
 		return 'The selected feeder has changed. Reopen the editor.', 409
 	if payload.get('type') == 'FeatureCollection':
 		payload = geo.convert_featurecollection_to_omd(payload)
+	# An OpenDSS bus name has no dot, since OpenDSS reads what follows a dot as the bus's nodes. The map adds a placeholder bus for an
+	# element that a control watches (such as "line.l1"), which would be written into the .dss file as a setbusxy line that OpenDSS
+	# refuses. Such a bus is dropped.
+	if payload.get('syntax') == 'DSS':
+		tree = payload.get('tree', {})
+		for key in [k for k, v in tree.items() if v.get('object') == 'bus' and '.' in str(v.get('name', ''))]:
+			del tree[key]
 	serialized = json.dumps(payload, indent=4)
 	if not _cancel_pid_processes(model_dir):
 		note = _unchecked_note(model_dir, _CONVERSION_MARKERS)
