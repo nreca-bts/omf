@@ -25,7 +25,9 @@ def _julia():
 			if candidate.is_file():
 				return str(candidate)
 	# Also recognize the Julia runtime installed by OMF's REopt setup.
-	return shutil.which(name) or shutil.which(name, path=str(Path.home() / '.cache/omf/julia-1.9.4/bin'))
+	cache = Path.home() / '.cache/omf'
+	return (shutil.which(name) or shutil.which(name, path=str(cache / 'julia-1.10.10/bin'))
+		or shutil.which(name, path=str(cache / 'julia-1.9.4/bin')))
 
 
 def _run(*args):

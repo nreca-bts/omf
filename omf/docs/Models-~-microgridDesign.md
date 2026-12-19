@@ -2,7 +2,7 @@
 
 The microgridDesign model answers the question: for a site with a known hourly load, what mix and size of solar PV, wind, battery storage and fossil (diesel or natural gas) generation gives the lowest life-cycle cost, and how well would that system carry the site's critical load through a grid outage? It is intended for utility planners, engineers and member services staff screening microgrid or behind-the-meter DER projects at one or more sites.
 
-The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.2, in Julia 1.9.4) with the HiGHS mixed-integer solver. For each site it solves a business-as-usual case (grid only, plus any existing PV or generator) and an optimal case. If an outage is specified, it also runs REopt's outage simulation to estimate how long the designed system can serve the critical load. REopt downloads solar resource (PVWatts) and wind resource (Wind Toolkit) data from NREL web services and, if selected, a utility tariff from the OpenEI Utility Rate Database (URDB), so the server needs internet access. More information on REopt.jl is at [https://github.com/NatLabRockies/REopt.jl](https://github.com/NatLabRockies/REopt.jl).
+The model runs NREL's REopt optimization locally through REopt.jl (version 0.59.2, in Julia 1.10.10) with the HiGHS mixed-integer solver. For each site it solves a business-as-usual case (grid only, plus any existing PV or generator) and an optimal case. If an outage is specified, it also runs REopt's outage simulation to estimate how long the designed system can serve the critical load. REopt downloads solar resource (PVWatts) and wind resource (Wind Toolkit) data from NREL web services and, if selected, a utility tariff from the OpenEI Utility Rate Database (URDB), so the server needs internet access. More information on REopt.jl is at [https://github.com/NatLabRockies/REopt.jl](https://github.com/NatLabRockies/REopt.jl).
 
 ## Walkthrough
 
@@ -203,7 +203,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 ## Assumptions and Limitations
 
 - Requires internet access: REopt fetches PVWatts solar data, Wind Toolkit wind data and URDB tariffs from NREL web services.
-- The first run on a server installs Julia 1.9.4 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
+- The first run on a server installs Julia 1.10.10 and builds the REopt system image, which can take a long time. After that, each scenario still takes up to Maximum Solver Runtime per solve plus Julia start-up time, so runs usually take longer than the 2-minute estimate the app shows. A multi-site run solves one scenario per column plus the combined scenario.
 - MicrogridUP still passes its load shapes as text in `loadShape` and `criticalLoadShape`. While it does, that text is used in place of the stored files. Once MicrogridUP names its files in `loadShapeDataFileName` and `criticalLoadShapeDataFileName`, this fallback can go.
 - The curtail and export settings for solar also apply to wind.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
