@@ -49,8 +49,16 @@ General paramters:
 - outages: if True, runs outage simulation, otherwise doesn't
 - microgrid_only: if True runs without grid, otherwise runs as normal
     *only used within REopt.jl currently (not API)
-- max_runtime_s: default is None, otherwise times out after given number of seconds and returns local optimal value (may not be the global optimum)
+- `max_runtime_s` sets the time limit per solve. The default is `None`.
 - run_with_sysimage: if True, runs with reopt_jl.so (builds beforehand if necessary), otherwise runs by loading REoptSolver project
+
+A grid-connected study needs feasible solutions for both the proposed design and the existing system. In `results.json`, check `status` for the design and `status_bau` for the baseline. An off-grid study has no baseline.
+
+- `optimal` means the solver met its optimality tolerance.
+- `timed-out` and `suboptimal` identify feasible solutions retained at a time or other supported solver limit. A lower cost may be possible.
+- `error` means there is no usable result. Check `Messages` before retrying.
+
+Each case also records its JuMP `termination_status`, `primal_status` and, when available, fractional `relative_gap`. Baseline fields have the suffix `_bau`.
 
 Testing parameters:
 - default: if True, sets inputFile to default values found in julia_default.json, uses given inputFile otherwise
