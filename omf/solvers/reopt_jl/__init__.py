@@ -8,10 +8,12 @@ import os, platform, shutil, tempfile
 import random
 import subprocess
 from os.path import join as pJoin
+from pathlib import Path
 
 
 thisDir = str(os.path.abspath(os.path.dirname(__file__)))
-JULIA_VERSION = '1.9.4'
+JULIA_VERSION = '1.10.10'
+JULIA_SERIES = JULIA_VERSION.rsplit('.', 1)[0]
 JULIA_CACHE_HOME = os.path.normpath(os.path.expanduser(os.environ.get(
 	'OMF_JULIA_HOME',
 	pJoin('~', '.cache', 'omf', f'julia-{JULIA_VERSION}')
@@ -36,7 +38,7 @@ def _julia_version_matches(julia_executable):
 	"""
 	try:
 		version_check = subprocess.run([julia_executable, '--version'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
-		return version_check.returncode == 0 and f'version {JULIA_VERSION}' in version_check.stdout
+		return version_check.returncode == 0 and version_check.stdout.strip() == f'julia version {JULIA_VERSION}'
 	except OSError:
 		return False
 
@@ -46,8 +48,7 @@ def _prepend_to_path(path):
 	"""
 	path = os.path.abspath(os.path.expanduser(path))
 	path_entries = os.environ.get('PATH', '').split(os.pathsep)
-	if path not in path_entries:
-		os.environ['PATH'] = os.pathsep.join([path] + [entry for entry in path_entries if entry])
+	os.environ['PATH'] = os.pathsep.join([path] + [entry for entry in path_entries if entry and entry != path])
 
 def _julia_bin_candidates():
 	"""
@@ -126,124 +127,90 @@ def make_julia_script_file(juliaStr : str, cleanFileFormatting = True):
 	return juliaFileLocation, delCommand
 
 
-def install_reopt_jl(system : list = platform.system(), build_sysimage=True):
-	''' Installs dependencies necessary for running REoptSolver and creates sysimage to reduce precompile time '''
-	instantiated_path = str(os.path.normpath(os.path.join(thisDir,"instantiated.txt")))
-	project_path = str(os.path.normpath(os.path.join(thisDir,"REoptSolver")))
-	sysimage_path = str(os.path.normpath(os.path.join(thisDir,"reopt_jl.so")))
-	precompile_path = str(os.path.normpath(os.path.join(thisDir,"precompile_reopt.jl")))
+def _prepare_julia(system):
+	"""Put the selected runtime first on PATH and return its version for the install marker."""
+	if _ensure_julia_on_path():
+		return JULIA_VERSION
+	if system == 'Darwin':
+		# Homebrew's current Julia can differ from the version in the manifest.
+		# Use the same per-user cache as Linux and leave system Julia untouched.
+		arch = 'aarch64' if platform.machine() in ('arm64', 'aarch64') else 'x64'
+		suffix = 'macaarch64' if arch == 'aarch64' else 'mac64'
+		url = f'https://julialang-s3.julialang.org/bin/mac/{arch}/{JULIA_SERIES}/julia-{JULIA_VERSION}-{suffix}.tar.gz'
+		with tempfile.TemporaryDirectory() as tmp:
+			archive = pJoin(tmp, 'julia.tar.gz')
+			os.makedirs(JULIA_CACHE_HOME, exist_ok=True)
+			subprocess.run(['curl', '-fL', '-o', archive, url], check=True)
+			subprocess.run(['tar', '-xzf', archive, '-C', JULIA_CACHE_HOME, '--strip-components', '1'], check=True)
+		_prepend_to_path(pJoin(JULIA_CACHE_HOME, 'bin'))
+	elif system == 'Linux':
+		archive = f'julia-{JULIA_VERSION}-linux-x86_64.tar.gz'
+		url = f'https://julialang-s3.julialang.org/bin/linux/x64/{JULIA_SERIES}/{archive}'
+		_run_install_commands([
+			'command -v wget >/dev/null || sudo apt-get -y install wget',
+			f'mkdir -p "{JULIA_CACHE_HOME}"',
+			f'wget -q -O "/tmp/{archive}" {url}',
+			f'tar -xzf "/tmp/{archive}" -C "{JULIA_CACHE_HOME}" --strip-components 1'
+		])
+		_prepend_to_path(pJoin(JULIA_CACHE_HOME, 'bin'))
+	elif system == 'Windows':
+		archive = f'julia-{JULIA_VERSION}-win64.zip'
+		url = f'https://julialang-s3.julialang.org/bin/winnt/x64/{JULIA_SERIES}/{archive}'
+		_run_install_commands([
+			f'curl -fL -o "{pJoin(thisDir, archive)}" {url}',
+			f'tar -xf "{pJoin(thisDir, archive)}" -C "{thisDir}"'
+		])
+		_prepend_to_path(pJoin(thisDir, f'julia-{JULIA_VERSION}', 'bin'))
+	else:
+		raise ValueError(f'No installation script available yet for {system}')
+	if not _julia_on_path():
+		raise RuntimeError(f'Could not start Julia {JULIA_VERSION} after installation.')
+	return JULIA_VERSION
 
-	if os.path.isfile(instantiated_path) and _ensure_julia_on_path():
-		if not os.path.isfile(sysimage_path) and build_sysimage:
-			print("error: reopt_jl.so not found - remove instantiated.txt to build \n attempting to run without sysimage... ")
-			return False
-		else:
-			print("reopt_jl dependencies installed - to reinstall remove instantiated.txt")
-			return build_sysimage
-	elif os.path.isfile(instantiated_path):
-		print("reopt_jl instantiated.txt found but julia is not on PATH; installing julia before continuing")
-	
+
+def install_reopt_jl(system: str = platform.system(), build_sysimage=True):
+	"""Return True for an installed image, False for package-only mode, or None on failure."""
+	root = Path(thisDir)
+	marker = root / 'instantiated.txt'
+	image = root / 'reopt_jl.so'
 	try:
-		install_pyjulia = [
-				'pip show julia >null 2>&1 || pip install julia ',
-				'python -c "import julia; julia.install()" '
-		] if system == 'Windows' else [
-				'pip3 show julia 1>/dev/null 2>/dev/null || pip3 install julia ',
-				'''python3 -c 'import julia; julia.install()' '''
-		]
-		#adding abilty to use pre-made sysimage (not instantiated)
-		if os.path.exists(sysimage_path) and build_sysimage:
-			print("pre-built reopt_jl.so sysimage found")
-			build_julia_image = [
-				f'chmod +x "{sysimage_path}"'
-			]
-		elif build_sysimage:
-			build_julia_image = [
-				f'''julia --project="{project_path}" -e '
-				import Pkg; Pkg.instantiate();
-				import REoptSolver; using PackageCompiler;
-				PackageCompiler.create_sysimage(["REoptSolver"]; sysimage_path="{sysimage_path}", 
-				precompile_execution_file="{precompile_path}", cpu_target="generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)")
-				' '''
-			]
-		else:
-			build_julia_image = [
-				f'''julia --project="{project_path}" -e '
-				import Pkg; Pkg.instantiate();
-				import REoptSolver;
-				' '''
-			]
-		if system == "Darwin":
-			commands = [] if _ensure_julia_on_path() else [ '''
-				HOMEBREW_NO_AUTO_UPDATE=1 brew list julia 1>/dev/null 2>/dev/null || 
-				{ brew tap homebrew/core; brew install julia; }
-				'''
-			]
-			commands += install_pyjulia
-			commands += build_julia_image
-			commands += [ f'touch "{instantiated_path}"' ]
-		elif system == "Linux":
-			if _ensure_julia_on_path():
-				commands = []
-			else:
-				julia_tarball_path = pJoin('/tmp', f'julia-{JULIA_VERSION}-linux-x86_64.tar.gz')
-				commands = [
-					'sudo apt-get -y install wget',
-					f'mkdir -p "{JULIA_CACHE_HOME}"',
-					f'wget -q -O "{julia_tarball_path}" https://julialang-s3.julialang.org/bin/linux/x64/1.9/julia-{JULIA_VERSION}-linux-x86_64.tar.gz',
-					f'tar -xzf "{julia_tarball_path}" -C "{JULIA_CACHE_HOME}" --strip-components 1'
-				]
-				_prepend_to_path(pJoin(JULIA_CACHE_HOME, 'bin'))
-				_run_install_commands(commands)
-				if os.path.isfile(instantiated_path) and _ensure_julia_on_path():
-					if not os.path.isfile(sysimage_path) and build_sysimage:
-						print("error: reopt_jl.so not found - remove instantiated.txt to build \n attempting to run without sysimage... ")
-						return False
-					print("reopt_jl dependencies installed after restoring cached Julia - to reinstall remove instantiated.txt")
-					return build_sysimage
-				commands = []
-			commands += install_pyjulia
-			commands += build_julia_image
-			commands += [ f'touch "{instantiated_path}"' ]
-		elif system == "Windows":
-			commands = [
-				f'cd "{thisDir}" & if exist julia-1.9.4-win64.zip del julia-1.9.4-win64.zip',
-				f'cd "{thisDir}" & curl -o julia-1.9.4-win64.zip https://julialang-s3.julialang.org/bin/winnt/x64/1.9/julia-1.9.4-win64.zip',
-				f'cd "{thisDir}" & tar -x -f julia-1.9.4-win64.zip' ]
-			commands += install_pyjulia
-			if build_sysimage:
-				juliaStr = f'''import Pkg; Pkg.instantiate();
-					import REoptSolver; using PackageCompiler;
-					PackageCompiler.create_sysimage(["REoptSolver"]; sysimage_path="{sysimage_path}", 
-					precompile_execution_file="{precompile_path}", cpu_target="generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)")
-					'''
-				juliaFileLocation, delCommand = make_julia_script_file(juliaStr)
-				commands += [
-					f'cd "{thisDir}\\julia-1.9.4\\bin" & julia --project="{project_path}" "{juliaFileLocation}"',
-					delCommand
-				]
-			else:
-				commands += [f'cd "{thisDir}\\julia-1.9.4\\bin" & julia --project="{project_path}" -e "import Pkg; Pkg.instantiate(); import REoptSolver;"']
-			commands += [ f'copy nul "{instantiated_path}"' ]
-		else:
-			raise ValueError(f'No installation script available yet for {system}')
+		version = _prepare_julia(system)
+		installed = marker.read_text().strip() if marker.is_file() else ''
+		# Older releases wrote an empty marker, and a package-only install can leave
+		# an unrelated image behind. Only use an image built for this runtime.
+		if installed == f'{version} sysimage' and image.is_file() and image.stat().st_size:
+			return build_sysimage
+		if not build_sysimage and installed == f'{version} packages':
+			return False
 
-		_run_install_commands(commands)
-
+		command = ['julia', '--startup-file=no', f'--project={root / "REoptSolver"}']
+		if build_sysimage:
+			# PackageCompiler runs its own Pkg.precompile() with --pkgimages=no.
+			# Avoid a separate native compilation of the whole project beforehand.
+			subprocess.run(command + ['--pkgimages=no', '-e', """
+				import Pkg
+				Pkg.instantiate(; allow_autoprecomp=false)
+				using PackageCompiler
+				PackageCompiler.create_sysimage(["REoptSolver"]; sysimage_path=ARGS[1],
+					precompile_execution_file=ARGS[2], cpu_target="generic")
+			""", str(image), str(root / 'precompile_reopt.jl')], check=True)
+			if not image.is_file() or not image.stat().st_size:
+				raise RuntimeError('PackageCompiler did not produce reopt_jl.so')
+			marker.write_text(f'{version} sysimage')
+		else:
+			subprocess.run(command + ['-e', 'import Pkg; Pkg.instantiate(); import REoptSolver'], check=True)
+			marker.write_text(f'{version} packages')
 		return build_sysimage
 
 	except (ImportError, OSError, SystemError) as e:
 		if build_sysimage:
 			print(f"error while building reopt_jl.so: {e} \n attempting install again without building sysimage... ")
-			return install_reopt_jl(build_sysimage=False)
-		else:
-			print(e)
-			return
-		
+			return install_reopt_jl(system, build_sysimage=False)
+		print(e)
 	except Exception as e:
 		print(e)
-		return 
-	
+
+
 ########################################################
 #functions for converting REopt input to REopt.jl input 
 #	-> used for integration testing purposes
@@ -480,7 +447,7 @@ def run_reopt_jl(path, inputFile="", loadFile="", default=False, outages=False, 
 		if OSName in ['Darwin','Linux']:
 			command += f' ; {delCommand}'
 		elif OSName == 'Windows':
-			command = f'cd "{thisDir}\\julia-1.9.4\\bin" & {command} & {delCommand}'
+			command += f' & {delCommand}'
 		else:
 			raise Exception("Operating System is not Darwin, Linux, or Windows")
 

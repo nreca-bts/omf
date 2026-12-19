@@ -54,7 +54,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/reopt-cache
-          key: reopt-sysimage-v2-ubuntu-24.04-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-julia-1.9.4-${{ hashFiles('omf/solvers/reopt_jl/__init__.py', 'omf/solvers/reopt_jl/REoptSolver/**/*.jl', 'omf/solvers/reopt_jl/REoptSolver/Project.toml', 'omf/solvers/reopt_jl/REoptSolver/Manifest.toml', 'omf/solvers/reopt_jl/precompile_reopt.jl') }}
+          key: reopt-sysimage-v3-ubuntu-24.04-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-julia-1.10.10-${{ hashFiles('omf/solvers/reopt_jl/__init__.py', 'omf/solvers/reopt_jl/REoptSolver/**/*.jl', 'omf/solvers/reopt_jl/REoptSolver/Project.toml', 'omf/solvers/reopt_jl/REoptSolver/Manifest.toml', 'omf/solvers/reopt_jl/precompile_reopt.jl', 'omf/solvers/reopt_jl/testFiles/julia_default.json', 'omf/solvers/reopt_jl/testFiles/loadShape.csv') }}
       - name: Restore installed REopt artifacts
         if: steps.reopt-cache.outputs.cache-hit == 'true'
         env:
@@ -63,8 +63,8 @@ jobs:
         run: |
           set -eu
           test -s "$CACHE_DIR/reopt_jl.so"
-          test -f "$CACHE_DIR/instantiated.txt"
-          julia_home="$HOME/.cache/omf/julia-1.9.4"
+          grep -Fxq "1.10.10 sysimage" "$CACHE_DIR/instantiated.txt"
+          julia_home="$HOME/.cache/omf/julia-1.10.10"
           mkdir -p "$julia_home" "$HOME/.julia"
           cp -a "$CACHE_DIR/runtime/." "$julia_home/"
           cp -a "$CACHE_DIR/depot/." "$HOME/.julia/"
@@ -80,11 +80,11 @@ jobs:
           REOPT_DIR: ${{ steps.reopt-path.outputs.dir }}
         run: |
           set -eu
-          julia_home="$HOME/.cache/omf/julia-1.9.4"
-          if ! test -s "$REOPT_DIR/reopt_jl.so" || ! test -f "$REOPT_DIR/instantiated.txt" ||
+          julia_home="$HOME/.cache/omf/julia-1.10.10"
+          if ! test -s "$REOPT_DIR/reopt_jl.so" || ! grep -Fxq "1.10.10 sysimage" "$REOPT_DIR/instantiated.txt" ||
              ! test -x "$julia_home/bin/julia" || ! test -d "$HOME/.julia"; then
-            echo "No complete REopt build was produced. The cache will not be saved."
-            exit 0
+            echo "::error::The REopt integration job requires a complete Julia system image."
+            exit 1
           fi
           mkdir -p "$CACHE_DIR"
           mv "$julia_home" "$CACHE_DIR/runtime"
