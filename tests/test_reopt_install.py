@@ -71,3 +71,17 @@ class REoptInstallTests(unittest.TestCase):
                 series = version.rsplit('.', 1)[0]
                 self.assertIn(f'/{path}/x64/{series}/julia-{version}-{suffix}',
                               ' '.join(commands.call_args.args[0]))
+
+    @patch.object(reopt_jl, '_ensure_julia_on_path', return_value=False)
+    @patch.object(reopt_jl, '_julia_on_path', return_value=True)
+    @patch.object(reopt_jl, '_prepend_to_path')
+    def test_macos_install_matches_runtime_and_architecture(self, prepend, *_):
+        for machine, arch, suffix in [('arm64', 'aarch64', 'macaarch64'), ('x86_64', 'x64', 'mac64')]:
+            with self.subTest(machine=machine), patch.object(reopt_jl.platform, 'machine', return_value=machine), \
+                    patch.object(reopt_jl, 'JULIA_CACHE_HOME', str(self.root)), patch.object(subprocess, 'run') as run:
+                version = reopt_jl._prepare_julia('Darwin')
+                series = version.rsplit('.', 1)[0]
+                download, unpack = run.call_args_list
+                self.assertTrue(download.args[0][-1].endswith(f'/mac/{arch}/{series}/julia-{version}-{suffix}.tar.gz'))
+                self.assertIn(str(self.root), unpack.args[0])
+                prepend.assert_called_with(str(self.root / 'bin'))

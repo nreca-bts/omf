@@ -1,7 +1,7 @@
 # REopt for OMF
 
-OMF starts a fresh Julia process for each solve. Linux x86-64 and Windows
-use Julia 1.10.10. macOS can also use the Homebrew runtime. The Julia
+OMF starts a fresh Julia process for each solve. Linux x86-64, Windows
+x64 and macOS (Apple Silicon or Intel) use Julia 1.10.10. The Julia
 manifest pins REopt 0.59.2, JuMP 1.17.0 and HiGHS 1.7.5.
 
 ## Building the system image

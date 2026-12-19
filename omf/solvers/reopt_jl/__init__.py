@@ -132,12 +132,18 @@ def _prepare_julia(system):
 	if _ensure_julia_on_path():
 		return JULIA_VERSION
 	if system == 'Darwin':
-		# Homebrew can ship a newer Julia. Its images must match the actual runtime too.
-		_run_install_commands([
-			'HOMEBREW_NO_AUTO_UPDATE=1 brew list julia >/dev/null 2>&1 || brew install julia'
-		])
-		return subprocess.check_output(['julia', '--version'], text=True).strip().split()[-1]
-	if system == 'Linux':
+		# Homebrew's current Julia can differ from the version in the manifest.
+		# Use the same per-user cache as Linux and leave system Julia untouched.
+		arch = 'aarch64' if platform.machine() in ('arm64', 'aarch64') else 'x64'
+		suffix = 'macaarch64' if arch == 'aarch64' else 'mac64'
+		url = f'https://julialang-s3.julialang.org/bin/mac/{arch}/{JULIA_SERIES}/julia-{JULIA_VERSION}-{suffix}.tar.gz'
+		with tempfile.TemporaryDirectory() as tmp:
+			archive = pJoin(tmp, 'julia.tar.gz')
+			os.makedirs(JULIA_CACHE_HOME, exist_ok=True)
+			subprocess.run(['curl', '-fL', '-o', archive, url], check=True)
+			subprocess.run(['tar', '-xzf', archive, '-C', JULIA_CACHE_HOME, '--strip-components', '1'], check=True)
+		_prepend_to_path(pJoin(JULIA_CACHE_HOME, 'bin'))
+	elif system == 'Linux':
 		archive = f'julia-{JULIA_VERSION}-linux-x86_64.tar.gz'
 		url = f'https://julialang-s3.julialang.org/bin/linux/x64/{JULIA_SERIES}/{archive}'
 		_run_install_commands([

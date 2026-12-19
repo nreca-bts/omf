@@ -63,7 +63,7 @@ jobs:
         run: |
           set -eu
           test -s "$CACHE_DIR/reopt_jl.so"
-          test -f "$CACHE_DIR/instantiated.txt"
+          grep -Fxq "1.10.10 sysimage" "$CACHE_DIR/instantiated.txt"
           julia_home="$HOME/.cache/omf/julia-1.10.10"
           mkdir -p "$julia_home" "$HOME/.julia"
           cp -a "$CACHE_DIR/runtime/." "$julia_home/"
@@ -81,10 +81,10 @@ jobs:
         run: |
           set -eu
           julia_home="$HOME/.cache/omf/julia-1.10.10"
-          if ! test -s "$REOPT_DIR/reopt_jl.so" || ! test -f "$REOPT_DIR/instantiated.txt" ||
+          if ! test -s "$REOPT_DIR/reopt_jl.so" || ! grep -Fxq "1.10.10 sysimage" "$REOPT_DIR/instantiated.txt" ||
              ! test -x "$julia_home/bin/julia" || ! test -d "$HOME/.julia"; then
-            echo "No complete REopt build was produced. The cache will not be saved."
-            exit 0
+            echo "::error::The REopt integration job requires a complete Julia system image."
+            exit 1
           fi
           mkdir -p "$CACHE_DIR"
           mv "$julia_home" "$CACHE_DIR/runtime"
