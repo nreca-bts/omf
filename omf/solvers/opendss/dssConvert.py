@@ -401,16 +401,61 @@ def dssToTree(pathToDssOrString, is_path=True):
 
 
 def dssLines(treeObject):
-	"""Yield circuit commands in execution order, quoting object names that contain spaces."""
+	"""
+	Yield circuit commands in execution order, quoting object names that contain spaces.
+	Every row is checked before the first line is given, since OpenDSS runs whatever the lines say. A command or value with a line break
+	would start a command of its own, and raises ValueError. So does a word that names a path leaving the folder that the circuit is written
+	to, whatever folder that is, by the rule of import_circuit() (_leaves_upload()). The words are taken as OpenDSS's parser reads them
+	(_parser_items()), each with its parts split on white space, commas and "=", since OpenDSS reads a group such as "(file=x.csv)" again
+	as a list. So a name such as "line.l(r:a-b)" stays one word, as OpenDSS reads it. A path built from a variable that a "var" row defines
+	is judged as OpenDSS reads it (_expand()). Each error names the object, or the command, and the property. A field that cannot name a
+	variable or a leaving path (_MAY_LEAVE_RE) is not split, which keeps the writing of long load shapes fast.
+	"""
+	rows = []
 	for ob in treeObject:
 		fields = [ob['!CMD']]
+		names = ['command']
 		for key, value in ob.items():
 			if key == '!TEST':
 				fields.append(value)
+				names.append('value')
 			elif not key.startswith('!'):
 				if key in ('object', 'bus', 'bus1', 'bus2', 'element'):
 					value = _dss_name(value)
 				fields.append(f'{key}={value}')
+				names.append(key)
+		where = ob.get('object') or ' '.join(str(ob[k]) for k in ('!CMD', 'bus') if k in ob)
+		# - A line break would make the rest of the value a command. That is a line feed or a carriage return for OpenDSS, and for
+		#   dssToTree(), which splits a text with str.splitlines(), also a vertical tab, a form feed, a file, group or record separator,
+		#   a next line character and the two Unicode separators of lines and paragraphs
+		for name, field in zip(names, fields):
+			if re.search('[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]', field):
+				raise ValueError(f'The {name} of {where} holds a line break, which OpenDSS would read as a command of its own.')
+		rows.append((where, names, fields))
+	# - The variables of the rows' own "var" commands, and then every word of every field as OpenDSS can read it
+	variables = _variable_values([' '.join(fields) for _, _, fields in rows])
+	for where, names, fields in rows:
+		for name, field in zip(names, fields):
+			# - Most fields are plain names and numbers, and the 8,760 numbers of a load shape are one field. Only a field that holds one of
+			#   the characters a variable or a leaving path needs is split into words (_MAY_LEAVE_RE)
+			if not _MAY_LEAVE_RE.search(field):
+				continue
+			# - Each item and its parts. A part that is only "/" in a group of several parts is the division of a formula.
+			words = []
+			for item, _ in _parser_items(field):
+				parts = _PART_RE.findall(item)
+				words += [item] + (parts if len(parts) == 1 else [p for p in parts if p != '/'])
+			for word in words:
+				if not word or word == '~':
+					continue
+				if variables is None and len(word) > 1 and word[0] == '@':
+					raise ValueError(f'The {name} of {where} names "{word}", a variable whose values cannot be followed, and it counts as a path '
+						'that leaves the folder of the circuit.')
+				for value in [word] + sorted(_expand(word, variables or {}) - {word}):
+					if value != '~' and _leaves_upload(value):
+						raise ValueError(f'The {name} of {where} names the path "{value}"' + ('' if value == word else f', as OpenDSS reads "{word}"')
+							+ ', which leaves the folder that the circuit is written to.')
+	for _, _, fields in rows:
 		yield ' '.join(fields) + '\n'
 
 
@@ -1274,10 +1319,49 @@ def _resolve(target, folder):
 		return path
 	return os.path.realpath(os.path.join(folder, path))
 
+# The characters that open a quoted string or a group in OpenDSS's parser, each with the character that closes it
+_QUOTE_PAIRS = {'"': '"', "'": "'", '(': ')', '[': ']', '{': '}'}
+
+def _comment_start(line):
+	'''
+	Find where the comment of a command line starts, as OpenDSS's parser finds it, so that the text before it is what OpenDSS reads.
+	OpenDSS reads a line as items that white space, commas and "=" separate. An item that starts with a quote or an opening bracket runs to
+	the character that closes it, or to the end of the line when nothing closes it, and "!" and "//" inside it are plain text. So
+	redirect "d//../x.dss" names the path d//../x.dss. Anywhere else, at the start of an item or inside one, "!" or "//" starts the comment,
+	and a quote or bracket inside an item that did not start with one opens nothing.
+	:param line: a line of an OpenDSS file
+	:type line: str
+	:return: the index of the first character of the comment, or the length of the line when it has no comment
+	:rtype: int
+	'''
+	i, end = 0, len(line)
+	while i < end:
+		char = line[i]
+		if char in ' \t,=':
+			i += 1
+		elif char == '!' or line.startswith('//', i):
+			return i
+		elif char in _QUOTE_PAIRS:
+			# - A quoted string or a group. Its comment marks are text, and without its closing character it takes the rest of the line
+			close = line.find(_QUOTE_PAIRS[char], i + 1)
+			if close < 0:
+				return end
+			i = close + 1
+		else:
+			# - A plain item runs to the next separator, and a comment mark inside it ends the line there
+			while i < end and line[i] not in ' \t,=':
+				if line[i] == '!' or line.startswith('//', i):
+					return i
+				i += 1
+	return end
+
 def _code_lines(path):
 	'''
 	Yield each line of an OpenDSS file that holds a command, as its line number and its text without the comment.
-	Comments are dropped the way OpenDSS drops them, "!" and "//" to the end of the line, and "/* */" blocks that open a line.
+	Comments are dropped the way OpenDSS drops them, "!" and "//" to the end of the line where they are not inside a quoted string or a
+	group (_comment_start()), and "/* */" blocks that open a line.
+	A block comment opens only at the very first character of a line, as in OpenDSS, which reads " /*" after a space or tab as an unknown
+	command and goes on to read the lines after it.
 	'''
 	with open(path, encoding='utf-8', errors='replace') as f:
 		lines = f.read().replace('\r', '').split('\n')
@@ -1287,10 +1371,10 @@ def _code_lines(path):
 		if in_block:
 			in_block = '*/' not in line
 			continue
-		if line.startswith('/*'):
+		if raw.startswith('/*'):
 			in_block = '*/' not in line
 			continue
-		line = re.split(r'!|//', line, maxsplit=1)[0].strip()
+		line = line[:_comment_start(line)].strip()
 		if line:
 			yield number, line
 
@@ -1353,7 +1437,12 @@ def find_references(master_path, root):
 					folder = resolved
 		return folder
 	master = os.path.realpath(master_path)
-	read(master, os.path.dirname(master))
+	# - A chain of files that redirect the next one goes as deep as Python's own limit allows, and a deeper chain is refused
+	try:
+		read(master, os.path.dirname(master))
+	except RecursionError:
+		raise DssImportError(f'{show(master)} redirects or compiles files that redirect further files in a chain deeper than the import can '
+			'follow. Redirect the files one after the other from the master in place of each file redirecting the next.')
 	return found
 
 def _as_uploaded(text, folder, references):
@@ -1399,6 +1488,99 @@ def _leaves_upload(token):
 		return True
 	return '..' in re.split(r'[\\/]', token)
 
+# What a text must hold for one of its words to leave the upload (_leaves_upload()) or to be replaced by a variable (_expand()). That is a
+# slash of either kind, "~", the ":" of a drive letter, the ".." of a parent folder, or the "@" of a variable. A text without any of them
+# needs no split into words.
+_MAY_LEAVE_RE = re.compile(r'[@/\\~:]|\.\.')
+
+def _line_words(line):
+	'''
+	The words of a command line that the check of paths judges, as find_outside_tokens() describes them. A line is split into items
+	(_ITEM_RE). A quoted item is one word without its quotes. A group is split into its parts, and a part that is only "/" in a group of
+	several parts is the division of a formula. The items of OpenDSS's own parser (_PARSER_ITEM_RE) are added, without their quotes, so that a
+	word that OpenDSS reads whole, such as "evil(1).inc" or "@p.(x)", is judged whole as well.
+	:param line: a command line without its comment, as _code_lines() gives it
+	:type line: str
+	:return: the words
+	:rtype: list
+	'''
+	words = []
+	for item in _ITEM_RE.findall(line):
+		if item[0] in '"\'':
+			words.append(item[1:-1])
+		elif item[0] in '([{':
+			parts = _PART_RE.findall(item[1:-1])
+			words += parts if len(parts) == 1 else [p for p in parts if p != '/']
+		else:
+			words.append(item)
+	seen = set(words)
+	return words + [w for w, _ in _parser_items(line) if w not in seen]
+
+# One item of a command line as OpenDSS's parser reads it, and the "=" that follows it when it is a property name. A quoted string or a
+# group in parentheses, brackets or braces, else a run of characters up to white space, a comma or "=".
+_PARSER_ITEM_RE = re.compile(r'("[^"]*"|\'[^\']*\'|\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|[^\s,=]+)\s*(=?)')
+
+# The most values that the variables of an upload may hold together before the import gives up following them (_variable_values())
+_VARIABLE_LIMIT = 1000
+
+def _parser_items(line):
+	'''The items of a command line as OpenDSS's parser reads them, each without its quotes or brackets and with whether "=" follows it.'''
+	return [(m.group(1)[1:-1] if m.group(1)[0] in '"\'([{' else m.group(1), m.group(2) == '=') for m in _PARSER_ITEM_RE.finditer(line)]
+
+def _expand(word, variables):
+	'''
+	Every word that OpenDSS can read in place of a word of a file, through the variables that the file's "var" commands define.
+	OpenDSS replaces a word that starts with "@" and holds more than that one character. The variable's name is the word up to its first "^",
+	else up to its first ".", else the whole word, in any letter case. The variable's value takes the place of the name, and the rest of the
+	word, from that "^" or "." on, stays. A value that OpenDSS stored in braces, since it holds a space, loses its braces. So with
+	"var @p=.", the word "@p." becomes "..". The word itself is kept too, since a word used before its variable is defined stays as it is.
+	:param word: a word of a command line, without its quotes
+	:type word: str
+	:param variables: what _variable_values() gives, the values that each variable name in lower case can hold
+	:type variables: dict
+	:return: the word and every word it can become
+	:rtype: set
+	'''
+	words = {word}
+	if len(word) > 1 and word[0] == '@':
+		cut = word.find('^') if '^' in word else word.find('.')
+		name, rest = (word, '') if cut < 0 else (word[:cut], word[cut:])
+		for value in variables.get(name.lower(), ()):
+			words.add((value[1:-1] if value.startswith('{') else value) + rest)
+	return words
+
+def _variable_values(lines):
+	'''
+	Find every value that each OpenDSS variable can hold, from the "var" commands of the given lines, whatever file and order they come in.
+	A line defines variables when its command, as OpenDSS reads it through the variables (_expand()), is "var" in any letter case. Each
+	"@name=value" of the line then adds the value, with the variables in it replaced, to every name that the variable name can stand for.
+	OpenDSS stores a value that holds a space in braces. Since a value can hold another variable, the search repeats until no value is added.
+	:param lines: command lines without their comments, as _code_lines() gives them
+	:type lines: list
+	:return: the values that each variable name in lower case can hold, or None when they are more than _VARIABLE_LIMIT, as a variable
+		defined through itself makes them, so that the import cannot know them
+	:rtype: dict
+	'''
+	# - Only a line whose first item is "var" or starts with "@" can define a variable, so the other lines are left out first
+	rows = [_parser_items(line) for line in lines if re.match(r'\s*["\'(\[{]?\s*(var\b|@)', line, re.I)]
+	variables = {}
+	while True:
+		found = {}
+		for items in rows:
+			if not items or items[0][1] or 'var' not in {w.lower() for w in _expand(items[0][0], variables)}:
+				continue
+			for (name, is_name), (value, _) in zip(items[1:], items[2:]):
+				if not is_name:
+					continue
+				for target in _expand(name, variables):
+					if target.startswith('@'):
+						found.setdefault(target.lower(), set()).update('{' + v + '}' if ' ' in v else v for v in _expand(value, variables))
+		if found == variables:
+			return variables
+		if sum(len(v) for v in found.values()) > _VARIABLE_LIMIT:
+			return None
+		variables = found
+
 def find_outside_tokens(master_path, root):
 	'''
 	Find every word of the upload's text that is a path leaving the upload, whatever command or property it belongs to, so that an
@@ -1409,13 +1591,19 @@ def find_outside_tokens(master_path, root):
 	on white space, commas and "=". A quoted item is one word without its quotes. A group is split on white space, commas and "=" into its
 	parts. A group of several parts is a formula or a list, and a part that is only "/" is the division of a formula, not a path. Any other
 	word or part that leaves the upload (_leaves_upload()) is found, and so is a "/" that stands alone. "~" alone is OpenDSS's continuation
-	command and is not a path.
+	command and is not a path. The items of OpenDSS's own parser are judged as well (_line_words()).
+	OpenDSS replaces a word that starts with "@" by the value of a variable that a "var" command defines, so each word is judged as every
+	word that OpenDSS can read in its place (_expand()), with the values that the variables of all the files read can hold
+	(_variable_values()). Where those values cannot be known, every word that starts with "@" and holds more than that counts as leaving.
+	OpenDSS runs any file as commands that a redirect or compile names, whatever its extension and however the command is spelled. So every
+	file of the upload whose name a word ends with, after its variables are replaced, is read as well, until no more files are named.
 	:param master_path: the master file
 	:type master_path: str
 	:param root: the upload folder
 	:type root: str
 	:return: one dict per word, with the file relative to the upload folder, the line, the word as written without quotes, and whether it
-		comes back inside the upload when it is read from its file's folder
+		comes back inside the upload when it is read from its file's folder. A word that leaves only through a variable also has "reads",
+		the path that OpenDSS reads in its place, or None when the values of the variables cannot be known.
 	:rtype: list
 	'''
 	root = os.path.realpath(root)
@@ -1425,23 +1613,42 @@ def find_outside_tokens(master_path, root):
 		files += [os.path.join(folder, n) for n in sorted(names) if n.lower().endswith(('.dss', '.txt'))]
 	files += [os.path.join(root, r['path']) for r in find_references(master, root)
 		if r['word'] in ('redirect', 'compile') and not r['outside'] and os.path.isfile(os.path.join(root, r['path']))]
+	# - Every file of the upload by its name in lower case, to find the files that a word names
+	by_name = {}
+	for folder, _, names in os.walk(root):
+		for n in names:
+			by_name.setdefault(n.lower(), []).append(os.path.realpath(os.path.join(folder, n)))
+	# - Read the files and the files their words name, until no more are named. The variables are found again each time, since a file
+	#   that is added can define a variable that names another file.
+	rows = {}
+	pending = list(dict.fromkeys(os.path.realpath(f) for f in files))
+	while pending:
+		for path in pending:
+			rows[path] = [(number, line, _line_words(line)) for number, line in _code_lines(path)]
+		variables = _variable_values([line for lines in rows.values() for _, line, _ in lines])
+		named = []
+		for word in {word for lines in rows.values() for _, _, words in lines for word in words}:
+			for value in (_expand(word, variables) if variables is not None else {word}):
+				named += by_name.get(re.split(r'[\\/]', value)[-1].lower(), [])
+		pending = sorted(p for p in set(named) if p not in rows)
 	found = []
-	for path in dict.fromkeys(os.path.realpath(f) for f in files):
-		for number, line in _code_lines(path):
-			words = []
-			for item in _ITEM_RE.findall(line):
-				if item[0] in '"\'':
-					words.append(item[1:-1])
-				elif item[0] in '([{':
-					parts = _PART_RE.findall(item[1:-1])
-					words += parts if len(parts) == 1 else [p for p in parts if p != '/']
-				else:
-					words.append(item)
+	for path, lines in rows.items():
+		for number, line, words in lines:
 			for word in words:
-				if word and word != '~' and _leaves_upload(word):
-					inside = not word.startswith(('/', '\\', '~')) and not re.match(r'^[A-Za-z]:', word) and os.path.commonpath(
-						[os.path.realpath(os.path.join(os.path.dirname(path), word.replace('\\', '/'))), root]) == root
-					found.append({'file': os.path.relpath(path, root), 'line': number, 'token': word, 'inside': inside})
+				if not word or word == '~':
+					continue
+				entry = {'file': os.path.relpath(path, root), 'line': number, 'token': word}
+				# - A word that OpenDSS may replace by a value that cannot be known
+				if variables is None and len(word) > 1 and word[0] == '@':
+					found.append(dict(entry, inside=False, reads=None))
+					continue
+				# - The word as written first, then each word that OpenDSS can read in its place. One entry for each word as written.
+				for value in [word] + sorted(_expand(word, variables) - {word}):
+					if value != '~' and _leaves_upload(value):
+						inside = not value.startswith(('/', '\\', '~')) and not re.match(r'^[A-Za-z]:', value) and '\0' not in value and \
+							os.path.commonpath([os.path.realpath(os.path.join(os.path.dirname(path), value.replace('\\', '/'))), root]) == root
+						found.append(dict(entry, inside=inside, **({} if value == word else {'reads': value})))
+						break
 	return found
 
 def _outside_message_file(result, inside, folder):
@@ -1794,8 +2001,13 @@ def _run_worker(job, path, work, timeout, save_dir=None, limits=None, guard=None
 	handle, task_path = tempfile.mkstemp(prefix=job + '_', suffix='.json', dir=work)
 	with os.fdopen(handle, 'w') as f:
 		json.dump({'job': job, 'path': path, 'save_dir': save_dir, 'limits': limits}, f)
-	r = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--worker', task_path], capture_output=True, text=True,
-		timeout=timeout, cwd=os.path.dirname(path))
+	# - A process that runs past the time limit is stopped, and the user is told what usually causes it
+	try:
+		r = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--worker', task_path], capture_output=True, text=True,
+			timeout=timeout, cwd=os.path.dirname(path))
+	except subprocess.TimeoutExpired:
+		raise DssImportError(f'OpenDSS did not finish reading and solving the circuit within {timeout:g} seconds, and it was stopped. Look in the '
+			'file for a redirect or compile that runs a file again, or for a long study such as a yearly or duty run with many steps.')
 	if not os.path.exists(task_path + '.result.json'):
 		raise DssImportError('OpenDSS stopped while reading the circuit. ' + ' '.join((r.stderr.strip().splitlines() or ['No message.'])[-1:]))
 	with open(task_path + '.result.json') as f:
@@ -2290,7 +2502,14 @@ def import_circuit(upload_path, out_path, master_name=None, strict=False, work_d
 		for t in find_outside_tokens(master, folder):
 			if (t['file'], t['line'], t['token']) in named:
 				continue
-			if t['inside']:
+			# - A word that leaves the upload only through a variable. The sentence names the word as written and what OpenDSS reads
+			if 'reads' in t and t['reads'] is None:
+				note('reference', f'{t["file"]} line {t["line"]} names "{t["token"]}", a variable whose values the import cannot follow, and it '
+					'counts as a path outside the upload.')
+			elif 'reads' in t:
+				note('reference', f'{t["file"]} line {t["line"]} names "{t["token"]}", which OpenDSS reads through a variable as the path '
+					f'"{t["reads"]}" outside the upload.')
+			elif t['inside']:
 				note('reference', f'{t["file"]} line {t["line"]} names the path "{t["token"]}", and a path with a ".." segment counts as outside '
 					'the upload.')
 			else:
