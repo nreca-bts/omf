@@ -474,6 +474,10 @@
 				
 			}
 
+			// work() writes solverWarning when REopt stopped a solve before it proved the solution optimal. Show it above the results.
+			if (allOutputData['solverWarning']) {
+				content = '<p class="reportTitle">Solver Warning</p><div class="tightContent"><p>' + allOutputData['solverWarning'] + '</p></div>' + content;
+			}
 			gebi('output').innerHTML = content;
 			$(".firstTab").css('display', 'block');
 			populateTables();
