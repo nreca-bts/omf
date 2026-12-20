@@ -1,7 +1,11 @@
 """Exercise the REopt installer without needing a Julia runtime or network."""
+import os
+import re
 import subprocess
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,7 +61,91 @@ class REoptInstallTests(unittest.TestCase):
     def test_failed_build_does_not_mark_image_installed(self, _):
         with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'julia')):
             self.assertIsNone(reopt_jl.install_reopt_jl())
-        self.assertFalse(self.marker.exists())
+        # The marker records the failure and never names an installed image.
+        self.assertEqual(self.marker.read_text().splitlines()[0], f'{reopt_jl.JULIA_VERSION} sysimage failed')
+
+    @patch.object(reopt_jl, '_ensure_julia_on_path', return_value=True)
+    def test_failed_build_is_not_repeated_until_the_marker_is_deleted(self, _):
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'julia')) as run:
+            self.assertIsNone(reopt_jl.install_reopt_jl())
+            self.assertIsNone(reopt_jl.install_reopt_jl())
+            run.assert_called_once()
+            # Deleting the marker tries the build again.
+            self.marker.unlink()
+            run.side_effect = self.build
+            self.assertIs(reopt_jl.install_reopt_jl(), True)
+            self.assertEqual(run.call_count, 2)
+
+    @patch.object(reopt_jl, '_ensure_julia_on_path', return_value=True)
+    def test_image_is_built_again_when_its_sources_change(self, _):
+        source = self.root / 'REoptSolver' / 'src' / 'REoptSolver.jl'
+        source.parent.mkdir(parents=True)
+        source.write_text('module REoptSolver end')
+        self.image.write_bytes(b'old image')
+        # Older releases wrote a marker without the sources of its image.
+        self.marker.write_text(f'{reopt_jl.JULIA_VERSION} sysimage')
+        with patch.object(subprocess, 'run', side_effect=self.build) as run:
+            self.assertIs(reopt_jl.install_reopt_jl(), True)
+            self.assertIs(reopt_jl.install_reopt_jl(), True)
+            run.assert_called_once()
+            source.write_text('module REoptSolver run() = nothing end')
+            self.assertIs(reopt_jl.install_reopt_jl(), True)
+            self.assertEqual(run.call_count, 2)
+        # CI looks for this exact line in the marker of a complete image.
+        self.assertEqual(self.marker.read_text().splitlines()[0], f'{reopt_jl.JULIA_VERSION} sysimage')
+
+    @patch.object(reopt_jl, '_ensure_julia_on_path', return_value=True)
+    def test_installs_that_start_together_build_the_image_once(self, _):
+        # MicrogridUP starts one REopt process for each microgrid. The others wait for the first build and then use its image.
+        def slow_build(args, *, check):
+            time.sleep(0.5)
+            self.build(args, check=check)
+        with patch.object(subprocess, 'run', side_effect=slow_build) as run:
+            with ThreadPoolExecutor(3) as pool:
+                installed = list(pool.map(lambda _: reopt_jl.install_reopt_jl(), range(3)))
+        self.assertEqual(installed, [True, True, True])
+        run.assert_called_once()
+
+    @unittest.skipIf(os.name == 'nt', 'The stand-in Julia is a shell script.')
+    @patch.object(reopt_jl, '_ensure_julia_on_path', return_value=False)
+    @patch.object(reopt_jl, '_prepend_to_path')
+    def test_never_unpacks_over_another_julia(self, *_):
+        julia = self.root / 'bin' / 'julia'
+        julia.parent.mkdir()
+        julia.write_text('#!/bin/sh\necho "julia version 1.9.4"\n')
+        julia.chmod(0o755)
+        version = subprocess.run
+        def no_download(args, **kwargs):
+            # Only the version check of the Julia already in the folder may run.
+            self.assertEqual(args, [str(julia), '--version'])
+            return version(args, **kwargs)
+        for system in ('Linux', 'Darwin'):
+            with self.subTest(system=system), patch.object(reopt_jl, 'JULIA_CACHE_HOME', str(self.root)), \
+                    patch.object(reopt_jl, '_run_install_commands') as commands, \
+                    patch.object(subprocess, 'run', side_effect=no_download):
+                with self.assertRaisesRegex(RuntimeError, re.escape(f'{self.root} because that folder holds julia version 1.9.4')):
+                    reopt_jl._prepare_julia(system)
+                commands.assert_not_called()
+
+    def test_install_lock_lets_a_folder_that_cannot_be_written_go_on(self):
+        import errno
+        # A read-only file system refuses to create the lock file, and no lock file is there to open
+        for error in (OSError(errno.EROFS, 'Read-only file system'), PermissionError(errno.EACCES, 'Permission denied')):
+            with self.subTest(error=error), patch.object(reopt_jl.os, 'open', side_effect=error):
+                with reopt_jl._install_lock(self.root):
+                    entered = True
+                self.assertTrue(entered)
+        # A lock file that the installing user left is locked read only
+        (self.root / 'install.lock').touch()
+        real_open = os.open
+        def read_only(path, flags, *args):
+            if flags & os.O_CREAT:
+                raise OSError(errno.EROFS, 'Read-only file system')
+            return real_open(path, flags, *args)
+        with patch.object(reopt_jl.os, 'open', side_effect=read_only) as opened:
+            with reopt_jl._install_lock(self.root):
+                pass
+        self.assertEqual([call.args[1] for call in opened.call_args_list], [os.O_RDWR | os.O_CREAT, os.O_RDONLY])
 
     def test_downloads_match_pinned_runtime(self):
         for system, path, suffix in [('Linux', 'linux', 'linux-x86_64.tar.gz'),
