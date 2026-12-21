@@ -350,6 +350,10 @@ def work(modelDir, inputDict):
 				results = json.load(jsonFile)
 		except FileNotFoundError:
 			raise RuntimeError(f"results.json file not found. Output: {output}")
+		# A failed REopt run writes its status "error" and its messages, but no costs, sizes or outage results.
+		# Stop with REopt's own error messages before the results that it did not write are read.
+		if results.get('status') == 'error':
+			raise RuntimeError(f"REopt failed with these errors. {json.dumps(results.get('Messages', {}).get('errors'))}")
 
 		#getting REoptInputs to access default input values more easily 
 		with open(pJoin(modelDir, 'REoptInputs.json')) as jsonFile:
@@ -365,6 +369,20 @@ def work(modelDir, inputDict):
 		outData['solverStatus' + indexString] = results['status']
 		outData['hitTimeout' + indexString] = True if results['status'] == "timed-out" else False
 		outData['solverSeconds' + indexString] = results.get('solver_seconds')
+		# REopt keeps a feasible solution that it did not prove optimal when the microgrid solve or the business as usual solve
+		# stops at its time limit (status "timed-out") or at another solver limit (status "suboptimal"). Store the business as
+		# usual status beside the microgrid status, and add each such solve, with the relative gap REopt reports for it, to the
+		# one warning that the page shows above the results.
+		outData['solverStatusBAU' + indexString] = results.get('status_bau')
+		site = 'the single-site scenario' if indexString == str(outData['numScenarios']) else 'building ' + indexString
+		for suffix, solve in (('', 'microgrid'), ('_bau', 'business as usual')):
+			status = results.get('status' + suffix)
+			if status in ('timed-out', 'suboptimal'):
+				gap = results.get('relative_gap' + suffix)
+				limit = 'the time limit' if status == 'timed-out' else 'a solver limit'
+				detail = f' with a relative gap of {gap:.2%}' if isinstance(gap, (int, float)) else ''
+				outData.setdefault('solverWarning', 'REopt did not prove every solution optimal, so the costs, sizes and savings shown may change with a longer run.')
+				outData['solverWarning'] += f' The {solve} solve of {site} stopped at {limit}{detail}.'
 
 		#resultsSubset = results['outputs']['Scenario']['Site']
 		outData['demandCostBAU' + indexString] = results['ElectricTariff']['lifecycle_demand_cost_after_tax_bau']#['total_demand_cost_bau_us_dollars']

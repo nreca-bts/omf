@@ -1160,9 +1160,10 @@ def insert_wgs84_coordinates(omd, center=(38.92720, -94.95520), spcs_epsg=None, 
 	except:
 		scale = .01
 	pos = tree_layout(graph, fixed=fixed, root=root, length='meters', default_length=short)
-	if not fixed:
+	if not fixed and pos:
 		# - A circuit without any valid coordinates is centered on the point. It is drawn at its lines' lengths, or fitted into the scale
-		#   when force_layout is set or when no line has a length in a known unit.
+		#   when force_layout is set or when no line has a length in a known unit. A feeder without a node has nothing to place, and nothing
+		#   is centered.
 		xs, ys = [p[0] for p in pos.values()], [p[1] for p in pos.values()]
 		mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
 		extent = max(max(xs) - min(xs), max(ys) - min(ys))

@@ -65,6 +65,7 @@ omf/solvers/reopt_jl/testFiles/resultsResilience.json
 omf/solvers/reopt_jl/testFiles/results.json
 omf/solvers/reopt_jl/testFiles/REoptInputs.json
 omf/solvers/reopt_jl/reopt_jl.so
+omf/solvers/reopt_jl/install.lock
 omf/solvers/reopt_jl/julia-1.9.4/*
 instantiated.txt
 .vite/

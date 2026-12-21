@@ -57,8 +57,32 @@ class MicrogridScenarioTests(unittest.TestCase):
         for filename in ('results.json', 'REoptInputs.json', 'resultsResilience.json'):
             self.assertFalse((self.path / filename).exists())
 
-    def report(self, flows, irr, payback, baseline_credit=100, *, equipment=False):
-        """Replay the tariff and pro forma records from a two-year, single-owner study."""
+    def test_failed_solve_reports_the_reopt_error(self):
+        # REoptSolver writes only the status and the messages of a failed solve, and no outage results.
+        failure = {'status': 'error', 'Messages': {'warnings': [], 'has_stacktrace': False, 'errors': [
+            ['REoptSolver', ['REopt reached the time limit without a feasible solution for the proposed design.']]]}}
+        def solve(*args, **kwargs):
+            (self.path / 'results.json').write_text(json.dumps(failure))
+            (self.path / 'REoptInputs.json').write_text('{}')
+        for start in (500, 0):
+            with self.subTest(outage_start_hour=start), patch.object(microgrid.reopt_jl, 'run_reopt_jl', side_effect=solve):
+                with self.assertRaisesRegex(RuntimeError, 'time limit without a feasible solution for the proposed design'):
+                    microgrid.work(self.path, dict(self.options, outage_start_hour=start))
+
+    def test_solutions_not_proven_optimal_are_recorded_and_flagged(self):
+        report, _ = self.report([-100, -845, -839.50], .1, 1, status='suboptimal', relative_gap=.0312,
+                                status_bau='timed-out')
+        self.assertEqual(report['solverStatus1'], 'suboptimal')
+        self.assertEqual(report['solverStatusBAU1'], 'timed-out')
+        self.assertIn('The microgrid solve of the single-site scenario stopped at a solver limit with a relative gap of 3.12%.',
+                      report['solverWarning'])
+        self.assertIn('The business as usual solve of the single-site scenario stopped at the time limit.', report['solverWarning'])
+        optimal, _ = self.report([-100, -845, -839.50], .1, 1, status_bau='optimal')
+        self.assertEqual(optimal['solverStatusBAU1'], 'optimal')
+        self.assertNotIn('solverWarning', optimal)
+
+    def report(self, flows, irr, payback, baseline_credit=100, *, equipment=False, **status):
+        """Replay the tariff and pro forma records from a two-year, single-owner study. Keywords in status replace the solver status fields."""
         from openpyxl import load_workbook
 
         base_bill = 1000 - baseline_credit
@@ -83,6 +107,7 @@ class MicrogridScenarioTests(unittest.TestCase):
             'Site': {'annual_emissions_tonnes_CO2': 1, 'annual_emissions_tonnes_CO2_bau': 1,
                      'annual_emissions_from_fuelburn_tonnes_CO2': 0, 'annual_emissions_from_fuelburn_tonnes_CO2_bau': 0,
                      'annual_onsite_renewable_electricity_kwh': 0, 'onsite_and_grid_renewable_energy_fraction_of_total_load': 0},
+            **status,
         }
         financial = dict(elec_cost_escalation_rate_fraction=0, offtaker_tax_rate_fraction=0,
                          macrs_five_year=[], macrs_seven_year=[])

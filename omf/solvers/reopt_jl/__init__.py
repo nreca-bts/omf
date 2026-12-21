@@ -3,10 +3,12 @@ Install, configure, and run local Julia REopt workflows for OMF optimization mod
 """
 
 import json, time
+import errno, hashlib
 import math
 import os, platform, shutil, tempfile
 import random
 import subprocess
+from contextlib import contextmanager
 from os.path import join as pJoin
 from pathlib import Path
 
@@ -131,6 +133,18 @@ def _prepare_julia(system):
 	"""Put the selected runtime first on PATH and return its version for the install marker."""
 	if _ensure_julia_on_path():
 		return JULIA_VERSION
+	# Linux and macOS unpack the download into JULIA_CACHE_HOME, the folder that OMF_JULIA_HOME can name. Stop if a Julia
+	# of another version is there, so that two versions never mix in one folder. A julia there that prints no version,
+	# such as one from a download that stopped half way, is replaced.
+	julia_executable = pJoin(JULIA_CACHE_HOME, 'bin', _julia_executable_name())
+	if system in ('Darwin', 'Linux') and os.path.isfile(julia_executable):
+		try:
+			found = subprocess.run([julia_executable, '--version'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True).stdout.strip()
+		except OSError:
+			found = ''
+		if found and found != f'julia version {JULIA_VERSION}':
+			raise RuntimeError(f'Julia {JULIA_VERSION} was not installed into {JULIA_CACHE_HOME} because that folder holds {found}. '
+				f'Set OMF_JULIA_HOME to a folder with Julia {JULIA_VERSION} or to an empty folder for the download.')
 	if system == 'Darwin':
 		# Homebrew's current Julia can differ from the version in the manifest.
 		# Use the same per-user cache as Linux and leave system Julia untouched.
@@ -168,39 +182,102 @@ def _prepare_julia(system):
 	return JULIA_VERSION
 
 
+def _sysimage_sources(root):
+	"""Return the marker line that names the sources of a system image built now.
+	It is a SHA-256 digest of the path under root and the bytes of each file that the build reads. These are the REoptSolver
+	project, manifest and Julia files, and the precompile workload with the two test files that it runs."""
+	patterns = ('REoptSolver/Project.toml', 'REoptSolver/Manifest.toml', 'REoptSolver/**/*.jl', 'precompile_reopt.jl',
+		'testFiles/julia_default.json', 'testFiles/loadShape.csv')
+	digest = hashlib.sha256()
+	for name in sorted(path.relative_to(root).as_posix() for pattern in patterns for path in root.glob(pattern)):
+		digest.update(name.encode() + b'\0' + hashlib.sha256((root / name).read_bytes()).digest())
+	return 'sources ' + digest.hexdigest()
+
+@contextmanager
+def _install_lock(root):
+	"""Let one process at a time install Julia and REopt for the package folder root. The others wait here for their turn.
+	The lock is on the file root/install.lock, and the operating system drops it when its process ends, even after a crash,
+	so a file left behind never blocks a later install. Linux and macOS use flock. Windows locks the first byte of the file
+	with msvcrt.locking, whose LK_LOCK mode gives up with EDEADLOCK after ten tries a second apart, so it is called again."""
+	try:
+		fd = os.open(root / 'install.lock', os.O_RDWR | os.O_CREAT)
+	except OSError:
+		# A package folder that cannot be written, by this user or because its file system is read only, still has the file that the
+		# installing user left there, and it is locked read only. Where no such file is, nothing can be installed here and there is no
+		# install of another user to wait for, so there is no lock.
+		try:
+			fd = os.open(root / 'install.lock', os.O_RDONLY)
+		except OSError:
+			yield
+			return
+	try:
+		if platform.system() == 'Windows':
+			import msvcrt
+			while True:
+				try:
+					msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+					break
+				except OSError as e:
+					if e.errno != errno.EDEADLOCK:
+						raise
+			try:
+				yield
+			finally:
+				msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+		else:
+			import fcntl
+			fcntl.flock(fd, fcntl.LOCK_EX)
+			yield
+	finally:
+		os.close(fd)
+
 def install_reopt_jl(system: str = platform.system(), build_sysimage=True):
 	"""Return True for an installed image, False for package-only mode, or None on failure."""
 	root = Path(thisDir)
 	marker = root / 'instantiated.txt'
 	image = root / 'reopt_jl.so'
 	try:
-		version = _prepare_julia(system)
-		installed = marker.read_text().strip() if marker.is_file() else ''
-		# Older releases wrote an empty marker, and a package-only install can leave
-		# an unrelated image behind. Only use an image built for this runtime.
-		if installed == f'{version} sysimage' and image.is_file() and image.stat().st_size:
-			return build_sysimage
-		if not build_sysimage and installed == f'{version} packages':
-			return False
+		# MicrogridUP starts one REopt process for each microgrid. Only one of them downloads Julia or builds at a time.
+		# A process that waited reads the marker that the one before it wrote, and skips what that one installed.
+		with _install_lock(root):
+			version = _prepare_julia(system)
+			installed = marker.read_text().strip() if marker.is_file() else ''
+			# Older releases wrote an empty marker, and a package-only install can leave
+			# an unrelated image behind. Only use an image built for this runtime.
+			# The marker's second line names the sources the image was built from, so a change of them builds it again.
+			sources = _sysimage_sources(root)
+			if installed == f'{version} sysimage\n{sources}' and image.is_file() and image.stat().st_size:
+				return build_sysimage
+			if not build_sysimage and installed == f'{version} packages':
+				return False
+			# A build that failed for this runtime and these sources is not tried again on every run. REopt runs without the image.
+			if build_sysimage and installed == f'{version} sysimage failed\n{sources}':
+				print(f'The REopt system image failed to build before, so REopt runs without it. Delete {marker} to try the build again.')
+				return None
 
-		command = ['julia', '--startup-file=no', f'--project={root / "REoptSolver"}']
-		if build_sysimage:
-			# PackageCompiler runs its own Pkg.precompile() with --pkgimages=no.
-			# Avoid a separate native compilation of the whole project beforehand.
-			subprocess.run(command + ['--pkgimages=no', '-e', """
-				import Pkg
-				Pkg.instantiate(; allow_autoprecomp=false)
-				using PackageCompiler
-				PackageCompiler.create_sysimage(["REoptSolver"]; sysimage_path=ARGS[1],
-					precompile_execution_file=ARGS[2], cpu_target="generic")
-			""", str(image), str(root / 'precompile_reopt.jl')], check=True)
-			if not image.is_file() or not image.stat().st_size:
-				raise RuntimeError('PackageCompiler did not produce reopt_jl.so')
-			marker.write_text(f'{version} sysimage')
-		else:
-			subprocess.run(command + ['-e', 'import Pkg; Pkg.instantiate(); import REoptSolver'], check=True)
-			marker.write_text(f'{version} packages')
-		return build_sysimage
+			command = ['julia', '--startup-file=no', f'--project={root / "REoptSolver"}']
+			if build_sysimage:
+				try:
+					# PackageCompiler runs its own Pkg.precompile() with --pkgimages=no.
+					# Avoid a separate native compilation of the whole project beforehand.
+					subprocess.run(command + ['--pkgimages=no', '-e', """
+						import Pkg
+						Pkg.instantiate(; allow_autoprecomp=false)
+						using PackageCompiler
+						PackageCompiler.create_sysimage(["REoptSolver"]; sysimage_path=ARGS[1],
+							precompile_execution_file=ARGS[2], cpu_target="generic")
+					""", str(image), str(root / 'precompile_reopt.jl')], check=True)
+					if not image.is_file() or not image.stat().st_size:
+						raise RuntimeError('PackageCompiler did not produce reopt_jl.so')
+				except (subprocess.CalledProcessError, RuntimeError):
+					# Record the failed build in the marker, so that later runs go straight to running without the image.
+					marker.write_text(f'{version} sysimage failed\n{sources}')
+					raise
+				marker.write_text(f'{version} sysimage\n{sources}')
+			else:
+				subprocess.run(command + ['-e', 'import Pkg; Pkg.instantiate(); import REoptSolver'], check=True)
+				marker.write_text(f'{version} packages')
+			return build_sysimage
 
 	except (ImportError, OSError, SystemError) as e:
 		if build_sysimage:
