@@ -666,6 +666,57 @@ def _testCircuit(tree, feeder):
     return withDer
 
 
+def _testSources():
+    ''' The source of an OpenDSS circuit. OpenDSS makes a Vsource named source with every circuit, and a circuit may leave it
+	connected to nothing and take its power from another Vsource, whose bus is then the source, while two such Vsources on
+	two buses are an error that names them. '''
+    def circuit(*sources, parts=('sub',), extra=()):
+        # A line from each part's bus to its load, and the Vsources given as (command, name, bus, properties).
+        return [{'!CMD': 'new', 'object': 'circuit.w'}] + [{'!CMD': cmd, 'object': f'vsource.{name}', 'basekv': '2.4', 'bus1': f'{bus}.1.2.3', **more} for cmd, name, bus, more in sources] + [
+            ob for part in parts for ob in ({'!CMD': 'new', 'object': f'line.{part}_line', 'phases': '3', 'bus1': f'{part}_bus.1.2.3', 'bus2': f'{part}_end.1.2.3', 'length': '1', 'units': 'kft'},
+                {'!CMD': 'new', 'object': f'load.{part}_load', 'bus1': f'{part}_end.1.2.3', 'phases': '3', 'kv': '2.4', 'kw': '100'})] + list(extra)
+    read = lambda *sources, **kwargs: model.Feeder(circuit(*sources, **kwargs), [])
+    # The own source alone, moved to its bus by an edit, needs nothing, and neither does one that has another Vsource beside it.
+    own = read(('edit', 'source', 'sub_bus', {}))
+    assert (own.source, own.otherSource, list(own.loads)) == ('sub_bus', None, ['sub_load']) and read(('edit', 'source', 'sub_bus', {}), ('new', 'far', 'far_bus', {})).source == 'sub_bus'
+    # One other Vsource, by its bus, in the circuit's spelling, also when a disabled one, one connected to nothing or one on
+    # the same bus is beside it, and when an edit gives it its bus.
+    one = read(('new', 'Sub', 'sub_bus', {}))
+    assert (one.source, one.otherSource, list(one.loads)) == ('sub_bus', ('Sub', 'sourcebus'), ['sub_load']), (one.source, one.otherSource)
+    for more in (('new', 'off', 'sub_end', {'enabled': 'no'}), ('new', 'far', 'far_bus', {})):
+        assert read(('new', 'sub', 'sub_bus', {}), more).otherSource == ('sub', 'sourcebus')
+    assert read(('new', 'sub', 'sub_bus', {}), ('new', 'spare', 'sub_end', {}), extra=[{'!CMD': 'disable', 'object': 'vsource.spare'}]).otherSource == ('sub', 'sourcebus')
+    assert read(('new', 'sub', 'sub_bus', {}), ('new', 'twin', 'sub_bus', {})).otherSource == ('sub and twin', 'sourcebus')
+    assert read(('new', 'sub', 'far_bus', {}), ('edit', 'sub', 'sub_bus', {})).source == 'sub_bus'
+    # Two on two buses are an error, and with none connected the error is the one for a source connected to nothing.
+    _raises('The circuit has 2 sources, the Vsources sub at sub_bus and sub2 at sub2_bus, and the model handles a circuit with one source', read, ('new', 'sub', 'sub_bus', {}), ('new', 'sub2', 'sub2_bus', {}),
+        parts=('sub', 'sub2'))
+    _raises(['The circuit\'s source bus "sourcebus"', 'is connected to no line or transformer'], read, ('new', 'far', 'far_bus', {}))
+
+
+def _testSourceRun(workDir):
+    ''' A full run of a circuit that takes its power from another Vsource than OpenDSS's own gives the results of the same
+	circuit with its own source there, the tie check, the fault studies, the maps and the upgraded circuit file among them,
+	and its log names the source it took. The voltage bases leave out the unconnected source's, whose bus is not reported. '''
+    results = {}
+    for name, sources in (('own', [{'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '12.47', 'bus1': 'src.1.2.3'}]), ('other', [{'!CMD': 'new', 'object': 'vsource.sub', 'basekv': '12.47', 'bus1': 'src.1.2.3'}])):
+        loc = _prepared(f' with its {name} source', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
+        os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+        tie = {**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}
+        tree = [{'!CMD': 'clear'}, {'!CMD': 'new', 'object': 'circuit.small'}] + sources + copy.deepcopy(SMALL_TREE[1:]) + [tie, {'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}]
+        dss = workDir / 'source.dss'
+        dssConvert.treeToDss(tree, str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'})
+        results[name] = (data, _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (own, ownMethods, ownWarnings, _), (other, methods, warnings, written) = results['own'], results['other']
+    assert all(own[key] == other[key] for key in ('reliabilityMetrics', 'expectedCosts', 'summary', 'outages', 'zoneTable', 'statistics', 'maps')) and warnings == ownWarnings, warnings
+    said = ' Its source is the Vsource sub at src, since OpenDSS\'s own source sits at sourcebus, which no line or transformer connects to.'
+    assert methods[0].endswith(said) and [line.replace(said, '') for line in methods] == ownMethods and 'vsource.sub' in written
+
+
 def _testGridlabd():
     ''' A GridLAB-D feeder with fuses, a recloser and a sectionalizer is read straight from its tree: a fault below a line
 	fuse takes out that fuse's loads for the repair, after a blink of the zone of the reclosing device above it; a meter is not a load; a load's phases are the letters of its phases
@@ -6725,6 +6776,9 @@ class PartTests(unittest.TestCase):
     def test_circuit(self):
         withDer()
 
+    def test_sources(self):
+        _testSources()
+
     def test_gridlabd(self):
         _testGridlabd()
 
@@ -6803,6 +6857,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_removed_files(self):
         _testRemovedFiles()
+
+    def test_source_run(self):
+        _testSourceRun(workDir())
 
     def test_storage(self):
         _testStorage(workDir())

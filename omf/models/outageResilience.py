@@ -1238,6 +1238,9 @@ class Circuit:
 		# Meter name -> vertex (GridLAB-D meters and triplex meters; OpenDSS has no per-customer meter object).
 		self.meters = {}
 		self.source = None
+		# The Vsource an OpenDSS circuit's source bus comes from when its own source, OpenDSS's Vsource named source, is
+		# connected to nothing, as (the name, the bus of the unconnected one), else None (readOpenDss).
+		self.otherSource = None
 		self.warnings = []
 
 def _undergroundByName(linecode, name):
@@ -1294,8 +1297,11 @@ def readOpenDss(tree):
 	''' The Circuit in an OpenDSS tree (the list of dicts omf.solvers.opendss.dssConvert makes). Errors: an element defined
 	twice in one class (OpenDSS refuses that too), a line whose length is not a number, a line with a length and no unit
 	that cannot take one from the other lines of its line code, a load that names a loadshape the circuit lacks, or whose
-	shape reads a file or has no values, a load whose phases is not a whole number from 1 up, and a source bus (the
-	Vsource's, else the circuit's bus1) that is connected to nothing. Names repeated across classes are fine. A load without
+	shape reads a file or has no values, a load whose phases is not a whole number from 1 up, and a source bus that is
+	connected to nothing. The source bus is that of the Vsource named source, which OpenDSS makes with every circuit, else the
+	circuit's bus1. When no line or transformer touches it and the circuit's other enabled Vsources that touch one share one
+	bus, that bus is the source, since no other can feed the circuit (Circuit.otherSource). Such Vsources on several buses are
+	an error, since the model traces a circuit from one source. Names repeated across classes are fine. A load without
 	phases= has 3, as in OpenDSS. A load with negative kW is generation, and the warnings name it.
 	A line's length unit is its own, else its line code's ("none" is not one). A line with no unit, or with no length, is read
 	by three rules, with a warning for each, and the uploaded circuit is never changed.
@@ -1329,6 +1335,8 @@ def readOpenDss(tree):
 		if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower().startswith('line.') and str(ob.get('units', '')).lower() in UNITS_TO_FEET and ob.get('linecode'):
 			codeUnits[str(ob['linecode']).lower()].add(str(ob['units']).lower())
 	linecodeUnits, shapes, sourceBus, circuitBus = {}, {}, None, 'sourcebus'
+	# Every other Vsource's properties by name, its edits merged into them.
+	otherSources = {}
 	# The lines read by the rules for no unit or no length, the transformers RegControls work, and the loads.
 	badLengths, unitless, borrowed, jumpers, regulated, loads = [], [], [], [], set(), []
 	for ob, source in zip(objects, sources):
@@ -1342,6 +1350,10 @@ def readOpenDss(tree):
 		typ, name = full.split('.', 1)
 		if typ == 'vsource' and name == 'source' and 'bus1' in ob:
 			sourceBus = ob['bus1']
+		elif typ == 'vsource' and name != 'source':
+			otherSources[name] = {'label': str(ob['object']).strip('"').split('.', 1)[1], **otherSources.get(name, {}), **ob}
+			if cmd in ('disable', 'open'):
+				otherSources[name]['enabled'] = 'false'
 		if cmd != 'new':
 			continue
 		label = str(ob.get('object', '')).strip('"').split('.', 1)[1]
@@ -1454,6 +1466,14 @@ def readOpenDss(tree):
 	circuit.source = _vertex(sourceBus or circuitBus)
 	connected = {v for el in circuit.elements for v in el['vertices']}
 	if circuit.source not in connected and circuit.elements:
+		others = [(ob['label'], _vertex(ob['bus1'])) for ob in otherSources.values() if 'bus1' in ob and not _falsy(ob.get('enabled', 'true')) and _vertex(ob['bus1']) in connected]
+		if len({bus for _, bus in others}) == 1:
+			circuit.otherSource = (_inWords(label for label, _ in others), circuit.source)
+			circuit.source = others[0][1]
+			return circuit
+		if others:
+			raise Exception(f'The circuit has {len(others)} sources, the Vsources {_inWords(f"{label} at {bus}" for label, bus in others)}, and the model handles a circuit with one source, so '
+				'it cannot trace this one. Study the part each source feeds as a circuit of its own, with one Vsource.')
 		raise Exception(f'The circuit\'s source bus "{circuit.source}" (the bus of its Vsource, or of the circuit object) is connected to no line or transformer, so '
 			'the model cannot tell where power comes from. Connect the Vsource to the bus at the feeder head.')
 	return circuit
@@ -1624,7 +1644,7 @@ class Feeder:
 		# A tree is described by its format first: an OpenDSS tree is a list, a GridLAB-D tree a dict.
 		if not isinstance(circuit, Circuit):
 			circuit = readGridlabd(circuit) if isinstance(circuit, dict) else readOpenDss(circuit)
-		self.tree, self.kind, self.source = circuit.tree, circuit.kind, circuit.source
+		self.tree, self.kind, self.source, self.otherSource = circuit.tree, circuit.kind, circuit.source, circuit.otherSource
 		self.warnings = warnings if warnings is not None else []
 		self.warnings.extend(circuit.warnings)
 		self.serviceTransformerKv = serviceTransformerKv
@@ -5816,6 +5836,9 @@ class PowerFlowExtent(ZoneExtent):
 		self.baseLoading = self.loading(capacity)
 		# The energized buses with a voltage base, and how far each sits below the range's bottom or above its top.
 		buses = self.busVoltages(volts)
+		if self.feeder.otherSource is not None:
+			# The bus of a source connected to nothing is no part of the circuit, and its voltage base may be another bus's.
+			buses = buses.drop(index=self.feeder.otherSource[1], errors='ignore')
 		buses = buses[(buses['base'] > 0) & (buses['puMax'] >= 0.05)]
 		low, high = CIRCUIT_VOLTAGE_RANGE
 		below, above = (low - buses['pu']).clip(lower=0.0), (buses['puMax'] - high).clip(lower=0.0)
@@ -10644,7 +10667,9 @@ def work(modelDir, inputDict):
 			'the generator options the model generates.')
 	if kind == 'dss':
 		dssConvert.treeToDss(tree, str(runtimeDir / 'circuit.dss'))
-	methods.append(f'Circuit: {feederName} ({"OpenDSS" if kind == "dss" else "GridLAB-D"}), {len(feeder.loads)} loads, {len(feeder.elements)} lines and transformers.')
+	methods.append(f'Circuit: {feederName} ({"OpenDSS" if kind == "dss" else "GridLAB-D"}), {len(feeder.loads)} loads, {len(feeder.elements)} lines and transformers.'
+		+ (f' Its source is the Vsource {feeder.otherSource[0]} at {feeder.source}, since OpenDSS\'s own source sits at {feeder.otherSource[1]}, which no line or transformer connects to.'
+		if feeder.otherSource is not None else ''))
 	if circuitCheck is not None:
 		raised = circuitCheck['raised']
 		raisedWords = (f', with OpenDSS\'s limits raised to {raised["maxiterations"]} iterations and {raised["maxcontroliter"]} control rounds, since it does not converge at its own'
