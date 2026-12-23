@@ -666,6 +666,97 @@ def _testCircuit(tree, feeder):
     return withDer
 
 
+def _openDssAgrees(workDir, *commands):
+    ''' Read a small circuit with these commands after its definitions, as omf imports it, and check the model's view against
+	OpenDSS's own solution, the loads in service with their kW and the first bus of l_d while it is in service. The source
+	feeds bus b, which feeds load_b, l_c to load_c and l_d to load_d. Returns the Feeder. '''
+    dss = Path(workDir, 'commands.dss')
+    dss.write_text('\n'.join(['clear', 'new object=circuit.s bus1=src.1.2.3 basekv=12.47 phases=3', 'new object=linecode.oh nphases=3 r1=0.3 x1=0.4 units=mi',
+        *(f'new object=line.l_{name} bus1={a}.1.2.3 bus2={name}.1.2.3 phases=3 linecode=oh length=1 units=kft' for name, a in (('b', 'src'), ('c', 'b'), ('d', 'b'))),
+        *(f'new object=load.load_{name} bus1={name}.1.2.3 phases=3 kv=12.47 kw=10' for name in 'bcd'), *commands, 'set voltagebases=[12.47 4.16 0.208]', 'calcvoltagebases', 'solve']) + '\n')
+    omd = Path(workDir, 'commands.omd')
+    dssConvert.dssToOmd(str(dss), str(omd))
+    tree = model.readCircuit(omd)[0]
+    feeder = model.Feeder(tree, [])
+    volts, _ = model.PowerFlowExtent(feeder, workDir).run(tree, 'commands_solved')
+    live = {bus for bus, row in model.PowerFlowExtent.busVoltages(volts).iterrows() if row['pu'] > 0.5}
+    engine, served = opendss.dss, {}
+    for name in engine.Loads.AllNames():
+        engine.Circuit.SetActiveElement(f'load.{name}')
+        if engine.CktElement.Enabled() and not engine.CktElement.IsOpen(1, 0) and engine.CktElement.BusNames()[0].split('.')[0].lower() in live:
+            engine.Loads.Name(name)
+            served[name.lower()] = round(engine.Loads.kW(), 6)
+    assert {name: load['kw'] for name, load in feeder.loads.items()} == served, (commands, {name: load['kw'] for name, load in feeder.loads.items()}, served)
+    engine.Circuit.SetActiveElement('line.l_d')
+    if 'line.l_d' in feeder.up:
+        assert feeder.up['line.l_d'] == engine.CktElement.BusNames()[0].split('.')[0].lower(), (commands, feeder.up['line.l_d'], engine.CktElement.BusNames())
+    return feeder
+
+
+def _testCommands(workDir):
+    ''' The commands after an object's definition, each read as OpenDSS solves it (_openDssAgrees), and the ones the model does
+	not follow, which are errors or warnings. '''
+    agrees = lambda *commands: _openDssAgrees(workDir, *commands)
+    everyone, without = {'load_b': 10.0, 'load_c': 10.0, 'load_d': 10.0}, {'load_b': 10.0, 'load_c': 10.0}
+    kw = lambda *commands: {name: load['kw'] for name, load in agrees(*commands).loads.items()}
+    assert kw() == everyone
+    # A line moved by an edit, by a property's full name and by a continued edit.
+    for moved in (('edit line.l_d bus1=c.1.2.3',), ('edit object=line.l_d bus1=c.1.2.3',), ('line.l_d.bus1=c.1.2.3',), ('edit line.l_d length=2', 'more bus1=c.1.2.3')):
+        assert agrees(*moved).up['line.l_d'] == 'c', moved
+    # A line taken out of service, back in service, and the last command winning. An open terminal stays open through an edit,
+    # a disable and an enable, and a close closes its own terminal alone.
+    for out in (('edit line.l_d enabled=no',), ('edit line.l_d enab=n',), ('line.l_d.enabled=no',), ('disable line.l_d',), ('open line.l_d 1',), ('open line.l_d',), ('open line.l_d 2',), ('open line.l_d 1', 'close line.l_d 2'),
+            ('open line.l_d 1', 'edit line.l_d enabled=yes'), ('open line.l_d 1', 'disable line.l_d', 'enable line.l_d'), ('enable line.l_d', 'disable line.l_d')):
+        assert kw(*out) == without and agrees(*out).normallyOpen == {'line.l_d'}, out
+    for back in (('disable line.l_d', 'enable line.l_d'), ('edit line.l_d enabled=no', 'edit line.l_d enabled=yes'), ('open line.l_d 1', 'close line.l_d 1'), ('open line.l_d 1 2', 'close line.l_d 1')):
+        assert kw(*back) == everyone, back
+    # Loads, whose kW and bus an edit changes and which a disable takes out, with a warning. So does an open, which is read here
+    # without a solve, since OpenDSS's own solution of a load with an open terminal is not a number in some runs.
+    assert kw('edit load.load_d kw=99') == {**everyone, 'load_d': 99.0} and agrees('edit load.load_d bus1=c.1.2.3').loads['load_d']['vertex'] == 'c'
+    for off in ('disable load.load_d', 'edit load.load_d enabled=no'):
+        assert kw(off) == without
+        assert '1 load is disabled or open in the circuit and is left out, as OpenDSS leaves it out: load_d.' in agrees(off).warnings
+    opened = model.Feeder(copy.deepcopy(SMALL_TREE) + [{'!CMD': 'open', 'object': 'load.load_out', 'term': '1'}], [])
+    assert sorted(opened.loads) == ['load_crit', 'load_deep', 'load_soft'] and any('left out, as OpenDSS leaves it out: load_out.' in w for w in opened.warnings)
+    # omf's importer writes a disabled line as enabled and then disables it by an edit, here one that would close a loop, which
+    # so is a tie. OpenDSS passes over a change of an object the circuit does not have.
+    loop = agrees('new object=line.l_tie bus1=c.1.2.3 bus2=d.1.2.3 phases=3 linecode=oh length=1 units=kft enabled=yes', 'edit object=line.l_tie enabled=no')
+    assert [tie['element'] for tie in loop.existingTies()] == ['line.l_tie'] and kw('disable line.none', 'edit line.none bus1=c') == everyone
+    # A transformer's windings, written one by one, give its buses and voltages, so it is a service transformer.
+    wound = agrees('new object=transformer.t1 phases=3 windings=2 wdg=1 bus=c.1.2.3 kv=12.47 kva=50 wdg=2 bus=t.1.2.3 kv=0.208 kva=50', 'new object=load.load_t bus1=t.1.2.3 phases=3 kv=0.208 kw=5')
+    assert wound.elements['transformer.t1']['kvs'] == [12.47, 0.208] and wound.componentType('transformer.t1') == 'service_transformer' and wound.devices['transformer.t1'] == 'fuse'
+    assert agrees('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 4.16] kvas=[50 50]', 'edit transformer.t1 wdg=1 bus=d.1.2.3').up['transformer.t1'] == 'd'
+    # Devices and controls that are off do nothing, whether their definition or a later command says so.
+    relay = 'new object=relay.r1 monitoredobj=line.l_d monitoredterm=1 phasetrip=100'
+    assert agrees(relay).ownDevices == {'line.l_d': 'breaker'} and agrees(relay + ' enabled=no').ownDevices == agrees(relay, 'disable relay.r1').ownDevices == {}
+    assert agrees(relay, 'edit relay.r1 monitoredobj=line.l_c').ownDevices == {'line.l_c': 'breaker'}
+    regulator = ('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 12.47] kvas=[500 500]', 'new object=regcontrol.g1 transformer=t1 winding=2 vreg=120 ptratio=60 band=2')
+    assert agrees(*regulator).componentType('transformer.t1') == 'voltage_regulator' and agrees(*regulator, 'disable regcontrol.g1').componentType('transformer.t1') == 'substation_transformer'
+    generator = 'new object=generator.g1 bus1=c.1.2.3 phases=3 kv=12.47 kw=5'
+    assert len(agrees(generator).der) == 1 and agrees(generator, 'disable generator.g1').der == [] and agrees(generator, 'edit generator.g1 bus1=d.1.2.3').der[0]['vertex'] == 'd'
+    # A line keeps the unit its line code had when it was given the code, and a load shape's edit reaches the loads that name it.
+    coded = ('new object=line.l_e bus1=b.1.2.3 bus2=e.1.2.3 phases=3 linecode=oh length=2', 'edit linecode.oh units=km')
+    assert agrees(*coded).lengthFeet('line.l_e') == 2 * 5280.0
+    shaped = agrees('new object=loadshape.s1 npts=2 interval=12 mult=[1 1]', 'edit load.load_d yearly=s1', 'edit loadshape.s1 mult=[1 3]')
+    assert (shaped.loads['load_d']['avg_kw'], shaped.loads['load_d']['peak_kw'], shaped.loads['load_c']['avg_kw']) == (20.0, 30.0, 10.0)
+    # An edit that moves the circuit's own Vsource by its full name, and another that disables it.
+    assert agrees('vsource.source.bus1=src.1.2.3').source == 'src' and agrees('new object=vsource.v2 bus1=src.1.2.3 basekv=12.47', 'disable vsource.v2').otherSource is None
+    # What the model does not follow. A command it cannot apply is an error, and one that leaves its kW apart from OpenDSS's, or
+    # opens a line on some phases alone, a warning. omf's importer takes no batchedit, so its rows come from a tree.
+    read = lambda *rows: model.Feeder(copy.deepcopy(SMALL_TREE) + list(rows), [])
+    for command in ('batchedit', 'reconductor'):
+        _raises(f'The circuit has 1 command(s) that change its objects in a way the model does not follow ({command})', read, {'!CMD': command, 'line1': 'l_main', 'line2': 'l_in', 'linecode': 'oh_3p'})
+    said = lambda words, *rows: [w for w in read(*rows).warnings if words in w]
+    assert len(said('sets a load multiplier of 2 (set loadmult)', {'!CMD': 'set', 'loadmult': '2'})) == 1 and not said('load multiplier', {'!CMD': 'set', 'loadmult': '2'}, {'!CMD': 'set', 'loadmult': '1'})
+    assert len(said('allocates its loads (allocateloads)', {'!CMD': 'allocateloads'})) == 1
+    for key in ('kva', 'xfkva', 'kwh'):
+        assert len(said('does not read (load_out), so it keeps the kw they had', {'!CMD': 'edit', 'object': 'load.load_out', key: '50'})) == 1
+    assert not said('does not read', {'!CMD': 'edit', 'object': 'load.load_out', 'kw': '5', 'kva': '50'})
+    one = {'!CMD': 'open', 'object': 'line.l_in', 'term': '1', 'cond': '2'}
+    assert len(said('opens some conductors of line.l_in alone', one)) == 1 and not said('some conductors', *({**one, 'cond': str(k)} for k in (1, 2, 3)))
+    assert not [w for w in read().warnings if 'does not' in w or 'loadmult' in w]
+
+
 def _testSources():
     ''' The source of an OpenDSS circuit. OpenDSS makes a Vsource named source with every circuit, and a circuit may leave it
 	connected to nothing and take its power from another Vsource, whose bus is then the source, while two such Vsources on
@@ -692,6 +783,39 @@ def _testSources():
     _raises('The circuit has 2 sources, the Vsources sub at sub_bus and sub2 at sub2_bus, and the model handles a circuit with one source', read, ('new', 'sub', 'sub_bus', {}), ('new', 'sub2', 'sub2_bus', {}),
         parts=('sub', 'sub2'))
     _raises(['The circuit\'s source bus "sourcebus"', 'is connected to no line or transformer'], read, ('new', 'far', 'far_bus', {}))
+
+
+def _testCommandRun(workDir):
+    ''' A full run of a circuit whose tie, line code and load are set by commands after their definitions gives the results of
+	the same circuit with them in the definitions. The tie, which a command disables, closes in the tie check and in the
+	second fault study, and the undergrounding of a span whose line code a command sets goes after that command. '''
+    cable = [{'!CMD': 'new', 'object': 'linecode.ug_3p', 'nphases': '3', 'r1': '0.2', 'x1': '0.2', 'units': 'mi'}, {'!CMD': 'new', 'object': 'linecode.other', 'nphases': '3', 'r1': '9', 'x1': '9', 'units': 'mi'}]
+    results = {}
+    for name in ('definitions', 'commands'):
+        later = name == 'commands'
+        tree = copy.deepcopy(SMALL_TREE)
+        at = next(i for i, ob in enumerate(tree) if ob['object'].startswith('line.'))
+        span, load = (next(ob for ob in tree if ob['object'] == full) for full in ('line.l_in', 'load.load_deep'))
+        tie = {**tree[at], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'yes' if later else 'no'}
+        if later:
+            span['linecode'], load['kw'] = 'other', '77'
+        tree = [{'!CMD': 'clear'}] + tree[:at] + cable + tree[at:] + [{**tree[at], 'object': 'line.l_cable', 'bus1': 'b1', 'bus2': 'b5', 'linecode': 'ug_3p'}, tie] + ([
+            {'!CMD': 'disable', 'object': 'line.tie_own'}, {'!CMD': 'edit', 'object': 'line.l_in', 'linecode': 'oh_3p'}, {'!CMD': 'edit', 'object': 'load.load_deep', 'kw': '10'}] if later else [])
+        loc = _prepared(f' with {name}', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,underground,b2,b3,\n'})
+        os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+        dss = workDir / 'commandrun.dss'
+        dssConvert.treeToDss(tree + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'})
+        results[name] = (data, _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (own, ownMethods, ownWarnings, _), (later, methods, warnings, written) = results['definitions'], results['commands']
+    assert all(own[key] == later[key] for key in ('reliabilityMetrics', 'expectedCosts', 'summary', 'outages', 'zoneTable', 'statistics', 'upgrades')) and methods == ownMethods and warnings == ownWarnings, (warnings, ownWarnings)
+    # The tie restores load_deep, so it closes in both, and the second study solves the circuit with it closed.
+    assert next(o for o in later['outages'] if o['outage_id'] == '1')['results']['Existing circuit']['customer_minutes'] < 3 * 300 and any('tie_own from src to b4 closed with' in line for line in methods)
+    codes = [line for line in written.splitlines() if 'line.l_in' in line and 'linecode=' in line]
+    assert [line.split('linecode=')[1].split()[0] for line in codes] == ['other', 'oh_3p', 'ug_3p'], codes
 
 
 def _testSourceRun(workDir):
@@ -6783,6 +6907,9 @@ class PartTests(unittest.TestCase):
     def test_circuit(self):
         withDer()
 
+    def test_commands(self):
+        _testCommands(workDir())
+
     def test_sources(self):
         _testSources()
 
@@ -6864,6 +6991,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_removed_files(self):
         _testRemovedFiles()
+
+    def test_command_run(self):
+        _testCommandRun(workDir())
 
     def test_source_run(self):
         _testSourceRun(workDir())

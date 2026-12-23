@@ -1293,6 +1293,131 @@ def _jumperOhms(ob):
 		return None
 	return abs(_float(ob.get('length'), 1.0)) * max(abs(complex(values['r1'], values['x1'])), abs(complex(values['r0'], values['x0'])))
 
+# An OpenDSS command that sets a property by its full name, as "line.l1.enabled=no".
+DSS_ASSIGNMENT = re.compile(r'^([a-z]\w*)\.([^.=\s]+)\.([^.=\s]+)=(.*)$')
+# The commands that change a circuit's objects and that the model does not follow (_applyCommands).
+UNREAD_COMMANDS = ('batchedit', 'reconductor')
+# The commands that continue the one before them, as "~" does.
+DSS_CONTINUATIONS = ('~', 'm', 'more')
+# The properties of a load that change its kW in OpenDSS and that the model does not read.
+UNREAD_LOAD_PROPERTIES = ('kva', 'xfkva', 'kwh')
+
+def _objectName(ob):
+	''' The full name of the object a command of an OpenDSS tree names, in lower case. '''
+	return str(ob.get('object', '')).lower().strip('"')
+
+def _dssChange(ob):
+	''' What a command of an OpenDSS tree sets on an object defined before it, as (the object's full name, {property: value}),
+	from an edit, an enable or disable or a property set by its full name (DSS_ASSIGNMENT), or None for any other command.
+	"bus" of anything but a winding is its bus1, and OpenDSS takes the first letters of "enabled" for it. An edit of the
+	model's own (the key !model) is none, since the model knows what it wrote. '''
+	cmd, assignment = ob['!CMD'], DSS_ASSIGNMENT.match(ob['!CMD'])
+	if '!model' in ob:
+		return None
+	changes = {key: value for key, value in ob.items() if key != 'object' and not key.startswith('!')}
+	if assignment:
+		full, changes = f'{assignment[1]}.{assignment[2]}', {assignment[3]: assignment[4], **changes}
+	elif cmd == 'edit':
+		full = _objectName(ob)
+	elif cmd in ('enable', 'disable'):
+		full, changes = _objectName(ob), {'enabled': 'yes' if cmd == 'enable' else 'no'}
+	else:
+		return None
+	return full, {'enabled' if len(key) > 1 and 'enabled'.startswith(key) else 'bus1' if key == 'bus' and not full.startswith('transformer.') else key: value for key, value in changes.items()}
+
+def _applyCommands(objects):
+	''' Apply the commands of an OpenDSS circuit that change an object after its definition to the definition, in the order of
+	the file, as OpenDSS does, so that readOpenDss reads each object as OpenDSS leaves it. objects are the tree's rows with
+	their continuation lines joined, and the rows of new objects are changed in place. Returns ({full name: the object's
+	row}, the full names of the objects a terminal of which is open at the end, the warnings).
+	- An edit, an enable, a disable and a property set by its full name (_dssChange) set the object's properties, the last
+	  one winning. A winding's bus and kv go into the transformer's buses and kvs. OpenDSS passes over a change of an object
+	  the circuit does not define, and so does the model.
+	- An open opens a terminal, its first without one, and a close closes that terminal alone. An object that is disabled and
+	  enabled again keeps its open terminals.
+	- A line takes its line code's units when it is given the code, so a later change of the code leaves the line as it is.
+	A command that changes objects and that the model does not follow (UNREAD_COMMANDS) is an error that names it. An open
+	of some conductors, which the model takes as an open of them all, a load multiplier, an allocation of the loads and an
+	edit of a load's kW through a property the model does not read (UNREAD_LOAD_PROPERTIES) get a warning. '''
+	unread = [ob['!CMD'] for ob in objects if ob['!CMD'] in UNREAD_COMMANDS]
+	if unread:
+		raise Exception(f'The circuit has {len(unread)} command(s) that change its objects in a way the model does not follow ({", ".join(dict.fromkeys(unread))}), so the model would not study the '
+			'circuit OpenDSS solves. Write the changes into the objects\' own definitions or edit commands.')
+	defined, terminals, conductors, unreadLoads, multiplier = {'vsource.source': {}}, collections.defaultdict(set), [], [], 1.0
+	def giveCode(full, ob, changes):
+		if full.startswith('line.') and 'linecode' in changes:
+			ob['!units'] = defined.get(f'linecode.{str(changes["linecode"]).lower()}', {}).get('units', '')
+	for ob in objects:
+		cmd, full = ob['!CMD'], _objectName(ob)
+		if cmd == 'new':
+			defined.setdefault(full, ob)
+			giveCode(full, ob, ob)
+		elif cmd in ('open', 'close') and '.' in full:
+			terminal = (str(ob.get('term', '1')), str(ob.get('cond', '0')))
+			if cmd == 'open':
+				terminals[full].add(terminal)
+			else:
+				terminals[full] = {t for t in terminals[full] if t[0] != terminal[0] or terminal[1] not in ('0', t[1])}
+		elif cmd == 'set' and _float(ob.get('loadmult')) is not None:
+			multiplier = _float(ob['loadmult'])
+		change = _dssChange(ob)
+		if change is None or change[0] not in defined:
+			continue
+		full, changes = change
+		target = defined[full]
+		if full.startswith('transformer.'):
+			target['!wdg'] = changes.pop('wdg', target.get('!wdg', '1'))
+			winding = int(_float(target['!wdg'], 1))
+			for one, every, blank in (('bus', 'buses', None), ('kv', 'kvs', '0')):
+				if one in changes:
+					values = _dssList(target.get(every, ''))
+					values += [blank] * (winding - len(values))
+					values[winding - 1] = changes.pop(one)
+					if None not in values:
+						target[every] = f'[{",".join(values)}]'
+		if full.startswith('load.') and 'kw' not in changes and any(key in changes for key in UNREAD_LOAD_PROPERTIES):
+			unreadLoads.append(target['object'].split('.', 1)[1])
+		target.update(changes)
+		giveCode(full, target, changes)
+	opened = {full for full, found in terminals.items() if found}
+	for full in sorted(opened & set(defined)):
+		found = {cond for _, cond in terminals[full]}
+		if '0' not in found and len(found) < (_dssPhases(defined[full]) or 3):
+			conductors.append(defined[full]['object'])
+	warnings = []
+	if conductors:
+		warnings.append(f'The circuit opens some conductors of {_inWords(conductors[:10])} alone, and the model takes {"them" if len(conductors) > 1 else "it"} as open on every phase, so it counts '
+			f'the loads beyond as cut off where OpenDSS still feeds the other phases.')
+	if unreadLoads:
+		warnings.append(f'{len(unreadLoads)} edit(s) change a load\'s kW through its {", ".join(UNREAD_LOAD_PROPERTIES[:-1])} or {UNREAD_LOAD_PROPERTIES[-1]}, which the model does not read ({", ".join(list(dict.fromkeys(unreadLoads))[:10])}), '
+			'so it keeps the kw they had. Give those loads their kw in the circuit editor.')
+	if multiplier != 1:
+		warnings.append(f'The circuit sets a load multiplier of {multiplier:g} (set loadmult), which OpenDSS\'s power flows apply and the model\'s own kW of the loads leave out, for backup generators, tie '
+			'capacity, energy and outage costs. Write the multiplier into the loads\' kw in the circuit editor.')
+	if any(ob['!CMD'] == 'allocateloads' for ob in objects):
+		warnings.append('The circuit allocates its loads (allocateloads), which sets the kW of the loads with an xfkva or a kwh in OpenDSS, and the model reads the kw each load gives. Give those loads '
+			'their kw in the circuit editor.')
+	return defined, opened, warnings
+
+def _closeLine(tree, line):
+	''' A copy of an OpenDSS tree with a line that is open in it closed, whatever opens it. The line's definition is enabled, and
+	what a later command does to disable or open it is dropped. '''
+	closed, tree = [], copy.deepcopy(tree)
+	isLine = False
+	for ob in tree:
+		cmd, change = ob['!CMD'], _dssChange(ob)
+		if cmd not in DSS_CONTINUATIONS:
+			isLine = (change[0] if change else _objectName(ob)) == line
+		if isLine:
+			if cmd in ('open', 'disable') or (DSS_ASSIGNMENT.match(cmd) and 'enabled' in change[1]):
+				continue
+			if cmd == 'new':
+				ob['enabled'] = 'true'
+			else:
+				ob = {key: value for key, value in ob.items() if not (len(key) > 1 and 'enabled'.startswith(key))}
+		closed.append(ob)
+	return closed
+
 def readOpenDss(tree):
 	''' The Circuit in an OpenDSS tree (the list of dicts omf.solvers.opendss.dssConvert makes). Errors: an element defined
 	twice in one class (OpenDSS refuses that too), a line whose length is not a number, a line with a length and no unit
@@ -1312,31 +1437,38 @@ def readOpenDss(tree):
 	- A line with no length takes one from the map (Feeder._fillLengths), written into the model's working copy, the tree,
 	  in its own unit, its line code's or the one the other lines of its line code give, since OpenDSS would take it as 1.
 	  One whose two buses sit at one point is a jumper, written into the working copy 1 ft long.
-	A transformer that a RegControl works is a voltage regulator (Feeder.componentType). '''
+	A transformer that a RegControl works is a voltage regulator (Feeder.componentType).
+	Every object is read as the commands after its definition leave it (_applyCommands). An object that is disabled or open is
+	normally open when it is a line, transformer or reactor, and does nothing otherwise, and a warning names the loads that
+	are. '''
 	circuit = Circuit('dss', tree)
 	# Continuation lines ("~ key=value") belong to the object before them. sources holds the last dict of the tree that
 	# defines each object, the one a length written into the working copy goes into, so that it wins over the others.
 	objects, sources = [], []
 	for ob in tree:
-		if ob.get('!CMD') == '~' and objects:
+		if ob.get('!CMD') in DSS_CONTINUATIONS and objects:
 			objects[-1] = {**objects[-1], **{k: v for k, v in ob.items() if k != '!CMD'}}
 			sources[-1] = ob
 		else:
 			objects.append(dict(ob))
 			sources.append(ob)
-	opened = {str(ob.get('object', '')).lower() for ob in objects if ob.get('!CMD') == 'open'}
-	defined = collections.Counter(str(ob.get('object', '')).lower().strip('"') for ob in objects if ob.get('!CMD') == 'new')
-	twice = sorted(name for name, count in defined.items() if count > 1)
+	counts = collections.Counter(_objectName(ob) for ob in objects if ob.get('!CMD') == 'new')
+	twice = sorted(name for name, count in counts.items() if count > 1)
 	if twice:
 		raise Exception(f'The circuit defines {len(twice)} objects twice in one class, which OpenDSS refuses: {", ".join(twice[:10])}.')
+	# The commands after the definitions, applied to them.
+	defined, opened, changeWarnings = _applyCommands(objects)
+	circuit.warnings += changeWarnings
+	def inService(full, ob):
+		return full not in opened and not _falsy(ob.get('enabled', 'true'))
 	# The units each line code's lines are written with, by line code, for a line of that code with a length and no unit.
 	codeUnits = collections.defaultdict(set)
 	for ob in objects:
 		if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower().startswith('line.') and str(ob.get('units', '')).lower() in UNITS_TO_FEET and ob.get('linecode'):
 			codeUnits[str(ob['linecode']).lower()].add(str(ob['units']).lower())
-	linecodeUnits, shapes, sourceBus, circuitBus = {}, {}, None, 'sourcebus'
-	# Every other Vsource's properties by name, its edits merged into them.
-	otherSources = {}
+	shapes, sourceBus, circuitBus = {}, defined['vsource.source'].get('bus1'), 'sourcebus'
+	# The other Vsources in service, and the loads that are not.
+	otherSources, offLoads = [], []
 	# The lines read by the rules for no unit or no length, the transformers RegControls work, and the loads.
 	badLengths, unitless, borrowed, jumpers, regulated, loads = [], [], [], [], set(), []
 	for ob, source in zip(objects, sources):
@@ -1348,20 +1480,19 @@ def readOpenDss(tree):
 		if '.' not in full:
 			continue
 		typ, name = full.split('.', 1)
-		if typ == 'vsource' and name == 'source' and 'bus1' in ob:
-			sourceBus = ob['bus1']
-		elif typ == 'vsource' and name != 'source':
-			otherSources[name] = {'label': str(ob['object']).strip('"').split('.', 1)[1], **otherSources.get(name, {}), **ob}
-			if cmd in ('disable', 'open'):
-				otherSources[name]['enabled'] = 'false'
 		if cmd != 'new':
 			continue
 		label = str(ob.get('object', '')).strip('"').split('.', 1)[1]
-		if typ == 'circuit':
+		if typ in ('vsource', 'load', 'fuse', 'recloser', 'relay', 'generator', 'pvsystem', 'storage', 'regcontrol') and not inService(full, ob):
+			# One that is disabled or open does nothing in the circuit. A load is named in a warning.
+			if typ == 'load':
+				offLoads.append(label)
+			continue
+		if typ == 'vsource' and name != 'source' and 'bus1' in ob:
+			otherSources.append((label, _vertex(ob['bus1'])))
+		elif typ == 'circuit':
 			circuitBus = ob.get('bus1', circuitBus)
 		elif typ == 'linecode':
-			if 'units' in ob:
-				linecodeUnits[name] = str(ob['units']).lower()
 			circuit.linecodePhases[name] = int(_float(ob.get('nphases'), 3))
 		elif typ == 'loadshape':
 			shapes[name] = _shapeFrom(ob)
@@ -1388,7 +1519,7 @@ def readOpenDss(tree):
 				# The line's unit, its own or its line code's, and its length as written. A switch keeps the length its unit gives,
 				# 0 without one, since no line work or failure rate uses it.
 				written = ob.get('length')
-				unit = str(ob.get('units', linecodeUnits.get(linecode, ''))).lower()
+				unit = str(ob.get('units', ob.get('!units', ''))).lower()
 				unit = unit if unit in UNITS_TO_FEET else None
 				# The unit the line code's other lines are written with, when they all agree.
 				lender = next(iter(codeUnits[linecode])) if len(codeUnits.get(linecode, ())) == 1 else None
@@ -1413,7 +1544,7 @@ def readOpenDss(tree):
 						if lent:
 							borrowed.append(f'{label} in {unit}, as the other lines of line code {linecode} are')
 			circuit.elements.append({'type': typ, 'name': name, 'label': label, 'vertices': vertices, 'ob': ob,
-				'enabled': not _falsy(ob.get('enabled', 'true')) and full not in opened, 'switch': switch, 'linecode': linecode,
+				'enabled': inService(full, ob), 'switch': switch, 'linecode': linecode,
 				'kvs': [_float(x, 0.0) for x in _dssList(ob.get('kvs', ''))] if typ == 'transformer' else [],
 				'length_ft': length, 'underground': typ == 'line' and _undergroundByName(linecode, name), 'phases': _dssPhases(ob),
 				'jumper': jumper, 'define': define, 'unit': unit, 'lent': lent})
@@ -1463,10 +1594,13 @@ def readOpenDss(tree):
 		raise Exception(f'{len(unphased)} loads have a phases value that is not a whole number from 1 up, so their customer class cannot be read from it: {", ".join(unphased[:10])}.')
 	if negative:
 		circuit.warnings.append(f'{len(negative)} loads have negative kW, that is, they generate: {", ".join(negative[:10])}.')
+	if offLoads:
+		circuit.warnings.append(f'{len(offLoads)} load{"s are" if len(offLoads) > 1 else " is"} disabled or open in the circuit and {"are" if len(offLoads) > 1 else "is"} left out, as OpenDSS leaves '
+			f'{"them" if len(offLoads) > 1 else "it"} out: {", ".join(offLoads[:10])}{", ..." if len(offLoads) > 10 else ""}.')
 	circuit.source = _vertex(sourceBus or circuitBus)
 	connected = {v for el in circuit.elements for v in el['vertices']}
 	if circuit.source not in connected and circuit.elements:
-		others = [(ob['label'], _vertex(ob['bus1'])) for ob in otherSources.values() if 'bus1' in ob and not _falsy(ob.get('enabled', 'true')) and _vertex(ob['bus1']) in connected]
+		others = [(label, bus) for label, bus in otherSources if bus in connected]
 		if len({bus for _, bus in others}) == 1:
 			circuit.otherSource = (_inWords(label for label, _ in others), circuit.source)
 			circuit.source = others[0][1]
@@ -3158,7 +3292,7 @@ def _afterObject(tree, at):
 	that omf's import keeps apart when the "~" is indented (readOpenDss joins them to the object), so that what goes in
 	there leaves the object whole. '''
 	at += 1
-	while at < len(tree) and tree[at].get('!CMD') == '~':
+	while at < len(tree) and tree[at].get('!CMD') in DSS_CONTINUATIONS:
 		at += 1
 	return at
 
@@ -3316,12 +3450,13 @@ class NetworkState:
 		for span, code in self.undergrounded().items():
 			if code is None:
 				continue
-			# After the span's definition and its continuation lines.
+			# After the span's definition and every later command that changes it, and their continuation lines, so that none of
+			# them takes the cable code back.
 			defined = next(i for i, ob in enumerate(tree) if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower().strip('"') == span)
-			at = _afterObject(tree, defined)
+			at = _afterObject(tree, max([defined] + [i for i, ob in enumerate(tree) for change in [_dssChange(ob)] if change is not None and change[0] == span]))
 			tree[at:at] = [_dssComment(f'{feeder.label(span)} is undergrounded, on the circuit\'s most common cable line code of {feeder.elements[span]["phases"]} '
 				f'phase{"s" if feeder.elements[span]["phases"] != 1 else ""} in place of {feeder.elements[span]["linecode"] or "its own impedances"}.'),
-				{'!CMD': 'edit', 'object': tree[defined]['object'], 'linecode': code}]
+				{'!CMD': 'edit', 'object': tree[defined]['object'], 'linecode': code, '!model': 'undergrounding'}]
 		# A new tie's comment says who closes it, remote control when the tie has it (its minutes set) and otherwise a crew.
 		at = _afterObject(tree, max(i for i, ob in enumerate(tree) if ob.get('!CMD') == 'new'))
 		tree[at:at] = [ob for tie in self.ties if tie['element'] is None for ob in (_dssComment(f'A new tie from {tie["vertices"][0].split("#")[0]} to '
@@ -5971,10 +6106,8 @@ class PowerFlowExtent(ZoneExtent):
 		# The circuit as uploaded is solved once, before the first restoration (work() does it before anything else).
 		if self.baseLoading is None:
 			self.checkCircuit()
-		tree = [ob for ob in copy.deepcopy(feeder.tree) if not (ob.get('!CMD') == 'open' and str(ob.get('object', '')).lower() == tie['element'])]
-		if tie['element']:
-			next(ob for ob in tree if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower() == tie['element'])['enabled'] = 'true'
-		else:
+		tree = _closeLine(feeder.tree, tie['element']) if tie['element'] else copy.deepcopy(feeder.tree)
+		if not tie['element']:
 			# A new three-phase tie goes in with the other lines, after the last of them and its continuation lines.
 			at = _afterObject(tree, max(i for i, ob in enumerate(tree) if str(ob.get('object', '')).lower().startswith('line.')))
 			tree.insert(at, state.tieLine(tie))
@@ -10364,13 +10497,10 @@ def tieWords(feeder, tie):
 
 def tieClosedTree(tree, tie, isolator):
 	''' A copy of an OpenDSS tree with a tie closed and the isolating element of a restoration through it opened, as the
-	restoration leaves the circuit. The tie's line (its own, or a new tie's from NetworkState.changedTree) is enabled and its
-	open commands dropped, as PowerFlowExtent.solve closes a tie, and the isolating element is opened with open object=...
+	restoration leaves the circuit. The tie's line (its own, or a new tie's from NetworkState.changedTree) is closed whatever
+	opens it (_closeLine), as PowerFlowExtent.solve closes a tie, and the isolating element is opened with open object=...
 	term=1, so that its buses stay in the circuit. '''
-	tied = [ob for ob in copy.deepcopy(tree) if not (ob.get('!CMD') == 'open' and str(ob.get('object', '')).lower() == tie['element'])]
-	line = tie['element'] or f'line.{tie["name"]}'
-	next(ob for ob in tied if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower().strip('"') == line)['enabled'] = 'true'
-	return tied + [{'!CMD': 'open', 'object': isolator, 'term': '1'}]
+	return _closeLine(tree, tie['element'] or f'line.{tie["name"]}') + [{'!CMD': 'open', 'object': isolator, 'term': '1'}]
 
 def secondFaultStudy(feeder, portfolio, engine, outages, fuseBlowing, rates, workDir):
 	''' The second fault study of the upgraded circuit (portfolio), rules 16 and 17 of the protection rule
