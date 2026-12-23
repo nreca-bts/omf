@@ -873,6 +873,25 @@ def _testCommandRun(workDir):
     assert [line.split('linecode=')[1].split()[0] for line in codes] == ['other', 'oh_3p', 'ug_3p'], codes
 
 
+def _testSourceVoltage():
+    ''' A bus with no transformer between it and the source has the source's voltage, its Vsource's basekv or the circuit
+	object's, so a feeder that starts at its distribution voltage runs. The bundled SMART-DS P1U 84 Bus is one, whose fuse on
+	a lateral with service transformers is sized by that voltage. '''
+    read = lambda *rows, drop=(): model.Feeder([{k: v for k, v in ob.items() if not (ob['object'].startswith('circuit.') and k in drop)} for ob in copy.deepcopy(SMALL_TREE)] + list(rows), [])
+    kv = lambda feeder: round(feeder.kvLineToNeutral('b3', 'W'), 6)
+    assert kv(read()) == round(12.47 / math.sqrt(3), 6) and kv(read({'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '4.16'})) == round(4.16 / math.sqrt(3), 6)
+    assert kv(read({'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '7.2', 'phases': '1'})) == 7.2
+    # Another Vsource that feeds the circuit gives its own, not the circuit object's.
+    assert kv(read({'!CMD': 'new', 'object': 'vsource.sub', 'bus1': 'src', 'basekv': '2.4'}, {'!CMD': 'edit', 'object': 'vsource.source', 'bus1': 'nowhere'})) == round(2.4 / math.sqrt(3), 6)
+    # Without a basekv, or below a transformer that gives no voltages, the circuit gives none.
+    _raises('W: the circuit gives no voltage at bus b3', read(drop=('basekv',)).kvLineToNeutral, 'b3', 'W')
+    _raises('W: the circuit gives no voltage at bus low', read({'!CMD': 'new', 'object': 'transformer.t1', 'phases': '3', 'buses': '[b4 low]'}).kvLineToNeutral, 'low', 'W')
+    loc = _prepared(' on SMART-DS P1U', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,transformer.tr(r:p1udt1425-p1udt1425lv),service_transformer,2023-04-05 10:00,2023-04-05 14:00,equipment\n'}, 'SMART-DS P1U 84 Bus')
+    data = _run(loc, {'feederName1': 'SMART-DS P1U 84 Bus'}, cleared=('customers', 'customUserUpgrades'))
+    assert data['reliabilityMetrics']['existing']['saidi'] > 0 and data['expectedCosts']['existing']['materials'] == 2400
+    shutil.rmtree(loc, ignore_errors=True)
+
+
 def _testSourceRun(workDir):
     ''' A full run of a circuit that takes its power from another Vsource than OpenDSS's own gives the results of the same
 	circuit with its own source there, the tie check, the fault studies, the maps and the upgraded circuit file among them,
@@ -2458,7 +2477,7 @@ def _testTopology(feeder, heavy):
     assert abs(t.lateralAmps('line.l_3107_3140') - kw / (7.9677 * model.LATERAL_POWER_FACTOR)) < 1e-9 and 12 < t.lateralAmps('line.l_3107_3140') < 13
     assert abs(t.lateralAmps('line.l_1006_1007') - feeder.loads['load_1007']['peak_kw'] / (7.9677 * model.LATERAL_POWER_FACTOR * 2)) < 1e-9 and max(t.lateralAmps(h) for h in heads) < model.FUSE_MAX_AMPS
     assert abs(heavy.topology().lateralAmps('line.l_3107_3108') - 5 * t.lateralAmps('line.l_3107_3108')) < 1e-9 and heavy.topology().lateralAmps('line.l_3107_3108') > model.FUSE_MAX_AMPS
-    _raises('W: the circuit gives no voltage at bus eq_source_bus', feeder.kvLineToNeutral, 'eq_source_bus', 'W')
+    assert abs(feeder.kvLineToNeutral('eq_source_bus', 'W') - 69 / math.sqrt(3)) < 1e-9
     # The series and placement exclusions (Feeder.deviceConflict). No path holds more than four breakers, reclosers and fuses,
     # the service transformer's fuse included. Below breaker cb_301, two reclosers leave room for nothing more above a service
     # transformer, of either kind and above or below them, a sectionalizer or a switch is not counted, and a fuse on the
@@ -7055,6 +7074,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_command_run(self):
         _testCommandRun(workDir())
+
+    def test_source_voltage(self):
+        _testSourceVoltage()
 
     def test_source_run(self):
         _testSourceRun(workDir())

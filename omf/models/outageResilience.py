@@ -1241,6 +1241,8 @@ class Circuit:
 		# The Vsource an OpenDSS circuit's source bus comes from when its own source, OpenDSS's Vsource named source, is
 		# connected to nothing, as (the name, the bus of the unconnected one), else None (readOpenDss).
 		self.otherSource = None
+		# The line-to-neutral kV of the Vsource at an OpenDSS circuit's source bus, None when the circuit does not give its basekv.
+		self.sourceKvLn = None
 		self.warnings = []
 
 def _undergroundByName(linecode, name):
@@ -1494,7 +1496,8 @@ def readOpenDss(tree):
 	- A line with no length takes one from the map (Feeder._fillLengths), written into the model's working copy, the tree,
 	  in its own unit, its line code's or the one the other lines of its line code give, since OpenDSS would take it as 1.
 	  One whose two buses sit at one point is a jumper, written into the working copy 1 ft long.
-	A transformer that a RegControl works is a voltage regulator (Feeder.componentType).
+	A transformer that a RegControl works is a voltage regulator (Feeder.componentType). The source's voltage is the basekv
+	of its Vsource, or of the circuit object that makes it (Circuit.sourceKvLn), line to line but for a single-phase one.
 	Every object is read as the commands after its definition leave it (_applyCommands). An object that is disabled or open is
 	normally open when it is a line, transformer or reactor, and does nothing otherwise, and a warning names the loads that
 	are. A line that a SwtControl holds open is open. '''
@@ -1524,6 +1527,12 @@ def readOpenDss(tree):
 		if ob.get('!CMD') == 'new' and str(ob.get('object', '')).lower().startswith('line.') and str(ob.get('units', '')).lower() in UNITS_TO_FEET and ob.get('linecode'):
 			codeUnits[str(ob['linecode']).lower()].add(str(ob['units']).lower())
 	shapes, sourceBus, circuitBus = {}, defined['vsource.source'].get('bus1'), 'sourcebus'
+	sourceProperties = next((dict(ob) for ob in objects if ob['!CMD'] == 'new' and _objectName(ob).startswith('circuit.')), {})
+	sourceProperties.update(defined['vsource.source'])
+	def kvLn(ob):
+		kv, phases = _float(ob.get('basekv')), _float(ob.get('phases'), 3)
+		return None if not kv else kv if phases == 1 else kv / math.sqrt(3)
+	circuit.sourceKvLn = kvLn(sourceProperties)
 	# The other Vsources in service, and the loads that are not.
 	otherSources, offLoads = [], []
 	# The lines read by the rules for no unit or no length, the transformers RegControls work, and the loads.
@@ -1546,7 +1555,7 @@ def readOpenDss(tree):
 				offLoads.append(label)
 			continue
 		if typ == 'vsource' and name != 'source' and 'bus1' in ob:
-			otherSources.append((label, _vertex(ob['bus1'])))
+			otherSources.append((label, _vertex(ob['bus1']), kvLn(ob)))
 		elif typ == 'circuit':
 			circuitBus = ob.get('bus1', circuitBus)
 		elif typ == 'linecode':
@@ -1657,8 +1666,9 @@ def readOpenDss(tree):
 	circuit.source = _vertex(sourceBus or circuitBus)
 	connected = {v for el in circuit.elements for v in el['vertices']}
 	if circuit.source not in connected and circuit.elements:
-		others = [(label, bus) for label, bus in otherSources if bus in connected]
+		others = [(label, bus) for label, bus, _ in otherSources if bus in connected]
 		if len({bus for _, bus in others}) == 1:
+			circuit.sourceKvLn = next(kv for _, bus, kv in otherSources if bus == others[0][1])
 			circuit.otherSource = (_inWords(label for label, _ in others), circuit.source)
 			circuit.source = others[0][1]
 			return circuit
@@ -1836,6 +1846,7 @@ class Feeder:
 		if not isinstance(circuit, Circuit):
 			circuit = readGridlabd(circuit) if isinstance(circuit, dict) else readOpenDss(circuit)
 		self.tree, self.kind, self.source, self.otherSource = circuit.tree, circuit.kind, circuit.source, circuit.otherSource
+		self.sourceKvLn = circuit.sourceKvLn
 		self.warnings = warnings if warnings is not None else []
 		self.warnings.extend(circuit.warnings)
 		self.serviceTransformerKv = serviceTransformerKv
@@ -2502,13 +2513,16 @@ class Feeder:
 	def kvLineToNeutral(self, vertex, where):
 		''' The line-to-neutral kV at a bus, from the circuit alone: the bus's own nominal voltage (GridLAB-D nodes), else the
 		low side of the nearest transformer above it (kV / sqrt(3) when that transformer is three-phase, since OpenDSS gives a
-		three-phase winding's kV line to line, and the kV itself for a single-phase winding). An error naming the bus when the
-		circuit gives neither. '''
+		three-phase winding's kV line to line, and the kV itself for a single-phase winding), else, with no transformer between
+		the bus and the source, the source's (Circuit.sourceKvLn). An error naming the bus when the circuit gives none. '''
 		if vertex in self.kvLn:
 			return self.kvLn[vertex]
 		el = self.transformerAbove(vertex)
 		if el is None:
-			raise Exception(f'{where}: the circuit gives no voltage at bus {vertex} (no nominal voltage on the bus, and no transformer with kvs between it and the source), '
+			feeding = self.pathUp(self.parentElement[vertex]) if self.parentElement.get(vertex) is not None else []
+			if self.sourceKvLn is not None and not any(self.elements[e]['type'] == 'transformer' for e in feeding):
+				return self.sourceKvLn
+			raise Exception(f'{where}: the circuit gives no voltage at bus {vertex} (no nominal voltage on the bus, and no transformer with kvs between it and the source, whose basekv is not given or not that bus\'s), '
 				'so the model cannot turn the load there into amperes.')
 		return el['kvs'][-1] / math.sqrt(3) if el['phases'] == 3 else el['kvs'][-1]
 
