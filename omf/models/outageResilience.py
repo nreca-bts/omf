@@ -5833,7 +5833,9 @@ class PowerFlowExtent(ZoneExtent):
 		and the settings of its own Fuse, Recloser and Relay objects come from OpenDSS too, after the circuit is compiled, so
 		OpenDSS's defaults fill what the file leaves out. growth is the Load Growth, a share a year, and tag names the .dss
 		file the solve writes in workDir, the runtime directory (RUNTIME_DIR) in a model run. It is an error when OpenDSS cannot
-		solve the circuit so, as for checkCircuit. '''
+		solve the circuit so, as for checkCircuit. The circuit's Storage objects are in the power flow and not in the fault
+		study, since OpenDSS's fault study crashes the process with one enabled. A battery sits behind an inverter, which limits
+		what it adds to a fault, and FaultStudy.storages names the ones left out. '''
 		feeder, dss = self.feeder, opendss.dss
 		tree = copy.deepcopy(feeder.tree)
 		# Each load at its peak kW, its kvar and kVA scaled with it, by edit commands after the circuit so that its own
@@ -5869,6 +5871,14 @@ class PowerFlowExtent(ZoneExtent):
 		# The fault study. A bus's nodes 4 and up are a vertex of their own (_vertex), so each vertex takes the rows and
 		# columns of its own phase nodes. Buses behind service transformers are left out, and a bus fed by cable takes the
 		# underground fault resistance.
+		dss.Circuit.SetActiveClass('Storage')
+		storages = []
+		for name in dss.ActiveClass.AllNames():
+			dss.Circuit.SetActiveElement(f'storage.{name}')
+			if dss.CktElement.Enabled():
+				storages.append(name)
+		for name in storages:
+			opendss.runDssCommand(f'edit storage.{name} enabled=no', strict=True)
 		opendss.runDssCommand('solve mode=faultstudy', strict=True)
 		part = feeder.topology().part
 		byBus = collections.defaultdict(list)
@@ -5905,7 +5915,7 @@ class PowerFlowExtent(ZoneExtent):
 			for name in dss.ActiveClass.AllNames()}
 		properties = {'fuse': FaultStudy.FUSE_PROPERTIES, 'recloser': FaultStudy.RECLOSER_PROPERTIES, 'relay': FaultStudy.RELAY_PROPERTIES}
 		settings = {element: {'class': obj.split('.')[0], 'object': obj, **{prop: value(obj, prop) for prop in properties[obj.split('.')[0]]}} for element, obj in feeder.deviceObjects.items()}
-		return FaultStudy(buses, currents, curves, settings, growth, phasors)
+		return FaultStudy(buses, currents, curves, settings, growth, phasors, storages)
 
 	def solve(self, failed, tie, branchRoot, isolator, state, cold=False):
 		''' Snapshot power flow with the failed and isolating elements out and the tie in, returning (restores the branch?, why
@@ -5993,22 +6003,24 @@ class FaultStudy:
 	- settings, the properties of the circuit's own Fuse, Recloser and Relay objects by the element each protects, as
 	  OpenDSS holds them, with its defaults where the file gives none.
 	And phasors, each element's phase currents at peak by node as complex amperes in the direction of the load, not grown,
-	which the tie restorations' load check adds up (transferred). '''
+	which the tie restorations' load check adds up (transferred), and storages, the names of the circuit's Storage objects,
+	which the fault currents leave out. '''
 	# The properties of the circuit's own devices that the rules read, by OpenDSS class.
 	FUSE_PROPERTIES = ('ratedcurrent', 'fusecurve')
 	RECLOSER_PROPERTIES = ('phasetrip', 'groundtrip', 'phasefast', 'phasedelayed', 'groundfast', 'grounddelayed', 'tdphfast', 'tdgrfast', 'tdphdelayed', 'tdgrdelayed',
 		'numfast', 'shots', 'recloseintervals', 'phaseinst', 'groundinst')
 	RELAY_PROPERTIES = ('type', 'phasecurve', 'groundcurve', 'phasetrip', 'groundtrip', 'tdphase', 'tdground', 'phaseinst', 'groundinst', 'shots', 'recloseintervals', 'delay')
 
-	def __init__(self, buses, currents, curves, settings, growth, phasors=None):
-		''' Keep a fault study's buses, its fault currents, the devices' curves and settings, the load growth and the
-		phasors. '''
+	def __init__(self, buses, currents, curves, settings, growth, phasors=None, storages=()):
+		''' Keep a fault study's buses, its fault currents, the devices' curves and settings, the load growth, the phasors
+		and the names of the Storage objects it left out. '''
 		self.buses = buses
 		self.currents = currents
 		self.curves = curves
 		self.settings = settings
 		self.growth = growth
 		self.phasors = phasors or {}
+		self.storages = list(storages)
 
 	@staticmethod
 	def busFaults(voc, zsc, ohms):
@@ -10152,7 +10164,8 @@ def protectionReport(feeder, state, fuseBlowing, rates, rejected, isUpgraded=Tru
 	the circuit's own devices fare. The warnings name the circuit's own devices that fail a check with the settings their file
 	gives, which the model never changes, in a warning of its own the circuit's own breakers and reclosers with no ground
 	element (ProtectionRules.ownSettings), whose ground side no check reads, the devices the model sets that fail one, and,
-	in one warning, the fuses whose Fuse Coordination scheme falls back to the other one. rates says the outages come from
+	in one warning, the fuses whose Fuse Coordination scheme falls back to the other one. The storage the fault studies leave
+	out (FaultStudy.storages) is in the fault study's line and in a warning. rates says the outages come from
 	failure rates, where the setting reaches every fuse, while with input_outages.csv it reaches only the new ones, and a fuse
 	that a cable rule makes blow (fuseBlows) is left out. '''
 	protection = state.protection()
@@ -10168,7 +10181,14 @@ def protectionReport(feeder, state, fuseBlowing, rates, rejected, isUpgraded=Tru
 		f'{buses.at[weakest, "minBolted"]:,.0f} A at {weakest} to {buses.at[strongest, "max"]:,.0f} A at {strongest}, and line-to-ground faults through '
 		f'{GROUND_FAULT_OHMS["overhead"]:g} ohms on overhead line and {GROUND_FAULT_OHMS["underground"]:g} on cable down to {buses.at[faintest, "ground"]:,.0f} A at {faintest}. '
 		f'The current each device carries is the power flow\'s with every load at its peak kW, grown at the Load Growth of {study.growth * 100:g}% a year for {PROTECTION_GROWTH_YEARS} '
-		'years. New fuses, reclosers, sectionalizers and switches change no fault current, so the study serves the whole search.')
+		'years. New fuses, reclosers, sectionalizers and switches change no fault current, so the study serves the whole search.'
+		+ (f' The circuit\'s {len(study.storages)} storage object{"s are" if len(study.storages) != 1 else " is"} left out of this fault study and of the second one, and stay{"s" if len(study.storages) == 1 else ""} in every '
+		'power flow.' if study.storages else ''))
+	if study.storages:
+		several = len(study.storages) != 1
+		warnings.append(f'{len(study.storages)} storage object{"s" if several else ""} of the circuit ({", ".join(study.storages[:10])}{", ..." if len(study.storages) > 10 else ""}) {"are" if several else "is"} left out of the '
+			f'fault studies, since OpenDSS\'s fault study cannot run with storage. {"Their inverters limit" if several else "Its inverter limits"} what {"they add" if several else "it adds"} to a fault, so the fault currents that size '
+			f'and check the protective devices are those without storage. The power flows keep {"them" if several else "it"}.')
 	# The settings of the breakers the model assumes, in the upgraded circuit, whose devices below a
 	# breaker set it, or as uploaded when nothing is proposed.
 	if feeder.assumedBreakers:

@@ -9,6 +9,8 @@ import math
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from os.path import join as pJoin
@@ -6542,6 +6544,56 @@ def _testRemovedFiles():
         shutil.rmtree(loc, ignore_errors=True)
 
 
+# A small OpenDSS circuit whose results can be worked out by hand. The source bus feeds load_out through l_main, the switch
+# sw_mg the loads load_crit and, past l_in, load_soft, and the switch sw_deep behind them load_deep and generation.
+SMALL_TREE = [
+    {'!CMD': 'new', 'object': 'circuit.small', 'bus1': 'src', 'basekv': '12.47', 'phases': '3'},
+    {'!CMD': 'new', 'object': 'linecode.oh_3p', 'nphases': '3', 'r1': '0.3', 'x1': '0.4', 'units': 'mi'},
+    *({'!CMD': 'new', 'object': f'line.{name}', 'bus1': a, 'bus2': b, 'phases': '3', 'linecode': 'oh_3p', 'length': '1000', 'units': 'ft', **({'switch': 'y'} if name.startswith('sw') else {})}
+        for name, a, b in (('l_main', 'src', 'b1'), ('sw_mg', 'b1', 'b2'), ('l_in', 'b2', 'b3'), ('sw_deep', 'b3', 'b4'))),
+    *({'!CMD': 'new', 'object': f'load.{name}', 'bus1': bus, 'phases': '3', 'kv': '12.47', 'kw': '10'} for name, bus in (('load_out', 'b1'), ('load_crit', 'b2'), ('load_soft', 'b3'), ('load_deep', 'b4'))),
+    {'!CMD': 'new', 'object': 'generator.gen_deep', 'bus1': 'b4', 'phases': '3', 'kv': '12.47', 'kw': '10'},
+    {'!CMD': 'new', 'object': 'generator.gen_out', 'bus1': 'b1', 'phases': '3', 'kv': '12.47', 'kw': '10'}]
+
+# What the storage test runs in a process of its own, the model in the directory its argument names.
+STORAGE_RUN = 'import sys; from omf.models import __neoMetaModel__; __neoMetaModel__.runForeground(sys.argv[1])'
+
+
+def _testStorage(workDir):
+    ''' A circuit with storage runs. OpenDSS's fault study crashes the process with an enabled Storage object, so the fault
+	studies leave the circuit's storage out and the power flows keep it. The run is in a process of its own, so that a crash
+	fails this test alone. The small circuit has one enabled storage object, one disabled, which is no concern, and a tie of
+	its own, whose restoration makes the tie check and the second fault study solve it with the tie closed. '''
+    tree = copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}]
+    pack = {'!CMD': 'new', 'object': 'storage.pack', 'bus1': 'b3', 'phases': '3', 'kv': '12.47', 'kwrated': '5', 'kwhrated': '20'}
+    outcomes = {}
+    for name, extra in (('without storage', []), ('with storage', [pack, {**pack, 'object': 'storage.spare', 'enabled': 'false'}])):
+        loc = _prepared(' ' + name, {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
+        for file in (model.DEFAULT_FEEDER + '.omd', model.DEFAULT_CUSTOMERS):
+            os.remove(pJoin(loc, file))
+        dss = workDir / 'storage.dss'
+        dssConvert.treeToDss([{'!CMD': 'clear'}] + tree + extra + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        Path(loc, 'allInputData.json').write_text(json.dumps({**_runInputs(loc), 'feederName1': 'small', 'defaultModelUpgrades': 'off', 'budget': ''}))
+        # OpenDSS crashes when it is loaded in a folder that is gone, so the run starts in one that is there whatever ran before.
+        ran = subprocess.run([sys.executable, '-c', STORAGE_RUN, loc], capture_output=True, text=True, cwd=runsDir())
+        assert ran.returncode == 0 and not Path(loc, 'stderr.txt').exists(), (name, ran.returncode, ran.stdout[-2000:], ran.stderr[-2000:])
+        outcomes[name] = (json.loads(Path(loc, 'allOutputData.json').read_text()), _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (plain, plainMethods, plainWarnings, _), (stored, methods, warnings, written) = outcomes['without storage'], outcomes['with storage']
+    # Both fault studies solved, the second with the tie closed too, and the results are the circuit's without storage.
+    assert stored['reliabilityMetrics'] == plain['reliabilityMetrics'] and stored['expectedCosts'] == plain['expectedCosts']
+    assert any(line.startswith('The second fault study solves') and 'tie_own from src to b4 closed with sw_deep open' in line for line in methods), [line for line in methods if 'second fault study' in line]
+    study = lambda lines: next(line for line in lines if line.startswith('The fault study of the circuit as uploaded'))
+    said = ' The circuit\'s 1 storage object is left out of this fault study and of the second one, and stays in every power flow.'
+    assert study(methods).endswith(said) and study(methods).split(' The current each')[0] == study(plainMethods).split(' The current each')[0] and 'storage' not in study(plainMethods), study(methods)
+    about = [w for w in warnings if 'left out of the fault studies' in w]
+    assert len(about) == 1 and about[0].startswith('1 storage object of the circuit (pack) is left out of the fault studies, since OpenDSS\'s fault study cannot run with storage.'), about
+    assert not any('storage object of' in w for w in plainWarnings) and 'storage.pack' in written and 'edit object=storage' not in written
+
+
+
 # The objects that one test hands to the ones after it, each made once, by the test that checks it when there is one, and kept for every
 # test that needs it, so that each test passes alone and in any order.
 @functools.cache
@@ -6734,6 +6786,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_removed_files(self):
         _testRemovedFiles()
+
+    def test_storage(self):
+        _testStorage(workDir())
 
 
 if __name__ == '__main__':
