@@ -757,6 +757,38 @@ def _testCommands(workDir):
     assert not [w for w in read().warnings if 'does not' in w or 'loadmult' in w]
 
 
+def _testSwitchControls(workDir):
+    ''' A line that a SwtControl holds open is open, each case read as OpenDSS solves it (_openDssAgrees), and a tie that one
+	holds open closes when a restoration closes it. '''
+    control = 'new object=swtcontrol.s1 switchedobj=line.l_d switchedterm=1 '
+    everyone, without = ['load_b', 'load_c', 'load_d'], ['load_b', 'load_c']
+    served = lambda *commands: sorted(_openDssAgrees(workDir, *commands).loads)
+    # Held open by its action, its normal state or its state, the last one written winning, at either terminal, and by an
+    # action a close of the line does not undo, since the control opens it again at the solve.
+    for held in ((control + 'action=open',), (control + 'normal=open',), (control + 'state=open',), (control + 'action=open delay=1000',), (control + 'normal=close state=open',), (control + 'state=open lock=yes',),
+            (control.replace('switchedterm=1', 'switchedterm=2') + 'action=open',), (control + 'action=open', 'close line.l_d 1'), ('open line.l_d 1', control + 'action=close'), (control + 'action=close', 'open line.l_d 1'),
+            (control + 'action=open lock=yes', 'edit swtcontrol.s1 lock=no')):
+        assert served(*held) == without, held
+    # Closed, by a later command, a lock that drops the action, a control that is off, or a close after the control acted.
+    for closed in ((control + 'action=close',), (control + 'normal=open state=close',), (control + 'normal=open action=close',), (control + 'action=open', 'edit swtcontrol.s1 action=close'),
+            (control + 'state=open', 'edit swtcontrol.s1 action=close'), ('open line.l_d 1', control + 'state=close'), (control + 'state=open', 'close line.l_d 1'), (control + 'action=open lock=yes',),
+            (control + 'lock=yes action=open',), (control + 'lock=yes state=open',), (control + 'action=open enabled=no',), (control + 'action=open', 'disable swtcontrol.s1'), (control + 'action=open', 'set controlmode=off'),
+            (control + 'action=open', 'solve', 'close line.l_d 1'), (control + 'action=open lock=yes', 'solve', 'edit swtcontrol.s1 lock=no')):
+        assert served(*closed) == everyone, closed
+    # A tie of the circuit's own that a SwtControl holds open is a tie, which the tie check and the second fault study close.
+    tie = {**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4'}
+    restored = []
+    for opened in ([{**tie, 'enabled': 'false'}], [tie, {'!CMD': 'new', 'object': 'swtcontrol.s1', 'switchedobj': 'line.tie_own'}, {'!CMD': '~', 'switchedterm': '1', 'state': 'open'}, {'!CMD': 'edit', 'object': 'swtcontrol.s1', 'action': 'open'}]):
+        feeder = model.Feeder(copy.deepcopy(SMALL_TREE) + opened, [])
+        assert [t['element'] for t in feeder.existingTies()] == ['line.tie_own']
+        engine = model.PowerFlowExtent(feeder, workDir, 60.0)
+        status = engine.status(model.Outage('1', 'line.sw_mg', 300, 'equipment', 1.0, 'history', start=pd.Timestamp('2023-03-05 10:30')), model.NetworkState(feeder))
+        restored.append((status.minutes, status.notes))
+        tied = model.Feeder(model.tieClosedTree(feeder.tree, feeder.existingTies()[0], 'line.sw_deep'), [])
+        assert tied.up['line.tie_own'] == 'src' and 'line.sw_deep' in tied.normallyOpen and not any('swtcontrol' in str(ob.get('object', '')) for ob in tied.tree)
+    assert restored[0] == restored[1] and restored[0][0]['load_deep'] == 120, restored
+
+
 def _testSources():
     ''' The source of an OpenDSS circuit. OpenDSS makes a Vsource named source with every circuit, and a circuit may leave it
 	connected to nothing and take its power from another Vsource, whose bus is then the source, while two such Vsources on
@@ -6909,6 +6941,9 @@ class PartTests(unittest.TestCase):
 
     def test_commands(self):
         _testCommands(workDir())
+
+    def test_switch_controls(self):
+        _testSwitchControls(workDir())
 
     def test_sources(self):
         _testSources()

@@ -1336,6 +1336,9 @@ def _applyCommands(objects):
 	- An open opens a terminal, its first without one, and a close closes that terminal alone. An object that is disabled and
 	  enabled again keeps its open terminals.
 	- A line takes its line code's units when it is given the code, so a later change of the code leaves the line as it is.
+	- A SwtControl's state opens or closes its terminal at once. Its action and its normal say where the control takes the
+	  terminal at the next solve, and at the end, when they differ from the state it holds, unless it is locked, which also
+	  drops them, or disabled, or the controls are off (set controlmode=off).
 	A command that changes objects and that the model does not follow (UNREAD_COMMANDS) is an error that names it. An open
 	of some conductors, which the model takes as an open of them all, a load multiplier, an allocation of the loads and an
 	edit of a load's kW through a property the model does not read (UNREAD_LOAD_PROPERTIES) get a warning. '''
@@ -1344,6 +1347,28 @@ def _applyCommands(objects):
 		raise Exception(f'The circuit has {len(unread)} command(s) that change its objects in a way the model does not follow ({", ".join(dict.fromkeys(unread))}), so the model would not study the '
 			'circuit OpenDSS solves. Write the changes into the objects\' own definitions or edit commands.')
 	defined, terminals, conductors, unreadLoads, multiplier = {'vsource.source': {}}, collections.defaultdict(set), [], [], 1.0
+	# Each SwtControl's state, where it takes its terminal and whether it is locked.
+	controls, controlsAct = {}, True
+	def switch(full, to):
+		line, terminal = str(defined[full].get('switchedobj', '')).lower().strip('"'), str(defined[full].get('switchedterm', '1'))
+		terminals[line] = {t for t in terminals[line] if t[0] != terminal} | ({(terminal, '0')} if to == 'open' else set())
+	def setControl(full, changes):
+		control = controls.setdefault(full, {'state': 'close', 'to': 'close', 'locked': False})
+		for key, value in changes.items():
+			if key == 'lock':
+				control['locked'] = _truthy(value)
+			elif key in ('state', 'action', 'normal') and not control['locked']:
+				control['to'] = 'open' if str(value).lower().startswith('o') else 'close'
+				if key == 'state':
+					control['state'] = control['to']
+					switch(full, control['to'])
+	def operateControls():
+		for full, control in controls.items():
+			if control['locked']:
+				control['to'] = control['state']
+			elif controlsAct and control['to'] != control['state'] and not _falsy(defined[full].get('enabled', 'true')):
+				control['state'] = control['to']
+				switch(full, control['to'])
 	def giveCode(full, ob, changes):
 		if full.startswith('line.') and 'linecode' in changes:
 			ob['!units'] = defined.get(f'linecode.{str(changes["linecode"]).lower()}', {}).get('units', '')
@@ -1352,6 +1377,12 @@ def _applyCommands(objects):
 		if cmd == 'new':
 			defined.setdefault(full, ob)
 			giveCode(full, ob, ob)
+			if full.startswith('swtcontrol.'):
+				setControl(full, ob)
+		elif cmd == 'solve':
+			operateControls()
+		elif cmd == 'set' and 'controlmode' in ob:
+			controlsAct = str(ob['controlmode']).lower() != 'off'
 		elif cmd in ('open', 'close') and '.' in full:
 			terminal = (str(ob.get('term', '1')), str(ob.get('cond', '0')))
 			if cmd == 'open':
@@ -1379,6 +1410,9 @@ def _applyCommands(objects):
 			unreadLoads.append(target['object'].split('.', 1)[1])
 		target.update(changes)
 		giveCode(full, target, changes)
+		if full.startswith('swtcontrol.'):
+			setControl(full, changes)
+	operateControls()
 	opened = {full for full, found in terminals.items() if found}
 	for full in sorted(opened & set(defined)):
 		found = {cond for _, cond in terminals[full]}
@@ -1401,13 +1435,17 @@ def _applyCommands(objects):
 
 def _closeLine(tree, line):
 	''' A copy of an OpenDSS tree with a line that is open in it closed, whatever opens it. The line's definition is enabled, and
-	what a later command does to disable or open it is dropped. '''
+	what a later command does to disable or open it is dropped, as are the SwtControls that switch it. '''
 	closed, tree = [], copy.deepcopy(tree)
+	controls = {_objectName(ob) for ob in tree if str(ob.get('switchedobj', '')).lower().strip('"') == line}
 	isLine = False
 	for ob in tree:
 		cmd, change = ob['!CMD'], _dssChange(ob)
 		if cmd not in DSS_CONTINUATIONS:
-			isLine = (change[0] if change else _objectName(ob)) == line
+			full = change[0] if change else _objectName(ob)
+			isLine = full == line
+		if full in controls:
+			continue
 		if isLine:
 			if cmd in ('open', 'disable') or (DSS_ASSIGNMENT.match(cmd) and 'enabled' in change[1]):
 				continue
@@ -1440,7 +1478,7 @@ def readOpenDss(tree):
 	A transformer that a RegControl works is a voltage regulator (Feeder.componentType).
 	Every object is read as the commands after its definition leave it (_applyCommands). An object that is disabled or open is
 	normally open when it is a line, transformer or reactor, and does nothing otherwise, and a warning names the loads that
-	are. '''
+	are. A line that a SwtControl holds open is open. '''
 	circuit = Circuit('dss', tree)
 	# Continuation lines ("~ key=value") belong to the object before them. sources holds the last dict of the tree that
 	# defines each object, the one a length written into the working copy goes into, so that it wins over the others.
