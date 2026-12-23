@@ -1333,6 +1333,9 @@ def _applyCommands(objects):
 	- An edit, an enable, a disable and a property set by its full name (_dssChange) set the object's properties, the last
 	  one winning. A winding's bus and kv go into the transformer's buses and kvs. OpenDSS passes over a change of an object
 	  the circuit does not define, and so does the model.
+	- A "like" copies the properties of another object of the class, as they then are, over the ones written before it, and
+	  the ones written after it win. The buses and whether the object is enabled are its own. One that names no object is an
+	  error, as in OpenDSS.
 	- An open opens a terminal, its first without one, and a close closes that terminal alone. An object that is disabled and
 	  enabled again keeps its open terminals.
 	- A line takes its line code's units when it is given the code, so a later change of the code leaves the line as it is.
@@ -1347,6 +1350,19 @@ def _applyCommands(objects):
 		raise Exception(f'The circuit has {len(unread)} command(s) that change its objects in a way the model does not follow ({", ".join(dict.fromkeys(unread))}), so the model would not study the '
 			'circuit OpenDSS solves. Write the changes into the objects\' own definitions or edit commands.')
 	defined, terminals, conductors, unreadLoads, multiplier = {'vsource.source': {}}, collections.defaultdict(set), [], [], 1.0
+	def likeAnother(full, properties):
+		if 'like' not in properties:
+			return properties
+		kind, copied = full.split('.', 1)[0], {}
+		for key, value in properties.items():
+			if key != 'like':
+				copied[key] = value
+				continue
+			other = f'{kind}.{str(value).lower().strip(chr(34))}'
+			if other not in defined:
+				raise Exception(f'The circuit writes {full} like {value}, and no {kind} of that name is defined before it, which OpenDSS refuses. Name one that is, in the circuit editor.')
+			copied.update({k: v for k, v in defined[other].items() if k not in ('!CMD', 'object', 'bus', 'bus1', 'bus2', 'buses', 'enabled')})
+		return copied
 	# Each SwtControl's state, where it takes its terminal and whether it is locked.
 	controls, controlsAct = {}, True
 	def switch(full, to):
@@ -1375,8 +1391,11 @@ def _applyCommands(objects):
 	for ob in objects:
 		cmd, full = ob['!CMD'], _objectName(ob)
 		if cmd == 'new':
+			written = dict(ob)
+			ob.update(likeAnother(full, written))
+			ob.pop('like', None)
 			defined.setdefault(full, ob)
-			giveCode(full, ob, ob)
+			giveCode(full, ob, written)
 			if full.startswith('swtcontrol.'):
 				setControl(full, ob)
 		elif cmd == 'solve':
@@ -1395,7 +1414,7 @@ def _applyCommands(objects):
 		if change is None or change[0] not in defined:
 			continue
 		full, changes = change
-		target = defined[full]
+		target, changes = defined[full], likeAnother(full, changes)
 		if full.startswith('transformer.'):
 			target['!wdg'] = changes.pop('wdg', target.get('!wdg', '1'))
 			winding = int(_float(target['!wdg'], 1))

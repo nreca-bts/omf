@@ -789,6 +789,29 @@ def _testSwitchControls(workDir):
     assert restored[0] == restored[1] and restored[0][0]['load_deep'] == 120, restored
 
 
+def _testLike(workDir):
+    ''' An object written like another takes the other's properties as they are at that point, but for its buses and whether it
+	is enabled, over the ones written before it and under the ones written after it, as OpenDSS copies them. '''
+    agrees = lambda *commands: _openDssAgrees(workDir, *commands)
+    # A line copies the length, its unit, the line code and the phases, and a load its kW, phases and shape.
+    line = 'new object=line.l_e like=l_d bus1=b.1.2.3 bus2=e.1.2.3'
+    feeder = agrees(line, 'new object=load.load_e like=load_d bus1=e.1.2.3')
+    copied, other = feeder.elements['line.l_e'], feeder.elements['line.l_d']
+    assert all(copied[key] == other[key] for key in ('length_ft', 'linecode', 'phases', 'kvs')) and copied['vertices'] == ['b', 'e'] and feeder.loads['load_e']['kw'] == 10.0 and feeder.loads['load_e']['phases'] == 3
+    # What is written before like gives way and what is written after it wins, and like takes the other's edits up to there.
+    assert agrees('new object=load.load_e bus1=c.1.2.3 phases=3 kw=7 like=load_d').loads['load_e']['kw'] == 10.0 and agrees('new object=load.load_e bus1=c.1.2.3 like=load_d kw=7').loads['load_e']['kw'] == 7.0
+    assert agrees('edit load.load_d kw=30', 'new object=load.load_e bus1=c.1.2.3 like=load_d', 'edit load.load_d kw=40').loads['load_e']['kw'] == 30.0
+    assert agrees('edit load.load_c kw=25', 'edit load.load_d like=load_c').loads['load_d'] ['kw'] == 25.0
+    # A line like one that is disabled or open is in service itself.
+    for off in ('disable line.l_d', 'open line.l_d 1'):
+        assert sorted(agrees(off, line, 'new object=load.load_e like=load_c bus1=e.1.2.3').loads) == ['load_b', 'load_c', 'load_e']
+    # A transformer copies its windings' voltages and a relay its line.
+    twin = agrees('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 0.208] kvas=[50 50]', 'new object=transformer.t2 like=t1 buses=[d.1.2.3 u.1.2.3]')
+    assert twin.elements['transformer.t2']['kvs'] == [12.47, 0.208] and twin.up['transformer.t2'] == 'd' and twin.componentType('transformer.t2') == 'service_transformer'
+    _raises('The circuit writes load.load_e like nothing, and no load of that name is defined before it, which OpenDSS refuses.', model.Feeder,
+        copy.deepcopy(SMALL_TREE) + [{'!CMD': 'new', 'object': 'load.load_e', 'bus1': 'b1', 'like': 'nothing'}])
+
+
 def _testSources():
     ''' The source of an OpenDSS circuit. OpenDSS makes a Vsource named source with every circuit, and a circuit may leave it
 	connected to nothing and take its power from another Vsource, whose bus is then the source, while two such Vsources on
@@ -6944,6 +6967,9 @@ class PartTests(unittest.TestCase):
 
     def test_switch_controls(self):
         _testSwitchControls(workDir())
+
+    def test_like(self):
+        _testLike(workDir())
 
     def test_sources(self):
         _testSources()
