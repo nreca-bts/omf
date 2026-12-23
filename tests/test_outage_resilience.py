@@ -6510,14 +6510,21 @@ def _testCombinedRuns():
 
 
 def _testWorkingDirectory():
-    ''' A run leaves the process in the directory it was in, though OpenDSS moves into the runtime directory, which the run
-	deletes. '''
+    ''' A run leaves the process in the directory it was in and OpenDSS's data path at the one it had, though OpenDSS moves both
+	into the runtime directory, which the run deletes. A data path that is gone before the run is the process's directory
+	after it. '''
     loc = _prepared(' for the working directory')
     before = os.getcwd()
+    kept, gone = Path(tempfile.mkdtemp(dir=runsDir())), Path(tempfile.mkdtemp(dir=runsDir()))
     try:
-        os.chdir(runsDir())
-        _run(loc, {'defaultModelUpgrades': 'off'})
-        assert os.getcwd() == os.path.realpath(runsDir()), os.getcwd()
+        for path, after in ((kept, kept), (gone, runsDir())):
+            opendss.dss.Basic.DataPath(str(path))
+            os.chdir(runsDir())
+            if path == gone:
+                gone.rmdir()
+            _run(loc, {'defaultModelUpgrades': 'off'}, cleared=())
+            assert os.getcwd() == os.path.realpath(runsDir()), os.getcwd()
+            assert os.path.realpath(opendss.dss.Basic.DataPath()) == os.path.realpath(after), opendss.dss.Basic.DataPath()
     finally:
         os.chdir(before)
     shutil.rmtree(loc, ignore_errors=True)

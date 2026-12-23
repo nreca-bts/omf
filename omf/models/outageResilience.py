@@ -5728,7 +5728,8 @@ class PowerFlowExtent(ZoneExtent):
 		tag.dss and the two exports go into workDir, the runtime directory (RUNTIME_DIR) in a model run, or into its directory
 		folder when one is given (TIE_CHECK_DIR for the tie checks, runtime/tiecheck in a model run), which is made when the
 		first file is written there. OpenDSS moves the process into the circuit's directory, which the run deletes when it is
-		done, so the process goes back to the directory it was in. '''
+		done, so the process goes back to the directory it was in, and OpenDSS's data path to the one it had, or to the process's
+		directory when that one is gone. '''
 		directory = self.workDir / folder if folder else self.workDir
 		directory.mkdir(exist_ok=True)
 		dssPath = (directory / f'{tag}.dss').resolve()
@@ -5738,9 +5739,13 @@ class PowerFlowExtent(ZoneExtent):
 		except FileNotFoundError:
 			# The directory the process was in is gone already, so there is none to go back to.
 			cwd = None
+		dataPath = opendss.dss.Basic.DataPath()
 		try:
 			return self._solved(directory, dssPath, tag, controlLimit)
 		finally:
+			dataPath = dataPath if os.path.isdir(dataPath) else cwd
+			if dataPath is not None:
+				opendss.dss.Basic.DataPath(dataPath)
 			if cwd is not None:
 				os.chdir(cwd)
 
