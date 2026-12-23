@@ -5707,11 +5707,25 @@ class PowerFlowExtent(ZoneExtent):
 		reports as an error, is kept as one that did not converge, so that checkCircuit can raise the limits. The circuit file
 		tag.dss and the two exports go into workDir, the runtime directory (RUNTIME_DIR) in a model run, or into its directory
 		folder when one is given (TIE_CHECK_DIR for the tie checks, runtime/tiecheck in a model run), which is made when the
-		first file is written there. '''
+		first file is written there. OpenDSS moves the process into the circuit's directory, which the run deletes when it is
+		done, so the process goes back to the directory it was in. '''
 		directory = self.workDir / folder if folder else self.workDir
 		directory.mkdir(exist_ok=True)
 		dssPath = (directory / f'{tag}.dss').resolve()
 		dssConvert.treeToDss(tree, str(dssPath))
+		try:
+			cwd = os.getcwd()
+		except FileNotFoundError:
+			# The directory the process was in is gone already, so there is none to go back to.
+			cwd = None
+		try:
+			return self._solved(directory, dssPath, tag, controlLimit)
+		finally:
+			if cwd is not None:
+				os.chdir(cwd)
+
+	def _solved(self, directory, dssPath, tag, controlLimit):
+		''' The solution of the circuit file at dssPath, as run gives it, with the two exports in directory. '''
 		stopped = False
 		for command in ('clear', f'set datapath="{dssPath.parent}"', f'redirect "{dssPath}"', 'calcvoltagebases', 'solve'):
 			try:

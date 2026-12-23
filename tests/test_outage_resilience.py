@@ -6458,6 +6458,20 @@ def _testCombinedRuns():
         shutil.rmtree(loc, ignore_errors=True)
 
 
+def _testWorkingDirectory():
+    ''' A run leaves the process in the directory it was in, though OpenDSS moves into the runtime directory, which the run
+	deletes. '''
+    loc = _prepared(' for the working directory')
+    before = os.getcwd()
+    try:
+        os.chdir(runsDir())
+        _run(loc, {'defaultModelUpgrades': 'off'})
+        assert os.getcwd() == os.path.realpath(runsDir()), os.getcwd()
+    finally:
+        os.chdir(before)
+    shutil.rmtree(loc, ignore_errors=True)
+
+
 def _testNoUpgradesError():
     ''' The fourth set, a run with no custom user upgrade and Default Model Upgrades Off stops with an error before anything is
 	simulated, since there is nothing to evaluate. '''
@@ -6780,6 +6794,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_combined_runs(self):
         _testCombinedRuns()
+
+    def test_working_directory(self):
+        _testWorkingDirectory()
 
     def test_no_upgrades_error(self):
         _testNoUpgradesError()
