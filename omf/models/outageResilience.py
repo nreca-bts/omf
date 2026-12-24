@@ -74,12 +74,12 @@ customers' (the damage functions) and the utility's (lost margin, repair crews, 
 credits). The search, its ratios and payback are on the customers' cost, and the results page's NPV chart shows the
 utility's avoided cost and NPV beside the customers'. A backup option's fuel is part of its yearly cost.
 
-The results page opens with a line that gives the count of the run's warnings and links to the two logs, then nine
+The results page opens with a line that gives the count of the run's warnings and links to the two logs, then eleven
 sections. NPV over the Analysis Period holds a chart of the customers' and the utility's NPV over that period (npvChart), each
 column with its hover text (npvTooltips).
 Annual outage costs holds two charts side by side, the parts of the customers' and of the utility's cost of
-outages a year on the existing circuit and on the upgraded circuit, each column with its part's hover text (costTooltips),
-and under them the Customer outage cost reductions by upgrade table, with a record a row for each outage of each upgrade and with failure
+outages a year on the existing circuit and on the upgraded circuit, each column with its part's hover text (costTooltips).
+Cost reduction by upgrade holds a table, with a record a row for each outage of each upgrade and with failure
 rates a row for each upgrade, each with its parts, the outage's cost, what the upgrade avoids there, each outage's
 change credited first to the custom user upgrades and then to the search's picks in the order it picked them, and a
 description of how it lowers the outage's cost (pickOrderShares, reasonsBetween, avoidedCostTable). Then the map Equipment
@@ -92,19 +92,19 @@ outages (equipmentExistingTable, equipmentUpgradedTable). Restoration times colo
 over all outages, or with a record of outages by its time out in one outage, its actual time on the Existing circuit tab and
 on the Upgraded circuit tab its time when the outage happens there times how often it still happens (restorationColoring).
 Under the map a dropdown chooses all outages or one outage, a second dropdown under it chooses the index in the all outages
-view alone, and under the first a table lists one outage's failed components with its total customer outage time on the
-tab (outageTotal) and, on the Upgraded circuit tab, the upgrades credited on it (writeMap). Reliability metrics holds six
-charts and a table for the year and the group of loads that two dropdowns choose, and a table by year and one by load group
-(reliabilityGroups). Outage statistics has an Existing circuit tab and an Upgraded circuit tab, drawn as the maps' tabs
-are, and holds for the chosen tab's circuit a timeline of the recorded outages' customer-minutes by month stacked by
-cause, the outages by cause and by failed component type (statistics) and the Outage log, the outages that happen on
-that circuit. New backup generators holds a table of the generator-supported loads, each with its own costs, its
+view alone, and under the first a table lists one outage's failed components with its customer outage time on the tab
+(outageTotal), how that time comes about (outageCalculation) and, on the Upgraded circuit tab, the upgrades credited on it
+(writeMap). Reliability metrics holds six charts for the year and the group of loads that two dropdowns choose
+(reliabilityGroups). Outage timeline and Outage log each have an Existing circuit tab and an Upgraded circuit tab, drawn as
+the maps' tabs are. Outage timeline holds for the chosen tab's circuit a timeline of the recorded outages' customer outage
+time by month stacked by cause and the outages by cause and by failed component type (statistics), and Outage log the
+outages that happen on that circuit. New backup generators holds a table of the generator-supported loads, each with its own costs, its
 generator's cost, size, runtime and fuel (BackupSimulator.sweep) and its hours without power (generatorLoadsTable).
 Protection zones colors each zone, and the zones table under it switches with the tab too,
 Existing circuit with the zones of the circuit as uploaded and Upgraded circuit with those of the upgraded circuit
 (zoneReliability, zoneStatusTable). A click on a row of the tables under the maps finds its elements on the map through the
-map's own search and zooms the map to them. New equipment and labor costs holds a pie of the up-front costs by type of upgrade (upfrontBreakdown,
-upgradeType) under their total, and then the bill of materials, every part of the circuit upgrades.
+map's own search and zooms the map to them. Bill of materials holds a pie of the up-front costs by type of upgrade (upfrontBreakdown,
+upgradeType) and under it the table of every part of the circuit upgrades, whose Total row adds up their costs.
 Every other zone the tables name is one of the upgraded circuit. Every result is also written to the run's CSV files,
 every warning of the run to log_warnings.csv, every method choice of the run to log_how_results_were_computed.csv and
 after them the notes on the page's charts and tables (methodsNotes, noteLines), and the greedy search's every trial to
@@ -217,20 +217,20 @@ INPUTS = [
 		'Who loses power in an outage. With protection zones the nearest protective device above the fault trips its whole zone, and with downstream only just the loads below the failed element go out. For example, protection zones are how a circuit\'s protection clears a fault.',
 		choices=[('zones', 'Protection zones'), ('downstream', 'Downstream only')]),
 	_input('manualSwitchingMinutes', 'number', '60', SECTIONS[0], 'Manual Switching Time (min)',
-		'Minutes for a crew to open a switch that isolates the faulted section, or to close a tie, so loads outside the faulted section come back before the repair. For example, Short gives 60 minutes as a typical switching time (Electric Power Distribution Handbook, 2014, p. 521).', lo=0, hi=1440, newLine=True),
+		'Minutes for a crew to open a switch that isolates the faulted section, or to close a tie, so loads outside the faulted section come back before the repair. For example, 60 minutes is a typical time for a crew to find the fault and switch.', lo=0, hi=1440, newLine=True),
 	_input('automatedSwitchingMinutes', 'number', '2', SECTIONS[0], 'Automated Switching Time (min)',
-		'Minutes a remote-controlled switch takes to open or close, with no crew. For example, the automated switching of Brown\'s automation test feeder takes 2 minutes (Electric Power Distribution Reliability, 2009, p. 292).', lo=0, hi=1440),
+		'Minutes a remote-controlled switch takes to open or close, with no crew. For example, the automated switching of a published test feeder takes 2 minutes.', lo=0, hi=1440),
 	_input('fuseCoordination', 'choice', 'saving', SECTIONS[0], 'Fuse Coordination',
-		'How fuses and reclosing devices share temporary faults. With fuse saving a temporary fault blinks the zone of the nearest breaker or recloser above it, which trips before the fuse melts, and with fuse blowing a temporary fault below a fuse blows it, so the fuse\'s customers wait for a crew. For example, 66% of utilities used fuse saving in a survey of 2000 (S&C Electric, technical paper 766-T84).',
+		'How fuses and reclosing devices share temporary faults. With fuse saving a temporary fault blinks the zone of the nearest breaker or recloser above it, which trips before the fuse melts, and with fuse blowing a temporary fault below a fuse blows it, so the fuse\'s customers wait for a crew. For example, 66% of utilities used fuse saving in a survey of 2000.',
 		choices=[('saving', 'Fuse saving'), ('blowing', 'Fuse blowing')]),
 	_input('minRestoredPu', 'number', '0.917', SECTIONS[0], 'Minimum Restored Voltage (pu)',
-		'A tie restores a branch on an OpenDSS circuit only when a power flow shows every one of its loads at or above this per-unit voltage. For example, the bottom of ANSI C84.1 Range B is 0.917 pu, 110 V on a 120 V base, which utilities may use in emergencies.', lo=0.5, hi=1.0),
+		'A tie restores a branch on an OpenDSS circuit only when a power flow shows every one of its loads at or above this per-unit voltage. For example, 0.917 pu is 110 V on a 120 V base, which utilities may use in emergencies.', lo=0.5, hi=1.0),
 	_input('maxLoadingPct', 'number', '100', SECTIONS[0], 'Maximum Loading (% of emergency rating)',
 		'Highest loading a line, transformer or capacitor may carry after a tie restoration in the power-flow check, in percent of its emergency rating. For example, 100 lets each element carry its whole emergency rating, the rating made for such short emergencies.', lo=50, hi=300),
 	_input('serviceTransformerKv', 'number', '1.0', SECTIONS[0], 'Service Transformer Voltage (kV)',
 		'Transformers with a winding below this voltage are service transformers and are assumed to have a fuse cutout on their primary. 0 turns the assumption off. For example, 1 kV sits between service voltages of at most 600 V and primary voltages of 2.4 kV and up.', lo=0, hi=35),
 	_input('loadGrowth', 'number', '0.025', SECTIONS[0], 'Load Growth (per year)',
-		'How fast the peak load grows a year, typed like the Discount Rate (0.025 is 2.5% a year). On an OpenDSS circuit every protective device is sized and set for the peak load 5 years out at this rate. For example, OpenDSS\'s own default growth is 2.5% a year.', lo=0, hi=0.2),
+		'How fast the peak load grows a year, typed like the Discount Rate (0.025 is 2.5% a year). On an OpenDSS circuit every protective device is sized and set for the peak load 5 years out at this rate. For example, 0.025 suits a circuit whose peak load grows 2.5% a year.', lo=0, hi=0.2),
 	_input('tieSpareKw', 'number', '1000', SECTIONS[0], 'Spare Capacity of Ties (kW)',
 		'What the feeder on the far side of a tie can take on, for every tie. A tie restores a cut-off section only when the section\'s load fits this capacity. For example, a neighboring feeder can usually lend roughly 1,000 to 4,500 kW, and 1,000 kW is the cautious low end.', lo=0, hi=1e7),
 	# Outages.
@@ -241,13 +241,13 @@ INPUTS = [
 		'The outage record, one row per failed component, with the columns outage_id, component_name, component_type, outage_start, outage_end and cause. Leave out the outages of major event days and storms, which the model is not meant for. For example, the bundled file holds 4 outages on iowa240 over 2024 and 2025 and shows most of what the model does.',
 		showWhen=OUTAGE_FILE),
 	_input('failureRates', 'file', DEFAULT_RATES, SECTIONS[1], 'Failure Rates File',
-		'Failure rates, one row per component type, line part and cause, with the columns component_type, line_part, cause, failures_per_year, per, repair_hours_mean, repair_hours_sd and share_of_failures_cleared_by_reclosing. Every element of a row\'s type and part fails at the row\'s rate. For example, the bundled file holds Brown\'s typical values for a US distribution system split by cause, with rows of their own for a substation transformer and a voltage regulator.',
+		'Failure rates, one row per component type, line part and cause, with the columns component_type, line_part, cause, failures_per_year, per, repair_hours_mean, repair_hours_sd and share_of_failures_cleared_by_reclosing. Every element of a row\'s type and part fails at the row\'s rate. For example, the bundled file holds typical values for a US distribution system split by cause, with rows of their own for a substation transformer and a voltage regulator.',
 		showWhen=RATE_FILE),
 	_input('momentaryMinutes', 'number', '5', SECTIONS[1], 'Momentary Threshold (min)',
-		'Interruptions this long or shorter are momentary (MAIFI_E), and longer ones are sustained (SAIFI, SAIDI). For example, IEEE 1366 uses 5 minutes.', lo=0, hi=60),
+		'Interruptions this long or shorter are momentary (MAIFI_E), and longer ones are sustained (SAIFI, SAIDI). For example, 5 minutes is the usual limit in reliability reporting.', lo=0, hi=60),
 	# Customers.
 	_input('customers', 'file', DEFAULT_CUSTOMERS, SECTIONS[2], 'Customer File',
-		'Rows only for the loads that need what the circuit does not say, a customer class or outage costs of their own. The columns are load_name, customer_class, cost_per_interruption, value_of_lost_load and description. For example, the bundled file gives load_2029 of iowa240, a water well pumping station serving about 900 people, a value of lost load of $600 a kWh, from FEMA\'s $150 a person a day for lost water service. For another circuit, clear this file or upload one of that circuit\'s own loads.', optional=True),
+		'Rows only for the loads that need what the circuit does not say, a customer class or outage costs of their own. The columns are load_name, customer_class, cost_per_interruption, value_of_lost_load and description. For example, the bundled file gives load_2029 of iowa240, a water well pumping station serving about 900 people, a value of lost load of $600 a kWh for the water service they lose. For another circuit, clear this file or upload one of that circuit\'s own loads.', optional=True),
 	# Custom user upgrades.
 	_input('customUserUpgrades', 'file', DEFAULT_CUSTOM_USER_UPGRADES, SECTIONS[3], 'Custom User Upgrades',
 		'What the user wants built, which the model installs whatever its benefit/cost. One row per upgrade of any of twelve kinds, placed by its two buses, and rows that share an upgrade_id form one custom user upgrade. For example, the bundled file holds trimming and a recloser on the backbone of iowa240\'s feeder 3. For another circuit, clear this file or upload one of that circuit\'s own.', optional=True),
@@ -256,33 +256,33 @@ INPUTS = [
 		'With On the model generates its own options from the circuit, and the greedy search adds the ones that pay to the custom user upgrades. With Off it generates none, so the circuit upgrades are the custom user upgrades alone. For example, On has the model propose what a utility\'s own planning rules would.',
 		choices=[('on', 'On'), ('off', 'Off')]),
 	_input('defaultCosts', 'file', DEFAULT_COSTS, SECTIONS[4], 'Default Model Upgrade Costs',
-		'The costs, service lives and yearly maintenance of the options the model generates and of the custom user upgrades whose prices are blank, one row for each kind. The columns are upgrade, unit_cost, unit, fixed_cost, life_years and maintenance_cost_per_unit_per_year. For example, the bundled file holds cooperatives\' prices and the books\' lives and maintenance, each with its source on the Help page.'),
+		'The costs, service lives and yearly maintenance of the options the model generates and of the custom user upgrades whose prices are blank, one row for each kind. The columns are upgrade, unit_cost, unit, fixed_cost, life_years and maintenance_cost_per_unit_per_year. For example, the bundled file holds cooperatives\' prices and typical lives and maintenance, each with its source on the Help page.'),
 	_input('benefitCostFloor', 'number', '1', SECTIONS[4], 'Benefit/Cost Floor',
-		'The greedy search adds an option only while its marginal benefit/cost ratio (the extra cost of outages avoided a year over the extra annual cost) is at least this. For example, a floor of 1 adds only options that pay for themselves on the customers\' cost of outages.', lo=0, hi=1e6, loOpen=True),
+		'The greedy search adds an option only while its marginal benefit/cost ratio, the dollars of outage cost it avoids for each dollar it adds to the annual cost, is at least this. For example, a floor of 1 adds only options that pay for themselves on the customers\' cost of outages.', lo=0, hi=1e6, loOpen=True),
 	# The effectiveness of line work other than undergrounding and of animal guards (EFFECTIVENESS_INPUTS), each a share of the
 	# failures of a cause from 0 to 1, with the researched defaults, whose sources the Help page gives.
 	_input('trimmingEffectiveness', 'number', '0.25', SECTIONS[4], 'Trimming Effectiveness',
-		'The share of the vegetation failures on its spans that trimming prevents, from 0 to 1, typed like the Discount Rate (0.25 is 25%). For example, Hydro One\'s and Connexus Energy\'s trim-cycle studies give 0.25 for a regular 5- to 8-year cycle (see the Help page).',
+		'The share of the vegetation failures on its spans that trimming prevents, from 0 to 1, typed like the Discount Rate (0.25 is 25%). For example, utilities\' trim-cycle studies give 0.25 for a regular 5- to 8-year cycle.',
 		lo=0, hi=1, newLine=True),
 	_input('coveredConductorEffectiveness', 'number', '0.5', SECTIONS[4], 'Covered Conductor Effectiveness',
-		'The share of the vegetation and wildlife failures on its spans that covered conductor prevents, from 0 to 1, typed like the Discount Rate. For example, utilities\' covered lines show 0.35 to 0.7 for vegetation and 0.2 to 0.8 for wildlife, and 0.5 is the middle (see the Help page).',
+		'The share of the vegetation and wildlife failures on its spans that covered conductor prevents, from 0 to 1, typed like the Discount Rate. For example, utilities\' covered lines show 0.35 to 0.7 for vegetation and 0.2 to 0.8 for wildlife, and 0.5 is the middle.',
 		lo=0, hi=1),
 	_input('hardeningEquipmentEffectiveness', 'number', '0.3', SECTIONS[4], 'Hardening Effectiveness on Equipment',
-		'The share of the equipment failures on its spans that hardening prevents, from 0 to 1, typed like the Discount Rate. For example, San Diego Gas and Electric\'s records show 39% over ten years with reconductoring included, and 0.3 sits just below that (see the Help page).',
+		'The share of the equipment failures on its spans that hardening prevents, from 0 to 1, typed like the Discount Rate. For example, one large utility prevented 39% over ten years with reconductoring included, and 0.3 sits just below that.',
 		lo=0, hi=1),
 	_input('hardeningWindIceHeatEffectiveness', 'number', '0.2', SECTIONS[4], 'Hardening Effectiveness on Wind, Ice and Heat',
-		'The share of the wind, ice and heat failures on its spans (the cause wind_ice_heat, which leaves lightning out) that hardening prevents, from 0 to 1, typed like the Discount Rate. For example, Florida\'s hardened feeders went out 16% less often than the others in Hurricane Irma, which gives about 0.2 (see the Help page).',
+		'The share of the wind, ice and heat failures on its spans (the cause wind_ice_heat, which leaves lightning out) that hardening prevents, from 0 to 1, typed like the Discount Rate. For example, hardened feeders went out 16% less often than the others in one hurricane, which gives about 0.2.',
 		lo=0, hi=1),
 	_input('animalGuardEffectiveness', 'number', '0.8', SECTIONS[4], 'Animal Guard Effectiveness',
-		'The share of a service transformer\'s own wildlife failures that animal guards on it prevent, from 0 to 1, typed like the Discount Rate. For example, Duke Power and Lincoln, Nebraska, guarded their transformers and saw their animal faults or animal outage costs fall by about 0.8 (see the Help page).',
+		'The share of a service transformer\'s own wildlife failures that animal guards on it prevent, from 0 to 1, typed like the Discount Rate. For example, two utilities that guarded their transformers saw their animal faults or animal outage costs fall by about 0.8.',
 		lo=0, hi=1),
 	# Costs and economics.
 	_input('damageDollarMultiplier', 'number', '1.0', SECTIONS[5], 'Damage Function Dollar Multiplier',
-		'Scales the customer damage functions, which are in 2025 dollars (ICE Calculator 2). For example, 1.0 keeps 2025 dollars.', lo=0.1, hi=10),
+		'Scales the customer damage functions, which are in 2025 dollars. For example, 1.0 keeps 2025 dollars.', lo=0.1, hi=10),
 	_input('electricityPricePerKwh', 'number', '0.13', SECTIONS[5], 'Business Electricity Price ($/kWh)',
-		'Average price business customers pay per kWh served, a term of ICE Calculator 2\'s business damage function. For example, US commercial customers paid an average of 13.4 cents a kWh in 2025 (EIA), which gives $0.13.', lo=0.01, hi=5),
-	_input('utilityMarginPerKwh', 'number', '0.04', SECTIONS[5], 'Utility Margin ($/kWh)', 'Revenue the utility loses on each kWh not served. For example, distribution took about $0.04 of the average US kWh price in 2025 (EIA), close to what cooperatives keep.', lo=0, hi=10),
-	_input('crewCostPerHour', 'number', '200', SECTIONS[5], 'Crew Cost ($/hour)', 'Crew cost per hour, for repair crews over the length of each sustained outage and for restoration crews over the Manual Switching Time of each manual switching step. A crew cost is the hourly rate of a two-person line crew with a bucket truck. For example, an Iowa cooperative\'s 2025 rates come to $228 an hour (Southwest Iowa REC), which gives about $200.', lo=0, hi=1e5),
+		'Average price business customers pay per kWh served, a term of the business damage function. For example, US commercial customers paid an average of 13.4 cents a kWh in 2025, which gives $0.13.', lo=0.01, hi=5),
+	_input('utilityMarginPerKwh', 'number', '0.04', SECTIONS[5], 'Utility Margin ($/kWh)', 'Revenue the utility loses on each kWh not served. For example, distribution took about $0.04 of the average US kWh price in 2025, close to what cooperatives keep.', lo=0, hi=10),
+	_input('crewCostPerHour', 'number', '200', SECTIONS[5], 'Crew Cost ($/hour)', 'Crew cost per hour, for repair crews over the length of each sustained outage and for restoration crews over the Manual Switching Time of each manual switching step. A crew cost is the hourly rate of a two-person line crew with a bucket truck. For example, an Iowa cooperative\'s 2025 rates come to $228 an hour, which gives about $200.', lo=0, hi=1e5),
 	# The Materials per Repair inputs, one for each component type in the order of COMPONENT_TYPES, with the researched
 	# defaults, whose sources the Help page gives.
 	_input('materialsOverheadLine', 'number', '200', SECTIONS[5], 'Materials per Repair: Overhead Line ($)', 'Materials for each sustained failure of an overhead line. For example, a Kentucky cooperative\'s repairs average $200, with a new pole one time in 20, or about $90 when the record also counts outages restored by a new fuse link alone.', lo=0, hi=1e7, newLine=True),
@@ -293,20 +293,20 @@ INPUTS = [
 	_input('materialsSwitch', 'number', '3700', SECTIONS[5], 'Materials per Repair: Switch ($)', 'Materials for each sustained failure of a switch. For example, three in five failed switches are replaced and the rest repaired, which comes to $3,700, about two thirds of a new $5,500 three-phase gang-operated switch.', lo=0, hi=1e7),
 	_input('materialsLoad', 'number', '150', SECTIONS[5], 'Materials per Repair: Load ($)', 'Materials for each sustained failure of a load (its service drop or meter). For example, $150 is about what a cooperative charges for a damaged meter.', lo=0, hi=1e7),
 	_input('fuelPricePerGallon', 'number', '2.25', SECTIONS[5], 'Backup Fuel Price ($/gal)',
-		'Price of the diesel backup generators burn during outages. For example, REopt\'s default fuel price for a generator is $2.25 a gallon.', lo=0, hi=100, newLine=True),
+		'Price of the diesel backup generators burn during outages. For example, one microgrid design tool uses $2.25 a gallon by default.', lo=0, hi=100, newLine=True),
 	_input('outageCreditPerCustomer', 'number', '0', SECTIONS[5], 'Outage Credit ($ per customer)',
 		'A credit or penalty the utility pays each customer for every interruption longer than the hours below, where a regulator sets one, as part of the utility\'s cost of outages. For example, a utility whose regulator sets no credit enters $0.', lo=0, hi=1e6),
-	_input('outageCreditHours', 'number', '24', SECTIONS[5], 'Outage Credit After (hours)', 'Interruptions longer than this earn the credit above. For example, Puget Sound Energy\'s threshold outside major storms is 24 hours.', lo=0, hi=8760),
+	_input('outageCreditHours', 'number', '24', SECTIONS[5], 'Outage Credit After (hours)', 'Interruptions longer than this earn the credit above. For example, one utility pays its credit after 24 hours outside major storms.', lo=0, hi=8760),
 	_input('budget', 'number', '250000', SECTIONS[5], 'Budget ($)',
 		'Up-front cost limit for the default model upgrades and the custom user upgrades together. Leave blank for no limit. For example, iowa240\'s 194 customers at about $320 a customer a year would receive a budget of about $250,000 over a 4-year work plan.', lo=0, hi=1e12, optional=True, newLine=True),
 	_input('discountRate', 'number', '0.07', SECTIONS[5], 'Discount Rate',
-		'Annual real rate, which leaves inflation out, for spreading up-front costs over each upgrade\'s life as an annual cost and for net present value. For example, OMB Circular A-94 set a real rate of 0.07 in 1992 for federal benefit/cost analysis.', lo=0, hi=0.5),
-	_input('analysisYears', 'number', '20', SECTIONS[5], 'Analysis Period (years)', 'Years of net benefit counted in the net present value. For example, 7 CFR 1710.250 asks cooperatives for 10- to 20-year long-range plans, and 20 years is the long end.', lo=1, hi=100),
+		'Annual real rate, which leaves inflation out, for spreading up-front costs over each upgrade\'s life as an annual cost and for net present value. For example, federal benefit/cost analyses have used a real rate of 0.07.', lo=0, hi=0.5),
+	_input('analysisYears', 'number', '20', SECTIONS[5], 'Analysis Period (years)', 'Years of net benefit counted in the net present value. For example, cooperatives\' long-range plans cover 10 to 20 years, and 20 years is the long end.', lo=1, hi=100),
 	# Islands.
 	_input('islands', 'file', DEFAULT_ISLANDS, SECTIONS[6], 'Islands File',
 		'Microgrids designed elsewhere, which the model installs at no cost and scores. One row per load of an island, with the columns island_name, boundary_component_name (the line, switch or transformer that opens to island it) and load_name. For example, a microgrid behind iowa240\'s switch cb_302 has one row for each load it feeds.', optional=True),
 	_input('islandHours', 'file', DEFAULT_ISLAND_HOURS, SECTIONS[6], 'Island Survival Hours File',
-		'How many hours each island carries its loads when an outage starts in each hour of a 365-day year. The header row holds the island names and 8,760 rows follow, the first for the first hour of January 1. For example, REopt\'s outage simulation gives these hours for a microgrid\'s critical load.', optional=True),
+		'How many hours each island carries its loads when an outage starts in each hour of a 365-day year. The header row holds the island names and 8,760 rows follow, the first for the first hour of January 1. For example, the outage simulation of a microgrid design tool gives these hours for a microgrid\'s critical load.', optional=True),
 	_input('criticalLoads', 'file', DEFAULT_CRITICAL_LOADS, SECTIONS[6], 'Critical Loads File',
 		'The circuit\'s critical loads, in or out of an island, one row each in the column load_name. They say what an island carries when it sheds load and split the reliability metrics by load group, and they change no price. For example, a hospital\'s and a water plant\'s loads are critical.', optional=True),
 	_input('islandLoadShedding', 'choice', 'off', SECTIONS[6], 'Island Load Shedding',
@@ -329,7 +329,7 @@ CALLER_INPUTS = {'existingCircuitName': 'Existing circuit', 'upgradedCircuitName
 	'shownSections': 'all', 'showDollars': 'on', 'callerName': '', 'callerLogDataFileName': 'input_callerLog.csv'}
 # The page's sections in its order, input being the form with omf's run controls, logs the line that counts the warnings and
 # links to the logs, and files omf's list of the run's files.
-PAGE_SECTIONS = ('input', 'logs', 'npv', 'annualCosts', 'equipment', 'restoration', 'reliability', 'statistics', 'generators', 'zones', 'upgradeCosts', 'files')
+PAGE_SECTIONS = ('input', 'logs', 'npv', 'annualCosts', 'costReductions', 'equipment', 'restoration', 'reliability', 'timeline', 'outageLog', 'generators', 'zones', 'billOfMaterials', 'files')
 
 def _callerInput(inputDict, key):
 	''' One of CALLER_INPUTS as text with its runs of white space made single spaces, its default when it is missing or blank. '''
@@ -995,8 +995,8 @@ LATERAL_HEAD_RULES = ('lateralAmps', 'longLateral', 'treeLateral', 'treeFailures
 DEVICE_PLACE_RULES = ('busyFuse', 'branchHead', 'splitPoint', 'costlyLoad')
 JOINED_CLAUSES = {'longLateral': 'that is ' + PLACEMENT_RULES['longLateral'], 'treeFailures': 'that has tree-caused failures'}
 
-# The tables of the circuit upgrades list at most this many outages in a cell and then how many more. The Customer
-# outage cost reductions by upgrade table's components cell with failure rates lists the outages with the most avoided cost
+# The tables of the circuit upgrades list at most this many outages in a cell and then how many more. The Cost
+# reduction by upgrade table's components cell with failure rates lists the outages with the most avoided cost
 # first, its None row with a record lists its outages a line each in order of ID, and the Upgraded circuit table under the
 # equipment map lists an upgrade's outages in order of ID, a line each. Every outage is in AVOIDED_COST_FILE.
 TABLE_OUTAGE_LIMIT = 10
@@ -1005,11 +1005,11 @@ TABLE_OUTAGE_LIMIT = 10
 TABLE_MIN_CREDIT = 0.005
 # The decimals of every number of an outage's results on each circuit, in the outages the page's Outage log shows and in
 # existing_vs_upgraded_outages.csv. An outage happens on a circuit when its times a year there, to these decimals, is above
-# 0, so the Outage log of each tab and the Outage statistics section's tables count the same outages. Its two yearly costs
+# 0, so the Outage log of each tab and the Outage timeline section's tables count the same outages. Its two yearly costs
 # there, customer_cost_per_year and utility_cost_per_year (yearlyOutageCost), are its times a year times its cost, both
 # before this rounding, so a row whose times a year read 0.0 can carry a small yearly cost.
 OUTAGE_ROW_DECIMALS = 4
-# The Customer outage cost reductions by upgrade table by outage, with a record and with failure rates alike (avoidedCostTable), and
+# The Cost reduction by upgrade table by outage, with a record and with failure rates alike (avoidedCostTable), and
 # its columns. An outage's failed components are a list separated by spaces, and its cause codes and its failed components'
 # type codes lists of each code once, separated by spaces.
 AVOIDED_COST_FILE = 'customer_outage_cost_reductions_by_upgrade.csv'
@@ -1017,7 +1017,7 @@ AVOIDED_COST_COLUMNS = ('upgrade_type', 'option', 'upgrade_turn', 'outage_id', '
 	'outage_cost_reduction_per_year', 'avoided_share_of_remaining', 'avoided_share_of_whole', 'description', 'placement_rule', 'device_settings')
 # The table's title on the page and in its lines of METHODS_LOG_FILE, the same with a record (a row for each outage of each
 # upgrade) and with failure rates (a row for each upgrade).
-AVOIDED_COST_TITLE = 'Customer outage cost reductions by upgrade'
+AVOIDED_COST_TITLE = 'Cost reduction by upgrade'
 PROTECTION_ZONES_FILE = 'existing_vs_upgraded_protection_zones.csv'
 GENERATOR_SURVIVAL_FILE = 'generator_survival_curves.csv'
 # The loads of the islands, a row each (islandLoadRows), which a run without islands does not write.
@@ -1059,7 +1059,7 @@ RATING_WARNING_SITES = 10
 UPGRADE_WORDS = {'fuse': 'Fuse', 'recloser': 'Recloser', 'sectionalizer': 'Sectionalizer', 'switch': 'Switch', 'automation': 'Remote control', 'tie': 'Tie',
 	'underground': 'Underground', 'vegetation': 'Vegetation trimming', 'harden': 'Hardening', 'covered': 'Covered conductor', 'animal_guard': 'Animal guard',
 	'generator': 'Generator', 'islanding_switch': 'Islanding switch', 'generator_disconnect': 'Generator disconnect', 'island': 'Island'}
-# The type of a part in the New equipment and labor costs section's pie and in the tables of the circuit upgrades, by the
+# The type of a part in the Bill of materials section's pie and in the tables of the circuit upgrades, by the
 # row of input_defaultCosts.csv that prices it (Upgrade.costRow), so parts of different phases are types of their
 # own. A generator's islanding switch and disconnect go under the generator's type, Generator.
 COST_ROW_WORDS = {'vegetation': 'Vegetation trimming', 'underground_1_phase': 'Single-phase undergrounding', 'underground_2_phase': 'Two-phase undergrounding',
@@ -8837,7 +8837,7 @@ class GreedySearch(Optimizer):
 	# picks, parallel to chosen, remembers for each option of the portfolio the step it entered at (None for an installed
 	# one) and, for a swap, the option it replaced and that one's step (a step also carries replaced_step). accepted holds
 	# every installed option and then every step in order as (option, the option it replaced or None, the Result after it),
-	# for the pick-order credits of the Customer outage cost reductions by upgrade table (pickOrderShares), worked out again without the picks the
+	# for the pick-order credits of the Cost reduction by upgrade table (pickOrderShares), worked out again without the picks the
 	# removal pass drops (replay, which puts the portfolio to evaluate in place of a Result the drops changed). drops holds
 	# those picks in the order they went, with their numbers.
 	REMOVAL_VERDICTS = ('kept in the removal pass', 'dropped in the removal pass')
@@ -9309,7 +9309,7 @@ class GreedySearch(Optimizer):
 			self.accepted = self.replay(dropped)
 
 	def replay(self, dropped):
-		''' The pick-order chain (accepted) again without the dropped picks, for the credits of the Customer outage cost reductions by upgrade
+		''' The pick-order chain (accepted) again without the dropped picks, for the credits of the Cost reduction by upgrade
 		table (pickOrderShares). It holds every installed option and step in the order they went in, each on the portfolio it left
 		with the dropped picks taken out, so the credits add up to the portfolio that is left. A pick a dropped pick had replaced is
 		out of every step too, since the portfolio holds neither, and a step that only changed such picks is left out. A swap
@@ -9368,7 +9368,7 @@ def _summaryRow(result):
 	return row
 
 def statistics(outages, existingResult, upgradedResult):
-	''' The Outage statistics section's numbers for each of its two tabs, the existing circuit and the upgraded circuit (the
+	''' The Outage timeline section's numbers for each of its two tabs, the existing circuit and the upgraded circuit (the
 	existing circuit again when nothing is proposed, upgradedResult None), as {'months', 'causes', 'existing', 'upgraded'},
 	each circuit's {'byCause', 'byComponent', 'timeline'}. The results need their details.
 	- byCause and byComponent are the circuit's outages, outages a year, customer-minutes a year and customers' cost of
@@ -9407,7 +9407,7 @@ def statistics(outages, existingResult, upgradedResult):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# The page's main sections, the circuit upgrades' NPV, the annual outage costs with the customer outage cost reductions by upgrade, the generator-supported loads, the reliability metrics, and the protection zones of the map
+# The page's main sections, the circuit upgrades' NPV, the annual outage costs, the cost reduction by upgrade, the generator-supported loads, the reliability metrics, and the protection zones of the map
 # (zoneReliability, above).
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -9448,7 +9448,7 @@ def upgradeType(option):
 	return ' + '.join(dict.fromkeys(partType(option, m) for m in option.upgrades if not isinstance(m, GeneratorEquipment)))
 
 def partLine(feeder, option, part):
-	''' A part's line in the Upgrade cell of the Customer outage cost reductions by upgrade table, its type's words (partWords,
+	''' A part's line in the Upgrade cell of the Cost reduction by upgrade table, its type's words (partWords,
 	without a custom user upgrade's name) and its place. A device or animal guard is "at" its element ("Three-phase recloser at
 	l_3030_3035"), line work "on" its unit ("Vegetation trimming on backbone of zone l_3030_3035"), a tie between its two buses
 	("Tie bus2034 to bus3001"), a generator at its load, with its islanding switch and disconnect on lines of their own and no
@@ -9471,7 +9471,7 @@ def partLine(feeder, option, part):
 		return f'Remote control at {device}{feeder.label(part.component)}'
 	return f'{words} at {feeder.label(part.component)}'
 
-# How an upgrade lowers an outage's cost, as the description of its row in the Customer outage cost reductions by upgrade table
+# How an upgrade lowers an outage's cost, as the description of its row in the Cost reduction by upgrade table
 # says it (reasonsBetween), in the order the description joins them. Preventing the outage stands alone.
 REASON_WORDS = {'prevent': 'by preventing the outage', 'lessOften': 'by making the outage happen less often', 'keep': 'by keeping more loads energized during the outage',
 	'sooner': 'by restoring loads sooner during the outage'}
@@ -9480,7 +9480,7 @@ def loadInterruptions(result, momentaryMinutes):
 	''' Each outage's loads in a Result with details, a DataFrame indexed by (outage_id, load) with how often the load is
 	interrupted a year (rate, the sum of its rows' outages_per_year in Result.interruptions, a row for each interval a load is
 	out in each case of an outage), how often for longer than momentaryMinutes, the Momentary Threshold (sustainedRate), and
-	the minutes of those sustained interruptions a year (sustainedMinutes). The reasons of the Customer outage cost reductions by upgrade
+	the minutes of those sustained interruptions a year (sustainedMinutes). The reasons of the Cost reduction by upgrade
 	table compare two of these (reasonsBetween). '''
 	table = result.interruptions
 	sustained = table['minutes'] > momentaryMinutes
@@ -9594,7 +9594,7 @@ def pickOrderShares(evaluator, accepted, options):
 
 def outageCredits(feeder, outages, options, saved, fuel, existingResult, upgradedResult):
 	''' The circuit upgrades' pick-order credits on each outage, the numbers of the page's two tables of the circuit
-	upgrades, the Customer outage cost reductions by upgrade table (avoidedCostTable) and the Upgraded circuit table under the
+	upgrades, the Cost reduction by upgrade table (avoidedCostTable) and the Upgraded circuit table under the
 	equipment map (equipmentUpgradedTable), in the customers' cost of outages a year. Returns (outageCosts, credits).
 	- outageCosts, a DataFrame by outage id in the order of outages, with what the outage costs on the existing circuit (the
 	  outage's whole yearly cost) and on the upgraded circuit, the change, its failed components, their types (each joined by
@@ -9643,7 +9643,7 @@ def optionSettings(feeder, options, state, fuseBlowing):
 			settings[option.name] = ' '.join(f'At {feeder.label(element)}, {text[0].lower()}{text[1:]}' for element, text in sentences)
 	return settings
 
-# The ordinals of the Customer outage cost reductions by upgrade table's descriptions in words, First to Tenth (ordinalWord).
+# The ordinals of the Cost reduction by upgrade table's descriptions in words, First to Tenth (ordinalWord).
 ORDINAL_WORDS = ('First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth')
 
 def ordinalWord(turn):
@@ -9678,7 +9678,7 @@ def typesOfMany(types):
 	return ', '.join(sorted(counts, key=lambda kind: -counts[kind]))
 
 def noneLines(untouched):
-	''' List the outages of the None row of the Customer outage cost reductions by upgrade table with a record, a line each.
+	''' List the outages of the None row of the Cost reduction by upgrade table with a record, a line each.
 	untouched are the outages no circuit upgrade changes (rows of outageCredits' outageCosts). The lines run in order of
 	ID (_naturalKey, so 5 before 11), each with the outage's ID, its cause in words, its failed components, their types and
 	its whole cost a year on the existing circuit, so that one outage reads across on one line. At most TABLE_OUTAGE_LIMIT
@@ -9693,7 +9693,7 @@ def noneLines(untouched):
 	return lines
 
 def upgradeParts(feeder, option):
-	''' The parts of an upgrade's row in the Customer outage cost reductions by upgrade table, a line each in its Upgrade cell (partLine, a
+	''' The parts of an upgrade's row in the Cost reduction by upgrade table, a line each in its Upgrade cell (partLine, a
 	custom user upgrade's name after the first line in parentheses). A generator's fuel is a row of the bill of materials
 	alone. An island's name follows its line as a custom user upgrade's does. '''
 	parts = [{'line': partLine(feeder, option, m)} for m in option.upgrades]
@@ -9702,7 +9702,7 @@ def upgradeParts(feeder, option):
 	return parts
 
 def avoidedCostTable(feeder, outages, options, saved, fuel, reasons, existingResult, upgradedResult, byUpgrade=False, settings=None):
-	''' The Annual outage costs section's table "Customer outage cost reductions by upgrade" (AVOIDED_COST_TITLE), and its
+	''' The table of the section "Cost reduction by upgrade" (AVOIDED_COST_TITLE), and its
 	results file (AVOIDED_COST_FILE), in the customers' cost of outages a year, each outage's change credited to the circuit upgrades in
 	the order they went in, the custom user upgrades first and then the search's picks, an option that replaced an earlier
 	pick in that pick's place (pickOrderShares, outageCredits). Returns (table, the file's rows).
@@ -10073,7 +10073,7 @@ def readCallerLog(path, caller=''):
 	return entries
 
 def npvChart(upgradedResult, rate, years):
-	''' The NPV section's chart Customer NPV vs. utility NPV, what the circuit upgrades cost and save over
+	''' The NPV section's chart, what the circuit upgrades cost and save over
 	the analysis period (years), in today's dollars. Each value is a yearly amount of the upgraded circuit's Result times
 	the present value of $1 a year over the period at the discount rate (_annuity(rate, years)).
 	- The analysis-period costs are their yearly cost (annual_cost, the upfront cost spread over each life, maintenance and backup
@@ -10091,7 +10091,7 @@ def npvChart(upgradedResult, rate, years):
 		'utility': {'avoided': round(utility, 2), 'analysisPeriodCosts': round(upgrade, 2), 'npv': round(utility - upgrade, 2)}}
 
 def upfrontBreakdown(options):
-	''' The New equipment and labor costs section's pie under the heading "Total up-front cost", the circuit upgrades'
+	''' The Bill of materials section's pie, the circuit upgrades'
 	up-front costs by type (upgradeType), one slice per type, largest first, so 20 fuses are one slice and
 	a single-phase recloser beside a three-phase one makes two. Each slice has upgrade (the type, its label and hover),
 	upfront_cost and share (of the up-front costs, 0 to 1). options are the circuit upgrades, [] when nothing is proposed,
@@ -10104,13 +10104,13 @@ def upfrontBreakdown(options):
 	slices['upfront_cost'] = _rounded(slices['upfront_cost'], 2)
 	return slices.to_dict('records')
 
-# The Customer outage cost reductions by upgrade table's note on how each outage's savings are credited (pickOrderShares), the custom
+# The Cost reduction by upgrade table's note on how each outage's savings are credited (pickOrderShares), the custom
 # user upgrades in the order of their file with no Budget and the best benefit/cost first with one (PICK_ORDER_USER).
 PICK_ORDER_NOTE = ('Each row shows what the upgrade added when it went in, on top of the upgrades before it. The custom user upgrades go in first, {order}, '
 	'and then the search\'s picks in the order it picked them. When upgrades help the same outage, the one that went in '
 	'earlier is credited with the overlap. An option that replaced an earlier pick takes over that pick\'s credit, so the avoided outage costs add up to the Total row.')
 PICK_ORDER_USER = {False: 'in the order of the custom user upgrades file', True: 'the best benefit/cost first, since the Budget picks among them'}
-# The reliability metrics table's note on customers, which the Help page repeats.
+# The reliability metrics charts' note on customers, which the Help page repeats.
 ONE_CUSTOMER_NOTE = ('Every load is one customer. A load that stands for several customers, such as a service transformer feeding several homes, counts '
 	'once in every index, and its interruptions are priced as one customer\'s at the load\'s whole energy use, which is well below what those customers '
 	'would lose together. To count and price them separately, give each customer its own load in the circuit.')
@@ -10120,7 +10120,7 @@ ZONE_COUNT_NOTE = ('Each zone counts only its own lines, loads and customers, th
 	'in the outer zone\'s, so the rows add up to the circuit. Loads in zone and nested zones alone counts every load below the zone\'s device, the loads of the zones nested '
 	'in it included, and every load of the circuit for the source. The model assumes a fuse on every service transformer without a protective device of its own, {fuses} in '
 	'this circuit. Such a fuse is not a zone, and its loads count in the zone above.')
-# The Customer outage cost reductions by upgrade table's note on generators, when the circuit upgrades hold one.
+# The Cost reduction by upgrade table's note on generators, when the circuit upgrades hold one.
 GENERATOR_NOTE = ('Each backup generator carries 100% of its load: it is sized to the load\'s peak demand, with a day of fuel at its average demand, behind its own '
 	'transfer switch and disconnect. When a sustained outage starts, the load is out for 10 seconds while the generator starts and takes over, then runs until '
 	'power returns or the fuel runs out.')
@@ -10129,10 +10129,10 @@ def noteNames(names):
 	''' The name of the chart or table each note of methodsNotes is about, which its line of the methods log opens with
 	(noteLines), keyed as methodsNotes keys the notes, in the page's order from top to bottom, with the run's names of the
 	circuits (names, a Names). '''
-	return {'npvChart': 'Customer NPV vs. utility NPV chart', 'customerCosts': 'Customer costs vs. utility costs chart, customer side',
-		'utilityCosts': 'Customer costs vs. utility costs chart, utility side', 'avoidedCosts': f'{AVOIDED_COST_TITLE} table',
+	return {'npvChart': 'NPV chart', 'customerCosts': 'Annual outage costs chart, customer side',
+		'utilityCosts': 'Annual outage costs chart, utility side', 'avoidedCosts': f'{AVOIDED_COST_TITLE} table',
 		'equipmentExisting': f'Equipment and upgrade locations map, {names.existing} table', 'equipmentUpgraded': f'Equipment and upgrade locations map, {names.upgraded} table',
-		'restorationMap': 'Restoration times map', 'reliability': 'Reliability metrics table', 'timeline': 'Outage timeline chart',
+		'restorationMap': 'Restoration times map', 'reliability': 'Reliability metrics charts', 'timeline': 'Outage timeline chart',
 		'statistics': 'Outages by cause and Outages by failed component type tables', 'outages': 'Outage log table', 'generatorLoads': 'Generator-supported loads table',
 		'zonesExisting': f'Protection zones map, {names.existing} table', 'zonesUpgraded': f'Protection zones map, {names.upgraded} table', 'billOfMaterials': 'Bill of materials table'}
 
@@ -10150,19 +10150,19 @@ def noteLines(notes, names=OWN_NAMES):
 def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), serviceFuses=0, counted=False, generators=False, restorationNotes=(), grouped=False):
 	''' The notes on the page's charts and tables, which the methods log holds after its other lines (noteLines), keyed as
 	NOTE_NAMES keys them, with the run's own numbers where a note quotes an input. They are the notes on the NPV section's
-	chart, on the customer side and the utility side of the Customer costs vs. utility costs chart, on the Customer
-	outage cost reductions by upgrade table, on the Existing circuit and Upgraded circuit tables under the equipment map, on the restoration
-	times map (restorationNotes, from writeMap), on the reliability metrics table, on the Outage statistics section's outage
+	chart, on the customer side and the utility side of the Annual outage costs section's chart, on the Cost
+	reduction by upgrade table, on the Existing circuit and Upgraded circuit tables under the equipment map, on the restoration
+	times map (restorationNotes, from writeMap), on the reliability metrics charts, on the outage
 	timeline (with a record of outages alone, since failure rates have no timeline), its tables by cause and by failed
 	component type and its Outage log, on the generator-supported loads table, on the tables under the protection zones map
 	and on the bill of materials. options are the circuit upgrades (GENERATOR_NOTE when one is a generator, the
-	custom user upgrades' note when one is a custom user upgrade, the tie length note when one holds a new tie), noneRow is the Customer outage cost reductions by upgrade table's None row (its note only when there is one), dropped names
+	custom user upgrades' note when one is a custom user upgrade, the tie length note when one holds a new tie), noneRow is the Cost reduction by upgrade table's None row (its note only when there is one), dropped names
 	the picks the search's removal pass dropped (its note, after the pick-order note, only when there are some),
 	serviceFuses is how many fuses the model assumes on service transformers (the notes of the equipment map's Existing
 	circuit table and of both tables under the protection zones map), counted says whether a components cell of the table
 	counts a component that failed in several outages, as "(x5)" (its note only then), generators says whether the page
-	has the generator-supported loads table (its note only then), and grouped whether it has the reliability metrics by load
-	group (their note only then). The circuits and the islands have the run's names (Names). '''
+	has the generator-supported loads table (its note only then), and grouped whether the reliability metrics have groups of loads
+	to choose (their note only then). The circuits and the islands have the run's names (Names). '''
 	names = Names(p)
 	recloser = (f'{DEFAULT_OUTAGES} records which interruptions were momentary and which were sustained, but not whether a fuse-cleared sustained outage was caused by '
 		'a temporary fault. Therefore, the model gives a new recloser no credit for turning those outages into blinks; it credits the recloser only for its smaller '
@@ -10170,7 +10170,7 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'recloser\'s benefit is scored from recorded data.') if p['outageSource'] == 'outages' else (f'With failure rates, each {DEFAULT_RATES} row\'s '
 		f'share_of_failures_cleared_by_reclosing is the share of its failures that a reclosing device (a breaker or recloser above them) turns into a {BLINK_SECONDS:g}-second '
 		'momentary interruption, and the rest last the repair time.')
-	# The Customer outage cost reductions by upgrade table's notes open with what the search selects the default model upgrades on and,
+	# The Cost reduction by upgrade table's notes open with what the search selects the default model upgrades on and,
 	# when custom user upgrades are among the circuit upgrades, that they are in whatever their benefit/cost.
 	selection = []
 	if p['defaultModelUpgrades'] == 'on':
@@ -10205,11 +10205,11 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			'by + failed together in one outage.')
 	avoidedCosts.append('The same upgrade can appear in multiple rows because it avoids multiple outages. An outage\'s cost is counted once in the Total row, though the outage has '
 		'a row for each upgrade that avoids part of it.')
-	# The notes on the utility side of the Customer costs vs. utility costs chart say what the utility saves and where the
+	# The notes on the utility side of the Annual outage costs section's chart say what the utility saves and where the
 	# upgrades' own costs are, and the outage credits note comes only when an Outage Credit is set.
 	utility = ['This chart shows how much the utility will save as a result of the utility installing equipment and performing labor to prevent and shorten future '
 		'outages. Often, nearly all of the benefit of preventing and shortening outages goes to the customers.',
-		'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the New equipment and labor costs section.']
+		'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the Bill of materials section.']
 	if p['outageCreditPerCustomer'] > 0:
 		utility.append(f'Outage credits: the Outage Credit ($ per customer) the utility pays each customer for every interruption longer than Outage Credit After (hours), '
 			f'{p["outageCreditHours"]:g} hours in this run. It is $0 unless a regulator sets a credit (this run: ${p["outageCreditPerCustomer"]:,.2f} per customer). The credit is counted '
@@ -10251,27 +10251,27 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'avoidedCosts': avoidedCosts,
 		'reliability': [f'IEEE 1366 indices a year under normal conditions, the model\'s scope. An interruption longer than {settings["momentaryMinutes"]:g} '
 			f'minute{"" if settings["momentaryMinutes"] == 1 else "s"} (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI and CAIDI. A shorter one is momentary '
-			'and counts in MAIFI_E, once for each outage however many times a device recloses.', ONE_CUSTOMER_NOTE] + (['All years (average) is an average year of the record. A single year counts the '
+			'and counts in MAIFI_E, once for each outage however many times a device recloses.', ONE_CUSTOMER_NOTE] + (['All years is an average year of the record. A single year counts the '
 			'interruptions that start in it, and its ASAI alone counts the minutes out that fall in it, of the year\'s own minutes. An interruption that lasts into the next year counts in SAIDI, '
 			'SAIFI, CAIDI, MAIFI_E and ENS of the year it starts.'] if p['outageSource'] == 'outages' else []) + ([f'A load group\'s metrics count its own loads as the customers. The groups split the loads '
 			f'by whether they are in the critical loads file and by whether they are in {names.anIsland}, carried by it or not.'] if grouped else []),
 		'generatorLoads': [f'The generator-supported loads are the loads the proposed generators serve, a generator each, the same loads on {names.theExisting} and on '
 			f'{names.theUpgraded}. A load\'s cost per interruption and value of lost load are its own in {DEFAULT_CUSTOMERS}, blank where the file gives none. Generator cost is the up-front cost of '
-			'the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Hours without power '
-			f'are those on {names.theUpgraded}, count momentary interruptions too and are weighted by how often each outage happens, and the Total row\'s hours are their customer-hours.'] if generators else [],
+			'the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Time without power '
+			f'is the time on {names.theUpgraded}, counts momentary interruptions too and is weighted by how often each outage happens, and the Total row\'s time is added up over the loads.'] if generators else [],
 		'restorationMap': list(restorationNotes),
-		# The Outage statistics section's notes, on its timeline with a record of outages, on its tables by cause and by failed
-		# component type and on its Outage log, each saying what the section's two tabs show.
-		'timeline': ['Each month\'s bar stacks the customer-minutes of the recorded outages of each cause in the month, an outage of several causes under its first '
-			f'component\'s cause. The {names.existing} tab shows the circuit as uploaded, the minutes as recorded. The {names.upgraded} tab shows the circuit with the circuit '
-			'upgrades in place, an outage\'s customer-minutes when it happens there times how often it still happens compared with the record, or the circuit as uploaded '
+		# The notes on the outage timeline with a record of outages, on the tables by cause and by failed component type under it
+		# and on the Outage log, each saying what its section's two tabs show.
+		'timeline': ['Each month\'s bar stacks the customer outage time of the recorded outages of each cause in the month, an outage of several causes under its first '
+			f'component\'s cause. The {names.existing} tab shows the circuit as uploaded, the times as recorded. The {names.upgraded} tab shows the circuit with the circuit '
+			'upgrades in place, an outage\'s customer outage time when it happens there times how often it still happens compared with the record, or the circuit as uploaded '
 			'when nothing is proposed.'] if p['outageSource'] == 'outages' else [],
-		'statistics': ['Each tab\'s outages by cause and by failed component type (of each outage\'s first component), with their customer-minutes and their customers\' cost a '
+		'statistics': ['Each tab\'s outages by cause and by failed component type (of each outage\'s first component), with their customer outage time and their customers\' cost a '
 			f'year, an outage counted when it happens on the tab\'s circuit. The {names.existing} tab shows the circuit as uploaded, and the {names.upgraded} tab the circuit with '
 			'the circuit upgrades in place, or the circuit as uploaded when nothing is proposed.'],
 		'outages': [f'Each tab lists the outages that happen on its circuit, those whose times a year there are above 0, the {names.existing} tab on the circuit as uploaded and '
 			f'the {names.upgraded} tab on the circuit with the circuit upgrades in place, or on the circuit as uploaded when nothing is proposed. A row gives how many times a '
-			'year the outage happens there (line work and animal guards can prevent all or part of it), the device that clears it, who is out and its customer-minutes when it '
+			'year the outage happens there (line work and animal guards can prevent all or part of it), the device that clears it, who is out and its customer outage time when it '
 			'happens there, and what it costs the customers and the utility a year there, outage credits included, from its times a year before they are rounded '
 			'to the four decimals the row shows.']
 			+ ([f'An underground failure that happens only once its span is undergrounded is listed on the {names.upgraded} tab alone, when the circuit upgrades underground '
@@ -10320,13 +10320,20 @@ def timeWords(minutes):
 	minutes in hours to one decimal, as "4.0 h" and "665.4 h", with a thousands separator where it needs one. The two
 	boundaries are taken on the true value with a tolerance of a millionth of a minute, so 60 + 60 minutes reads "120 min",
 	and a half second or a half minute rounds up within the same tolerance, so 2.5 minutes reads "3 min". It writes the times
-	of the restoration times map's legend (restorationWords), the total under that map (outageTotal) and the times in the
-	sentences of the cost charts' hover texts (costTooltips). The columns of tables and the files keep their own units. '''
+	of the restoration times map's legend (restorationWords), the Duration column of the page's tables and the times in the
+	sentences of the cost charts' hover texts (costTooltips). A customer outage time is always in hours (hoursWords), and the
+	files keep their own units. '''
 	if minutes <= 1.0 + 1e-6:
 		return f'{math.floor(minutes * 60 + 0.5 + 60e-6):,} s'
 	if minutes <= 120.0 + 1e-6:
 		return f'{math.floor(minutes + 0.5 + 1e-6):,} min'
 	return f'{minutes / 60:,.1f} h'
+
+def hoursWords(minutes, decimals=1):
+	''' A time in hours, as "10.8 h", which is how the page writes every customer outage time, so that one unit runs down a
+	column. The minutes are first rounded to the decimals the outputs give the page (OUTAGE_ROW_DECIMALS), so that the page's
+	hoursText writes the same text from them. '''
+	return f'{round(minutes, OUTAGE_ROW_DECIMALS) / 60:,.{decimals}f} h'
 
 def costTooltips(p):
 	''' The hover texts of the columns of the Annual outage costs section's two charts, one for each part of the customers' and
@@ -10352,10 +10359,10 @@ def npvTooltips(p):
 	return {
 		'customer': {'avoided': f'The customers\' outage costs that the circuit upgrades avoid over {period}, in today\'s dollars. Negative when the costs rise.',
 			'analysisPeriodCosts': '$0 for the customers, since the utility pays for the circuit upgrades.',
-			'npv': 'Net present value. The customers\' avoided outage cost minus their new equipment and labor cost.'},
+			'npv': f'Net present value. What the circuit upgrades are worth to the customers over {period}, in today\'s dollars.'},
 		'utility': {'avoided': f'The utility\'s outage costs that the circuit upgrades avoid over {period}, in today\'s dollars. Negative when the costs rise.',
 			'analysisPeriodCosts': f'What the circuit upgrades\' equipment, labor, maintenance and generator fuel cost the utility over {period}, in today\'s dollars.',
-			'npv': 'Net present value. The utility\'s avoided outage cost minus its new equipment and labor cost.'}}
+			'npv': f'Net present value. What the circuit upgrades are worth to the utility over {period}, in today\'s dollars, once it has paid for them.'}}
 
 def restorationWords(minutes, ends, momentaryMinutes, fed=0.0, takeover=0.0, ranOut=False, feeds='generator'):
 	''' A load's time out in one outage as the restoration times map's column for that outage holds it and its legend shows it,
@@ -10702,13 +10709,13 @@ def equipmentUpgradedTable(feeder, outages, options, saved, fuel, existingResult
 	say which failed components it sits on (restorationColoring). A row's placement rule and device settings (settings by option name,
 	from optionSettings) make its Upgrade description.
 	- An option's parts, on lines of their own, are its upgrades with each one's type in words (partWords, the names of the
-	  New equipment and labor costs section's pie without a custom user upgrade's name) and its location (partLocation) with
+	  Bill of materials section's pie without a custom user upgrade's name) and its location (partLocation) with
 	  the names of its spans when it has several. A custom user upgrade's name follows its first line in parentheses, as
 	  "Tie (custom user upgrade 1)".
 	- An option's outages, on lines of their own, are those its credit changes by more than TABLE_MIN_CREDIT, in order of ID
 	  (_naturalKey, so 2 before 10), each with its ID, its causes, its failed components and their types in the components'
 	  order. At most TABLE_OUTAGE_LIMIT of them, then a line "+N more".
-	- The rows run as the Customer outage cost reductions by upgrade table's rows do with a record, each upgrade at its lowest
+	- The rows run as the Cost reduction by upgrade table's rows do with a record, each upgrade at its lowest
 	  outage ID and the upgrades of one outage in the order they went in, and then the options that change no outage, such as
 	  a custom user upgrade that changes none, in that order too.
 	- find, the names a click on a row finds on the map, the lines, the buses at their ends and the load dots the map's Upgraded
@@ -10732,7 +10739,7 @@ def equipmentUpgradedTable(feeder, outages, options, saved, fuel, existingResult
 		for m in option.upgrades:
 			location, spans = partLocation(feeder, m)
 			parts.append({'upgrade': partWords(option, m), 'location': location, 'spans': spans})
-		# A custom user upgrade's name follows its first line alone, in parentheses, as in the Customer outage cost reductions by upgrade
+		# A custom user upgrade's name follows its first line alone, in parentheses, as in the Cost reduction by upgrade
 		# table (upgradeParts), so the cell shows it once.
 		if option.origin in ('custom user upgrade', 'island'):
 			parts[0]['upgrade'] += f' ({option.name})'
@@ -10894,8 +10901,8 @@ def restorationMethod(outages, existingResult, upgradedResult, names=OWN_NAMES):
 	return (f'The restoration times map shows one outage at a time. On the {names.existing} tab each load has its actual time out in the outage. On the {names.upgraded} '
 		f'tab each load has a weighted time, its time out when the outage happens on {names.theUpgraded}, averaged over the ways the outage can go there, times how often '
 		'the outage still happens compared with the record, so it is not a time a customer sees when an upgrade makes the outage less frequent.' + example
-		+ f' The total customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the {names.upgraded} tab the '
-		'total reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever it is 0 s.')
+		+ f' An outage\'s customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the {names.upgraded} tab the '
+		'customer outage time reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever it is zero.')
 
 def goesMoreThanOneWay(outage, result, momentaryMinutes):
 	''' Whether an outage can go more than one way under a Result, so that its customer-minutes there are an average over the
@@ -10911,13 +10918,13 @@ def goesMoreThanOneWay(outage, result, momentaryMinutes):
 	return bool((sums < result.outageRows.at[outage.id, 'weight'] * (1 - 1e-9)).any())
 
 def outageTotal(outage, existingResult, result, upgradedTab, momentaryMinutes):
-	''' The total customer outage time of one outage on one tab of the restoration times map, the table's cell under the map and
-	its legend's title after "Outage time: ". It is the outage's customer-minutes of sustained interruptions when it happens
-	under result (outageRows['customer_minutes']), by timeWords, and on the Upgraded circuit tab (upgradedTab) it is weighted
+	''' The customer outage time of one outage on one tab of the restoration times map, the table's cell under the map and
+	its legend's title after "Customer outage time: ". It is the outage's customer-minutes of sustained interruptions when it
+	happens under result (outageRows['customer_minutes']), in hours (hoursWords), and on the Upgraded circuit tab (upgradedTab) it is weighted
 	as that tab's times are (frequencyRatio). A word in parentheses follows it.
 	- On the Existing circuit tab the word is "(actual)", as "665.4 h (actual)".
-	- On the Upgraded circuit tab a total that reads as 0 s by timeWords is "(actual)", whatever made it 0, an outage the
-	  upgrades prevent, one that leaves no sustained interruption or a weighted total under half a second.
+	- On the Upgraded circuit tab a total under half a second is "(actual)", whatever made it so, an outage the upgrades
+	  prevent, one that leaves no sustained interruption or one weighted down to nearly nothing.
 	- Otherwise it is "(weighted)" when the upgrades make the outage happen less often than on the existing circuit
 	  (frequencyRatio under 1, the test that gives outageCalculation its line on how often), as "66.5 h (weighted)", or when
 	  the outage can go more than one way under result (goesMoreThanOneWay with momentaryMinutes, the Momentary Threshold),
@@ -10927,26 +10934,23 @@ def outageTotal(outage, existingResult, result, upgradedTab, momentaryMinutes):
 	generators, so its outages happen as often as themselves and go one way, and both tabs read the same total with
 	"(actual)". The result needs its details. '''
 	minutes = result.outageRows.at[outage.id, 'customer_minutes'] * (frequencyRatio(outage, existingResult, result) if upgradedTab else 1.0)
-	words = timeWords(minutes)
-	weighted = upgradedTab and words != timeWords(0.0) and (frequencyRatio(outage, existingResult, result) < 1 - 1e-9 or goesMoreThanOneWay(outage, result, momentaryMinutes))
-	return f'{words} ({"weighted" if weighted else "actual"})'
+	weighted = upgradedTab and timeWords(minutes) != timeWords(0.0) and (frequencyRatio(outage, existingResult, result) < 1 - 1e-9 or goesMoreThanOneWay(outage, result, momentaryMinutes))
+	return f'{hoursWords(minutes)} ({"weighted" if weighted else "actual"})'
 
 def outageCalculation(outage, existingResult, result, momentaryMinutes, names=OWN_NAMES):
-	''' The lines of the Customer outage time calculation cell of the table under the restoration times map on the Upgraded
-	circuit tab, how one outage's total on that tab (outageTotal) comes about under result, the upgraded circuit's, or the
-	existing circuit's when nothing is proposed.
-	- The first line groups the customers with a sustained interruption in the outage by their minutes out when it happens
-	  under result, each load's interruptions longer than momentaryMinutes averaged over the ways the outage can go there
+	''' The lines of the Customer outage time calculation cell of the table under the restoration times map on one tab, how one
+	outage's total on that tab (outageTotal) comes about under result, the tab's circuit's, which is the existing circuit's on
+	the Existing circuit tab and on the Upgraded circuit tab when nothing is proposed.
+	- The first line groups the customers with a sustained interruption in the outage by their time out when it happens under
+	  result, each load's interruptions longer than momentaryMinutes averaged over the ways the outage can go there
 	  (Result.interruptions), the numbers that outageRows['customer_minutes'] sums. The groups go from the shortest time to
-	  the longest, the loads whose minutes read alike in one group, each as "18 customers x 295.72 min", its minutes whole
-	  when they are whole and with two decimals otherwise. They are joined by " + ", then come " = " and their sum as "5,322.9
-	  customer-minutes".
+	  the longest, the loads whose hours read alike in one group, each as "18 customers x 4.93 h", its hours with two
+	  decimals. They are joined by " + ", then come " = " and their sum with one decimal (hoursWords), as "88.7 h".
 	- An outage that happens less often under result than on the existing circuit (frequencyRatio under 1) has a second line
-	  that weights the sum by frequencyShare, as "x 75% as often as on the existing circuit = 3,992.2 customer-minutes".
-	- The last line is the tab's total by timeWords, as "= 66.5 h".
-	An outage with no sustained interruption under result, as one that does not happen there, reads "No customer has a
-	sustained interruption." and "= 0 s". Raises an exception when the groups do not add up to the outage's
-	customer-minutes. The result needs its details. '''
+	  that weights the sum by frequencyShare, as "x 75% as often as on the existing circuit = 66.5 h".
+	The last line ends in the tab's total. An outage with no sustained interruption under result, as one that does not happen
+	there, has the one line "No customer has a sustained interruption." Raises an exception when the groups do not add up to
+	the outage's customer-minutes. The result needs its details. '''
 	occurrences, customerMinutes = result.outageRows.at[outage.id, 'weight'], result.outageRows.at[outage.id, 'customer_minutes']
 	table = result.interruptions
 	table = table[(table['outage_id'] == outage.id) & (table['minutes'] > momentaryMinutes) & (table['outages_per_year'] > 0)]
@@ -10955,23 +10959,18 @@ def outageCalculation(outage, existingResult, result, momentaryMinutes, names=OW
 	added = float((loads['customers'] * loads['minutes']).sum())
 	if not math.isclose(added, customerMinutes, rel_tol=1e-9, abs_tol=1e-6):
 		raise Exception(f'The customers of outage {outage.id} grouped by their time out add up to {added:,.4f} customer-minutes, and the outage has {customerMinutes:,.4f}.')
-	ratio = frequencyRatio(outage, existingResult, result)
-	total = f'= {timeWords(customerMinutes * ratio)}'
 	if loads.empty:
-		return ['No customer has a sustained interruption.', total]
-	def minutesText(minutes):
-		text = f'{minutes:,.2f}'
-		return text[:-3] if text.endswith('.00') else text
-	groups = loads.assign(shown=loads['minutes'].map(minutesText)).groupby('shown').agg(minutes=('minutes', 'min'), customers=('customers', 'sum')).sort_values('minutes')
-	terms = ' + '.join(f'{g.customers:,.0f} customer{"" if g.customers == 1 else "s"} x {shown} min' for shown, g in groups.iterrows())
-	lines = [f'{terms} = {customerMinutes:,.1f} customer-minutes']
+		return ['No customer has a sustained interruption.']
+	groups = loads.assign(shown=loads['minutes'].map(lambda minutes: hoursWords(minutes, 2))).groupby('shown').agg(minutes=('minutes', 'min'), customers=('customers', 'sum')).sort_values('minutes')
+	terms = ' + '.join(f'{g.customers:,.0f} customer{"" if g.customers == 1 else "s"} x {shown}' for shown, g in groups.iterrows())
+	lines = [f'{terms} = {hoursWords(customerMinutes)}']
+	ratio = frequencyRatio(outage, existingResult, result)
 	if ratio < 1 - 1e-9:
-		lines.append(f'x {frequencyShare(ratio)} as often as on {names.theExisting} = {customerMinutes * ratio:,.1f} customer-minutes')
-	return lines + [total]
+		lines.append(f'x {frequencyShare(ratio)} as often as on {names.theExisting} = {hoursWords(customerMinutes * ratio)}')
+	return lines
 
 def outageTableRows(feeder, outage):
-	''' The rows of the table under the restoration times map for one outage, one per failed component, in the order of the
-	table's columns, its cause in words (causeWords), the outage's start and end as the Outage log writes them, the
+	''' The rows of the table under the restoration times map for one outage, one per failed component, its cause in words (causeWords), the outage's start and end as the Outage log writes them, the
 	component's name and its type's code (failedTypes), with the names a click on the outage's table finds on the map, every
 	failed component's, as ([[cell, ...], ...], [name, ...]). A line or transformer's names are its own and the buses at its
 	ends, and a load's its own dot (itemNames), each name once. '''
@@ -11003,16 +11002,17 @@ def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existing
 	- The restoration times map (RESTORATION_EXISTING_FILE and RESTORATION_UPGRADED_FILE) has a column for each view of the page's
 	  dropdowns (restorationColoring with customers and momentaryMinutes), the all outages views and, with a record of
 	  outages, one per outage in the record's order. Its two files have the same columns, and the map colors on load by
-	  the first, SAIDI. Each file's entry has columnLabels, the title of each outage column's legend on its tab, "Outage
-	  time: " and the outage's total on that tab (outageTotal), and emptyLegends, the sentence the legend of an all outages
+	  the first, SAIDI. Each file's entry has columnLabels, the title of each outage column's legend on its tab, "Customer
+	  outage time: " and the outage's total on that tab (outageTotal), and emptyLegends, the sentence the legend of an all outages
 	  column shows under its title when the tab has no value in it (RESTORATION_EMPTY_LEGENDS). The Upgraded circuit tab
 	  colors each failed component by the parts credited on its outage that sit on it (creditedParts, {outage id: [(line,
 	  item), ...]} of equipmentUpgradedTable), and when that gives the file values of their own its entry has
 	  specialValues, an object from each such value to its entry (failedCell). Its tabs carry the views, each index with its column, and
 	  each outage with its column and the finished cells of its table under the map, the rows of its failed components and
 	  the names a click on the table finds (outageTableRows), its total on each tab with "(actual)" or "(weighted)" by
-	  outageTotal's rule with momentaryMinutes (totals), the lines of how the Upgraded circuit tab's total comes about
-	  (calculation, outageCalculation) and the lines of the upgrades credited on it for the Upgraded circuit tab (upgrades,
+	  outageTotal's rule with momentaryMinutes (totals), its length in words (duration, timeWords), the lines of how the
+	  total comes about on the Existing circuit tab (existingCalculation) and on the Upgraded circuit tab (calculation,
+	  outageCalculation) and the lines of the upgrades credited on it for the Upgraded circuit tab (upgrades,
 	  the lines of creditedParts), "None" when no upgrade is.
 	- The restoration times map's notes, which the methods log holds (methodsNotes), say what it colors, and then a line for
 	  each outage the circuit upgrades make less frequent, in the record's order (frequencyNote). '''
@@ -11035,7 +11035,8 @@ def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existing
 	# Each outage's total on the Existing circuit tab and on the Upgraded circuit tab, the table's cell and its legend's title.
 	totals = {outage.id: [outageTotal(outage, existingResult, existingResult, False, momentaryMinutes), outageTotal(outage, existingResult, upgraded, True, momentaryMinutes)]
 		for outage in recorded}
-	labels = [{restorationColumn(outage): f'Outage time: {totals[outage.id][tab]}' for outage in recorded} for tab in (0, 1)]
+	# The title wraps in the legend's box, so a hard space keeps the hours on one line with their h.
+	labels = [{restorationColumn(outage): f'Customer outage time: {totals[outage.id][tab]}'.replace(' h (', '\u00a0h (') for outage in recorded} for tab in (0, 1)]
 	# The sentence of each all outages view's legend with no row, under its column's name, the same on both tabs.
 	emptyRestoration = {column: RESTORATION_EMPTY_LEGENDS[key] for key, (_, column, _) in RESTORATION_INDICES.items()}
 	frames = [(EQUIPMENT_EXISTING_FILE, equipmentColoring(equipmentItems(feeder), nodeName, feeder.names), {'label': MAP_LABELS[EQUIPMENT_EXISTING_FILE], 'useMulticoloredShapes': True,
@@ -11065,7 +11066,8 @@ def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existing
 	views['restoration']['outages'] = []
 	for outage in recorded:
 		rows, find = outageTableRows(feeder, outage)
-		views['restoration']['outages'].append({'id': outage.id, 'column': restorationColumn(outage), 'rows': rows, 'find': find, 'totals': totals[outage.id],
+		views['restoration']['outages'].append({'id': outage.id, 'column': restorationColumn(outage), 'rows': rows, 'find': find, 'totals': totals[outage.id], 'duration': timeWords(outage.minutes),
+			'existingCalculation': outageCalculation(outage, existingResult, existingResult, momentaryMinutes, names),
 			'calculation': outageCalculation(outage, existingResult, upgraded, momentaryMinutes, names), 'upgrades': [line for line, _ in creditedParts.get(outage.id, [])] or ['None']})
 	chosen = (f'its time out in the outage chosen in its outage dropdown, its actual time on the {names.existing} tab and its weighted time on the {names.upgraded} tab, or by its '
 		'reliability index a year over all outages' if recorded else 'its reliability index a year over all outages')
@@ -11994,8 +11996,8 @@ def work(modelDir, inputDict):
 		if sweep['notes']:
 			_addNote(warnings, f'{sweep["option"]}: {sweep["notes"]}')
 	stats = statistics(outages, existingResult, upgradedResult)
-	# The page's main sections hold the circuit upgrades' NPV values, the annual outage costs with the customer
-	# outage cost reductions by upgrade (each outage's change credited in the order they went in), the outage statistics of each circuit, the new
+	# The page's main sections hold the circuit upgrades' NPV values, the annual outage costs, the cost
+	# reduction by upgrade (each outage's change credited in the order they went in), the outage statistics of each circuit, the new
 	# backup generators with the generator-supported loads and the reliability metrics of the existing circuit and the upgraded circuit, and the zones of the upgraded circuit,
 	# each marked existing or new with its indices on the existing circuit and on the upgraded circuit (PROTECTION_ZONES_FILE).
 	zoneTable = zoneStatusTable(feeder, customers, existingResult, upgradedResult, zoneDevices, p['momentaryMinutes'])
@@ -12019,13 +12021,13 @@ def work(modelDir, inputDict):
 		f'which show the {len(zoneTabs["existing"])} zones of the circuit as uploaded with their indices on {names.theExisting}. {PROTECTION_ZONES_FILE} gives each zone of {names.theUpgraded} '
 		f'its indices on {names.theExisting} and on {names.theUpgraded}.')
 	saved, fuelShares, reasons = pickOrderShares(evaluator, greedy.accepted, options)
-	# The Customer outage cost reductions by upgrade table, a row for each outage of each upgrade with a record and a row for each upgrade
+	# The Cost reduction by upgrade table, a row for each outage of each upgrade with a record and a row for each upgrade
 	# with failure rates, and its results file with a row for each outage of each upgrade either way.
 	avoidedTable, avoidedRows = avoidedCostTable(feeder, outages, options, saved, fuelShares, reasons, existingResult, upgradedResult, p['outageSource'] == 'rates', deviceSettings)
 	# The tables under the equipment map, one per tab, Existing circuit with the existing equipment and Upgraded circuit with the
 	# circuit upgrades, their parts and their outages.
 	upgradedRows, creditedParts = equipmentUpgradedTable(feeder, outages, options, saved, fuelShares, existingResult, upgradedResult, deviceSettings)
-	# The NPV section holds the chart Customer NPV vs. utility NPV over the Analysis Period at the Discount Rate.
+	# The NPV section holds the chart of the customers' and the utility's NPV over the Analysis Period at the Discount Rate.
 	npvValues = npvChart(upgradedResult, evaluator.discountRate, p['analysisYears'])
 	generatorRows, generatorTotal = generatorLoadsTable(feeder, customers, options, backups, existingResult, upgradedResult)
 	methods.append(f'{AVOIDED_COST_TITLE} table: each outage\'s change in the customers\' cost (and in the backup fuel burned) is credited to the circuit upgrades in the '
@@ -12104,8 +12106,8 @@ def work(modelDir, inputDict):
 	if not KEEP_RUNTIME_FILE_DIRECTORY:
 		shutil.rmtree(runtimeDir)
 	return {
-		# The values of the NPV section (npvChart) with their hover texts (npvTooltips), of the Annual outage costs section's table
-		# (avoidedCostTable) and of the New equipment and labor costs section's pie (upfrontBreakdown).
+		# The values of the NPV section (npvChart) with their hover texts (npvTooltips), of the Cost reduction by upgrade section's
+		# table (avoidedCostTable) and of the Bill of materials section's pie (upfrontBreakdown).
 		'upgradedNpv': npvValues,
 		'npvTooltips': npvTooltips(p),
 		'upfrontBreakdown': upfrontBreakdown(options),
@@ -12132,13 +12134,13 @@ def work(modelDir, inputDict):
 		'upgradedName': upgradedResult.name if upgradedResult is not None else None,
 		'upgrades': upgradeRows,
 		# Every outage with its results on each circuit, as existing_vs_upgraded_outages.csv has them, and its end as its start
-		# is given, which the Outage log shows and the file leaves out.
-		'outages': [{**row, 'end': '' if outage.end is None else str(outage.end)} for row, outage in zip(outageRows, outages)],
+		# is given and its length in words, which the Outage log shows and the file leaves out.
+		'outages': [{**row, 'duration': timeWords(outage.minutes), 'end': '' if outage.end is None else str(outage.end)} for row, outage in zip(outageRows, outages)],
 		# The words the page gives a cause code (the causes of the Outage log and of the outage timeline's legend).
 		'causeWords': CAUSE_WORDS,
 		'portfolioNames': [r.name for r in allResults],
 		'greedySteps': greedySteps,
-		# The Outage statistics section's timeline and tables by cause and by failed component type on each tab (statistics).
+		# The Outage timeline section's timeline and tables by cause and by failed component type on each tab (statistics).
 		'statistics': stats,
 		# How many warnings the warnings log holds, which the page's line at the top gives.
 		'loggedWarnings': len(warnings),

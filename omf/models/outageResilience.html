@@ -41,10 +41,6 @@
 		@media print { table.orTable th { position:static; background:none; } }
 		table.orTable td.text, table.orTable th.text { text-align:left; }
 		div.orScroll { max-height:520px; overflow:auto; }
-		/* A table whose header has two rows, a group of columns over its columns (table's groups), keeps both rows in sight. */
-		table.orTable.orGrouped thead { position:sticky; top:0; }
-		table.orTable.orGrouped th { position:static; }
-		table.orTable.orGrouped th.orGroup { text-align:center; }
 		/* A cell of names, separated by commas, wraps them, wide enough for two or three on a line, and scrolls past ten lines or
 		   so, so that an outage of the whole circuit keeps its row short. */
 		table.orTable td.orNames { min-width:200px; }
@@ -68,7 +64,6 @@
 		   (plotColor) and sets on the swatch as plotly sets a chart's colors. */
 		table.orTable tr.total td { font-weight:bold; background:#eef3fb; }
 		table.orTable tr.none td { color:#555; }
-		table.orTable.orCompact { width:720px; }
 		p.orTableTitle { font-weight:bold; font-size:14px; margin:18px 0 6px 0; }
 		div.orChart { width:720px; height:410px; }
 		div.orLegend { font-size:13px; margin:4px 0 2px 10px; }
@@ -76,7 +71,7 @@
 		/* The reliability charts' grid holds each chart in a box of its own size (orHoverHost) with its hover box. */
 		div.orGrid { display:grid; grid-template-columns:repeat(3, 320px); grid-gap:6px; margin-bottom:10px; }
 		div.orGrid > div, div.orGrid div.orMetricChart { height:290px; }
-		/* A report title of class orPageBreak starts a new printed page, above each map and above the outage statistics. */
+		/* A report title of class orPageBreak starts a new printed page, above each map and above the outage timeline. */
 		p.reportTitle.orPageBreak { page-break-before:always; }
 		/* The outage timeline is as wide as the 1000 px page, with its legend in one row under it. */
 		div#timelineChart { width:1000px; height:420px; }
@@ -85,15 +80,18 @@
 		   chart's plot, centered under it, the figure's 100 px left of each plot for its axis and 20 px at the right, and the
 		   customers' plot with its axis a third of the figure (BENEFIT_SPLIT in the script). The word ("Customer" or
 		   "Utility") is in the style of the tick labels "Existing circuit" and "Upgraded circuit" above it, plotly's 14 px text
-		   in its own font and color. Under the word the chart's legend stands as one block, centered, its items one under the
-		   other and left-aligned, each a swatch and a name. A click on an item hides its part's columns or shows them again, and
-		   a hidden item is faded (orOff), as a hidden item of a plotly legend is. 12 px under the grid end the card. */
+		   in its own font and color. 14 px under the word the chart's legend stands, the customers' two items one under
+		   the other and left-aligned in one centered block, and the utility's five in two centered rows (orRows), each item a
+		   swatch and a name. A click on an item hides its part's columns or shows them again, and
+		   a hidden item is faded (orOff), as a hidden item of a plotly legend is. omf.css takes the margins off every div in a
+		   card, so the gap is padding. 12 px under the grid end the card. */
 		div#benefitChart { width:1000px; height:410px; }
 		div.orBenefitKeys { display:grid; grid-template-columns:100px calc(1000px / 3 - 100px) 100px 1fr 20px; width:1000px; padding-bottom:12px; }
 		div.orBenefitKey { display:flex; flex-direction:column; align-items:center; grid-column:2; }
 		div.orBenefitKey + div.orBenefitKey { grid-column:4; }
 		div.orBenefitWord { font-family:"Open Sans", verdana, arial, sans-serif; font-size:14px; color:#444; }
-		div.orBenefitItems { display:flex; flex-direction:column; align-items:flex-start; margin-top:6px; font-size:13px; }
+		div.orBenefitItems { display:flex; flex-direction:column; align-items:flex-start; padding-top:14px; font-size:13px; }
+		div.orBenefitItems.orRows { flex-flow:row wrap; justify-content:center; column-gap:18px; max-width:420px; }
 		div.orBenefitItem { line-height:20px; cursor:pointer; user-select:none; }
 		div.orBenefitItem span.orSwatch { margin-left:0; }
 		div.orBenefitItem.orOff { opacity:0.5; }
@@ -150,14 +148,12 @@
 		div.orCentered div.orLegend { margin:0 0 10px 0; text-align:center; }
 		/* 12 px under each block, so a table does not touch the bottom of its card. */
 		div.orPadded { padding:0 10px 12px 10px; }
-		/* A cell whose row has a tooltip: a dotted underline and a help cursor, like omf's form labels (.tooltip in omf.css). */
-		table.orTable td.orHint, table.orTable th.orHint { text-decoration:underline dotted; text-underline-offset:3px; cursor:help; }
 		/* A wide table with no heading above it keeps 10 px from the top of its card. */
 		div.orPadded.orNoHeading { padding-top:10px; }
 		/* On a window narrower than omf's 1000 px page, the 720 px block of the NPV section moves to the card's left edge, so
 		   that the window shows it whole. */
 		@media (max-width:1000px) { div.orCentered.orFit { margin:0 10px; } }
-		/* The Customer outage cost reductions by upgrade table has eight columns, some of them of long text, so its text is a point smaller than
+		/* The Cost reduction by upgrade table has eight columns, some of them of long text, so its text is a point smaller than
 		   the other tables' and its cells a little narrower, and it stays as wide as its box. */
 		table#avoidedCostTable { font-size:11px; }
 		/* The bill of materials is 1,400 px wide, so that one cell of long text does not make its rows very tall. The browser
@@ -173,8 +169,8 @@
 			table#avoidedCostTable td:first-child div.orLine { white-space:normal; }
 		}
 		table#avoidedCostTable th, table#avoidedCostTable td { padding:3px 4px; }
-		/* A map, or the outage statistics, with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
-		   Under the section's heading come a row of the tabs (orTabs) and the card that holds the map or the statistics, in one
+		/* A map, the outage timeline or the outage log with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
+		   Under the section's heading come a row of the tabs (orTabs) and the card that holds the map, the timeline or the log, in one
 		   div with the section's id. The row is 40 px tall
 		   and as wide as the card, with no background, so the page's gray shows left of the tabs, right of them and between
 		   them. The tabs stand in it at the right, Existing circuit left of Upgraded circuit, 240 by 40 px with their 16 px
@@ -229,8 +225,8 @@
 		div.orMapControls { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
 		select.orOwnSelect { all:revert; font-family:inherit; font-size:16px; }
 		/* The two dropdowns of the reliability metrics stand side by side over the charts, each under its name in the style of the
-		   headings of the charts and tables. */
-		div.tightContent div.orMetricControls { display:flex; gap:28px; padding:12px 10px 0 10px; }
+		   headings of the charts and tables, with the grid of charts 12 px under them. */
+		div.tightContent div.orMetricControls { display:flex; gap:28px; padding:12px 10px; }
 		div.orMetricControls label { display:block; width:auto; padding:0; font-weight:bold; font-size:14px; }
 		div.orMetricControls select { display:block; margin-top:4px; }
 		/* The tables under the maps. A row a click finds on the map has a hand cursor and a light blue hover over all of its
@@ -322,8 +318,9 @@
 	<div id="output">
 		<!-- The line at the top, in a card with no heading, gives the count of the run's warnings and links to the two logs, which
 		     hold every warning of the run and how its results were computed. Then come the main sections (the circuit upgrades'
-		     NPV, the annual outage costs, the three maps with the reliability metrics, the outage statistics and
-		     the new backup generators after the restoration times map, and the new equipment and labor costs), and
+		     NPV, the annual outage costs, the cost reduction by upgrade, the three maps with the reliability metrics, the
+		     outage timeline, the outage log and the new backup generators after the restoration times map, and the bill of
+		     materials), and
 		     omf's own list of the run's files last. -->
 		{% if 'logs' in shown %}
 		<div class="tightContent">
@@ -331,11 +328,9 @@
 		</div>
 		{% endif %}
 		{% if 'npv' in shown %}
-		<!-- The NPV section holds the Customer NPV vs. utility NPV chart alone, under its own heading, with its hover box
-		     (orHoverBox). The section's heading and the chart's y axis title name the Analysis Period (overYears in the script). -->
+		<!-- The NPV section holds its chart alone, with its hover box (orHoverBox). The section's heading and the chart's y axis title name the Analysis Period (overYears in the script). -->
 		<p class="reportTitle" id="npvHeading"></p>
 		<div class="tightContent">
-			<p class="orTableTitle orEdge" id="npvChartTitle"></p>
 			<div class="orCentered orFit orHoverHost">
 				<div id="npvChart" class="orChart"></div>
 				<div class="orHoverBox orHidden" id="npvHoverBox"></div>
@@ -343,28 +338,29 @@
 		</div>
 		{% endif %}
 		{% if 'annualCosts' in shown %}
-		<!-- The Annual outage costs section has two cards. The first holds the customers' chart and the utility's side by side,
-		     one figure as wide as the card with its hover box (orHoverBox), under one heading, and under each chart its word and
-		     its own legend (orBenefitKeys). The second holds the Customer outage cost reductions by upgrade table across the
-		     card's whole width in a box that scrolls when it is long, under its own heading. -->
+		<!-- The Annual outage costs section holds the customers' chart and the utility's side by side, one figure as wide as the
+		     card with its hover box (orHoverBox), and under each chart its word and its own legend (orBenefitKeys). -->
 		<p class="reportTitle">Annual outage costs</p>
 		<div class="tightContent">
-			<p class="orTableTitle orEdge">Customer costs vs. utility costs</p>
 			<div class="orHoverHost" id="benefitHost">
 				<div id="benefitChart"></div>
 				<div class="orHoverBox orHidden" id="benefitHoverBox"></div>
 			</div>
 			<div class="orBenefitKeys" id="benefitKeys"></div>
 		</div>
+		{% endif %}
+		{% if 'costReductions' in shown %}
+		<!-- The Cost reduction by upgrade section holds its table across the card's whole width, in a block of its own that
+		     scrolls when it is long. -->
+		<p class="reportTitle">Cost reduction by upgrade</p>
 		<div class="tightContent">
-			<div class="orPadded">
-				<p class="orTableTitle">Customer outage cost reductions by upgrade</p>
+			<div class="orPadded orNoHeading" id="avoidedCostTableBlock">
 				<div class="orScroll"><table id="avoidedCostTable" class="orTable"></table></div>
 			</div>
 		</div>
 		{% endif %}
 		<!-- The three maps, each under its own heading, the equipment map first, then the restoration times map, the reliability
-		     metrics, the outage statistics, the new backup generators and the protection zones map. Under each heading a div with the
+		     metrics, the outage timeline, the outage log, the new backup generators and the protection zones map. Under each heading a div with the
 		     map's id holds the row of the map's Existing circuit and Upgraded circuit tabs (orTabs) and then its card, where the map
 		     (orMap) is drawn when it is scrolled into view. The equipment map and the protection zones map each have a table for
 		     each tab under the map in the same card, with no heading, which switches with the tabs. The restoration times map's card
@@ -395,48 +391,31 @@
 		{% endif %}
 		{% if 'reliability' in shown %}
 		<p class="reportTitle">Reliability metrics</p>
-		<!-- The two dropdowns choose the year and the customers of the six charts and of the metrics table, the year with a record of
-		     outages and the customers with critical loads or islands, and each has a table under the metrics table with a row for
-		     each of its entries. The one that a run has no use for is hidden with its table (setUpReliability). -->
+		<!-- The two dropdowns choose the year and the customers of the six charts, the year with a record of outages and the
+		     customers with critical loads or islands. The one that a run has no use for is hidden (setUpReliability). -->
 		<div class="tightContent">
 			<div class="orMetricControls orHidden" id="reliabilityControls">
 				<label class="orHidden" id="reliabilityYearLabel">Year<select class="orOwnSelect" id="reliabilityYear"></select></label>
 				<label class="orHidden" id="reliabilityGroupLabel">Customers<select class="orOwnSelect" id="reliabilityGroup"></select></label>
 			</div>
-			<p class="orTableTitle orEdge">Reliability metrics charts</p>
 			<div class="orCentered orWide">
 				<div class="orGrid" id="reliabilityGrid"></div>
 				<div class="orLegend" id="reliabilityLegend"></div>
 			</div>
-			<p class="orTableTitle orEdge">Reliability metrics table</p>
-			<div class="orCentered">
-				<table id="reliabilityTable" class="orTable orCompact"></table>
-			</div>
-			<div class="orPadded orHidden" id="reliabilityYearBlock">
-				<p class="orTableTitle">Reliability metrics by year</p>
-				<div class="orScroll"><table id="reliabilityYearTable" class="orTable orGrouped"></table></div>
-			</div>
-			<div class="orPadded orHidden" id="reliabilityGroupBlock">
-				<p class="orTableTitle">Reliability metrics by load group</p>
-				<div class="orScroll"><table id="reliabilityGroupTable" class="orTable orGrouped"></table></div>
-			</div>
 		</div>
 		{% endif %}
-		{% if 'statistics' in shown %}
-		<!-- Outage statistics has an Existing circuit tab and an Upgraded circuit tab, drawn as the maps' tabs are, over its card
-		     (setUpTabs). The card shows the chosen tab's circuit, the outage timeline of the recorded outages' customer-minutes by
-		     month stacked by cause with its hover box (orHoverBox), hidden when the outages have no dates, the outages by cause
-		     and by failed component type, and the outage log of the outages that happen on that circuit. -->
-		<p class="reportTitle orPageBreak">Outage statistics</p>
-		<div id="statisticsTabs">
+		{% if 'timeline' in shown %}
+		<!-- Outage timeline has an Existing circuit tab and an Upgraded circuit tab, drawn as the maps' tabs are, over its card
+		     (setUpTabs). The card shows the chosen tab's circuit, the timeline of the recorded outages' customer outage time by
+		     month stacked by cause with its hover box (orHoverBox), hidden when the outages have no dates, and the outages by
+		     cause and by failed component type. -->
+		<p class="reportTitle orPageBreak">Outage timeline</p>
+		<div id="timelineTabs">
 			<div class="orTabs"></div>
 			<div class="tightContent">
-				<div id="timelineBlock">
-					<p class="orTableTitle orEdge">Outage timeline</p>
-					<div class="orHoverHost">
-						<div id="timelineChart"></div>
-						<div class="orHoverBox orHidden" id="timelineHoverBox"></div>
-					</div>
+				<div id="timelineBlock" class="orHoverHost">
+					<div id="timelineChart"></div>
+					<div class="orHoverBox orHidden" id="timelineHoverBox"></div>
 				</div>
 				<div class="orPadded">
 					<p class="orTableTitle">Outages by cause</p>
@@ -446,8 +425,17 @@
 					<p class="orTableTitle">Outages by failed component type</p>
 					<table id="componentTable" class="orTable"></table>
 				</div>
-				<div class="orPadded">
-					<p class="orTableTitle">Outage log</p>
+			</div>
+		</div>
+		{% endif %}
+		{% if 'outageLog' in shown %}
+		<!-- Outage log has tabs of its own over its card, which holds the table of the outages that happen on the chosen tab's
+		     circuit. -->
+		<p class="reportTitle">Outage log</p>
+		<div id="outageLogTabs">
+			<div class="orTabs"></div>
+			<div class="tightContent">
+				<div class="orPadded orNoHeading">
 					<div class="orScroll"><table id="outagesTable" class="orTable"></table></div>
 				</div>
 			</div>
@@ -476,18 +464,13 @@
 			</div>
 		</div>
 		{% endif %}
-		{% if 'upgradeCosts' in shown %}
-		<!-- New equipment and labor costs has two cards. The first holds the up-front costs pie, as wide as the card, under a
-		     heading that gives their total (upfrontTitle in the script), and the second the bill of materials under its own
-		     heading. -->
-		<p class="reportTitle">New equipment and labor costs</p>
+		{% if 'billOfMaterials' in shown %}
+		<!-- Bill of materials holds in one card the pie of the up-front costs, as wide as the card, and under it the table of every
+		     part with its Total row. -->
+		<p class="reportTitle">Bill of materials</p>
 		<div class="tightContent">
-			<p class="orTableTitle orEdge" id="upfrontTitle"></p>
 			<div id="upfrontPie"></div>
-		</div>
-		<div class="tightContent">
 			<div class="orPadded">
-				<p class="orTableTitle">Bill of materials</p>
 				<div class="orScroll"><table id="billOfMaterialsTable" class="orTable"></table></div>
 			</div>
 		</div>
@@ -507,20 +490,27 @@
 			// CAIDI one and SAIFI and MAIFI_E two, in every table and chart of the page, as the restoration times map's legends show them.
 			var INDEX_DECIMALS = {saidi: 1, saifi: 2, caidi: 1, maifi: 2};
 			function indexText(key, x) { return (x === null || x === undefined) ? 'n/a' : Number(x).toLocaleString('en-US', {minimumFractionDigits: INDEX_DECIMALS[key], maximumFractionDigits: INDEX_DECIMALS[key]}); }
+			// A length of time in minutes as hours to one decimal, "10.8 h", in which every customer outage time stands, by the rule of the
+			// model's hoursWords, where a time halfway between two tenths takes the even one.
+			function hoursText(minutes) {
+				var hours = minutes / 60, halfway = Math.abs(hours * 4 % 2) === 1;
+				return (halfway ? Math.round(hours * 5) / 5 : Number(hours.toFixed(1))).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' h';
+			}
+			// A table's cell of a customer outage time, sorted by its minutes.
+			function hoursCell(minutes) { return {text: hoursText(minutes), sort: minutes}; }
 			function flag(x) { return (x === null || x === undefined) ? '' : (x ? 'met' : 'missed'); }
 			// Sortable tables: table() keeps each table's rows, so a click on a column's header sorts the rows by that column and
 			// a second click reverses them. Numbers sort by value and text alphabetically, a cell of several lines by its first
 			// line, and blank and n/a cells go last either way. A table drawn again keeps its sort.
-			// A header can carry a tooltip saying what its column means, a cell can carry its own tooltip and sort value, and the
+			// Every header carries a tooltip saying what its column means, a cell can carry its own tooltip and sort value, and the
 			// None and Total rows stay at the bottom.
 			var orTables = {}, orSorts = {};
 			// How many rows of a table print, and the file with all the rows of a table that can have more, named under the printed table.
 			var PRINTED_ROWS = 25, TABLE_FILES = {avoidedCostTable: 'customer_outage_cost_reductions_by_upgrade.csv', outagesTable: 'existing_vs_upgraded_outages.csv',
 				zoneUpgradedTable: 'existing_vs_upgraded_protection_zones.csv', billOfMaterialsTable: 'table_bill_of_materials.csv'};
 			function table(id, headers, rows, rowClasses, defaultSort, options) {
-				// headers: [[label, isText, tooltip], ...]; rows: arrays of cells, each a formatted string or {text, title, sort, hint}
-				// (title: the cell's tooltip; sort: what it sorts by when its text is not a plain number, such as "$1 → $2"; hint: a
-				// dotted underline and a help cursor that say the cell has a tooltip, like omf's form labels).
+				// headers: [[label, isText, tooltip], ...]; rows: arrays of cells, each a formatted string or {text, title, sort}
+				// (title: the cell's tooltip; sort: what it sorts by when its text is not a plain number, such as "10.8 h").
 				// A cell can also be {lines: [...]}, each line on a line of its own that never wraps, a text or
 				// {text, spans: [...]}, a text that opens the span names on a click. And a cell can be a list of cells, one per line of its
 				// row, and the row is then a row of the table for each line, its other cells spanning them all (the outages of the Upgraded
@@ -529,14 +519,12 @@
 				// column (orWrap).
 				// rowClasses: 'none' and 'total' keep a row at the bottom.
 				// defaultSort ({column, descending}): the order the rows are already in, marked on its header until a header is clicked.
-				// options: {sortable: false} keeps the rows in their order with plain headers (no clicks, arrows
-				// or sort text; every table sorts by default); {rowTitles: [...]} gives each row one tooltip, shown anywhere on it.
+				// options: {sortable: false} keeps the rows in their order with plain headers (no clicks or
+				// arrows; every table sorts by default).
 				// {map: key, finds: [[name, ...], ...]} makes each row with names a click that finds them on that map (findOnMap).
-				// {groups: [{label, title, span}, ...]} puts a row over the headers of a table that does not sort, each group over its
-				// span of the last columns, and the headers before the groups span both rows.
 				options = options || {};
-				orTables[id] = {headers: headers, defaultSort: defaultSort || null, sortable: options.sortable !== false, map: options.map || null, groups: options.groups || null,
-					rows: rows.map(function(cells, i) { return {cells: cells, rowClass: (rowClasses || [])[i] || '', order: i, title: (options.rowTitles || [])[i] || '',
+				orTables[id] = {headers: headers, defaultSort: defaultSort || null, sortable: options.sortable !== false, map: options.map || null,
+					rows: rows.map(function(cells, i) { return {cells: cells, rowClass: (rowClasses || [])[i] || '', order: i,
 						find: (options.finds || [])[i] || []}; })};
 				drawTable(id);
 			}
@@ -578,27 +566,21 @@
 						return (sort.descending ? -c : c) || a.order - b.order;
 					});
 				}
-				// Plain headers for a table that does not sort: the column's tooltip alone, no click.
-				function plainHeader(h, attributes) {
-					return '<th class="' + (h[1] ? 'text' : '') + '"' + attributes + (h[2] ? ' title="' + escapeHtml(h[2]) + '"' : '') + '>' + escapeHtml(h[0]) + '</th>';
-				}
-				var grouped = t.groups ? t.headers.length - t.groups.reduce(function(sum, g) { return sum + g.span; }, 0) : 0;
-				var html = '<thead><tr>' + (t.groups ? t.headers.slice(0, grouped).map(function(h) { return plainHeader(h, ' rowspan="2"'); }).join('') + t.groups.map(function(g) {
-					return '<th class="orGroup orHint" colspan="' + g.span + '" title="' + escapeHtml(g.title) + '">' + escapeHtml(g.label) + '</th>';
-				}).join('') + '</tr><tr>' : '') + t.headers.slice(grouped).map(function(h, j) {
-					if (!t.sortable) { return plainHeader(h, ''); }
+				// A table that does not sort has plain headers, the column's tooltip alone, no click.
+				var html = '<thead><tr>' + t.headers.map(function(h, j) {
+					var title = ' title="' + escapeHtml(h[2]) + '"';
+					if (!t.sortable) { return '<th class="' + (h[1] ? 'text' : '') + '"' + title + '>' + escapeHtml(h[0]) + '</th>'; }
 					var arrow = sort && sort.column === j ? '<span class="orArrow">' + (sort.descending ? '▼' : '▲') + '</span>' : '';
-					var tip = (h[2] ? h[2] + ' ' : '') + 'Click to sort by this column; click again to reverse.';
-					return '<th class="orSortable' + (h[1] ? ' text' : '') + '" title="' + escapeHtml(tip) + '" onclick="sortTable(\'' + id + '\', ' + j + ')">' + escapeHtml(h[0]) + arrow + '</th>';
+					return '<th class="orSortable' + (h[1] ? ' text' : '') + '"' + title + ' onclick="sortTable(\'' + id + '\', ' + j + ')">' + escapeHtml(h[0]) + arrow + '</th>';
 				}).join('') + '</tr></thead>';
 				function cellHtml(c, j, rowspan) {
 					var text = cellText(c), title = (c !== null && typeof c === 'object' && c.title) ? ' title="' + escapeHtml(c.title) + '"' : '';
-					// A cell marked hint says it has a tooltip (orHint), and a cell of lines marked wrap wraps them (orWrap).
-					var hint = (c !== null && typeof c === 'object' && c.hint) ? ' orHint' : '', wrap = (c !== null && typeof c === 'object' && c.wrap) ? ' orWrap' : '';
+					// A cell of lines marked wrap wraps them (orWrap).
+					var wrap = (c !== null && typeof c === 'object' && c.wrap) ? ' orWrap' : '';
 					// A cell of names ({text, names: true}) wraps them in a box of its own (orNameList).
 					if (c !== null && typeof c === 'object' && c.names) { return '<td class="text orNames"><div class="orNameList">' + escapeHtml(text) + '</div></td>'; }
 					var content = (c !== null && typeof c === 'object' && (c.lines || (c.spans && c.spans.length))) ? (c.lines || [c]).map(lineHtml).join('') : escapeHtml(text === null || text === undefined ? '' : text);
-					return '<td class="' + (t.headers[j][1] ? 'text' : '') + hint + wrap + '"' + (rowspan > 1 ? ' rowspan="' + rowspan + '"' : '') + title + '>' + content + '</td>';
+					return '<td class="' + (t.headers[j][1] ? 'text' : '') + wrap + '"' + (rowspan > 1 ? ' rowspan="' + rowspan + '"' : '') + title + '>' + content + '</td>';
 				}
 				function lineHtml(line) {
 					// One line of a cell of lines, an empty one keeping its height, or a span count that opens its span names.
@@ -611,12 +593,12 @@
 					return '<div class="orLine">' + text + '</div>';
 				}
 				var bodies = rows.map(function(row) {
-					// A row's own tooltip sits on the row, so every cell without its own shows it. A row that is a list of cells in some
+					// A row that is a list of cells in some
 					// column is a row of the table for each line, its other cells spanning them all.
 					var count = Math.max.apply(null, [1].concat(row.cells.map(function(c) { return Array.isArray(c) ? c.length : 1; })));
 					var trs = [];
 					for (var k = 0; k < count; k++) {
-						trs.push('<tr class="' + row.rowClass + '"' + (row.title ? ' title="' + escapeHtml(row.title) + '"' : '') + '>' + row.cells.map(function(c, j) {
+						trs.push('<tr class="' + row.rowClass + '">' + row.cells.map(function(c, j) {
 							if (Array.isArray(c)) { return cellHtml(k < c.length ? c[k] : '', j, 1); }
 							return k === 0 ? cellHtml(c, j, count) : '';
 						}).join('') + '</tr>');
@@ -655,6 +637,11 @@
 				orSorts[id] = {column: column, descending: sort && sort.column === column ? !sort.descending : false};
 				drawTable(id);
 			}
+			// The tooltips of the columns that several tables of outages have, the same in each.
+			var OUTAGE_TIPS = {start: 'When the outage started. Blank for outages from failure rates, which have no dates.', end: 'When the outage ended. Blank for outages from failure rates, which have no dates.',
+				duration: 'How long the outage lasts, from its start to the end of the repair.', cause: 'What caused the outage.',
+				components: 'The components that failed in the outage. Components joined by a plus sign failed together.', types: 'The type of each failed component, in the components\' order.',
+				customerTime: 'How long customers were without power in the outage, added up over every customer. Momentary interruptions are left out.'};
 			var out = allOutputData;
 			var settings = out['settings'];
 			var stats = out['statistics'];
@@ -679,8 +666,8 @@
 			var summaryRows = out['summary'], byName = {};
 			summaryRows.forEach(function(r) { byName[r.circuit] = r; });
 			// ---------------------------------------------------------------------------------------------------------------
-			// The main sections are the circuit upgrades' NPV, the annual outage costs with the customer outage cost reductions by upgrade, the tables under the
-			// equipment and protection zones maps, the reliability metrics, the outage statistics, the new backup generators with the generator-supported loads and the new equipment and labor costs with the bill of materials, for the
+			// The main sections are the circuit upgrades' NPV, the annual outage costs, the cost reduction by upgrade, the tables under the
+			// equipment and protection zones maps, the reliability metrics, the outage timeline, the outage log, the new backup generators with the generator-supported loads and the bill of materials, for the
 			// circuit upgrades (the custom user upgrades and the greedy search's picks).
 			// Every chart takes plotly's own colors, which plotly gives its series by their places in the figure, and the page names
 			// no color for a chart's marks. A swatch of a legend or a hover box of the page's own takes the color plotly gave its
@@ -734,16 +721,15 @@
 			// ---------------------------------------------------------------------------------------------------------------
 			{% if 'npv' in shown %}
 			// The NPV section shows what the circuit upgrades cost and save over the Analysis Period in today's dollars, the
-			// Annual outage costs section what they save a year and what each one saves, and the New equipment and
-			// labor costs section what they cost up front, all computed by the model (npvChart, expectedCosts, avoidedCostTable,
+			// Annual outage costs section what they save a year, the Cost reduction by upgrade section what each one saves, and
+			// the Bill of materials section what they cost up front, all computed by the model (npvChart, expectedCosts, avoidedCostTable,
 			// upfrontBreakdown), every value $0 when nothing is proposed.
 			var npv = out['upgradedNpv'], periodYears = num(settings.analysisYears, 2);
 			// The section's heading and its chart's y axis title name the Analysis Period, "over 20 years" or "over 1 year". The
-			// chart's title and its legend are the same in every run.
+			// chart's legend is the same in every run.
 			var overYears = 'over ' + periodYears + (settings.analysisYears == 1 ? ' year' : ' years');
 			document.getElementById('npvHeading').textContent = 'NPV ' + overYears;
-			document.getElementById('npvChartTitle').textContent = 'Customer NPV vs. utility NPV';
-			// The Customer NPV vs. utility NPV chart has grouped columns with their value labels and its legend in one row centered
+			// The chart has grouped columns with their value labels and its legend in one row centered
 			// below it, Avoided outage cost, New equipment and labor cost and NPV, in plotly's first three colors. It has three
 			// columns for the customers and three for the utility. The customers count no equipment and labor cost, since the
 			// utility pays it. With every value $0 the axis shows $0 alone. The methods log's lines on the chart say what each column
@@ -792,8 +778,9 @@
 			// circuits and the amount avoided, or the existing circuit's dollars alone with nothing proposed. The box sits at the
 			// top right of the customers' plot for their parts (orHoverLeft) and in the middle of the utility's plot for its parts
 			// (orHoverMiddle), and hides when the mouse leaves the column.
-			// Under each chart, centered under its plot, stand its word, "Customer" or "Utility", and its own legend, its parts one
-			// under the other, each a swatch of the part's color and the part's name (orBenefitKeys in the style). A click on a part
+			// Under each chart, centered under its plot, stand its word, "Customer" or "Utility", and its own legend, each part a
+			// swatch of the part's color and its name, the customers' one under the other and the utility's in rows
+			// (orBenefitKeys and orRows in the style). A click on a part
 			// hides its columns on both circuits, with their hovers, and a second click shows them again, as a click on the NPV
 			// chart's legend does, and a hidden part's item is faded (orOff).
 			var BENEFIT_PARTS = [{key: 'sustained', name: 'Sustained interruption cost'}, {key: 'momentary', name: 'Momentary interruption cost'}, {key: 'lostRevenue', name: 'Lost revenue'},
@@ -852,7 +839,7 @@
 				key.className = 'orBenefitKey';
 				word.className = 'orBenefitWord';
 				word.textContent = chart[0];
-				items.className = 'orBenefitItems';
+				items.className = 'orBenefitItems' + (chart[0] === 'Utility' ? ' orRows' : '');
 				chart[1].forEach(function(p) {
 					var i = BENEFIT_PARTS.indexOf(p), item = document.createElement('div');
 					item.className = 'orBenefitItem';
@@ -868,7 +855,9 @@
 				key.appendChild(items);
 				document.getElementById('benefitKeys').appendChild(key);
 			});
-			// The Customer outage cost reductions by upgrade table under the charts (avoidedCostTable), under the same heading with a record and with
+			{% endif %}
+			{% if 'costReductions' in shown %}
+			// The Cost reduction by upgrade table (avoidedCostTable), under the same heading with a record and with
 			// failure rates. With a record it has a row for each outage of each upgrade, by outage ID and on one outage in the order
 			// the upgrades went in. With failure rates it has a row for each upgrade with all of its outages. Then come the upgrades
 			// that change no outage, the None row and the Total row. An upgrade's parts are on lines of their own in its Upgrade
@@ -902,7 +891,7 @@
 				['Upgrade', true, 'The circuit upgrade, each of its parts on a line with its type and place. Hover over a cell for the upgrade\'s full name and its details.'],
 				avoidedTable.byUpgrade ? ['Outages', true, 'How many failure-rate outages the upgrade changes.'] : ['Outage ID', true, 'The outage whose cost the upgrade lowers. An upgrade has a row for each outage it changes.'],
 				['Outage causes', true, 'The outage\'s causes.'],
-				['Failed components', true, 'The components that failed in the outage. Components joined by + failed together.'],
+				['Failed components', true, 'The components that failed in the outage. Components joined by a plus sign failed together.'],
 				['Component types', true, 'The type of each failed component, in the components\' order.'],
 				['Outage cost / yr ($)', false, 'The outage\'s whole cost to customers a year on ' + NAMES.theExisting + ', the same on every row of that outage.'],
 				['Outage cost reduction / yr ($ and %)', false, 'What the upgrade saves customers on the outage a year. A first upgrade\'s saving is set against the outage\'s whole cost. A later upgrade\'s saving is set against the cost that remained after the upgrades before it, and against the whole cost.'],
@@ -926,15 +915,15 @@
 			table('avoidedCostTable', AVOIDED_HEADERS, avoidedRows.map(avoidedCells), avoidedRows.map(function(r) { return r.kind === 'upgrade' ? '' : r.kind; }), null);
 			{% endif %}
 			{% if 'reliability' in shown %}
-			// The reliability metrics: six small charts, each with its own axis, in one grid with one legend, and the table.
+			// The reliability metrics: six small charts, each with its own axis, in one grid with one legend.
 			var METRICS = [
-				['saidi', 'SAIDI', 'minutes per customer a year', 1, 'System Average Interruption Duration Index (IEEE 1366): the minutes a customer is without power a year from sustained interruptions = customer-minutes of sustained interruptions a year / customers served.'],
-				['saifi', 'SAIFI', 'interruptions per customer a year', 2, 'System Average Interruption Frequency Index: the sustained interruptions a customer has a year = customer interruptions a year / customers served.'],
-				['caidi', 'CAIDI', 'minutes per interruption', 1, 'Customer Average Interruption Duration Index: how long a sustained interruption lasts on average, in minutes = SAIDI / SAIFI. CAIDI can rise as reliability improves. Upgrades that prevent or shorten the briefer sustained interruptions leave the longer ones, so the average interruption gets longer while SAIFI and SAIDI fall (Brown, Electric Power Distribution Reliability, 2009, p. 59, and Willis, Power Distribution Planning Reference Book, 2004, p. 113).'],
-				['maifi', 'MAIFI_E', 'momentary events per customer a year', 2, 'Momentary Average Interruption Event Frequency Index (IEEE 1366), the momentary interruption events (the Momentary Threshold or shorter) a customer has a year = customer momentary events a year / customers served. Each outage counts once for a customer however many times a device trips and recloses in it, and not at all for a customer it also interrupts for longer, unless a backup generator carries the customer and runs out of fuel. Then the 10-second takeover counts here and the rest of the outage in SAIFI. MAIFI, which counts every operation, can be close to twice as high.'],
-				['asai', 'ASAI', 'share of customer-minutes with power', 6, 'Average Service Availability Index: the share of customer-minutes with power = 1 - SAIDI / 525,600 minutes in a year.'],
-				['unserved_kwh', 'ENS', 'kWh not served a year', 0, 'Energy not served: the kWh a year the loads would have used while out = each interrupted load\'s average kW x the hours it is out (momentary interruptions included), weighted by how often each outage happens.']];
-			// A metric's value as its chart and the table show it, an index with Brown's decimals (indexText) and ASAI and ENS with their own.
+				['saidi', 'SAIDI', 'minutes per customer a year', 1, 'System Average Interruption Duration Index: how many minutes a year the average customer is without power in sustained interruptions.'],
+				['saifi', 'SAIFI', 'interruptions per customer a year', 2, 'System Average Interruption Frequency Index: how many sustained interruptions the average customer has a year.'],
+				['caidi', 'CAIDI', 'minutes per interruption', 1, 'Customer Average Interruption Duration Index: how many minutes a sustained interruption lasts on average. CAIDI can rise as reliability improves. Upgrades that prevent or shorten the briefer sustained interruptions leave the longer ones, so the average interruption gets longer while SAIFI and SAIDI fall.'],
+				['maifi', 'MAIFI_E', 'momentary events per customer a year', 2, 'Momentary Average Interruption Event Frequency Index: how many momentary interruption events (the Momentary Threshold or shorter) the average customer has a year. Each outage counts once for a customer however many times a device trips and recloses in it, and not at all for a customer it also interrupts for longer. MAIFI, which counts every operation, can be close to twice as high.'],
+				['asai', 'ASAI', 'share of the year with power', 6, 'Average Service Availability Index: the share of the year the average customer has power, from 0 to 1.'],
+				['unserved_kwh', 'ENS', 'kWh not served a year', 0, 'Energy not served: the kWh a year the loads would have used while they were out, momentary interruptions included, counting how often each outage happens.']];
+			// A metric's value as its chart shows it, an index with Brown's decimals (indexText) and ASAI and ENS with their own.
 			function metricText(m, x) { return INDEX_DECIMALS.hasOwnProperty(m[0]) ? indexText(m[0], x) : num(x, m[3]); }
 			// Each chart draws the existing circuit and the upgraded circuit as two series, the upgraded circuit's with something
 			// proposed, so that plotly gives the existing circuit's bar its first color and the upgraded circuit's its second. The
@@ -943,12 +932,12 @@
 			// 0 has its hover too. Plotly gives a trace the color of its place in the chart's data, so the circuits' bars come
 			// first, circuit i's the chart's trace i, and the clear columns after them, circuit i's trace i + RELIABILITY_HOVER.
 			// While the mouse is on a column, plotly shows no label of its own, and the page's hover box (orHoverBox) in the chart's
-			// own box (orHoverHost) shows the circuit and the metric, as "Existing circuit, SAIDI", the text of the metric's
-			// tooltip in the table without its unit, and the value as the chart shows it with the unit, as "215.9 minutes per
+			// own box (orHoverHost) shows the circuit and the metric, as "Existing circuit, SAIDI", the metric's text in
+			// METRICS, and the value as the chart shows it with the unit, as "215.9 minutes per
 			// customer a year", and hides when the mouse leaves the column.
-			// The charts and the metrics table show the year and the customers that the two dropdowns over them choose, all years and
+			// The charts show the year and the customers that the two dropdowns over them choose, all years and
 			// all customers at first (setUpReliability), and a change of either draws them again. The numbers are the model's
-			// (reliabilityGroups). A group of loads without a load has no metrics, so its charts have no bars and its cells read n/a.
+			// (reliabilityGroups). A group of loads without a load has no metrics, so its charts have no bars.
 			var RELIABILITY_CIRCUITS = [NAMES.existing].concat(hasUpgraded ? [NAMES.upgraded] : []), RELIABILITY_HOVER = RELIABILITY_CIRCUITS.length;
 			var RELIABILITY_KEYS = ['existing'].concat(hasUpgraded ? ['upgraded'] : []);
 			// A metric's value on a circuit in one row of the model's numbers, null for a group without a load.
@@ -999,67 +988,30 @@
 				reliabilityLegend.appendChild(swatch(plotColor('metric_' + METRICS[0][0], i)));
 				reliabilityLegend.appendChild(document.createTextNode(circuit));
 			});
-			// The tooltips of the circuits' columns, and a metric's tooltip, what it is, how it is calculated and its unit.
-			var CIRCUIT_TIPS = ['The circuit as it is.', 'With the circuit upgrades in place.'];
-			function metricTip(m) { return m[4] + ' Unit: ' + m[2] + '.'; }
-			function drawMetricsTable() {
-				// The metrics table does not sort, and each row's tooltip (what the metric is and how it is calculated) shows anywhere on
-				// the row, its name underlined as a hint.
-				table('reliabilityTable', [['', true, 'The metric (hover over a name for what it is and how it is calculated).'], [NAMES.existing, false, CIRCUIT_TIPS[0]], [NAMES.upgraded, false, CIRCUIT_TIPS[1]]],
-					METRICS.map(function(m) {
-						return [{text: m[1], hint: true}, metricText(m, metricValue(reliabilityRow, 'existing', m)), hasUpgraded ? metricText(m, metricValue(reliabilityRow, 'upgraded', m)) : 'none proposed'];
-					}), null, null, {sortable: false, rowTitles: METRICS.map(metricTip)});
-			}
 			function setUpReliability() {
-				// The year and customers dropdowns and the tables by year and by load group. The year's entries are all years, the
-				// average year the model's metrics are, and each year of the record, and the customers' are all customers and the
-				// groups of loads. Each table has a row for each entry of one dropdown and follows the other, and its last row is the
-				// average year or all customers. A dropdown with one entry alone is hidden with its table, the year's with failure
-				// rates and the customers' in a run without critical loads and islands.
-				var ALL_YEARS = 'All years (average)', ALL_CUSTOMERS = 'All customers';
-				var GROUP_NAMES = {all: ALL_CUSTOMERS, critical_in_island: 'Critical loads in ' + NAMES.anIsland, critical_outside_islands: 'Critical loads outside ' + NAMES.anIsland,
+				// The year and customers dropdowns. The year's entries are all years, the average year the model's metrics are, and
+				// each year of the record, each with its count of outages, as "2024 (9 outages)", and the customers' are all
+				// customers and the groups of loads, each with its count of loads. A dropdown with one entry alone is hidden, the
+				// year's with failure rates and the customers' in a run without critical loads and islands.
+				var GROUP_NAMES = {all: 'All customers', critical_in_island: 'Critical loads in ' + NAMES.anIsland, critical_outside_islands: 'Critical loads outside ' + NAMES.anIsland,
 					noncritical_in_island: 'Noncritical loads in ' + NAMES.anIsland, noncritical_outside_islands: 'Noncritical loads outside ' + NAMES.anIsland};
 				var groups = out['reliabilityGroups'], years = groups[0].years, yearSelect = document.getElementById('reliabilityYear'), groupSelect = document.getElementById('reliabilityGroup');
 				var byYear = years.length > 0, byGroup = groups.length > 1;
-				function rowOf(group, year) { return year === 0 ? group.average : group.years[year - 1]; }
-				function metricsCells(row) {
-					// ASAI always has its six decimals here, so that the numbers of a column line up.
-					function text(m, x) { return m[0] === 'asai' && x !== null ? Number(x).toFixed(m[3]) : metricText(m, x); }
-					return [].concat.apply([], METRICS.map(function(m) { return RELIABILITY_KEYS.map(function(circuit) { return text(m, metricValue(row, circuit, m)); }); }));
-				}
-				function wideTable(id, first, rows) {
-					// A table with the metrics side by side, each over its circuits' columns. rows are [name, count, row of numbers].
-					table(id, first.concat([].concat.apply([], METRICS.map(function() { return RELIABILITY_CIRCUITS.map(function(circuit, i) { return [circuit, false, CIRCUIT_TIPS[i]]; }); }))),
-						rows.map(function(r) { return [r[0], r[1]].concat(metricsCells(r[2])); }), rows.map(function(r, i) { return i === rows.length - 1 ? 'total' : ''; }), null,
-						{sortable: false, groups: METRICS.map(function(m) { return {label: m[1], title: metricTip(m), span: RELIABILITY_CIRCUITS.length}; })});
-				}
+				// A count with its noun, "1 outage" and "8.4 outages".
+				function counted(count, digits, noun) { var text = num(count, digits); return text + ' ' + noun + (text === '1' ? '' : 's'); }
 				function show() {
 					var group = groups[groupSelect.selectedIndex], year = yearSelect.selectedIndex;
-					reliabilityRow = rowOf(group, year);
+					reliabilityRow = year === 0 ? group.average : group.years[year - 1];
 					METRICS.forEach(drawMetric);
-					drawMetricsTable();
-					drawWideTables();
 				}
-				function drawWideTables() {
-					var group = groups[groupSelect.selectedIndex], year = yearSelect.selectedIndex;
-					if (byYear) {
-						wideTable('reliabilityYearTable', [['Year', true, 'A calendar year of the outage record.'], ['Outages', false, 'The outages that start in the year, and in the last row the outages of an average year.']],
-							years.map(function(y, k) { return [y.year, num(y.outages, 0), group.years[k]]; }).concat([[ALL_YEARS, num(settings.outagesPerYear, 1), group.average]]));
-					}
-					if (byGroup) {
-						wideTable('reliabilityGroupTable', [['Load group', true, 'The loads by whether they are critical and by whether they are in ' + NAMES.anIsland + '.'], ['Loads', false, 'How many loads the group has, each load one customer.']],
-							groups.slice(1).concat([groups[0]]).map(function(g) { return [GROUP_NAMES[g.group], num(g.loads, 0), rowOf(g, year)]; }));
-					}
-				}
-				[ALL_YEARS].concat(years.map(function(y) { return y.year; })).forEach(function(text) { yearSelect.add(new Option(text)); });
-				groups.forEach(function(g) { groupSelect.add(new Option(GROUP_NAMES[g.group])); });
-				[['reliabilityControls', byYear || byGroup], ['reliabilityYearLabel', byYear], ['reliabilityYearBlock', byYear], ['reliabilityGroupLabel', byGroup], ['reliabilityGroupBlock', byGroup]].forEach(function(part) {
+				yearSelect.add(new Option('All years (average, ' + counted(settings.outagesPerYear, 1, 'outage') + ' a year)'));
+				years.forEach(function(y) { yearSelect.add(new Option(y.year + ' (' + counted(y.outages, 0, 'outage') + ')')); });
+				groups.forEach(function(g) { groupSelect.add(new Option(GROUP_NAMES[g.group] + ' (' + counted(g.loads, 0, 'load') + ')')); });
+				[['reliabilityControls', byYear || byGroup], ['reliabilityYearLabel', byYear], ['reliabilityGroupLabel', byGroup]].forEach(function(part) {
 					document.getElementById(part[0]).classList.toggle('orHidden', !part[1]);
 				});
 				yearSelect.addEventListener('change', show);
 				groupSelect.addEventListener('change', show);
-				drawMetricsTable();
-				drawWideTables();
 			}
 			setUpReliability();
 			{% endif %}
@@ -1067,14 +1019,14 @@
 			// The New backup generators section's table of the generator-supported loads (out['generatorLoads'], the model's
 			// generatorLoadsTable), a row for each load a proposed generator serves, with its description, class and own costs
 			// in input_customers.csv, blank where the file gives none, its generator's cost with the islanding switch and the
-			// disconnect, size, runtime at the load's average demand and fuel, and its hours without power a year on the upgraded
+			// disconnect, size, runtime at the load's average demand and fuel, and its time without power a year on the upgraded
 			// circuit. Its Total row sums the generators' costs, sizes and fuel and
-			// gives the loads' customer-hours, its other cells blank, and stays at the bottom when the table is sorted. A run with
+			// gives the loads' time without power added up, its other cells blank, and stays at the bottom when the table is sorted. A run with
 			// no generator shows one line alone.
 			var generatorLoads = out['generatorLoads'];
 			if (generatorLoads.rows.length) {
-				// The hours without power always have two decimals, as "0.00".
-				var hoursText = function(x) { return (x === null || x === undefined) ? 'n/a' : Number(x).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
+				// The time without power is in hours with two decimals always, as "0.00 h", and the runtime in hours with one.
+				var hours = function(x, digits) { return (x === null || x === undefined) ? 'n/a' : {text: Number(x).toLocaleString('en-US', {minimumFractionDigits: digits, maximumFractionDigits: digits}) + ' h', sort: x}; };
 				var ownCost = function(x) { return x === null ? '' : num(x, 2); };
 				var total = generatorLoads.total;
 				// Without dollar figures (SHOW_DOLLARS) the table leaves out its three columns of dollars.
@@ -1084,12 +1036,12 @@
 					['Cost per interruption ($)', false, 'Its own cost of an interruption in input_customers.csv, blank where the file gives none.'],
 					['Value of lost load ($ / kWh)', false, 'Its own value of lost load in input_customers.csv, blank where the file gives none.'],
 					['Generator cost', false, 'The up-front cost of its generator with the islanding switch and the disconnect.'], ['Generator kW', false, 'The size of its generator.'],
-					['Generator runtime (hours)', false, 'How long the generator\'s full tank lasts at the load\'s average demand.'], ['Fuel (gal)', false, 'The fuel in the generator\'s tank.'],
-					['Hours without power / yr', false, 'How many hours a year it is without power on ' + NAMES.theUpgraded + ' (momentary interruptions included). The Total row is their customer-hours.']]),
+					['Generator runtime', false, 'How long the generator\'s full tank lasts at the load\'s average demand.'], ['Fuel (gal)', false, 'The fuel in the generator\'s tank.'],
+					['Time without power / yr', false, 'How long it is without power a year on ' + NAMES.theUpgraded + ' (momentary interruptions included). The Total row adds up the loads.']]),
 					generatorLoads.rows.map(function(r) {
 						return shownCells([r.load, r.description, r.customer_class, ownCost(r.cost_per_interruption), ownCost(r.value_of_lost_load), money(r.generator_cost), num(r.generator_kw, 1),
-							num(r.runtime_hours, 1), num(r.fuel_gal, 1), hoursText(r.hours_upgraded)]);
-					}).concat([shownCells(['Total', '', '', '', '', money(total.generator_cost), num(total.generator_kw, 1), '', num(total.fuel_gal, 1), hoursText(total.hours_upgraded)])]),
+							hours(r.runtime_hours, 1), num(r.fuel_gal, 1), hours(r.hours_upgraded, 2)]);
+					}).concat([shownCells(['Total', '', '', '', '', money(total.generator_cost), num(total.generator_kw, 1), '', num(total.fuel_gal, 1), hours(total.hours_upgraded, 2)])]),
 					generatorLoads.rows.map(function() { return ''; }).concat(['total']), null);
 			} else {
 				document.getElementById('generatorLoadsBlock').classList.add('orHidden');
@@ -1106,7 +1058,7 @@
 				['Location', true, 'The element the equipment is on, or the count and length of the underground cable\'s spans, whose names open on a click.']],
 				equipmentTables.existing.map(function(r) { return [r.equipment, r.spans.length ? {text: r.location, spans: r.spans} : r.location]; }),
 				null, null, {map: 'equipment', finds: equipmentTables.existing.map(function(r) { return r.find; })});
-			// The Upgraded circuit table lists the circuit upgrades, a row each, in the order of the Customer outage cost reductions by
+			// The Upgraded circuit table lists the circuit upgrades, a row each, in the order of the Cost reduction by
 			// upgrade table, each upgrade at its lowest outage ID and the upgrades of one outage in the order they went in, then the
 			// ones that change no outage. A row's parts are on lines of their own in its Upgrade and Location cells, a custom user
 			// upgrade's name after its first line, and its outages on rows of their own, each with its own cells.
@@ -1114,12 +1066,12 @@
 			// recloser or sectionalizer, the same sentence as in the bill of materials' notes, blank for any other upgrade.
 			function descriptionText(r) { return [r.placement_rule, r.device_settings].filter(function(x) { return x; }).join(' '); }
 			var UPGRADED_HEADERS = [
-				['Upgrade', true, 'The type of each part of the circuit upgrade, a part on each line, as the pie of the New equipment and labor costs section names it. A custom user upgrade\'s name follows its first line in parentheses. Hover over a cell for the upgrade\'s full name and its details.'],
+				['Upgrade', true, 'The type of each part of the circuit upgrade, a part on each line, as the pie of the Bill of materials section names it. A custom user upgrade\'s name follows its first line in parentheses. Hover over a cell for the upgrade\'s full name and its details.'],
 				['Location', true, 'Where each part is, a span or element name, a new tie\'s two buses or a generator\'s load. A count of spans opens their names on a click.'],
 				['Upgrade description', true, 'The rule that put the upgrade at this location, in one sentence, or the custom user upgrades file for a custom user upgrade, which is installed whatever its benefit/cost, and for a fuse, recloser or sectionalizer its size and settings in one more, as in the bill of materials notes.'],
 				['Outage IDs', true, 'The outages (input_outages.csv IDs, or failure-rate outages) whose customers\' cost the upgrade changes, a line each in order of ID, at most 10 and then how many more. All of them are in customer_outage_cost_reductions_by_upgrade.csv.'],
 				['Outage causes', true, 'Each outage\'s cause.'],
-				['Failed components', true, 'The components that failed in each outage. Components joined by + failed together.'],
+				['Failed components', true, 'The components that failed in each outage. Components joined by a plus sign failed together.'],
 				['Component types', true, 'The type of each failed component, in the components\' order.']];
 			function upgradedCells(r) {
 				// A row's cells. The Upgrade cell's tooltip has the upgrade's details, but none with a dollar figure while those are hidden.
@@ -1156,8 +1108,8 @@
 					['Loads in zone and nested zones', false, 'Every load below the zone\'s device, the loads of the zones nested in it included, and every load of the circuit for the source.'],
 					['Line count', false, 'Lines in the zone itself, not in the zones nested in it.'], ['Total line feet', false, 'Their length in feet.'],
 					['Zone SAIFI', false, 'Sustained interruptions per customer of the zone a year, ' + when], ['Zone SAIDI', false, 'Minutes without power per customer of the zone a year from sustained interruptions, ' + when],
-					['Zone CAIDI', false, 'Minutes per sustained interruption, Zone SAIDI / Zone SAIFI, ' + when], ['Zone MAIFI_E', false, 'Momentary interruption events per customer of the zone a year, ' + when],
-					['Zone ASAI', false, 'The share of the zone\'s customer-minutes with power, 1 - Zone SAIDI / 525,600, ' + when], ['Zone ENS', false, 'kWh a year the zone\'s loads go without while out (momentary interruptions included), ' + when]];
+					['Zone CAIDI', false, 'Minutes a sustained interruption of the zone\'s customers lasts on average, ' + when], ['Zone MAIFI_E', false, 'Momentary interruption events per customer of the zone a year, ' + when],
+					['Zone ASAI', false, 'The share of the year the zone\'s average customer has power, from 0 to 1, ' + when], ['Zone ENS', false, 'kWh a year the zone\'s loads go without while out (momentary interruptions included), ' + when]];
 			}
 			function zoneCells(z) {
 				return [z.device, z.status, z.location, z.zone_type, num(z.loads_in_zone, 0), num(z.loads_in_zone_and_nested_zones, 0), num(z.line_count, 0), num(z.line_feet, 0), zoneIndex(z, 'saifi', 2), zoneIndex(z, 'saidi', 1),
@@ -1171,18 +1123,16 @@
 			{% endif %}
 			// ---------------------------------------------------------------------------------------------------------------
 			// The upgraded circuit's row of the summary (the custom user upgrades and the greedy search's picks), for the outage
-			// statistics and the total up-front cost, or null when nothing is proposed.
+			// timeline, the outage log and the pie, or null when nothing is proposed.
 			var upgradedRow = out['upgradedName'] ? byName[out['upgradedName']] : null;
-			{% if 'upgradeCosts' in shown %}
-			// The New equipment and labor costs section. The upfront costs pie's heading gives their total, the summary's up-front
-			// cost of the upgraded circuit, $0 when nothing is proposed. The pie has one slice per type of upgrade (upfrontBreakdown),
+			{% if 'billOfMaterials' in shown %}
+			// The Bill of materials section. The up-front costs pie has one slice per type of upgrade (upfrontBreakdown),
 			// largest first, clockwise from 3 o'clock (so the smallest slices end on the right), each in one color as plotly colors a
 			// pie, in the slices' order, white gaps between the slices and no legend. A slice's hover gives its type, dollars and
 			// share. With nothing proposed the pie is one grey circle labeled inside.
 			// Each slice has one label on one line beside it, its type, dollars and share, and a leader line from the middle of
 			// its arc to the label (pieLabels). Each label is an annotation of the layout whose arrow, with no head, is the leader
 			// line, set from the figure's own px, as the pie's domain is.
-			document.getElementById('upfrontTitle').textContent = 'Total up-front cost: ' + money(upgradedRow ? upgradedRow.upfront_cost : 0);
 			// Circuit upgrades without a slice are islands alone, which cost nothing here.
 			var noSlices = upgradedRow ? 'No up-front costs' : 'No circuit upgrades';
 			var slices = out['upfrontBreakdown'], pieCommon = {type: 'pie', sort: false, direction: 'clockwise', rotation: 90};
@@ -1269,15 +1219,22 @@
 					})};
 			}
 			// The bill of materials holds every upgrade of the circuit upgrades, the custom user upgrades' included, with each part's
-			// up-front cost spread over its lifespan at the Discount Rate, a year, $0 for a generator's fuel.
+			// up-front cost spread over its lifespan at the Discount Rate, a year, $0 for a generator's fuel. Its Total row, at the
+			// bottom, adds up the columns of costs but not the quantities and the unit costs, $0 when nothing is proposed.
 			var ratePct = settings.discountRateText;
-			table('billOfMaterialsTable', [['Option', true], ['Upgrade', true], ['Component', true], ['Zones', true], ['Description', true], ['Quantity', false], ['Unit', true], ['Unit cost', false], ['Fixed cost', false], ['Up-front cost', false],
-				['Lifespan (years)', false], ['Maintenance cost / yr ($)', false], ['Annual cost', false],
-				['Up-front cost at ' + ratePct + ' discount rate over lifespan / yr ($)', false, 'Each part\'s up-front cost spread over its lifespan like loan payments at the ' + ratePct + ' discount rate, a year.'], ['Notes', true]],
+			function materialsTotal(key) { return money(out['upgrades'].reduce(function(sum, m) { return sum + (m[key] || 0); }, 0)); }
+			table('billOfMaterialsTable', [['Option', true, 'The circuit upgrade the part belongs to.'], ['Upgrade', true, 'What kind of upgrade the part is.'], ['Component', true, 'The element of the circuit the part is on.'],
+				['Zones', true, 'The protection zones the part is in, on ' + NAMES.theUpgraded + '.'], ['Description', true, 'What the part is.'], ['Quantity', false, 'How much of the part is bought, in the unit of the next column.'],
+				['Unit', true, 'What the quantity counts and the unit cost is for.'], ['Unit cost', false, 'The price of one unit.'], ['Fixed cost', false, 'A cost paid once for the part, whatever its quantity.'],
+				['Up-front cost', false, 'What the equipment and labor of the part cost when it is installed.'], ['Lifespan (years)', false, 'How many years the part lasts before it is bought again.'],
+				['Maintenance cost / yr ($)', false, 'What the part\'s maintenance costs a year.'], ['Annual cost', false, 'What the part costs a year, its up-front cost spread over its lifespan together with its maintenance.'],
+				['Up-front cost at ' + ratePct + ' discount rate over lifespan / yr ($)', false, 'Each part\'s up-front cost spread over its lifespan like loan payments at the ' + ratePct + ' discount rate, a year.'],
+				['Notes', true, 'The size and settings of a new device and anything else to know about the part.']],
 				out['upgrades'].map(function(m) {
 					return [m.option, m.upgrade === 'island' ? NAMES.island : m.upgrade, m.elements, m.zones, m.description, num(m.quantity, 1), m.unit, unitMoney(m.unit_cost), money(m.fixed_cost), money(m.upfront_cost), num(m.life_years, 0), money(m.maintenance_cost_per_year), money(m.annual_cost),
 						money(m.upfront_cost_per_year), m.notes];
-				}), null, null);
+				}).concat([['Total', '', '', '', '', '', '', '', materialsTotal('fixed_cost'), materialsTotal('upfront_cost'), '', materialsTotal('maintenance_cost_per_year'), materialsTotal('annual_cost'), materialsTotal('upfront_cost_per_year'), '']]),
+				out['upgrades'].map(function() { return ''; }).concat(['total']), null);
 			{% endif %}
 			// The three maps. Each writes the one map page (mapHtml) into a frame of its own when it is first scrolled into view, with a short
 			// script in front that names the map's two tabs, Existing circuit (the circuit as uploaded) and Upgraded circuit (with the
@@ -1345,7 +1302,7 @@
 				if (view.gMapView.zoomTo) { view.gMapView.zoomTo(names); }
 			}
 			function setUpTabs(container, onShow) {
-				// The Existing circuit and Upgraded circuit tabs of a section, a map's or the outage statistics', in the row of its tabs
+				// The Existing circuit and Upgraded circuit tabs of a section, a map's, the outage timeline's or the outage log's, in the row of its tabs
 				// (orTabs) over its card, the div.tightContent after it in the div with the section's id (container). Existing circuit
 				// opens first. A click on a tab selects it, and selecting a tab draws the tabs again and calls onShow with the tab's
 				// index and whether the map asked for the tab (fromMap). Returns the function that selects a tab by its index and
@@ -1493,12 +1450,12 @@
 				// With a record the outage's two tables, one per tab, come last. One outage shows the shown tab's table under the
 				// outage dropdown, and the all outages view shows no table. What does not show takes no room (orHidden), so the card
 				// ends under what shows. Failure rates have no outage table.
-				// An outage is one row of a table, its columns Outage cause, Outage start, Outage end, Total customer outage time,
-				// Failed components and Component types, and on the Upgraded circuit tab Customer outage time calculation after the
-				// total and Upgrades at the end. The cause, the start, the end, the failed component and its type have a line for each
-				// failed component, the total customer outage time on the tab is one cell over the outage's lines, and so are the
-				// lines of how the Upgraded circuit tab's total comes about, which wrap inside their column, and the upgrades credited
-				// on the outage, a line each, all as the model writes them.
+				// An outage is one row of a table, its columns Outage cause, Outage start, Outage end, Duration, Failed components,
+				// Component types, Customer outage time and Customer outage time calculation, and on the Upgraded circuit tab
+				// Upgrades at the end. The cause, the start, the end, the duration, the failed component and its type have a line for
+				// each failed component, the customer outage time on the tab is one cell over the outage's lines, and so are the
+				// lines of how that time comes about, which wrap inside their column, and the upgrades credited on the outage, a line
+				// each, all as the model writes them.
 				// A click anywhere on the row finds every failed component on the map and zooms the map to them.
 				var views = out['maps']['restoration'], chosen = {outage: null, index: 0};
 				var outageSelect = document.createElement('select'), indexSelect = document.createElement('select');
@@ -1516,10 +1473,15 @@
 					block.appendChild(outageTable);
 					return outageTable;
 				}) : [];
-				// The Existing circuit tab's headers, and the Upgraded circuit tab's, which add Customer outage time calculation after
-				// the total and Upgrades at the end.
-				var OUTAGE_HEADERS = [['Outage cause', true], ['Outage start', true], ['Outage end', true], ['Total customer outage time', true], ['Failed components', true], ['Component types', true]];
-				var CALCULATION_HEADER = ['Customer outage time calculation', true], UPGRADES_HEADER = ['Upgrades', true];
+				// The Existing circuit tab's headers, and the Upgraded circuit tab's, which add Upgrades at the end and say what its
+				// weighted times are.
+				function outageHeaders(tab) {
+					return [['Outage cause', true, 'What made each failed component fail.'], ['Outage start', true, OUTAGE_TIPS.start], ['Outage end', true, OUTAGE_TIPS.end], ['Duration', true, OUTAGE_TIPS.duration],
+						['Failed components', true, 'The components that failed in the outage, one on each line.'], ['Component types', true, 'The type of each failed component.'],
+						['Customer outage time', true, OUTAGE_TIPS.customerTime + (tab === 1 ? ' A weighted time counts how often the outage still happens with the upgrades, or averages the ways it can go.' : '')],
+						['Customer outage time calculation', true, 'How the customer outage time comes about, from the customers and how long each was without power.']].concat(
+						tab === 1 ? [['Upgrades', true, 'The circuit upgrades that lower the outage\'s cost to customers.']] : []);
+				}
 				function shownView() { return chosen.outage === null ? views.indices[chosen.index] : views.outages[chosen.outage]; }
 				function showTables() {
 					// The chosen outage's table on each tab, the shown tab's shown and the other's hidden, or with all outages both hidden.
@@ -1527,11 +1489,10 @@
 					outageTables.forEach(function(outageTable, tab) {
 						outageTable.classList.toggle('orHidden', outage === null || tab !== shownTab());
 						if (outage === null) { return; }
-						var headers = tab === 1 ? OUTAGE_HEADERS.slice(0, 4).concat([CALCULATION_HEADER], OUTAGE_HEADERS.slice(4), [UPGRADES_HEADER]) : OUTAGE_HEADERS;
 						function column(i) { return outage.rows.map(function(row) { return row[i]; }); }
-						var cells = [column(0), column(1), column(2), outage.totals[tab]].concat(tab === 1 ? [{lines: outage.calculation, wrap: true}] : [], [column(3), column(4)],
-							tab === 1 ? [{lines: outage.upgrades}] : []);
-						table(outageTable.id, headers, [cells], null, null, {sortable: false, map: 'restoration', finds: [outage.find]});
+						var cells = [column(0), column(1), column(2), outage.rows.map(function() { return outage.duration; }), column(3), column(4), outage.totals[tab],
+							{lines: tab === 1 ? outage.calculation : outage.existingCalculation, wrap: true}].concat(tab === 1 ? [{lines: outage.upgrades}] : []);
+						table(outageTable.id, outageHeaders(tab), [cells], null, null, {sortable: false, map: 'restoration', finds: [outage.find]});
 					});
 				}
 				function show(fromMap) {
@@ -1570,20 +1531,20 @@
 				return {showTables: outageTables.length ? showTables : null, choose: choose};
 			}
 			['equipment', 'zones', 'restoration'].filter(function(key) { return document.getElementById(key + 'Map') !== null; }).forEach(setUpMap);
-			{% if 'statistics' in shown %}
-			// The Outage statistics section, with its Existing circuit and Upgraded circuit tabs (setUpTabs), shows the chosen tab's
-			// circuit, the existing circuit or the upgraded circuit, which is the existing circuit when nothing is proposed, as the
-			// maps' Upgraded circuit tabs show it then. Its numbers come from the model (statistics), each tab's timeline and
-			// tables by cause and by failed component type, and the Outage log is drawn from the outages' results on the tab's
-			// circuit. A click on a tab draws the three again, and each table keeps its sort.
+			// The Outage timeline and Outage log sections, each with an Existing circuit and an Upgraded circuit tab of its own
+			// (setUpTabs), show the chosen tab's circuit, the existing circuit or the upgraded circuit, which is the existing circuit
+			// when nothing is proposed, as the maps' Upgraded circuit tabs show it then. The timeline's numbers come from the model
+			// (statistics), each tab's timeline and tables by cause and by failed component type, and the log is drawn from the
+			// outages' results on the tab's circuit. A click on a tab draws its own section again, and each table keeps its sort.
 			var STATISTICS_TABS = ['existing', 'upgraded'], statisticsNames = [out['portfolioNames'][0], upgradedRow ? upgradedRow.circuit : out['portfolioNames'][0]];
 			function causeName(cause) { return out['causeWords'][cause] || cause; }
+			{% if 'timeline' in shown %}
 			// The Outage timeline, a column for each month of the record stacked by cause, a segment for each cause with an outage in
-			// the month, its customer-minutes on the tab's circuit, weighted on the Upgraded circuit tab by how often each outage
+			// the month, its customer outage time in hours on the tab's circuit, weighted on the Upgraded circuit tab by how often each outage
 			// still happens there (the model's statistics), in the plotly color of the cause's place among the run's causes
 			// (stats.causes), the same on both tabs. Its legend lists the record's causes in words in one row under the chart, in
 			// the order of the model's causes, a record of one cause too. With no dates, as with failure rates, the timeline's
-			// block, its heading included, is hidden. The heading above the chart is its title, so the chart has none inside it.
+			// block is hidden. The section's heading is the chart's title, so the chart has none of its own.
 			// Both tabs take one y axis, from 0 to the taller tab's tallest month over 0.95, the headroom plotly's own range gave
 			// the chart, so that the two tabs read alike.
 			// The segments take no hover. Over each month with an outage on the tab a clear column as tall as the plot carries the
@@ -1592,28 +1553,27 @@
 			// double click does, but the page does it, since plotly's would hide the clear columns too. While the mouse is on a
 			// month's column, plotly shows no label of its own, and the page's hover box (orHoverBox) shows the month in bold, a
 			// sentence on what its numbers are, a line for each of the month's causes that the legend shows, a swatch of the
-			// cause's color, its name and its customer-minutes with one decimal, the largest first and equal ones in the causes'
+			// cause's color, its name and its customer outage time in hours, the largest first and equal ones in the causes'
 			// order, and with two or more such causes their total. The box sits at the top right of the plot for a month in the
 			// plot's left half (orTimelineAtRight) and at its top left for a month in the right half (orTimelineAtLeft), and hides
 			// when the mouse leaves the column, and a month whose causes are all hidden shows none.
 			var timelineChart = document.getElementById('timelineChart'), timelineHoverBox = document.getElementById('timelineHoverBox'), timelineTab = 0;
 			// The sentence of each tab's box. With nothing proposed the Upgraded circuit tab shows the existing circuit and its
 			// sentence.
-			var EXISTING_SENTENCE = 'Customer-minutes of the outages that started this month on ' + NAMES.theExisting + ', by cause.';
-			var TIMELINE_SENTENCES = [EXISTING_SENTENCE, upgradedRow ? 'Customer-minutes of the outages that started this month on ' + NAMES.theUpgraded + ', weighted by how often each outage still happens there.' : EXISTING_SENTENCE];
-			function customerMinutesText(x) { return Number(x).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
+			var EXISTING_SENTENCE = 'Customer outage time of the outages that started this month on ' + NAMES.theExisting + ', by cause.';
+			var TIMELINE_SENTENCES = [EXISTING_SENTENCE, upgradedRow ? 'Customer outage time of the outages that started this month on ' + NAMES.theUpgraded + ', weighted by how often each outage still happens there.' : EXISTING_SENTENCE];
 			function monthName(month) {
 				// A month of the record, as "2023-04", in words, as "April 2023".
 				var parts = month.split('-');
 				return new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, 1)).toLocaleString('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
 			}
 			function timelineRange() {
-				// The y axis of both tabs, from the tallest month of each tab, the sum of its causes' customer-minutes.
+				// The y axis of both tabs, from the tallest month of each tab, the sum of its causes' hours.
 				var top = Math.max.apply(null, STATISTICS_TABS.map(function(key) {
 					var series = stats[key].timeline;
 					return Math.max.apply(null, stats.months.map(function(month, k) { return stats.causes.reduce(function(sum, cause) { return sum + (series[cause][k] || 0); }, 0); }));
 				}));
-				return [0, top / 0.95];
+				return [0, top / 60 / 0.95];
 			}
 			function renderTimeline(tab) {
 				if (!stats.months.length) { document.getElementById('timelineBlock').classList.add('orHidden'); return; }
@@ -1621,14 +1581,14 @@
 				timelineHoverBox.classList.add('orHidden');
 				var series = stats[STATISTICS_TABS[tab]].timeline, range = timelineRange(), drawn = drawnRange(range);
 				var traces = stats.causes.map(function(cause) {
-					return {type: 'bar', name: causeName(cause), x: stats.months, y: series[cause], hoverinfo: 'skip'};
+					return {type: 'bar', name: causeName(cause), x: stats.months, y: series[cause].map(function(minutes) { return minutes === null ? null : minutes / 60; }), hoverinfo: 'skip'};
 				});
 				// The clear columns, each from the bottom of the axis to its top, with a base of their own so that they stand
 				// apart from the stack.
 				var hasOutage = stats.months.map(function(month, k) { return stats.causes.some(function(cause) { return series[cause][k] !== null; }); });
 				traces.push({type: 'bar', x: stats.months, y: hasOutage.map(function(has) { return has ? drawn[1] - drawn[0] : null; }), base: stats.months.map(function() { return drawn[0]; }),
 					marker: {color: 'rgba(0, 0, 0, 0)'}, hoverinfo: 'none', showlegend: false});
-				Plotly.react('timelineChart', traces, {font: {size: 14}, barmode: 'stack', hovermode: 'closest', margin: {t: 20, b: 110, l: 90, r: 20}, yaxis: {title: 'Customer-minutes', range: range},
+				Plotly.react('timelineChart', traces, {font: {size: 14}, barmode: 'stack', hovermode: 'closest', margin: {t: 20, b: 110, l: 90, r: 20}, yaxis: {title: 'Customer outage time (h)', range: range},
 					showlegend: true, legend: {orientation: 'h', traceorder: 'normal', x: 0.5, xanchor: 'center', y: -0.2, yanchor: 'top'}}, {displaylogo: false});
 			}
 			function showTimelineBox(event) {
@@ -1639,51 +1599,31 @@
 				});
 				if (!shown.length) { timelineHoverBox.classList.add('orHidden'); return; }
 				shown.sort(function(a, b) { return (b.value - a.value) || (a.i - b.i); });
-				var lines = [TIMELINE_SENTENCES[timelineTab]].concat(shown.map(function(c) { return {color: plotColor('timelineChart', c.i), text: causeName(c.cause) + ' ' + customerMinutesText(c.value)}; }));
-				if (shown.length > 1) { lines.push('Total ' + customerMinutesText(shown.reduce(function(sum, c) { return sum + c.value; }, 0))); }
+				var lines = [TIMELINE_SENTENCES[timelineTab]].concat(shown.map(function(c) { return {color: plotColor('timelineChart', c.i), text: causeName(c.cause) + ' ' + hoursText(c.value)}; }));
+				if (shown.length > 1) { lines.push('Total ' + hoursText(shown.reduce(function(sum, c) { return sum + c.value; }, 0))); }
 				var inLeftHalf = xaxis.d2p(stats.months[k]) <= xaxis._length / 2;
 				timelineHoverBox.classList.toggle('orTimelineAtRight', inLeftHalf);
 				timelineHoverBox.classList.toggle('orTimelineAtLeft', !inLeftHalf);
 				showHoverBox(timelineHoverBox, null, monthName(stats.months[k]), lines);
 			}
-			function breakdown(id, first, rows) {
+			function breakdown(id, first, tip, rows) {
 				// A table of the tab's outages by cause or by failed component type, an outage counted when it happens on the tab's
 				// circuit.
-				table(id, [[first, true], ['Outages', false], ['Outages / yr', false], ['Customer-minutes / yr', false]].concat(SHOW_DOLLARS ? [['Customer cost / yr', false]] : []),
+				table(id, [[first, true, tip], ['Outages', false, 'How many outages happen on the tab\'s circuit.'], ['Outages / yr', false, 'How many of these outages happen in an average year.'],
+					['Customer outage time / yr', false, 'How long customers are without power in these outages in an average year, added up over every customer. Momentary interruptions are left out.']].concat(
+					SHOW_DOLLARS ? [['Customer cost / yr', false, 'What these outages cost the customers in an average year.']] : []),
 					rows.map(function(r) {
-						return [r.category || r.component_type, r.outages, num(r.outages_per_year, 2), num(r.customer_minutes_per_year, 0)].concat(SHOW_DOLLARS ? [money(r.outage_cost_per_year)] : []);
+						return [r.category || r.component_type, r.outages, num(r.outages_per_year, 2), hoursCell(r.customer_minutes_per_year)].concat(SHOW_DOLLARS ? [money(r.outage_cost_per_year)] : []);
 					}), null, null);
 			}
-			function renderOutages(tab) {
-				// The Outage log, a row for each outage that happens on the tab's circuit, its times a year there above 0, each cell
-				// the outage's on that circuit alone. Its failed components and their types are two columns, as in the other tables.
-				// Its times a year show the four decimals the model gives them, so that a row's times a year never read 0, and its
-				// customer-minutes are the outage's when it happens there. Its two yearly costs are the model's, its times a year
-				// before they are rounded times its cost. Every result's numbers on both circuits are in
-				// existing_vs_upgraded_outages.csv. The last columns name the loads the outage puts out and, in a run with islands, the
-				// loads an island carries through it, who lose power for the takeover alone and are not among the loads out.
-				var name = statisticsNames[tab];
-				function namesCell(names) { return {text: names || 'none', names: true}; }
-				table('outagesTable', [['Outage ID', true], ['Outage cause', true], ['Failed components', true], ['Component types', true], ['Outage start', true], ['Outage end', true], ['Outage minutes', false],
-					['Times / yr', false], ['Cleared by', true], ['Customers out', false], ['Momentary customers', false], ['Customer-minutes', false]].concat(SHOW_DOLLARS ? [['Customer cost / yr', false],
-					['Utility cost / yr', false]] : [], [['Loads out', true]], settings.islands ? [['Loads carried by ' + NAMES.island, true]] : []),
-					out['outages'].filter(function(e) { return e.results[name].weight > 0; }).map(function(e) {
-						var r = e.results[name];
-						// A cause in words (the outputs' causeWords), wind, ice and heat for wind_ice_heat.
-						return [e.outage_id, e.cause.split(' + ').map(causeName).join(' + '), e.element, e.component_type, e.start, e.end, num(e.minutes, 2), num(r.weight, 4),
-							r.device, num(r.customers, 0), num(r.momentary_customers, 0), num(r.customer_minutes, 0)].concat(SHOW_DOLLARS ? [money(r.customer_cost_per_year), money(r.utility_cost_per_year)] : [],
-							[namesCell(r.loads_out)], settings.islands ? [namesCell(r.loads_carried_by_island)] : []);
-					}), null, null);
-			}
-			function renderStatistics(tab) {
+			function renderTimelineSection(tab) {
 				var mine = stats[STATISTICS_TABS[tab]];
 				renderTimeline(tab);
-				breakdown('causeTable', 'Cause', mine.byCause);
-				breakdown('componentTable', 'Failed component type', mine.byComponent);
-				renderOutages(tab);
+				breakdown('causeTable', 'Cause', 'What caused the outages. An outage counts under the cause of its first failed component.', mine.byCause);
+				breakdown('componentTable', 'Failed component type', 'The type of component that failed. An outage counts under the type of its first failed component.', mine.byComponent);
 			}
-			renderStatistics(0);
-			setUpTabs(document.getElementById('statisticsTabs'), renderStatistics);
+			renderTimelineSection(0);
+			setUpTabs(document.getElementById('timelineTabs'), renderTimelineSection);
 			if (stats.months.length) {
 				timelineChart.on('plotly_hover', showTimelineBox);
 				timelineChart.on('plotly_unhover', function() { timelineHoverBox.classList.add('orHidden'); });
@@ -1695,6 +1635,35 @@
 					return false;
 				});
 			}
+			{% endif %}
+			{% if 'outageLog' in shown %}
+			function renderOutages(tab) {
+				// The Outage log, a row for each outage that happens on the tab's circuit, its times a year there above 0, each cell
+				// the outage's on that circuit alone. Its columns run in the order of every table of outages.
+				// Its times a year show the four decimals the model gives them, so that a row's times a year never read 0, and its
+				// customer outage time is the outage's when it happens there. Its two yearly costs are the model's, its times a year
+				// before they are rounded times its cost. Every result's numbers on both circuits are in
+				// existing_vs_upgraded_outages.csv. The last columns name the loads the outage puts out and, in a run with islands, the
+				// loads an island carries through it, who lose power for the takeover alone and are not among the loads out.
+				var name = statisticsNames[tab];
+				function namesCell(names) { return {text: names || 'none', names: true}; }
+				table('outagesTable', [['Outage ID', true, 'The outage\'s ID, the same everywhere on the page.'], ['Outage cause', true, OUTAGE_TIPS.cause], ['Outage start', true, OUTAGE_TIPS.start], ['Outage end', true, OUTAGE_TIPS.end],
+					['Duration', false, OUTAGE_TIPS.duration], ['Failed components', true, OUTAGE_TIPS.components], ['Component types', true, OUTAGE_TIPS.types],
+					['Times / yr', false, 'How many times a year the outage happens on the tab\'s circuit.'], ['Cleared by', true, 'The protective device that opens to clear the fault, or the source.'],
+					['Customers out', false, 'How many customers lose power for longer than a momentary interruption.'], ['Momentary customers', false, 'How many customers have a momentary interruption alone.'],
+					['Customer outage time', false, OUTAGE_TIPS.customerTime]].concat(SHOW_DOLLARS ? [['Customer cost / yr', false, 'What the outage costs the customers in an average year.'],
+					['Utility cost / yr', false, 'What the outage costs the utility in an average year.']] : [], [['Loads out', true, 'The loads that lose power in the outage, momentary interruptions included.']],
+					settings.islands ? [['Loads carried by ' + NAMES.island, true, 'The loads ' + NAMES.anIsland + ' powers through the outage. They lose power only for the moment it takes over.']] : []),
+					out['outages'].filter(function(e) { return e.results[name].weight > 0; }).map(function(e) {
+						var r = e.results[name];
+						// A cause in words (the outputs' causeWords), wind, ice and heat for wind_ice_heat.
+						return [e.outage_id, e.cause.split(' + ').map(causeName).join(' + '), e.start, e.end, {text: e.duration, sort: e.minutes}, e.element, e.component_type, num(r.weight, 4),
+							r.device, num(r.customers, 0), num(r.momentary_customers, 0), hoursCell(r.customer_minutes)].concat(SHOW_DOLLARS ? [money(r.customer_cost_per_year), money(r.utility_cost_per_year)] : [],
+							[namesCell(r.loads_out)], settings.islands ? [namesCell(r.loads_carried_by_island)] : []);
+					}), null, null);
+			}
+			renderOutages(0);
+			setUpTabs(document.getElementById('outageLogTabs'), renderOutages);
 			{% endif %}
 		</script>
 		{% if 'files' in shown %}

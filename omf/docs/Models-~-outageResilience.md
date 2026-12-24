@@ -83,7 +83,7 @@ It sets how fuses and reclosing devices share temporary faults. The default is F
 - Fuse saving. A temporary fault blinks the zone of the nearest breaker or recloser above it, which trips before the fuse melts.
 - Fuse blowing. A temporary fault below a fuse blows it, and its customers wait the Manual Switching Time for a crew. With a record this holds for new fuses above a recorded momentary outage, since the record shows how the circuit's own behaved.
 
-A fuse on a lateral at least 80% cable always blows (Short 2014, p. 477), and so does one below a device that does not reclose. On an OpenDSS circuit a fuse where its fault currents keep the choice from working takes the other scheme, with a warning. A 1996 survey found 40% of utilities saving fuses, 27% blowing them and 33% mixing the two (S&C 766-T84).
+A fuse on a lateral at least 80% cable always blows (Short 2014, p. 477), and so does one below a device that does not reclose. On an OpenDSS circuit a fuse where its fault currents keep the choice from working takes the other scheme, with a warning. A 1996 survey found 40% of utilities saving fuses, 27% blowing them and 33% mixing the two, and one of 2000 found 66% using fuse saving (S&C 766-T84).
 
 #### Minimum Restored Voltage (pu)
 
@@ -397,13 +397,15 @@ The default run proposes six upgrades for $239,600, and the customers' cost of o
 
 ### NPV over 20 years
 
-The heading names the Analysis Period, the one place it counts. The chart Customer NPV vs. utility NPV gives the customers' avoided outage cost and NPV, and the utility's avoided outage cost, new equipment and labor cost and NPV, usually negative, since the utility pays for the upgrades. Each is a yearly amount times the present value of $1 a year at the Discount Rate.
+The heading names the Analysis Period, the one place it counts. The chart gives the customers' avoided outage cost and NPV, and the utility's avoided outage cost, new equipment and labor cost and NPV, usually negative, since the utility pays for the upgrades. Each is a yearly amount times the present value of $1 a year at the Discount Rate.
 
 ### Annual outage costs
 
-The chart Customer costs vs. utility costs gives the customers' sustained and momentary interruption costs and the utility's lost revenue, repair crews, restoration crews, repair materials and outage credits, a year on the Existing circuit and the Upgraded circuit. A column's hover box gives the cost on both and what the upgrades avoid.
+The chart gives the customers' sustained and momentary interruption costs and the utility's lost revenue, repair crews, restoration crews, repair materials and outage credits, a year on the Existing circuit and the Upgraded circuit. A column's hover box gives the cost on both and what the upgrades avoid.
 
-The table Customer outage cost reductions by upgrade gives what each upgrade saves on each outage, or with failure rates on all its outages together. Savings are credited in pick order, the custom user upgrades first and then the search's picks, each with what it saves on top of the ones before it, so they add up to the Total row. The avoided cell reads "$46,402 of $59,196 (78%)" for the first upgrade on an outage and "$3,198 of the remaining $12,793 (25%) or $3,198 of the whole $59,196 (5%)" for a later one. The description says how the upgrade lowers the cost, "by preventing the outage", "by making the outage happen less often", "by keeping more loads energized during the outage" or "by restoring loads sooner during the outage". A None row lists the outages no upgrade changes.
+### Cost reduction by upgrade
+
+The table gives what each upgrade saves on each outage, or with failure rates on all its outages together. Savings are credited in pick order, the custom user upgrades first and then the search's picks, each with what it saves on top of the ones before it, so they add up to the Total row. The avoided cell reads "$46,402 of $59,196 (78%)" for the first upgrade on an outage and "$3,198 of the remaining $12,793 (25%) or $3,198 of the whole $59,196 (5%)" for a later one. The description says how the upgrade lowers the cost, "by preventing the outage", "by making the outage happen less often", "by keeping more loads energized during the outage" or "by restoring loads sooner during the outage". A None row lists the outages no upgrade changes.
 
 ### Equipment and upgrade locations
 
@@ -413,42 +415,59 @@ The map colors the existing equipment on the Existing circuit tab and only the n
 
 The map colors each load by how long it is out. Two dropdowns under it choose all outages, with "Reliability metric: SAIDI", SAIFI, CAIDI or MAIFI_E, or one outage of a record, whose failed components are red. Up to 20 values take the map's own twenty colors from the lowest up, more take its viridis scale, and a load never out is gray. On the Existing circuit tab a load's time is its actual time out. On the Upgraded circuit tab it is weighted, its time out when the outage happens there times how often it still happens, so it is not a time a customer sees when the outage happens less often. A time reads with how the load comes back, "until repair", "until switched on" or "5 min or less", or as "Fed 10.5 h by generator, until repair", "by island" for a load an island carries.
 
-For one outage a table under the dropdowns gives its total customer outage time, its sustained customer-minutes, with a word after it.
+For one outage a table under the dropdowns gives its cause, start, end, duration, failed components and customer outage time, which is how long the customers were without power added up over every customer, momentary interruptions left out. A word follows the time.
 
 - On the Existing circuit tab the word is "(actual)".
-- On the Upgraded circuit tab a total that reads 0 s is "(actual)".
-- Any other total there is "(weighted)" when the upgrades make the outage happen less often, or when the outage can go more than one way there with a customer's interruption differing between the ways, and "(actual)" otherwise.
+- On the Upgraded circuit tab a time of zero is "(actual)".
+- Any other time there is "(weighted)" when the upgrades make the outage happen less often, or when the outage can go more than one way there with a customer's interruption differing between the ways, and "(actual)" otherwise.
 
-So outage 1 of the default run reads "665.4 h (actual)" and "66.5 h (weighted)", since the trim makes it happen 75% as often. On the Upgraded circuit tab the table adds the calculation, as "18 customers x 295.72 min = 5,322.9 customer-minutes", "x 75% as often as on the existing circuit = 3,992.2 customer-minutes" and "= 66.5 h", and the upgrades credited on the outage.
+So outage 1 of the default run reads "665.4 h (actual)" and "66.5 h (weighted)", since the trim makes it happen 75% as often. The column Customer outage time calculation says how the time comes about, as "135 customers x 4.93 h = 665.4 h" on the Existing circuit tab and "18 customers x 4.93 h = 88.7 h" and "x 75% as often as on the existing circuit = 66.5 h" on the Upgraded circuit tab, whose table ends with the upgrades credited on the outage.
+
+On the page a customer outage time is always in hours. A duration reads in seconds up to 60 seconds, in minutes up to 120 minutes and in hours above that.
 
 ### Reliability metrics
 
-Six charts and a table give SAIDI, SAIFI, CAIDI, MAIFI_E, ASAI and the energy not served (ENS) on each circuit. MAIFI_E is IEEE 1366's momentary event frequency. CAIDI can rise as reliability improves, since upgrades that prevent the briefer interruptions leave the longer ones (Brown 2009, p. 59). SAIDI and CAIDI show one decimal and SAIFI and MAIFI_E two (Brown 2009, p. 68). The table's note says this. Every load is one customer. A load that stands for several customers, such as a service transformer feeding several homes, counts once in every index, and its interruptions are priced as one customer's at the load's whole energy use, which is well below what those customers would lose together. To count and price them separately, give each customer its own load in the circuit.
+Six charts give SAIDI, SAIFI, CAIDI, MAIFI_E, ASAI and the energy not served (ENS) on each circuit, a year. The first five are IEEE 1366's.
 
-Two dropdowns above the charts choose what the charts and the table show.
+| metric | how it is calculated |
+| --- | --- |
+| SAIDI | customer-minutes of sustained interruptions / customers served |
+| SAIFI | sustained customer interruptions / customers served |
+| CAIDI | SAIDI / SAIFI |
+| MAIFI_E | customer momentary events / customers served. An outage counts once for a customer however many times a device trips and recloses in it, and not at all for a customer it also interrupts for longer. MAIFI, which counts every operation, can be close to twice as high. |
+| ASAI | 1 - SAIDI / 525,600, the minutes in a year |
+| ENS | each interrupted load's average kW x the hours it is out, momentary interruptions included, weighted by how often each outage happens |
 
-- Year lists "All years (average)", an average year of the record, and then each calendar year. It shows with an outage record, whose outages have dates.
-- Customers lists "All customers" and then four groups of loads, the critical and the noncritical loads in an island and outside an island. It shows in a run with critical loads or islands, with failure rates too. A load in an island counts there whether the island carries it or not.
+CAIDI can rise as reliability improves, since upgrades that prevent the briefer interruptions leave the longer ones (Brown 2009, p. 59, and Willis 2004, p. 113). SAIDI and CAIDI show one decimal and SAIFI and MAIFI_E two (Brown 2009, p. 68). Every load is one customer. A load that stands for several customers, such as a service transformer feeding several homes, counts once in every index, and its interruptions are priced as one customer's at the load's whole energy use, which is well below what those customers would lose together. To count and price them separately, give each customer its own load in the circuit.
 
-Under the table come two more, Reliability metrics by year with a row for each year, which follows the Customers dropdown, and Reliability metrics by load group with a row for each group, which follows the Year dropdown. A group's own loads are its customers, so the groups' SAIDI, SAIFI and MAIFI_E weighted by their loads, and their ENS, add up to the circuit's. A group without a load reads "n/a". An interruption counts in the year it starts, and ASAI alone splits a sustained interruption at January 1.
+Two dropdowns above the charts choose what the charts show.
 
-### Outage statistics
+- Year lists an average year of the record, as "All years (average, 2 outages a year)", and then each calendar year with its outages, as "2024 (2 outages)". It shows with an outage record, whose outages have dates.
+- Customers lists all customers, as "All customers (194 loads)", and then four groups of loads with their counts, the critical and the noncritical loads in an island and outside an island. It shows in a run with critical loads or islands, with failure rates too. A load in an island counts there whether the island carries it or not.
 
-Two tabs show each circuit's outages, an Outage timeline of a record's customer-minutes a month by cause, Outages by cause, Outages by failed component type and the Outage log. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, and the results files keep the files' words. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and 39,922 customer-minutes on the Existing circuit tab and 0.375 and 5,323 on the Upgraded circuit tab.
+The metrics of every year are together in `existing_vs_upgraded_indices_by_year.csv`, and those of every group in `existing_vs_upgraded_indices_by_load_group.csv`. A group's own loads are its customers, so the groups' SAIDI, SAIFI and MAIFI_E weighted by their loads, and their ENS, add up to the circuit's. A group without a load has charts that read "n/a". An interruption counts in the year it starts, and ASAI alone splits a sustained interruption at January 1.
 
-The Outage log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways.
+### Outage timeline
+
+Two tabs show each circuit's outages, a timeline of a record's customer outage time a month by cause and the tables Outages by cause and Outages by failed component type. Outages from failure rates have no dates, so the section then has the two tables alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, and the results files keep the files' words.
+
+### Outage log
+
+The log has two tabs of its own and a row for each outage that happens on the tab's circuit. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and a customer outage time of 665.4 h on the Existing circuit tab and 0.375 and 88.7 h on the Upgraded circuit tab.
+
+The log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways.
 
 ### New backup generators
 
-The table Generator-supported loads gives each load with a proposed generator, its own costs, the generator's cost, kW, runtime on a full tank and fuel, and the load's hours without power a year. The default run gives load_2029 a $40,000 generator of 10 kW with 25 hours of fuel. Without a generator the section reads "No generator is proposed, so no load has a generator."
+The table Generator-supported loads gives each load with a proposed generator, its own costs, the generator's cost, kW, runtime on a full tank and fuel, and the load's time without power a year. The default run gives load_2029 a $40,000 generator of 10 kW with 25 hours of fuel. Without a generator the section reads "No generator is proposed, so no load has a generator."
 
 ### Protection zones
 
 The map colors each protection zone, the Upgraded circuit tab keeping the existing zones' colors, with a Show/hide box for each zone. The tables give each zone's device, status, loads and own SAIFI, SAIDI, CAIDI, MAIFI_E, ASAI and energy not served, so a reader sees where outages concentrate. The default run has four zones on the existing circuit and seven on the upgraded one.
 
-### New equipment and labor costs
+### Bill of materials
 
-A pie splits the up-front costs under their total by type, a part's type being the row of `input_defaultCosts.csv` that prices it, as "Switch + Tie" for two parts. The Bill of materials gives each part's quantity, costs, lifespan, maintenance and annual cost, with each new device's size and settings in its Notes, and a generator's fuel a year in a row of its own.
+A pie splits the up-front costs by type, a part's type being the row of `input_defaultCosts.csv` that prices it, as "Switch + Tie" for two parts. The table under it gives each part's quantity, costs, lifespan, maintenance and annual cost, with each new device's size and settings in its Notes, and a generator's fuel a year in a row of its own. The Total row adds up the costs, $239,600 up front for the default run.
 
 ### Raw Input and Output Files
 
@@ -479,8 +498,8 @@ A program can run this model on a circuit of its own and show the model's page a
 | `existingCircuitPhrase` | blank | The same circuit inside a sentence, such as `the circuit without the microgrids`. When blank it is the name after "the", in quotes unless the name ends with "circuit". |
 | `upgradedCircuitPhrase` | blank | The circuit with the upgrades inside a sentence. |
 | `islandName` | `island` | The word for one island, in small letters. Its plural adds an s. |
-| `shownSections` | `all` | The sections to show, separated by spaces or commas, always in the page's order. They are `input`, `logs`, `npv`, `annualCosts`, `equipment`, `restoration`, `reliability`, `statistics`, `generators`, `zones`, `upgradeCosts` and `files`. `input` is the form with the run controls, which shows anyway until a run has finished, `logs` the line that counts the warnings, and `files` the list of the run's files. |
-| `showDollars` | `on` | `off` leaves the dollar columns and dollar texts out of the sections that show other things too. The sections `npv`, `annualCosts` and `upgradeCosts` are about dollars alone, so leave them out with `shownSections`. |
+| `shownSections` | `all` | The sections to show, separated by spaces or commas, always in the page's order. They are `input`, `logs`, `npv`, `annualCosts`, `costReductions`, `equipment`, `restoration`, `reliability`, `timeline`, `outageLog`, `generators`, `zones`, `billOfMaterials` and `files`. `input` is the form with the run controls, which shows anyway until a run has finished, `logs` the line that counts the warnings, and `files` the list of the run's files. |
+| `showDollars` | `on` | `off` leaves the dollar columns and dollar texts out of the sections that show other things too. The sections `npv`, `annualCosts`, `costReductions` and `billOfMaterials` are about dollars alone, so leave them out with `shownSections`. |
 | `callerName` | blank | The program's name, which opens each of its log entries. |
 | `callerLogDataFileName` | `input_callerLog.csv` | The file with the program's own log entries, which it writes into the model's folder. A run without the file has none. |
 

@@ -310,6 +310,16 @@ class _FullEvaluator(model.Evaluator):
         return set(range(len(self.groups)))
 
 
+# The standards, books, reports, tools and agencies the Help page names as sources, and what a formula has.
+SOURCES = re.compile(r'IEEE|ANSI|NFPA|\bRUS\b|\bCFR\b|\bOMB\b|\bEIA\b|\bEPRI\b|FEMA|\bDOE\b|Brown|Willis|Short\b|Venkata|Pahwa|S&C|ICE Calculator|REopt|Handbook|Hydro One|Connexus|San Diego|Duke|Puget|Iowa REC|OpenDSS\'s|\bpp?\. ?\d')
+FORMULA = re.compile(r'=|×| x |\+|\d [-/*] |[A-Z] [-/*] |\bminus\b')
+
+
+def _plainTip(text):
+    ''' Whether a tooltip names no source and holds no formula. '''
+    return not SOURCES.search(text) and not FORMULA.search(text)
+
+
 def _testInputs():
     ''' The input registry: defaults read back as typed values, bounds and choices are enforced, a lower bound can be open
 	(the Benefit/Cost Floor must be above 0), every tooltip is one or two sentences on what its input is and then an
@@ -323,7 +333,7 @@ def _testInputs():
     # Every input has a default. Every tooltip is one or two sentences on what its input is and then one sentence that gives
     # an example, the Customer File's and the Custom User Upgrades' alone keeping one more sentence after their examples, which
     # tells a user of another circuit to clear the bundled file or upload one of its own, with neither "The default of" nor
-    # the word realistic. No tooltip has a colon or a semicolon. The Budget defaults to $250,000 and sits in Outage Costs and
+    # the word realistic. No tooltip has a colon or a semicolon, names a source or holds a formula (_plainTip). The Budget defaults to $250,000 and sits in Outage Costs and
     # Economics beside the Discount Rate, a blank still meaning no limit, and the form has no Targets. The form's sections
     # hold the custom user upgrades and the default model upgrades apart.
     # A tooltip's sentences, split where a period and a space come before a capital letter or a digit, so that a page number
@@ -336,7 +346,8 @@ def _testInputs():
         and 'The default of' not in e['tip'] and 'realistic' not in e['tip'].lower())
     assert all(short(e) for e in model.INPUTS), [e['key'] for e in model.INPUTS if not short(e)]
     assert all(':' not in e['tip'] and ';' not in e['tip'] for e in model.INPUTS), [e['key'] for e in model.INPUTS if ':' in e['tip'] or ';' in e['tip']]
-    assert model.INPUT_BY_KEY['customers']['tip'].endswith('from FEMA\'s $150 a person a day for lost water service. For another circuit, clear this file or upload one of that circuit\'s own loads.')
+    assert all(_plainTip(e['tip']) for e in model.INPUTS), [e['key'] for e in model.INPUTS if not _plainTip(e['tip'])]
+    assert model.INPUT_BY_KEY['customers']['tip'].endswith('a value of lost load of $600 a kWh for the water service they lose. For another circuit, clear this file or upload one of that circuit\'s own loads.')
     assert model.INPUT_BY_KEY['budget']['tip'] == ('Up-front cost limit for the default model upgrades and the custom user upgrades together. Leave blank for no limit. For example, '
         'iowa240\'s 194 customers at about $320 a customer a year would receive a budget of about $250,000 over a 4-year work plan.')
     assert p['budget'] == 250000.0 and changed('budget', '')['budget'] is None and model.INPUT_BY_KEY['budget']['section'] == 'Outage Costs and Economics'
@@ -471,9 +482,10 @@ def _testCallerInputs(workDir):
     assert (names.theExisting, names.upgraded, names.theUpgraded) == ('the base circuit', 'With microgrids', 'the "With microgrids" circuit') and (names.anIsland, names.islandTitle) == ('a microgrid', 'Microgrid')
     assert model.Names({'upgradedCircuitPhrase': 'the circuit with the microgrids'}).theUpgraded == 'the circuit with the microgrids'
     # The sections come in the page's order.
-    assert model.shownSections('all') == list(model.PAGE_SECTIONS) and model.shownSections('statistics, logs restoration') == ['logs', 'restoration', 'statistics']
+    assert model.shownSections('all') == list(model.PAGE_SECTIONS) and model.shownSections('outageLog, timeline, logs restoration') == ['logs', 'restoration', 'timeline', 'outageLog']
     changed = lambda **inputs: model.readInputs({**defaults, **inputs})
     _raises(['shownSections lists charts, maps, but', 'annualCosts'], changed, shownSections='logs charts maps')
+    _raises('shownSections lists statistics, upgradeCosts, but', changed, shownSections='statistics upgradeCosts')
     _raises('showDollars must be one of on, off; got "maybe".', changed, showDollars='Maybe')
     assert changed(showDollars='OFF')['showDollars'] == 'off' and not model.pageSettings({'showDollars': 'Off'})['dollars'] and model.pageSettings({'shownSections': 'charts'})['sections'] == list(model.PAGE_SECTIONS)
     # Hidden fields keep the inputs through a run from the page, each value escaped and none disabled, which a browser would not post.
@@ -3714,22 +3726,28 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # (weighted), though the outage goes one way there. A run that proposes nothing reads the existing circuit on that tab,
     # the same total with (actual).
     trunkMinutes = evaluator.existingResult().outageRows.at['t', 'customer_minutes']
-    assert trunkMinutes > 0 and model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), False, 5.0) == f'{model.timeWords(trunkMinutes)} (actual)'
-    assert model.outageTotal(trunk, evaluator.existingResult(), trimmedResult, True, 5.0) == f'{model.timeWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)} (weighted)'
+    assert trunkMinutes > 0 and model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), False, 5.0) == f'{model.hoursWords(trunkMinutes)} (actual)'
+    assert model.outageTotal(trunk, evaluator.existingResult(), trimmedResult, True, 5.0) == f'{model.hoursWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)} (weighted)'
     assert not model.goesMoreThanOneWay(trunk, trimmedResult, 5.0) and not model.goesMoreThanOneWay(trunk, evaluator.existingResult(), 5.0)
-    assert model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), True, 5.0) == f'{model.timeWords(trunkMinutes)} (actual)'
-    # A total that reads 0 s on the Upgraded circuit tab reads (actual) whatever made it 0. A 2-minute tree outage of the same
+    assert model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), True, 5.0) == f'{model.hoursWords(trunkMinutes)} (actual)'
+    # How a tab's total comes about (outageCalculation), one line on the existing circuit, whose sum is the tab's total, and a
+    # line more where the outage happens less often.
+    onExisting, onUpgraded = (model.outageCalculation(trunk, evaluator.existingResult(), result, 5.0) for result in (evaluator.existingResult(), trimmedResult))
+    assert len(onExisting) == 1 and re.fullmatch(r'\d+ customers? x \d+\.\d\d h( \+ \d+ customers? x \d+\.\d\d h)* = ' + re.escape(model.hoursWords(trunkMinutes)), onExisting[0]), onExisting
+    assert len(onUpgraded) == 2 and onUpgraded[1] == f'x 75% as often as on the existing circuit = {model.hoursWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)}', onUpgraded
+    assert [model.hoursWords(m) for m in (0, 6, 650, 39922, 400000)] == ['0.0 h', '0.1 h', '10.8 h', '665.4 h', '6,666.7 h'] and model.hoursWords(295.72, 2) == '4.93 h'
+    # A total under half a second on the Upgraded circuit tab reads (actual) whatever made it so. A 2-minute tree outage of the same
     # span happens 75% as often under the trim and leaves momentary interruptions alone, and with a Trimming Effectiveness of
     # 1 - 1e-7 the outage of trunk happens a ten-millionth as often, which weights its total under half a second.
     brief = model.Outage('b', 'line.l_3030_3035', 2, 'vegetation', 1.0, 'test')
     briefEvaluator = model.Evaluator(feeder, customers, [brief], zones, costs, 0.07, 20)
     briefResult = briefEvaluator.evaluate(trim, details=True)
     assert abs(model.frequencyRatio(brief, briefEvaluator.existingResult(), briefResult) - 0.75) < 1e-12 and briefResult.outageRows.at['b', 'customer_minutes'] == 0 < briefResult.outageRows.at['b', 'momentary_customers']
-    assert model.outageTotal(brief, briefEvaluator.existingResult(), briefResult, True, 5.0) == '0 s (actual)'
+    assert model.outageTotal(brief, briefEvaluator.existingResult(), briefResult, True, 5.0) == '0.0 h (actual)' and model.outageCalculation(brief, briefEvaluator.existingResult(), briefResult, 5.0) == ['No customer has a sustained interruption.']
     rare = model.Evaluator(feeder, customers, [trunk], zones, costs, 0.07, 20, effectiveness={**model.effectivenessShares(), 'vegetation': {'vegetation': 1 - 1e-7}})
     rareResult = rare.evaluate(trim, details=True)
     rareMinutes = rareResult.outageRows.at['t', 'customer_minutes'] * model.frequencyRatio(trunk, rare.existingResult(), rareResult)
-    assert 0 < rareMinutes < 0.5 / 60 and 0 < model.frequencyRatio(trunk, rare.existingResult(), rareResult) < 1e-6 and model.outageTotal(trunk, rare.existingResult(), rareResult, True, 5.0) == '0 s (actual)'
+    assert 0 < rareMinutes < 0.5 / 60 and 0 < model.frequencyRatio(trunk, rare.existingResult(), rareResult) < 1e-6 and model.outageTotal(trunk, rare.existingResult(), rareResult, True, 5.0) == '0.0 h (actual)'
     trimmed, specials = model.restorationColoring(feeder, customers, [trunk], trimmedResult, evaluator.existingResult(), True, 5.0, {})
     trimmed = trimmed.set_index('name')
     assert specials == {}
@@ -3873,8 +3891,8 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     assert [model.frequencyNote(outage, base, buried) for outage in storms] == [None, 'On the upgraded circuit outage 9 no longer happens.'] and list(existing.columns) == list(upgraded.columns)
     # Outage 9's total on the Upgraded circuit tab reads 0 s with (actual), since it no longer happens, and outage 8, as often
     # as before, one way and as costly, reads the Existing circuit tab's total.
-    assert model.frequencyRatio(storms[1], base, buried) == 0 and model.outageTotal(storms[1], base, buried, True, 5.0) == '0 s (actual)' != model.outageTotal(storms[1], base, base, False, 5.0)
-    assert model.outageTotal(storms[0], base, buried, True, 5.0) == model.outageTotal(storms[0], base, base, False, 5.0) != '0 s (actual)'
+    assert model.frequencyRatio(storms[1], base, buried) == 0 and model.outageTotal(storms[1], base, buried, True, 5.0) == '0.0 h (actual)' != model.outageTotal(storms[1], base, base, False, 5.0)
+    assert model.outageTotal(storms[0], base, buried, True, 5.0) == model.outageTotal(storms[0], base, base, False, 5.0) != '0.0 h (actual)'
     assert upgraded['Outage 9 (time out)'].to_dict() == {name: model.FAILURE_PREVENTED if name == 'l_2026_2027' else '' for name in upgraded.index} and existing.at['l_2026_2027', 'Outage 9 (time out)'] == model.FAILED_COMPONENT
     assert upgraded.at['l_2027_2032', 'Outage 8 (time out)'] == upgraded.at['l_2026_2027', 'Outage 8 (time out)'] == model.FAILED_COMPONENT
     assert buriedSpecials == {model.FAILURE_PREVENTED: {'failed': False, 'colors': ['#566eee']}} and model.EQUIPMENT_COLORS['underground'] == '#566eee'
@@ -3915,7 +3933,7 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # The tie cuts outage A's customer-minutes, so it is credited on it. Outage A happens as often as before and goes one way,
     # the far end's two interruptions each in its one way, so its total on the Upgraded circuit tab reads (actual).
     assert tied.outageRows.at['A', 'customer_minutes'] < evaluator.existingResult().outageRows.at['A', 'customer_minutes'] and not model.goesMoreThanOneWay(first, tied, 5.0)
-    assert model.outageTotal(first, evaluator.existingResult(), tied, True, 5.0) == f'{model.timeWords(tied.outageRows.at["A", "customer_minutes"])} (actual)'
+    assert model.outageTotal(first, evaluator.existingResult(), tied, True, 5.0) == f'{model.hoursWords(tied.outageRows.at["A", "customer_minutes"])} (actual)'
     # A momentary outage at the far end of a tie blinks the loads the tie restored too, for its own length, credited to the
     # outage whose tie restored them. With the tests' tie remote controlled (TEST_REMOTE_TIE) a 300-minute fault on
     # l_2003_2004 brings the 37 loads below cb_202 back in 4 minutes, and a 3-minute outage on l_3030_3040 an hour later
@@ -3971,7 +3989,7 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # The outage happens as often as before and goes two ways on the upgraded circuit, so its total there is an average over
     # the ways and reads (weighted).
     assert model.goesMoreThanOneWay(twoWay, twoWayResult, 5.0) and model.outageTotal(twoWay, twoWayEvaluator.existingResult(), twoWayResult, True, 5.0) == (
-        f'{model.timeWords(twoWayResult.outageRows.at["w", "customer_minutes"])} (weighted)')
+        f'{model.hoursWords(twoWayResult.outageRows.at["w", "customer_minutes"])} (weighted)')
     # A load on a generator in an outage that happens less often, which no bundled run has. The civic generator carries
     # load_3132 through the 240-minute tree outage of trunk, and the trim makes the outage happen 75% as often. On the
     # Upgraded circuit tab its time fed is weighted as every time there, 0.75 x 239.8 minutes, 3.0 h, where the Existing
@@ -5003,7 +5021,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert 'keep' in reasons[0]['4'] and reasons[1]['4'] == {'prevent'}, reasons
     assert [model.ordinalWord(n) for n in (1, 2, 10, 11, 12, 13, 21, 22, 23, 101, 111)] == ['First', 'Second', 'Tenth', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']
     assert model.reasonText({'sooner', 'keep', 'lessOften'}) == 'by making the outage happen less often and by keeping more loads energized during the outage and by restoring loads sooner during the outage'
-    # The Customer outage cost reductions by upgrade table on the two has a row for each outage of each upgrade, by outage ID and on one
+    # The Cost reduction by upgrade table on the two has a row for each outage of each upgrade, by outage ID and on one
     # outage by turn, an upgrade's parts the same in each of its rows, each part its line alone, the later upgrade's remaining
     # cost the outage's whole cost less the earlier one's credit, and a Total row with the count of the upgrades and the
     # upgraded circuit's customers' cost, whose description the page writes.
@@ -5031,7 +5049,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert {r['placement_rule'] for r in fileRows if r['option'] == fuse.name} == {'A fuse at the head of a lateral.'} and {r['placement_rule'] for r in fileRows if r['option'] == underground.name} == {'Covers the whole lateral that holds a failed span.'}
     # The table has one title with a record and with failure rates (AVOIDED_COST_TITLE), which the page writes, so the table
     # holds none, and with failure rates it has a row for each upgrade with all of its outages together.
-    assert set(table) == {'rows', 'none', 'total', 'byUpgrade'} and not table['byUpgrade'] and model.AVOIDED_COST_TITLE == 'Customer outage cost reductions by upgrade'
+    assert set(table) == {'rows', 'none', 'total', 'byUpgrade'} and not table['byUpgrade'] and model.AVOIDED_COST_TITLE == 'Cost reduction by upgrade'
     ratedTable = model.avoidedCostTable(feeder, list(history), options, saved, fuel, reasons, base, both, byUpgrade=True)[0]
     rated = ratedTable['rows']
     assert set(ratedTable) == set(table) and ratedTable['byUpgrade'] and (ratedTable['none'] is None or ratedTable['none']['lines'] is None)
@@ -5069,7 +5087,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     withGenerators = model.methodsNotes(model.readInputs(model.defaultInputs()), {'momentaryMinutes': 5.0}, 0.07, generators=True, restorationNotes=['A.', 'B.'])
     assert len(withGenerators['generatorLoads']) == 1 and withGenerators['restorationMap'] == ['A.', 'B.']
     lines = model.noteLines(withGenerators)
-    assert lines[0] == 'Customer NPV vs. utility NPV chart. ' + withGenerators['npvChart'][0] and lines[-2:] == ['Bill of materials table. ' + note for note in withGenerators['billOfMaterials']]
+    assert lines[0] == 'NPV chart. ' + withGenerators['npvChart'][0] and lines[-2:] == ['Bill of materials table. ' + note for note in withGenerators['billOfMaterials']]
     assert lines[-12:-9] == ['Outage log table. ' + note for note in withGenerators['outages']] and len(lines) == sum(len(notes) for notes in withGenerators.values())
     assert lines[-14:-12] == ['Outage timeline chart. ' + withGenerators['timeline'][0], 'Outages by cause and Outages by failed component type tables. ' + withGenerators['statistics'][0]]
     assert lines[-9] == 'Generator-supported loads table. ' + withGenerators['generatorLoads'][0]
@@ -5095,6 +5113,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     npvTips = model.npvTooltips(model.readInputs(model.defaultInputs()))
     assert list(npvTips) == ['customer', 'utility'] and all(list(texts) == ['avoided', 'analysisPeriodCosts', 'npv'] for texts in npvTips.values())
     assert npvTips['customer']['avoided'] == 'The customers\' outage costs that the circuit upgrades avoid over 20 years, in today\'s dollars. Negative when the costs rise.'
+    assert all(_plainTip(text) for text in list(tips.values()) + [text for texts in npvTips.values() for text in texts.values()])
     assert model.npvTooltips(model.readInputs({**model.defaultInputs(), 'analysisYears': '1'}))['utility']['analysisPeriodCosts'].endswith(' cost the utility over 1 year, in today\'s dollars.')
     # The pie has a type for each costs row, so two three-phase reclosers are one slice and a single-phase one another,
     # a generator with its islanding switch and disconnect one slice, and a custom part priced by its own costs a type of its own.
@@ -5360,7 +5379,7 @@ def _testDefaultModelUpgradeRuns():
     # files by nested zones, the Existing circuit tab's first so that the Upgraded circuit tab keeps its zone colors, and the
     # restoration files by their values (useRestorationColoring), from their SAIDI column. The equipment and zones files' label
     # is their legend's title, and the zones files' legends have a show/hide box on each row (useShowHide). The restoration
-    # files' columnLabels title each outage column's legend on its tab with "Outage time: " and the outage's total there. The
+    # files' columnLabels title each outage column's legend on its tab with "Customer outage time: " and the outage's total there. The
     # equipment and restoration files' emptyLegends give the sentence a legend with no row shows, for an equipment file's
     # column color and for each all outages column of a restoration file, and the zones files have none. The Upgraded circuit
     # tab's restoration file has specialValues, the words of its failed components that credited upgrades sit on, each with
@@ -5371,7 +5390,7 @@ def _testDefaultModelUpgradeRuns():
     coloringFiles = json.loads(Path(modelLoc, model.RUNTIME_DIR, 'color.omd').read_text())['attachments']['coloringFiles']
     tabFiles = [model.EQUIPMENT_EXISTING_FILE, model.EQUIPMENT_NEW_FILE, model.ZONES_EXISTING_FILE, model.ZONES_UPGRADED_FILE, model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE]
     assert list(coloringFiles) == tabFiles and [tab['file'] for key in ('equipment', 'zones', 'restoration') for tab in outData['maps'][key]['tabs']] == tabFiles
-    columnLabels = [{o['column']: f'Outage time: {o["totals"][tab]}' for o in outData['maps']['restoration']['outages']} for tab in (0, 1)]
+    columnLabels = [{o['column']: f'Customer outage time: {o["totals"][tab]}'.replace(' h', '\u00a0h') for o in outData['maps']['restoration']['outages']} for tab in (0, 1)]
     emptyRestoration = {'SAIDI (minutes out a year)': 'There were no sustained interruptions.', 'SAIFI (interruptions a year)': 'There were no sustained interruptions.',
         'CAIDI (minutes per interruption)': 'There were no sustained interruptions.', 'MAIFI_E (momentary events a year)': 'There were no momentary events.'}
     assert [{k: v for k, v in entry.items() if k != 'csv'} for entry in coloringFiles.values()] == [
@@ -5382,9 +5401,9 @@ def _testDefaultModelUpgradeRuns():
         {'useRestorationColoring': True, 'columnLabels': columnLabels[0], 'emptyLegends': emptyRestoration, 'colorOnLoadColumnIndex': '1'},
         {'useRestorationColoring': True, 'columnLabels': columnLabels[1], 'emptyLegends': emptyRestoration, 'specialValues': recordSpecials, 'colorOnLoadColumnIndex': '1'}]
     assert list(coloringFiles[model.RESTORATION_UPGRADED_FILE]['specialValues']) == list(recordSpecials)
-    assert len(columnLabels[0]) == 13 and all(title.startswith('Outage time: ') and title.endswith(' (actual)') for title in columnLabels[0].values())
+    assert len(columnLabels[0]) == 13 and all(title.startswith('Customer outage time: ') and title.endswith(' (actual)') for title in columnLabels[0].values())
     assert [o['id'] for o in outData['maps']['restoration']['outages'] if columnLabels[1][o['column']].endswith(' (weighted)')] == ['1', '3', '10'] and all(
-        title.startswith('Outage time: ') and title.endswith((' (actual)', ' (weighted)')) for title in columnLabels[1].values())
+        title.startswith('Customer outage time: ') and title.endswith((' (actual)', ' (weighted)')) for title in columnLabels[1].values())
     # The maps are drawn from the upgraded circuit file. Every object of the upload keeps its place, and the upgraded
     # circuit adds the new tie and a dot for the generator, half the median map length of the circuit's spans from its
     # load's, in the compass direction clearest of the map's lines, which every Existing circuit tab hides.
@@ -5466,7 +5485,7 @@ def _testDefaultModelUpgradeRuns():
     assert outData['mapColumns'][model.RESTORATION_EXISTING_FILE] == outData['mapColumns'][model.RESTORATION_UPGRADED_FILE] == list(restoration[model.RESTORATION_EXISTING_FILE].columns)
     assert [(v['index'], v['column']) for v in restorationViews['indices']] == list(zip(['SAIDI', 'SAIFI', 'CAIDI', 'MAIFI_E'], indexColumns)) and [o['id'] for o in restorationViews['outages']] == order
     assert set(restorationViews) == {'tabs', 'indices', 'outages'} and all(set(view) == {'index', 'column'} for view in restorationViews['indices'])
-    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'calculation', 'upgrades'} for view in restorationViews['outages'])
+    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'duration', 'existingCalculation', 'calculation', 'upgrades'} for view in restorationViews['outages'])
     record = pd.read_csv(bundledFile(model.TEST_OUTAGES), dtype=str)
     assert [row for o in restorationViews['outages'] for row in o['rows']] == [[model.causeWords(r.cause), str(pd.Timestamp(r.outage_start)), str(pd.Timestamp(r.outage_end)), r.component_name, r.component_type]
         for r in record.itertuples()]
@@ -5475,19 +5494,25 @@ def _testDefaultModelUpgradeRuns():
     # often the outage still happens, by the rule. The Existing circuit tab reads (actual). The Upgraded circuit tab reads
     # (weighted) for outages 1, 3 and 10, which the trim and the animal guard make happen less often, and (actual) for every
     # other, which happens as often as before and goes one way there. Outages 5 and 7, whose customers have momentary
-    # interruptions alone, read 0 s. Outage 3, which the animal guard makes happen 20% as often with the same
+    # interruptions alone, read 0.0 h. Outage 3, which the animal guard makes happen 20% as often with the same
     # customer-minutes when it happens, totals a fifth as much on the Upgraded circuit tab.
     weightedIds = [e for e in order if upgradedRows[e]['weight'] < baseRows[e]['weight'] - 1e-9]
-    assert weightedIds == ['1', '3', '10'] and [o['totals'] for o in restorationViews['outages']] == [[f'{model.timeWords(baseRows[e]["customer_minutes"])} (actual)',
-        f'{model.timeWords(upgradedRows[e]["customer_minutes"] * upgradedRows[e]["weight"] / baseRows[e]["weight"])} ({"weighted" if e in weightedIds else "actual"})'] for e in order]
-    assert [restorationViews['outages'][order.index(e)]['totals'][1] for e in ('5', '7')] == ['0 s (actual)'] * 2
+    assert weightedIds == ['1', '3', '10'] and [o['totals'] for o in restorationViews['outages']] == [[f'{model.hoursWords(baseRows[e]["customer_minutes"])} (actual)',
+        f'{model.hoursWords(upgradedRows[e]["customer_minutes"] * upgradedRows[e]["weight"] / baseRows[e]["weight"])} ({"weighted" if e in weightedIds else "actual"})'] for e in order]
+    assert [restorationViews['outages'][order.index(e)]['totals'][1] for e in ('5', '7')] == ['0.0 h (actual)'] * 2
     assert baseRows['3']['customer_minutes'] == upgradedRows['3']['customer_minutes'] > 0 and abs(upgradedRows['3']['weight'] / baseRows['3']['weight'] - 0.2) < 1e-3
-    assert restorationViews['outages'][2]['totals'] == ['108 min (actual)', '22 min (weighted)'] and restorationViews['outages'][0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)']
-    # How each outage's total on the Upgraded circuit tab comes about ends with that total. Outage 3 has one customer out and
-    # happens a fifth as often, and outage 5's customers have momentary interruptions alone.
-    assert all(o['calculation'][-1] == '= ' + o['totals'][1].rsplit(' (', 1)[0] for o in restorationViews['outages'])
-    assert restorationViews['outages'][2]['calculation'] == ['1 customer x 107.98 min = 108.0 customer-minutes', 'x 20% as often as on the existing circuit = 21.6 customer-minutes', '= 22 min']
-    assert restorationViews['outages'][order.index('5')]['calculation'] == ['No customer has a sustained interruption.', '= 0 s']
+    assert restorationViews['outages'][2]['totals'] == ['1.8 h (actual)', '0.4 h (weighted)'] and restorationViews['outages'][0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)']
+    # How each outage's total comes about ends with that total on each tab, in one line on the Existing circuit tab. Outage 3 has
+    # one customer out and happens a fifth as often, and outage 5's customers have momentary interruptions alone.
+    momentary = ['No customer has a sustained interruption.']
+    assert all(o[key] == momentary and o['totals'][tab] == '0.0 h (actual)' or o[key][-1].endswith(' = ' + o['totals'][tab].rsplit(' (', 1)[0])
+        for o in restorationViews['outages'] for tab, key in enumerate(('existingCalculation', 'calculation'))) and all(len(o['existingCalculation']) == 1 for o in restorationViews['outages'])
+    assert restorationViews['outages'][2]['existingCalculation'] == ['1 customer x 1.80 h = 1.8 h']
+    assert restorationViews['outages'][2]['calculation'] == ['1 customer x 1.80 h = 1.8 h', 'x 20% as often as on the existing circuit = 0.4 h']
+    assert restorationViews['outages'][order.index('5')]['calculation'] == momentary
+    # An outage's duration reads the same under the map and in the Outage log, by timeWords on its start and end.
+    lengths = [model.timeWords((pd.Timestamp(rows[0][2]) - pd.Timestamp(rows[0][1])).total_seconds() / 60) for rows in (o['rows'] for o in restorationViews['outages'])]
+    assert [o['duration'] for o in restorationViews['outages']] == [o['duration'] for o in outData['outages']] == lengths, lengths
     # The Upgrades lines of each outage are the parts of the upgrades whose rows of the equipment map's Upgraded circuit table list
     # it, in the rows' order, each its type and its place, the remote control of a new tie's own switch
     # "Remote control at the tie's switch", and "None" for an outage none is credited on.
@@ -5507,7 +5532,7 @@ def _testDefaultModelUpgradeRuns():
     # upgrades make less frequent, with the longest time a load is out in it and that time weighted, both in whole minutes.
     lineWork = next(i for i, line in enumerate(outMethods) if line.startswith('Line work and animal guards address'))
     example = re.search(r' In this run outage 1 happens 75% as often, so a load out ([\d,]+) min when it happens reads ([\d,]+) min\.', outMethods[lineWork + 1])
-    assert outMethods[lineWork + 1] == model.restorationMethod([], None, None).replace(' The total customer', example.group(0) + ' The total customer') and abs(0.75 * int(example.group(1)) - int(example.group(2))) <= 0.75
+    assert outMethods[lineWork + 1] == model.restorationMethod([], None, None).replace(' An outage\'s customer outage time', example.group(0) + ' An outage\'s customer outage time') and abs(0.75 * int(example.group(1)) - int(example.group(2))) <= 0.75
     assert sum(line.startswith('The restoration times map shows one outage at a time.') for line in outMethods) == 1
     assert frequency == ['On the upgraded circuit outage 1 happens 75% as often as before.', 'On the upgraded circuit outage 3 happens 20% as often as before.',
         'On the upgraded circuit outage 10 happens 75% as often as before.'], frequency
@@ -5601,7 +5626,7 @@ def _testDefaultModelUpgradeRuns():
     assert any(line.startswith('Costs: two buckets') and 'restoration crews $200' in line and line.endswith('Annual costs spread each up-front cost over its life at 7%.') for line in outMethods)
     assert any('Priced by input_defaultCosts.csv.' in line for line in outMethods) and any(line.startswith('A tie restores in two steps') for line in outMethods)
     assert any(line.startswith('Backup power: a generator option carries all of its load') and '10 seconds' in line for line in outMethods)
-    # The Outage statistics section, on each tab. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
+    # The Outage timeline section, on each tab. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
     # months from March 2023 to November 2025. The existing circuit's timeline holds each outage's customer-minutes as
     # recorded under its cause in its month, and the upgraded circuit's them when it happens there times how often it still
     # happens, March 2023 with outage 1 (vegetation) and outage 2 (vehicle) and April 2023 with outages 3, 4 and 5, each of a
@@ -5746,7 +5771,7 @@ def _testDefaultModelUpgradeRuns():
     # column adding up to the Total row, which matches the upgraded circuit's result, and the zones with their 194 loads. The
     # notes are in the methods log, and the files follow.
     upgradedSummary = summary[1]
-    # The Customer costs vs. utility costs chart holds each bucket's parts, which add up to it, and momentary interruptions
+    # The Annual outage costs section's chart holds each bucket's parts, which add up to it, and momentary interruptions
     # cost the customers something in both (the record's blinks, and the generators' takeovers).
     parts = {'customer': 'customer_cost', 'sustained': 'customer_sustained_cost', 'momentary': 'customer_momentary_cost', 'utility': 'utility_cost', 'lostRevenue': 'utility_margin',
         'repairCrews': 'utility_crews', 'restorationCrews': 'utility_restoration', 'materials': 'utility_materials', 'credits': 'credit_cost'}
@@ -5762,7 +5787,7 @@ def _testDefaultModelUpgradeRuns():
     for r in pageTable['rows']:
         pageRows[r['option']].append(r)
     picked = [s['added'] for s in steps if s['added'] not in {x['replaced'] for x in steps} | set(drops['option'])]
-    # The Customer outage cost reductions by upgrade table has a row for each outage of each upgrade, by outage ID and on one outage in
+    # The Cost reduction by upgrade table has a row for each outage of each upgrade, by outage ID and on one outage in
     # the order the upgrades went in, the order of the picks, then the upgrades that change no outage.
     turnOf = {name: k for k, name in enumerate(picked)}
     withOutages = [r for r in pageTable['rows'] if r['outages']]
@@ -5856,12 +5881,12 @@ def _testDefaultModelUpgradeRuns():
     assert not any(note.startswith('The custom user upgrades are') for note in avoidedNotes)
     assert len(notes['customerCosts']) == 2 and notes['customerCosts'][0].startswith('This chart shows how much customers will save')
     assert len(notes['utilityCosts']) == 2 and notes['utilityCosts'][0].startswith('This chart shows how much the utility will save') and notes['utilityCosts'][1] == (
-        'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the New equipment and labor costs section.')
-    # The notes on the Outage statistics section say what each of its tabs shows, the outage timeline's with a record, the
+        'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the Bill of materials section.')
+    # The notes on the Outage timeline and Outage log sections say what each of their tabs shows, the outage timeline's with a record, the
     # tables by cause and by failed component type and the Outage log, its last notes its column of loads and the file's name. The note on the
     # underground failures of the Outage log is under failure rates alone.
-    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month\'s bar stacks the customer-minutes of the recorded outages of each cause in the month')
-    assert 'The Upgraded circuit tab shows the circuit with the circuit upgrades in place, an outage\'s customer-minutes when it happens there times how often' in notes['timeline'][0]
+    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month\'s bar stacks the customer outage time of the recorded outages of each cause in the month')
+    assert 'The Upgraded circuit tab shows the circuit with the circuit upgrades in place, an outage\'s customer outage time when it happens there times how often' in notes['timeline'][0]
     assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('Each tab\'s outages by cause and by failed component type (of each outage\'s first component)')
     assert len(notes['outages']) == 3 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
     assert notes['outages'][1] == 'Loads out names the loads the outage interrupts on the tab\'s circuit, momentary interruptions included.'
@@ -5887,14 +5912,14 @@ def _testDefaultModelUpgradeRuns():
     assert not any(note.startswith('After the search, the removal pass dropped') for note in avoidedNotes)
     assert notes['generatorLoads'] == ['The generator-supported loads are the loads the proposed generators serve, a generator each, the same loads on the existing circuit and on the '
         'upgraded circuit. A load\'s cost per interruption and value of lost load are its own in input_customers.csv, blank where the file gives none. Generator cost is the up-front cost '
-        'of the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Hours without power '
-        'are those on the upgraded circuit, count momentary interruptions too and are weighted by how often each outage happens, and the Total row\'s hours are their customer-hours.']
+        'of the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Time without power '
+        'is the time on the upgraded circuit, counts momentary interruptions too and is weighted by how often each outage happens, and the Total row\'s time is added up over the loads.']
     # The run's folder holds its twelve results files, the logs and the upgraded circuit file among them, and no file of the
     # loads with a generator's minutes, whose table the page does not have.
     resultsFiles = ['existing_vs_upgraded_summary.csv', model.AVOIDED_COST_FILE, 'table_bill_of_materials.csv', model.GREEDY_LOG_FILE, 'existing_vs_upgraded_outages.csv', model.PROTECTION_ZONES_FILE,
         model.GENERATOR_SURVIVAL_FILE, 'existing_interruptions.csv', model.CUSTOMER_CLASS_LOG_FILE, model.METHODS_LOG_FILE, model.WARNINGS_LOG_FILE, model.UPGRADED_CIRCUIT_FILE]
     assert all(os.path.isfile(pJoin(modelLoc, name)) for name in resultsFiles) and not os.path.exists(pJoin(modelLoc, 'table_loads_with_a_generator_minutes_without_power.csv'))
-    # The Customer outage cost reductions by upgrade table's file takes the table's name.
+    # The Cost reduction by upgrade table's file takes the table's name.
     assert model.AVOIDED_COST_FILE == 'customer_outage_cost_reductions_by_upgrade.csv'
     # The upgraded circuit file holds every line of the circuit as uploaded, unchanged, and the run's changes, and solves in OpenDSS.
     upgradedCircuitLines = Path(modelLoc, model.UPGRADED_CIRCUIT_FILE).read_text().splitlines()
@@ -5923,8 +5948,8 @@ def _testDefaultModelUpgradeRuns():
     assert [(z['location'], z['status'], z['saidi'], z['line_count']) for z in zoneTabs['upgraded']] == [(z['location'], z['status'], z['saidi_upgraded'], z['line_count']) for z in zoneTable]
     assert notes['zonesExisting'][0] == notes['zonesUpgraded'][0] == model.ZONE_COUNT_NOTE.format(fuses='194') and len(notes['zonesExisting']) == 2 and len(notes['zonesUpgraded']) == 4
     assert notes['zonesUpgraded'][2].startswith('Status: existing') and notes['zonesUpgraded'][3].startswith('A new fuse or recloser cuts its own zone out of the zone around it.')
-    # The tables under the equipment map. The Upgraded circuit table has a row per circuit upgrade in the order of the Customer
-    # outage cost reductions by upgrade table, each at its lowest outage ID, a line per outage, and no None or Total row. The None row of
+    # The tables under the equipment map. The Upgraded circuit table has a row per circuit upgrade in the order of the Cost
+    # reduction by upgrade table, each at its lowest outage ID, a line per outage, and no None or Total row. The None row of
     # the other table holds the four outages nothing changes, 5, 6, 7 and 11. Every outage's rows there add up to its change, and
     # each shows its whole yearly cost. A generated tie is proposed, so the notes say how its length was found.
     upgradedTable = outData['equipmentTables']['upgraded']
@@ -5936,7 +5961,7 @@ def _testDefaultModelUpgradeRuns():
         ('7', 'vegetation', 'l_3030_3040', 1732), ('11', 'wildlife', 't_3132', 4)], noneRow['lines']
     assert (noneRow['outage_id'], noneRow['causes'], noneRow['components']) == ('', '', '') and abs(sum(l['outage_cost'] for l in noneRow['lines']) - noneRow['outage_cost']) < 0.05
     # The methods log names the table by its title, and its line says that the table under the equipment map has the upgrade descriptions.
-    assert any(line.startswith('Customer outage cost reductions by upgrade table: each outage\'s change') and 'In the table under the equipment map, each row\'s upgrade description is the rule '
+    assert any(line.startswith('Cost reduction by upgrade table: each outage\'s change') and 'In the table under the equipment map, each row\'s upgrade description is the rule '
         'that put the option where it is' in line for line in outMethods)
     assert [r['option'] for r in upgradedTable][:2] == ['Default model upgrade: recloser at l_3030_3035', 'Default model upgrade: vegetation on backbone of zone l_3030_3035']
     assert all(r['parts'][0]['location'] == name.split(' at ')[-1] for name, r in mapRows.items() if 'recloser at' in name or 'fuse at' in name)
@@ -5995,7 +6020,7 @@ def _testDefaultModelUpgradeRuns():
     assert [(s['added'], s['replaced']) for s in defaultData['greedySteps'] if s['replaced']] == [] and len(defaultData['greedySteps']) == 5
     assert [s['added'] for s in defaultData['greedySteps']][1] == 'Default model upgrade: generator at load_2029'
     defaultMix = 'Default model upgrade: switch at l_2032_2033 and tie bus2034 to bus3001 with remote control of the tie switch and the switch at l_2032_2033'
-    # The Customer outage cost reductions by upgrade table runs by outage and on one outage in the order the upgrades went in, the
+    # The Cost reduction by upgrade table runs by outage and on one outage in the order the upgrades went in, the
     # two custom user upgrades in the file's order, the trim and the recloser at l_3030_3035, then the fuse, the generator at
     # load_2029, the pair, the recloser at l_2003_2004 and the generator at load_2030.
     defaultAvoided = defaultData['avoidedCostTable']['rows']
@@ -6077,7 +6102,7 @@ def _testDefaultModelUpgradeRuns():
     # The tables under the equipment map. The Existing circuit table lists the 9 switches, the 3 breakers the model assumes and
     # the 143 cable spans in one row, and its note counts the 194 fuses the model assumes on service transformers. The Upgraded
     # circuit table runs by outage, outage 1's custom trim and recloser, outage 2's fuse, then outage 3's generator, pair of a switch
-    # and a tie, recloser and second generator, each part by its type. In the Customer outage cost reductions by upgrade table the generator's Upgrade cell lists
+    # and a tie, recloser and second generator, each part by its type. In the Cost reduction by upgrade table the generator's Upgrade cell lists
     # its three parts and its fuel, and the bill of materials gives each part's up-front cost, lifespan, yearly up-front cost
     # and maintenance, the yearly up-front costs $3,763.98 together, and the fuel's annual cost.
     defaultTables = defaultData['equipmentTables']
@@ -6171,7 +6196,7 @@ def _testDefaultModelUpgradeRuns():
     assert {'tiecheck_base.dss', 'tiecheck_base_voltages.csv', 'tiecheck_base_capacity.csv', 'tiecheck_0.dss'} <= set(os.listdir(cappedRuntime / model.TIE_CHECK_DIR)) and model.RUNTIME_DIR in cappedData['fileNames']
     cappedExisting, cappedUpgraded = cappedData['summary']
     assert cappedData['settings']['budget'] == 250000 and (cappedExisting['customer_cost'], cappedUpgraded['customer_cost'], cappedUpgraded['upfront_cost'], cappedUpgraded['benefit_cost_ratio']) == (298728.29, 87948.87, 239600.0, 9.625)
-    # Its Customer outage cost reductions by upgrade table, row by row, with each row's first part, turn, credit and remaining cost,
+    # Its Cost reduction by upgrade table, row by row, with each row's first part, turn, credit and remaining cost,
     # and the four reasons' words where the trim makes outage 1 happen less often and the pair restores loads sooner.
     cappedTable = cappedData['avoidedCostTable']
     assert [(r['outage_id'], r['parts'][0]['line'], r['turn'], round(r['avoided']), None if r['remaining'] is None else round(r['remaining'])) for r in cappedTable['rows']] == [
@@ -6202,7 +6227,7 @@ def _testDefaultModelUpgradeRuns():
     # hours of fuel in 19 gal, and 0 hours without power a year on the upgraded circuit.
     assert [(r['load'], r['generator_cost'], r['generator_kw'], r['runtime_hours'], r['fuel_gal'], r['hours_upgraded']) for r in cappedData['generatorLoads']['rows']] == [
         ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0)]
-    # The Outage statistics section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
+    # The Outage timeline section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
     # November 2024 the equipment outage 2, March 2025 the wind, ice and heat outage 3 and November 2025 the lightning outage
     # 4, each one segment. On the Upgraded circuit tab outage 1, which the trim makes happen 75% as often, has its 5,322.9
     # customer-minutes when it happens there times 0.75, 3,992.2, while the Outage log gives the 5,322.9 beside its 0.375
@@ -6223,7 +6248,7 @@ def _testDefaultModelUpgradeRuns():
         'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2 and custom user upgrade 1. '
         'Their rounds are the rows of step 0 of log_greedy_upgrades_search.csv, each trial with its benefit/cost and whether it went in, and each one that did not fit.']
     # The default run's methods log ends in the 37 lines of the notes on the page's charts and tables, each opening with the
-    # name of its chart or table, in the page's order, the Customer outage cost reductions by upgrade table's among them saying
+    # name of its chart or table, in the page's order, the Cost reduction by upgrade table's among them saying
     # that the custom user upgrades went in the best benefit/cost first, and the restoration times map's last one on outage 1,
     # which the trim makes happen less often. Its warnings log holds its 5 warnings in its one column, the count the page's
     # line at the top gives.
@@ -6231,14 +6256,14 @@ def _testDefaultModelUpgradeRuns():
     assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 7, 1, 1, 3, 3, 1, 1, 3, 1, 2, 4, 2] and cappedMethods[-39:] == model.noteLines(cappedNotes), cappedMethods[-39:]
     assert model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[True]) in cappedNotes['avoidedCosts'] and any(note.startswith('The custom user upgrades are installed whatever their benefit/cost, the best '
         'benefit/cost first while one still fits the Budget.') for note in cappedNotes['avoidedCosts'])
-    assert cappedMethods[-39].startswith('Customer NPV vs. utility NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    assert cappedMethods[-39].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
     assert cappedNotes['restorationMap'][-1] == 'On the upgraded circuit outage 1 happens 75% as often as before.' and cappedMethods[-2].startswith('Bill of materials table. Every upgrade row') and cappedMethods[-1].startswith('Bill of materials table. The column "Up-front cost at 7%')
     assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 5 and 'warnings' not in cappedData and 'notes' not in cappedData
     # The restoration times map of the default run. Outage 1 keeps 135 loads out 296 min until the repair on the existing
     # circuit, and on the upgraded circuit the recloser at l_3030_3035 keeps all but 18 on, which wait for the repair, while
     # the trim makes the outage happen 75% as often, so they read 222 min (3.7 h). Its total customer outage time is its
     # 39,921.75 customer-minutes, 665.4 h, on the Existing circuit tab and 5,322.9 x 0.75 on the Upgraded circuit tab, 66.5 h,
-    # each the legend's title after "Outage time: ", the second with (weighted). Outages 2 to 4 happen as often as before and
+    # each the legend's title after "Customer outage time: ", the second with (weighted). Outages 2 to 4 happen as often as before and
     # go one way on the upgraded circuit, so their totals there read (actual), outage 2's 25.3 h under the fuse at l_2021_2022
     # credited on it.
     cappedOutages = cappedData['maps']['restoration']['outages']
@@ -6253,11 +6278,12 @@ def _testDefaultModelUpgradeRuns():
     assert (cappedUpgraded.at['load_2029', 'Outage 3 (time out)'], cappedUpgraded.at['load_2029', 'Outage 4 (time out)']) == ('Fed 10.5 h by generator, until repair',
         'Fed 120 min by generator, until switched on')
     assert cappedOutages[0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)'] and cappedRows['1']['Existing circuit']['customer_minutes'] == 39921.75
-    assert all(o['totals'] == [f'{model.timeWords(cappedRows[o["id"]]["Existing circuit"]["customer_minutes"])} (actual)', f'{model.timeWords(cappedRows[o["id"]]["Upgraded circuit"]["customer_minutes"] * cappedRows[o["id"]]["Upgraded circuit"]["weight"] / cappedRows[o["id"]]["Existing circuit"]["weight"])} ({"weighted" if o["id"] == "1" else "actual"})']
+    assert all(o['totals'] == [f'{model.hoursWords(cappedRows[o["id"]]["Existing circuit"]["customer_minutes"])} (actual)', f'{model.hoursWords(cappedRows[o["id"]]["Upgraded circuit"]["customer_minutes"] * cappedRows[o["id"]]["Upgraded circuit"]["weight"] / cappedRows[o["id"]]["Existing circuit"]["weight"])} ({"weighted" if o["id"] == "1" else "actual"})']
         for o in cappedOutages)
     assert cappedOutages[1]['totals'] == ['240.6 h (actual)', '25.3 h (actual)'] and cappedOutages[1]['upgrades'] == ['Fuse at l_2021_2022'] and cappedRows['2']['Upgraded circuit']['weight'] == cappedRows['2']['Existing circuit']['weight']
+    assert (cappedOutages[0]['existingCalculation'], cappedOutages[0]['calculation']) == (['135 customers x 4.93 h = 665.4 h'], ['18 customers x 4.93 h = 88.7 h', 'x 75% as often as on the existing circuit = 66.5 h'])
     cappedColoring = json.loads(Path(cappedRuntime, 'color.omd').read_text())['attachments']['coloringFiles']
-    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Outage time: 665.4 h (actual)', 'Outage time: 66.5 h (weighted)']
+    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Customer outage time: 665.4\u00a0h (actual)', 'Customer outage time: 66.5\u00a0h (weighted)']
     # The Upgrades lines. Outage 1's are the two custom user upgrades, the recloser and the trim, whose place is its 6 spans,
     # each type with its custom user upgrade's name, and outage 3's the generator's three parts, the switch and tie and the
     # sectionalizer, each part's type and place as the equipment map's table has them.
@@ -6278,9 +6304,9 @@ def _testDefaultModelUpgradeRuns():
     assert cappedMethods[lineWork + 1] == ('The restoration times map shows one outage at a time. On the Existing circuit tab each load has its actual time out in the outage. On the Upgraded '
         'circuit tab each load has a weighted time, its time out when the outage happens on the upgraded circuit, averaged over the ways the outage can go there, times how often the '
         'outage still happens compared with the record, so it is not a time a customer sees when an upgrade makes the outage less frequent. In this run outage 1 happens 75% as often, so a '
-        'load out 296 min when it happens reads 222 min. The total customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the '
-        'Upgraded circuit tab the total reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever '
-        'it is 0 s.'), cappedMethods[lineWork + 1]
+        'load out 296 min when it happens reads 222 min. An outage\'s customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the '
+        'Upgraded circuit tab the customer outage time reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever '
+        'it is zero.'), cappedMethods[lineWork + 1]
     # A run that would generate ties stops before anything is simulated when a backbone bus of a feeder has no usable
     # coordinates, here bus2017 moved to 0, 0 in the circuit's .omd. With Default Model Upgrades Off and the tests' tie no tie is
     # generated, so the same circuit runs, with no warning about its map.
@@ -6389,7 +6415,7 @@ def _testDefaultModelUpgradeRuns():
     assert len(noneOutages) == 3 and all(o['upgrades'] == ['None'] and o['totals'][1] == o['totals'][0] and o['totals'][0].endswith(' (actual)') for o in noneOutages)
     assert [line for line in noneMethods if line.startswith('The restoration times map shows one outage at a time.')] == [model.restorationMethod([], None, None)] and 'In this run' not in model.restorationMethod([], None, None)
     # Every output of the NPV section and the New equipment and labor costs section is there at $0, with no pie slice (the page
-    # draws one grey circle instead), and the Customer outage cost reductions by upgrade table's Total row avoids $0, with no upgrade and no
+    # draws one grey circle instead), and the Cost reduction by upgrade table's Total row avoids $0, with no upgrade and no
     # upgraded circuit's cost.
     assert all(value == 0 for part in noneData['upgradedNpv'].values() for value in part.values()) and noneData['upfrontBreakdown'] == [] and noneData['equipmentTables']['upgraded'] == []
     noneTotal = noneData['avoidedCostTable']['total']
@@ -6500,7 +6526,7 @@ def _testUserRuns():
     assert [buryMaps[name].at[component, f'Outage {e} (time out)'] for name in buryMaps for e, component in (('1', 'l_3038_3039'), ('2', 'l_2024_2025'), ('3', 'l_2026_2027'),
         ('3', 'l_2027_2032'))] == [model.FAILED_COMPONENT] * 8
     assert buryColoring[model.RESTORATION_UPGRADED_FILE]['specialValues'] == {model.FAILURE_PREVENTED: {'failed': False, 'colors': ['#566eee']}} and 'specialValues' not in buryColoring[model.RESTORATION_EXISTING_FILE]
-    assert buryOutages[3]['upgrades'] == ['Three-phase undergrounding (custom user upgrade 1) at l_2003_2004'] and buryOutages[3]['totals'][1] == '0 s (actual)', buryOutages[3]
+    assert buryOutages[3]['upgrades'] == ['Three-phase undergrounding (custom user upgrade 1) at l_2003_2004'] and buryOutages[3]['totals'][1] == '0.0 h (actual)', buryOutages[3]
     shutil.rmtree(buryLoc, ignore_errors=True)
     # With a Budget the custom user upgrades go in the best benefit/cost first while one still fits, with no floor. With a
     # $200,000 Budget the tests' tie ($222,750) never fits and is left out, a recloser at l_3030_3035 at the default price
@@ -6684,7 +6710,7 @@ def _testCombinedRuns():
     # the 143 cable spans in one row, and its note counts the 194 fuses the model assumes on service transformers. The Upgraded
     # circuit table runs by outage, outage 1's recloser and trim, outage 2's tie and fuse, then outage 3's pair of a switch and a
     # tie, generator and recloser, in the order they went in on each. The generator's row lists its three parts by type, and the
-    # tests' tie its line and three remote controls. In the Customer outage cost reductions by upgrade table the generator's Upgrade cell
+    # tests' tie its line and three remote controls. In the Cost reduction by upgrade table the generator's Upgrade cell
     # ends with its disconnect, and in the bill of materials its fuel is the gallons it burns a year at the Backup Fuel Price.
     defaultTables = defaultData['equipmentTables']
     assert [r['equipment'] for r in defaultTables['existing']] == ['Switch'] * 9 + ['Breaker (assumed)'] * 3 + ['Underground cable']
@@ -6774,7 +6800,7 @@ def _testCombinedRuns():
     assert abs(sum(m['upfront_cost_per_year'] + m['maintenance_cost_per_year'] + (m['annual_cost'] if m['upgrade'] == 'fuel' else 0) for m in altData['upgrades']) - altData['summary'][1]['annual_cost']) < 0.05
     assert len(altData['generatorLoads']['rows']) == len(altData['settings']['loadsWithGenerators']) and abs(altTable['total']['upgraded_cost'] - altData['summary'][1]['customer_cost']) < 0.05
     assert altData['summary'][0]['utility_materials'] > 0 and altData['summary'][0]['credit_cost'] > 0 and all(len(altData['mapColumns'][name]) == 4 + len(altData['outages']) for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
-    # With an Outage Credit the notes on the utility side of the Customer costs vs. utility costs chart have the credits
+    # With an Outage Credit the notes on the utility side of the Annual outage costs section's chart have the credits
     # note too, last.
     assert len(altNotes['utilityCosts']) == 3 and altNotes['utilityCosts'][2].startswith('Outage credits: ') and '(this run: $10.00 per customer)' in altNotes['utilityCosts'][2]
     altBase = altData['summary'][0]
@@ -7264,7 +7290,7 @@ def _testIslandRuns():
 
 # The inputs a program such as MicrogridUP gives to show the page as its own.
 CALLER = {'existingCircuitName': 'Without microgrid', 'upgradedCircuitName': 'Microgrid', 'existingCircuitPhrase': 'the circuit without the microgrids',
-    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability statistics', 'showDollars': 'off', 'callerName': 'MicrogridUP'}
+    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off', 'callerName': 'MicrogridUP'}
 
 
 def _testCallerRun():
@@ -7321,13 +7347,19 @@ def _testCallerRun():
     # The page shows the caller's sections alone, in the page's order, with the caller's names as their one source.
     titles = lambda text: [title for title in re.findall(r'<p class="reportTitle[^>]*>([^<]*)</p>', text)]
     page, ownPage = __neoMetaModel__.renderTemplate(loc), __neoMetaModel__.renderTemplate(ownLoc)
-    assert titles(page) == ['Restoration times', 'Reliability metrics', 'Outage statistics'] and 'id="logsLine"' in page and 'name="inputForm"' not in page and 'id="npvChart"' not in page
-    assert titles(ownPage) == ['Model Input', '', 'Annual outage costs', 'Equipment and upgrade locations', 'Restoration times', 'Reliability metrics', 'Outage statistics', 'New backup generators', 'Protection zones',
-        'New equipment and labor costs', 'Raw Input and Output Files']
+    assert titles(page) == ['Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log'] and 'id="logsLine"' in page and 'name="inputForm"' not in page and 'id="npvChart"' not in page
+    assert titles(ownPage) == ['Model Input', '', 'Annual outage costs', 'Cost reduction by upgrade', 'Equipment and upgrade locations', 'Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log',
+        'New backup generators', 'Protection zones', 'Bill of materials', 'Raw Input and Output Files']
     assert '"theUpgraded": "the circuit with the microgrids"' in page and 'SHOW_DOLLARS = false;' in page and '"theUpgraded": "the upgraded circuit"' in ownPage and 'SHOW_DOLLARS = true;' in ownPage
     template = Path(omf.omfDir, 'models', model.modelName + '.html').read_text()
     code = re.sub(r'(?s)<!--.*?-->|/\*.*?\*/|{#.*?#}', '', re.sub(r'(?m)^\s*//.*$', '', template))
     assert not re.findall(r'(?i)(?:existing|upgraded) circuit', code), re.findall(r'(?i).{40}(?:existing|upgraded) circuit', code)
+    # The page's own tooltips, the third entry of a column's header, the metrics' texts and OUTAGE_TIPS, name no source and hold no
+    # formula, and the units are in the cells, not in the headings.
+    script = code[code.index('var OUTAGE_TIPS'):]
+    tips = re.findall(r"\['[^']+', (?:true|false), '((?:[^'\\\\]|\\\\.)*)'", script) + re.findall(r"\w+: '((?:[^'\\\\]|\\\\.)*)'", script[:script.index('};')]) + re.findall(r"\d, '((?:[^'\\\\]|\\\\.)*)'\]", script)
+    assert len(tips) > 50 and all(_plainTip(tip) for tip in tips), (len(tips), [tip for tip in tips if not _plainTip(tip)])
+    assert not re.findall(r'(?i)customer-minutes|outage minutes|click to sort', code) and not re.findall(r"\['[^']*\((?:hours|min|minutes)\)'", script)
     # Until a run has finished the form shows, so that the model can be run.
     assert titles(model.template.render(allInputDataDict={**model.defaultInputs(), **CALLER}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)) == ['Model Input']
     # The page as one file, with the same sections, without omf's header, form, scripts and buttons, and with links to the logs beside it.
