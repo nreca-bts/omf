@@ -330,7 +330,7 @@ def _testInputs():
     # such as "p. 521" or "pp. 51-52" stays inside its sentence.
     sentences = lambda text: re.split(r'(?<=[.])(?<!\bp[.])(?<!\bpp[.])\s+(?=[A-Z0-9])', text)
     examples = {e['key']: [i for i, sentence in enumerate(sentences(e['tip'])) if sentence.startswith('For example, ')] for e in model.INPUTS}
-    assert len(model.INPUTS) == 41 and all(e['default'] != '' for e in model.INPUTS)
+    assert len(model.INPUTS) == 45 and all(e['default'] != '' for e in model.INPUTS)
     short = lambda e: (len(examples[e['key']]) == 1 and examples[e['key']][0] in (1, 2)
         and len(sentences(e['tip'])) == examples[e['key']][0] + (2 if e['key'] in ('customers', 'customUserUpgrades') else 1)
         and 'The default of' not in e['tip'] and 'realistic' not in e['tip'].lower())
@@ -359,10 +359,16 @@ def _testInputs():
     # The Automated Switching Time, 2 minutes by default, sits beside the Manual Switching Time and must be given.
     assert p['automatedSwitchingMinutes'] == 2.0 and changed('automatedSwitchingMinutes', '10')['automatedSwitchingMinutes'] == 10.0
     assert [e['key'] for e in model.INPUTS].index('automatedSwitchingMinutes') == [e['key'] for e in model.INPUTS].index('manualSwitchingMinutes') + 1
+    # The Islands section comes last, its three files optional and none bundled, so their name boxes start empty, and an island
+    # carries every load of it by default.
+    assert model.SECTIONS[-1] == 'Islands' and [e['key'] for e in model.INPUTS if e['section'] == 'Islands'] == ['islands', 'islandHours', 'criticalLoads', 'islandLoadShedding']
+    unbundled = ('islands', 'islandHours', 'criticalLoads')
+    assert p['islandLoadShedding'] == 'off' and [(model.defaultInputs()[key + 'DataFileName'], model.defaultInputs()[key + 'FileName']) for key in unbundled] == [('input_islands.csv', ''),
+        ('input_islandHours.csv', ''), ('input_criticalLoads.csv', '')]
     # The file inputs, read with a model directory that holds the five bundled files under their stored names.
     folder = Path(tempfile.mkdtemp(prefix='outageResilience_test_inputs_'))
     for entry in model.INPUTS:
-        if entry['kind'] == 'file':
+        if entry['kind'] == 'file' and entry['key'] not in unbundled:
             shutil.copyfile(bundledFile(entry['default']), folder / entry['default'])
     filed = lambda inputs: model.readInputs(inputs, folder)
     def cleared(key, inputs):
@@ -384,7 +390,7 @@ def _testInputs():
     # Costs are required, so a missing file is an error that names the input while the input is in use, and none while it
     # is not, the Failure Rates File with the outage record selected and the Outages File with failure rates. A stored name
     # missing from the inputs takes the bundled default's, and without the model directory the file inputs are left out.
-    assert [e['key'] for e in model.INPUTS if e['kind'] == 'file' and e['optional']] == ['customers', 'customUserUpgrades']
+    assert [e['key'] for e in model.INPUTS if e['kind'] == 'file' and e['optional']] == ['customers', 'customUserUpgrades', *unbundled] and all(read[key + 'DataFileName'] is None for key in unbundled)
     assert cleared('customers', model.defaultInputs())['customersDataFileName'] is None and filed({**model.defaultInputs(), 'customUserUpgradesDataFileName': ' '})['customUserUpgradesDataFileName'] is None
     for key in ('outages', 'defaultCosts'):
         _raises(f'"{model.INPUT_BY_KEY[key]["label"]}" needs a file. Choose a file for it.', cleared, key, model.defaultInputs())
@@ -393,7 +399,7 @@ def _testInputs():
     assert cleared('failureRates', model.defaultInputs())['failureRatesDataFileName'] is None and cleared('outages', rates)['outagesDataFileName'] is None
     assert filed({k: v for k, v in model.defaultInputs().items() if k != 'customersDataFileName'})['customersDataFileName'] == model.DEFAULT_CUSTOMERS
     _raises('"Outages File" needs a file. Choose a file for it.', filed, {**model.defaultInputs(), 'outagesDataFileName': ''})
-    assert not any(key.endswith('DataFileName') for key in p) and all(Path(folder, e['default']).is_file() for e in model.INPUTS if e['kind'] == 'file')
+    assert not any(key.endswith('DataFileName') for key in p) and all(Path(folder, e['default']).is_file() for e in model.INPUTS if e['kind'] == 'file' and e['key'] not in unbundled)
     shutil.rmtree(folder)
     # The Load Growth, 2.5% a year by default, typed like the Discount Rate, the only input of the protection rules.
     assert p['loadGrowth'] == 0.025 and model.INPUT_BY_KEY['loadGrowth']['section'] == model.SECTIONS[0] and changed('loadGrowth', '0')['loadGrowth'] == 0.0
@@ -436,16 +442,16 @@ def _testInputs():
     assert len(numbers) == 31 and optional == [e['key'] for e in model.INPUTS if e['kind'] == 'number' and e['optional']] == ['budget'] and form.count('required="required"') == 30 and 'data-optional' not in form and not any(e['showWhen'] for e in model.INPUTS if e['kind'] == 'number'), optional
     assert all(r'pattern="^(\d*\.?\d+([eE][+\-]?\d+)?)?$"' in numbers[key] for key in optional) and all(r'pattern="^\d*\.?\d+([eE][+\-]?\d+)?$"' in tag for key, tag in numbers.items() if key not in optional)
     assert '<!-- REGISTRY INPUTS -->' not in model.template.render(allInputDataDict=model.defaultInputs(), allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
-    # The five file inputs on the page, here with the Customer File cleared as omf keeps it after a run, its stored name kept
+    # The eight file inputs on the page, here with the Customer File cleared as omf keeps it after a run, its stored name kept
     # and its name box empty. Each is omf's file chooser with Clear in its menu, and its file input is named for the stored
     # name, which omf saves an upload under. The required ones are marked for the page's check (orValidate), the optional
     # ones not.
     files = [e for e in model.INPUTS if e['kind'] == 'file']
     page = model.template.render(allInputDataDict={**model.defaultInputs(), 'customersFileName': ''}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
-    assert len(files) == 5 and page.count('<button type="button" data-action="clear">Clear</button>') == 5 and all(f'<input id="{e["key"]}File" name="{e["default"]}" type="file" accept=".csv"' in page for e in files)
+    assert len(files) == 8 and page.count('<button type="button" data-action="clear">Clear</button>') == 8 and all(f'<input id="{e["key"]}File" name="{e["default"]}" type="file" accept=".csv"' in page for e in files)
     assert '<input id="customersDataFileName" name="customersDataFileName" value="input_customers.csv" type="hidden">' in page and '<input id="customersFileName" name="customersFileName" value="" readonly class="uploadFileName" placeholder="No file chosen"' in page
     marks = {e['key']: re.search(r'<div class="shortInput"([^>]*)><label class="tooltip">' + re.escape(html.escape(e['label'])) + '<', form).group(1) for e in files}
-    assert {key: 'data-required-file="1"' in mark for key, mark in marks.items()} == {'outages': True, 'failureRates': True, 'customers': False, 'customUserUpgrades': False, 'defaultCosts': True}, marks
+    assert {key: 'data-required-file="1"' in mark for key, mark in marks.items()} == {'outages': True, 'failureRates': True, 'customers': False, 'customUserUpgrades': False, 'defaultCosts': True, **dict.fromkeys(unbundled, False)}, marks
 
 
 def _testHelpers():
@@ -6897,6 +6903,325 @@ def _testRemovedFiles():
         shutil.rmtree(loc, ignore_errors=True)
 
 
+ISLANDS_HEADER = 'island_name,boundary_component_name,load_name\n'
+SMALL_ISLANDS = ISLANDS_HEADER + 'MG,sw_mg,load_crit\nmg,sw_mg,load_soft\nDeep,sw_deep,load_deep\n'
+
+
+def _islandHours(names, default=2.0, changes=None):
+    ''' The text of an island hours file for islands of these names, every hour default but for changes ({(island, a time as
+	"2023-03-05 10:00" on a year of 365 days): hours}). '''
+    rows = [[default] * len(names) for _ in range(8760)]
+    for (name, time), hours in (changes or {}).items():
+        when = pd.Timestamp(time)
+        rows[(when.dayofyear - 1) * 24 + when.hour][names.index(name)] = hours
+    return ','.join(names) + '\n' + ''.join(','.join(f'{h:g}' for h in row) + '\n' for row in rows)
+
+
+def _islands(feeder, workDir, text=SMALL_ISLANDS, hours=None, critical='', shedding=False, warnings=None):
+    ''' The islands of these texts of the islands file, the hours file and the critical loads (names separated by spaces). '''
+    loads = model.readCriticalLoads(_written(workDir / 'criticalLoads.csv', 'load_name\n' + ''.join(name + '\n' for name in critical.split())), feeder)
+    return model.readIslands(_written(workDir / 'islands.csv', text), _written(workDir / 'islandHours.csv', hours or _islandHours(['MG', 'Deep'])), feeder, loads, shedding, warnings)
+
+
+def _testIslandFiles(workDir):
+    ''' The islands, island hours and critical loads files, what each gives and every error and warning. '''
+    feeder = model.Feeder(copy.deepcopy(SMALL_TREE), [])
+    read = lambda text=SMALL_ISLANDS, **kwargs: _islands(feeder, workDir, text, **kwargs)
+    # Names in any letter case are one island, a load may carry its class, and an island inside another is cut out of it, so
+    # the outer one holds neither the inner boundary nor what lies behind it. No boundary is inside an island.
+    outer, inner = read()
+    assert [o.name for o in (outer, inner)] == ['island MG', 'island Deep'] and outer.origin == 'island' and outer.upfront() == 0 and outer.annualCost(0.07) == 0
+    mg, deep = outer.upgrades[0], inner.upgrades[0]
+    assert (mg.component, mg.loads, mg.served) == ('line.sw_mg', ['load_crit', 'load_soft'], ['load_crit', 'load_soft']) and mg.system.inside == {'line.l_in'} and deep.system.inside == set()
+    assert mg.row(0.07)['upfront_cost'] == mg.row(0.07)['annual_cost'] == 0 and mg.row(0.07)['life_years'] is None
+    alone = read(ISLANDS_HEADER + 'MG,line.SW_MG,load.load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n', hours=_islandHours(['MG']))[0].upgrades[0]
+    assert alone.system.inside == {'line.l_in', 'line.sw_deep'}
+    # With shedding an island carries its critical loads alone, and one without any carries nothing, with a warning. A load
+    # behind a boundary that the file leaves out gets a warning.
+    warnings = []
+    shed = read(critical='load_crit load_out', shedding=True, warnings=warnings)
+    assert [o.upgrades[0].served for o in shed] == [['load_crit'], []] and [o.upgrades[0].loads for o in shed] == [['load_crit', 'load_soft'], ['load_deep']]
+    assert warnings == ['Island Load Shedding is On and island Deep has no critical load, so it carries nothing.'], warnings
+    warnings = []
+    read(ISLANDS_HEADER + 'MG,sw_mg,load_crit\n', hours=_islandHours(['MG']), warnings=warnings)
+    assert warnings == ['2 load(s) on the load side of sw_mg, the boundary of island MG, are not in islands.csv (load_deep, load_soft), so the island does not carry them.'], warnings
+    # Every error of the islands file names its line.
+    for text, words in (
+            ('MG,sw_none,load_crit', 'line 2: the circuit has no element named "sw_none".'),
+            ('MG,sw_mg,load_none', 'line 2: the circuit has no load named "load_none".'),
+            ('MG,sw_mg,', 'line 2: load_name is required.'),
+            (',sw_mg,load_crit', 'line 2: island_name is required.'),
+            ('MG,sw_mg,load_out', 'line 2: load load_out is not on the load side of sw_mg, the boundary of island MG.'),
+            ('MG,sw_mg,load_crit\nMG,l_in,load_soft', 'line 3: island MG has the boundary l_in here and sw_mg on line 2; the rows of one island share its boundary.'),
+            ('MG,sw_mg,load_crit\nB,sw_mg,load_soft', 'line 3: sw_mg is already the boundary of island MG (line 2).'),
+            ('MG,sw_mg,load_crit\nDeep,sw_deep,load_crit', 'line 3: load load_crit is already in island MG (line 2).'),
+            ('MG,sw_mg,load_deep\nDeep,sw_deep,load_soft', 'line 2: load load_deep is behind sw_deep, the boundary of island Deep inside island MG, so it can only be in island Deep.'),
+            ('', 'Islands file islands.csv lists no island. Add a row for each load of an island or clear the file.')):
+        _raises(words, read, ISLANDS_HEADER + text + '\n')
+    _raises('must have exactly the columns island_name, boundary_component_name, load_name.', read, 'island_name,load_name\nMG,load_crit\n')
+    # A second line beside the boundary keeps the island connected, and an open one carries no power.
+    beside = model.Feeder(copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.sw_beside'}], [])
+    _raises('sw_beside joins the same buses as sw_mg, so opening sw_mg does not cut the island off.', _islands, beside, workDir)
+    openTree = copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.sw_open', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}]
+    _raises('sw_open carries no power in the circuit as uploaded, so it cannot be the boundary of an island.', _islands, model.Feeder(openTree, []), workDir, ISLANDS_HEADER + 'MG,sw_open,load_deep\n')
+    # The hours file has a column per island, 8,760 rows and hours from 0 to 8,760, and neither file stands without the other.
+    _raises('Island hours file islandHours.csv must have exactly the columns mg, deep. Missing: deep.', read, hours=_islandHours(['MG']))
+    _raises('Not read by the model: other.', read, hours=_islandHours(['MG', 'Deep', 'Other']))
+    _raises('must have 8,760 rows after its header, one for each hour of a 365-day year; it has 8,759.', read, hours=_islandHours(['MG', 'Deep']).rsplit('\n', 2)[0] + '\n')
+    _raises('line 2, Deep must be a number from 0 to 8760; got "8761".', read, hours=_islandHours(['MG', 'Deep'], changes={('Deep', '2023-01-01 00:00'): 8761}))
+    _raises('line 2, MG must be a number from 0 to 8760; got "-1".', read, hours=_islandHours(['MG', 'Deep'], changes={('MG', '2023-01-01 00:00'): -1}))
+    _raises('and no island hours file, so the model cannot tell how long an island carries its loads.', model.readIslands, workDir / 'islands.csv', None, feeder)
+    _raises('and no islands file, so its hours belong to no island.', model.readIslands, None, workDir / 'islandHours.csv', feeder)
+    assert model.readIslands(None, None, feeder) == [] and model.readCriticalLoads(None, feeder) == set()
+    _raises('line 3: load LOAD_CRIT is listed again (first on line 2).', read, critical='load_crit LOAD_CRIT')
+    _raises('the circuit has no load named "load_none".', read, critical='load_none')
+    # The hours of a start go by month, day and hour on a 365-day year, February 29 taking February 28's.
+    hourOf = model.IslandSystem.hourOf
+    assert [hourOf(pd.Timestamp(t)) for t in ('2023-01-01 00:59', '2024-02-28 08:15', '2024-02-29 08:15', '2024-03-01 08:15', '2023-03-01 08:15', '2024-12-31 23:00')] == [0, 1400, 1400, 1424, 1424, 8759]
+
+
+def _islandEvaluator(outages, workDir, touching=True, **kwargs):
+    ''' An evaluator of the small circuit whose outages put out the loads below the failed element until the repair, with the
+	Momentary Threshold of 200 seconds, and its Result with the islands of _islands(kwargs). outages are [(id, element,
+	start or None, minutes)]. '''
+    feeder = model.Feeder(copy.deepcopy(SMALL_TREE), [])
+    customers = model.Customers(feeder, None)
+    p = model.readInputs({**model.defaultInputs(), 'momentaryMinutes': str(200 / 60)})
+    made = [model.Outage(i, element, minutes, 'equipment', 0.5, 'history' if start else 'rates', start=pd.Timestamp(start) if start else None) for i, element, start, minutes in outages]
+    evaluator = model.Evaluator(feeder, customers, model.OutageSet(made, touching=touching), DownstreamExtent(feeder, momentaryMinutes=p['momentaryMinutes']), model.buildCosts(p, customers, feeder),
+        settings={'momentaryMinutes': p['momentaryMinutes']})
+    islands = _islands(feeder, workDir, **kwargs)
+    return evaluator, evaluator.evaluate(model.UpgradeSet('Upgraded circuit', [m for option in islands for m in option.upgrades]), details=True), islands
+
+
+def _stretchesOf(result, load):
+    ''' A load's stretches in a Result, [(outage id, minutes from the first outage's start, minutes, kind)] rounded to a hundredth. '''
+    rows = [(t0 + pd.Timedelta(minutes=start), i, end - start, kind) for outcome in result.groups for i, name, t0, start, end, kind, _ in outcome.stretches if name == load]
+    first = min(e[2] for outcome in result.groups for e in outcome.stretches)
+    return [(i, round((start - first).total_seconds() / 60, 2), round(minutes, 2), kind) for start, i, minutes, kind in sorted(rows)]
+
+
+def _testIslands(workDir):
+    ''' What an island does in an outage, against stretches worked out by hand on the small circuit. '''
+    run = lambda outages, **kwargs: _islandEvaluator(outages, workDir, **kwargs)[1]
+    main, mid = 'line.l_main', 'line.l_in'
+    # A five-hour outage above the island, two hours of cover. The carried loads are out for the 10-second takeover, carried
+    # until two hours after the start and then out until the repair, and the load outside is out whole.
+    day = '2023-03-05 10:30'
+    result = run([('1', main, day, 300)])
+    ridden = [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 119.83, 'fed'), ('1', 120.0, 180.0, 'ranOut')]
+    assert _stretchesOf(result, 'load_crit') == _stretchesOf(result, 'load_soft') == _stretchesOf(result, 'load_deep') == ridden, _stretchesOf(result, 'load_crit')
+    assert _stretchesOf(result, 'load_out') == [('1', 0.0, 300.0, 'out')]
+    assert result.totals['upfront_cost'] == result.totals['annual_cost'] == result.totals['fuel_cost'] == 0
+    # Four sustained and three momentary interruptions half a time a year over four customers.
+    assert abs(result.totals['saifi'] - 0.5) < 1e-12 and abs(result.totals['maifi'] - 0.5 * 3 / 4) < 1e-12 and abs(result.totals['saidi'] - 0.5 * (300 + 3 * 180) / 4) < 1e-9
+    # With shedding the critical load alone is carried, and the shed one is out exactly as without the island.
+    shed = run([('1', main, day, 300)], critical='load_crit', shedding=True)
+    assert _stretchesOf(shed, 'load_crit') == ridden and _stretchesOf(shed, 'load_soft') == _stretchesOf(shed, 'load_deep') == [('1', 0.0, 300.0, 'out')]
+    # The hours are those of the hour the outage starts in, February 29 as February 28 and March 1 of a leap year as its own.
+    hours = _islandHours(['MG', 'Deep'], changes={('MG', '2023-02-28 08:00'): 3, ('MG', '2023-03-01 08:00'): 1})
+    fed = lambda start: [m for _, _, m, kind in _stretchesOf(run([('1', main, start, 600)], hours=hours), 'load_crit') if kind == 'fed']
+    assert (fed('2024-02-29 08:15'), fed('2024-02-28 08:59'), fed('2024-03-01 08:00'), fed('2024-03-01 09:00')) == ([179.83], [179.83], [59.83], [119.83])
+    # Hours that reach the end leave the takeover alone, and no hours leave the load out whole.
+    assert _stretchesOf(run([('1', main, day, 120)]), 'load_crit') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 119.83, 'fed')]
+    assert _stretchesOf(run([('1', main, day, 120)], hours=_islandHours(['MG', 'Deep'], 0)), 'load_crit') == [('1', 0.0, 120.0, 'ranOut')]
+    # An interruption of the Momentary Threshold's 200 seconds is momentary, and the island does not act.
+    assert _stretchesOf(run([('1', main, day, 200 / 60)]), 'load_crit') == [('1', 0.0, 3.33, 'out')] and len(_stretchesOf(run([('1', main, day, 201 / 60)]), 'load_crit')) == 2
+    # A fault inside the island gets no cover, though the island inside it still covers its own load, and a fault of the
+    # boundary itself gets cover.
+    inside = run([('1', mid, day, 60)])
+    assert _stretchesOf(inside, 'load_soft') == [('1', 0.0, 60.0, 'out')] and _stretchesOf(inside, 'load_crit') == [] and [k for *_, k in _stretchesOf(inside, 'load_deep')] == ['takeover', 'fed']
+    assert [k for *_, k in _stretchesOf(run([('1', 'line.sw_mg', day, 60)]), 'load_soft')] == ['takeover', 'fed']
+    # A load that fails itself gets none, and the island still carries the others.
+    both = run([('1', ['load_soft', main], day, 60)])
+    assert _stretchesOf(both, 'load_soft') == [('1', 0.0, 60.0, 'out')] and [k for *_, k in _stretchesOf(both, 'load_crit')] == ['takeover', 'fed']
+    # Outages that overlap share the first one's hours. The second starts 200 minutes in, when the two hours are over, though
+    # its own hour has nine.
+    nine = _islandHours(['MG', 'Deep'], changes={('MG', '2023-03-05 12:00'): 9, ('MG', '2023-03-05 13:00'): 9})
+    overlap = run([('1', main, day, 300), ('2', 'line.sw_mg', '2023-03-05 13:50', 300)], hours=nine)
+    assert _stretchesOf(overlap, 'load_crit') == ridden[:2] + [('1', 120.0, 380.0, 'ranOut')], _stretchesOf(overlap, 'load_crit')
+    # Outages that touch share them too, 20 minutes left for the second, and their interruptions count apart. A minute between
+    # them starts the second one's own nine hours.
+    touch = run([('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150)], hours=nine)
+    assert _stretchesOf(touch, 'load_crit') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 99.83, 'fed'), ('2', 100.0, 0.17, 'takeover'), ('2', 100.17, 19.83, 'fed'), ('2', 120.0, 130.0, 'ranOut')]
+    assert _stretchesOf(touch, 'load_out') == [('1', 0.0, 100.0, 'out'), ('2', 100.0, 150.0, 'out')]
+    gap = run([('1', main, day, 100), ('2', main, '2023-03-05 12:11', 150)], hours=nine)
+    assert _stretchesOf(gap, 'load_crit')[2:] == [('2', 101.0, 0.17, 'takeover'), ('2', 101.17, 149.83, 'fed')]
+    # An outage inside the island neither starts nor joins a backup window, so the two outside it that it bridges have a window
+    # each. The load is out while it lasts, credited to it, and comes back a takeover after it.
+    bridged = run([('1', main, day, 100), ('2', mid, '2023-03-05 12:00', 60), ('3', main, '2023-03-05 12:20', 200)], hours=nine)
+    assert _stretchesOf(bridged, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 89.83, 'fed'), ('2', 90.0, 60.17, 'out'), ('2', 150.17, 159.83, 'fed')], _stretchesOf(bridged, 'load_soft')
+    # A load with a generator of its own too is carried by either, here by the generator once the island's hours are over, and
+    # through a fault inside the island.
+    evaluator, _, islands = _islandEvaluator([('1', main, day, 300), ('2', mid, '2023-04-05 10:30', 60)], workDir)
+    generator = model.BackupDER('gen', 'generator', 'load_soft', 100.0, 0.0, 20.0, 0.0, evaluator.feeder, kw=20, fuelGal=500)
+    paired = evaluator.evaluate(model.UpgradeSet('Upgraded circuit', [m for option in islands for m in option.upgrades] + [generator]), details=True)
+    assert [(i, m, k) for i, _, m, k in _stretchesOf(paired, 'load_soft')] == [('1', 0.17, 'takeover'), ('1', 299.83, 'fed'), ('2', 0.17, 'takeover'), ('2', 59.83, 'fed')]
+    assert _stretchesOf(paired, 'load_crit') == ridden and paired.totals['fuel_gallons'] > 0
+    # The existing circuit is the same with outages that touch in one group and apart.
+    outages = [('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150), ('3', mid, '2023-03-05 13:00', 500)]
+    grouped, apart = (_islandEvaluator(outages, workDir, touching=touching)[0] for touching in (True, False))
+    assert [len(e.groups) for e in (grouped, apart)] == [1, 2] and grouped.outages.overlaps == apart.groups
+    assert all(abs(grouped.existingResult().totals[key] - value) < 1e-9 for key, value in apart.existingResult().totals.items() if value is not None)
+    assert grouped.groupNotes == apart.groupNotes and len(grouped.groupNotes) == 1
+    # An outage without a start tries 24 start hours over the year, half of them one hour of cover and half ten here, so a
+    # two-hour outage leaves an hour of it half the time.
+    rows = [[1 if k // 365 % 2 else 10] * 2 for k in range(8760)]
+    rates = run([('1', main, None, 120)], hours='MG,Deep\n' + ''.join(f'{a},{b}\n' for a, b in rows))
+    crit = rates.interruptions[rates.interruptions['load'] == 'load_crit']
+    assert abs(crit.loc[crit['minutes'] > 1, 'outages_per_year'].sum() - 0.25) < 1e-12 and set(crit['minutes'].round(2)) == {0.17, 60.0} and not any(o.stretches for o in rates.groups)
+
+
+def _testRecordResults(workDir):
+    ''' A record's results by year, month, outage and category of load, against numbers worked out by hand on the small circuit. '''
+    # Outage 1 lasts 180 minutes over New Year, an hour of it in 2023. The island carries load_crit for two hours, so it is out
+    # for the takeover in December and for the last hour in January. Outage 2 is momentary, 200 seconds, and outage 3 fails
+    # the span inside the island for 60 minutes.
+    evaluator, result, islands = _islandEvaluator([('1', 'line.l_main', '2023-12-31 23:00', 180), ('2', 'line.l_main', '2024-05-01 00:00', 200 / 60), ('3', 'line.l_in', '2024-05-02 00:00', 60)], workDir,
+        text=ISLANDS_HEADER + 'MG,sw_mg,load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n', hours=_islandHours(['MG']), critical='load_crit load_out', shedding=True)
+    feeder, source = evaluator.feeder, model.HistoryRecord('')
+    source.years, source.firstYear, source.lastYear = 2, 2023, 2024
+    tables, files = model.recordResults(feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), result, 200 / 60, {'load_crit', 'load_out'}, islands)
+    near = lambda row, **values: all(abs(row[key] - value) < 1e-6 for key, value in values.items())
+    first, second = tables['years']
+    assert [(r['year'], r['outages']) for r in tables['years']] == [(2023, 1), (2024, 2)]
+    # 2023: four loads out 180 minutes, all counted in the start year, and an hour of each before midnight.
+    assert near(first['existing'], saidi=180, saifi=1, caidi=180, maifi=0, asai=1 - 240 / (4 * 365 * 1440))
+    # 2024: two loads out 60 minutes and four momentary interruptions, and the two hours of outage 1 after midnight.
+    assert near(second['existing'], saidi=30, saifi=0.5, caidi=60, maifi=1, asai=1 - (4 * 120 + 120) / (4 * 366 * 1440))
+    # With the island load_crit has a takeover in 2023 and an hour out from 1:00 of January 1, 2024.
+    assert near(first['upgraded'], saidi=135, saifi=0.75, caidi=180, maifi=0.25, asai=1 - 180 / (4 * 365 * 1440))
+    assert near(second['upgraded'], saidi=45, saifi=0.75, caidi=60, maifi=1, asai=1 - (3 * 120 + 60 + 120) / (4 * 366 * 1440))
+    # The months count every interruption in the month it starts, the momentary ones included.
+    assert [r['month'] for r in tables['months']] == ['2023-12', '2024-01', '2024-05']
+    assert [round(r['existing'], 4) for r in tables['months']] == [720, 0, round(4 * 200 / 60 + 120, 4)] and [round(r['upgraded'], 4) for r in tables['months']] == [round(540 + 1 / 6, 4), 60, round(4 * 200 / 60 + 120, 4)]
+    # Each outage's loads, their count, their minutes and the ones the island carries.
+    one, two, three = tables['outages']
+    assert one['components'] == ['l_main'] and (one['start'], one['end']) == ('2023-12-31 23:00:00', '2024-01-01 02:00:00')
+    assert one['existing'] == {'loads': ['load_crit', 'load_deep', 'load_out', 'load_soft'], 'load_count': 4, 'customer_minutes': 720, 'average_minutes': 180, 'carried_loads': []}
+    assert near(one['upgraded'], load_count=4, customer_minutes=600 + 1 / 6, average_minutes=(600 + 1 / 6) / 4) and one['upgraded']['carried_loads'] == ['load_crit']
+    assert two['existing'] == two['upgraded'] and three['existing'] == three['upgraded'] and three['existing']['loads'] == ['load_deep', 'load_soft']
+    # The four categories, the critical load in the island alone changed by it.
+    caidi = {r['category']: (r['loads'], r['existing']['caidi'], r['upgraded']['caidi'], r['upgraded']['sustained_interruptions']) for r in tables['categories']}
+    assert caidi == {'critical_in_island': (1, 180, 60, 1), 'critical_outside_islands': (1, 180, 180, 1), 'noncritical_in_island': (2, 120, 120, 4), 'noncritical_outside_islands': (0, 0, 0, 0)}, caidi
+    # The file of every stretch, and the other files' columns.
+    table = files[model.RECORD_INTERRUPTIONS_FILE]
+    crit = table[(table['circuit'] == 'Upgraded circuit') & (table['load_name'] == 'load_crit') & (table['outage_id'] == '1')]
+    assert [(str(r.start), str(r.end), r.kind, r.times_in_record) for r in crit.itertuples()] == [('2023-12-31 23:00:00', '2023-12-31 23:00:10', 'takeover', 1), ('2023-12-31 23:00:10', '2024-01-01 01:00:00', 'fed', 1),
+        ('2024-01-01 01:00:00', '2024-01-01 02:00:00', 'ran_out', 1)]
+    assert {name: list(frame.columns) for name, frame in files.items()} == {
+        model.RECORD_INTERRUPTIONS_FILE: ['circuit', 'outage_id', 'load_name', 'start', 'end', 'minutes', 'kind', 'times_in_record'],
+        model.RECORD_YEARS_FILE: ['circuit', 'year', 'outages', 'saidi', 'saifi', 'caidi', 'asai', 'maifi'], model.RECORD_MONTHS_FILE: ['circuit', 'month', 'customer_minutes'],
+        model.RECORD_LOADS_FILE: ['circuit', 'outage_id', 'start', 'end', 'loads', 'load_count', 'customer_minutes', 'average_minutes', 'carried_loads'],
+        model.RECORD_CATEGORIES_FILE: ['circuit', 'category', 'loads', 'caidi', 'sustained_interruptions']}
+    # The islands' loads, a year of the two.
+    rows = {r['load_name']: r for r in model.islandLoadRows(feeder, islands, {'load_crit', 'load_out'}, evaluator.existingResult(), result)}
+    assert list(rows) == ['load_crit', 'load_soft', 'load_deep'] and (rows['load_crit']['critical'], rows['load_crit']['carried'], rows['load_soft']['carried']) == ('yes', 'yes', 'no')
+    assert abs(rows['load_crit']['hours_carried_per_year'] - 0.5 * (2 - 1 / 360)) < 1e-4 and abs(rows['load_crit']['hours_without_power_per_year_upgraded'] - 0.5 * (1 + 1 / 360 + 1 / 18)) < 1e-4
+    # With nothing proposed the upgraded circuit has no numbers, and without critical loads and islands there are no categories.
+    tables, files = model.recordResults(feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), None, 200 / 60)
+    assert all(r['upgraded'] is None for key in ('years', 'months', 'outages') for r in tables[key]) and tables['categories'] is None and model.RECORD_CATEGORIES_FILE not in files
+    assert set(files[model.RECORD_LOADS_FILE]['circuit']) == {'Existing circuit'}
+
+
+def _exampleIslands(feeder):
+    ''' Two islands of iowa240 as the texts of their three files, behind the switches cb_203 (27 loads) and cb_302 (74 loads),
+	every third load critical, 6 hours of cover at cb_203 and 3 at cb_302. '''
+    behind = {name: feeder.loadsBelowElement(f'line.{switch}') for name, switch in (('south', 'cb_203'), ('north', 'cb_302'))}
+    rows = ''.join(f'{name},{switch},{load}\n' for name, switch in (('south', 'cb_203'), ('north', 'cb_302')) for load in behind[name])
+    hours = 'south,north\n' + '6,3\n' * 8760
+    critical = [load for loads in behind.values() for load in sorted(loads)[::3]]
+    return {model.DEFAULT_ISLANDS: ISLANDS_HEADER + rows, model.DEFAULT_ISLAND_HOURS: hours, model.DEFAULT_CRITICAL_LOADS: 'load_name\n' + ''.join(load + '\n' for load in critical)}, critical
+
+
+def _testIslandRuns():
+    ''' The sixth set of full model runs, iowa240 with two islands and the 13-outage record. With Default Model Upgrades Off, no
+	custom user upgrade and a blank Budget the islands alone are scored, and with a Budget and the search On they stay in below
+	the search's picks at no cost. '''
+    files, critical = _exampleIslands(feeder())
+    loc = _prepared(' with islands', {**_record(model.TEST_OUTAGES), **files})
+    settings = {'defaultModelUpgrades': 'off', 'islandLoadShedding': 'on', 'momentaryMinutes': str(200 / 60)}
+    data = _run(loc, settings, cleared=('customers', 'customUserUpgrades'))
+    assert data['upgradedName'] == 'Upgraded circuit' and data['upgradedSet']['count'] == 2 and data['greedySteps'] == [] and data['settings']['islands'] == 2 and data['settings']['criticalLoads'] == len(critical)
+    assert [(u['option'], u['upgrade'], u['elements'], u['upfront_cost'], u['annual_cost'], u['life_years']) for u in data['upgrades']] == [('island south', 'island', 'cb_203', 0, 0, None), ('island north', 'island', 'cb_302', 0, 0, None)]
+    assert data['summary'][1]['upfront_cost'] == data['summary'][1]['annual_cost'] == 0 and data['upfrontBreakdown'] == [] and data['generatorLoads']['rows'] == []
+    assert sorted(p['parts'][0]['upgrade'] for p in data['equipmentTables']['upgraded']) == ['Island (island north)', 'Island (island south)'] and set(pd.read_csv(Path(loc, model.EQUIPMENT_NEW_FILE))['label']) == {'Island'}
+    # Outages 8 and 9 fail spans inside the south island, so no load of it is carried in them, and outage 13 above it is.
+    carried = {o['outage_id']: o['upgraded']['carried_loads'] for o in data['recordResults']['outages']}
+    south = {load for load in feeder().loadsBelowElement('line.cb_203') if load in critical}
+    assert carried['8'] == carried['9'] == [] and set(carried['13']) == south and all(set(loads) <= set(critical) for loads in carried.values())
+    # The average year of reliabilityMetrics is the mean of the record's calendar years on both circuits.
+    for circuit in ('existing', 'upgraded'):
+        for key in ('saidi', 'saifi', 'maifi'):
+            assert abs(sum(year[circuit][key] for year in data['recordResults']['years']) / 3 - data['reliabilityMetrics'][circuit][key]) < 1e-6
+    assert data['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['existing']['saidi'] and data['reliabilityMetrics']['upgraded']['maifi'] > data['reliabilityMetrics']['existing']['maifi']
+    # The islands' loads, the run's logs and the map's words.
+    assert len(data['islandLoads']) == 101 and {r['load_name'] for r in data['islandLoads'] if r['carried'] == 'yes'} == set(critical) and len(pd.read_csv(Path(loc, model.ISLAND_LOADS_FILE))) == 101
+    methods, restoration = _methods(loc), Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
+    assert any(line.startswith('Islands: 2 from input_islands.csv, installed before every other upgrade at no cost') for line in methods) and 'the circuit upgrades are the islands alone.' in ' '.join(methods)
+    assert 'by island, until repair' in restoration and 'by generator' not in restoration and not any('custom user upgrade' in w for w in _logged(loc)['warning'])
+    page = __neoMetaModel__.renderTemplate(loc)
+    assert 'Island Survival Hours File' in page and 'No up-front costs' in page
+    # Without shedding every load of an island is carried in an outage above it.
+    every = _run(loc, {**settings, 'islandLoadShedding': 'off'}, cleared=('customUserUpgrades',))
+    assert set({o['outage_id']: o['upgraded']['carried_loads'] for o in every['recordResults']['outages']}['13']) == set(feeder().loadsBelowElement('line.cb_203'))
+    # The existing circuit's results are those of a run without islands.
+    plainLoc = _prepared(' without islands', _record(model.TEST_OUTAGES))
+    plain = _run(plainLoc, {**settings, 'islandLoadShedding': 'off'})
+    assert plain['reliabilityMetrics']['existing'] == data['reliabilityMetrics']['existing'] and plain['expectedCosts']['existing'] == data['expectedCosts']['existing'] and plain['islandLoads'] == []
+    # With the search On and a Budget the islands go in first and stay, and no trial changes one.
+    searchLoc = _prepared(' with islands and the search', {**_record(model.TEST_OUTAGES), **files})
+    searched = _run(searchLoc, {'islandLoadShedding': 'on', 'budget': '100000'})
+    order = [row['option'] for row in searched['upgrades']]
+    assert order[:2] == ['island south', 'island north'] and 'custom user upgrade 1' in order and searched['summary'][1]['upfront_cost'] <= 100000
+    log = pd.read_csv(Path(searchLoc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
+    assert not log['option'].str.startswith('island').any() and 'island' not in set(log['kind']) and searched['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['upgraded']['saidi']
+    # With failure rates, whose outages have no start, the islands run too, with no results by date.
+    ratesLoc = _prepared(' with islands and failure rates', files)
+    rates = _run(ratesLoc, {**settings, 'outageSource': 'rates'}, cleared=('customers', 'customUserUpgrades'))
+    assert rates['recordResults'] is None and rates['reliabilityMetrics']['upgraded']['saidi'] < rates['reliabilityMetrics']['existing']['saidi'] and len(rates['islandLoads']) == 101
+    assert not Path(ratesLoc, model.RECORD_YEARS_FILE).exists() and Path(ratesLoc, model.ISLAND_LOADS_FILE).exists()
+    for name in (loc, plainLoc, searchLoc, ratesLoc):
+        shutil.rmtree(name, ignore_errors=True)
+
+
+def _testIslandGeneration(workDir):
+    ''' The warning on generation already in the circuit leaves out what lies inside an island, on the small circuit. '''
+    loc = _prepared(' with generation in an island', {
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,l_main,overhead_line,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+        model.DEFAULT_ISLANDS: SMALL_ISLANDS, model.DEFAULT_ISLAND_HOURS: _islandHours(['MG', 'Deep'])})
+    os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+    dss = _written(workDir / 'small.dss', '')
+    dssConvert.treeToDss([{'!CMD': 'clear'}] + copy.deepcopy(SMALL_TREE) + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+    dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+    data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    der = [w for w in _logged(loc)['warning'] if 'already in the circuit' in w]
+    assert len(der) == 1 and der[0].startswith('1 generation or storage object(s) already in the circuit (gen_out) are not counted as backup power'), der
+    assert data['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['existing']['saidi']
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+def _testIslandGridlabd():
+    ''' An island works on a GridLAB-D circuit, here Olin Barre Fault with the 51 loads behind the fuse R1203 as an island of
+	2 hours. A 3-hour outage of a line above the fuse is carried for its first 2 hours, and one of a line behind the
+	fuse, inside the island, is not. '''
+    tree, _ = model.readCircuit(Path(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault.omd'))
+    feeder = model.Feeder(tree, [])
+    above = next(e for e in feeder.pathUp('line.r1203')[1:] if feeder.componentType(e) == 'overhead_line')
+    behind = feeder.loadsBelowElement('line.r1203')
+    loc = _prepared(' with an island on a GridLAB-D circuit', {
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + f'\nabove,{above},overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\ninside,17106,overhead_line,2024-06-01 10:00,2024-06-01 13:00,vegetation\n',
+        model.DEFAULT_ISLANDS: ISLANDS_HEADER + ''.join(f'mg,R1203,{feeder.label(load)}\n' for load in behind), model.DEFAULT_ISLAND_HOURS: _islandHours(['mg'])}, 'Olin Barre Fault')
+    data = _run(loc, {'feederName1': 'Olin Barre Fault', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    outages = {o['outage_id']: o for o in data['recordResults']['outages']}
+    assert outages['above']['upgraded']['carried_loads'] == sorted(feeder.label(load) for load in behind) and outages['inside']['upgraded']['carried_loads'] == []
+    # Each carried load is out for the takeover and the third hour in place of three hours.
+    saved = outages['above']['existing']['customer_minutes'] - outages['above']['upgraded']['customer_minutes']
+    assert abs(saved - len(behind) * (120 - 1 / 6)) < 1e-6 and outages['inside']['existing'] == outages['inside']['upgraded']
+    assert 'by island' in Path(loc, model.RESTORATION_UPGRADED_FILE).read_text() and not Path(loc, model.UPGRADED_CIRCUIT_FILE).exists()
+    shutil.rmtree(loc, ignore_errors=True)
+
+
 # A small OpenDSS circuit whose results can be worked out by hand. The source bus feeds load_out through l_main, the switch
 # sw_mg the loads load_crit and, past l_in, load_soft, and the switch sw_deep behind them load_deep and generation.
 SMALL_TREE = [
@@ -7136,6 +7461,15 @@ class PartTests(unittest.TestCase):
     def test_page_tables(self):
         _testPageTables(feeder(), customers(), history(), zones(), costs())
 
+    def test_island_files(self):
+        _testIslandFiles(workDir())
+
+    def test_islands(self):
+        _testIslands(workDir())
+
+    def test_record_results(self):
+        _testRecordResults(workDir())
+
 
 class ModelRunTests(unittest.TestCase):
     ''' Full model runs through omf's framework, each in a model folder of its own under a temporary folder (runsDir). '''
@@ -7169,6 +7503,15 @@ class ModelRunTests(unittest.TestCase):
 
     def test_storage(self):
         _testStorage(workDir())
+
+    def test_island_runs(self):
+        _testIslandRuns()
+
+    def test_island_generation(self):
+        _testIslandGeneration(workDir())
+
+    def test_island_gridlabd(self):
+        _testIslandGridlabd()
 
 
 if __name__ == '__main__':

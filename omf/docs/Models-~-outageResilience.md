@@ -41,7 +41,7 @@ The defaults are loaded and ready to run, on the bundled iowa240 circuit with a 
 - [Custom User Upgrades](#custom-user-upgrades_1) lists what the utility wants built.
 - [Budget ($)](#budget) limits the up-front cost.
 
-Each input's File menu has Choose File, View, Edit and Clear (see [File Inputs](Other-~-File-Inputs.md)), and Clear takes the file out of its input. The Customer File and the Custom User Upgrades file are optional and name iowa240's loads and buses, so for another circuit clear them or upload that circuit's own. A run without a required file in use stops with an error that names the input. Every CSV follows the same rules, and breaking one stops the run with the file, the line and the reason.
+Each input's File menu has Choose File, View, Edit and Clear (see [File Inputs](Other-~-File-Inputs.md)), and Clear takes the file out of its input. The Customer File and the Custom User Upgrades file are optional and name iowa240's loads and buses, so for another circuit clear them or upload that circuit's own. The three files of the [Islands](#islands) section are optional too and start empty. A run without a required file in use stops with an error that names the input. Every CSV follows the same rules, and breaking one stops the run with the file, the line and the reason.
 
 - The header holds every column of the file and no other, in any order and letter case, but `input_customers.csv` may leave out its optional columns.
 - Names are the circuit's names in any letter case, and a name the circuit lacks is an error. Where classes share a name, write the class too, as `line.x`.
@@ -59,7 +59,7 @@ OpenDSS circuits get every feature. GridLAB-D circuits give the topology, device
 
 An OpenDSS circuit is solved as uploaded before anything else. One that does not converge at its own limits gets them raised to 50 iterations and 200 control rounds in the model's working copy, with a warning, and stops the run if it still does not converge. The run warns about buses outside 0.95 to 1.05 pu, ANSI C84.1's Range A, and elements above 100% of their normal rating. A line with no length unit or no length is read by three rules with a warning, as a jumper under 0.01 ohm, with the unit of its line code's other lines, or with its map distance times the circuit's ratio of line length to map distance, and a line no rule settles is an error. A line is underground when a whole word of its line code or name is `ug`, `underground` or `cable`, or it is a GridLAB-D `underground_line`.
 
-With Default Model Upgrades On and two or more three-phase feeders, every backbone bus needs a latitude and longitude other than 0, 0 for the generated ties, or the run stops naming up to 10 buses. Generation and storage in the circuit are not backup power, since the model cannot tell whether they island.
+With Default Model Upgrades On and two or more three-phase feeders, every backbone bus needs a latitude and longitude other than 0, 0 for the generated ties, or the run stops naming up to 10 buses. Generation and storage in the circuit are not backup power, since the model cannot tell whether they island, but for what lies inside an island of the [Islands File](#islands-file), whose hours count it.
 
 #### Outage Extent
 
@@ -351,6 +351,46 @@ It is the real rate for annual costs and the NPV, since every cost is in today's
 
 It is the years the NPV counts. The default is 20, the long end of the 10- to 20-year plans 7 CFR 1710.250 asks of cooperatives.
 
+### Islands
+
+An island is a microgrid designed elsewhere, a boundary that opens, the loads behind it and how long it carries them. The model installs the islands before every other upgrade at no cost and scores the circuit with them against the circuit without them. It never sizes, prices, dispatches or searches for one, so their benefit is not weighed against what they cost. With Default Model Upgrades Off and no custom user upgrade the islands are scored alone, and with it On the search picks its upgrades on top of them. Without these files a run has no island.
+
+#### Islands File
+
+One row for each load of an island. There is no default file.
+
+| column | meaning |
+| --- | --- |
+| `island_name` | The island, the same in any letter case. |
+| `boundary_component_name` | The line, switch or transformer that opens to island it, named as in `input_outages.csv` and the same on all of the island's rows. |
+| `load_name` | A load on the load side of the boundary. |
+
+```text
+island_name,boundary_component_name,load_name
+north,cb_302,load_3065
+north,cb_302,load_3067
+```
+
+A load is in one island and a boundary bounds one island. An island may lie inside another, and its loads are then in the inner one alone. What lies inside an island is every line and transformer still connected on the load side of its boundary with every island's boundary open, so no boundary is inside an island. A load behind a boundary that the file leaves out is not carried, with a warning.
+
+#### Island Survival Hours File
+
+How many hours each island carries its loads when an outage starts in each hour of the year, needed with the Islands File. The header row holds the island names, and 8,760 rows follow, the first for the first hour of January 1 of a 365-day year, each value from 0 to 8,760. An outage that starts on February 29 takes February 28's hours. The hours must be for the loads the island carries, its critical ones alone with Island Load Shedding On. There is no default file.
+
+```text
+north,south
+12,48.5
+12,47.5
+```
+
+#### Critical Loads File
+
+The circuit's critical loads, in or out of an island, a row each in the one column `load_name`. They say what an island that sheds load carries and split the CAIDI by load category, and every load keeps its price. There is no default file, and a run without one has no critical load.
+
+#### Island Load Shedding
+
+With Off an island carries every load of it. With On it carries its critical loads alone, and its other loads stay out exactly as they would without the island. An island with no critical load then carries nothing, with a warning. The default is Off, since the model sheds no load on its own.
+
 ## Model Results
 
 The default run proposes six upgrades for $239,600, and the customers' cost of outages falls from $298,728 to $87,949 a year, SAIDI from 215.9 to 43.9 minutes and SAIFI from 0.688 to 0.233. The results compare the circuit upgrades with the existing circuit, the circuit as it is. A line opens them, "This run has 5 warnings, which are in log_warnings.csv. How the results were computed is in log_how_results_were_computed.csv.", with a link on each file. The page shows no notes and no warnings, which are rows of those logs. The three maps have an Existing circuit tab and an Upgraded circuit tab, the tables under them switch with the tabs, and a click on a row finds its elements on the map. Each map's layer list also has a Result overlay dropdown with the views of all three maps on both tabs, as "New equipment" or "Upgraded circuit, Outage ID 1". A pick of one of the map's own views switches the card's tab, dropdowns and table with the map, a pick of another map's view changes this map alone, and Off gives the circuit its plain colors and leaves the card as it is.
@@ -371,7 +411,7 @@ The map colors the existing equipment on the Existing circuit tab and only the n
 
 ### Restoration times
 
-The map colors each load by how long it is out. Two dropdowns under it choose all outages, with "Reliability metric: SAIDI", SAIFI, CAIDI or MAIFI_E, or one outage of a record, whose failed components are red. Up to 20 values take the map's own twenty colors from the lowest up, more take its viridis scale, and a load never out is gray. On the Existing circuit tab a load's time is its actual time out. On the Upgraded circuit tab it is weighted, its time out when the outage happens there times how often it still happens, so it is not a time a customer sees when the outage happens less often. A time reads with how the load comes back, "until repair", "until switched on" or "5 min or less", or as "Fed 10.5 h by generator, until repair".
+The map colors each load by how long it is out. Two dropdowns under it choose all outages, with "Reliability metric: SAIDI", SAIFI, CAIDI or MAIFI_E, or one outage of a record, whose failed components are red. Up to 20 values take the map's own twenty colors from the lowest up, more take its viridis scale, and a load never out is gray. On the Existing circuit tab a load's time is its actual time out. On the Upgraded circuit tab it is weighted, its time out when the outage happens there times how often it still happens, so it is not a time a customer sees when the outage happens less often. A time reads with how the load comes back, "until repair", "until switched on" or "5 min or less", or as "Fed 10.5 h by generator, until repair", "by island" for a load an island carries.
 
 For one outage a table under the dropdowns gives its total customer outage time, its sustained customer-minutes, with a word after it.
 
@@ -403,13 +443,27 @@ A pie splits the up-front costs under their total by type, a part's type being t
 
 ### Raw Input and Output Files
 
-This is omf's list of the run's files, the results tables as CSV files, the logs and, on an OpenDSS circuit, `upgraded_circuit.dss`. `log_greedy_upgrades_search.csv` holds every option of every step of the search with its verdict, and `generator_survival_curves.csv` each generator's survival curve. A run that finishes without an error deletes its directory `runtime`, unless `KEEP_RUNTIME_FILE_DIRECTORY` is `True` at the top of `outageResilience.py`.
+This is omf's list of the run's files, the results tables as CSV files, the logs and, on an OpenDSS circuit, `upgraded_circuit.dss`. `log_greedy_upgrades_search.csv` holds every option of every step of the search with its verdict, and `generator_survival_curves.csv` each generator's survival curve. With islands `island_loads.csv` gives each load of an island, whether it is critical and carried, its hours without power a year on both circuits and the hours a year it is carried.
+
+A run on an outage record also writes its results date by date, each on the existing circuit and on the upgraded circuit. An interruption counts in the year and month it starts, and rates are per customer.
+
+| file | what it holds |
+| --- | --- |
+| `existing_vs_upgraded_indices_by_year.csv` | SAIDI, SAIFI, CAIDI, ASAI and MAIFI_E of each calendar year of the record. ASAI splits a sustained interruption at January 1. |
+| `existing_vs_upgraded_customer_minutes_by_month.csv` | The customer-minutes of each month with an outage, momentary interruptions included. |
+| `existing_vs_upgraded_loads_by_outage.csv` | The loads each outage interrupts, their count, customer-minutes and average minutes, and the loads a generator or an island carries in it. A load an earlier overlapping outage already has out is that outage's. |
+| `existing_vs_upgraded_caidi_by_load_category.csv` | CAIDI of the critical and the noncritical loads, in an island and outside, with islands or critical loads alone. |
+| `existing_vs_upgraded_interruptions.csv` | Every stretch of every load's interruptions, `out`, `takeover` for the 10 seconds a generator or an island takes to start, `fed` while it carries the load, the one kind with power, and `ran_out` once its cover is over. |
+
+A run that finishes without an error deletes its directory `runtime`, unless `KEEP_RUNTIME_FILE_DIRECTORY` is `True` at the top of `outageResilience.py`.
 
 ## How Outages Are Simulated
 
 Outages whose times overlap are one outage, so no load is counted twice. Line work and animal guards prevent their effectiveness share of the outages they address. Undergrounding takes every failure of its spans away. Hardening addresses equipment and wind, ice and heat, covered conductor vegetation and wildlife, trimming vegetation and animal guards their transformer's wildlife failures. Only undergrounding addresses lightning. In a record an addressed outage keeps 1 minus the share of its weight, under failure rates its rate falls by the share, and kinds on one span combine, so covered conductor and trimming leave 0.5 x 0.75 = 37.5% of a tree outage.
 
 A backup generator carries all of its load after a 10-second takeover, NFPA 110's Type 10, priced as a momentary interruption, until power returns or its day of fuel runs out. A port of REopt.jl's `simulate_outage` runs it in 15-minute steps. Its fuel is gal/h = 0.066 x kW output + idle burn per rated kW x rated kW, the idle burn per rated kW 0.01375 at 20 kW, 0.0085 at 100 kW, 0.00455 at 500 kW and 0.00405 at 1000 kW, interpolated on the logarithm of the rating. The constants are fitted to the diesel fuel-consumption chart that generator rental and fuel suppliers publish, within 5%.
+
+An island acts for the loads it carries that an outage interrupts for longer than the Momentary Threshold. They are out for the same 10-second takeover, and the island then carries them until power returns or its hours run out, counted from the outage's start by the hour it starts in. An outage without a start time tries 24 start hours spread over the year. An island never fails to start or while running. It gives no cover in an outage with a failed component inside it, and a fault of its boundary is outside it. Outages that interrupt the island's loads and overlap, or start just as one ends, share the hours of the first, since the island has no time to recharge or refuel between them, even where switching brings its loads back in between, and any gap starts new hours. An island changes no protection and no switching.
 
 ## Protection Rules
 
@@ -472,6 +526,7 @@ The search starts from the circuit with the custom user upgrades in. Its first s
 - Each tie's capacity is tested alone, and generated ties are placed by straight map distances.
 - Line work prevents the same share on every outage, and the evidence is thin for hardening against wind, ice and heat, covered conductor against wildlife and the temporary-fault shares.
 - The damage functions are survey averages with national characteristics.
+- An island's hours are taken as given, and it carries its loads on nothing but them.
 - On iowa240 the default run takes about 5 seconds and the bundled failure rates about 30 minutes, while IEEE 8500 with failure rates needs more than 12 GB of memory.
 
 ## Related Models

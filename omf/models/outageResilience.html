@@ -1005,6 +1005,8 @@
 			// its arc to the label (pieLabels). Each label is an annotation of the layout whose arrow, with no head, is the leader
 			// line, set from the figure's own px, as the pie's domain is.
 			document.getElementById('upfrontTitle').textContent = 'Total up-front cost: ' + money(upgradedRow ? upgradedRow.upfront_cost : 0);
+			// Circuit upgrades without a slice are islands alone, which cost nothing here.
+			var noSlices = upgradedRow ? 'No up-front costs' : 'No circuit upgrades';
 			var slices = out['upfrontBreakdown'], pieCommon = {type: 'pie', sort: false, direction: 'clockwise', rotation: 90};
 			if (slices.length) {
 				var pieDiv = document.getElementById('upfrontPie'), labels = pieLabels(slices, pieDiv.clientWidth, pieDiv.clientHeight);
@@ -1013,7 +1015,7 @@
 						marker: {line: {color: 'white', width: 2}}, domain: labels.domain}, pieCommon)],
 					{showlegend: false, font: {size: 14}, margin: {t: 0, b: 0, l: 0, r: 0}, annotations: labels.annotations}, {displaylogo: false, displayModeBar: false});
 			} else {
-				Plotly.newPlot('upfrontPie', [Object.assign({labels: ['No circuit upgrades'], values: [1], text: ['No circuit upgrades'], textinfo: 'text', marker: {colors: ['#d9d9d9']},
+				Plotly.newPlot('upfrontPie', [Object.assign({labels: [noSlices], values: [1], text: [noSlices], textinfo: 'text', marker: {colors: ['#d9d9d9']},
 					textposition: 'inside', insidetextfont: {color: '#444'}, hoverinfo: 'none'}, pieCommon)], {showlegend: false, font: {size: 14}, margin: {t: 40, b: 40, l: 40, r: 40}},
 					{displaylogo: false, displayModeBar: false});
 			}
