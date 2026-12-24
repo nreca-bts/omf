@@ -238,7 +238,7 @@ INPUTS = [
 		f'Where the outages come from, an outage record ({DEFAULT_OUTAGES}) or failure rates by component type ({DEFAULT_RATES}). A run uses one of them, never both. For example, a utility\'s own outage record shows where its circuit fails, where failure rates are national averages.',
 		choices=[('outages', f'Upload {DEFAULT_OUTAGES} file'), ('rates', f'Upload {DEFAULT_RATES} file')]),
 	_input('outages', 'file', DEFAULT_OUTAGES, SECTIONS[1], 'Outages File',
-		'The outage record, one row per failed component, with the columns outage_id, component_name, component_type, outage_start, outage_end and cause. Leave out the outages of major event days and storms, which the model is not meant for. For example, the bundled file holds 4 outages on iowa240 over 2024 and 2025 and shows most of what the model does.',
+		'The outage record, one row per failed component, with the columns outage_id, cause, outage_start, outage_end, component_name and component_type. Leave out the outages of major event days and storms, which the model is not meant for. For example, the bundled file holds 4 outages on iowa240 over 2024 and 2025 and shows most of what the model does.',
 		showWhen=OUTAGE_FILE),
 	_input('failureRates', 'file', DEFAULT_RATES, SECTIONS[1], 'Failure Rates File',
 		'Failure rates, one row per component type, line part and cause, with the columns component_type, line_part, cause, failures_per_year, per, repair_hours_mean, repair_hours_sd and share_of_failures_cleared_by_reclosing. Every element of a row\'s type and part fails at the row\'s rate. For example, the bundled file holds typical values for a US distribution system split by cause, with rows of their own for a substation transformer and a voltage regulator.',
@@ -1008,6 +1008,7 @@ TABLE_MIN_CREDIT = 0.005
 # 0, so the Outage log of each tab and the Outage timeline section's tables count the same outages. Its two yearly costs
 # there, customer_cost_per_year and utility_cost_per_year (yearlyOutageCost), are its times a year times its cost, both
 # before this rounding, so a row whose times a year read 0.0 can carry a small yearly cost.
+# The file's times are in seconds instead, to SECONDS_DECIMALS.
 OUTAGE_ROW_DECIMALS = 4
 # The Cost reduction by upgrade table by outage, with a record and with failure rates alike (avoidedCostTable), and
 # its columns. An outage's failed components are a list separated by spaces, and its cause codes and its failed components'
@@ -1022,17 +1023,23 @@ PROTECTION_ZONES_FILE = 'existing_vs_upgraded_protection_zones.csv'
 GENERATOR_SURVIVAL_FILE = 'generator_survival_curves.csv'
 # The loads of the islands, a row each (islandLoadRows), which a run without islands does not write.
 ISLAND_LOADS_FILE = 'island_loads.csv'
-ISLAND_LOADS_COLUMNS = ('island_name', 'boundary_component_name', 'load_name', 'critical', 'carried', 'hours_without_power_per_year_existing', 'hours_without_power_per_year_upgraded',
-	'hours_carried_per_year')
+ISLAND_LOADS_COLUMNS = ('island_name', 'boundary_component_name', 'load_name', 'critical', 'carried', 'seconds_without_power_per_year_existing', 'seconds_without_power_per_year_upgraded',
+	'seconds_carried_per_year')
 # The results of a record of outages outage by outage and date by date (recordResults), which a run on failure rates does not
 # write, each on the existing circuit and on the upgraded circuit, every stretch of every load's interruptions, the
-# reliability indices of each calendar year, the customer-minutes of each month, the loads each outage interrupts, and with
+# reliability indices of each calendar year, the customer outage time of each month, the loads each outage interrupts, and with
 # islands or critical loads the CAIDI of each category of load.
 RECORD_INTERRUPTIONS_FILE = 'existing_vs_upgraded_interruptions.csv'
 RECORD_YEARS_FILE = 'existing_vs_upgraded_indices_by_year.csv'
-RECORD_MONTHS_FILE = 'existing_vs_upgraded_customer_minutes_by_month.csv'
+RECORD_MONTHS_FILE = 'existing_vs_upgraded_customer_outage_time_by_month.csv'
 RECORD_LOADS_FILE = 'existing_vs_upgraded_loads_by_outage.csv'
 RECORD_CATEGORIES_FILE = 'existing_vs_upgraded_caidi_by_load_category.csv'
+# Every results file but the maps' gives a time someone is without power, or a time something lasts in an outage, in seconds
+# to this many decimals (_seconds), in a column with seconds in its name. SAIDI and CAIDI stay in minutes, IEEE 1366's unit.
+SECONDS_DECIMALS = 3
+# The columns that say what an outage is, in the order every results file has them before its other columns
+# (_outageColumnsFirst). In the file of the reductions by upgrade the upgrade's columns come before them.
+OUTAGE_FILE_COLUMNS = ('outage_id', 'cause', 'start', 'end', 'duration_seconds', 'element', 'component_type')
 # The reliability indices of each group of loads in all years and, with a record of outages, in each calendar year
 # (reliabilityGroups), which a run without islands or critical loads does not write.
 LOAD_GROUPS_FILE = 'existing_vs_upgraded_indices_by_load_group.csv'
@@ -3303,7 +3310,7 @@ class OutageSet:
 			columns=['outage_id', 'source', 'element', 'component_type', 'cause', 'category', 'start', 'minutes', 'outages_per_year', 'condition'])
 
 
-OUTAGE_COLUMNS = ('outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause')
+OUTAGE_COLUMNS = ('outage_id', 'cause', 'outage_start', 'outage_end', 'component_name', 'component_type')
 RATE_COLUMNS = ('component_type', 'line_part', 'cause', 'failures_per_year', 'per', 'repair_hours_mean', 'repair_hours_sd',
 	'share_of_failures_cleared_by_reclosing')
 # input_failureRates.csv's line_part says which elements of the row's type fail at its rate. backbone is the elements of the
@@ -3341,7 +3348,7 @@ class HistoryRecord(OutageSource):
 		byId = collections.OrderedDict()
 		for row in rows:
 			where = f'{label}, line {row["_line"]}'
-			for column in ('outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause'):
+			for column in OUTAGE_COLUMNS:
 				if not row[column]:
 					raise Exception(f'{where}: {column} is required.')
 			# A load cut off from the source is not among the Feeder's loads (Feeder._orient), so it is found by its name.
@@ -7522,7 +7529,7 @@ class BackupSimulator:
 		''' The survival sweep of one system, after REopt's simulate_outages: hours survived from each start hour (looking
 		SURVIVAL_HORIZON_HOURS ahead), and the share of start hours that survive each outage length. Also the feasibility
 		bounds MicrogridUP checks: the load's peak against the generator's rating, and the tank against the load's average
-		demand. '''
+		demand. Its times are in rounded hours for the page and in seconds for the results file (GENERATOR_SURVIVAL_FILE). '''
 		feeder = self.feeder
 		loads = sorted(loads)
 		# The peak and average the system must carry: all of its load's demand.
@@ -7540,7 +7547,10 @@ class BackupSimulator:
 			'fuel_hours_at_average_load': round(system.fuelGal / burn, 1) if burn > 0 else None,
 			'survival_hours_min': round(min(survived), 2), 'survival_hours_mean': round(float(np.mean(survived)), 2), 'survival_hours_max': round(max(survived), 2),
 			'horizon_hours': SURVIVAL_HORIZON_HOURS, 'durations': durations, 'survival_probability': [round(float(np.mean([h >= d for h in survived])), 4) for d in durations],
-			'notes': ' '.join(notes)}
+			'notes': ' '.join(notes),
+			'seconds': {'fuel_hours_at_average_load': ('fuel_seconds_at_average_load', _seconds(system.fuelGal / burn * 60.0) if burn > 0 else None),
+				'horizon_hours': ('horizon_seconds', _seconds(SURVIVAL_HORIZON_HOURS * 60.0)), **{f'survival_hours_{name}': (f'survival_seconds_{name}', _seconds(hours * 60.0))
+				for name, hours in (('min', min(survived)), ('mean', np.mean(survived)), ('max', max(survived)))}}}
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -9352,8 +9362,42 @@ def optionSize(option):
 		return None, ''
 	return round(sum(m.quantity() for m in parts), 2), units.pop()
 
+def _seconds(minutes):
+	''' Minutes in seconds, as the results files give every time (SECONDS_DECIMALS). '''
+	return round(float(minutes) * 60.0, SECONDS_DECIMALS)
+
+def _inSeconds(row, times):
+	''' A results file's row from a row of the page's data, where each column of times, {column: (its name in the file, its
+	seconds)}, takes that name and that value in its place. '''
+	return dict(times.get(column, (column, value)) for column, value in row.items())
+
+def _outageColumnsFirst(frame):
+	''' A results file's DataFrame with its columns of OUTAGE_FILE_COLUMNS first, in that order, and then the others as they are. '''
+	return frame[[column for column in OUTAGE_FILE_COLUMNS if column in frame] + [column for column in frame if column not in OUTAGE_FILE_COLUMNS]]
+
+def _summaryFileRow(row, result):
+	''' A row of existing_vs_upgraded_summary.csv from a Result and its row of the page's data (_summaryRow), its times in seconds. '''
+	t = result.totals
+	return _inSeconds(row, {'customer_minutes': ('customer_outage_seconds', _seconds(t['customer_minutes'])),
+		**{f'customer_hours_{name}': (f'customer_seconds_{name}', _seconds(t[f'customer_hours_{name}'] * 60.0)) for name in ('of_loads_with_generators', 'of_loads_with_generators_avoided')}})
+
+def outageFileRow(feeder, row, outage, result, exact):
+	''' A row of existing_vs_upgraded_outages.csv, an outage on a Result's circuit, from the outage's row of the page's data
+	(work's outageRows) and its unrounded results there (exact, a row of Result.outageRows). It has the outage's end too,
+	blank like its start for an outage that may happen at any time. '''
+	values = row['results'][result.name]
+	# The page's data name the loads with a generator that are out, and the extent has their unrounded minutes.
+	shown = values['minutes_of_loads_with_generators']
+	generatorOut = {feeder.label(load): _seconds(minutes) for load, minutes in sorted(result.extent[outage.id].items()) if feeder.label(load) in shown} if shown else {}
+	return {**_inSeconds({key: value for key, value in row.items() if key != 'results'}, {'minutes': ('duration_seconds', _seconds(outage.minutes))}),
+		'end': '' if outage.end is None else str(outage.end), 'circuit': result.name,
+		**_inSeconds(values, {'customer_minutes': ('customer_outage_seconds', _seconds(exact['customer_minutes'])),
+			'customer_hours_of_loads_with_generators': ('customer_seconds_of_loads_with_generators', _seconds(exact['customer_hours_of_loads_with_generators'] * 60.0)),
+			'minutes_of_loads_with_generators': ('seconds_of_loads_with_generators', json.dumps(generatorOut))})}
+
 def _summaryRow(result):
-	''' Make one row of existing_vs_upgraded_summary.csv, for the existing circuit or the upgraded circuit. '''
+	''' Make the summary's row in the page's data, for the existing circuit or the upgraded circuit, which existing_vs_upgraded_summary.csv
+	gives with its times in seconds (_summaryFileRow). '''
 	t = result.totals
 	row = {'circuit': result.name, 'description': result.portfolio.description}
 	# The two buckets and their parts: the customers' cost (of sustained and of momentary interruptions) and the utility's
@@ -9846,25 +9890,26 @@ def generatorLoadsTable(feeder, customers, options, backups, existingResult, upg
 		'fuel_gal': round(sum(r['fuel_gal'] for r in rows), 2), 'hours_upgraded': round(upgraded.totals['customer_hours_of_loads_with_generators'], 2)}
 	return rows, total
 
-def islandLoadRows(feeder, islands, critical, existingResult, upgradedResult):
-	''' The loads of the islands (ISLAND_LOADS_COLUMNS), a row each in the order of the islands file, with their island, its
+def islandLoadRows(feeder, islands, critical, existingResult, upgradedResult, inSeconds=False):
+	''' The loads of the islands, a row each in the order of the islands file, with their island, its
 	boundary, whether each is critical and whether the island carries it, its hours without power a year on the existing
 	circuit and on the upgraded circuit (momentary interruptions included, weighted by how often each outage happens) and the
-	hours a year the island carries it. A load that has a generator of its own too counts what either carries. The Results
-	need their details. '''
+	hours a year the island carries it. A load that has a generator of its own too counts what either carries. The page's
+	data have the times in hours, and the file (ISLAND_LOADS_COLUMNS) has them in seconds (inSeconds). The Results need their
+	details. '''
 	carriedMinutes = collections.Counter()
 	for outageId, loads in upgradedResult.fed.items():
 		for load, (fed, _, _) in loads.items():
 			carriedMinutes[load] += upgradedResult.outageRows.at[outageId, 'weight'] * fed
-	hours = lambda minutes: round(float(minutes) / 60.0, 4)
+	unit, time = ('seconds', _seconds) if inSeconds else ('hours', lambda minutes: round(float(minutes) / 60.0, 4))
 	rows = []
 	for option in islands:
 		for m in option.upgrades:
 			for load in m.loads:
 				isCarried = load in m.served
 				rows.append({'island_name': m.name, 'boundary_component_name': feeder.label(m.component), 'load_name': feeder.label(load), 'critical': 'yes' if load in critical else 'no',
-					'carried': 'yes' if isCarried else 'no', 'hours_without_power_per_year_existing': hours(existingResult.loadMinutesAll.get(load, 0.0)),
-					'hours_without_power_per_year_upgraded': hours(upgradedResult.loadMinutesAll.get(load, 0.0)), 'hours_carried_per_year': hours(carriedMinutes[load]) if isCarried else 0.0})
+					'carried': 'yes' if isCarried else 'no', f'{unit}_without_power_per_year_existing': time(existingResult.loadMinutesAll.get(load, 0.0)),
+					f'{unit}_without_power_per_year_upgraded': time(upgradedResult.loadMinutesAll.get(load, 0.0)), f'{unit}_carried_per_year': time(carriedMinutes[load]) if isCarried else 0.0})
 	return rows
 
 # The kinds of a load's stretches in RECORD_INTERRUPTIONS_FILE, by their names in the code (Evaluator._carried).
@@ -9990,15 +10035,16 @@ def recordResults(feeder, customers, outages, source, existingResult, upgradedRe
 				return {'caidi': _caidiOf(sustained), 'sustained_interruptions': _to9(sustained['count'].sum())}
 			return make
 		categories = [{'category': name, 'loads': len(loads), **each(categoryOf(loads))} for name, loads in members.items()]
-	# The files, a row for each circuit, named as existing_vs_upgraded_outages.csv names the circuits.
+	# The files, a row for each circuit, named as existing_vs_upgraded_outages.csv names the circuits, with their times in seconds.
 	def frame(rows, keys, values):
 		return pd.DataFrame([{'circuit': circuits[circuit].name, **{key: row[key] for key in keys}, **values(row[circuit])} for circuit in tables for row in rows])
 	files = {
-		RECORD_INTERRUPTIONS_FILE: pd.concat([table.drop(columns=['load', 'customers']).assign(minutes=table['minutes'].round(6)).assign(circuit=circuits[circuit].name)
-			for circuit, table in tables.items()])[['circuit', 'outage_id', 'load_name', 'start', 'end', 'minutes', 'kind', 'times_in_record']],
+		RECORD_INTERRUPTIONS_FILE: _outageColumnsFirst(pd.concat([table.assign(duration_seconds=table['minutes'].map(_seconds), circuit=circuits[circuit].name)
+			for circuit, table in tables.items()])[['circuit', 'outage_id', 'load_name', 'start', 'end', 'duration_seconds', 'kind', 'times_in_record']]),
 		RECORD_YEARS_FILE: frame(yearRows, ('year', 'outages'), dict),
-		RECORD_MONTHS_FILE: frame(monthRows, ('month',), lambda minutes: {'customer_minutes': minutes}),
-		RECORD_LOADS_FILE: frame(outageRows, ('outage_id', 'start', 'end'), lambda row: {**row, 'loads': ' '.join(row['loads']), 'carried_loads': ' '.join(row['carried_loads'])})}
+		RECORD_MONTHS_FILE: frame(monthRows, ('month',), lambda minutes: {'customer_outage_seconds': _seconds(minutes)}),
+		RECORD_LOADS_FILE: _outageColumnsFirst(frame(outageRows, ('outage_id', 'start', 'end'), lambda row: _inSeconds({**row, 'loads': ' '.join(row['loads']), 'carried_loads': ' '.join(row['carried_loads'])},
+			{'customer_minutes': ('customer_outage_seconds', _seconds(row['customer_minutes'])), 'average_minutes': ('average_seconds', _seconds(row['average_minutes']))})))}
 	if categories is not None:
 		files[RECORD_CATEGORIES_FILE] = frame(categories, ('category', 'loads'), dict)
 	return {'years': yearRows, 'months': monthRows, 'outages': outageRows, 'categories': categories}, files
@@ -12044,17 +12090,18 @@ def work(modelDir, inputDict):
 		return {key: round(result.totals[total], 2) for key, total in parts.items()}
 	def metricsOf(result):
 		return None if result is None else {key: result.totals[key] for key in RELIABILITY_KEYS}
-	survivalRows = [{**{k: v for k, v in b.items() if k not in ('durations', 'survival_probability')}, 'outage_hours': hours, 'survival_probability': share}
+	survivalRows = [{**_inSeconds({k: v for k, v in b.items() if k not in ('durations', 'survival_probability', 'seconds')}, b['seconds']), 'duration_seconds': _seconds(hours * 60.0), 'survival_probability': share}
 		for b in backups for hours, share in zip(b['durations'], b['survival_probability'])]
 	# The results files are written here, and the class log, the methods log, the warnings log and, on an OpenDSS circuit, the
 	# upgraded circuit file elsewhere in the run. The outages table has a row per outage and reported portfolio, and the greedy search's log
-	# every option of every step (the first step is every option on top of the custom user upgrades).
-	outagesByPortfolio = [{**{k: v for k, v in row.items() if k != 'results'}, 'circuit': name, **{k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in values.items()}}
-		for row in outageRows for name, values in row['results'].items()]
-	files = {'existing_vs_upgraded_summary.csv': pd.DataFrame(summary), AVOIDED_COST_FILE: pd.DataFrame(avoidedRows, columns=list(AVOIDED_COST_COLUMNS)), 'table_bill_of_materials.csv': pd.DataFrame(upgradeRows),
-		GREEDY_LOG_FILE: pd.DataFrame(greedy.log, columns=list(GreedySearch.LOG_COLUMNS)), 'existing_vs_upgraded_outages.csv': pd.DataFrame(outagesByPortfolio),
+	# every option of every step (the first step is every option on top of the custom user upgrades). The files have their
+	# times in seconds and their outage columns in one order (OUTAGE_FILE_COLUMNS), where the page's data keep minutes.
+	outagesByPortfolio = [outageFileRow(feeder, row, outage, result, byResult[result.name][outage.id]) for row, outage in zip(outageRows, outages) for result in allResults]
+	files = {'existing_vs_upgraded_summary.csv': pd.DataFrame([_summaryFileRow(row, result) for row, result in zip(summary, allResults)]), AVOIDED_COST_FILE: pd.DataFrame(avoidedRows, columns=list(AVOIDED_COST_COLUMNS)), 'table_bill_of_materials.csv': pd.DataFrame(upgradeRows),
+		GREEDY_LOG_FILE: pd.DataFrame(greedy.log, columns=list(GreedySearch.LOG_COLUMNS)), 'existing_vs_upgraded_outages.csv': _outageColumnsFirst(pd.DataFrame(outagesByPortfolio)),
 		PROTECTION_ZONES_FILE: zoneTable, GENERATOR_SURVIVAL_FILE: pd.DataFrame(survivalRows),
-		'existing_interruptions.csv': existingResult.interruptions.assign(load=existingResult.interruptions['load'].map(feeder.label))}
+		'existing_interruptions.csv': _outageColumnsFirst(existingResult.interruptions.assign(load=existingResult.interruptions['load'].map(feeder.label), minutes=existingResult.interruptions['minutes'].map(_seconds))
+			.rename(columns={'minutes': 'duration_seconds'}))}
 	# A record of outages has its results by year, month, outage and load too, and the islands have their loads.
 	byRecord = None
 	if p['outageSource'] == 'outages':
@@ -12066,7 +12113,7 @@ def work(modelDir, inputDict):
 		files[LOAD_GROUPS_FILE] = pd.DataFrame(loadGroupRows(groupRows, {circuit: result.name for circuit, result in (('existing', existingResult), ('upgraded', upgradedResult)) if result is not None}))
 	islandRows = islandLoadRows(feeder, islands, critical, existingResult, upgradedResult) if islands else []
 	if islands:
-		files[ISLAND_LOADS_FILE] = pd.DataFrame(islandRows, columns=list(ISLAND_LOADS_COLUMNS))
+		files[ISLAND_LOADS_FILE] = pd.DataFrame(islandLoadRows(feeder, islands, critical, existingResult, upgradedResult, inSeconds=True), columns=list(ISLAND_LOADS_COLUMNS))
 	for name, frame in files.items():
 		frame.to_csv(Path(modelDir, name), index=False)
 	# The three maps, each with an Existing circuit and an Upgraded circuit tab, drawn from one map page in the runtime directory, on an OpenDSS circuit from
@@ -12121,7 +12168,7 @@ def work(modelDir, inputDict):
 		'reliabilityGroups': groupRows,
 		# The New backup generators section's table of the generator-supported loads (generatorLoadsTable).
 		'generatorLoads': {'rows': generatorRows, 'total': generatorTotal},
-		# The loads of the islands, as ISLAND_LOADS_FILE has them, [] without islands.
+		# The loads of the islands, as ISLAND_LOADS_FILE has them but with their times in hours, [] without islands.
 		'islandLoads': islandRows,
 		# A record's results by calendar year, month, outage and category of load (recordResults), None with failure rates.
 		'recordResults': byRecord,
@@ -12133,8 +12180,8 @@ def work(modelDir, inputDict):
 		'summary': summary,
 		'upgradedName': upgradedResult.name if upgradedResult is not None else None,
 		'upgrades': upgradeRows,
-		# Every outage with its results on each circuit, as existing_vs_upgraded_outages.csv has them, and its end as its start
-		# is given and its length in words, which the Outage log shows and the file leaves out.
+		# Every outage with its results on each circuit, as existing_vs_upgraded_outages.csv has them but with its times in
+		# minutes, its end as its start is given, and its length in words, which the Outage log shows.
 		'outages': [{**row, 'duration': timeWords(outage.minutes), 'end': '' if outage.end is None else str(outage.end)} for row, outage in zip(outageRows, outages)],
 		# The words the page gives a cause code (the causes of the Outage log and of the outage timeline's legend).
 		'causeWords': CAUSE_WORDS,

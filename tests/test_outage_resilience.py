@@ -104,7 +104,8 @@ def _writeTestData():
     folder.mkdir(parents=True, exist_ok=True)
     tree = dssConvert.omdToTree(str(Path(omf.omfDir, 'static', 'publicFeeders', model.DEFAULT_FEEDER + '.omd')))
     feeder = model.Feeder(tree)
-    # iowa-240-thirteen-outages-2023-2025.csv, the test record, by date, one row per failed component.
+    # iowa-240-thirteen-outages-2023-2025.csv, the test record, by date, one row per failed component. The files have the columns in the order of OUTAGE_COLUMNS.
+    columns = ['outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause']
     pd.DataFrame([[1, 'l_3038_3039', 'overhead_line', '2023-03-14 05:16:00', '2023-03-14 10:11:43', 'vegetation'],
         [2, 'l_1005_1006', 'overhead_line', '2023-03-27 20:36:00', '2023-03-27 23:15:16', 'vehicle'],
         [3, 't_3052', 'service_transformer', '2023-04-11 03:26:00', '2023-04-11 05:13:59', 'wildlife'],
@@ -118,7 +119,7 @@ def _writeTestData():
         [10, 'l_3030_3035', 'overhead_line', '2025-04-28 17:55:00', '2025-04-28 19:33:41', 'vegetation'],
         [11, 't_3132', 'service_transformer', '2025-10-12 03:23:00', '2025-10-12 04:57:48', 'wildlife'],
         [12, 'l_2024_2025', 'underground_line', '2025-11-09 15:57:00', '2025-11-09 22:15:53', 'equipment'],
-        [13, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 11:44:43', 'lightning']], columns=list(model.OUTAGE_COLUMNS)).to_csv(bundledFile(model.TEST_OUTAGES), index=False)
+        [13, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 11:44:43', 'lightning']], columns=columns)[list(model.OUTAGE_COLUMNS)].to_csv(bundledFile(model.TEST_OUTAGES), index=False)
     # iowa-240-four-outages-2024-2025.csv, the default, is a small example on which the search shows most of what it does. It holds four of the test
     # record's outages (its 1, 12, 8 and 13), renumbered by date, its 1 and 12 moved into 2024 so that the record covers two
     # calendar years (each outage counts 1/2 a year), and outage 4 ends 30 minutes after the record's 13 so that a generator
@@ -127,7 +128,7 @@ def _writeTestData():
         [2, 'l_2024_2025', 'underground_line', '2024-11-09 15:57:00', '2024-11-09 22:15:53', 'equipment'],
         [3, 'l_2026_2027', 'overhead_line', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'wind_ice_heat'],
         [3, 'l_2027_2032', 'overhead_line', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'wind_ice_heat'],
-        [4, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'lightning']], columns=list(model.OUTAGE_COLUMNS)).to_csv(bundledFile(model.DEFAULT_OUTAGES), index=False)
+        [4, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'lightning']], columns=columns)[list(model.OUTAGE_COLUMNS)].to_csv(bundledFile(model.DEFAULT_OUTAGES), index=False)
     # iowa-240-water-well-customer.csv has every column and one row, which gives load_2029 its own value of lost load and a description, so that
     # the default run proposes a generator there and a user sees the New backup generators section filled. Every other load takes
     # the class its phases give. The load is a water well pumping station. Its 226 kWh a day, at EPA's 1,800 kWh a million
@@ -908,7 +909,7 @@ def _testCommandRun(workDir):
             span['linecode'], load['kw'] = 'other', '77'
         tree = [{'!CMD': 'clear'}] + tree[:at] + cable + tree[at:] + [{**tree[at], 'object': 'line.l_cable', 'bus1': 'b1', 'bus2': 'b5', 'linecode': 'ug_3p'}, tie] + ([
             {'!CMD': 'disable', 'object': 'line.tie_own'}, {'!CMD': 'edit', 'object': 'line.l_in', 'linecode': 'oh_3p'}, {'!CMD': 'edit', 'object': 'load.load_deep', 'kw': '10'}] if later else [])
-        loc = _prepared(f' with {name}', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+        loc = _prepared(f' with {name}', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
             model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,underground,b2,b3,\n'})
         os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
         dss = workDir / 'commandrun.dss'
@@ -938,7 +939,7 @@ def _testSourceVoltage():
     # Without a basekv, or below a transformer that gives no voltages, the circuit gives none.
     _raises('W: the circuit gives no voltage at bus b3', read(drop=('basekv',)).kvLineToNeutral, 'b3', 'W')
     _raises('W: the circuit gives no voltage at bus low', read({'!CMD': 'new', 'object': 'transformer.t1', 'phases': '3', 'buses': '[b4 low]'}).kvLineToNeutral, 'low', 'W')
-    loc = _prepared(' on SMART-DS P1U', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,transformer.tr(r:p1udt1425-p1udt1425lv),service_transformer,2023-04-05 10:00,2023-04-05 14:00,equipment\n'}, 'SMART-DS P1U 84 Bus')
+    loc = _prepared(' on SMART-DS P1U', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-04-05 10:00,2023-04-05 14:00,transformer.tr(r:p1udt1425-p1udt1425lv),service_transformer\n'}, 'SMART-DS P1U 84 Bus')
     data = _run(loc, {'feederName1': 'SMART-DS P1U 84 Bus'}, cleared=('customers', 'customUserUpgrades'))
     assert data['reliabilityMetrics']['existing']['saidi'] > 0 and data['expectedCosts']['existing']['materials'] == 2400
     shutil.rmtree(loc, ignore_errors=True)
@@ -950,7 +951,7 @@ def _testSourceRun(workDir):
 	and its log names the source it took. The voltage bases leave out the unconnected source's, whose bus is not reported. '''
     results = {}
     for name, sources in (('own', [{'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '12.47', 'bus1': 'src.1.2.3'}]), ('other', [{'!CMD': 'new', 'object': 'vsource.sub', 'basekv': '12.47', 'bus1': 'src.1.2.3'}])):
-        loc = _prepared(f' with its {name} source', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+        loc = _prepared(f' with its {name} source', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
             model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
         os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
         tie = {**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}
@@ -1895,6 +1896,10 @@ def _testOutages(feeder, workDir):
         recorded = pd.read_csv(bundledFile(fileName), dtype=str).drop_duplicates('outage_id').set_index('outage_id')['outage_end']
         assert [str(e.end) for e in outages] == [recorded[e.id] for e in outages], (fileName, [(e.id, str(e.end), recorded[e.id]) for e in outages if str(e.end) != recorded[e.id]])
     assert model.outageTableRows(feeder, outages[-1])[0] == [['lightning', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'l_2003_2004', 'overhead_line']], model.outageTableRows(feeder, outages[-1])[0]
+    # A record reads the same with its columns in any order, the order of the files made before OUTAGE_COLUMNS had the cause second among them.
+    pd.read_csv(bundledFile(model.TEST_OUTAGES), dtype=str)[['outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause']].to_csv(workDir / 'outages_reordered.csv', index=False)
+    reordered = model.HistoryRecord(workDir / 'outages_reordered.csv').outages(feeder, [])
+    assert [vars(e) for e in reordered] == [vars(e) for e in model.HistoryRecord(bundledFile(model.TEST_OUTAGES)).outages(feeder, [])]
     # Every rule, on small records.
     def recordRows(rows, warnings=None, source=None, circuit=None):
         pd.DataFrame([{**dict.fromkeys(model.OUTAGE_COLUMNS, ''), **row} for row in rows], columns=list(model.OUTAGE_COLUMNS)).to_csv(workDir / 'outages_test.csv', index=False)
@@ -5980,6 +5985,7 @@ def _testDefaultModelUpgradeRuns():
     firstOutage = next(e for e in outData['outages'] if e['outage_id'] == '1')['results']['Existing circuit']
     assert firstOutage['weight'] == 0.3333 and abs(firstOutage['customer_cost_per_year'] - firstOutage['customer_cost'] / 3) < 0.01, firstOutage
     assert pd.read_csv(pJoin(modelLoc, 'existing_vs_upgraded_outages.csv'), nrows=0).columns.tolist()[-3:] == ['customer_cost_per_year', 'utility_cost_per_year', 'loads_out']
+    _timesInSeconds(modelLoc, outData)
     assert notes['equipmentUpgraded'] == ['A new tie\'s length is 1.3 times the straight map distance between its two buses, because new tie lines are constructed along roads.']
     assert notes['equipmentExisting'][0].startswith('The model assumes a fuse cutout on the primary of every service transformer') and 'There are 194 in this circuit.' in notes['equipmentExisting'][0]
     assert any(line.startswith('Protection zones: every table, the log and the Upgraded circuit tab of the protection zones map name the zones of the upgraded circuit') for line in outMethods)
@@ -6372,8 +6378,8 @@ def _testDefaultModelUpgradeRuns():
     # A GridLAB-D circuit: the co-op feeder with fuses, a record of three outages on two laterals, no candidate rows (the trim
     # and recloser stories of this run are generated options), and no customer file, since the bundled one names a load of
     # iowa240, so every load takes the class its phases give, all residential.
-    gldLoc = prepared(' on a GridLAB-D circuit', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,17106,overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\n'
-        'tree2,19501,overhead_line,2024-08-01 10:00,2024-08-01 13:00,vegetation\ngust,17106,overhead_line,2024-09-01 10:00,2024-09-01 10:02,wind_ice_heat\n',
+    gldLoc = prepared(' on a GridLAB-D circuit', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,vegetation,2024-05-01 10:00,2024-05-01 13:00,17106,overhead_line\n'
+        'tree2,vegetation,2024-08-01 10:00,2024-08-01 13:00,19501,overhead_line\ngust,wind_ice_heat,2024-09-01 10:00,2024-09-01 10:02,17106,overhead_line\n',
         model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n'}, 'Olin Barre Fault')
     gldData = run(gldLoc, {'feederName1': 'Olin Barre Fault'})
     gldMethods = _methods(gldLoc)
@@ -6569,7 +6575,7 @@ def _testUserRuns():
     # assumed breaker, written into the upgraded circuit file as a Relay like the others, which clears the tree outage on its
     # second span, and the fuse at l_1_9101 heads its feeder, so the blink at its head blows it and its load waits the
     # Manual Switching Time for a crew. The upgraded circuit file solves in OpenDSS.
-    singleLoc = prepared(' with single-phase feeders', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + TEST_USER_TIE, model.DEFAULT_OUTAGES: bundledFile(model.DEFAULT_OUTAGES).read_text() + '5,l_9001_9002,overhead_line,2025-06-01 10:00:00,2025-06-01 13:00:00,vegetation\n6,l_1_9101,overhead_line,2025-07-01 10:00:00,2025-07-01 10:02:00,wind_ice_heat\n'})
+    singleLoc = prepared(' with single-phase feeders', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + TEST_USER_TIE, model.DEFAULT_OUTAGES: bundledFile(model.DEFAULT_OUTAGES).read_text() + '5,vegetation,2025-06-01 10:00:00,2025-06-01 13:00:00,l_9001_9002,overhead_line\n6,wind_ice_heat,2025-07-01 10:00:00,2025-07-01 10:02:00,l_1_9101,overhead_line\n'})
     omdPath = Path(singleLoc, model.DEFAULT_FEEDER + '.omd')
     omd = json.loads(omdPath.read_text())
     bus1 = next(ob for ob in omd['tree'].values() if ob.get('object') == 'bus' and ob.get('name') == 'bus1')
@@ -6593,8 +6599,8 @@ def _testUserRuns():
         'fault it clears blows it, a temporary one too, and its customers wait for a crew to replace it.') in list(_logged(singleLoc)['warning'])
     singleOutages = {e['outage_id']: e['results']['Existing circuit'] for e in singleData['outages']}
     assert (singleOutages['5']['device'], singleOutages['6']['device'], singleData['settings']['loads']) == ('l_1_9001', 'l_1_9101', 196)
-    singleOut = pd.read_csv(pJoin(singleLoc, 'existing_interruptions.csv'), dtype={'outage_id': str}).set_index(['outage_id', 'load'])['minutes']
-    assert (singleOut[('5', 'load_9002')], singleOut[('6', 'load_9101')]) == (180.0, 60.0) and len(singleOut.loc['5']) == len(singleOut.loc['6']) == 1
+    singleOut = pd.read_csv(pJoin(singleLoc, 'existing_interruptions.csv'), dtype={'outage_id': str}).set_index(['outage_id', 'load'])['duration_seconds']
+    assert (singleOut[('5', 'load_9002')], singleOut[('6', 'load_9101')]) == (10800.0, 3600.0) and len(singleOut.loc['5']) == len(singleOut.loc['6']) == 1
     upgradedCircuitLines = Path(singleLoc, model.UPGRADED_CIRCUIT_FILE).read_text().splitlines()
     assert any(line.startswith('new object=relay.or_l_1_9001 ') and 'monitoredobj=line.l_1_9001' in line for line in upgradedCircuitLines) and any(line.startswith('new object=fuse.f_9101 ') for line in upgradedCircuitLines)
     runner = model.PowerFlowExtent(model.Feeder(dssConvert.omdToTree(str(omdPath))), singleLoc)
@@ -6834,6 +6840,10 @@ def _testCombinedRuns():
     assert model.GENERATOR_NOTE in altNotes['avoidedCosts'] and altGeneratorRows and all(r['parts'][-1] == {'line': 'Generator disconnect'} for r in altGeneratorRows)
     survival = pd.read_csv(pJoin(altLoc, model.GENERATOR_SURVIVAL_FILE))
     assert len(survival) == len(altGenerators) * model.SURVIVAL_HORIZON_HOURS and set(survival['load']) == set(altGenerators)
+    # Its times are in seconds, each generator's outage lengths by the hour, and its runtime is the one the page shows in hours.
+    runtimes = {r['load']: r['runtime_hours'] for r in altData['generatorLoads']['rows']}
+    assert not any('hours' in column or 'minutes' in column for column in survival) and all(rows['duration_seconds'].tolist() == [3600 * h for h in range(1, model.SURVIVAL_HORIZON_HOURS + 1)]
+        and abs(rows['fuel_seconds_at_average_load'].iloc[0] / 3600 - runtimes[load]) < 0.051 for load, rows in survival.groupby('load'))
     # With a Budget the trials of the custom user upgrades are the search log's first rows, at step 0, and the search's steps
     # keep their numbers (item 195b). The defaults with Tie A, custom user upgrade 1, at $111,750 and Tie B, custom user
     # upgrade 2, at $105,850, each a tie at the default prices, and a Budget of $150,000, which fits either and not both. Tie A
@@ -6948,7 +6958,7 @@ def _testRemovedFiles():
     # A GridLAB-D circuit's run with the Custom User Upgrades file cleared equals the run with its header row alone, its warning
     # saying that the run has no such file. With Default Model Upgrades Off the run stops with the error of a file that lists
     # no upgrade.
-    gldOutages = {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,17106,overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\n'}
+    gldOutages = {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,vegetation,2024-05-01 10:00,2024-05-01 13:00,17106,overhead_line\n'}
     gldHeaderLoc = prepared(' on a GridLAB-D circuit with the header row', {**gldOutages, model.DEFAULT_CUSTOM_USER_UPGRADES: upgradesHeader}, 'Olin Barre Fault')
     gldHeader = run(gldHeaderLoc, {'feederName1': 'Olin Barre Fault'})
     gldRemovedLoc = prepared(' on a GridLAB-D circuit with the upgrades cleared', gldOutages, 'Olin Barre Fault')
@@ -7171,10 +7181,16 @@ def _testRecordResults(workDir):
     assert [(str(r.start), str(r.end), r.kind, r.times_in_record) for r in crit.itertuples()] == [('2023-12-31 23:00:00', '2023-12-31 23:00:10', 'takeover', 1), ('2023-12-31 23:00:10', '2024-01-01 01:00:00', 'fed', 1),
         ('2024-01-01 01:00:00', '2024-01-01 02:00:00', 'ran_out', 1)]
     assert {name: list(frame.columns) for name, frame in files.items()} == {
-        model.RECORD_INTERRUPTIONS_FILE: ['circuit', 'outage_id', 'load_name', 'start', 'end', 'minutes', 'kind', 'times_in_record'],
-        model.RECORD_YEARS_FILE: ['circuit', 'year', 'outages', 'saidi', 'saifi', 'caidi', 'asai', 'maifi', 'unserved_kwh'], model.RECORD_MONTHS_FILE: ['circuit', 'month', 'customer_minutes'],
-        model.RECORD_LOADS_FILE: ['circuit', 'outage_id', 'start', 'end', 'loads', 'load_count', 'customer_minutes', 'average_minutes', 'carried_loads'],
+        model.RECORD_INTERRUPTIONS_FILE: ['outage_id', 'start', 'end', 'duration_seconds', 'circuit', 'load_name', 'kind', 'times_in_record'],
+        model.RECORD_YEARS_FILE: ['circuit', 'year', 'outages', 'saidi', 'saifi', 'caidi', 'asai', 'maifi', 'unserved_kwh'], model.RECORD_MONTHS_FILE: ['circuit', 'month', 'customer_outage_seconds'],
+        model.RECORD_LOADS_FILE: ['outage_id', 'start', 'end', 'circuit', 'loads', 'load_count', 'customer_outage_seconds', 'average_seconds', 'carried_loads'],
         model.RECORD_CATEGORIES_FILE: ['circuit', 'category', 'loads', 'caidi', 'sustained_interruptions']}
+    # The files' times are in seconds, the takeover's 10 exactly, and the page's in minutes. CAIDI stays in minutes.
+    assert crit['duration_seconds'].tolist() == [10, 7190, 3600]
+    assert files[model.RECORD_MONTHS_FILE]['customer_outage_seconds'].tolist() == [round(r[circuit] * 60, 3) for circuit in ('existing', 'upgraded') for r in tables['months']]
+    byOutage = files[model.RECORD_LOADS_FILE].set_index(['circuit', 'outage_id'])
+    assert tuple(byOutage.loc[('Existing circuit', '1'), ['customer_outage_seconds', 'average_seconds']]) == (43200, 10800) and byOutage.at[('Upgraded circuit', '1'), 'customer_outage_seconds'] == 36010
+    assert files[model.RECORD_CATEGORIES_FILE]['caidi'].tolist()[:2] == [180, 180]
     # The energy not served of a year is each load's average kW times its hours out, momentary interruptions included.
     kw = {load: feeder.loads[load]['avg_kw'] for load in feeder.loads}
     assert near(first['existing'], unserved_kwh=3 * sum(kw.values())) and near(first['upgraded'], unserved_kwh=3 * (sum(kw.values()) - kw['load_crit']) + kw['load_crit'] / 360)
@@ -7200,10 +7216,44 @@ def _testRecordResults(workDir):
     rows = {r['load_name']: r for r in model.islandLoadRows(feeder, islands, {'load_crit', 'load_out'}, evaluator.existingResult(), result)}
     assert list(rows) == ['load_crit', 'load_soft', 'load_deep'] and (rows['load_crit']['critical'], rows['load_crit']['carried'], rows['load_soft']['carried']) == ('yes', 'yes', 'no')
     assert abs(rows['load_crit']['hours_carried_per_year'] - 0.5 * (2 - 1 / 360)) < 1e-4 and abs(rows['load_crit']['hours_without_power_per_year_upgraded'] - 0.5 * (1 + 1 / 360 + 1 / 18)) < 1e-4
+    # Their file has the same rows in seconds.
+    inSeconds = model.islandLoadRows(feeder, islands, {'load_crit', 'load_out'}, evaluator.existingResult(), result, inSeconds=True)
+    assert [tuple(r) for r in inSeconds] == [model.ISLAND_LOADS_COLUMNS] * 3 and (inSeconds[0]['seconds_carried_per_year'], inSeconds[0]['seconds_without_power_per_year_upgraded']) == (3595, 1905)
     # With nothing proposed the upgraded circuit has no numbers, and without critical loads and islands there are no categories.
     tables, files = model.recordResults(feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), None, 200 / 60)
     assert all(r['upgraded'] is None for key in ('years', 'months', 'outages') for r in tables[key]) and tables['categories'] is None and model.RECORD_CATEGORIES_FILE not in files
     assert set(files[model.RECORD_LOADS_FILE]['circuit']) == {'Existing circuit'}
+
+
+def _timesInSeconds(loc, data):
+    ''' The times of a run's results files against its page's data, seconds in the files and minutes or hours in the data, and
+	the order of the files' outage columns. '''
+    def near(seconds, value, scale, decimals):
+        return abs(seconds - value * scale) <= scale * 0.5 * 10 ** -decimals + 1e-3
+    table = pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv'), dtype={'outage_id': str, 'start': str, 'end': str}, keep_default_na=False)
+    assert tuple(table.columns[:7]) == model.OUTAGE_FILE_COLUMNS and list(table.columns[7:12]) == ['source', 'category', 'outages_per_year', 'condition', 'circuit']
+    rows = [(outage, name, results) for outage in data['outages'] for name, results in outage['results'].items()]
+    assert len(rows) == len(table)
+    for row, (outage, name, results) in zip(table.to_dict('records'), rows):
+        assert [row[key] for key in ('outage_id', 'cause', 'start', 'end', 'element', 'component_type', 'circuit')] == [*(outage[key] for key in ('outage_id', 'cause', 'start', 'end', 'element', 'component_type')), name]
+        assert near(row['duration_seconds'], outage['minutes'], 60, 2) and near(row['customer_outage_seconds'], results['customer_minutes'], 60, 4)
+        assert near(row['customer_seconds_of_loads_with_generators'], results['customer_hours_of_loads_with_generators'], 3600, 4)
+        ofLoads = json.loads(row['seconds_of_loads_with_generators'])
+        assert list(ofLoads) == list(results['minutes_of_loads_with_generators']) and all(near(ofLoads[load], minutes, 60, 2) for load, minutes in results['minutes_of_loads_with_generators'].items())
+        if outage['start']:
+            assert row['duration_seconds'] == round((pd.Timestamp(row['end']) - pd.Timestamp(row['start'])).total_seconds(), 3)
+    summary = pd.read_csv(Path(loc, 'existing_vs_upgraded_summary.csv')).to_dict('records')
+    for row, results in zip(summary, data['summary']):
+        assert near(row['customer_outage_seconds'], results['customer_minutes'], 60, 1) and row['saidi'] == results['saidi'] and row['caidi'] == results['caidi']
+        assert all(near(row[f'customer_seconds_{name}'], results[f'customer_hours_{name}'], 3600, 2) for name in ('of_loads_with_generators', 'of_loads_with_generators_avoided'))
+    interruptions = pd.read_csv(Path(loc, 'existing_interruptions.csv'))
+    assert list(interruptions.columns) == ['outage_id', 'duration_seconds', 'load', 'customers', 'outages_per_year']
+    assert abs((interruptions['duration_seconds'] * interruptions['customers'] * interruptions['outages_per_year']).sum() - (summary[0]['customer_outage_seconds'] + 60 * sum(
+        r['duration_seconds'] / 60 * r['customers'] * r['outages_per_year'] for r in interruptions.to_dict('records') if r['duration_seconds'] <= 60 * data['settings']['momentaryMinutes'] + 1e-3))) < 1
+    # No results file but the maps' names a column by minutes or hours.
+    for path in Path(loc).glob('*.csv'):
+        if not path.name.startswith(('input_', 'map_')) and path.stat().st_size > 1:
+            assert not [column for column in pd.read_csv(path, nrows=0).columns if 'minutes' in column or 'hours' in column], path.name
 
 
 def _groupsAddUp(groups, categories, years):
@@ -7330,7 +7380,7 @@ def _testCallerRun():
     # Loads out has every load with a sustained interruption, as many as the row's Customers out, and with the loads carried every load
     # the outage interrupts, each in one of the two columns.
     stretches = pd.read_csv(Path(loc, model.RECORD_INTERRUPTIONS_FILE), dtype={'outage_id': str})
-    sustained = stretches[(stretches['kind'] != 'fed') & (stretches['minutes'] > 200 / 60 + 1e-6)].groupby(['circuit', 'outage_id'])['load_name'].agg(set)
+    sustained = stretches[(stretches['kind'] != 'fed') & (stretches['duration_seconds'] > 200 + 1e-3)].groupby(['circuit', 'outage_id'])['load_name'].agg(set)
     carriedSome = 0
     for outage, record in zip(data['outages'], data['recordResults']['outages']):
         for circuit, name in (('existing', 'Existing circuit'), ('upgraded', 'Upgraded circuit')):
@@ -7340,6 +7390,7 @@ def _testCallerRun():
             assert sorted(out + carried) == record[circuit]['loads'] and set(carried) <= set(record[circuit]['carried_loads'])
             carriedSome += len(carried)
     assert carriedSome > 0 and set(pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv')).columns[-2:]) == {'loads_out', 'loads_carried_by_island'}
+    _timesInSeconds(loc, data)
     # The map's legend words name the caller's island, which the map's code reads whatever the word is.
     restoration = Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
     assert 'by microgrid, until repair' in restoration and 'by island' not in restoration and set(pd.read_csv(Path(loc, model.EQUIPMENT_NEW_FILE))['label']) == {'Microgrid'}
@@ -7388,7 +7439,7 @@ def _testCallerRun():
 def _testIslandGeneration(workDir):
     ''' The warning on generation already in the circuit leaves out what lies inside an island, on the small circuit. '''
     loc = _prepared(' with generation in an island', {
-        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,l_main,overhead_line,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,l_main,overhead_line\n',
         model.DEFAULT_ISLANDS: SMALL_ISLANDS, model.DEFAULT_ISLAND_HOURS: _islandHours(['MG', 'Deep'])})
     os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
     dss = _written(workDir / 'small.dss', '')
@@ -7410,7 +7461,7 @@ def _testIslandGridlabd():
     above = next(e for e in feeder.pathUp('line.r1203')[1:] if feeder.componentType(e) == 'overhead_line')
     behind = feeder.loadsBelowElement('line.r1203')
     loc = _prepared(' with an island on a GridLAB-D circuit', {
-        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + f'\nabove,{above},overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\ninside,17106,overhead_line,2024-06-01 10:00,2024-06-01 13:00,vegetation\n',
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + f'\nabove,vegetation,2024-05-01 10:00,2024-05-01 13:00,{above},overhead_line\ninside,vegetation,2024-06-01 10:00,2024-06-01 13:00,17106,overhead_line\n',
         model.DEFAULT_ISLANDS: ISLANDS_HEADER + ''.join(f'mg,R1203,{feeder.label(load)}\n' for load in behind), model.DEFAULT_ISLAND_HOURS: _islandHours(['mg'])}, 'Olin Barre Fault')
     data = _run(loc, {'feederName1': 'Olin Barre Fault', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
     outages = {o['outage_id']: o for o in data['recordResults']['outages']}
@@ -7446,7 +7497,7 @@ def _testStorage(workDir):
     pack = {'!CMD': 'new', 'object': 'storage.pack', 'bus1': 'b3', 'phases': '3', 'kv': '12.47', 'kwrated': '5', 'kwhrated': '20'}
     outcomes = {}
     for name, extra in (('without storage', []), ('with storage', [pack, {**pack, 'object': 'storage.spare', 'enabled': 'false'}])):
-        loc = _prepared(' ' + name, {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,sw_mg,switch,2023-03-05 10:30,2023-03-05 15:30,equipment\n',
+        loc = _prepared(' ' + name, {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
             model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
         for file in (model.DEFAULT_FEEDER + '.omd', model.DEFAULT_CUSTOMERS):
             os.remove(pJoin(loc, file))

@@ -118,16 +118,18 @@ The record holds past or synthetic outages under normal conditions, one row per 
 | column | meaning |
 | --- | --- |
 | `outage_id` | Rows that share it are one outage, with the same times. |
+| `cause` | `vegetation`, `wildlife`, `wind_ice_heat`, `lightning`, `flood`, `equipment`, `vehicle`, `scheduled` or `unknown`. |
+| `outage_start`, `outage_end` | ISO 8601 times, the end after the start. |
 | `component_name` | The failed line, transformer, switch or load, which must carry power. |
 | `component_type` | `overhead_line`, `underground_line`, `service_transformer`, `substation_transformer`, `voltage_regulator`, `switch` or `load`. |
-| `outage_start`, `outage_end` | ISO 8601 times, the end after the start. |
-| `cause` | `vegetation`, `wildlife`, `wind_ice_heat`, `lightning`, `flood`, `equipment`, `vehicle`, `scheduled` or `unknown`. |
 
 ```text
-outage_id,component_name,component_type,outage_start,outage_end,cause
-3,l_2026_2027,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
-3,l_2027_2032,overhead_line,2025-03-26 22:24:00,2025-03-27 08:55:44,wind_ice_heat
+outage_id,cause,outage_start,outage_end,component_name,component_type
+3,wind_ice_heat,2025-03-26 22:24:00,2025-03-27 08:55:44,l_2026_2027,overhead_line
+3,wind_ice_heat,2025-03-26 22:24:00,2025-03-27 08:55:44,l_2027_2032,overhead_line
 ```
+
+The columns can come in any order.
 
 The record covers whole calendar years, and each outage counts as 1 divided by the number of those years, which is 1/2 a year for the default file. A record under 3 years gets a warning, since Brown calls 3 years the least for calibrating a feeder (Brown 2009, p. 333). An outage's start sets the weekday and hour of the business damage function and the hour backup power starts from.
 
@@ -471,15 +473,17 @@ A pie splits the up-front costs by type, a part's type being the row of `input_d
 
 ### Raw Input and Output Files
 
-This is omf's list of the run's files, the results tables as CSV files, the logs and, on an OpenDSS circuit, `upgraded_circuit.dss`. `log_greedy_upgrades_search.csv` holds every option of every step of the search with its verdict, and `generator_survival_curves.csv` each generator's survival curve. With islands `island_loads.csv` gives each load of an island, whether it is critical and carried, its hours without power a year on both circuits and the hours a year it is carried.
+This is omf's list of the run's files, the results tables as CSV files, the logs and, on an OpenDSS circuit, `upgraded_circuit.dss`. `log_greedy_upgrades_search.csv` holds every option of every step of the search with its verdict, and `generator_survival_curves.csv` each generator's survival curve. With islands `island_loads.csv` gives each load of an island, whether it is critical and carried, its seconds without power a year on both circuits and the seconds a year it is carried.
+
+Every time in the results files that says how long power is out, or how long something lasts in an outage, is in seconds, in a column with `seconds` in its name. `duration_seconds` is the length of an outage or an interruption, and `customer_outage_seconds` the customers' time out, each customer's added up. SAIDI and CAIDI stay in minutes, the unit of IEEE 1366, and the map files keep the units of the map. A file about outages starts with the outage's columns, its ID, cause, start, end, duration, failed component and component type, as far as it has them. In `customer_outage_cost_reductions_by_upgrade.csv` the upgrade comes before the outage.
 
 A run on an outage record also writes its results date by date, each on the existing circuit and on the upgraded circuit. An interruption counts in the year and month it starts, and rates are per customer.
 
 | file | what it holds |
 | --- | --- |
 | `existing_vs_upgraded_indices_by_year.csv` | SAIDI, SAIFI, CAIDI, ASAI, MAIFI_E and the energy not served of each calendar year of the record. ASAI splits a sustained interruption at January 1. |
-| `existing_vs_upgraded_customer_minutes_by_month.csv` | The customer-minutes of each month with an outage, momentary interruptions included. |
-| `existing_vs_upgraded_loads_by_outage.csv` | The loads each outage interrupts, their count, customer-minutes and average minutes, and the loads a generator or an island carries in it. A load an earlier overlapping outage already has out is that outage's. |
+| `existing_vs_upgraded_customer_outage_time_by_month.csv` | The customer outage time of each month with an outage, momentary interruptions included. |
+| `existing_vs_upgraded_loads_by_outage.csv` | The loads each outage interrupts, their count, customer outage time and average time out, and the loads a generator or an island carries in it. A load an earlier overlapping outage already has out is that outage's. |
 | `existing_vs_upgraded_caidi_by_load_category.csv` | CAIDI of the critical and the noncritical loads, in an island and outside, with islands or critical loads alone. |
 | `existing_vs_upgraded_interruptions.csv` | Every stretch of every load's interruptions, `out`, `takeover` for the 10 seconds a generator or an island takes to start, `fed` while it carries the load, the one kind with power, and `ran_out` once its cover is over. |
 
